@@ -25,12 +25,46 @@ const SCALE: f64 = pango::SCALE as f64;
 /// A smart chip's label size relative to the text around it.
 const CHIP_TEXT_SCALE: f64 = 0.92;
 
+/// Device units per point: the shaper lays text out at 1440 dpi, so a
+/// device unit is a twip, Writer's layout unit, and each glyph's advance
+/// is rounded to a whole one, as Writer rounds it: a line's width
+/// is the sum of rounded advances. With exact advances, 12pt Liberation
+/// Sans "It is recommended that the individual would" measured 230.13pt
+/// and wrapped in a 230pt cell, where Writer, at 229.75pt, keeps it on
+/// one line (render-real `dcms-business-appointment-rules-between-october`).
+/// Layout geometry (widths, extents, positions, tabs, indents, rises) is
+/// in these units; font sizes stay in points.
+pub const DEVICE_PER_PT: f64 = 20.0;
+
+/// Layout geometry in Pango units (device units × `pango::SCALE`) to points.
 fn to_pt(units: i32) -> f64 {
+    f64::from(units) / (SCALE * DEVICE_PER_PT)
+}
+
+/// Points to layout geometry in Pango units.
+fn to_units(pt: f64) -> i32 {
+    (pt * SCALE * DEVICE_PER_PT).round() as i32
+}
+
+/// A font size in points as Pango units, for `FontDescription::set_size`
+/// and `AttrSize`, which take points whatever the resolution.
+fn size_units(pt: f64) -> i32 {
+    (pt * SCALE).round() as i32
+}
+
+/// A font description's size in points.
+fn size_pt(units: i32) -> f64 {
     f64::from(units) / SCALE
 }
 
-fn to_units(pt: f64) -> i32 {
-    (pt * SCALE).round() as i32
+/// Draw with Pango at the current point: user space scaled to the
+/// shaper's device units for the call, so a layout shaped at
+/// `DEVICE_PER_PT` draws at its size in points.
+fn in_device_units(cr: &cairo::Context, draw: impl FnOnce()) {
+    let _ = cr.save();
+    cr.scale(1.0 / DEVICE_PER_PT, 1.0 / DEVICE_PER_PT);
+    draw();
+    let _ = cr.restore();
 }
 
 /// A shaper backed by Pango through a Cairo font map, at 72 dpi. It keeps
@@ -81,7 +115,7 @@ pub(super) fn face_metrics_pt(family: &str, size_pt: f64) -> Option<(f64, f64)> 
     SHAPER.with(|s| {
         let mut desc = pango::FontDescription::new();
         desc.set_family(&with_fallback(family));
-        desc.set_size(to_units(size_pt));
+        desc.set_size(size_units(size_pt));
         let font = s.context.load_font(&desc)?;
         let m = font.metrics(None);
         let (a, d) = (to_pt(m.ascent()), to_pt(m.descent()));
@@ -93,16 +127,19 @@ impl PangoShaper {
     pub fn new() -> Self {
         let font_map = pangocairo::FontMap::new();
         let context = font_map.create_context();
-        pangocairo::functions::context_set_resolution(&context, 72.0);
+        pangocairo::functions::context_set_resolution(&context, 72.0 * DEVICE_PER_PT);
         let mut options = cairo::FontOptions::new().expect("cairo font options");
+        // Font metrics exact: Writer rounds a line's height as a whole
+        // (`twips`), not its ascent and descent each, which hinted
+        // metrics round up (10pt DejaVu Sans: 11.7pt, not Writer's 11.65).
         options.set_hint_metrics(cairo::HintMetrics::Off);
         options.set_hint_style(cairo::HintStyle::None);
         // Greyscale, like print and like LibreOffice: subpixel colour
         // fringes belong to one screen, not to the page.
         options.set_antialias(cairo::Antialias::Gray);
         pangocairo::functions::context_set_font_options(&context, Some(&options));
-        // Positions in fractional points, not rounded to whole units.
-        context.set_round_glyph_positions(false);
+        // Glyph positions in whole device units: twips.
+        context.set_round_glyph_positions(true);
         Self { context, layouts: HashMap::new() }
     }
 
@@ -112,7 +149,7 @@ impl PangoShaper {
     fn label(&self, label: &str, font: &pango::FontDescription, size_pt: f64) -> pango::Layout {
         let layout = pango::Layout::new(&self.context);
         let mut font = font.clone();
-        font.set_size(to_units(size_pt));
+        font.set_size(size_units(size_pt));
         layout.set_font_description(Some(&font));
         layout.set_text(label);
         layout
@@ -172,7 +209,7 @@ impl PangoShaper {
                 Look::Body => {}
             }
         }
-        base.set_size(to_units(size));
+        base.set_size(size_units(size));
         layout.set_font_description(Some(&base));
 
         let mut text = String::new();
@@ -272,7 +309,7 @@ impl PangoShaper {
             }
             let run_size = st.font_size_hp.map_or(size, |hp| f64::from(hp) / 2.0);
             if st.font_size_hp.is_some() {
-                add(pango::AttrSize::new(to_units(run_size)).into());
+                add(pango::AttrSize::new(size_units(run_size)).into());
             }
             if let Some(tw) = st.letter_spacing_tw {
                 add(pango::AttrInt::new_letter_spacing(to_units(f64::from(tw) / 20.0)).into());
@@ -491,7 +528,7 @@ impl Shaper for PangoShaper {
                     desc.set_family(&with_fallback(f));
                 }
                 if let Some(hp) = run.style.font_size_hp {
-                    desc.set_size(to_units(f64::from(hp) / 2.0));
+                    desc.set_size(size_units(f64::from(hp) / 2.0));
                 }
             }
             let m = self.context.metrics(Some(&desc), None);
@@ -665,7 +702,7 @@ fn fill_leader(cr: &cairo::Context, glyph: &pango::LayoutLine, from: f64, to: f6
     let n = ((to - from) / w + 1e-6).floor().max(0.0) as usize;
     for k in 0..n {
         cr.move_to(from + k as f64 * w, baseline_pt);
-        pangocairo::functions::show_layout_line(cr, glyph);
+        in_device_units(cr, || pangocairo::functions::show_layout_line(cr, glyph));
     }
 }
 
@@ -697,7 +734,7 @@ fn writer_underline(ascent_pt: f64, descent_pt: f64) -> (f64, f64) {
 /// `pangocairo::functions::show_layout_line` does, then its underlines.
 fn show_line(cr: &cairo::Context, line: &pango::LayoutLine) {
     let origin = cr.current_point().unwrap_or((0.0, 0.0));
-    pangocairo::functions::show_layout_line(cr, line);
+    in_device_units(cr, || pangocairo::functions::show_layout_line(cr, line));
     draw_underlines(cr, line, origin.0, origin.1);
 }
 
@@ -705,7 +742,7 @@ fn show_line(cr: &cairo::Context, line: &pango::LayoutLine) {
 /// `pangocairo::functions::show_layout` does, then its underlines.
 fn show_layout(cr: &cairo::Context, layout: &pango::Layout) {
     let (x0, y0) = cr.current_point().unwrap_or((0.0, 0.0));
-    pangocairo::functions::show_layout(cr, layout);
+    in_device_units(cr, || pangocairo::functions::show_layout(cr, layout));
     let mut it = layout.iter();
     loop {
         if let Some(line) = it.line_readonly() {
@@ -939,7 +976,7 @@ impl Typeset {
         let req = paragraph_request(p, 1000.0, &self.opts);
         let base = self.shaper.layout(&ShapeRequest { runs: &[], ..req });
         let font = base.font_description().unwrap_or_default();
-        let size = run.style.font_size_hp.map_or(to_pt(font.size()), |hp| f64::from(hp) / 2.0);
+        let size = run.style.font_size_hp.map_or(size_pt(font.size()), |hp| f64::from(hp) / 2.0);
         let label = self.shaper.label(&run.text, &font, size * CHIP_TEXT_SCALE);
         let (_, logical) = label.extents();
         let (w, h) = (to_pt(logical.width()) + 2.0 * super::CHIP_PAD_PT, to_pt(logical.height()));
@@ -973,7 +1010,7 @@ impl Typeset {
         let req = paragraph_request(p, 1000.0, &self.opts);
         let base = self.shaper.layout(&ShapeRequest { runs: &[], ..req });
         let font = base.font_description().unwrap_or_default();
-        let size = run.style.font_size_hp.map_or(to_pt(font.size()), |hp| f64::from(hp) / 2.0);
+        let size = run.style.font_size_hp.map_or(size_pt(font.size()), |hp| f64::from(hp) / 2.0);
         let label = self.shaper.label(&(n + 1).to_string(), &font, size * super::NOTE_REF_SCALE);
         let _ = cr.save();
         cr.move_to(x, baseline - size * super::NOTE_REF_RISE - to_pt(label.baseline()));
@@ -1547,7 +1584,7 @@ impl Typeset {
                         let layout = self.shaper.layout(&super::paragraph_request(&p, inner_w, &self.opts));
                         cr.move_to(x_pt + left, y);
                         show_layout(cr, &layout);
-                        y += f64::from(layout.extents().1.height()) / f64::from(pango::SCALE);
+                        y += to_pt(layout.extents().1.height());
                         if y > y_pt + height_pt - bottom {
                             break;
                         }
@@ -1815,8 +1852,11 @@ mod tests {
         let start = t.caret(TextPos { para: 0, offset: "Introduction".len() }).unwrap();
         let data = surface.take_data().unwrap();
         let stride = page.width_pt as usize * 4;
+        // Inked columns: a dot's ink spreads over two pixels at 72 dpi or
+        // sits in one, as its subpixel phase falls (each half grey, 128,
+        // when glyphs are placed in twips), so any clear ink counts.
         let dark = (start.x_pt as usize + 20..right as usize - 20)
-            .filter(|&x| (start.top_pt as usize..(start.top_pt + start.height_pt) as usize).any(|y| data[y * stride + x * 4] < 128))
+            .filter(|&x| (start.top_pt as usize..(start.top_pt + start.height_pt) as usize).any(|y| data[y * stride + x * 4] < 192))
             .count();
         assert!(dark > 20, "a leader across the gap: {dark} dark columns");
     }

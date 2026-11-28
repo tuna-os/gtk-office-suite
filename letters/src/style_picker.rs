@@ -95,13 +95,15 @@ fn preview_row(name: &'static str, opts: &Rc<std::cell::RefCell<LayoutOptions>>)
     let opts = opts.clone();
     area.set_draw_func(move |area, cr, w, h| {
         let layout = preview_layout(name, &opts.borrow());
+        // The shaper's layouts are in its device units, not points.
+        let unit = f64::from(gtk::pango::SCALE) * letters_core::layout::pango::DEVICE_PER_PT;
         let (_, logical) = layout.extents();
-        let (lw, lh) = (f64::from(logical.width()) / 1024.0, f64::from(logical.height()) / 1024.0);
+        let (lw, lh) = (f64::from(logical.width()) / unit, f64::from(logical.height()) / unit);
         let k = (96.0 / 72.0_f64).min(f64::from(h) / lh.max(1.0)).min(f64::from(w) / lw.max(1.0));
         let fg = area.color();
         cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), fg.alpha().into());
         cr.translate(0.0, (f64::from(h) - lh * k) / 2.0);
-        cr.scale(k, k);
+        cr.scale(k / letters_core::layout::pango::DEVICE_PER_PT, k / letters_core::layout::pango::DEVICE_PER_PT);
         pangocairo::functions::show_layout(cr, &layout);
     });
     let row = gtk::ListBoxRow::new();

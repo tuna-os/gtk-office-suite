@@ -1,0 +1,1 @@
+- Letters: text is measured with each glyph's advance rounded to a whole twip, as LibreOffice measures it, so a line that only just fits its column breaks where LibreOffice breaks it instead of one word earlier (#2526).
