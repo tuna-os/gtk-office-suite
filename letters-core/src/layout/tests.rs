@@ -2010,3 +2010,31 @@ fn a_contour_wrap_follows_the_pictures_drawn_pixels() {
     assert_eq!(lay_with(path.to_str().unwrap(), false)[0].0, 72.0 + 144.0 + 9.0, "without a contour, beside the box");
     assert_eq!(lay_with("/nonexistent.png", true)[0].0, 72.0 + 144.0 + 9.0, "an unreadable picture wraps to its box");
 }
+
+/// A page's last line needs room for its text only: the extra that
+/// proportional spacing adds below the text may stand past the margin,
+/// as in Writer (LibreOffice 24.2 keeps a 13.2pt line at 115% that ends
+/// 1.7pt past the margin and moves one that ends 1.9pt past;
+/// render-real `opt-out-form-accessible-version`). A line at single
+/// spacing has no extra and gets no leeway.
+#[test]
+fn a_pages_last_line_may_hang_its_proportional_extra_past_the_margin() {
+    use crate::model::PageGeometry;
+    let first_page = |spacing: f32, past: f64| {
+        let mut d = doc_of(60, "x");
+        for p in &mut d.paragraphs {
+            p.style.line_spacing = spacing;
+        }
+        let pitch = LINE * f64::from(spacing);
+        let g = PageGeometry::default();
+        // A body 41 lines tall less `past`: the 41st line ends `past` below it.
+        let margin_bottom_pt = g.height_pt - g.margin_top_pt - (41.0 * pitch - past);
+        d.page = Some(PageGeometry { margin_bottom_pt, ..g });
+        lines_per_page(&lay(&d))[0]
+    };
+    // 15pt lines at 1.15 stand 17.25pt, 2.25pt of it the extra.
+    assert_eq!(first_page(1.15, 1.0), 41, "1pt past: the extra covers it");
+    assert_eq!(first_page(1.15, 2.0), 41, "2pt past: still within the extra");
+    assert_eq!(first_page(1.15, 2.5), 40, "2.5pt past: more than the extra");
+    assert_eq!(first_page(1.0, 0.5), 40, "single spacing: no leeway");
+}

@@ -1083,6 +1083,18 @@ fn place_paragraph(flow: &mut Flow, idx: usize, para: &Paragraph, shaped: &Shape
     let heights: Vec<f64> = shaped.lines.iter().map(|l| line_height(para, l)).collect();
     let total: f64 = heights.iter().sum();
     let (orphans, widows) = orphan_widow(st, flow.opts);
+    // How far line `k` may stand below the foot and still fit: its
+    // proportional extra, which Writer draws below its text. A page's
+    // last line needs room for its text only (LibreOffice 24.2: a 10pt
+    // line at 115% stands 13.2pt and fits with 1.7pt of it past the
+    // margin, not with 1.9pt; render-real `opt-out-form-accessible-version`
+    // took one more empty line onto its first page than we did).
+    let hang = |k: usize| {
+        if para.style.line_height.is_some() {
+            return 0.0;
+        }
+        shaped.lines.get(k).map_or(0.0, |lb| (heights[k] - lb.natural_height()).max(0.0))
+    };
 
     // Between two paragraphs the larger of the space after the first and
     // the space before the second applies, not their sum: LibreOffice
@@ -1124,6 +1136,8 @@ fn place_paragraph(flow: &mut Flow, idx: usize, para: &Paragraph, shaped: &Shape
     } else {
         heights[..orphans.min(n)].iter().sum()
     };
+    // The keep's last line hangs its extra when nothing follows it here.
+    let head_hang = if keep_next.is_none() && n > 0 { hang(if n < orphans + widows { n - 1 } else { orphans.min(n) - 1 }) } else { 0.0 };
     let tail = keep_next.map(|k| st.space_after_pt.max(0.0) + k).unwrap_or(0.0);
     if st.keep_lines && !flow.column_is_empty() {
         let room = flow.foot() - flow.top();
@@ -1131,7 +1145,7 @@ fn place_paragraph(flow: &mut Flow, idx: usize, para: &Paragraph, shaped: &Shape
             flow.next_column();
         }
     }
-    let needed = head + tail;
+    let needed = head + tail - head_hang;
     if flow.y + needed > flow.bottom() && !flow.column_is_empty() {
         flow.next_column();
         if !flow.column_is_empty() {
@@ -1152,7 +1166,7 @@ fn place_paragraph(flow: &mut Flow, idx: usize, para: &Paragraph, shaped: &Shape
         while line + fit < n {
             let mut with = notes.clone();
             with.extend(line_notes(para, &shaped.lines[line + fit]));
-            let Some(carry) = flow.plan(y + heights[line + fit], &with) else { break };
+            let Some(carry) = flow.plan(y + heights[line + fit] - hang(line + fit), &with) else { break };
             y += heights[line + fit];
             fit += 1;
             if !carry.is_empty() {
