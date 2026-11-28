@@ -1,0 +1,1 @@
+- Decks: slide text in a variable font (Adwaita Sans, which draws Segoe UI) keeps the font's text optical size at every size, as in Impress, so large titles are no longer drawn about 6% narrower and keep the line breaks Impress gives them (#2519).
