@@ -96,6 +96,12 @@ def base_env(home):
         ADW_DISABLE_PORTAL="1",
         NO_AT_BRIDGE="1",
         LANG="C.UTF-8",
+        # No first-run welcome (suite-common/src/welcome.rs): every capture
+        # starts from a fresh home, so the dialog was due on every launch
+        # and covered the page in each Broadway screenshot. Tier B found
+        # no page under it ("no good match") and scored nothing, for every
+        # fixture and real document, from #2161 on.
+        SUITE_NO_WELCOME="1",
     )
     return env
 
