@@ -3320,10 +3320,12 @@ fn number_as_word_does(paragraphs: &mut [Paragraph], word_numbers: &[Option<u32>
 /// "none", or a shading fill that shows. Forms pasted from the web shade
 /// whole paragraphs white (`w:shd w:fill="FFFFFF"`) on a white page; read
 /// as a highlight, that text drew yellow where Word and LibreOffice draw
-/// nothing.
+/// nothing. A white highlight is the same nothing on a white page: the
+/// business appointment rules mark their filled-in answers so, and we drew
+/// them yellow (render-real `dcms-business-appointment-rules-between-october`).
 fn run_is_highlighted(r: &rdocx::RunRef<'_>) -> bool {
     if let Some(name) = r.highlight_color() {
-        return name != "none";
+        return name != "none" && !name.eq_ignore_ascii_case("white");
     }
     r.shading_fill().is_some_and(|fill| !fill.eq_ignore_ascii_case("auto") && !fill.eq_ignore_ascii_case("FFFFFF"))
 }
