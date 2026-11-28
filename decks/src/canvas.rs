@@ -428,8 +428,19 @@ pub fn document_font_description(
     let mut desc = pango::FontDescription::new();
     desc.set_family(master_font_family(master));
     desc.set_absolute_size(base_pt * 96.0 / 72.0 * pango::SCALE as f64);
+    // Text is drawn at the font's text optical size, as Impress and
+    // PowerPoint draw it. Left unset, pango sets a variable font's `opsz`
+    // axis to the size the text is drawn at, so Adwaita Sans (the GNOME
+    // runtime's Segoe UI) took its tighter display cut above 14 pt: a 48 pt
+    // title came out 6% narrower than Impress's and kept on one line a title
+    // Impress wraps (the CNSC roundtable deck). 14 is the default of the
+    // runtime's variable faces; fonts with no `opsz` axis ignore it.
+    desc.set_variations(Some(TEXT_OPTICAL_SIZE));
     desc
 }
+
+/// The `opsz` slide text is drawn at, whatever its size.
+pub const TEXT_OPTICAL_SIZE: &str = "opsz=14";
 
 /// Put a text box's content into `layout`, styled run by run.
 ///
@@ -2292,6 +2303,16 @@ mod font_tests {
         let desc = document_font_description(Some(&m), 18.0);
         assert_eq!(desc.family().map(|f| f.to_string()).as_deref(), Some("Segoe UI Semilight"));
         assert_eq!(desc.weight(), pango::Weight::Normal);
+    }
+
+    /// A variable font's optical size stays at its text cut at every
+    /// size, as in Impress, rather than following the size it is drawn at.
+    #[test]
+    fn the_description_pins_the_text_optical_size() {
+        for pt in [12.0, 48.0] {
+            let desc = document_font_description(None, pt);
+            assert_eq!(desc.variations().map(|v| v.to_string()).as_deref(), Some(TEXT_OPTICAL_SIZE));
+        }
     }
 
     #[test]
