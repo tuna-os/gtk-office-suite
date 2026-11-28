@@ -1,0 +1,1 @@
+- Letters: the text of a Word text box aligned to the top or bottom of the page, such as an "OFFICIAL" classification marking in a header or footer, stands 2mm further in from the edge, as LibreOffice draws it; saving to Word allows for it, so the marking stays put on a round trip (#1353).
