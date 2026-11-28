@@ -445,7 +445,7 @@
   "tables/filtered": {
     "A": "green",
     "B": "amber",
-    "C": "amber"
+    "C": "green"
   },
   "tables/fit-to-width": {
     "A": "amber",
