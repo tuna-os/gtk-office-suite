@@ -1,0 +1,1 @@
+- Letters: a page's last line at more than single line spacing only needs room for its text at the foot of the page, as in Writer, so a page no longer ends one line early and the next page's text no longer starts a line low (#2516).
