@@ -1668,10 +1668,12 @@ fn word_level_text_becomes_the_items_label() {
 /// Forms pasted from the web shade their text white (`w:shd w:fill=
 /// "FFFFFF"`) on a white page. The reader took any run shading for a
 /// highlight, so that text drew yellow where Word and LibreOffice draw
-/// nothing (render-real `tier-2-3-notification`).
+/// nothing (render-real `tier-2-3-notification`). A white highlight
+/// marker is the same nothing (render-real `dcms-business-appointment-
+/// rules-between-october`).
 #[test]
 fn white_or_automatic_shading_is_not_a_highlight() {
-    let d = Document::from_plain_text("white\nauto\nyellow\nmarked\nunmarked");
+    let d = Document::from_plain_text("white\nauto\nyellow\nmarked\nunmarked\nwhite marker");
     let rt = doctor_parts(&d, |parts| {
         let body = parts.get_mut("word/document.xml").unwrap();
         for (text, rpr) in [
@@ -1680,6 +1682,7 @@ fn white_or_automatic_shading_is_not_a_highlight() {
             ("yellow", "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FFFF00\"/>"),
             ("marked", "<w:highlight w:val=\"green\"/>"),
             ("unmarked", "<w:highlight w:val=\"none\"/><w:shd w:val=\"clear\" w:fill=\"FFFF00\"/>"),
+            ("white marker", "<w:highlight w:val=\"white\"/>"),
         ] {
             let run = format!("<w:r><w:t>{text}</w:t></w:r>");
             assert!(body.contains(&run), "fixture shape changed: {body}");
@@ -1696,6 +1699,7 @@ fn white_or_automatic_shading_is_not_a_highlight() {
             ("yellow".into(), true),
             ("marked".into(), true),
             ("unmarked".into(), false),
+            ("white marker".into(), false),
         ]
     );
 }
