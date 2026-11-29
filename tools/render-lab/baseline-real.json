@@ -26,7 +26,7 @@
   },
   "decks/real-2024-09-05-update-backlog-reduction-leveraging-a": {
     "A": "amber",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "decks/real-2024-10-29-presentation-oerb-terms-of-reference": {
@@ -76,7 +76,7 @@
   },
   "decks/real-2025-05-05-presentation-ccrm-dgpod": {
     "A": "amber",
-    "B": "red",
+    "B": "amber",
     "C": "amber"
   },
   "decks/real-2025-07-02-monthly-status-report-hr-pay-project": {
@@ -116,7 +116,7 @@
   },
   "decks/real-dashboard-public-opinion-survey-pulse-check-janu": {
     "A": "amber",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "decks/real-human-resources-policies-and-delegations-leaders": {
@@ -171,7 +171,7 @@
   },
   "letters/real-crime-supervisor-declaration-form": {
     "A": "amber",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "letters/real-dcms-business-appointment-rules-between-october": {
@@ -181,7 +181,7 @@
   },
   "letters/real-declaration-of-vessel-operation": {
     "A": "green",
-    "B": "green",
+    "B": "amber",
     "C": "green"
   },
   "letters/real-directions-relating-to-an-account-form-bp15": {
@@ -211,7 +211,7 @@
   },
   "letters/real-opt-out-form-accessible-version": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "letters/real-order-for-service-by-an-alternative-method-or-at": {
@@ -286,7 +286,7 @@
   },
   "letters/real-transparency-information-about-outside-appointme": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "green"
   },
   "letters/real-uk-nsc-open-call-request-form": {
@@ -301,7 +301,7 @@
   },
   "tables/real-2020-deep-sea-stock": {
     "A": "amber",
-    "B": "red",
+    "B": "amber",
     "C": "amber"
   },
   "tables/real-air-safety-course-application-form-dhasc-fsc-fla": {
@@ -315,7 +315,7 @@
   },
   "tables/real-available-data-and-their-modes-of-access": {
     "A": "green",
-    "B": "red",
+    "B": "green",
     "C": "green"
   },
   "tables/real-avian-influenza-in-wild-birds-2026": {
@@ -324,7 +324,7 @@
   },
   "tables/real-bics-sectoral-consumption-estimates": {
     "A": "amber",
-    "B": "red",
+    "B": "amber",
     "C": "amber"
   },
   "tables/real-competition-in-uk-electricity-markets-2025-data": {
@@ -364,12 +364,12 @@
   },
   "tables/real-hmt-annual-report-and-accounts-core-tables-2025": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-insolvency-service-transactions-april-2026": {
     "A": "amber",
-    "B": "red",
+    "B": "amber",
     "C": "amber"
   },
   "tables/real-july-2026-fiscal-risks-and-sustainability-charts": {
@@ -398,12 +398,12 @@
   },
   "tables/real-norfolk-public-review-annex-c-additional-postcod": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "green"
   },
   "tables/real-otsi-annual-review-2025-2026-tables": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "green"
   },
   "tables/real-planning-inspectorate-management-information-app": {
@@ -418,7 +418,7 @@
   },
   "tables/real-safeguarding-children-affected-by-a-parent-s-alc": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "green"
   },
   "tables/real-schedule-of-musts-2026": {
