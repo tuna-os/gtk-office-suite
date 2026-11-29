@@ -2677,13 +2677,19 @@ fn finish_hf_box(b: HfBox, text: &mut Option<String>, lines: &mut Vec<crate::mod
 /// `svg:y` `y`) floats and how it sits across the page: set against the
 /// page's top or bottom, its text inset by the style's padding; `None`
 /// for a box placed against anything else.
-fn hf_box_place(style: Option<&str>, y: Option<&str>, named: &AutoStyles) -> (Option<crate::model::HfFloat>, Option<Alignment>) {
+///
+/// `aligned_in` is how much further in from the edge a box aligned to the
+/// page's top or bottom draws its text: Writer draws a drawing shape's
+/// text 2mm in (`docx_fields::ALIGNED_BOX_TEXT_PT`, measured on the
+/// `draw:custom-shape` it saves a Word text box as), a frame's at its
+/// padding.
+fn hf_box_place(style: Option<&str>, y: Option<&str>, named: &AutoStyles, aligned_in: f64) -> (Option<crate::model::HfFloat>, Option<Alignment>) {
     use crate::model::{AnchorAlign, AnchorFrame, HfFloat};
     let Some(place) = style.and_then(|n| named.graphic.get(n)) else { return (None, None) };
     let (top, bottom) = style.and_then(|n| named.graphic_padding.get(n)).copied().unwrap_or((0.0, 0.0));
     let float = match (place.v_from, place.v_align) {
-        (AnchorFrame::Page, Some(AnchorAlign::Start)) => Some(HfFloat::Top(top)),
-        (AnchorFrame::Page, Some(AnchorAlign::End)) => Some(HfFloat::Bottom(bottom)),
+        (AnchorFrame::Page, Some(AnchorAlign::Start)) => Some(HfFloat::Top(top + aligned_in)),
+        (AnchorFrame::Page, Some(AnchorAlign::End)) => Some(HfFloat::Bottom(bottom + aligned_in)),
         (AnchorFrame::Page, None) => y.and_then(parse_length_pt).map(|y| HfFloat::Top(y + top)),
         _ => None,
     };
@@ -4870,7 +4876,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         }
                     });
                     hf_frame = Some((in_header, FrameReading { extent: size("svg:width").zip(size("svg:height")), sides: None, anchor, href: None, alt: String::new(), in_alt: false, depth: 0, text_box: None, look: Default::default() }));
-                    hf_frame_place = hf_box_place(attr_val(&e, "draw:style-name").as_deref(), attr_val(&e, "svg:y").as_deref(), &named);
+                    hf_frame_place = hf_box_place(attr_val(&e, "draw:style-name").as_deref(), attr_val(&e, "svg:y").as_deref(), &named, 0.0);
                     let (pad_l, pad_r) = attr_val(&e, "draw:style-name").and_then(|n| named.graphic_padding_x.get(&n).copied()).unwrap_or((0.0, 0.0));
                     hf_frame_width = attr_val(&e, "svg:width").and_then(|w| parse_length_pt(&w)).map(|w| w - pad_l - pad_r).filter(|w| w.is_finite() && *w > 0.0);
                 }
@@ -4996,7 +5002,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                     "draw:custom-shape" if in_header || in_footer => {
                         hf_box_depth += 1;
                         if hf_box.is_none() {
-                            let (float, across) = hf_box_place(attr_val(&e, "draw:style-name").as_deref(), attr_val(&e, "svg:y").as_deref(), &named);
+                            let (float, across) = hf_box_place(attr_val(&e, "draw:style-name").as_deref(), attr_val(&e, "svg:y").as_deref(), &named, crate::docx_fields::ALIGNED_BOX_TEXT_PT);
                             hf_box = Some(HfBox { lines: Vec::new(), float, across, width: None });
                         }
                     }

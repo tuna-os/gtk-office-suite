@@ -341,9 +341,12 @@ pub fn header_footer_part(is_header: bool, text: &str, pictures: &[crate::model:
 fn text_box(text: &str, line: &crate::model::HfLine, float: crate::model::HfFloat, page_w_pt: f64, id: usize) -> String {
     use crate::model::{Alignment, HfFloat};
     let emu = |pt: f64| (pt * 12_700.0).round().max(0.0) as i64;
+    // LibreOffice draws an aligned box's text 2mm in from its inset
+    // (`docx_fields::ALIGNED_BOX_TEXT_PT`), which reading adds back.
+    let inset = |d: f64| emu(d - crate::docx_fields::ALIGNED_BOX_TEXT_PT);
     let (v_align, anchor, t_ins, b_ins) = match float {
-        HfFloat::Top(d) => ("top", "t", emu(d), 0),
-        HfFloat::Bottom(d) => ("bottom", "b", 0, emu(d)),
+        HfFloat::Top(d) => ("top", "t", inset(d), 0),
+        HfFloat::Bottom(d) => ("bottom", "b", 0, inset(d)),
     };
     let h_align = match line.alignment {
         Alignment::Center => "center",
