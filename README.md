@@ -105,6 +105,12 @@ flatpak remote-add --if-not-exists tuna-os \
 flatpak install tuna-os org.tunaos.letters org.tunaos.tables org.tunaos.decks
 ```
 
+TunaOS images install Letters, Tables and Decks for you: their image
+declarations (`[flatpak_preinstall]` in
+[tuna-os/tunaOS](https://github.com/tuna-os/tunaOS)) name them on every desktop,
+and the first start with a network downloads them from this remote. On any other
+system, use the commands above.
+
 Then launch them from your application menu, or:
 
 ```bash
