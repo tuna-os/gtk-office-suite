@@ -47,7 +47,15 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for SidebarSpaceRow {}
 
-    impl WidgetImpl for SidebarSpaceRow {}
+    impl WidgetImpl for SidebarSpaceRow {
+        fn root(&self) {
+            self.parent_root();
+            // The label goes on the parent list item, which only exists for
+            // sure once the row is in the widget tree (see
+            // `update_accessibility_label`).
+            self.update_accessibility_label();
+        }
+    }
     impl BinImpl for SidebarSpaceRow {}
 
     impl SidebarSpaceRow {
@@ -117,7 +125,18 @@ mod imp {
 
         /// Update the accessibility label of the parent list item.
         fn update_accessibility_label(&self) {
-            let Some(parent) = self.obj().parent() else {
+            let obj = self.obj();
+            // While the list view sets up and binds a new list item, the
+            // item's widget is still floating: GTK only takes its reference
+            // when it inserts the widget into the list view, after binding.
+            // Taking a reference to the parent here (`parent()` sinks a
+            // floating reference) and dropping it would free the list item
+            // under GTK's feet. Only touch the parent once the row is in the
+            // widget tree; `root()` updates the label then.
+            if obj.root().is_none() {
+                return;
+            }
+            let Some(parent) = obj.parent() else {
                 return;
             };
             parent.update_property(&[gtk::accessible::Property::Label(&self.accessible_label())]);
