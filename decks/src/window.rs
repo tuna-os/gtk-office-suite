@@ -137,7 +137,20 @@ impl DecksWindow {
             let act = gio::SimpleAction::new("test-render-dump", None);
             act.connect_activate(move |_, _| {
                 let Some(dir) = suite_common::render_dump::dump_dir() else { return };
-                // Tier B can only see the slide on the canvas (slide 1).
+                // Tier B can only see the slide on the canvas, so put the
+                // first *shown* slide there: Tier A and LibreOffice number
+                // pages without the hidden slides, and a deck that opens
+                // on a hidden one (#1380) would otherwise be compared
+                // against the wrong page.
+                {
+                    let slides = ctl.slides.borrow();
+                    if let Some(&first) = decks_core::engine::shown_slides(&slides).first() {
+                        let id = slides[first].ids.slide;
+                        drop(slides);
+                        ctl.select_slide(id);
+                        dump_canvas.queue_draw();
+                    }
+                }
                 let slide = crate::canvas::slide_geometry(dump_canvas.width() as f64, dump_canvas.height() as f64);
                 suite_common::render_dump::write_geometry(&dump_canvas, &[slide]);
                 let screen = suite_common::render_dump::screen_path(&dir, 0);
