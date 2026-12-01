@@ -37,6 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       mandelbrot: ${{ steps.diff.outputs.mandelbrot }}
+      bridges: ${{ steps.diff.outputs.bridges }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -50,13 +51,21 @@ jobs:
         run: |
           set -euo pipefail
           changed=true
+          bridges=true
           if [ "$EVENT" = pull_request ]; then
             if ! git diff --name-only "$BASE...$HEAD" |
                 grep -Eq '^(mandelbrot/|\.github/workflows/mandelbrot\.yml$)'; then
               changed=false
             fi
+            # The bridges e2e stack is slow (it builds a Go bridge image), so
+            # a pull request runs it only when it touches the crate or the stack.
+            if ! git diff --name-only "$BASE...$HEAD" |
+                grep -Eq '^(mandelbrot/(bridges/|tests/e2e/bridges/)|\.github/workflows/mandelbrot\.yml$)'; then
+              bridges=false
+            fi
           fi
           echo "mandelbrot=$changed" >> "$GITHUB_OUTPUT"
+          echo "bridges=$bridges" >> "$GITHUB_OUTPUT"
 
   matrixrtc:
     needs: changes
@@ -131,15 +140,32 @@ jobs:
           build-bundle: false
           cache: false
 
+  # Live test of the bridges crate's provisioning client against Synapse and
+  # a mautrix-go bridgev2 dummy bridge (mandelbrot/tests/e2e/bridges/, epic
+  # #2577). Runs nightly (the schedule above), on a push to main, and on pull
+  # requests that touch the crate or the stack.
+  bridges-e2e:
+    needs: changes
+    if: needs.changes.outputs.bridges == 'true'
+    name: Mandelbrot bridges e2e (Synapse + dummy bridge)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: bridges e2e
+        run: mandelbrot/tests/e2e/bridges/run.sh
+
   gate:
     name: Mandelbrot gate
     if: always()
-    needs: [changes, matrixrtc, flatpak]
+    needs: [changes, matrixrtc, bridges-e2e, flatpak]
     runs-on: ubuntu-24.04
     steps:
       - name: All Mandelbrot jobs passed or were skipped
         env:
-          RESULTS: ${{ needs.changes.result }} ${{ needs.matrixrtc.result }} ${{ needs.flatpak.result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.matrixrtc.result }} ${{ needs.bridges-e2e.result }} ${{ needs.flatpak.result }}
         run: |
           set -euo pipefail
           for result in $RESULTS; do
