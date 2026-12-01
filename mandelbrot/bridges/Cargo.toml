@@ -7,7 +7,10 @@ license = "GPL-3.0-or-later"
 description = "Matrix bridge (mautrix bridgev2) and Beeper protocol types and clients for Mandelbrot"
 
 [dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query"] }
+# No crypto provider of our own: the app picks rustls' provider (matrix-sdk is
+# built with `rustls-no-provider` too). Compiling a second provider in made
+# the app crash at startup.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "query"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -19,6 +22,8 @@ version = "0.17"
 features = ["events"]
 
 [dev-dependencies]
+# A crypto provider for the standalone tests (the app brings its own).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio = { version = "1", features = ["macros", "net", "io-util", "rt", "rt-multi-thread"] }
 
 [lints.clippy]

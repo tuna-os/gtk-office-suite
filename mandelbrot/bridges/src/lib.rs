@@ -12,6 +12,7 @@
 //! * [`provisioning`]: the mautrix bridgev2 provisioning API
 //!   (`/_matrix/provision/v3`): logins, login flows and steps, contacts,
 //!   starting chats.
+//! * [`gate`]: which actions to offer in a room, from its room features.
 //! * [`commands`]: the bot-command fallback that works with every bridge.
 //! * [`beeper`]: Beeper's account API (`api.beeper.com`): email-code login and
 //!   `whoami` with every bridge on the account.
@@ -23,6 +24,7 @@ pub mod beeper;
 pub mod commands;
 pub mod endpoint;
 pub mod error;
+pub mod gate;
 pub mod provisioning;
 pub mod room;
 pub mod state;
@@ -30,3 +32,9 @@ pub mod text;
 
 pub use error::{Error, Result};
 pub use text::LocalizedText;
+
+/// Installs a rustls crypto provider for tests; the app installs its own.
+#[cfg(test)]
+pub(crate) fn init_test_tls() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}

@@ -29,6 +29,7 @@ type Route = (u16, String);
 /// Serves `routes` (matched by `METHOD path-without-query`) and records every
 /// request. Unknown routes get a Matrix-style 404.
 async fn serve(routes: Vec<(&'static str, Route)>) -> (String, Arc<Mutex<Vec<Recorded>>>) {
+    init_tls();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let log = Arc::new(Mutex::new(Vec::new()));
@@ -90,6 +91,11 @@ async fn serve(routes: Vec<(&'static str, Route)>) -> (String, Arc<Mutex<Vec<Rec
         }
     });
     (format!("http://127.0.0.1:{}", addr.port()), log)
+}
+
+/// Installs a rustls crypto provider; the app installs its own at startup.
+fn init_tls() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 fn alice() -> &'static ruma::UserId {

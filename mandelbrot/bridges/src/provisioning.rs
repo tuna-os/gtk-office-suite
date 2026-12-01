@@ -508,13 +508,34 @@ pub mod errcode {
     pub const LOGIN_ALREADY_FINISHED: &str = "FI.MAU.BRIDGE.LOGIN_ALREADY_FINISHED";
 }
 
+/// How requests to a bridge authenticate.
+#[derive(Clone)]
+enum Auth {
+    /// A Matrix OpenID token, verified by the bridge over federation. Used
+    /// for every bridge the user points Mandelbrot at.
+    OpenId(String),
+    /// The account's access token, sent only to the host of the account's
+    /// own homeserver: Beeper's bridge proxy, or a bridge reverse-proxied on
+    /// the homeserver's host.
+    AccessToken(String),
+}
+
+impl std::fmt::Debug for Auth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::OpenId(_) => "OpenId(<redacted>)",
+            Self::AccessToken(_) => "AccessToken(<redacted>)",
+        })
+    }
+}
+
 /// A client for one bridge's provisioning API, acting as one user.
 #[derive(Clone, Debug)]
 pub struct ProvisioningClient {
     http: reqwest::Client,
     base: Url,
     user_id: OwnedUserId,
-    openid_token: String,
+    auth: Auth,
 }
 
 impl ProvisioningClient {
@@ -536,8 +557,90 @@ impl ProvisioningClient {
             http,
             base,
             user_id: user_id.to_owned(),
-            openid_token: openid_token.into(),
+            auth: Auth::OpenId(openid_token.into()),
         })
+    }
+
+    /// A client for a Beeper-hosted bridge, reached through the account's
+    /// own Beeper homeserver at
+    /// `{homeserver}/_matrix/client/unstable/com.beeper.bridge/{bridge}`
+    /// (the route Beeper's own clients use).
+    ///
+    /// The access token is only ever sent to `homeserver`, and only when it
+    /// is a Beeper homeserver.
+    pub fn beeper(
+        http: reqwest::Client,
+        homeserver: &Url,
+        bridge: &str,
+        user_id: &UserId,
+        access_token: impl Into<String>,
+    ) -> Result<Self> {
+        let homeserver = endpoint::validate(homeserver.as_str())?;
+        let is_beeper = homeserver
+            .host_str()
+            .is_some_and(|host| host == "beeper.com" || host.ends_with(".beeper.com"));
+        if !is_beeper || homeserver.scheme() != "https" {
+            return Err(crate::Error::InvalidEndpoint(
+                "not a Beeper homeserver".to_owned(),
+            ));
+        }
+        let base = endpoint::join(
+            &homeserver,
+            &[
+                "_matrix",
+                "client",
+                "unstable",
+                "com.beeper.bridge",
+                bridge,
+                "_matrix",
+                "provision",
+            ],
+        );
+        Ok(Self {
+            http,
+            base,
+            user_id: user_id.to_owned(),
+            auth: Auth::AccessToken(access_token.into()),
+        })
+    }
+
+    /// A client for a bridge served on the same host as the user's
+    /// homeserver (any port), authenticating with the access token. The
+    /// bridge checks it with the homeserver (`provisioning.allow_matrix_auth`).
+    ///
+    /// Use this when the homeserver isn't reachable over federation from the
+    /// bridge (a LAN-only server), where OpenID tokens can't be verified.
+    /// Fails unless `endpoint`'s host is `homeserver`'s host, so the token
+    /// never leaves the homeserver's machine.
+    pub fn same_host(
+        http: reqwest::Client,
+        endpoint: &str,
+        homeserver: &Url,
+        user_id: &UserId,
+        access_token: impl Into<String>,
+    ) -> Result<Self> {
+        let mut client = Self::new(http, endpoint, user_id, "")?;
+        let same = client
+            .base
+            .host_str()
+            .zip(homeserver.host_str())
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+        if !same {
+            return Err(crate::Error::InvalidEndpoint(
+                "the bridge is not on the homeserver's host".to_owned(),
+            ));
+        }
+        client.auth = Auth::AccessToken(access_token.into());
+        Ok(client)
+    }
+
+    /// Whether `endpoint` is on the same host as `homeserver`.
+    pub fn is_same_host(endpoint: &str, homeserver: &Url) -> bool {
+        endpoint::validate(endpoint)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+            .zip(homeserver.host_str())
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
     }
 
     /// The resolved `…/_matrix/provision` base URL.
@@ -552,7 +655,10 @@ impl ProvisioningClient {
         self.http
             .request(method, url)
             .query(&[("user_id", self.user_id.as_str())])
-            .bearer_auth(format!("openid:{}", self.openid_token))
+            .bearer_auth(match &self.auth {
+                Auth::OpenId(token) => format!("openid:{token}"),
+                Auth::AccessToken(token) => token.clone(),
+            })
             .timeout(REQUEST_TIMEOUT)
     }
 
@@ -867,6 +973,7 @@ mod tests {
 
     #[test]
     fn base_url_normalisation() {
+        crate::init_test_tls();
         let user = ruma::user_id!("@alice:example.org");
         let a =
             ProvisioningClient::new(http_client(), "https://wa.example.org/", user, "t").unwrap();
@@ -888,5 +995,58 @@ mod tests {
         assert!(
             ProvisioningClient::new(http_client(), "http://wa.example.org", user, "t").is_err()
         );
+    }
+
+    #[test]
+    fn beeper_client_only_for_beeper_homeservers() {
+        crate::init_test_tls();
+        let user = ruma::user_id!("@alice:beeper.com");
+        let hs = Url::parse("https://matrix.beeper.com/").unwrap();
+        let client =
+            ProvisioningClient::beeper(http_client(), &hs, "whatsapp", user, "secret").unwrap();
+        assert_eq!(
+            client.base_url().as_str(),
+            "https://matrix.beeper.com/_matrix/client/unstable/com.beeper.bridge/whatsapp/_matrix/provision"
+        );
+        let evil = Url::parse("https://matrix.beeper.com.evil.example/").unwrap();
+        assert!(ProvisioningClient::beeper(http_client(), &evil, "whatsapp", user, "t").is_err());
+        let other = Url::parse("https://matrix.example.org/").unwrap();
+        assert!(ProvisioningClient::beeper(http_client(), &other, "whatsapp", user, "t").is_err());
+        assert!(!format!("{client:?}").contains("secret"));
+    }
+
+    #[test]
+    fn same_host_client_requires_the_homeserver_host() {
+        crate::init_test_tls();
+        let user = ruma::user_id!("@alice:example.org");
+        let hs = Url::parse("https://matrix.example.org/").unwrap();
+        assert!(
+            ProvisioningClient::same_host(
+                http_client(),
+                "https://matrix.example.org/whatsapp",
+                &hs,
+                user,
+                "t"
+            )
+            .is_ok()
+        );
+        assert!(
+            ProvisioningClient::same_host(
+                http_client(),
+                "https://bridge.evil.example",
+                &hs,
+                user,
+                "t"
+            )
+            .is_err()
+        );
+        assert!(ProvisioningClient::is_same_host(
+            "https://MATRIX.example.org:29318",
+            &hs
+        ));
+        assert!(!ProvisioningClient::is_same_host(
+            "https://example.org",
+            &hs
+        ));
     }
 }

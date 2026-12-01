@@ -46,6 +46,11 @@ pub fn is_beeper_server(server_name: &str) -> bool {
     server_name == DEFAULT_DOMAIN || server_name.ends_with(".beeper.com")
 }
 
+/// Whether a homeserver URL host belongs to Beeper (`matrix.beeper.com`).
+pub fn is_beeper_server_host(host: &str) -> bool {
+    is_beeper_server(host)
+}
+
 /// A started login request.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct LoginRequest {
