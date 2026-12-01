@@ -253,9 +253,14 @@ IDs are referenced by the epic's child issues.
   with `user_id` in the query. The legacy path authenticates with a separate
   "legacy login token"; bridgev2 bridges are called by the native SDK. Beeper's
   homeserver authenticates before routing, so an unauthenticated probe can't
-  confirm the route; `ProvisioningClient::beeper` implements it with the
-  account's access token (sent only to the Beeper homeserver) and a live
-  check on a real account confirms or refutes it.
+  confirm the route.
+  *Confirmed (2026-12-01, Beeper Desktop 4.3.366 traffic through a local
+  proxy, values redacted):* `GET https://matrix.beeper.com/_matrix/client/unstable/com.beeper.bridge/{bridge}/_matrix/provision/v3/{capabilities,contacts}`
+  with `?user_id=` (and `login_id` for contacts), authenticated with the
+  account's Matrix access token as `Authorization: Bearer`, answered 200 for
+  `whatsapp`, `signal`, `telegram`, `facebookgo`, `gvoice`, `linkedin`,
+  `muse`; a self-hosted `sh-*` bridge that isn't running answers 410. This
+  is what `ProvisioningClient::beeper` sends.
 * Q2. Should configured endpoints be discoverable via a `.well-known`
   extension so admins can publish them once for all users? Proposal later
   as an MSC-style note if R9 proves the need.

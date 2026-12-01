@@ -488,6 +488,11 @@ pub(crate) fn user_facing_error(error: &mandelbrot_bridges::Error) -> String {
         }
         Error::Http(_) => gettext("Could not reach the bridge"),
         Error::Decode(_) => gettext("The bridge sent an unexpected response"),
+        // Beeper's homeserver answers 410 for a bridge that isn't running
+        // (e.g. a stopped self-hosted one); proxies answer 502.
+        Error::Api(api) if matches!(api.status, 410 | 502) => {
+            gettext("The bridge is not running")
+        }
         Error::Api(api) => match api.errcode.as_deref() {
             Some(errcode::TOO_MANY_LOGINS) => {
                 gettext("You already have the maximum number of accounts on this bridge")
