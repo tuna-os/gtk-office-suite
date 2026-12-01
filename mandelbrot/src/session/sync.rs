@@ -5,6 +5,7 @@ use std::{sync::Arc, time::Duration};
 use futures_util::{StreamExt, pin_mut};
 use gtk::{
     glib::{self, clone},
+    prelude::{ListModelExt, ListModelExtManual},
     subclass::prelude::*,
 };
 use matrix_sdk::{config::SyncSettings, sync::SyncResponse};
@@ -160,6 +161,18 @@ impl Session {
                         spawn_tokio!(async move {
                             sync_service.start().await;
                         });
+                        imp.refresh_bridge_state();
+                        // New rooms (e.g. a chat a bridge just created) don't
+                        // carry their bridge state in their timeline.
+                        imp.obj().room_list().connect_items_changed(clone!(
+                            #[weak]
+                            imp,
+                            move |_, _, _, added| {
+                                if added > 0 {
+                                    imp.schedule_bridge_state_refresh();
+                                }
+                            }
+                        ));
                     }
                     Err(error) => {
                         error!(
@@ -238,6 +251,52 @@ impl Session {
     /// `RoomList` when sliding sync is used. It also watches the loading
     /// state of the SDK's room list to detect the end of the first
     /// synchronization.
+    /// Fetch the bridge state of every room, then let the rooms reload
+    /// their bridge info (#2579).
+    ///
+    /// The SDK's room list asks for a fixed set of state events that doesn't
+    /// include `m.bridge`, `uk.half-shot.bridge` or
+    /// `com.beeper.room_features`, so with sliding sync a room would never
+    /// know it is bridged. A separate, short-lived sliding sync connection
+    /// with one list over all rooms, without timeline events, fetches only
+    /// that state and stops once every room is loaded. Classic sync gets the
+    /// full state already.
+    /// Refresh the bridge state a few seconds from now, once.
+    fn schedule_bridge_state_refresh(&self) {
+        if self.bridge_state_refresh.borrow().is_some() {
+            return;
+        }
+        let source = glib::timeout_add_seconds_local_once(
+            5,
+            clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move || {
+                    imp.bridge_state_refresh.take();
+                    imp.refresh_bridge_state();
+                }
+            ),
+        );
+        self.bridge_state_refresh.replace(Some(source));
+    }
+
+    pub(super) fn refresh_bridge_state(&self) {
+        let obj = self.obj();
+        let client = obj.client();
+        spawn!(clone!(
+            #[weak]
+            obj,
+            async move {
+                let handle = spawn_tokio!(async move { fetch_bridge_state(client).await });
+                if handle.await.expect("task was not aborted") {
+                    for room in obj.room_list().iter::<crate::session::Room>().flatten() {
+                        room.reload_bridge_info();
+                    }
+                }
+            }
+        ));
+    }
+
     fn watch_room_list_entries(&self, sync_service: &SyncService) {
         let room_list_service = sync_service.room_list_service();
         let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
@@ -470,6 +529,78 @@ impl Session {
                 let delay = MISSED_SYNC_DELAYS[missed_sync_count];
                 Some(Duration::from_secs(delay))
             }
+        }
+    }
+}
+
+/// Run a sliding sync connection that only fetches bridge state, until every
+/// room is loaded. Returns whether it got that far.
+async fn fetch_bridge_state(client: matrix_sdk::Client) -> bool {
+    use mandelbrot_bridges::room::{
+        BRIDGE_EVENT_TYPE, HALF_SHOT_BRIDGE_EVENT_TYPE, ROOM_FEATURES_EVENT_TYPE,
+    };
+    use matrix_sdk::sliding_sync::{SlidingSyncList, SlidingSyncListLoadingState, SlidingSyncMode};
+    use ruma::events::StateEventType;
+
+    const LIST: &str = "bridge-state";
+
+    let list = SlidingSyncList::builder(LIST)
+        .sync_mode(SlidingSyncMode::new_growing(200))
+        .timeline_limit(0)
+        .required_state(
+            [
+                BRIDGE_EVENT_TYPE,
+                HALF_SHOT_BRIDGE_EVENT_TYPE,
+                ROOM_FEATURES_EVENT_TYPE,
+            ]
+            .into_iter()
+            .map(|event_type| (StateEventType::from(event_type), "*".to_owned()))
+            .collect(),
+        );
+    let sliding_sync = match client.sliding_sync("bridge-state") {
+        Ok(builder) => match builder
+            .add_list(list)
+            .poll_timeout(Duration::ZERO)
+            .build()
+            .await
+        {
+            Ok(sliding_sync) => sliding_sync,
+            Err(error) => {
+                error!("Could not set up the bridge state sync: {error}");
+                return false;
+            }
+        },
+        Err(error) => {
+            error!("Could not set up the bridge state sync: {error}");
+            return false;
+        }
+    };
+
+    let stream = sliding_sync.sync();
+    pin_mut!(stream);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        let next = tokio::time::timeout_at(deadline, stream.next()).await;
+        match next {
+            Ok(Some(Ok(_))) => {
+                let loaded = sliding_sync
+                    .on_list(LIST, |list| {
+                        std::future::ready(list.state() == SlidingSyncListLoadingState::FullyLoaded)
+                    })
+                    .await
+                    .unwrap_or(true);
+                if loaded {
+                    debug!("Fetched the bridge state of every room");
+                    return true;
+                }
+            }
+            Ok(Some(Err(error))) => {
+                // Servers without sliding sync never get here: this only runs
+                // alongside the sync service.
+                error!("Could not fetch bridge state: {error}");
+                return false;
+            }
+            Ok(None) | Err(_) => return false,
         }
     }
 }

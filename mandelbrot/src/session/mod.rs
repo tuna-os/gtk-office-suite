@@ -193,6 +193,9 @@ mod imp {
         security: SessionSecurity,
         /// The bridges of this session, created on first use.
         pub(super) bridges: OnceCell<BridgeManager>,
+        /// A pending refresh of the rooms' bridge state, after rooms were
+        /// added.
+        pub(super) bridge_state_refresh: RefCell<Option<glib::SourceId>>,
         /// The cache for remote data.
         remote_cache: OnceCell<RemoteCache>,
         session_changes_handle: RefCell<Option<AbortHandle>>,

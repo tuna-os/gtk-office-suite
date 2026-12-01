@@ -122,25 +122,25 @@ impl Room {
     }
 
     /// Read the bridge info from the room state in the store.
-    pub(super) async fn load_bridge_info(&self) {
+    pub(crate) async fn load_bridge_info(&self) {
         let matrix_room = self.matrix_room().clone();
         let handle = spawn_tokio!(async move {
             let features = matrix_room
                 .get_state_events(StateEventType::from(ROOM_FEATURES_EVENT_TYPE))
                 .await?
                 .into_iter()
-                .find_map(|raw| match raw {
-                    RawAnySyncOrStrippedState::Sync(raw)
-                        if raw
-                            .get_field::<String>("state_key")
-                            .ok()
-                            .flatten()
-                            .is_some_and(|k| k.is_empty()) =>
-                    {
-                        raw.get_field::<RoomFeatures>("content").ok().flatten()
+                // Bridges key this by their own ID (e.g. `localhost/whatsapp`).
+                // Take the one with the lowest state key, for a stable choice.
+                .filter_map(|raw| match raw {
+                    RawAnySyncOrStrippedState::Sync(raw) => {
+                        let key = raw.get_field::<String>("state_key").ok().flatten()?;
+                        let content = raw.get_field::<RoomFeatures>("content").ok().flatten()?;
+                        Some((key, content))
                     }
-                    _ => None,
-                });
+                    RawAnySyncOrStrippedState::Stripped(_) => None,
+                })
+                .min_by(|a, b| a.0.cmp(&b.0))
+                .map(|(_, content)| content);
             let mut contents = Vec::new();
             for event_type in [BRIDGE_EVENT_TYPE, HALF_SHOT_BRIDGE_EVENT_TYPE] {
                 let events = matrix_room
@@ -190,7 +190,10 @@ impl Room {
         };
         let obj = self.obj();
 
-        match (info, self.bridge.borrow().clone()) {
+        // Bind first: a borrow in the `match` scrutinee would live until the
+        // end of the `match`, and `replace` below would panic.
+        let current = self.bridge.borrow().clone();
+        match (info, current) {
             (Some(info), Some(bridge)) => bridge.set_info(&session, info),
             (Some(info), None) => {
                 self.bridge.replace(Some(RoomBridge::new(&session, info)));

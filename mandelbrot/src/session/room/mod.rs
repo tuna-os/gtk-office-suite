@@ -2188,6 +2188,14 @@ impl Room {
     }
 
     /// Update the successor of this room.
+    /// Reload what this room is bridged to from the room state.
+    pub(crate) fn reload_bridge_info(&self) {
+        let obj = self.clone();
+        spawn!(async move {
+            obj.imp().load_bridge_info().await;
+        });
+    }
+
     /// What the bridged network supports in this room, if this is a bridged
     /// room whose bridge says. `None` means no known limits.
     pub(crate) fn bridge_features(&self) -> Option<mandelbrot_bridges::room::RoomFeatures> {
