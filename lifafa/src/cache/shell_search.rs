@@ -1,12 +1,14 @@
 //! Messages for GNOME Shell's overview search (INTEGRATION-PLAN B1).
 //!
-//! The Shell asks while someone types, so this reads only what a result row
-//! shows: the subject, who it is from and the preview line. Bodies and
-//! recipients are not searched, and drafts, junk and trash are not offered.
+//! A term matches the subject, the sender or the preview line, or the body
+//! text of a message whose body is on disk (the `body_text` index, the one the
+//! in-app text search reads). Recipients are not searched, and drafts, junk and
+//! trash are not offered.
 
 use rusqlite::{params_from_iter, types::Value};
 
 use super::assistant::like_anywhere;
+use super::text_index::fts_term;
 use super::Cache;
 
 /// One message as the Shell shows it.
@@ -45,8 +47,8 @@ impl Cache {
             .ok()
     }
 
-    /// The newest messages whose subject, sender or preview contains every one
-    /// of `terms`, at most `limit`, one per Message-ID (a Gmail message is
+    /// The newest messages where every one of `terms` is in the subject, sender
+    /// or preview, or in the indexed body text, at most `limit`, one per Message-ID (a Gmail message is
     /// listed once per label). No terms, no results.
     pub(crate) fn shell_search(&self, terms: &[String], limit: usize) -> Vec<ShellHit> {
         let terms: Vec<&str> = terms.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect();
@@ -62,13 +64,22 @@ impl Cache {
             ),
         ];
         for term in &terms {
-            let any: Vec<String> = ["m.subject", "m.from_name", "m.from_addr", "m.preview"]
+            let mut any: Vec<String> = ["m.subject", "m.from_name", "m.from_addr", "m.preview"]
                 .iter()
                 .map(|c| {
                     args.push(Value::Text(like_anywhere(term)));
                     format!("{c} LIKE ? ESCAPE '\\'")
                 })
                 .collect();
+            if let Some(query) = fts_term(term) {
+                args.push(Value::Text(query));
+                any.push(
+                    "EXISTS (SELECT 1 FROM bodies b JOIN body_text t ON t.rowid = b.rowid \
+                     WHERE b.account_id = m.account_id AND b.folder_path = m.folder_path \
+                     AND b.uid = m.uid AND body_text MATCH ?)"
+                        .to_string(),
+                );
+            }
             wheres.push(format!("({})", any.join(" OR ")));
         }
         // A few extra rows, since copies are dropped below.
@@ -148,6 +159,23 @@ mod tests {
         assert!(ids(&["nothing"]).is_empty());
         assert!(ids(&[]).is_empty());
         assert!(ids(&["  "]).is_empty());
+    }
+
+    #[test]
+    fn a_word_only_in_the_body_finds_the_message() {
+        let c = cache();
+        add_msg(&c, "INBOX", 1, "Ada", "Hello", 100);
+        add_msg(&c, "INBOX", 2, "Ada", "Other", 200);
+        with_id(&c, "INBOX", 1, "a@x");
+        with_id(&c, "INBOX", 2, "b@x");
+        c.save_body(1, "INBOX", 1, "<p>The zeppelin leaves at noon</p>");
+        let ids = |t: &[&str]| -> Vec<String> {
+            c.shell_search(&terms(t), 10).into_iter().map(|h| h.message_id).collect()
+        };
+        assert_eq!(ids(&["zeppel"]), ["a@x"]);
+        // Header and body terms combine: every term must match somewhere.
+        assert_eq!(ids(&["zeppelin", "hello"]), ["a@x"]);
+        assert!(ids(&["zeppelin", "other"]).is_empty());
     }
 
     #[test]
