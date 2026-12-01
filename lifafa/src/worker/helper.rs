@@ -320,6 +320,25 @@ pub(super) fn run_helper(
     request: &Value,
     spec: HelperSpec,
 ) -> Result<Object, HelperError> {
+    let started = Instant::now();
+    let result = run_helper_once(executable, request, spec);
+    // Each run signs in again, so the cost of one is what a slow open is
+    // made of (#2535).
+    tracing::debug!(
+        "helper {} op {} took {:?} ({})",
+        spec.name,
+        request.get("op").and_then(Value::as_str).unwrap_or("?"),
+        started.elapsed(),
+        if result.is_ok() { "ok" } else { "failed" }
+    );
+    result
+}
+
+fn run_helper_once(
+    executable: &Path,
+    request: &Value,
+    spec: HelperSpec,
+) -> Result<Object, HelperError> {
     let fail = HelperError::new;
     // The request may hold a password or a session. Hylki has no zeroizing
     // buffer type (its passwords are plain Strings too), so the bytes are

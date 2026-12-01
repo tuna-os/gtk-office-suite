@@ -57,6 +57,7 @@ fn worker(transport: Transport) -> (TutaWorker<impl Fn(WorkerEvent)>, Events) {
         account_id: 1,
         account: account(),
         rx,
+        backlog: std::collections::VecDeque::new(),
         emit: move |e| log.borrow_mut().push(e),
         cache: Some(cache),
         state,
@@ -947,4 +948,40 @@ async fn an_import_is_refused_here_when_too_large_or_the_folder_is_gone() {
         .as_ref()
         .unwrap_err()
         .contains("no longer on the server"));
+}
+
+/// #2535: a message clicked while a list sync is queued is fetched first;
+/// each of them costs a helper sign-in, and the reader is waiting.
+#[tokio::test(flavor = "current_thread")]
+async fn a_clicked_message_is_fetched_before_the_list_syncs_queued_ahead_of_it() {
+    use crate::worker::MailRequest;
+    let (transport, asked) = fake(|op, request| match op {
+        "sync" => Ok(sync_reply(request, &[], json!([]), json!([]))),
+        _ => Err("unsupported_operation"),
+    });
+    let (mut w, _) = worker(transport);
+    let uid = cache_row(&w, "Work", "m1");
+    let (tx, rx) = mpsc::unbounded_channel();
+    w.rx = rx;
+    let folder_id = folder_id(&w.state, "Work");
+    tx.send(MailRequest::LoadMessages {
+        folder_id,
+        path: "Work".into(),
+    })
+    .unwrap();
+    tx.send(MailRequest::LoadBody {
+        message_id: 1,
+        path: "Work".into(),
+        uid,
+    })
+    .unwrap();
+    drop(tx);
+    w.run().await;
+    let ops = ops(&asked);
+    let first_sync = ops.iter().position(|o| o == "sync").expect("the list synced");
+    let first_read = ops
+        .iter()
+        .position(|o| o == "message")
+        .expect("the message was asked for");
+    assert!(first_read < first_sync, "ops in order: {ops:?}");
 }
