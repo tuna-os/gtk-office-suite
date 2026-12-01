@@ -739,6 +739,20 @@ fn read_on_this_thread(path: &str) -> Result<Document, String> {
             *lines = extras.lines;
         }
     }
+    // A box as wide as the page is the page-wide box a line without its
+    // own width gets, not one that keeps a width.
+    if let Some(page_w) = read.page.map(|p| p.width_pt) {
+        let mut all: Vec<&mut Vec<crate::model::HfLine>> = vec![&mut read.header_lines, &mut read.footer_lines];
+        for story in [&mut read.first_header, &mut read.first_footer].into_iter().flatten() {
+            all.push(&mut story.lines);
+        }
+        for line in all.into_iter().flatten() {
+            if line.float_width_pt.is_some_and(|w| w >= page_w - 1.0) {
+                line.float_width_pt = None;
+                line.float_text_alignment = Default::default();
+            }
+        }
+    }
     Ok(read)
 }
 

@@ -302,11 +302,25 @@ pub fn header_footer_part(is_header: bool, text: &str, pictures: &[crate::model:
     // it ahead of that line.
     let mut boxes = String::new();
     let mut first = true;
+    let mut ends_in_table = false;
     for (k, text) in text.split('\n').enumerate() {
         let own = lines.get(k);
         if let Some((line, float)) = own.and_then(|l| l.float.map(|f| (l, f))) {
             boxes.push_str(&text_box(text, line, float, page_w_pt, 9900 + k));
             continue;
+        }
+        // A line set in a table cell is a one-row table of one column:
+        // its indent and width put the text where it was.
+        let cell = own.and_then(|l| l.cell).filter(|c| c.left_pt.is_finite() && c.width_pt.is_finite() && c.left_pt >= 0.0 && c.width_pt > 0.0);
+        if let Some(c) = cell {
+            let tw = |pt: f64| (pt * 20.0).round() as i64;
+            body.push_str(&format!(
+                "<w:tbl><w:tblPr><w:tblW w:w=\"{w}\" w:type=\"dxa\"/><w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/><w:tblLayout w:type=\"fixed\"/>\
+                 <w:tblCellMar><w:left w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"0\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr>\
+                 <w:tblGrid><w:gridCol w:w=\"{w}\"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/></w:tcPr>",
+                w = tw(c.width_pt),
+                ind = tw(c.left_pt),
+            ));
         }
         body.push_str("<w:p>");
         body.push_str(&line_properties(own.map_or(alignment, |l| l.alignment), own.map_or(&[], |l| l.tab_stops.as_slice()), own));
@@ -316,9 +330,18 @@ pub fn header_footer_part(is_header: bool, text: &str, pictures: &[crate::model:
         body.push_str(&std::mem::take(&mut boxes));
         body.push_str(&line_runs(text, own.map(|l| &l.look)));
         body.push_str("</w:p>");
+        if cell.is_some() {
+            body.push_str("</w:tc></w:tr></w:tbl>");
+            ends_in_table = true;
+        } else {
+            ends_in_table = false;
+        }
     }
     if !boxes.is_empty() || first {
         body.push_str(&format!("<w:p>{}{boxes}</w:p>", if first { drawings.as_str() } else { "" }));
+    } else if ends_in_table {
+        // A part ends in a paragraph, which reading does not take as a line.
+        body.push_str("<w:p/>");
     }
     let tag = if is_header { "w:hdr" } else { "w:ftr" };
     let xml = format!(
@@ -354,7 +377,11 @@ fn text_box(text: &str, line: &crate::model::HfLine, float: crate::model::HfFloa
         _ => "left",
     };
     let size_pt = line.look.font_size_hp.map_or(12.0, |hp| f64::from(hp) / 2.0);
-    let (cx, cy) = (emu(page_w_pt), emu(size_pt * 1.25) + t_ins + b_ins);
+    // A box that keeps its width is that wide, its text set in it by its
+    // own alignment; any other spans the page.
+    let boxed = line.float_width_pt.filter(|w| w.is_finite() && *w > 0.0);
+    let (cx, cy) = (emu(boxed.unwrap_or(page_w_pt)), emu(size_pt * 1.25) + t_ins + b_ins);
+    let text_align = if boxed.is_some() { line.float_text_alignment } else { line.alignment };
     format!(
         "<w:r><mc:AlternateContent><mc:Choice Requires=\"wps\"><w:drawing>\
          <wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\">\
@@ -367,7 +394,7 @@ fn text_box(text: &str, line: &crate::model::HfLine, float: crate::model::HfFloa
          <wps:txbx><w:txbxContent><w:p>{props}{runs}</w:p></w:txbxContent></wps:txbx>\
          <wps:bodyPr rot=\"0\" vert=\"horz\" wrap=\"square\" lIns=\"0\" tIns=\"{t_ins}\" rIns=\"0\" bIns=\"{b_ins}\" anchor=\"{anchor}\"><a:noAutofit/></wps:bodyPr>\
          </wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice></mc:AlternateContent></w:r>",
-        props = line_properties(line.alignment, &line.tab_stops, Some(line)),
+        props = line_properties(text_align, &line.tab_stops, Some(line)),
         runs = line_runs(text, Some(&line.look)),
     )
 }
