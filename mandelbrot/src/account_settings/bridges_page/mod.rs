@@ -135,7 +135,6 @@ mod imp {
         }
 
         /// The row of one bridge.
-        #[allow(clippy::too_many_lines, reason = "one row and its children")]
         fn bridge_row(&self, manager: &BridgeManager, bridge: &Bridge) -> adw::ExpanderRow {
             let obj = self.obj();
             let row = adw::ExpanderRow::new();
@@ -179,110 +178,8 @@ mod imp {
             row.add_suffix(&spinner);
             row.add_suffix(&status_icon);
 
-            // Logins.
-            // Plain rows, so the logins read as part of the expander.
-            let logins_box = gtk::ListBox::builder()
-                .selection_mode(gtk::SelectionMode::None)
-                .css_classes(["bridge-logins"])
-                .build();
-            logins_box.bind_model(
-                Some(&bridge.logins()),
-                clone!(
-                    #[weak]
-                    obj,
-                    #[weak]
-                    manager,
-                    #[weak]
-                    bridge,
-                    #[upgrade_or_else]
-                    || adw::Bin::new().upcast(),
-                    move |item| {
-                        let login = item.downcast_ref::<BridgeLogin>().unwrap();
-                        obj.login_row(&manager, &bridge, login).upcast()
-                    }
-                ),
-            );
-            let logins_row = gtk::ListBoxRow::builder()
-                .activatable(false)
-                .child(&logins_box)
-                .build();
-            row.add_row(&logins_row);
-
-            // Add an account.
-            let add_row = adw::ButtonRow::builder()
-                .title(gettext("Add Account"))
-                .start_icon_name("add-symbolic")
-                .build();
-            bridge
-                .bind_property("is-managed", &add_row, "visible")
-                .sync_create()
-                .build();
-            add_row.connect_activated(clone!(
-                #[weak]
-                obj,
-                #[weak]
-                manager,
-                #[weak]
-                bridge,
-                move |_| obj.open_login(&manager, &bridge, None)
-            ));
-            row.add_row(&add_row);
-
-            // Start a chat on the network (#2589).
-            let start_row = adw::ButtonRow::builder()
-                .title(gettext("Start Chat"))
-                .start_icon_name("chat-message-new-symbolic")
-                .build();
-            bridge
-                .bind_property("is-managed", &start_row, "visible")
-                .sync_create()
-                .build();
-            start_row.connect_activated(clone!(
-                #[weak]
-                obj,
-                #[weak]
-                manager,
-                #[weak]
-                bridge,
-                move |_| obj.start_chat(&manager, &bridge)
-            ));
-            row.add_row(&start_row);
-
-            // The bot chat always works.
-            let bot_row = adw::ButtonRow::builder()
-                .title(gettext("Open Bot Chat"))
-                .start_icon_name("utilities-terminal-symbolic")
-                .build();
-            bot_row.connect_activated(clone!(
-                #[weak]
-                obj,
-                #[weak]
-                bridge,
-                move |_| obj.open_bot_chat(&bridge)
-            ));
-            row.add_row(&bot_row);
-
-            // Provisioning address.
-            let address_row = adw::ActionRow::builder()
-                .title(gettext("Management Address"))
-                .activatable(true)
-                .build();
-            bridge
-                .bind_property("provisioning-url", &address_row, "subtitle")
-                .transform_to(|_, url: Option<String>| {
-                    Some(url.unwrap_or_else(|| gettext("Not set — the bot chat is used")))
-                })
-                .sync_create()
-                .build();
-            address_row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-            address_row.connect_activated(clone!(
-                #[weak]
-                obj,
-                #[weak]
-                bridge,
-                move |_| obj.configure_bridge(Some(&bridge))
-            ));
-            row.add_row(&address_row);
+            obj.add_login_rows(&row, manager, bridge);
+            obj.add_action_rows(&row, manager, bridge);
 
             row
         }
@@ -297,6 +194,117 @@ glib::wrapper! {
 }
 
 impl BridgesPage {
+    /// Add the rows of the logins of `bridge` to its expander row.
+    fn add_login_rows(&self, row: &adw::ExpanderRow, manager: &BridgeManager, bridge: &Bridge) {
+        // Logins.
+        // Plain rows, so the logins read as part of the expander.
+        let logins_box = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["bridge-logins"])
+            .build();
+        logins_box.bind_model(
+            Some(&bridge.logins()),
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                #[weak]
+                manager,
+                #[weak]
+                bridge,
+                #[upgrade_or_else]
+                || adw::Bin::new().upcast(),
+                move |item| {
+                    let login = item.downcast_ref::<BridgeLogin>().unwrap();
+                    obj.login_row(&manager, &bridge, login).upcast()
+                }
+            ),
+        );
+        let logins_row = gtk::ListBoxRow::builder()
+            .activatable(false)
+            .child(&logins_box)
+            .build();
+        row.add_row(&logins_row);
+    }
+
+    /// Add the action rows of `bridge` to its expander row.
+    fn add_action_rows(&self, row: &adw::ExpanderRow, manager: &BridgeManager, bridge: &Bridge) {
+        // Add an account.
+        let add_row = adw::ButtonRow::builder()
+            .title(gettext("Add Account"))
+            .start_icon_name("add-symbolic")
+            .build();
+        bridge
+            .bind_property("is-managed", &add_row, "visible")
+            .sync_create()
+            .build();
+        add_row.connect_activated(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[weak]
+            manager,
+            #[weak]
+            bridge,
+            move |_| obj.open_login(&manager, &bridge, None)
+        ));
+        row.add_row(&add_row);
+
+        // Start a chat on the network (#2589).
+        let start_row = adw::ButtonRow::builder()
+            .title(gettext("Start Chat"))
+            .start_icon_name("chat-message-new-symbolic")
+            .build();
+        bridge
+            .bind_property("is-managed", &start_row, "visible")
+            .sync_create()
+            .build();
+        start_row.connect_activated(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[weak]
+            manager,
+            #[weak]
+            bridge,
+            move |_| obj.start_chat(&manager, &bridge)
+        ));
+        row.add_row(&start_row);
+
+        // The bot chat always works.
+        let bot_row = adw::ButtonRow::builder()
+            .title(gettext("Open Bot Chat"))
+            .start_icon_name("utilities-terminal-symbolic")
+            .build();
+        bot_row.connect_activated(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[weak]
+            bridge,
+            move |_| obj.open_bot_chat(&bridge)
+        ));
+        row.add_row(&bot_row);
+
+        // Provisioning address.
+        let address_row = adw::ActionRow::builder()
+            .title(gettext("Management Address"))
+            .activatable(true)
+            .build();
+        bridge
+            .bind_property("provisioning-url", &address_row, "subtitle")
+            .transform_to(|_, url: Option<String>| {
+                Some(url.unwrap_or_else(|| gettext("Not set — the bot chat is used")))
+            })
+            .sync_create()
+            .build();
+        address_row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+        address_row.connect_activated(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[weak]
+            bridge,
+            move |_| obj.configure_bridge(Some(&bridge))
+        ));
+        row.add_row(&address_row);
+    }
+
     /// The row of one login.
     fn login_row(
         &self,
@@ -314,8 +322,21 @@ impl BridgesPage {
             .sync_create()
             .build();
 
-        let icon = gtk::Image::from_icon_name(login.health().icon_name());
-        icon.add_css_class(login.health().css_class());
+        let icon = gtk::Image::new();
+        let update_icon = clone!(
+            #[weak]
+            icon,
+            move |login: &BridgeLogin| {
+                let health = login.health();
+                icon.set_icon_name(Some(health.icon_name()));
+                for class in ["success", "error", "dimmed"] {
+                    icon.remove_css_class(class);
+                }
+                icon.add_css_class(health.css_class());
+            }
+        );
+        update_icon(login);
+        login.connect_health_notify(update_icon);
         row.add_prefix(&icon);
 
         let relogin = gtk::Button::builder()

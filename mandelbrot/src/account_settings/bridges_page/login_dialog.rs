@@ -7,7 +7,7 @@ use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{glib, glib::clone};
 use mandelbrot_bridges::provisioning::{
-    DisplayType, InputFieldType, LoginStep, LoginStepType, ProvisioningClient,
+    DisplayType, InputField, InputFieldType, LoginStep, LoginStepType, ProvisioningClient,
 };
 use tracing::warn;
 
@@ -313,7 +313,78 @@ impl BridgeLoginDialog {
         })
     }
 
-    #[allow(clippy::too_many_lines, reason = "one form, field by field")]
+    /// Add the row of one form field to `group`, and return how to read it.
+    fn add_field(group: &adw::PreferencesGroup, field: &InputField) -> FieldGetter {
+        let title = if field.name.is_empty() {
+            field.id.clone()
+        } else {
+            field.name.text.clone()
+        };
+        let pattern = field
+            .pattern
+            .as_deref()
+            .and_then(|p| regex::Regex::new(p).ok());
+
+        let getter: Box<dyn Fn() -> String> = match field.kind {
+            InputFieldType::Select if !field.options.is_empty() => {
+                let labels: Vec<String> =
+                    field.options.iter().map(|o| o.label.text.clone()).collect();
+                let model =
+                    gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+                let row = adw::ComboRow::builder().title(&title).model(&model).build();
+                if let Some(default) = &field.default_value
+                    && let Some(pos) = field.options.iter().position(|o| &o.value == default)
+                {
+                    row.set_selected(pos as u32);
+                }
+                group.add(&row);
+                let values: Vec<String> = field.options.iter().map(|o| o.value.clone()).collect();
+                Box::new(move || {
+                    values
+                        .get(row.selected() as usize)
+                        .cloned()
+                        .unwrap_or_default()
+                })
+            }
+            InputFieldType::Password => {
+                let row = adw::PasswordEntryRow::builder().title(&title).build();
+                group.add(&row);
+                Box::new(move || row.text().to_string())
+            }
+            ref kind => {
+                let row = adw::EntryRow::builder().title(&title).build();
+                if let Some(default) = &field.default_value {
+                    row.set_text(default);
+                }
+                row.set_input_purpose(match kind {
+                    InputFieldType::PhoneNumber => gtk::InputPurpose::Phone,
+                    InputFieldType::Email => gtk::InputPurpose::Email,
+                    InputFieldType::Url | InputFieldType::Domain => gtk::InputPurpose::Url,
+                    InputFieldType::TwoFactorCode | InputFieldType::CaptchaCode => {
+                        gtk::InputPurpose::Digits
+                    }
+                    _ => gtk::InputPurpose::FreeForm,
+                });
+                if matches!(kind, InputFieldType::Token) {
+                    row.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
+                }
+                group.add(&row);
+                Box::new(move || row.text().trim().to_owned())
+            }
+        };
+        if !field.description.is_empty() {
+            // Show the help text under the group, once per field.
+            let help = gtk::Label::builder()
+                .label(&field.description.text)
+                .wrap(true)
+                .xalign(0.0)
+                .css_classes(["dimmed", "caption"])
+                .build();
+            group.add(&help);
+        }
+        (field.id.clone(), getter, !field.optional, pattern)
+    }
+
     fn show_user_input(&self, step: &LoginStep) {
         let Some(params) = step.user_input.clone() else {
             self.show_error(&gettext("The bridge sent an incomplete login step"));
@@ -329,76 +400,7 @@ impl BridgeLoginDialog {
         let mut getters: Vec<FieldGetter> = Vec::new();
 
         for field in &params.fields {
-            let title = if field.name.is_empty() {
-                field.id.clone()
-            } else {
-                field.name.text.clone()
-            };
-            let pattern = field
-                .pattern
-                .as_deref()
-                .and_then(|p| regex::Regex::new(p).ok());
-
-            let getter: Box<dyn Fn() -> String> = match field.kind {
-                InputFieldType::Select if !field.options.is_empty() => {
-                    let labels: Vec<String> =
-                        field.options.iter().map(|o| o.label.text.clone()).collect();
-                    let model = gtk::StringList::new(
-                        &labels.iter().map(String::as_str).collect::<Vec<_>>(),
-                    );
-                    let row = adw::ComboRow::builder().title(&title).model(&model).build();
-                    if let Some(default) = &field.default_value
-                        && let Some(pos) = field.options.iter().position(|o| &o.value == default)
-                    {
-                        row.set_selected(pos as u32);
-                    }
-                    group.add(&row);
-                    let values: Vec<String> =
-                        field.options.iter().map(|o| o.value.clone()).collect();
-                    Box::new(move || {
-                        values
-                            .get(row.selected() as usize)
-                            .cloned()
-                            .unwrap_or_default()
-                    })
-                }
-                InputFieldType::Password => {
-                    let row = adw::PasswordEntryRow::builder().title(&title).build();
-                    group.add(&row);
-                    Box::new(move || row.text().to_string())
-                }
-                ref kind => {
-                    let row = adw::EntryRow::builder().title(&title).build();
-                    if let Some(default) = &field.default_value {
-                        row.set_text(default);
-                    }
-                    row.set_input_purpose(match kind {
-                        InputFieldType::PhoneNumber => gtk::InputPurpose::Phone,
-                        InputFieldType::Email => gtk::InputPurpose::Email,
-                        InputFieldType::Url | InputFieldType::Domain => gtk::InputPurpose::Url,
-                        InputFieldType::TwoFactorCode | InputFieldType::CaptchaCode => {
-                            gtk::InputPurpose::Digits
-                        }
-                        _ => gtk::InputPurpose::FreeForm,
-                    });
-                    if matches!(kind, InputFieldType::Token) {
-                        row.set_input_hints(gtk::InputHints::NO_SPELLCHECK);
-                    }
-                    group.add(&row);
-                    Box::new(move || row.text().trim().to_owned())
-                }
-            };
-            if !field.description.is_empty() {
-                // Show the help text under the group, once per field.
-                let help = gtk::Label::builder()
-                    .label(&field.description.text)
-                    .wrap(true)
-                    .xalign(0.0)
-                    .css_classes(["dimmed", "caption"])
-                    .build();
-                group.add(&help);
-            }
-            getters.push((field.id.clone(), getter, !field.optional, pattern));
+            getters.push(Self::add_field(&group, field));
         }
         content.append(&group);
 

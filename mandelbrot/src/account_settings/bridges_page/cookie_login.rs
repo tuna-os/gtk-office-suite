@@ -28,7 +28,6 @@ pub(crate) struct CookieLoginWindow;
 impl CookieLoginWindow {
     /// Open the sign-in window for `params`; on success, submit the values
     /// through `dialog`.
-    #[allow(clippy::too_many_lines, reason = "one window and its signal handlers")]
     pub(crate) fn run(dialog: &BridgeLoginDialog, params: Cookies) {
         let session = NetworkSession::new_ephemeral();
         let web_view = WebView::builder().network_session(&session).build();
@@ -39,149 +38,13 @@ impl CookieLoginWindow {
             settings.set_enable_developer_extras(false);
         }
 
-        let window = adw::Window::builder()
-            .title(gettext("Sign In"))
-            .default_width(480)
-            .default_height(720)
-            .modal(true)
-            .build();
-        if let Some(parent) = dialog.root().and_downcast::<gtk::Window>() {
-            window.set_transient_for(Some(&parent));
-        }
-        let toolbar = adw::ToolbarView::new();
-        let header = adw::HeaderBar::new();
-        let title = adw::WindowTitle::new(&gettext("Sign In"), "");
-        header.set_title_widget(Some(&title));
-        toolbar.add_top_bar(&header);
-        toolbar.set_content(Some(&web_view));
-        window.set_content(Some(&toolbar));
-
-        web_view.connect_uri_notify(clone!(
-            #[weak]
-            title,
-            move |view| {
-                // Show the host so the user can see which site they sign in to.
-                let host = view
-                    .uri()
-                    .and_then(|uri| glib::Uri::parse(&uri, glib::UriFlags::NONE).ok())
-                    .and_then(|uri| uri.host())
-                    .map(|h| h.to_string())
-                    .unwrap_or_default();
-                title.set_subtitle(&host);
-            }
-        ));
+        let window = sign_in_window(dialog, &web_view);
 
         let found: Found = Rc::default();
         let done = Rc::new(std::cell::Cell::new(false));
-        let wait_for = params
-            .wait_for_url_pattern
-            .as_deref()
-            .and_then(|p| Regex::new(p).ok());
+        watch_requests(&web_view, &params, &found);
 
-        // Request headers and redirect targets are only seen while loading.
-        let header_sources: Vec<(String, String, Option<Regex>)> = params
-            .fields
-            .iter()
-            .flat_map(|field| {
-                field
-                    .sources
-                    .iter()
-                    .filter(|source| {
-                        matches!(
-                            source.kind,
-                            CookieSourceType::RequestHeader | CookieSourceType::RedirectUrl
-                        )
-                    })
-                    .map(|source| {
-                        (
-                            field.id.clone(),
-                            if source.kind == CookieSourceType::RedirectUrl {
-                                String::new()
-                            } else {
-                                source.name.clone()
-                            },
-                            source
-                                .request_url_regex
-                                .as_deref()
-                                .and_then(|r| Regex::new(r).ok()),
-                        )
-                    })
-            })
-            .collect();
-        web_view.connect_resource_load_started(clone!(
-            #[strong]
-            found,
-            move |_, _resource, request| {
-                let Some(uri) = request.uri() else {
-                    return;
-                };
-                for (field_id, header, url_regex) in &header_sources {
-                    if url_regex.as_ref().is_some_and(|r| !r.is_match(&uri)) {
-                        continue;
-                    }
-                    let value = if header.is_empty() {
-                        Some(uri.to_string())
-                    } else {
-                        request
-                            .http_headers()
-                            .and_then(|headers| headers.one(header))
-                            .map(|v| v.to_string())
-                    };
-                    if let Some(value) = value.filter(|v| !v.is_empty()) {
-                        found.borrow_mut().insert(field_id.clone(), value);
-                    }
-                }
-            }
-        ));
-
-        let check = Rc::new(clone!(
-            #[weak]
-            dialog,
-            #[weak]
-            window,
-            #[weak]
-            web_view,
-            #[strong]
-            found,
-            #[strong]
-            done,
-            #[strong]
-            params,
-            move || {
-                spawn!(clone!(
-                    #[weak]
-                    dialog,
-                    #[weak]
-                    window,
-                    #[weak]
-                    web_view,
-                    #[strong]
-                    found,
-                    #[strong]
-                    done,
-                    #[strong]
-                    params,
-                    #[strong]
-                    wait_for,
-                    async move {
-                        if done.get() {
-                            return;
-                        }
-                        collect(&web_view, &params, &found).await;
-                        let url_ok = wait_for
-                            .as_ref()
-                            .is_none_or(|re| web_view.uri().is_some_and(|uri| re.is_match(&uri)));
-                        if url_ok && has_required(&params.fields, &found.borrow()) {
-                            done.set(true);
-                            let values = found.borrow().clone();
-                            debug!(fields = values.len(), "Cookie login collected its fields");
-                            window.close();
-                            dialog.submit_cookies(values);
-                        }
-                    }
-                ));
-            }
-        ));
+        let check = completion_check(dialog, &window, &web_view, &params, &found, &done);
 
         web_view.connect_load_changed(clone!(
             #[strong]
@@ -258,6 +121,171 @@ impl CookieLoginWindow {
             }
         ));
     }
+}
+
+/// A callback that collects the fields so far and, once they are all there
+/// (and the page is where the bridge wants it), closes the window and
+/// submits them.
+fn completion_check(
+    dialog: &BridgeLoginDialog,
+    window: &adw::Window,
+    web_view: &WebView,
+    params: &Cookies,
+    found: &Found,
+    done: &Rc<std::cell::Cell<bool>>,
+) -> Rc<dyn Fn()> {
+    let params = params.clone();
+    let found = found.clone();
+    let done = done.clone();
+    let wait_for = params
+        .wait_for_url_pattern
+        .as_deref()
+        .and_then(|p| Regex::new(p).ok());
+    Rc::new(clone!(
+        #[weak]
+        dialog,
+        #[weak]
+        window,
+        #[weak]
+        web_view,
+        #[strong]
+        found,
+        #[strong]
+        done,
+        #[strong]
+        params,
+        move || {
+            spawn!(clone!(
+                #[weak]
+                dialog,
+                #[weak]
+                window,
+                #[weak]
+                web_view,
+                #[strong]
+                found,
+                #[strong]
+                done,
+                #[strong]
+                params,
+                #[strong]
+                wait_for,
+                async move {
+                    if done.get() {
+                        return;
+                    }
+                    collect(&web_view, &params, &found).await;
+                    let url_ok = wait_for
+                        .as_ref()
+                        .is_none_or(|re| web_view.uri().is_some_and(|uri| re.is_match(&uri)));
+                    if url_ok && has_required(&params.fields, &found.borrow()) {
+                        done.set(true);
+                        let values = found.borrow().clone();
+                        debug!(fields = values.len(), "Cookie login collected its fields");
+                        window.close();
+                        dialog.submit_cookies(values);
+                    }
+                }
+            ));
+        }
+    ))
+}
+
+/// The window around the sign-in web view, showing the site's host.
+fn sign_in_window(dialog: &BridgeLoginDialog, web_view: &WebView) -> adw::Window {
+    let window = adw::Window::builder()
+        .title(gettext("Sign In"))
+        .default_width(480)
+        .default_height(720)
+        .modal(true)
+        .build();
+    if let Some(parent) = dialog.root().and_downcast::<gtk::Window>() {
+        window.set_transient_for(Some(&parent));
+    }
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    let title = adw::WindowTitle::new(&gettext("Sign In"), "");
+    header.set_title_widget(Some(&title));
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(web_view));
+    window.set_content(Some(&toolbar));
+
+    web_view.connect_uri_notify(clone!(
+        #[weak]
+        title,
+        move |view| {
+            // Show the host so the user can see which site they sign in to.
+            let host = view
+                .uri()
+                .and_then(|uri| glib::Uri::parse(&uri, glib::UriFlags::NONE).ok())
+                .and_then(|uri| uri.host())
+                .map(|h| h.to_string())
+                .unwrap_or_default();
+            title.set_subtitle(&host);
+        }
+    ));
+    window
+}
+
+/// Collect the fields that come from request headers and redirect targets,
+/// which are only seen while pages load.
+fn watch_requests(web_view: &WebView, params: &Cookies, found: &Found) {
+    let found = found.clone();
+    // Request headers and redirect targets are only seen while loading.
+    let header_sources: Vec<(String, String, Option<Regex>)> = params
+        .fields
+        .iter()
+        .flat_map(|field| {
+            field
+                .sources
+                .iter()
+                .filter(|source| {
+                    matches!(
+                        source.kind,
+                        CookieSourceType::RequestHeader | CookieSourceType::RedirectUrl
+                    )
+                })
+                .map(|source| {
+                    (
+                        field.id.clone(),
+                        if source.kind == CookieSourceType::RedirectUrl {
+                            String::new()
+                        } else {
+                            source.name.clone()
+                        },
+                        source
+                            .request_url_regex
+                            .as_deref()
+                            .and_then(|r| Regex::new(r).ok()),
+                    )
+                })
+        })
+        .collect();
+    web_view.connect_resource_load_started(clone!(
+        #[strong]
+        found,
+        move |_, _resource, request| {
+            let Some(uri) = request.uri() else {
+                return;
+            };
+            for (field_id, header, url_regex) in &header_sources {
+                if url_regex.as_ref().is_some_and(|r| !r.is_match(&uri)) {
+                    continue;
+                }
+                let value = if header.is_empty() {
+                    Some(uri.to_string())
+                } else {
+                    request
+                        .http_headers()
+                        .and_then(|headers| headers.one(header))
+                        .map(|v| v.to_string())
+                };
+                if let Some(value) = value.filter(|v| !v.is_empty()) {
+                    found.borrow_mut().insert(field_id.clone(), value);
+                }
+            }
+        }
+    ));
 }
 
 async fn set_cookie(manager: &CookieManager, cookie: &mandelbrot_bridges::provisioning::Cookie) {
