@@ -247,6 +247,15 @@ IDs are referenced by the epic's child issues.
 ## 7. Open questions
 
 * Q1. How do Beeper clients reach cloud bridges' provisioning API? (R16)
+  *Finding (2026-12-01, from Beeper Desktop 4.3's shipped code):* through the
+  homeserver, at
+  `{homeserver}/_matrix/client/unstable/com.beeper.bridge/{bridge}/_matrix/provision/...`
+  with `user_id` in the query. The legacy path authenticates with a separate
+  "legacy login token"; bridgev2 bridges are called by the native SDK. Beeper's
+  homeserver authenticates before routing, so an unauthenticated probe can't
+  confirm the route; `ProvisioningClient::beeper` implements it with the
+  account's access token (sent only to the Beeper homeserver) and a live
+  check on a real account confirms or refutes it.
 * Q2. Should configured endpoints be discoverable via a `.well-known`
   extension so admins can publish them once for all users? Proposal later
   as an MSC-style note if R9 proves the need.

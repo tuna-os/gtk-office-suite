@@ -322,10 +322,19 @@ mod imp {
                         imp.update_tombstoned_page();
                     }
                 ));
+                // Room features arrive with the bridge info.
+                let bridge_handler = room.connect_bridge_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_related_event();
+                    }
+                ));
                 self.room_handlers.replace(vec![
                     is_tombstoned_handler,
                     successor_id_handler,
                     successor_handler,
+                    bridge_handler,
                 ]);
 
                 let send_message_permission_handler = timeline
@@ -634,13 +643,30 @@ mod imp {
         }
 
         /// Toggle UI for sending non-text messages.
+        ///
+        /// In a bridged room, only what the other network accepts is offered
+        /// (#2581).
         fn enable_sending_non_text_messages(&self, enable: bool) {
-            self.attach_button.set_sensitive(enable);
-            self.record_voice_button.set_sensitive(enable);
-            self.obj().action_set_enabled(
+            use mandelbrot_bridges::gate::FeatureGate;
+
+            let features = self
+                .timeline
+                .upgrade()
+                .and_then(|timeline| timeline.room().bridge_features());
+            let features = features.as_ref();
+            let can_attach = ["m.image", "m.video", "m.audio", "m.file"]
+                .iter()
+                .any(|msgtype| features.can_send_msgtype(msgtype));
+
+            self.attach_button.set_sensitive(enable && can_attach);
+            self.record_voice_button
+                .set_sensitive(enable && features.can_send_msgtype("org.matrix.msc3245.voice"));
+            let obj = self.obj();
+            obj.action_set_enabled(
                 "message-toolbar.send-location",
-                enable && Location::new().is_available(),
+                enable && Location::new().is_available() && features.can_send_location(),
             );
+            obj.action_set_enabled("message-toolbar.create-poll", features.can_poll());
         }
 
         /// Clear the related event.
@@ -1046,6 +1072,12 @@ mod imp {
             info: AttachmentInfo,
             thumbnail: Option<Thumbnail>,
         ) {
+            // Check the file against what the bridged network accepts (#2581).
+            if let Some(message) = bridge_file_rejection(timeline, &source, &mime, &info) {
+                toast!(self.obj(), message);
+                return;
+            }
+
             let config = AttachmentConfig {
                 info: Some(info),
                 thumbnail,
@@ -1622,5 +1654,52 @@ impl MessageToolbar {
                 f(&obj);
             }),
         )
+    }
+}
+
+/// Why the bridged network of `timeline`'s room would not accept this
+/// attachment, if it would not.
+fn bridge_file_rejection(
+    timeline: &Timeline,
+    source: &AttachmentSource,
+    mime: &mime::Mime,
+    info: &AttachmentInfo,
+) -> Option<String> {
+    use mandelbrot_bridges::gate::{FeatureGate, FileCheck};
+
+    let room = timeline.room();
+    let features = room.bridge_features()?;
+    let msgtype = match info {
+        AttachmentInfo::Image(_) => "m.image",
+        AttachmentInfo::Video(_) => "m.video",
+        AttachmentInfo::Audio(_) => "m.audio",
+        AttachmentInfo::Voice(_) => "org.matrix.msc3245.voice",
+        AttachmentInfo::File(_) => "m.file",
+    };
+    let size = match source {
+        AttachmentSource::Data { bytes, .. } => bytes.len() as u64,
+        AttachmentSource::File(path) => std::fs::metadata(path).map_or(0, |m| m.len()),
+    };
+    let network = room
+        .bridge()
+        .map(|bridge| bridge.network_name())
+        .unwrap_or_default();
+    match Some(&features).check_file(msgtype, mime.essence_str(), size) {
+        FileCheck::Ok => None,
+        FileCheck::Unsupported => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', this is a
+            // variable name.
+            "{network} does not accept this kind of file",
+            &[("network", &network)],
+        )),
+        FileCheck::TooLarge { max_size } => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', these are
+            // variable names.
+            "This file is too large for {network}, which accepts up to {size}",
+            &[
+                ("network", &network),
+                ("size", &glib::format_size(max_size)),
+            ],
+        )),
     }
 }

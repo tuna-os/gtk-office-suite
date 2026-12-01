@@ -21,14 +21,15 @@ use tracing::{debug, error, info};
 
 // TODO: Remove the allow when the call UI is mounted in the room view and
 // uses the join/leave API.
+pub(crate) mod bridges;
 #[allow(dead_code)]
 mod call;
 mod global_account_data;
 mod ignored_users;
 mod notifications;
+mod recovery_screen;
 mod remote;
 mod room;
-mod recovery_screen;
 mod room_list;
 mod security;
 mod session_settings;
@@ -41,13 +42,26 @@ mod user_sessions_list;
 mod verification;
 
 pub(crate) use self::{
-    call::*, global_account_data::*, ignored_users::*, notifications::*, remote::*, room::*,
-    recovery_screen::*, room_list::*, security::*, session_settings::*, sidebar_data::*, space_hierarchy::*, user::*,
-    user_sessions_list::*, verification::*,
-};
-pub(crate) use self::storage::{
-    MEDIA_CACHE_LIMIT_CHOICES_MIB, choice_index as media_cache_limit_choice_index,
-    choice_limit as media_cache_limit_choice_mib,
+    bridges::{Bridge, BridgeHealth, BridgeLogin, BridgeManager},
+    call::*,
+    global_account_data::*,
+    ignored_users::*,
+    notifications::*,
+    recovery_screen::*,
+    remote::*,
+    room::*,
+    room_list::*,
+    security::*,
+    session_settings::*,
+    sidebar_data::*,
+    space_hierarchy::*,
+    storage::{
+        MEDIA_CACHE_LIMIT_CHOICES_MIB, choice_index as media_cache_limit_choice_index,
+        choice_limit as media_cache_limit_choice_mib,
+    },
+    user::*,
+    user_sessions_list::*,
+    verification::*,
 };
 use crate::{
     Application,
@@ -177,6 +191,8 @@ mod imp {
         /// Information about security for this session.
         #[property(get)]
         security: SessionSecurity,
+        /// The bridges of this session, created on first use.
+        pub(super) bridges: OnceCell<BridgeManager>,
         /// The cache for remote data.
         remote_cache: OnceCell<RemoteCache>,
         session_changes_handle: RefCell<Option<AbortHandle>>,
@@ -786,6 +802,14 @@ impl Session {
     /// The Matrix client.
     pub(crate) fn client(&self) -> Client {
         self.imp().client().clone()
+    }
+
+    /// The bridges of this session.
+    pub(crate) fn bridges(&self) -> BridgeManager {
+        self.imp()
+            .bridges
+            .get_or_init(|| BridgeManager::new(self))
+            .clone()
     }
 
     /// The cache for remote data.

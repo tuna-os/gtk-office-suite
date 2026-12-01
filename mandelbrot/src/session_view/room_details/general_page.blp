@@ -56,6 +56,115 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
     }
   }
 
+  // What the room is bridged to (#2579).
+  Adw.PreferencesGroup bridge_group {
+    title: _("Bridge");
+    visible: bind template.room as <$Room>.is-bridged;
+
+    Adw.ActionRow {
+      title: _("Network");
+      subtitle: bind template.room as <$Room>.bridge as <$RoomBridge>.network-name;
+      subtitle-selectable: true;
+      styles [
+        "property",
+      ]
+
+      [prefix]
+      $Avatar {
+        size: 32;
+        data: bind template.room as <$Room>.bridge as <$RoomBridge>.network-avatar;
+        accessible-role: presentation;
+      }
+    }
+
+    Adw.ActionRow {
+      title: _("Chat on the Network");
+      subtitle: bind template.room as <$Room>.bridge as <$RoomBridge>.channel-name;
+      subtitle-selectable: true;
+      visible: bind $string_not_empty(template.room as <$Room>.bridge as <$RoomBridge>.channel-name) as <bool>;
+
+      styles [
+        "property",
+      ]
+    }
+
+    Adw.ActionRow {
+      // Translators: The user's own account on the other network that this chat belongs to.
+      title: _("Your Account");
+      subtitle: bind template.room as <$Room>.bridge as <$RoomBridge>.receiver;
+      subtitle-selectable: true;
+      visible: bind $string_not_empty(template.room as <$Room>.bridge as <$RoomBridge>.receiver) as <bool>;
+
+      styles [
+        "property",
+      ]
+    }
+
+    Adw.ActionRow {
+      title: _("Bridge Bot");
+      subtitle: bind template.room as <$Room>.bridge as <$RoomBridge>.bot-id;
+      subtitle-selectable: true;
+
+      styles [
+        "property",
+      ]
+    }
+
+    Adw.ActionRow {
+      title: _("Message Request");
+      subtitle: _("You have not accepted this chat on the other network yet");
+      visible: bind template.room as <$Room>.bridge as <$RoomBridge>.is-message-request;
+
+      [prefix]
+      Gtk.Image {
+        icon-name: "warning-symbolic";
+        accessible-role: presentation;
+      }
+
+      [suffix]
+      Gtk.Button {
+        label: _("Block");
+        valign: center;
+        clicked => $block_bridged_contact() swapped;
+
+        styles [
+          "destructive-action",
+        ]
+      }
+
+      [suffix]
+      Gtk.Button {
+        label: _("Accept");
+        valign: center;
+        clicked => $accept_message_request() swapped;
+
+        styles [
+          "suggested-action",
+        ]
+      }
+    }
+
+    Adw.ActionRow {
+      title: _("Blocked");
+      subtitle: _("You blocked this contact on the other network");
+      visible: bind template.room as <$Room>.bridge as <$RoomBridge>.is-blocked;
+
+      [prefix]
+      Gtk.Image {
+        icon-name: "error-symbolic";
+        accessible-role: presentation;
+      }
+    }
+
+    Adw.ButtonRow {
+      selectable: false;
+      title: _("Open on the Web");
+      end-icon-name: "external-link-symbolic";
+      visible: bind $string_not_empty(template.room as <$Room>.bridge as <$RoomBridge>.external-url) as <bool>;
+      activated => $open_bridge_external_url() swapped;
+    }
+  }
+
   Adw.PreferencesGroup direct_members_group {
     Gtk.ListBox direct_members_list {
       selection-mode: none;

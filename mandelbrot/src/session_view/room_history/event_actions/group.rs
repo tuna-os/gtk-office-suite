@@ -1,8 +1,9 @@
-use std::ops::Deref;
+use std::{ops::Deref, time::Duration};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
+use mandelbrot_bridges::gate::FeatureGate;
 use matrix_sdk_ui::timeline::MembershipChange;
 use ruma::events::{
     AnyMessageLikeEventContent,
@@ -161,10 +162,15 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         let is_from_own_user = event.sender_id() == *own_user_id;
         let permissions = room.permissions();
         let has_event_id = event.event_id().is_some();
+        // What the bridged network supports, if this is a bridged room (#2581).
+        let features = room.bridge_features();
+        let features = features.as_ref();
+        let age = event_age(event);
 
-        // Redact/remove the event.
+        // Redact/remove the event. Our own messages can only be removed for
+        // everyone when the bridged network supports it.
         if has_event_id
-            && ((is_from_own_user && permissions.can_redact_own())
+            && ((is_from_own_user && permissions.can_redact_own() && features.can_delete(age))
                 || permissions.can_redact_other())
         {
             action_group.add_action_entries([gio::ActionEntry::builder("remove")
@@ -181,7 +187,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         }
 
         // Send/redact a reaction.
-        if event.can_be_reacted_to() {
+        if event.can_be_reacted_to() && features.is_none_or(|f| f.reaction.is_usable()) {
             action_group.add_action_entries([
                 gio::ActionEntry::builder("toggle-reaction")
                     .parameter_type(Some(&String::static_variant_type()))
@@ -216,7 +222,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         }
 
         // Reply.
-        if event.can_be_replied_to() {
+        if event.can_be_replied_to() && features.can_reply() {
             action_group.add_action_entries([gio::ActionEntry::builder("reply")
                 .activate(clone!(
                     #[weak(rename_to = imp)]
@@ -250,7 +256,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         //
         // Only offered in the main timeline, the thread panel always replies
         // in its thread.
-        if event.can_be_replied_to() && !event.timeline().is_thread() {
+        if event.can_be_replied_to() && !event.timeline().is_thread() && features.can_thread() {
             action_group.add_action_entries([gio::ActionEntry::builder("reply-in-thread")
                 .activate(clone!(
                     #[weak(rename_to = imp)]
@@ -342,8 +348,13 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                     ))
                     .build()]);
 
-                // Edit message.
-                if has_event_id && is_from_own_user && permissions.can_send_message() {
+                // Edit message, if the bridged network allows editing it.
+                let features = room.bridge_features();
+                if has_event_id
+                    && is_from_own_user
+                    && permissions.can_send_message()
+                    && features.as_ref().can_edit(event_age(event), 0)
+                {
                     action_group.add_action_entries([gio::ActionEntry::builder("edit")
                         .activate(clone!(
                             #[weak(rename_to = imp)]
@@ -714,7 +725,31 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             return;
         };
 
-        if event.room().toggle_reaction(key, &event).await.is_err() {
+        let room = event.room();
+        // Removing our own reaction is always allowed; adding one has to be
+        // something the bridged network accepts (#2581).
+        let already_reacted = event
+            .reactions()
+            .reaction_group_by_key(&key)
+            .is_some_and(|group| group.has_own_user());
+        if !already_reacted && !room.bridge_features().as_ref().can_react(&key) {
+            let network = room
+                .bridge()
+                .map(|bridge| bridge.network_name())
+                .unwrap_or_default();
+            toast!(
+                self.obj(),
+                crate::gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this
+                    // is a variable name.
+                    "This reaction is not supported on {network}",
+                    &[("network", &network)],
+                )
+            );
+            return;
+        }
+
+        if room.toggle_reaction(key, &event).await.is_err() {
             toast!(self.obj(), gettext("Could not toggle reaction"));
         }
     }
@@ -831,4 +866,13 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             toast!(obj, gettext("Could not revoke invite of user"));
         }
     }
+}
+
+/// How long ago `event` was sent.
+fn event_age(event: &Event) -> Duration {
+    let sent_ms = u64::from(event.origin_server_ts().get());
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    Duration::from_millis(now_ms.saturating_sub(sent_ms))
 }

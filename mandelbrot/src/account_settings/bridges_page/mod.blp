@@ -1,0 +1,57 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $BridgesPage: Adw.PreferencesPage {
+  title: _("Bridges");
+  icon-name: "network-workgroup-symbolic";
+  name: "bridges";
+
+  Adw.PreferencesGroup {
+    title: _("Bridges");
+    description: _("Bridges bring chats from other networks, like WhatsApp, Signal or Telegram, into Matrix");
+
+    [header-suffix]
+    Gtk.Box {
+      spacing: 6;
+      valign: center;
+
+      Gtk.Button refresh_button {
+        icon-name: "refresh-symbolic";
+        tooltip-text: _("Refresh");
+        clicked => $refresh() swapped;
+
+        styles [
+          "flat",
+        ]
+      }
+
+      Gtk.Button {
+        icon-name: "add-symbolic";
+        tooltip-text: _("Add Bridge");
+        clicked => $add_bridge() swapped;
+
+        styles [
+          "flat",
+        ]
+      }
+    }
+
+    Gtk.ListBox bridges_list {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+
+    Adw.StatusPage empty_page {
+      icon-name: "network-workgroup-symbolic";
+      title: _("No Bridges");
+      description: _("No bridged chats were found on this account. Add a bridge you run yourself with the + button, or start a chat with a bridge bot.");
+
+      styles [
+        "compact",
+      ]
+    }
+  }
+}

@@ -131,3 +131,8 @@ scrolledwindow.card {
   border: solid var(--accent-bg-color) 2px;
   background-color: var(--accent-bg-color);
 }
+
+/* Logins of a bridge, listed inside its expander row (account settings). */
+.bridge-logins {
+  background: none;
+}

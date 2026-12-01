@@ -59,6 +59,8 @@ mod imp {
         #[template_child]
         thread_indicator_label: TemplateChild<gtk::Label>,
         binding: RefCell<Option<glib::Binding>>,
+        /// The binding of the bridge delivery failure (#2582).
+        bridge_failure_binding: RefCell<Option<glib::Binding>>,
         /// The event that is presented.
         #[property(get, set = Self::set_event, explicit_notify)]
         event: BoundObject<Event>,
@@ -137,6 +139,9 @@ mod imp {
             if let Some(binding) = self.binding.take() {
                 binding.unbind();
             }
+            if let Some(binding) = self.bridge_failure_binding.take() {
+                binding.unbind();
+            }
 
             let sender = event.sender();
             self.display_name.set_sender(Some(sender));
@@ -147,6 +152,12 @@ mod imp {
                 .build();
 
             self.binding.replace(Some(state_binding));
+            self.bridge_failure_binding.replace(Some(
+                event
+                    .bind_property("bridge-failure", &*self.message_state, "error-text")
+                    .sync_create()
+                    .build(),
+            ));
 
             let header_state_handler = event.connect_header_state_notify(clone!(
                 #[weak(rename_to = imp)]

@@ -33,6 +33,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use tracing::{debug, error, warn};
 
 mod aliases;
+mod bridge;
 mod category;
 mod highlight_flags;
 mod join_rule;
@@ -45,6 +46,7 @@ mod typing_list;
 
 pub(crate) use self::{
     aliases::{AddAltAliasError, RegisterLocalAliasError, RoomAliases},
+    bridge::RoomBridge,
     category::{RoomCategory, TargetRoomCategory},
     highlight_flags::HighlightFlags,
     join_rule::{JoinRule, JoinRuleValue},
@@ -82,6 +84,7 @@ mod imp {
 
     use super::*;
 
+    mod bridge_sync;
     mod info_sync;
 
     #[derive(Default, glib::Properties)]
@@ -236,6 +239,24 @@ mod imp {
         /// Whether this is a call room as defined by [MSC3417](https://github.com/matrix-org/matrix-spec-proposals/pull/3417)
         #[property(get = Self::is_call)]
         is_call: PhantomData<bool>,
+        /// What this room is bridged to, if it is bridged to another network
+        /// (`m.bridge` / `uk.half-shot.bridge` state).
+        #[property(get, nullable)]
+        bridge: RefCell<Option<RoomBridge>>,
+        /// Whether this room is bridged to another network.
+        #[property(get = Self::is_bridged)]
+        is_bridged: PhantomData<bool>,
+        /// The handler for bridge state events.
+        bridge_drop_guard: OnceCell<EventHandlerDropGuard>,
+        /// The handler for bridge delivery statuses.
+        bridge_status_drop_guard: OnceCell<EventHandlerDropGuard>,
+        /// What the bridged network supports in this room
+        /// (`com.beeper.room_features`), if the bridge says.
+        bridge_features: RefCell<Option<mandelbrot_bridges::room::RoomFeatures>>,
+        /// The latest bridge delivery status of our events, by event ID.
+        bridge_statuses: RefCell<
+            std::collections::HashMap<OwnedEventId, mandelbrot_bridges::room::MessageSendStatus>,
+        >,
     }
 
     #[glib::object_subclass]
@@ -278,6 +299,7 @@ mod imp {
             self.join_rule.init(&obj);
             self.set_up_typing();
             self.watch_send_queue();
+            self.watch_bridge_state();
 
             spawn!(
                 glib::Priority::DEFAULT_IDLE,
@@ -287,6 +309,7 @@ mod imp {
                     async move {
                         imp.update_with_room_info(imp.matrix_room().clone_info())
                             .await;
+                        imp.load_bridge_info().await;
                         imp.watch_room_info();
 
                         imp.is_room_info_initialized.set(true);
@@ -2165,6 +2188,20 @@ impl Room {
     }
 
     /// Update the successor of this room.
+    /// What the bridged network supports in this room, if this is a bridged
+    /// room whose bridge says. `None` means no known limits.
+    pub(crate) fn bridge_features(&self) -> Option<mandelbrot_bridges::room::RoomFeatures> {
+        self.imp().bridge_features()
+    }
+
+    /// The latest bridge delivery status of `event_id`, if any.
+    pub(crate) fn bridge_status(
+        &self,
+        event_id: &EventId,
+    ) -> Option<mandelbrot_bridges::room::MessageSendStatus> {
+        self.imp().bridge_status(event_id)
+    }
+
     pub(crate) fn update_successor(&self) {
         self.imp().update_successor();
     }

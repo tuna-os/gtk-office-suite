@@ -113,6 +113,10 @@ mod imp {
         /// The state of this event.
         #[property(get, builder(MessageState::default()))]
         state: Cell<MessageState>,
+        /// Why the bridge could not deliver this event to the other network,
+        /// or an empty string.
+        #[property(get)]
+        bridge_failure: RefCell<String>,
         /// Whether this event was edited.
         #[property(get = Self::is_edited)]
         is_edited: PhantomData<bool>,
@@ -227,7 +231,7 @@ mod imp {
                 obj.notify_latest_edit_formatted_timestamp();
             }
 
-            self.update_state();
+            self.update_bridge_status();
             obj.emit_by_name::<()>("item-changed", &[]);
         }
 
@@ -340,11 +344,46 @@ mod imp {
                 }
             }
 
+            // A bridged network that rejected our message (#2582).
+            if let Some(status) = self.bridge_status() {
+                use mandelbrot_bridges::room::MessageSendStatusKind;
+                match status.status {
+                    MessageSendStatusKind::FailPermanent => return MessageState::PermanentError,
+                    MessageSendStatusKind::FailRetriable => {
+                        return MessageState::RecoverableError;
+                    }
+                    _ => {}
+                }
+            }
+
             if item.content().is_edited() {
                 MessageState::Edited
             } else {
                 MessageState::None
             }
+        }
+
+        /// The bridge delivery status of this event, if it is ours.
+        fn bridge_status(&self) -> Option<mandelbrot_bridges::room::MessageSendStatus> {
+            let item = self.item();
+            if !item.is_own() {
+                return None;
+            }
+            let event_id = item.event_id()?;
+            self.obj().room().bridge_status(event_id)
+        }
+
+        /// Refresh from the bridge delivery status.
+        pub(super) fn update_bridge_status(&self) {
+            let failure = self
+                .bridge_status()
+                .and_then(|status| status.failure_text())
+                .unwrap_or_default();
+            if *self.bridge_failure.borrow() != failure {
+                self.bridge_failure.replace(failure);
+                self.obj().notify_bridge_failure();
+            }
+            self.update_state();
         }
 
         /// Update the state of this event.
@@ -539,6 +578,11 @@ impl Event {
                 item.event_id().is_some_and(|id| id == event_id)
             }
         }
+    }
+
+    /// Refresh this event from its bridge delivery status.
+    pub(crate) fn update_bridge_status(&self) {
+        self.imp().update_bridge_status();
     }
 
     /// The permanent global ID of this event, if it has been received from the

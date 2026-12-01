@@ -30,7 +30,7 @@ use crate::{
     prelude::*,
     session::{
         HistoryVisibilityValue, Member, MemberList, MembershipListKind, NotificationsRoomSetting,
-        Room, RoomCategory,
+        Room, RoomBridge, RoomCategory,
     },
     spawn, spawn_tokio, toast,
     utils::{BoundObjectWeakRef, TemplateCallbacks, expression, matrix::MatrixIdUri},
@@ -133,6 +133,7 @@ mod imp {
 
         fn class_init(klass: &mut Self::Class) {
             CopyableRow::ensure_type();
+            RoomBridge::ensure_type();
 
             Self::bind_template(klass);
             Self::bind_template_callbacks(klass);
@@ -772,6 +773,61 @@ mod imp {
         fn remove_alt_aliases_rows(&self) {
             for row in self.alt_aliases_rows.take() {
                 self.addresses_group.remove(&row);
+            }
+        }
+
+        /// Accept a message request on the bridged network (#2594).
+        #[template_callback]
+        async fn accept_message_request(&self) {
+            self.send_bridge_action("com.beeper.accept_message_request", serde_json::json!({}))
+                .await;
+        }
+
+        /// Block the other side on the bridged network (#2594).
+        #[template_callback]
+        async fn block_bridged_contact(&self) {
+            self.send_bridge_action(
+                "com.beeper.block_user",
+                serde_json::json!({ "block": true }),
+            )
+            .await;
+        }
+
+        /// Send a Beeper room action event that the bridge forwards to the
+        /// network.
+        async fn send_bridge_action(&self, event_type: &'static str, content: serde_json::Value) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let matrix_room = room.matrix_room().clone();
+            let handle =
+                spawn_tokio!(async move { matrix_room.send_raw(event_type, content).await });
+            if let Err(error) = handle.await.expect("task was not aborted") {
+                error!("Could not send {event_type}: {error}");
+                toast!(
+                    self.obj(),
+                    gettext("Could not send the request to the bridge")
+                );
+            }
+        }
+
+        /// Open the bridged chat or network in the browser.
+        #[template_callback]
+        async fn open_bridge_external_url(&self) {
+            let Some(url) = self
+                .room
+                .obj()
+                .and_then(|room| room.bridge())
+                .and_then(|bridge| bridge.external_url())
+            else {
+                return;
+            };
+
+            if let Err(error) = gtk::UriLauncher::new(&url)
+                .launch_future(self.obj().root().and_downcast_ref::<gtk::Window>())
+                .await
+            {
+                error!("Could not open bridged chat URL: {error}");
             }
         }
 
