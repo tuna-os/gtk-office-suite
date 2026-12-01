@@ -1450,8 +1450,13 @@ pub(super) fn read_sheet_props_from_ods_within(
                 // repeated run of empty cells is how ODF says "the rest of
                 // the row/sheet", and styling each would allocate for
                 // cells nobody has.
+                // A short run (a few columns on a few rows) is a styled
+                // block such as a border under a header, not "the rest of
+                // the sheet", so it is styled too; the bound keeps the
+                // allocation small.
                 let has_value = tag.contains("office:value-type=");
-                if has_value || (crepeat == 1 && repeat == 1) {
+                let short_run = crepeat * repeat <= MAX_STYLED_EMPTY_RUN;
+                if has_value || short_run {
                     for column in c..(c + crepeat).min(max_cols) {
                         let style_name = xml_attr(tag, "table:style-name").or_else(|| col_cell_style.get(&column).copied());
                         let Some(x) = style_name.and_then(|n| cell_styles.get(n)) else { continue };
@@ -1476,6 +1481,9 @@ pub(super) fn read_sheet_props_from_ods_within(
     }
     out
 }
+
+/// Largest run of empty cells (columns x rows) that still gets its style.
+const MAX_STYLED_EMPTY_RUN: usize = 16;
 
 #[cfg(test)]
 mod odf_tests {
@@ -1735,6 +1743,31 @@ Due &lt;Friday&gt;</t></r></text></comment>
         assert_eq!(b.style.fill, Some(crate::style::Rgb(0xC6, 0xEF, 0xCE)));
         assert_eq!(b.border.top, BorderStyle::Solid);
         assert_eq!(styles.len(), 2, "the repeated empty run is not expanded: {styles:?}");
+    }
+
+    /// A short run of empty styled cells (a border under a header) keeps
+    /// its style; only long runs are skipped.
+    #[test]
+    fn short_styled_empty_runs_keep_their_border() {
+        use crate::sheet::BorderStyle;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("short.ods");
+        write_ods_fixture(
+            &path,
+            "<office:automatic-styles>\
+             <style:style style:name=\"ce14\" style:family=\"table-cell\">\
+             <style:table-cell-properties fo:border-top=\"0.74pt solid #000000\"/></style:style>\
+             </office:automatic-styles>\
+             <office:body><office:spreadsheet><table:table table:name=\"S\">\
+             <table:table-row>\
+             <table:table-cell table:style-name=\"ce14\" table:number-columns-repeated=\"2\"/>\
+             </table:table-row>\
+             </table:table></office:spreadsheet></office:body>",
+        );
+        let props = read_sheet_props_from_ods(path.to_str().unwrap());
+        let styles = &props["S"].cell_styles;
+        assert_eq!(styles.len(), 2, "{styles:?}");
+        assert_eq!(styles[1].2.border.top, BorderStyle::Solid);
     }
 
     /// A merge is written as a span on its anchor and `covered-table-cell`
