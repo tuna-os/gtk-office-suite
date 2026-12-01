@@ -1,0 +1,252 @@
+# Spec: bridges and Beeper in Mandelbrot
+
+Status: draft spec, 2026-12-01. Tracking: epic #2577; requirements R1–R20
+below are issues #2578–#2597 in order.
+
+## 1. Goal
+
+Mandelbrot is a GNOME-native, fully featured Matrix client that is part of the
+office suite. That stays the first goal. The second goal: make it a
+first-class client for accounts full of **bridged chats** (WhatsApp, Signal,
+Telegram, Instagram, Messenger, Google Messages, Discord, Slack, LinkedIn, IRC,
+and so on), in all three setups:
+
+| Setup | Homeserver | Bridges | What's special |
+|---|---|---|---|
+| **Self-hosted** | Synapse / continuwuity / … | mautrix bridges the user runs | Provisioning URL is per bridge and must be configured; shared-secret or Matrix-auth |
+| **Beeper cloud** | `matrix.beeper.com` (hungryserv) | Beeper-run bridges | Login is Beeper's email-code flow; bridge list from `api.beeper.com/whoami` |
+| **Beeper + self-hosted bridges** | `matrix.beeper.com` | User runs bridges registered with Beeper (`bbctl`) | Same as cloud, plus registration management |
+
+Everything must fall back to plain Matrix: with no bridges, no UI described
+here appears.
+
+### Non-goals
+* Running bridges inside Mandelbrot, or installing them on a server. (Phase 4
+  helps *register* a self-hosted bridge with Beeper; it does not run it.)
+* `client_http` / `webauthn` / websocket login steps (bridges only send them
+  to clients that advertise the capability; we don't, at first).
+* Beeper's proprietary on-device bridges (iMessage via Mac, etc.).
+
+## 2. Principles
+
+* **P1. Standard first, vendor second.** Anything a self-hosted mautrix bridge
+  exposes works on any homeserver. Beeper specifics layer on top.
+* **P2. The bot chat always works.** Every bridge, mautrix or not, can be
+  driven by talking to its bot. Native UI is an upgrade, never a replacement.
+* **P3. No access-token sprawl.** The bridgev2 provisioning API accepts Matrix
+  OpenID tokens (`Authorization: Bearer openid:<token>`, verified by the
+  bridge over federation). Mandelbrot sends those, never the access token.
+* **P4. Protocol logic is GTK-free.** Wire types and HTTP clients live in the
+  `mandelbrot-bridges` crate (`bridges/`), like `matrixrtc/`: unit-tested on
+  the host, no GTK, no matrix-sdk `Client`. The app injects the HTTP client
+  (`matrix_sdk::reqwest`) and tokens.
+* **P5. Don't promise what the network can't do.** If room features say the
+  network drops edits, the edit action isn't offered.
+
+## 3. Protocol surface
+
+### 3.1 In-room metadata (any bridge, read from sync)
+
+| Event | Kind | Used for |
+|---|---|---|
+| `m.bridge`, `uk.half-shot.bridge` (MSC2346) | state | Network name and icon, bridge bot, remote chat, `com.beeper.room_type{,.v2}`, message-request and blocked flags |
+| `com.beeper.room_features` | state | Network capabilities: formatting, files per msgtype/MIME with max size, reply, edit (+max age/count), delete, reaction (+count, allowed set), thread, poll, location, read receipts, typing, archive, mark unread, delete chat |
+| `com.beeper.message_send_status` | message | Delivery of our own events: `SUCCESS` / `PENDING` / `FAIL_RETRIABLE` / `FAIL_PERMANENT` + reason, `delivered_to_users` |
+| `com.beeper.disappearing_timer` | state + content | Disappearing messages (`after_read` / `after_send`, ms) |
+| `com.beeper.per_message_profile` | content | Per-message name/avatar (relay mode, webhooks) |
+| `com.beeper.linkpreviews` (MSC4095) | content | Bundled link previews |
+| `com.beeper.delete_chat`, `.accept_message_request`, `.block_user` | message | Room actions forwarded to the network |
+| `m.marked_unread`, `com.beeper.mute` | account data | Inbox state |
+| `com.beeper.bridge.*` profile fields (MSC4133) | profile | Identify ghosts and bridge bots (`is_bridge_bot`, `network`, `identifiers`) |
+
+MSS `error` / `internal_error` are for bug reports and must not be shown
+(mautrix guidance); only `message` and our own text for `reason`.
+
+### 3.2 bridgev2 provisioning API
+
+Base: `<endpoint>/_matrix/provision/v3`, query `user_id=<mxid>` on every call.
+
+| Call | Purpose |
+|---|---|
+| `GET whoami` | Network (name, icon, URL, id), login flows, bot, command prefix, management room, logins (id, name, remote profile, live `BridgeState`, space room) |
+| `GET login/flows` | Flows (id, name, description) |
+| `POST login/start/{flow}` (`?login_id=` to re-login) | Starts a process → first step |
+| `POST login/step/{process}/{step}/{type}?txn_id=` | Submits a step. `user_input`/`cookies`: JSON map of field id → string; `display_and_wait`: empty (long poll) |
+| `POST login/step/{process}/{step}/cancel` | Go back from a cancellable step |
+| `POST login/cancel/{process}` | Abort |
+| `POST logout/{login}` | Log out a login |
+| `GET logins` | Login IDs |
+| `GET contacts`, `POST search_users` | Contacts / search → `{id, name, avatar_url, identifiers, mxid, dm_room_mxid}` |
+| `GET resolve_identifier/{id}`, `POST create_dm/{id}` | Phone number, username… → contact / DM room |
+| `POST create_group/{type}` | Create a remote group |
+| `GET capabilities` | Provisioning capabilities (group types, …) |
+
+Steps: `user_input` (fields: username, password, phone_number, email,
+2fa_code, token, url, domain, select, captcha_code; with name, description,
+placeholder, default, pattern, optional, options, autofill domain;
+attachments), `display_and_wait` (qr / emoji / code / nothing, `image_url`,
+`can_cancel`), `cookies` (url, user_agent, initial_cookies, fields with sources
+`cookie` / `local_storage` / `request_header` / `request_body` /
+`redirect_url` / `special`, `extract_js`, `wait_for_url_pattern`), `complete`
+(`user_login_id`).
+
+v4 sends text as `{key,text,params}` objects; v3 as strings. We call v3
+(every deployed bridgev2 has it) and parse both.
+
+`BridgeState.state_event`: `CONNECTED`, `CONNECTING`, `BACKFILLING`,
+`TRANSIENT_DISCONNECT`, `BAD_CREDENTIALS`, `LOGGED_OUT`, `UNKNOWN_ERROR`
+(+ global `STARTING`, `UNCONFIGURED`, `RUNNING`, `BRIDGE_UNREACHABLE`), with
+`user_action` `RELOGIN` / `RESTART` / `OPEN_NATIVE`.
+
+Error codes worth special handling: `FI.MAU.BRIDGE.TOO_MANY_LOGINS`,
+`FI.MAU.BRIDGE.LOGIN_LOST` (bridge restarted mid-login → restart flow),
+`FI.MAU.BRIDGE.LOGIN_ALREADY_FINISHED`, `M_FORBIDDEN` "matrix auth is
+disabled" (→ tell the user to set `provisioning.allow_matrix_auth: true` or
+use bot mode).
+
+### 3.3 Bot commands
+
+Management room = DM with the bridge bot (`whoami.management_room` when
+known). bridgev2 commands (`bridges/src/commands.rs`): `help`, `login [flow]`,
+`relogin`, `logout <id>`, `list-logins`, `search <query>`, `start-chat <id>`,
+`resolve-identifier`, `create-group`, `sync-portal`, `set-relay` /
+`unset-relay`, `login-matrix` / `ping-matrix` / `logout-matrix` (double
+puppet), `delete-portal`, `version`, `cancel`. Legacy bridges and non-mautrix bridges have their
+own sets; the palette shows `help` output for those.
+
+### 3.4 Beeper account API (`api.<domain>`, default `beeper.com`)
+
+| Call | Auth | Purpose |
+|---|---|---|
+| `POST /user/login` `{}` | private-API bearer | → `{request, type[], expires}` |
+| `POST /user/login/email` `{request, email}` | private-API bearer | Sends the code |
+| `POST /user/login/response` `{request, response: code}` | private-API bearer | → `{token (JWT), whoami}`; 403 + `retries` on wrong code |
+| Matrix `POST /login` `{type: "org.matrix.login.jwt", token}` on `matrix.<domain>` | — | Normal Matrix session |
+| `GET /whoami` | Matrix access token | `user.bridges{name → {version, bridgeState, remoteState{login → BridgeState}}}`, `user.hungryserv`, `userInfo{username, email, supportRoomId, hungryUrl, isUserBridgeChangesLocked, …}` |
+| `DELETE /bridge/{name}` | access token | Remove a self-hosted bridge |
+| hungryserv `…/_matrix/asmux/mxauth/appservice/{user}/{bridge}` PUT/GET/DELETE | access token | Register / read / remove a self-hosted bridge appservice (`bbctl register`) |
+
+**This is a private Beeper API.** Beeper's own open-source `bbctl` uses it
+with the bearer `BEEPER-PRIVATE-API-PLEASE-DONT-USE`. Decision (2026-12-01):
+use it, because it is the only way a Beeper account signs in from a
+third-party client; label the login "unofficial"; keep it in one module
+(`bridges/src/beeper.rs`) so a change on Beeper's side is contained.
+
+## 4. Requirements
+
+IDs are referenced by the epic's child issues.
+
+### Phase 1: bridge awareness (any homeserver)
+* **R1 crate.** `mandelbrot-bridges` with the wire types of §3, provisioning
+  and Beeper clients, endpoint validation, and tests against mautrix-shaped
+  fixtures and a local mock server. Built and tested in CI like `matrixrtc/`.
+* **R2 room bridge info.** `Room` exposes `bridge-info` (§3.1, `m.bridge`
+  preferred over `uk.half-shot.bridge`, updated from state). Sidebar rows
+  show the network icon; room details has a "Bridge" group (network,
+  remote chat, bot, receiver account, open external URL, message request /
+  blocked state).
+* **R3 network filters.** The room list can be filtered by network; bridge
+  bot management rooms can be grouped under "Bridges" rather than mixed into
+  DMs.
+* **R4 room features.** When `com.beeper.room_features` is present, the
+  composer and message menus hide or disable reply, edit (respecting max
+  age/count), delete, react (and restrict the picker to `allowed_reactions`),
+  thread, poll, location, attachments by type/MIME, and warn on file size or
+  text length over limit. No event → no limits.
+* **R5 delivery status.** Own messages show bridge delivery from MSS events:
+  sending / delivered to `<network>` / failed with reason, plus retry for
+  `FAIL_RETRIABLE`. Hidden in rooms without a bridge.
+* **R6 bridged content.** Per-message profiles (sender name/avatar override,
+  with the real sender in a tooltip), bundled link previews (no client fetch,
+  respects encrypted images), Beeper action messages for calls.
+* **R7 disappearing messages.** Room details show and (if allowed) set the
+  timer; messages show a countdown icon.
+
+### Phase 2: bridge management (self-hosted and Beeper)
+* **R8 bridges page.** Account settings → Bridges: one row per bridge, found
+  from (a) bridge bots in `m.bridge` events, (b) configured endpoints, (c)
+  Beeper whoami. Each row: network icon/name, overall state, logins with
+  per-login state and remote profile, actions (add login, re-login on
+  `BAD_CREDENTIALS`/`RELOGIN`, log out, open bot chat, configure endpoint).
+* **R9 endpoint config + auth.** Per-bridge provisioning URL in account data
+  `org.tunaos.mandelbrot.bridges` (`{bridges: {<bot mxid>: {provisioning_url}}}`),
+  validated (https or loopback, no credentials). Requests use a fresh OpenID
+  token (`openid:` scheme), cached until expiry. Never the access token.
+  Shared-secret auth is out of scope.
+* **R10 login wizard.** AdwDialog + NavigationView: flow picker → steps.
+  `user_input` → entry/password/combo rows with patterns, optional, defaults;
+  `display_and_wait` → QR (local render from `data`, or `image_url` via the
+  media path), emoji, code, with spinner, long-poll loop, and cancel;
+  errors mapped per §3.2; `complete` → refresh the bridge row.
+* **R11 cookie login.** WebKitGTK 6 sign-in window with an ephemeral
+  `NetworkSession`, `initial_cookies`, custom user agent, extraction from
+  cookies, local storage, `extract_js`, request headers/bodies, redirect URLs;
+  closes on `wait_for_url_pattern` or when all required fields are found.
+  The session data is destroyed afterwards. Adds `webkit6` to the build and
+  manifests (it's in the GNOME runtime).
+* **R12 start chats through bridges.** New-chat dialog gets a network picker;
+  for a bridge it offers contacts, search, and resolve identifier (phone,
+  username) → `create_dm`, and "new group" → `create_group`. Opens the
+  resulting room.
+* **R13 bot-command mode.** In a management room, a command palette above
+  the composer with the known commands for the bridge, `help` on first open,
+  and the bot's replies rendered normally. Used for bridges without a
+  provisioning endpoint.
+* **R14 e2e stack.** `tests/e2e/bridges/`: compose file with Synapse + a
+  mautrix-go dummy bridge (`bridgev2` example connector) with
+  `allow_matrix_auth`; a test drives the crate's client through whoami, a
+  user_input login, a display_and_wait login, contacts and create_dm. Runs
+  in CI.
+
+### Phase 3: Beeper account
+* **R15 Beeper sign-in.** Login page option "Sign in with Beeper
+  (unofficial)": email → code → JWT → Matrix login. Shows remaining retries;
+  handles expiry by restarting.
+* **R16 Beeper bridges.** For sessions on a Beeper homeserver, the Bridges
+  page uses `/whoami` for the bridge list and states (cloud and self-hosted),
+  links the support room, and respects `isUserBridgeChangesLocked`. Find and
+  document how a third-party client reaches Beeper bridges' provisioning
+  (hungryserv-routed or bot-only); implement it or fall back to bot mode.
+* **R17 inbox.** Archive (low priority + `com.beeper.inbox` semantics if
+  present), mark unread, mute (`com.beeper.mute`), message requests
+  (accept / block / delete), delete chat (`com.beeper.delete_chat`), each
+  shown only when room features allow it.
+* **R18 Beeper compatibility audit.** On a real Beeper account, check
+  sliding sync, encryption/backup, key requests, media (authenticated media),
+  receipts and typing, and file one issue per gap.
+
+### Phase 4: self-hoster tools
+* **R19 self-hosted bridge registration (Beeper).** `bbctl register`
+  equivalent: pick bridge type and name, call hungryserv appservice
+  registration, show the registration/config values to copy; list and
+  delete registrations.
+* **R20 bridge admin helpers.** Bridge health (`version`, state timestamps,
+  `list-logins`), relay mode (`set-relay`), double puppeting (`login-matrix`),
+  via provisioning where possible, otherwise bot commands.
+
+## 5. Security
+
+* Provisioning URLs are user input: https or loopback only, no userinfo, no
+  redirects followed with auth headers (reqwest client with redirects off).
+* OpenID tokens only (P3). If a bridge only accepts the shared secret,
+  bot mode.
+* Cookie login runs third-party sites: ephemeral website data per login,
+  no access to the app's network session, cookies passed only to the bridge
+  that asked, and memory cleared afterwards.
+* Beeper JWT and codes are never logged; the JWT is used once.
+* MSS `error` / `internal_error` are never shown (may leak internals).
+
+## 6. Testing
+
+* Crate: unit tests with fixtures shaped like mautrix-go's JSON, and HTTP
+  tests against an in-process mock server.
+* App: room-features gating and MSS mapping as model tests; UI flows
+  covered in the existing GUI test approach where possible.
+* Live: the R14 stack in CI; R18 by hand against a Beeper account.
+
+## 7. Open questions
+
+* Q1. How do Beeper clients reach cloud bridges' provisioning API? (R16)
+* Q2. Should configured endpoints be discoverable via a `.well-known`
+  extension so admins can publish them once for all users? Proposal later
+  as an MSC-style note if R9 proves the need.

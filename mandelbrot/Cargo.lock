@@ -3279,6 +3279,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mandelbrot-bridges"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.13.5",
+ "ruma",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "mandelbrot-matrixrtc"
 version = "0.1.0"
 dependencies = [

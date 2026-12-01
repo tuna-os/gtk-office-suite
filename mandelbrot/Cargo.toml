@@ -15,6 +15,9 @@ publish = false
 # development profile) is not a dependency and keeps its own lockfile; without
 # the exclude, cargo refuses to build it inside this workspace.
 [workspace]
+# mandelbrot-bridges (bridges/) is a member so its tests run from this
+# workspace before the app depends on it.
+members = ["bridges"]
 exclude = ["hooks/checks"]
 
 [package.metadata.cargo-machete]

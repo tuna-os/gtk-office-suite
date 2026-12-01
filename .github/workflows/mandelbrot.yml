@@ -61,7 +61,7 @@ jobs:
   matrixrtc:
     needs: changes
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
-    name: Mandelbrot MatrixRTC engine (clippy, tests)
+    name: Mandelbrot MatrixRTC engine and bridges crate (clippy, tests)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
@@ -71,6 +71,12 @@ jobs:
         run: cargo clippy --manifest-path mandelbrot/matrixrtc/Cargo.toml --all-targets -- -D warnings
       - name: tests
         run: cargo test --manifest-path mandelbrot/matrixrtc/Cargo.toml
+      # mandelbrot-bridges (mandelbrot/bridges/, epic #2577): GTK-free like
+      # matrixrtc, so it builds and tests without the app's system libraries.
+      - name: bridges clippy
+        run: cargo clippy --manifest-path mandelbrot/bridges/Cargo.toml --all-targets -- -D warnings
+      - name: bridges tests
+        run: cargo test --manifest-path mandelbrot/bridges/Cargo.toml
 
   # mandelbrot/Cargo.lock against mandelbrot/deny.toml: the check
   # mandelbrot/hooks/checks runs before a commit (`cargo deny --all-features

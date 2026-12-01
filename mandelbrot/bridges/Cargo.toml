@@ -1,0 +1,29 @@
+[package]
+name = "mandelbrot-bridges"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "GPL-3.0-or-later"
+description = "Matrix bridge (mautrix bridgev2) and Beeper protocol types and clients for Mandelbrot"
+
+[dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+url = "2"
+
+[dependencies.ruma]
+version = "0.17"
+features = ["events"]
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "net", "io-util", "rt", "rt-multi-thread"] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+doc_markdown = "allow"
+missing_errors_doc = "allow"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"

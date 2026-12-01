@@ -1,0 +1,892 @@
+//! The mautrix bridgev2 provisioning API (`/_matrix/provision/v3`).
+//!
+//! Authentication is always a Matrix OpenID token (`Bearer openid:<token>`),
+//! which the bridge verifies over federation; this client has no way to send
+//! an access token, by design. Get one with
+//! `POST /_matrix/client/v3/user/{userId}/openid/request_token` and make a new
+//! client when it expires.
+
+use std::{collections::BTreeMap, time::Duration};
+
+use reqwest::{Method, RequestBuilder};
+use ruma::{OwnedRoomId, OwnedUserId, UserId};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use url::Url;
+
+use crate::{LocalizedText, Result, endpoint, error::decode, state::BridgeState};
+
+/// How long to wait for a `display_and_wait` step (the user scanning a QR
+/// code). The bridge itself times out the login before this.
+pub const LONG_POLL_TIMEOUT: Duration = Duration::from_mins(10);
+
+/// Timeout for every other call.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Builds the HTTP client to use for bridge and Beeper calls: no redirects
+/// (an `Authorization` header must not follow one to another host), rustls.
+///
+/// # Panics
+///
+/// Never in practice: the configuration is static.
+pub fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("Mandelbrot/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .expect("static client configuration is valid")
+}
+
+/// The bridge network, as `whoami` describes it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct BridgeName {
+    /// Display name, e.g. `WhatsApp`.
+    #[serde(default, rename = "displayname")]
+    pub display_name: String,
+    /// Website of the network.
+    #[serde(default)]
+    pub network_url: String,
+    /// `mxc://` icon.
+    #[serde(default)]
+    pub network_icon: String,
+    /// Network identifier, e.g. `whatsapp`.
+    #[serde(default)]
+    pub network_id: String,
+    /// Bridge software identifier.
+    #[serde(default)]
+    pub beeper_bridge_type: String,
+}
+
+/// A way to log in.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct LoginFlow {
+    /// The flow ID to pass to `login/start`.
+    pub id: String,
+    /// Name to show.
+    #[serde(default)]
+    pub name: LocalizedText,
+    /// Longer description.
+    #[serde(default)]
+    pub description: LocalizedText,
+    /// Client capabilities the flow needs; skip flows that need any we lack.
+    #[serde(default)]
+    pub required_client_capabilities: Vec<String>,
+}
+
+impl LoginFlow {
+    /// Whether this client can complete the flow: it advertises no extra
+    /// capabilities, so only flows that need none qualify.
+    pub fn is_supported(&self) -> bool {
+        self.required_client_capabilities.is_empty()
+    }
+}
+
+/// One login of the user on the bridge.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct WhoamiLogin {
+    /// The login ID, for `logout` and re-login.
+    pub id: String,
+    /// Name to show.
+    #[serde(default)]
+    pub name: String,
+    /// Current state.
+    pub state: BridgeState,
+    /// The remote account.
+    #[serde(default)]
+    pub profile: crate::state::RemoteProfile,
+    /// The Matrix space holding this login's chats.
+    #[serde(default)]
+    pub space_room: Option<OwnedRoomId>,
+}
+
+/// `GET /v3/whoami`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Whoami {
+    /// The network.
+    pub network: BridgeName,
+    /// Available login flows.
+    #[serde(default)]
+    pub login_flows: Vec<LoginFlow>,
+    /// The homeserver domain the bridge serves.
+    #[serde(default)]
+    pub homeserver: String,
+    /// The bridge bot.
+    pub bridge_bot: OwnedUserId,
+    /// Prefix for bot commands outside the management room (`!wa`).
+    #[serde(default)]
+    pub command_prefix: String,
+    /// The user's management room with the bot.
+    #[serde(default)]
+    pub management_room: Option<OwnedRoomId>,
+    /// The user's logins.
+    #[serde(default)]
+    pub logins: Vec<WhoamiLogin>,
+}
+
+open_string_enum! {
+    /// The type of a login step.
+    pub enum LoginStepType {
+        /// Fill in a form.
+        UserInput => "user_input",
+        /// Sign in on a website and extract cookies.
+        Cookies => "cookies",
+        /// Show something (QR, emoji, code) and wait.
+        DisplayAndWait => "display_and_wait",
+        /// Proxied HTTP requests (needs a client capability).
+        ClientHttp => "client_http",
+        /// WebAuthn (needs a client capability).
+        WebAuthn => "webauthn",
+        /// Done.
+        Complete => "complete",
+    }
+}
+
+open_string_enum! {
+    /// What a `display_and_wait` step shows.
+    pub enum DisplayType {
+        /// A QR code of `data`.
+        Qr => "qr",
+        /// An emoji.
+        Emoji => "emoji",
+        /// A text code.
+        Code => "code",
+        /// Nothing; just wait.
+        Nothing => "nothing",
+    }
+}
+
+/// Parameters of a `display_and_wait` step.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct DisplayAndWait {
+    /// What to show.
+    #[serde(rename = "type")]
+    pub kind: DisplayType,
+    /// The QR payload, emoji or code.
+    #[serde(default)]
+    pub data: Option<String>,
+    /// An image of it, preferred over rendering `data` when present.
+    #[serde(default)]
+    pub image_url: Option<String>,
+    /// Whether the user can go back.
+    #[serde(default)]
+    pub can_cancel: bool,
+}
+
+open_string_enum! {
+    /// Input hint of a form field.
+    pub enum InputFieldType {
+        /// Username.
+        Username => "username",
+        /// Password.
+        Password => "password",
+        /// Phone number.
+        PhoneNumber => "phone_number",
+        /// Email.
+        Email => "email",
+        /// Two-factor code.
+        TwoFactorCode => "2fa_code",
+        /// Token.
+        Token => "token",
+        /// URL.
+        Url => "url",
+        /// Domain.
+        Domain => "domain",
+        /// One of `options`.
+        Select => "select",
+        /// Captcha answer.
+        CaptchaCode => "captcha_code",
+    }
+}
+
+/// An option of a select field. v3 sends bare strings.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct InputOption {
+    /// Submitted value.
+    pub value: String,
+    /// Shown label.
+    pub label: LocalizedText,
+}
+
+impl<'de> Deserialize<'de> for InputOption {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Plain(String),
+            Full { value: String, label: LocalizedText },
+        }
+        Ok(match Wire::deserialize(d)? {
+            Wire::Plain(value) => Self {
+                label: LocalizedText::plain(value.clone()),
+                value,
+            },
+            Wire::Full { value, label } => Self { value, label },
+        })
+    }
+}
+
+/// A form field of a `user_input` step.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct InputField {
+    /// Input hint.
+    #[serde(rename = "type")]
+    pub kind: InputFieldType,
+    /// Key in the submitted map.
+    pub id: String,
+    /// Label.
+    #[serde(default)]
+    pub name: LocalizedText,
+    /// Help text.
+    #[serde(default)]
+    pub description: LocalizedText,
+    /// Pre-filled value.
+    #[serde(default)]
+    pub default_value: Option<String>,
+    /// Placeholder.
+    #[serde(default)]
+    pub placeholder: Option<LocalizedText>,
+    /// Domain for password-manager autofill.
+    #[serde(default)]
+    pub autofill_domain: Option<String>,
+    /// Whether the field can be left empty.
+    #[serde(default)]
+    pub optional: bool,
+    /// Regex the value must match.
+    #[serde(default)]
+    pub pattern: Option<String>,
+    /// Minimum length.
+    #[serde(default)]
+    pub min_length: Option<u32>,
+    /// Maximum length.
+    #[serde(default)]
+    pub max_length: Option<u32>,
+    /// Options of a select field.
+    #[serde(default)]
+    pub options: Vec<InputOption>,
+}
+
+/// An attachment shown with a `user_input` step (e.g. a captcha image).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct InputAttachment {
+    /// Matrix msgtype (`m.image`, …).
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    /// File name.
+    #[serde(default)]
+    pub filename: Option<String>,
+    /// Everything else (content, info); shape depends on the type.
+    #[serde(flatten)]
+    pub other: BTreeMap<String, serde_json::Value>,
+}
+
+/// Parameters of a `user_input` step.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct UserInput {
+    /// The fields.
+    #[serde(default)]
+    pub fields: Vec<InputField>,
+    /// Attachments to show.
+    #[serde(default)]
+    pub attachments: Option<Vec<InputAttachment>>,
+    /// Whether the user can go back.
+    #[serde(default)]
+    pub can_cancel: bool,
+}
+
+open_string_enum! {
+    /// Where a cookie-login field's value comes from.
+    pub enum CookieSourceType {
+        /// A cookie.
+        Cookie => "cookie",
+        /// A local-storage key.
+        LocalStorage => "local_storage",
+        /// A request header.
+        RequestHeader => "request_header",
+        /// A field of a request body.
+        RequestBody => "request_body",
+        /// A redirect target URL.
+        RedirectUrl => "redirect_url",
+        /// Something a client handles specially.
+        Special => "special",
+    }
+}
+
+/// One possible source of a cookie-login field.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CookieSource {
+    /// Kind of source.
+    #[serde(rename = "type")]
+    pub kind: CookieSourceType,
+    /// Cookie name, storage key, header name or body field.
+    #[serde(default)]
+    pub name: String,
+    /// For request and redirect sources: which URLs to look at.
+    #[serde(default)]
+    pub request_url_regex: Option<String>,
+    /// For cookies: the cookie's domain.
+    #[serde(default)]
+    pub cookie_domain: Option<String>,
+}
+
+/// A value the cookie login needs.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CookieField {
+    /// Key in the submitted map.
+    pub id: String,
+    /// Whether the login fails without it.
+    #[serde(default)]
+    pub required: bool,
+    /// Where it can come from; any one is enough.
+    #[serde(default)]
+    pub sources: Vec<CookieSource>,
+    /// Regex the value must match.
+    #[serde(default)]
+    pub pattern: Option<String>,
+}
+
+/// A cookie to set before loading the sign-in page.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Cookie {
+    /// Name.
+    pub name: String,
+    /// Value.
+    pub value: String,
+    /// Domain.
+    #[serde(default)]
+    pub domain: String,
+    /// Path; `/` when empty.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// Parameters of a `cookies` step.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Cookies {
+    /// Sign-in page to open.
+    pub url: String,
+    /// User agent the web view should use.
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    /// Cookies to set before loading `url`.
+    #[serde(default)]
+    pub initial_cookies: Vec<Cookie>,
+    /// The values to extract.
+    #[serde(default)]
+    pub fields: Vec<CookieField>,
+    /// JavaScript evaluating to a promise of `{field id: value}`.
+    #[serde(default)]
+    pub extract_js: Option<String>,
+    /// Close the web view once the page URL matches this regex.
+    #[serde(default)]
+    pub wait_for_url_pattern: Option<String>,
+    /// Load the page without showing it, and only run `extract_js`.
+    #[serde(default)]
+    pub hidden: bool,
+    /// `extract_js` must run; fail the login if it can't.
+    #[serde(default)]
+    pub js_required: bool,
+}
+
+/// Parameters of the final step.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Complete {
+    /// The new (or refreshed) login.
+    #[serde(default)]
+    pub user_login_id: Option<String>,
+}
+
+/// A login step returned by `login/start` or `login/step`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct LoginStep {
+    /// The login process, for the next calls.
+    pub login_id: String,
+    /// Step type; also the `{stepType}` path segment when submitting.
+    #[serde(rename = "type")]
+    pub kind: LoginStepType,
+    /// Step ID; the `{stepID}` path segment when submitting.
+    pub step_id: String,
+    /// Transaction ID for safe retries of the submission.
+    #[serde(default)]
+    pub txn_id: Option<String>,
+    /// What to tell the user.
+    #[serde(default)]
+    pub instructions: LocalizedText,
+    /// Set for `display_and_wait`.
+    #[serde(default)]
+    pub display_and_wait: Option<DisplayAndWait>,
+    /// Set for `user_input`.
+    #[serde(default)]
+    pub user_input: Option<UserInput>,
+    /// Set for `cookies`.
+    #[serde(default)]
+    pub cookies: Option<Cookies>,
+    /// Set for `complete`.
+    #[serde(default)]
+    pub complete: Option<Complete>,
+}
+
+impl LoginStep {
+    /// Whether the user can go back from this step.
+    pub fn can_cancel(&self) -> bool {
+        self.display_and_wait.as_ref().is_some_and(|p| p.can_cancel)
+            || self.user_input.as_ref().is_some_and(|p| p.can_cancel)
+    }
+}
+
+/// A contact on the remote network.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Contact {
+    /// Remote user ID.
+    pub id: String,
+    /// Display name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `mxc://` avatar.
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    /// Phone numbers, usernames, … (`tel:+1…`, `username:…`).
+    #[serde(default)]
+    pub identifiers: Vec<String>,
+    /// The ghost user on Matrix.
+    #[serde(default)]
+    pub mxid: Option<OwnedUserId>,
+    /// The existing DM room, if any.
+    #[serde(default, rename = "dm_room_mxid")]
+    pub dm_room_id: Option<OwnedRoomId>,
+}
+
+/// Parameters of `create_group`.
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct CreateGroup {
+    /// Participants: remote user IDs or ghost MXIDs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub participants: Vec<String>,
+    /// Group name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<NameContent>,
+    /// Group topic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic: Option<TopicContent>,
+    /// Username for networks with public group handles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+}
+
+/// `{"name": …}`.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct NameContent {
+    /// The name.
+    pub name: String,
+}
+
+/// `{"topic": …}`.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct TopicContent {
+    /// The topic.
+    pub topic: String,
+}
+
+/// Result of `create_group`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CreatedGroup {
+    /// Remote group ID.
+    pub id: String,
+    /// The new room.
+    #[serde(default)]
+    pub mxid: Option<OwnedRoomId>,
+    /// Participants who couldn't be added, by remote ID.
+    #[serde(default)]
+    pub failed_participants: BTreeMap<String, serde_json::Value>,
+}
+
+/// Well-known bridgev2 error codes.
+pub mod errcode {
+    /// The user has the maximum number of logins.
+    pub const TOO_MANY_LOGINS: &str = "FI.MAU.BRIDGE.TOO_MANY_LOGINS";
+    /// The bridge restarted during the login; start again.
+    pub const LOGIN_LOST: &str = "FI.MAU.BRIDGE.LOGIN_LOST";
+    /// The login already finished.
+    pub const LOGIN_ALREADY_FINISHED: &str = "FI.MAU.BRIDGE.LOGIN_ALREADY_FINISHED";
+}
+
+/// A client for one bridge's provisioning API, acting as one user.
+#[derive(Clone, Debug)]
+pub struct ProvisioningClient {
+    http: reqwest::Client,
+    base: Url,
+    user_id: OwnedUserId,
+    openid_token: String,
+}
+
+impl ProvisioningClient {
+    /// A client for the bridge at `endpoint`, which may be the bridge's base
+    /// URL or already end in `/_matrix/provision`.
+    ///
+    /// Use [`http_client`] for `http` (redirects must be off).
+    pub fn new(
+        http: reqwest::Client,
+        endpoint: &str,
+        user_id: &UserId,
+        openid_token: impl Into<String>,
+    ) -> Result<Self> {
+        let mut base = endpoint::validate(endpoint)?;
+        if !base.path().ends_with("/_matrix/provision") {
+            base = endpoint::join(&base, &["_matrix", "provision"]);
+        }
+        Ok(Self {
+            http,
+            base,
+            user_id: user_id.to_owned(),
+            openid_token: openid_token.into(),
+        })
+    }
+
+    /// The resolved `…/_matrix/provision` base URL.
+    pub fn base_url(&self) -> &Url {
+        &self.base
+    }
+
+    fn request(&self, method: Method, path: &[&str]) -> RequestBuilder {
+        let mut segments = vec!["v3"];
+        segments.extend_from_slice(path);
+        let url = endpoint::join(&self.base, &segments);
+        self.http
+            .request(method, url)
+            .query(&[("user_id", self.user_id.as_str())])
+            .bearer_auth(format!("openid:{}", self.openid_token))
+            .timeout(REQUEST_TIMEOUT)
+    }
+
+    async fn send<T: DeserializeOwned>(&self, req: RequestBuilder) -> Result<T> {
+        decode(req.send().await?).await
+    }
+
+    /// The bridge, its login flows and the user's logins.
+    pub async fn whoami(&self) -> Result<Whoami> {
+        self.send(self.request(Method::GET, &["whoami"])).await
+    }
+
+    /// The login flows.
+    pub async fn login_flows(&self) -> Result<Vec<LoginFlow>> {
+        #[derive(Deserialize)]
+        struct Resp {
+            flows: Vec<LoginFlow>,
+        }
+        let resp: Resp = self
+            .send(self.request(Method::GET, &["login", "flows"]))
+            .await?;
+        Ok(resp.flows)
+    }
+
+    /// Starts `flow_id`. With `relogin`, refreshes that existing login.
+    pub async fn start_login(&self, flow_id: &str, relogin: Option<&str>) -> Result<LoginStep> {
+        let mut req = self
+            .request(Method::POST, &["login", "start", flow_id])
+            .json(&serde_json::json!({}));
+        if let Some(login) = relogin {
+            req = req.query(&[("login_id", login)]);
+        }
+        self.send(req).await
+    }
+
+    /// Submits a `user_input` or `cookies` step with its field values.
+    pub async fn submit_step(
+        &self,
+        step: &LoginStep,
+        values: &BTreeMap<String, String>,
+    ) -> Result<LoginStep> {
+        let req = self.step_request(step).json(values);
+        self.send(req).await
+    }
+
+    /// Waits on a `display_and_wait` step until the bridge moves on (the user
+    /// scanned the code, or it timed out and sent a fresh one).
+    pub async fn wait_step(&self, step: &LoginStep) -> Result<LoginStep> {
+        let req = self
+            .step_request(step)
+            .json(&serde_json::json!({}))
+            .timeout(LONG_POLL_TIMEOUT);
+        self.send(req).await
+    }
+
+    fn step_request(&self, step: &LoginStep) -> RequestBuilder {
+        let mut req = self.request(
+            Method::POST,
+            &[
+                "login",
+                "step",
+                &step.login_id,
+                &step.step_id,
+                step.kind.as_str(),
+            ],
+        );
+        if let Some(txn) = &step.txn_id {
+            req = req.query(&[("txn_id", txn)]);
+        }
+        req
+    }
+
+    /// Goes back from a cancellable step.
+    pub async fn cancel_step(&self, step: &LoginStep) -> Result<LoginStep> {
+        let mut req = self.request(
+            Method::POST,
+            &["login", "step", &step.login_id, &step.step_id, "cancel"],
+        );
+        if let Some(txn) = &step.txn_id {
+            req = req.query(&[("txn_id", txn)]);
+        }
+        self.send(req.json(&serde_json::json!({}))).await
+    }
+
+    /// Abandons a login process.
+    pub async fn cancel_login(&self, login_id: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.request(Method::POST, &["login", "cancel", login_id])
+                    .json(&serde_json::json!({})),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Logs out `login_id`.
+    pub async fn logout(&self, login_id: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.request(Method::POST, &["logout", login_id])
+                    .json(&serde_json::json!({})),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// The user's login IDs.
+    pub async fn logins(&self) -> Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Resp {
+            login_ids: Vec<String>,
+        }
+        let resp: Resp = self.send(self.request(Method::GET, &["logins"])).await?;
+        Ok(resp.login_ids)
+    }
+
+    /// The contact list of `login` (or the default login).
+    pub async fn contacts(&self, login: Option<&str>) -> Result<Vec<Contact>> {
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            contacts: Vec<Contact>,
+        }
+        let resp: Resp = self
+            .send(with_login(self.request(Method::GET, &["contacts"]), login))
+            .await?;
+        Ok(resp.contacts)
+    }
+
+    /// Searches the network's users.
+    pub async fn search_users(&self, query: &str, login: Option<&str>) -> Result<Vec<Contact>> {
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            results: Vec<Contact>,
+        }
+        let req = with_login(self.request(Method::POST, &["search_users"]), login)
+            .json(&serde_json::json!({ "query": query }));
+        let resp: Resp = self.send(req).await?;
+        Ok(resp.results)
+    }
+
+    /// Looks up a phone number, username, … on the network.
+    pub async fn resolve_identifier(
+        &self,
+        identifier: &str,
+        login: Option<&str>,
+    ) -> Result<Contact> {
+        self.send(with_login(
+            self.request(Method::GET, &["resolve_identifier", identifier]),
+            login,
+        ))
+        .await
+    }
+
+    /// Resolves `identifier` and makes sure a DM room exists; the returned
+    /// contact's `dm_room_id` is the room to open.
+    pub async fn create_dm(&self, identifier: &str, login: Option<&str>) -> Result<Contact> {
+        self.send(
+            with_login(
+                self.request(Method::POST, &["create_dm", identifier]),
+                login,
+            )
+            .json(&serde_json::json!({})),
+        )
+        .await
+    }
+
+    /// Creates a group of `group_type` (see [`Self::capabilities`]).
+    pub async fn create_group(
+        &self,
+        group_type: &str,
+        params: &CreateGroup,
+        login: Option<&str>,
+    ) -> Result<CreatedGroup> {
+        self.send(
+            with_login(
+                self.request(Method::POST, &["create_group", group_type]),
+                login,
+            )
+            .json(params),
+        )
+        .await
+    }
+
+    /// Provisioning capabilities (group types and their limits). Kept as raw
+    /// JSON: its shape is still moving between bridge versions.
+    pub async fn capabilities(&self) -> Result<serde_json::Value> {
+        self.send(self.request(Method::GET, &["capabilities"]))
+            .await
+    }
+}
+
+fn with_login(req: RequestBuilder, login: Option<&str>) -> RequestBuilder {
+    match login {
+        Some(login) => req.query(&[("login_id", login)]),
+        None => req,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn parses_v3_user_input_step() {
+        let step: LoginStep = serde_json::from_value(json!({
+            "login_id": "abc",
+            "type": "user_input",
+            "step_id": "fi.mau.signal.phone",
+            "txn_id": "t1",
+            "instructions": "Enter your phone number",
+            "user_input": {
+                "fields": [
+                    {"type": "phone_number", "id": "phone", "name": "Phone number", "pattern": "^\\+[0-9]+$"},
+                    {"type": "select", "id": "method", "name": "Method", "options": ["sms", "call"]}
+                ]
+            }
+        }))
+        .unwrap();
+        assert_eq!(step.kind, LoginStepType::UserInput);
+        let fields = &step.user_input.as_ref().unwrap().fields;
+        assert_eq!(fields[0].kind, InputFieldType::PhoneNumber);
+        assert_eq!(fields[1].options[1].value, "call");
+        assert_eq!(fields[1].options[1].label.text, "call");
+        assert!(!step.can_cancel());
+    }
+
+    #[test]
+    fn parses_v4_qr_step() {
+        let step: LoginStep = serde_json::from_value(json!({
+            "login_id": "abc",
+            "type": "display_and_wait",
+            "step_id": "fi.mau.whatsapp.qr",
+            "instructions": {"key": "wa.qr", "text": "Scan with WhatsApp"},
+            "display_and_wait": {"type": "qr", "data": "2@abc,def", "can_cancel": true}
+        }))
+        .unwrap();
+        let params = step.display_and_wait.as_ref().unwrap();
+        assert_eq!(params.kind, DisplayType::Qr);
+        assert_eq!(step.instructions.key.as_deref(), Some("wa.qr"));
+        assert!(step.can_cancel());
+    }
+
+    #[test]
+    fn parses_cookie_step() {
+        let step: LoginStep = serde_json::from_value(json!({
+            "login_id": "abc",
+            "type": "cookies",
+            "step_id": "fi.mau.meta.cookies",
+            "instructions": "Log in to Instagram",
+            "cookies": {
+                "url": "https://www.instagram.com/accounts/login/",
+                "user_agent": "Mozilla/5.0",
+                "fields": [
+                    {"id": "sessionid", "required": true, "sources": [
+                        {"type": "cookie", "name": "sessionid", "cookie_domain": "instagram.com"}
+                    ]},
+                    {"id": "csrftoken", "required": true, "sources": [
+                        {"type": "cookie", "name": "csrftoken", "cookie_domain": "instagram.com"},
+                        {"type": "request_header", "name": "X-CSRFToken", "request_url_regex": "^https://www\\.instagram\\.com/"}
+                    ]}
+                ],
+                "wait_for_url_pattern": "^https://www\\.instagram\\.com/(?:$|direct)"
+            }
+        }))
+        .unwrap();
+        let cookies = step.cookies.unwrap();
+        assert_eq!(cookies.fields.len(), 2);
+        assert_eq!(
+            cookies.fields[1].sources[1].kind,
+            CookieSourceType::RequestHeader
+        );
+    }
+
+    #[test]
+    fn parses_whoami() {
+        let whoami: Whoami = serde_json::from_value(json!({
+            "network": {
+                "displayname": "WhatsApp",
+                "network_url": "https://whatsapp.com",
+                "network_icon": "mxc://maunium.net/NeXNQarUbrlYBiPCpprYsRqr",
+                "network_id": "whatsapp",
+                "beeper_bridge_type": "whatsapp"
+            },
+            "login_flows": [
+                {"id": "qr", "name": "QR", "description": "Scan a QR code"},
+                {"id": "webauthn", "name": "Passkey", "description": "", "required_client_capabilities": ["webauthn"]}
+            ],
+            "homeserver": "example.org",
+            "bridge_bot": "@whatsappbot:example.org",
+            "command_prefix": "!wa",
+            "management_room": "!mgmt:example.org",
+            "logins": [{
+                "state_event": "CONNECTED",
+                "state_ts": 1_764_000_000,
+                "state": {"state_event": "CONNECTED", "timestamp": 1_764_000_000, "ttl": 21600},
+                "id": "15550199",
+                "name": "+1 555 0199",
+                "profile": {"phone": "+15550199"},
+                "space_room": "!space:example.org"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(whoami.network.display_name, "WhatsApp");
+        assert!(whoami.login_flows[0].is_supported());
+        assert!(!whoami.login_flows[1].is_supported());
+        assert_eq!(whoami.logins[0].state.state.as_str(), "CONNECTED");
+    }
+
+    #[test]
+    fn base_url_normalisation() {
+        let user = ruma::user_id!("@alice:example.org");
+        let a =
+            ProvisioningClient::new(http_client(), "https://wa.example.org/", user, "t").unwrap();
+        assert_eq!(
+            a.base_url().as_str(),
+            "https://wa.example.org/_matrix/provision"
+        );
+        let b = ProvisioningClient::new(
+            http_client(),
+            "https://example.org/_matrix/provision",
+            user,
+            "t",
+        )
+        .unwrap();
+        assert_eq!(
+            b.base_url().as_str(),
+            "https://example.org/_matrix/provision"
+        );
+        assert!(
+            ProvisioningClient::new(http_client(), "http://wa.example.org", user, "t").is_err()
+        );
+    }
+}
