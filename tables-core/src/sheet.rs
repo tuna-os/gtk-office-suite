@@ -1078,6 +1078,24 @@ impl ChartSpec {
         })
     }
 
+    /// The anchor cell as the name box writes it ("H12").
+    pub fn placement_label(&self) -> String {
+        format!("{}{}", col_label(self.anchor.1), self.anchor.0 + 1)
+    }
+
+    /// Move the chart's top-left corner to the cell `text` names ("H12").
+    /// Returns `false`, leaving the chart where it was, when `text` is not a
+    /// cell inside the sheet.
+    pub fn place_at(&mut self, text: &str) -> bool {
+        match parse_cell_ref(text) {
+            Some(anchor) => {
+                self.anchor = anchor;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Whether this chart covers the centre of cell (`row`, `col`) on `sheet`.
     /// The chart is a rectangle of `width_px` by `height_px` hung from its
     /// anchor cell's top-left corner, so it covers whichever cells lie under
