@@ -332,7 +332,7 @@ pub const MAX_SERIES: usize = 16;
 /// "4F81BD" as RGB.
 fn hex_rgb(v: &str) -> Option<[u8; 3]> {
     let v = v.trim().trim_start_matches('#');
-    if v.len() != 6 {
+    if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let byte = |i: usize| u8::from_str_radix(&v[i..i + 2], 16).ok();

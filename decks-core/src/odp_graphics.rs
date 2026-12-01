@@ -36,7 +36,7 @@ fn hex(c: Color) -> String {
 
 fn color(v: &str) -> Option<Color> {
     let v = v.trim().trim_start_matches('#');
-    if v.len() != 6 {
+    if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let p = |i: usize| u8::from_str_radix(&v[i..i + 2], 16).ok();
