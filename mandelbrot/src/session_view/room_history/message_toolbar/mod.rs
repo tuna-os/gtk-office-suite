@@ -122,6 +122,8 @@ mod imp {
         #[template_child]
         send_button: TemplateChild<gtk::Button>,
         #[template_child]
+        bridge_commands_button: TemplateChild<gtk::MenuButton>,
+        #[template_child]
         record_voice_button: TemplateChild<gtk::Button>,
         #[template_child]
         send_voice_button: TemplateChild<gtk::Button>,
@@ -322,6 +324,13 @@ mod imp {
                         imp.update_tombstoned_page();
                     }
                 ));
+                let direct_member_handler = room.connect_direct_member_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_bridge_commands();
+                    }
+                ));
                 // Room features arrive with the bridge info.
                 let bridge_handler = room.connect_bridge_notify(clone!(
                     #[weak(rename_to = imp)]
@@ -335,6 +344,7 @@ mod imp {
                     successor_id_handler,
                     successor_handler,
                     bridge_handler,
+                    direct_member_handler,
                 ]);
 
                 let send_message_permission_handler = timeline
@@ -362,6 +372,7 @@ mod imp {
             self.update_successor_identifier();
             self.update_tombstoned_page();
             self.update_visible_page();
+            self.update_bridge_commands();
 
             obj.notify_timeline();
             self.update_current_composer_state(old_timeline);
@@ -640,6 +651,85 @@ mod imp {
             self.related_event_header
                 .set_label_and_widgets::<gtk::Widget>(label, vec![]);
             self.related_event_content.set_visible(false);
+        }
+
+        /// Show the bridge commands in the chat with a bridge bot.
+        fn update_bridge_commands(&self) {
+            let room = self.timeline.upgrade().map(|timeline| timeline.room());
+            let is_bot_chat = room.as_ref().is_some_and(|room| {
+                let Some(member) = room.direct_member() else {
+                    return false;
+                };
+                room.session()
+                    .is_some_and(|session| session.bridges().bridge(member.user_id()).is_some())
+            });
+            self.bridge_commands_button.set_visible(is_bot_chat);
+            if is_bot_chat && self.bridge_commands_button.popover().is_none() {
+                self.bridge_commands_button
+                    .set_popover(Some(&self.bridge_commands_popover()));
+            }
+        }
+
+        /// The list of bridge commands.
+        fn bridge_commands_popover(&self) -> gtk::Popover {
+            let list = gtk::ListBox::builder()
+                .selection_mode(gtk::SelectionMode::None)
+                .css_classes(["navigation-sidebar"])
+                .build();
+            let commands: Vec<_> = mandelbrot_bridges::commands::BRIDGEV2_COMMANDS
+                .iter()
+                .filter(|command| !command.portal_only)
+                .collect();
+            for command in &commands {
+                let title = if command.args.is_empty() {
+                    command.name.to_owned()
+                } else {
+                    format!("{} {}", command.name, command.args)
+                };
+                let row = adw::ActionRow::builder()
+                    .title(glib::markup_escape_text(&title))
+                    .subtitle(gettext(command.description))
+                    .activatable(true)
+                    .build();
+                row.add_css_class("monospace-title");
+                list.append(&row);
+            }
+            let popover = gtk::Popover::builder()
+                .child(
+                    &gtk::ScrolledWindow::builder()
+                        .hscrollbar_policy(gtk::PolicyType::Never)
+                        .propagate_natural_height(true)
+                        .propagate_natural_width(true)
+                        .min_content_width(300)
+                        .max_content_height(360)
+                        .child(&list)
+                        .build(),
+                )
+                .build();
+            list.connect_row_activated(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                #[weak]
+                popover,
+                move |_, row| {
+                    popover.popdown();
+                    let Some(command) = commands.get(row.index() as usize) else {
+                        return;
+                    };
+                    let buffer = imp.message_entry.buffer();
+                    if command.args.is_empty() {
+                        // Nothing to fill in: send it right away.
+                        buffer.set_text(command.name);
+                        spawn!(async move {
+                            imp.send_text_message().await;
+                        });
+                    } else {
+                        buffer.set_text(&format!("{} ", command.name));
+                        imp.message_entry.grab_focus();
+                    }
+                }
+            ));
+            popover
         }
 
         /// Toggle UI for sending non-text messages.

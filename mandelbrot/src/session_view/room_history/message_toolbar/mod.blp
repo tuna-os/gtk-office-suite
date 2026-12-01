@@ -134,6 +134,19 @@ template $MessageToolbar: Adw.Bin {
             }
           }
 
+          // Commands for a bridge bot, in the chat with it (#2590).
+          Gtk.MenuButton bridge_commands_button {
+            valign: end;
+            direction: up;
+            visible: false;
+            icon-name: "utilities-terminal-symbolic";
+            tooltip-text: _("Bridge Commands");
+
+            accessibility {
+              label: _("Bridge Commands");
+            }
+          }
+
           Gtk.MenuButton {
             valign: end;
             direction: up;

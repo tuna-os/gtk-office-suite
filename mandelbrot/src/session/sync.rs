@@ -293,6 +293,9 @@ impl Session {
                         room.reload_bridge_info();
                     }
                 }
+                // Know the account's bridges (and so their bot chats) without
+                // waiting for the Bridges page.
+                obj.bridges().refresh().await;
             }
         ));
     }

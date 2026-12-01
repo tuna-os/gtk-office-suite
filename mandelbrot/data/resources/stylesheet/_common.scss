@@ -136,3 +136,8 @@ scrolledwindow.card {
 .bridge-logins {
   background: none;
 }
+
+/* Bridge bot commands in the composer's command list. */
+.monospace-title label.title {
+  font-family: monospace;
+}
