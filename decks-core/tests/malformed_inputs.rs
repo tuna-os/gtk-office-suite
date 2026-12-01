@@ -585,8 +585,7 @@ fn hostile_pptx_values_do_not_panic_or_blow_up() {
 
 #[test]
 fn a_wide_table_grid_is_bounded() {
-    let mut t = decks_core::engine::table::TableData::default();
-    t.rows = vec![vec![Default::default()]; 2_000_000];
+    let mut t = decks_core::engine::table::TableData { rows: vec![vec![Default::default()]; 2_000_000], ..Default::default() };
     t.rows[0] = vec![Default::default(); 4];
     assert!(t.owners().len() * 4 <= 1_000_000);
 }
