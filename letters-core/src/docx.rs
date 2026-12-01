@@ -2328,6 +2328,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
                         if run.style.italic { r = r.italic(true); }
                         if run.style.caps { r = r.all_caps(true); }
                         if run.style.kerned { r.set_kern_value(Some(1.0)); }
+                        if let Some(p) = run.style.width_scale_pct { r.set_width_scale(u32::from(p)); }
                         if run.style.underline { r = r.underline(true); }
                         if run.style.strikethrough { r = r.strike(true); }
                         if run.style.highlight { r = r.highlight("yellow"); }
@@ -2647,6 +2648,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
             if run.style.italic { r = r.italic(true); }
             if run.style.caps { r = r.all_caps(true); }
             if run.style.kerned { r.set_kern_value(Some(1.0)); }
+            if let Some(p) = run.style.width_scale_pct { r = r.width_scale(u32::from(p)); }
             if run.style.underline { r = r.underline(true); }
             if run.style.strikethrough { r = r.strike(true); }
             if run.style.highlight { r = r.highlight("yellow"); }
@@ -3659,6 +3661,7 @@ fn map_paragraph(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, table_style
                 font_family: family,
                 font_size_hp: size_hp,
                 color,
+                width_scale_pct: eff.width_scale.and_then(|w| u16::try_from(w).ok()).filter(|&w| w != 100 && (1..=600).contains(&w)),
                 letter_spacing_tw: r.character_spacing().or(eff.spacing).map(|t| t.0).filter(|&t| t != 0),
                 // Raised or lowered at its own size: the business
                 // appointment rules' Normal lowers every run half a point,

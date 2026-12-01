@@ -274,8 +274,15 @@ impl PangoShaper {
             if st.font_size_hp.is_some() {
                 add(pango::AttrSize::new(to_units(run_size)).into());
             }
-            if let Some(tw) = st.letter_spacing_tw {
-                add(pango::AttrInt::new_letter_spacing(to_units(f64::from(tw) / 20.0)).into());
+            // Pango cannot stretch glyphs; widen each character's advance
+            // by the scale's share of an average glyph instead, so the
+            // run takes the width Writer gives it (`style:text-scale`).
+            let scale_pt = st.width_scale_pct.map_or(0.0, |p| {
+                (f64::from(p) / 100.0 - 1.0) * run_size * if st.caps { 0.68 } else { 0.52 }
+            });
+            if st.letter_spacing_tw.is_some() || scale_pt != 0.0 {
+                let tw = st.letter_spacing_tw.map_or(0.0, |tw| f64::from(tw) / 20.0);
+                add(pango::AttrInt::new_letter_spacing(to_units(tw + scale_pt)).into());
             }
             // Pango grows the line by the rise, as LibreOffice does.
             if let Some(hp) = st.position_hp {

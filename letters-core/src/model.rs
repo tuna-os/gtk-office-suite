@@ -88,6 +88,11 @@ pub struct RunStyle {
     /// condenses. None = normal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub letter_spacing_tw: Option<i32>,
+    /// Glyph width as a percentage of the font's own (ODF's
+    /// `style:text-scale`, OOXML's `w:w`); None = 100. The declaration of
+    /// vessel operation's Heading 3 is 105%.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width_scale_pct: Option<u16>,
     /// Raised (positive) or lowered (negative) from the baseline by this
     /// many half-points, at the run's own size (OOXML `w:position`); the
     /// line grows to hold it, as LibreOffice draws it. None = on the

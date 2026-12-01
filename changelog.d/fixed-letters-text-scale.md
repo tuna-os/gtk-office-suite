@@ -1,0 +1,1 @@
+- Letters: text set at a width other than 100% (`style:text-scale` in ODT, `w:w` in a DOCX style) takes that width, so the declaration of vessel operation's Heading 3 lines match LibreOffice's; kept on save.

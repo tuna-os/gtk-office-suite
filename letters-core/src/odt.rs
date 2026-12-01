@@ -177,6 +177,9 @@ fn run_style_props(st: &RunStyle, size_hp: Option<u16>) -> String {
     if st.kerned {
         props.push_str(" style:letter-kerning=\"true\"");
     }
+    if let Some(pct) = st.width_scale_pct {
+        props.push_str(&format!(" style:text-scale=\"{pct}%\""));
+    }
     if st.underline {
         props.push_str(" style:text-underline-style=\"solid\"");
     }
@@ -2215,6 +2218,9 @@ fn parse_auto_styles(xml: &str) -> AutoStyles {
                             if attr_val(&e, "fo:text-transform").as_deref() == Some("uppercase") {
                                 st.caps = true;
                             }
+                            st.width_scale_pct = attr_val(&e, "style:text-scale")
+                                .and_then(|v| v.trim().trim_end_matches('%').parse::<u16>().ok())
+                                .filter(|&p| p != 100 && (1..=600).contains(&p));
                             if attr_val(&e, "style:text-underline-style")
                                 .map(|v| v != "none")
                                 .unwrap_or(false)
@@ -3351,6 +3357,7 @@ fn para_text_style(name: &str, auto: &AutoStyles, named: &AutoStyles) -> RunStyl
                 style.upright |= own.upright;
             }
             style.caps |= own.caps;
+            style.width_scale_pct = style.width_scale_pct.or(own.width_scale_pct);
             style.font_size_hp = style.font_size_hp.or(own.font_size_hp);
             style.color = style.color.clone().or_else(|| own.color.clone());
             style.font_family = style.font_family.clone().or_else(|| own.font_family.clone());
@@ -5427,6 +5434,7 @@ fn inherit(outer: Option<&RunStyle>, own: RunStyle) -> RunStyle {
         italic: own.italic || (outer.italic && !own.upright),
         upright: own.upright || (outer.upright && !own.italic),
         caps: own.caps || outer.caps,
+        width_scale_pct: own.width_scale_pct.or(outer.width_scale_pct),
         underline: own.underline || outer.underline,
         strikethrough: own.strikethrough || outer.strikethrough,
         highlight: own.highlight || outer.highlight,
@@ -6903,6 +6911,23 @@ mod tests {
         unkerned.paragraphs[0].runs[0].style.kerned = false;
         assert!(round_trip(&d).paragraphs[1].runs[1].style.kerned, "written back");
         assert!(!round_trip(&unkerned).paragraphs[0].runs[0].style.kerned);
+    }
+
+    /// `style:text-scale` (the vessel declaration's Heading 3 is 105%) is
+    /// read through the paragraph style chain and written back.
+    #[test]
+    fn text_scale_is_read_and_written_back() {
+        let styles = "<office:document-styles><office:styles>\
+             <style:style style:name=\"Base\" style:family=\"paragraph\"><style:text-properties style:text-scale=\"105%\"/></style:style>\
+             <style:style style:name=\"Kid\" style:family=\"paragraph\" style:parent-style-name=\"Base\"/>\
+             </office:styles></office:document-styles>";
+        let content = "<office:document-content><office:body><office:text>\
+             <text:p text:style-name=\"Kid\">scaled</text:p><text:p>plain</text:p>\
+             </office:text></office:body></office:document-content>";
+        let d = read_package(content, styles);
+        assert_eq!(d.paragraphs[0].runs[0].style.width_scale_pct, Some(105));
+        assert_eq!(d.paragraphs[1].runs[0].style.width_scale_pct, None);
+        assert_eq!(round_trip(&d).paragraphs[0].runs[0].style.width_scale_pct, Some(105));
     }
 
     /// A heading paragraph whose style says `fo:font-style="normal"` is
