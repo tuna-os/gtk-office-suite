@@ -200,9 +200,12 @@ impl TableData {
     /// covers it, or its own. Indexed `[row][col]`.
     pub fn owners(&self) -> Vec<Vec<(usize, usize)>> {
         let rows = self.rows.len();
+        // A grid the file declares is drawn whole, so bound it.
+        const MAX_GRID: usize = 1_000_000;
         let cols = self.rows.iter().map(Vec::len).max().unwrap_or(0);
+        let rows = if cols > 0 { rows.min(MAX_GRID / cols) } else { rows };
         let mut owner: Vec<Vec<(usize, usize)>> = (0..rows).map(|r| (0..cols).map(|c| (r, c)).collect()).collect();
-        for (r, row) in self.rows.iter().enumerate() {
+        for (r, row) in self.rows.iter().enumerate().take(rows) {
             for (c, cell) in row.iter().enumerate() {
                 if cell.covered || owner[r][c] != (r, c) {
                     continue;
