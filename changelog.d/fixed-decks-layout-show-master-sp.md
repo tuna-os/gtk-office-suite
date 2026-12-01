@@ -1,0 +1,1 @@
+- Decks: a layout that sets `showMasterSp="0"` no longer draws the master's artwork behind its own (#1393).

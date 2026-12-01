@@ -156,6 +156,7 @@ pub(super) fn read_layout(
 ) -> crate::layouts::Layout {
     use crate::layouts::{Layout, LayoutKind, LayoutPlaceholder};
     let (bg, shapes) = master_shapes(xml, scale, theme, pictures);
+    let mut show_master_shapes = true;
     let kind = {
         let mut reader = Reader::from_str(xml);
         let mut kind = LayoutKind::Custom;
@@ -168,6 +169,9 @@ pub(super) fn read_layout(
                         .find(|a| a.key.as_ref() == "type")
                         .and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok().map(|v| v.to_string()));
                     kind = LayoutKind::from_pptx(ty.as_deref());
+                    show_master_shapes = !e.attributes().flatten().any(|a| {
+                        a.key.as_ref() == "showMasterSp" && matches!(a.value.as_ref(), b"0" | b"false")
+                    });
                     break;
                 }
                 Ok(Event::Eof) | Err(_) => break,
@@ -190,7 +194,7 @@ pub(super) fn read_layout(
     });
     // Ids are stamped by the caller from the session space (DCK-005):
     // 0 here means not assigned yet.
-    Layout { id: 0, name, kind, background: bg.filter(|b| Some(b.as_str()) != master_bg), shapes, placeholders }
+    Layout { id: 0, name, kind, background: bg.filter(|b| Some(b.as_str()) != master_bg), shapes, placeholders, show_master_shapes }
 }
 
 /// A part's own background, if it states one.
