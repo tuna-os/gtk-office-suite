@@ -34,6 +34,7 @@ impl From<&RunStyle> for neutral::RunStyle {
             font_size_cpt: None,
             color: s.color.clone(),
             vert_align: s.vert_align,
+            letter_spacing_cpt: None,
         }
     }
 }
