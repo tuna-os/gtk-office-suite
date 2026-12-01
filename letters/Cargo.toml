@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
+[lints]
+workspace = true
+
 [dependencies]
 gtk4 = { version = "0.11", features = ["gnome_44", "v4_14"] }
 libadwaita = { version = "0.9", features = ["v1_5"] }
