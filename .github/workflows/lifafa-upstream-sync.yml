@@ -47,6 +47,7 @@ jobs:
         id: sync
         run: |
           set -uo pipefail
+          set +e   # sync-upstream.sh exits 1 for "applied with conflicts"; read it below, do not abort on it
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           before=$(cat lifafa/fork/UPSTREAM_BASE)

@@ -1,0 +1,1 @@
+- CI: the Lifafa upstream sync no longer aborts when `sync-upstream.sh` exits 1 (applied with conflicts), so it opens the conflict pull request instead of failing the step (#2281).
