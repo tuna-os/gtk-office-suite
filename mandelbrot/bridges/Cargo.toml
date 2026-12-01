@@ -27,3 +27,5 @@ doc_markdown = "allow"
 missing_errors_doc = "allow"
 module_name_repetitions = "allow"
 must_use_candidate = "allow"
+# Wire-format structs (room features) mirror the bridges' boolean flags.
+struct_excessive_bools = "allow"
