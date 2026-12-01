@@ -1948,7 +1948,8 @@ mod font_tests {
         });
         let slides = [slide(Some(7)), two];
         let masters = [master(7, "Sans")];
-        let dir = std::env::temp_dir().join(format!("decks-export-pdf-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("out.pdf");
         render_slides_pdf(&slides, &masters, &path).expect("export two slides");
@@ -1969,7 +1970,8 @@ mod font_tests {
         let mut hidden = slide(Some(7));
         hidden.hidden = true;
         let slides = [slide(Some(7)), hidden, slide(Some(7))];
-        let dir = std::env::temp_dir().join(format!("decks-export-pdf-hidden-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("out.pdf");
         render_slides_pdf(&slides, &[master(7, "Sans")], &path).expect("export");
@@ -1980,7 +1982,8 @@ mod font_tests {
 
     #[test]
     fn exporting_no_slides_is_an_error_not_an_empty_pdf() {
-        let dir = std::env::temp_dir().join(format!("decks-export-pdf-empty-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let err = render_slides_pdf(&[], &[master(7, "Sans")], &dir.join("out.pdf")).unwrap_err();
         assert!(err.contains("no slides"), "{err}");
@@ -2086,7 +2089,8 @@ mod font_tests {
     /// Half-transparent red must come out premultiplied, as Cairo expects.
     #[test]
     fn an_image_without_an_extension_still_loads() {
-        let dir = std::env::temp_dir().join(format!("decks-load-image-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("picture"); // no extension
         let img = image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 128]));

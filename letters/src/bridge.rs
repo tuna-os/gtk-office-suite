@@ -2163,7 +2163,8 @@ single");
             &gtk4::glib::Bytes::from_static(&[255, 0, 0, 255]), 4,
         );
         let png = gtk::prelude::TextureExt::save_to_png_bytes(&mtex);
-        let dir = std::env::temp_dir().join("letters-bridge-test");
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         let _ = std::fs::create_dir_all(&dir);
         let img = dir.join("dot.png");
         std::fs::write(&img, &png).unwrap();

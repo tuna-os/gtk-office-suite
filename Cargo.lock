@@ -2849,6 +2849,7 @@ dependencies = [
  "suite-collab",
  "suite-common",
  "suite-export",
+ "tempfile",
  "zspell",
 ]
 
@@ -5034,6 +5035,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "suite-common-core",
+ "tempfile",
 ]
 
 [[package]]
@@ -5056,6 +5058,7 @@ name = "suite-context-mcp"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
