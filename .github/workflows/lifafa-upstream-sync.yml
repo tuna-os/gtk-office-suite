@@ -50,8 +50,10 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           before=$(cat lifafa/fork/UPSTREAM_BASE)
-          lifafa/fork/sync-upstream.sh main 2> "$RUNNER_TEMP/sync.err"
-          status=$?
+          # The runner's shell is bash -e; capture the status so exit 1
+          # (conflicts left) reaches the code below instead of ending the step.
+          status=0
+          lifafa/fork/sync-upstream.sh main 2> "$RUNNER_TEMP/sync.err" || status=$?
           cat "$RUNNER_TEMP/sync.err" >&2
           if [ "$status" -ge 2 ]; then
             exit "$status"
