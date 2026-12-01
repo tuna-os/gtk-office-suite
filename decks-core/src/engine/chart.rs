@@ -1191,6 +1191,9 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
                     .unwrap_or(1)
                     .clamp(1, 64);
                 let text: String = c.children.iter().filter(|p| p.name == "text:p").map(El::deep_text).collect::<Vec<_>>().join("\n");
+                // The text is kept once per repeat: a long one is cut, so a
+                // repeated cell cannot multiply it past what a label needs.
+                let text: String = text.chars().take(1024).collect();
                 let value = c.attr_local("value").and_then(|v| v.parse::<f64>().ok()).or_else(|| text.trim().parse().ok());
                 std::iter::repeat_n((text, value), repeat)
             })
