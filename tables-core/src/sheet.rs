@@ -88,7 +88,8 @@ impl BorderStyle {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "collab", derive(serde::Serialize, serde::Deserialize))]
 pub enum ValidationRule {
-    List(Vec<String>),
+    /// Shared: a range of cells points at one list, not one copy each.
+    List(std::sync::Arc<[String]>),
     WholeNumber { min: Option<i64>, max: Option<i64> },
     Decimal { min: Option<f64>, max: Option<f64> },
     TextLength { min: Option<usize>, max: Option<usize> },

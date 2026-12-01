@@ -656,6 +656,24 @@ fn size_bombs_child() {
     assert_eq!(tables_core::io::read_charts_from_xlsx(path).len(), 1, "the chart is read, at the default size");
     tables_core::io::load_workbook(path).expect("the workbook opens");
 
+    // One list of 20,000 items over A1:Z100: 2,600 cells. Each cell used
+    // to get its own copy of the list, 52 million strings for a small part.
+    eprintln!("reading xlsx list validation over a range");
+    let items = vec!["a"; 20_000].join(",");
+    let validation = format!(
+        "<dataValidations count=\"1\"><dataValidation type=\"list\" sqref=\"A1:Z100\"><formula1>\"{items}\"</formula1></dataValidation></dataValidations>"
+    );
+    let file = temp_file(&xlsx_with(&validation, "", &[]), ".xlsx");
+    let (_, sheets) = tables_core::io::load_workbook(file.path().to_str().unwrap()).expect("the workbook opens");
+    let (first, last) = (sheets[0].validations[0][0].as_ref(), sheets[0].validations[99][25].as_ref());
+    match (first, last) {
+        (Some(tables_core::sheet::ValidationRule::List(a)), Some(tables_core::sheet::ValidationRule::List(b))) => {
+            assert_eq!(a.len(), 20_000);
+            assert!(std::sync::Arc::ptr_eq(a, b), "the cells share one list");
+        }
+        other => panic!("a list on both corners, got {other:?}"),
+    }
+
     eprintln!("size bombs: all read");
 }
 

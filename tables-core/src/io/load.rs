@@ -471,11 +471,18 @@ type SheetValidations = (usize, Vec<((usize, usize, usize, usize), super::props:
 fn apply_validations(sheets: &mut [SheetModel], per_sheet: &[SheetValidations]) {
     use super::props::ValidationSource;
     use crate::sheet::ValidationRule;
+    // One read per distinct source range, shared by every cell that names it.
+    let mut range_cache: std::collections::HashMap<(usize, Option<String>, (usize, usize, usize, usize)), ValidationRule> =
+        std::collections::HashMap::new();
     for (index, list) in per_sheet {
         for ((top, left, bottom, right), source) in list {
             let rule = match source {
                 ValidationSource::Rule(rule) => rule.clone(),
-                ValidationSource::ListRange(sheet, (r0, c0, r1, c1)) => {
+                ValidationSource::ListRange(sheet, area) if range_cache.contains_key(&(*index, sheet.clone(), *area)) => {
+                    range_cache[&(*index, sheet.clone(), *area)].clone()
+                }
+                ValidationSource::ListRange(sheet, area) => {
+                    let (r0, c0, r1, c1) = area;
                     let from = match sheet {
                         Some(name) => sheets.iter().position(|s| s.name == *name),
                         None => Some(*index),
@@ -487,7 +494,9 @@ fn apply_validations(sheets: &mut [SheetModel], per_sheet: &[SheetValidations]) 
                         .map(|(r, c)| s.cell(r, c).to_string())
                         .filter(|v| !v.is_empty())
                         .collect();
-                    ValidationRule::List(items)
+                    let rule = ValidationRule::List(items.into());
+                    range_cache.insert((*index, sheet.clone(), *area), rule.clone());
+                    rule
                 }
             };
             let s = &mut sheets[*index];
