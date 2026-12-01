@@ -168,7 +168,8 @@ jobs:
       # data: LCOV and JSON kept as an artifact so a run can be compared with
       # the previous one (#945), and the summary in the log and job summary.
       # This is unit and GTK-widget coverage of the workspace tests only;
-      # the oracle and GUI journeys are not in it.
+      # the oracle is not in it, and the GUI journeys are in the *-merged
+      # files only (see the steps after this one, #2271).
       - name: Run coverage
         run: |
           set -o pipefail
@@ -179,6 +180,29 @@ jobs:
           cargo llvm-cov report --summary-only | tee coverage/summary.txt
           { echo '### Workspace test coverage (unit + GTK widget tests)'; echo '```'
             cat coverage/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      # GUI journeys under the same instrumentation, so the report below is
+      # unit + journeys at line granularity (#2271). Their profile data lands
+      # beside the unit data in target/llvm-cov-target.
+      - name: Install GUI test dependencies
+        run: |
+          sudo apt-get install -y -qq dbus at-spi2-core matchbox-window-manager xdotool \
+            x11-utils ffmpeg python3-dogtail python3-pytest python3-pil python3-requests
+          python3 -m pip install --break-system-packages mss
+      - name: Run GUI smoke journeys under coverage
+        run: |
+          set -o pipefail
+          source <(cargo llvm-cov show-env --export-prefix)
+          cargo build --bin letters --bin tables --bin decks
+          tests/gui/run_gui_tests.sh test_smoke.py
+      - name: Report merged coverage
+        run: |
+          set -o pipefail
+          cargo llvm-cov report --lcov --output-path coverage/llvm-cov-merged.lcov
+          cargo llvm-cov report --json --output-path coverage/llvm-cov-merged.json
+          cargo llvm-cov report --summary-only | tee coverage/summary-merged.txt
+          { echo '### Workspace coverage (unit + GTK widget + GUI smoke journeys)'; echo '```'
+            cat coverage/summary-merged.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload coverage report
         if: always()
