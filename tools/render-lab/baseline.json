@@ -469,9 +469,9 @@
     "C": "green"
   },
   "tables/horizontal-pagination": {
-    "A": "amber",
-    "B": "amber",
-    "C": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/hyperlink-theme-colors": {
     "A": "amber",

@@ -880,10 +880,16 @@ def tables(img=None):
     ws.page_setup.orientation = "portrait"
     ws.page_setup.scale = 100
     ws.sheet_properties.pageSetUpPr.fitToPage = False
-    for col, label in zip("ABCDEF", ("First", "Second", "Third", "Fourth", "Fifth", "Sixth")):
+    # Each column's probe carries a word of its own (#1936): compare.py cuts
+    # LibreOffice's page 1 (columns A-C) out of our six-column capture from the
+    # words both sides read exactly once, and needs PAGE_WINDOW_MIN_PAIRS of
+    # them. Identical probes left only the three labels, so no page was found
+    # and six columns were squeezed onto three (scale 1.43).
+    probes = ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot")
+    for col, label, probe in zip("ABCDEF", ("First", "Second", "Third", "Fourth", "Fifth", "Sixth"), probes):
         ws.column_dimensions[col].width = 22
         ws[f"{col}1"] = label
-        ws[f"{col}2"] = "Page boundary probe"
+        ws[f"{col}2"] = f"Boundary {probe}"
     ws.print_area = "A1:F2"
     save(
         wb,
