@@ -168,15 +168,26 @@ pub(crate) fn placement(anchor: &str) -> ImageAnchor {
         } else {
             Wrap::None
         },
-        // Word's tight wrap follows its own wrap polygon, not read yet.
-        contour: false,
+        // Tight and through wrap follow the picture's outline. Word's own
+        // polygon is not kept: the page view traces the drawn pixels.
+        contour: ["<wp:wrapTight", "<wp:wrapThrough"].iter().any(|w| anchor.contains(w)),
     }
 }
 
 /// An anchor's `wp:wrap*` element: how text flows around it.
-pub(crate) fn wrap_element(wrap: Wrap) -> &'static str {
+///
+/// A contour wrap is written as `wp:wrapTight` with a polygon around the
+/// picture's box, which Word requires; Word then wraps to the box until the
+/// user edits the points.
+pub(crate) fn wrap_element(wrap: Wrap, contour: bool) -> &'static str {
     match wrap {
         Wrap::None => "<wp:wrapNone/>",
+        Wrap::Parallel if contour => concat!(
+            "<wp:wrapTight wrapText=\"bothSides\"><wp:wrapPolygon edited=\"0\">",
+            "<wp:start x=\"0\" y=\"0\"/><wp:lineTo x=\"0\" y=\"21600\"/>",
+            "<wp:lineTo x=\"21600\" y=\"21600\"/><wp:lineTo x=\"21600\" y=\"0\"/>",
+            "<wp:lineTo x=\"0\" y=\"0\"/></wp:wrapPolygon></wp:wrapTight>"
+        ),
         Wrap::Parallel => "<wp:wrapSquare wrapText=\"bothSides\"/>",
         Wrap::TopBottom => "<wp:wrapTopAndBottom/>",
     }
@@ -256,7 +267,7 @@ pub fn float(document_xml: &str, floating: &[(String, String, ImageAnchor)], fir
             position(anchor.x_emu, anchor.h_align, ["left", "center", "right"]),
             frame(anchor.v_from, "paragraph"),
             position(anchor.y_emu, anchor.v_align, ["top", "center", "bottom"]),
-            wrap_element(anchor.wrap),
+            wrap_element(anchor.wrap, anchor.contour),
             xml_attr(alt),
         ));
     }
@@ -559,5 +570,17 @@ mod tests {
         assert!(out.contains(r#"<wp:extent cx="100" cy="50"/><wp:wrapNone/><wp:docPr id="9001" name="Picture 9001" descr="Ofsted &quot;logo&quot;"/>"#), "{out}");
         assert_eq!(out.matches("<wp:inline").count(), 1, "the other picture stays inline: {out}");
         assert_eq!(placements(&out).get_mut("rId9").and_then(|q| q.pop_front()), Some(anchor));
+    }
+
+    /// Word's tight wrap reads as contour wrap and writes back as one.
+    #[test]
+    fn tight_wrap_is_contour_wrap() {
+        let tight = r#"<wp:anchor><wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/></wp:wrapPolygon></wp:wrapTight></wp:anchor>"#;
+        let a = placement(tight);
+        assert_eq!((a.wrap, a.contour), (Wrap::Parallel, true));
+        assert!(!placement(r#"<wp:anchor><wp:wrapSquare wrapText="bothSides"/></wp:anchor>"#).contour);
+        let written = format!("<wp:anchor>{}</wp:anchor>", wrap_element(Wrap::Parallel, true));
+        assert_eq!(placement(&written).contour, true);
+        assert!(wrap_element(Wrap::Parallel, false).starts_with("<wp:wrapSquare"));
     }
 }
