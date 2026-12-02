@@ -93,7 +93,7 @@ mod imp {
         /// Items provided by the SDK timeline.
         sdk_items: OnceCell<gio::ListStore>,
         /// Filter for the list of items provided by the SDK timeline.
-        filter: gtk::CustomFilter,
+        pub(super) filter: gtk::CustomFilter,
         /// Filtered list of items provided by the SDK timeline.
         filtered_sdk_items: gtk::FilterListModel,
         /// Items added at the end of the timeline.
