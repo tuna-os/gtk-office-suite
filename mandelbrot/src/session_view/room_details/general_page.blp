@@ -163,6 +163,18 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
       visible: bind $string_not_empty(template.room as <$Room>.bridge as <$RoomBridge>.external-url) as <bool>;
       activated => $open_bridge_external_url() swapped;
     }
+
+    // Only when the network supports it (`delete_chat` room feature).
+    Adw.ButtonRow delete_bridged_chat_row {
+      selectable: false;
+      visible: false;
+      title: _("Delete Chat on the Network");
+      activated => $delete_bridged_chat() swapped;
+
+      styles [
+        "destructive-action",
+      ]
+    }
   }
 
   Adw.PreferencesGroup direct_members_group {

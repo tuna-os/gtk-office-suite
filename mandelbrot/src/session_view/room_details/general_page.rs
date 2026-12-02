@@ -55,6 +55,9 @@ mod imp {
         #[template_child]
         room_topic: TemplateChild<gtk::Label>,
         #[template_child]
+        delete_bridged_chat_row: TemplateChild<adw::ButtonRow>,
+
+        #[template_child]
         edit_details_btn: TemplateChild<gtk::Button>,
         #[template_child]
         direct_members_group: TemplateChild<adw::PreferencesGroup>,
@@ -278,6 +281,13 @@ mod imp {
             self.join_rule_handler.replace(Some(join_rule_handler));
 
             let room_handler_ids = vec![
+                room.connect_bridge_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_bridge_actions();
+                    }
+                )),
                 room.connect_joined_members_count_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -337,6 +347,7 @@ mod imp {
             ];
 
             self.room.set(room, room_handler_ids);
+            self.update_bridge_actions();
             obj.notify_room();
 
             if let Some(session) = room.session() {
@@ -776,6 +787,73 @@ mod imp {
             }
         }
 
+        /// Show the bridge actions the network supports.
+        fn update_bridge_actions(&self) {
+            let can_delete_chat = self
+                .room
+                .obj()
+                .and_then(|room| room.bridge_features())
+                .is_some_and(|features| features.delete_chat);
+            self.delete_bridged_chat_row.set_visible(can_delete_chat);
+        }
+
+        /// Delete the chat on the bridged network, after confirmation (#2594).
+        #[template_callback]
+        fn delete_bridged_chat(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let network = room
+                .bridge()
+                .map(|bridge| bridge.network_name())
+                .unwrap_or_default();
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Delete Chat?"))
+                .body(gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this is
+                    // a variable name.
+                    "The chat is also deleted from your account on {network}. This cannot be \
+                     undone.",
+                    &[("network", &network)],
+                ))
+                .default_response("cancel")
+                .close_response("cancel")
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("Cancel")),
+                ("delete", &gettext("Delete")),
+            ]);
+            dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+            dialog.connect_response(
+                None,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, response| {
+                        if response != "delete" {
+                            return;
+                        }
+                        spawn!(async move {
+                            let sent = imp
+                                .send_bridge_action(
+                                    "com.beeper.delete_chat",
+                                    serde_json::json!({ "delete_for_everyone": false }),
+                                )
+                                .await;
+                            // The bridge removes us from the room; nothing is
+                            // left to show here.
+                            if sent
+                                && let Some(window) = imp.obj().root().and_downcast::<gtk::Window>()
+                            {
+                                window.close();
+                            }
+                        });
+                    }
+                ),
+            );
+            dialog.present(Some(&*self.obj()));
+        }
+
         /// Accept a message request on the bridged network (#2594).
         #[template_callback]
         async fn accept_message_request(&self) {
@@ -795,9 +873,13 @@ mod imp {
 
         /// Send a Beeper room action event that the bridge forwards to the
         /// network.
-        async fn send_bridge_action(&self, event_type: &'static str, content: serde_json::Value) {
+        async fn send_bridge_action(
+            &self,
+            event_type: &'static str,
+            content: serde_json::Value,
+        ) -> bool {
             let Some(room) = self.room.obj() else {
-                return;
+                return false;
             };
             let matrix_room = room.matrix_room().clone();
             let handle =
@@ -808,7 +890,9 @@ mod imp {
                     self.obj(),
                     gettext("Could not send the request to the bridge")
                 );
+                return false;
             }
+            true
         }
 
         /// Open the bridged chat or network in the browser.
