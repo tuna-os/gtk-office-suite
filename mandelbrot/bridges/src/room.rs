@@ -190,6 +190,17 @@ impl SupportLevel {
     }
 }
 
+/// How a message request can be accepted (`message_request` room feature).
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct MessageRequestFeatures {
+    /// By sending a message in the chat.
+    #[serde(default)]
+    pub accept_with_message: SupportLevel,
+    /// With an explicit accept (`com.beeper.accept_message_request`).
+    #[serde(default)]
+    pub accept_with_button: SupportLevel,
+}
+
 /// Per-message-type file limits from room features.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct FileFeatures {
@@ -294,6 +305,21 @@ pub struct RoomFeatures {
     /// Deleting the whole chat is bridged (`com.beeper.delete_chat`).
     #[serde(default)]
     pub delete_chat: bool,
+    /// The chat can also be deleted for the other side.
+    #[serde(default)]
+    pub delete_chat_for_everyone: bool,
+    /// The other side of a DM can be blocked (`com.beeper.block_user`).
+    #[serde(default)]
+    pub block_user: bool,
+    /// A block can't be undone from Matrix.
+    #[serde(default)]
+    pub no_unblock: bool,
+    /// Blocking can also report the other side as spam.
+    #[serde(default)]
+    pub report_spam: bool,
+    /// How message requests can be accepted, on networks that have them.
+    #[serde(default)]
+    pub message_request: Option<MessageRequestFeatures>,
     /// Which disappearing-message timers the network allows, if any.
     #[serde(default)]
     pub disappearing_timer: Option<DisappearingTimerCapability>,
@@ -535,6 +561,23 @@ impl DisappearingTimer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn room_features_read_chat_actions() {
+        let features: RoomFeatures = serde_json::from_value(serde_json::json!({
+            "block_user": true,
+            "report_spam": true,
+            "delete_chat": true,
+            "delete_chat_for_everyone": true,
+            "message_request": {"accept_with_button": 2}
+        }))
+        .unwrap();
+        assert!(features.block_user && features.report_spam && !features.no_unblock);
+        assert!(features.delete_chat_for_everyone);
+        let request = features.message_request.unwrap();
+        assert!(request.accept_with_button.is_usable());
+        assert!(!request.accept_with_message.is_usable());
+    }
+
     #[test]
     fn mute_remaining_reads_muted_until() {
         use serde_json::json;

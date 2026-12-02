@@ -110,7 +110,7 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
       ]
     }
 
-    Adw.ActionRow {
+    Adw.ActionRow message_request_row {
       title: _("Message Request");
       subtitle: _("You have not accepted this chat on the other network yet");
       visible: bind template.room as <$Room>.bridge as <$RoomBridge>.is-message-request;
@@ -122,8 +122,8 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
       }
 
       [suffix]
-      Gtk.Button {
-        label: _("Block");
+      Gtk.Button block_button {
+        label: _("Block…");
         valign: center;
         clicked => $block_bridged_contact() swapped;
 
@@ -133,7 +133,7 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
       }
 
       [suffix]
-      Gtk.Button {
+      Gtk.Button accept_button {
         label: _("Accept");
         valign: center;
         clicked => $accept_message_request() swapped;
@@ -156,7 +156,7 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
       }
 
       [suffix]
-      Gtk.Button {
+      Gtk.Button unblock_button {
         label: _("Unblock");
         valign: center;
         clicked => $unblock_bridged_contact() swapped;

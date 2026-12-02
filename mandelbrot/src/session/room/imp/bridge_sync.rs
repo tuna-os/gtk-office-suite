@@ -304,13 +304,6 @@ impl Room {
         }
     }
 
-    /// The disappearing-message timer, if set.
-    pub(crate) fn disappearing_timer_setting(&self) -> Option<DisappearingTimer> {
-        let kind = self.disappearing_timer_kind.borrow().clone()?;
-        let timer = self.disappearing_timer.get();
-        (timer > 0).then_some(DisappearingTimer { kind, timer })
-    }
-
     /// Set the bridge info, creating or dropping the bridge object.
     fn set_bridge_info(&self, info: Option<BridgeInfo>) {
         let Some(session) = self.session.upgrade() else {

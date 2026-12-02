@@ -2218,14 +2218,6 @@ impl Room {
         self.imp().set_latest_activity(latest_activity);
     }
 
-    /// Update the successor of this room.
-    /// The disappearing-message timer, if set.
-    pub(crate) fn disappearing_timer_setting(
-        &self,
-    ) -> Option<mandelbrot_bridges::room::DisappearingTimer> {
-        self.imp().disappearing_timer_setting()
-    }
-
     /// Change the disappearing-message timer (`None` turns it off).
     pub(crate) async fn set_disappearing_timer_setting(
         &self,
@@ -2269,6 +2261,7 @@ impl Room {
         self.imp().bridge_status(event_id)
     }
 
+    /// Update the successor of this room.
     pub(crate) fn update_successor(&self) {
         self.imp().update_successor();
     }

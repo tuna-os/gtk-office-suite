@@ -57,6 +57,14 @@ mod imp {
         #[template_child]
         delete_bridged_chat_row: TemplateChild<adw::ButtonRow>,
         #[template_child]
+        message_request_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        block_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        accept_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        unblock_button: TemplateChild<gtk::Button>,
+        #[template_child]
         disappearing_row: TemplateChild<adw::ComboRow>,
         /// The timers offered by `disappearing_row`, in milliseconds (0 is
         /// off).
@@ -816,13 +824,32 @@ mod imp {
         /// Show the bridge actions the network supports.
         fn update_bridge_actions(&self) {
             // Network actions need us in the room.
-            let can_delete_chat = self
+            let features = self
                 .room
                 .obj()
                 .filter(Room::is_joined)
-                .and_then(|room| room.bridge_features())
-                .is_some_and(|features| features.delete_chat);
-            self.delete_bridged_chat_row.set_visible(can_delete_chat);
+                .and_then(|room| room.bridge_features());
+            let can = |f: fn(&mandelbrot_bridges::room::RoomFeatures) -> bool| {
+                features.as_ref().is_some_and(f)
+            };
+            self.delete_bridged_chat_row
+                .set_visible(can(|f| f.delete_chat));
+            self.block_button.set_visible(can(|f| f.block_user));
+            self.unblock_button
+                .set_visible(can(|f| f.block_user && !f.no_unblock));
+            // Without an explicit accept, replying accepts the request.
+            let accept_with_button = features.as_ref().is_some_and(|f| {
+                f.message_request
+                    .as_ref()
+                    .is_none_or(|r| r.accept_with_button.is_usable())
+            });
+            self.accept_button.set_visible(accept_with_button);
+            self.message_request_row
+                .set_subtitle(&if accept_with_button {
+                    gettext("You have not accepted this chat on the other network yet")
+                } else {
+                    gettext("Reply to accept this chat on the other network")
+                });
             self.update_disappearing_row();
         }
 
@@ -931,23 +958,32 @@ mod imp {
                 .build();
             dialog.add_responses(&[
                 ("cancel", &gettext("Cancel")),
-                ("delete", &gettext("Delete")),
+                ("delete", &gettext("_Delete")),
             ]);
             dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+            if room
+                .bridge_features()
+                .is_some_and(|features| features.delete_chat_for_everyone)
+            {
+                dialog.add_response("everyone", &gettext("Delete for _Everyone"));
+                dialog.set_response_appearance("everyone", adw::ResponseAppearance::Destructive);
+            }
             dialog.connect_response(
                 None,
                 clone!(
                     #[weak(rename_to = imp)]
                     self,
                     move |_, response| {
-                        if response != "delete" {
-                            return;
-                        }
+                        let delete_for_everyone = match response {
+                            "delete" => false,
+                            "everyone" => true,
+                            _ => return,
+                        };
                         spawn!(async move {
                             let sent = imp
                                 .send_bridge_action(
                                     "com.beeper.delete_chat",
-                                    serde_json::json!({ "delete_for_everyone": false }),
+                                    serde_json::json!({ "delete_for_everyone": delete_for_everyone }),
                                 )
                                 .await;
                             // The bridge removes us from the room; nothing is
@@ -971,14 +1007,67 @@ mod imp {
                 .await;
         }
 
-        /// Block the other side on the bridged network (#2594).
+        /// Block the other side on the bridged network (#2594), after
+        /// asking: some networks can't undo it from here.
         #[template_callback]
-        async fn block_bridged_contact(&self) {
-            self.send_bridge_action(
-                "com.beeper.block_user",
-                serde_json::json!({ "block": true }),
-            )
-            .await;
+        fn block_bridged_contact(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let features = room.bridge_features().unwrap_or_default();
+            let network = room
+                .bridge()
+                .map(|bridge| bridge.network_name())
+                .unwrap_or_default();
+            let mut body = gettext_f(
+                // Translators: Do NOT translate the content between '{' and '}', this is
+                // a variable name.
+                "They can no longer message you on {network}.",
+                &[("network", &network)],
+            );
+            if features.no_unblock {
+                body.push(' ');
+                body.push_str(&gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this is
+                    // a variable name.
+                    "You can only unblock them in {network} itself.",
+                    &[("network", &network)],
+                ));
+            }
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Block Contact?"))
+                .body(body)
+                .default_response("cancel")
+                .close_response("cancel")
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("Cancel")),
+                ("block", &gettext("_Block")),
+            ]);
+            dialog.set_response_appearance("block", adw::ResponseAppearance::Destructive);
+            if features.report_spam {
+                dialog.add_response("report", &gettext("Block and _Report Spam"));
+                dialog.set_response_appearance("report", adw::ResponseAppearance::Destructive);
+            }
+            dialog.connect_response(
+                None,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, response| {
+                        let content = match response {
+                            "block" => serde_json::json!({ "block": true }),
+                            "report" => serde_json::json!({ "block": true, "report_spam": true }),
+                            _ => return,
+                        };
+                        spawn!(async move {
+                            imp.send_bridge_action("com.beeper.block_user", content)
+                                .await;
+                        });
+                    }
+                ),
+            );
+            dialog.present(Some(&*self.obj()));
         }
 
         /// Unblock the other side on the bridged network.
