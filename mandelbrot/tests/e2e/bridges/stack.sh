@@ -54,6 +54,9 @@ setup() {
 			yq -i ".encryption.allow = true" $c
 			yq -i ".encryption.default = false" $c
 			dummybridge -g -c $c -r /data/registration.yaml
+			# The bridge writes it 0600 as the container user; the host copies
+			# it for Synapse, so let other users read it (test secrets only).
+			chmod a+r /data/registration.yaml /data/config.yaml
 		'
 	fi
 
