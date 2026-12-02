@@ -319,6 +319,9 @@ mod tests {
             "<w:sdt><w:sdtContent><w:tcPr/></w:sdtContent></w:sdt>",
             // The first content is another control's, and it is empty.
             "<w:sdt><w:sdtContent><w:sdt><w:sdtContent></w:sdtContent></w:sdt> <w:tc>a</w:tc></w:sdtContent></w:sdt>",
+            // The content has no end in the control: the one before the
+            // control is not its own.
+            "</w:sdtContent><w:sdt><w:sdtContent><w:tc></w:sdt>",
             // Names that only start like a control's.
             "<w:sdtx><w:sdtContent><w:tc>a</w:tc></w:sdtContent></w:sdtx>",
             "<w:sdt/><w:sdtContent><w:tc>a</w:tc></w:sdtContent>",
@@ -397,6 +400,14 @@ mod tests {
             (
                 "<w:sdt><w:sdtContent><w:tc><w:sdt><w:sdtContent><w:tc></w:sdtContent></w:sdt></w:sdt></w:sdtContent></w:sdt></w:sdt>",
                 "<w:tc><w:tc></w:sdt>",
+            ),
+            (
+                "<w:sdt><w:sdt><w:sdtContent><w:tc><w:sdt><w:sdtContent><w:tc><w:sdt></w:sdtContent></w:sdt></w:sdt><w:sdt></w:sdtContent></w:sdt></w:sdt></w:sdt><w:sdtContent><w:tr></w:sdtContent></w:sdt>",
+                "<w:tc><w:tc><w:sdt><w:sdt><w:sdtContent><w:tr></w:sdtContent></w:sdt>",
+            ),
+            (
+                "<w:sdt><w:sdt><w:sdtContent><w:tc><w:sdt><w:sdtContent><w:tr><w:sdt><w:sdtContent><w:tc></w:sdtContent></w:sdt></w:sdt></w:sdtContent></w:sdt></w:sdt></w:sdtContent></w:sdt>",
+                "<w:tc><w:tr><w:tc>",
             ),
         ] {
             assert_eq!(lift_cells(xml).as_deref(), Some(lifted), "{xml}");
