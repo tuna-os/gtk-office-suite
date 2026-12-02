@@ -59,6 +59,8 @@ mod imp {
         #[template_child]
         message_request_row: TemplateChild<adw::ActionRow>,
         #[template_child]
+        relay_row: TemplateChild<adw::ButtonRow>,
+        #[template_child]
         block_button: TemplateChild<gtk::Button>,
         #[template_child]
         accept_button: TemplateChild<gtk::Button>,
@@ -834,6 +836,15 @@ mod imp {
             };
             self.delete_bridged_chat_row
                 .set_visible(can(|f| f.delete_chat));
+            // Relaying is for groups: in a DM there is nobody to relay for.
+            let is_group = self
+                .room
+                .obj()
+                .filter(Room::is_joined)
+                .and_then(|room| room.bridge())
+                .and_then(|bridge| bridge.info())
+                .is_some_and(|info| info.room_type().is_none_or(|t| t != "dm"));
+            self.relay_row.set_visible(is_group);
             self.block_button.set_visible(can(|f| f.block_user));
             self.unblock_button
                 .set_visible(can(|f| f.block_user && !f.no_unblock));
@@ -1068,6 +1079,90 @@ mod imp {
                 ),
             );
             dialog.present(Some(&*self.obj()));
+        }
+
+        /// Explain relay mode and turn it on or off with the bridge's
+        /// `set-relay` and `unset-relay` commands. The bot answers in the chat.
+        #[template_callback]
+        fn configure_relay(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let network = room
+                .bridge()
+                .map(|bridge| bridge.network_name())
+                .unwrap_or_default();
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Relay Mode"))
+                .body(gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this is
+                    // a variable name.
+                    "With relay mode, people in this chat who aren’t logged in to {network} \
+                     can still reach it: the bridge sends their messages through your \
+                     account, with their name in front. The bridge must allow relaying.",
+                    &[("network", &network)],
+                ))
+                .default_response("cancel")
+                .close_response("cancel")
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("Cancel")),
+                ("off", &gettext("Turn _Off")),
+                ("on", &gettext("Turn _On")),
+            ]);
+            dialog.set_response_appearance("on", adw::ResponseAppearance::Suggested);
+            dialog.connect_response(
+                None,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, response| {
+                        let command = match response {
+                            "on" => "set-relay",
+                            "off" => "unset-relay",
+                            _ => return,
+                        };
+                        spawn!(async move {
+                            imp.send_bridge_command(command).await;
+                        });
+                    }
+                ),
+            );
+            dialog.present(Some(&*self.obj()));
+        }
+
+        /// Send a bot command in this bridged room, with the bridge's prefix.
+        async fn send_bridge_command(&self, command: &str) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let Some(session) = room.session() else {
+                return;
+            };
+            let prefix = room
+                .bridge()
+                .and_then(|bridge| ruma::UserId::parse(bridge.bot_id()).ok())
+                .and_then(|bot| session.bridges().bridge(&bot))
+                .map(|bridge| bridge.command_prefix())
+                .unwrap_or_default();
+            if prefix.is_empty() {
+                toast!(
+                    self.obj(),
+                    gettext("Open this bridge on the Bridges page first, then try again")
+                );
+                return;
+            }
+            let body = mandelbrot_bridges::commands::body(command, &[], &prefix, false);
+            let content = ruma::events::room::message::RoomMessageEventContent::text_plain(body);
+            let matrix_room = room.matrix_room().clone();
+            let handle = spawn_tokio!(async move { matrix_room.send(content).await });
+            if let Err(error) = handle.await.expect("task was not aborted") {
+                error!("Could not send the bridge command: {error}");
+                toast!(
+                    self.obj(),
+                    gettext("Could not send the command to the bridge")
+                );
+            }
         }
 
         /// Unblock the other side on the bridged network.

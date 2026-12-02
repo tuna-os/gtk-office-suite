@@ -178,6 +178,13 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
     }
 
     // Only when the network supports it (`delete_chat` room feature).
+    // Relay mode, for group chats (#2597).
+    Adw.ButtonRow relay_row {
+      title: _("Relay Mode…");
+      start-icon-name: "mail-forward-symbolic";
+      activated => $configure_relay() swapped;
+    }
+
     Adw.ButtonRow delete_bridged_chat_row {
       selectable: false;
       visible: false;
