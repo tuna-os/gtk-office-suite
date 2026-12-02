@@ -16,7 +16,7 @@ use matrix_sdk_ui::{
     },
 };
 use ruma::{
-    EventId, OwnedEventId, UserId,
+    EventId, OwnedEventId, OwnedUserId, UserId,
     events::{
         AnySyncMessageLikeEvent, AnySyncStateEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
         SyncStateEvent, room::message::MessageType,
@@ -656,7 +656,7 @@ mod imp {
                 .find(|event| event.as_ref().is_none_or(|e| !e.is_hidden_in_timeline()))
                 .flatten()
                 .filter(Event::can_show_header)
-                .map(|event| (event.sender_id(), event.origin_server_ts()))
+                .map(|event| (header_sender(&event), event.origin_server_ts()))
                 .unzip();
 
             // Update the headers of changed events plus the first event after them.
@@ -675,7 +675,7 @@ mod imp {
                     continue;
                 }
 
-                let current_sender = current.sender_id();
+                let current_sender = header_sender(&current);
 
                 if !current.can_show_header() {
                     current.set_header_state(EventHeaderState::Hidden);
@@ -1297,4 +1297,11 @@ fn show_in_timeline(
                 | AnySyncStateEvent::RoomThirdPartyInvite(_)
         ),
     }
+}
+
+/// Who a message's header is about: its sender, and the per-message name a
+/// bridge relayed it under, if any. Messages a bridge relays for different
+/// people, from one bridge user, each get their own header.
+fn header_sender(event: &Event) -> (OwnedUserId, Option<String>) {
+    (event.sender_id(), event.per_message_name())
 }

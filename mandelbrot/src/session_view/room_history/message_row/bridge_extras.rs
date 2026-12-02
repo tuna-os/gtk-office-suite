@@ -133,10 +133,12 @@ mod imp {
             self.update_transcript(event_id.as_deref().and_then(|id| room.transcript(id)));
             self.update_link_previews(&room, extras.link_previews);
 
-            let visible = self.view_once.is_visible()
-                || self.unresolved.is_visible()
-                || self.transcript.is_visible()
-                || self.link_previews.is_visible();
+            // `get_visible`, not `is_visible`: this widget itself may be
+            // hidden, and `is_visible` is false for children of hidden widgets.
+            let visible = self.view_once.get_visible()
+                || self.unresolved.get_visible()
+                || self.transcript.get_visible()
+                || self.link_previews.get_visible();
             self.obj().set_visible(visible);
         }
 

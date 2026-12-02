@@ -2,11 +2,13 @@ use std::{sync::Arc, time::Duration};
 
 use gtk::{gio, glib, glib::closure_local, prelude::*, subclass::prelude::*};
 use indexmap::IndexMap;
-use mandelbrot_bridges::message::{
-    ActionMessage, MessageExtras, TRANSCRIPTION_EVENT_TYPE, Transcription, VIEW_LIMITED_EVENT_TYPE,
-    ViewLimitedUpdate, displayed_content,
+use mandelbrot_bridges::{
+    gate::FeatureGate,
+    message::{
+        ActionMessage, MessageExtras, TRANSCRIPTION_EVENT_TYPE, Transcription,
+        VIEW_LIMITED_EVENT_TYPE, ViewLimitedUpdate, displayed_content,
+    },
 };
-use mandelbrot_bridges::gate::FeatureGate;
 use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, EmbeddedEvent, Error as TimelineError, EventSendState,
     EventTimelineItem, MembershipChange, Message, MsgLikeKind, PollState, TimelineDetails,

@@ -305,7 +305,7 @@ mod imp {
 
             self.bridge_extras.update_for_event(&event);
             let hides_content = self.bridge_extras.hides_content();
-            if hides_content == self.content.is_visible() {
+            if hides_content == self.content.get_visible() {
                 if hides_content {
                     self.hide_content();
                 } else {

@@ -303,7 +303,7 @@ mod imp {
                 .borrow()
                 .get(self.disappearing_row.selected() as usize)
                 .copied()
-                .filter(|ms| *ms > 0 && self.disappearing_row.is_visible())
+                .filter(|ms| *ms > 0 && self.disappearing_row.get_visible())
                 .and_then(|timer| {
                     let kind = caps.disappear.disappear_settings.as_ref()?.types.first()?;
                     Some(DisappearingTimer {
