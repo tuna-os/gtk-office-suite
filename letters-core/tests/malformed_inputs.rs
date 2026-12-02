@@ -197,7 +197,71 @@ fn hostile_documents() -> Vec<(String, String)> {
         ),
     ));
 
+    // A list level written as an empty element has no end tag, so the level
+    // it names stayed set after its list style closed. Text properties in a
+    // later list style with fewer levels then indexed past them.
+    cases.push((
+        "a list level that outlives its list style".to_string(),
+        "<office:document-content xmlns:office=\"o\" xmlns:text=\"t\" xmlns:style=\"s\">\
+         <office:automatic-styles>\
+         <text:list-style style:name=\"B\"><text:list-level-style-bullet text:level=\"1\"/></text:list-style>\
+         <text:list-level-style-bullet text:level=\"5\"/>\
+         <text:list-style style:name=\"B\"><style:text-properties style:font-name=\"F\"/></text:list-style>\
+         </office:automatic-styles>\
+         <office:body><office:text><text:p>x</text:p></office:text></office:body>\
+         </office:document-content>"
+            .to_string(),
+    ));
+
     cases
+}
+
+/// A package with a `styles.xml` beside a plain `content.xml`: headers,
+/// footers and page styles are read from there.
+fn package_with_styles(styles: &str) -> Vec<u8> {
+    let mut buffer = Vec::new();
+    {
+        let mut writer = zip::ZipWriter::new(Cursor::new(&mut buffer));
+        writer.start_file("content.xml", SimpleFileOptions::default()).unwrap();
+        writer
+            .write_all(
+                b"<office:document-content xmlns:office=\"o\" xmlns:text=\"t\">\
+                  <office:body><office:text><text:p>x</text:p></office:text></office:body>\
+                  </office:document-content>",
+            )
+            .unwrap();
+        writer.start_file("styles.xml", SimpleFileOptions::default()).unwrap();
+        writer.write_all(styles.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+    buffer
+}
+
+/// Hostile `styles.xml` parts, as [`hostile_documents`] is for the content.
+fn hostile_styles() -> Vec<(String, String)> {
+    // A header table's cell spanning more columns than a usize can count
+    // on from its own column: the sum wrapped (or overflowed, in a debug
+    // build) and the slice of column widths was taken backwards.
+    let spans = ["18446744073709551615", "18446744073709551614", "9223372036854775808", "3"];
+    spans
+        .iter()
+        .map(|span| {
+            (
+                format!("a header table cell spanning {span} columns"),
+                format!(
+                    "<office:document-styles xmlns:office=\"o\" xmlns:text=\"t\" xmlns:style=\"s\" xmlns:table=\"tb\">\
+                     <office:automatic-styles><style:style style:name=\"C1\" style:family=\"table-column\">\
+                     <style:table-column-properties style:column-width=\"3cm\"/></style:style></office:automatic-styles>\
+                     <office:master-styles><style:master-page style:name=\"Standard\"><style:header>\
+                     <table:table table:name=\"T\"><table:table-column table:style-name=\"C1\" table:number-columns-repeated=\"2\"/>\
+                     <table:table-row><table:table-cell><text:p>a</text:p></table:table-cell>\
+                     <table:table-cell table:number-columns-spanned=\"{span}\"><text:p>b</text:p></table:table-cell>\
+                     </table:table-row></table:table>\
+                     </style:header></style:master-page></office:master-styles></office:document-styles>"
+                ),
+            )
+        })
+        .collect()
 }
 
 // ── tests ────────────────────────────────────────────────────────────
@@ -207,6 +271,11 @@ fn a_hostile_document_is_an_error_not_a_crash() {
     let mut panicked = Vec::new();
     for (name, content) in hostile_documents() {
         if read_without_unwinding(&package(&content)).is_err() {
+            panicked.push(name);
+        }
+    }
+    for (name, styles) in hostile_styles() {
+        if read_without_unwinding(&package_with_styles(&styles)).is_err() {
             panicked.push(name);
         }
     }

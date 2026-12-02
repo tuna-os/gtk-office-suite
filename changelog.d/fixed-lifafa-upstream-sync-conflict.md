@@ -1,0 +1,1 @@
+- Lifafa: the weekly upstream sync now opens its pull request, flagged as conflicted, when the merge leaves conflicts, instead of failing silently (#2437).
