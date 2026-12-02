@@ -656,6 +656,19 @@ impl Event {
         self.per_message_profile().map(|(name, _)| name)
     }
 
+    /// Whether a bridge asked clients not to show this event
+    /// (`com.beeper.exclude_from_timeline`).
+    pub(crate) fn is_excluded_from_timeline(&self) -> bool {
+        #[derive(serde::Deserialize)]
+        struct Flag {
+            #[serde(default, rename = "com.beeper.exclude_from_timeline")]
+            exclude: bool,
+        }
+        self.raw()
+            .and_then(|raw| raw.get_field::<Flag>("content").ok().flatten())
+            .is_some_and(|flag| flag.exclude)
+    }
+
     /// The per-message name, if the bridge also put it in front of the text
     /// (`has_fallback`).
     pub(crate) fn per_message_fallback_name(&self) -> Option<String> {

@@ -164,6 +164,14 @@ mod imp {
                 #[upgrade_or]
                 true,
                 move |obj| {
+                    // Bridges mark events nobody needs to see, like the implicit
+                    // name of a new chat.
+                    if obj
+                        .downcast_ref::<Event>()
+                        .is_some_and(Event::is_excluded_from_timeline)
+                    {
+                        return false;
+                    }
                     // Hide the timeline start item if we have the `m.room.create` event too.
                     obj.downcast_ref::<VirtualItem>().is_none_or(|item| {
                         !(imp.has_room_create.get()
