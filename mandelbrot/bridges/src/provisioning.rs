@@ -9,11 +9,16 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use reqwest::{Method, RequestBuilder};
-use ruma::{OwnedRoomId, OwnedUserId, UserId};
+use ruma::{EventId, OwnedRoomId, OwnedUserId, UserId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 
-use crate::{LocalizedText, Result, endpoint, error::decode, state::BridgeState};
+use crate::{
+    LocalizedText, Result, endpoint,
+    error::decode,
+    message::{UnresolvedMedia, ViewLimited},
+    state::BridgeState,
+};
 
 /// How long to wait for a `display_and_wait` step (the user scanning a QR
 /// code). The bridge itself times out the login before this.
@@ -844,6 +849,51 @@ impl ProvisioningClient {
         .await
     }
 
+    /// Asks the bridge to fetch media it left on the network
+    /// (`com.beeper.unresolved_media`). On success the bridge edits the
+    /// message to carry the media.
+    ///
+    /// `event_id` is the placeholder message; `login` its receiver, if the
+    /// room says.
+    pub async fn resolve_media(
+        &self,
+        event_id: &EventId,
+        media: &UnresolvedMedia,
+        login: Option<&str>,
+    ) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                with_login(
+                    self.request(Method::POST, &["resolve_media", event_id.as_str()]),
+                    login,
+                )
+                .json(&serde_json::json!({ "com.beeper.unresolved_media": media })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Uses one view of view-once media (`com.beeper.view_limited`). The
+    /// bridge then lowers the count, or removes the message after the last
+    /// view.
+    pub async fn view_limited_media(
+        &self,
+        event_id: &EventId,
+        limit: &ViewLimited,
+        login: Option<&str>,
+    ) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                with_login(
+                    self.request(Method::POST, &["view_limited_media", event_id.as_str()]),
+                    login,
+                )
+                .json(&serde_json::json!({ "com.beeper.view_limited": limit })),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Provisioning capabilities (group types and their limits). Kept as raw
     /// JSON: its shape is still moving between bridge versions.
     pub async fn capabilities(&self) -> Result<serde_json::Value> {
@@ -1048,5 +1098,120 @@ mod tests {
             "https://example.org",
             &hs
         ));
+    }
+
+    /// Serves one HTTP request with `status` and `body`, returning the request
+    /// line, headers and body it received.
+    async fn serve_once(
+        status: u16,
+        body: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut chunk).await.unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf).into_owned();
+                if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+                    let len = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if rest.len() >= len || n == 0 {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&buf).into_owned()
+        });
+        (addr, handle)
+    }
+
+    #[tokio::test]
+    async fn resolve_media_echoes_the_marker() {
+        crate::init_test_tls();
+        let (addr, server) = serve_once(200, "{}").await;
+        let client =
+            ProvisioningClient::new(http_client(), &addr, ruma::user_id!("@a:b.c"), "tok").unwrap();
+        let marker = json!({"kind": "permanent", "fi.mau.instagram.base_part": {"body": "x"}});
+        client
+            .resolve_media(
+                ruma::event_id!("$ev:b.c"),
+                &crate::message::UnresolvedMedia(marker.clone()),
+                Some("login1"),
+            )
+            .await
+            .unwrap();
+        let request = server.await.unwrap();
+        let first = request.lines().next().unwrap();
+        assert!(
+            first.starts_with("POST /_matrix/provision/v3/resolve_media/$ev:b.c?"),
+            "{first}"
+        );
+        assert!(first.contains("login_id=login1"), "{first}");
+        assert!(request.contains("openid:tok"));
+        let body: serde_json::Value =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body, json!({ "com.beeper.unresolved_media": marker }));
+    }
+
+    #[tokio::test]
+    async fn view_limited_media_sends_the_limit_and_reports_errors() {
+        crate::init_test_tls();
+        let limit =
+            crate::message::ViewLimited::from_value(&json!({"type": "count", "count": 1})).unwrap();
+        let (addr, server) = serve_once(200, "{}").await;
+        let client =
+            ProvisioningClient::new(http_client(), &addr, ruma::user_id!("@a:b.c"), "tok").unwrap();
+        client
+            .view_limited_media(ruma::event_id!("$ev:b.c"), &limit, None)
+            .await
+            .unwrap();
+        let request = server.await.unwrap();
+        assert!(
+            request
+                .lines()
+                .next()
+                .unwrap()
+                .starts_with("POST /_matrix/provision/v3/view_limited_media/$ev:b.c?user_id=")
+        );
+        let body: serde_json::Value =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(
+            body,
+            json!({ "com.beeper.view_limited": {"type": "count", "count": 1} })
+        );
+
+        let (addr, server) = serve_once(
+            404,
+            r#"{"errcode":"M_NOT_FOUND","error":"Message not found"}"#,
+        )
+        .await;
+        let client =
+            ProvisioningClient::new(http_client(), &addr, ruma::user_id!("@a:b.c"), "tok").unwrap();
+        let error = client
+            .view_limited_media(ruma::event_id!("$ev:b.c"), &limit, None)
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        assert!(matches!(error, crate::Error::Api(api) if api.status == 404));
     }
 }
