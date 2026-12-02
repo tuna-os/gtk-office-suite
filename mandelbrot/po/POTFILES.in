@@ -125,8 +125,12 @@ src/session_view/call/mod.rs
 src/session_view/call/participant_tile.blp
 src/session_view/call/prescreen.blp
 src/session_view/content.blp
+src/session_view/create_direct_chat_dialog/group_page.blp
+src/session_view/create_direct_chat_dialog/group_page.rs
 src/session_view/create_direct_chat_dialog/mod.blp
 src/session_view/create_direct_chat_dialog/mod.rs
+src/session_view/create_direct_chat_dialog/network_page.blp
+src/session_view/create_direct_chat_dialog/network_page.rs
 src/session_view/create_room_dialog.blp
 src/session_view/create_room_dialog.rs
 src/session_view/explore/mod.blp
