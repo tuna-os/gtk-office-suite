@@ -26,6 +26,9 @@ impl Color {
             6 => hex,
             _ => return None,
         };
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
         let c = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
         Some(Color(c(0)?, c(2)?, c(4)?))
     }

@@ -586,7 +586,7 @@ fn alpha_of(effect: &Node) -> f64 {
 /// clockwise from right) as an offset, `blurRad` (EMU), the colour and its
 /// alpha; distances scaled as a stroke width is. None without a colour.
 fn shadow_of(shdw: &Node, theme: &Theme, scale: f64) -> Option<super::shape::Shadow> {
-    let num = |k: &str| shdw.attr(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    let num = |k: &str| shdw.attr(k).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0);
     let (dist, dir) = (num("dist") * scale, (num("dir") / 60_000.0).to_radians());
     let color = first_color(shdw, theme, None)?;
     // `rotWithShape` is true unless stated (CT_OuterShadowEffect).
