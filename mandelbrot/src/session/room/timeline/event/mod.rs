@@ -352,6 +352,8 @@ mod imp {
                     MessageSendStatusKind::FailRetriable => {
                         return MessageState::RecoverableError;
                     }
+                    // On the homeserver, but not on the network yet.
+                    MessageSendStatusKind::Pending => return MessageState::Sending,
                     _ => {}
                 }
             }
