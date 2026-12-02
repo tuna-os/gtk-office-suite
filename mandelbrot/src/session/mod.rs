@@ -196,6 +196,8 @@ mod imp {
         /// A pending refresh of the rooms' bridge state, after rooms were
         /// added.
         pub(super) bridge_state_refresh: RefCell<Option<glib::SourceId>>,
+        /// The task following bridge state changes with sliding sync.
+        pub(super) bridge_state_follower: RefCell<Option<super::sync::AbortOnDrop>>,
         /// The cache for remote data.
         remote_cache: OnceCell<RemoteCache>,
         session_changes_handle: RefCell<Option<AbortHandle>>,
