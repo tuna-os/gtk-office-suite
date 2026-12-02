@@ -10,12 +10,14 @@
 //! - [`protocol`]: [`Command`] (shell to sidecar) and [`Event`] (sidecar to shell)
 //! - [`codec`]: one JSON object per line, a bounded [`LineReader`], the decoders
 //! - [`client`]: [`SessionClient`] and the [`ProcessClient`] over any `Read`/`Write`
+//! - [`session`]: [`DocSession`], one shared document's state machine (no I/O)
 //! - [`b64`]: the base64 of every byte payload
 
 pub mod b64;
 pub mod client;
 pub mod codec;
 pub mod protocol;
+pub mod session;
 
 pub use client::{ClientError, Negotiated, ProcessClient, SessionClient};
 pub use codec::{
@@ -23,3 +25,4 @@ pub use codec::{
     LineReader, MAX_LINE_BYTES,
 };
 pub use protocol::*;
+pub use session::{DocSession, GenesisOutcome, Outcome, Phase, Problem, Publish, Queued, Received};

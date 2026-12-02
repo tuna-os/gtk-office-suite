@@ -26,17 +26,17 @@
 // and those take this struct's cells.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
 use gtk4::prelude::*;
 use gtk4::{self as gtk, gio, glib};
-use letters_core::collab::{same_text, CollabError, Shared};
+use letters_core::collab::{same_text, Shared};
 use letters_core::Document;
 use suite_collab::{
-    decode_message, Author, Binding, Command, ConnState, ConnectConfig, ErrorCode, Event, HeadInfo, Message, Person, ProcessClient, PublishKind,
-    Role, SessionClient, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
+    decode_message, Author, Binding, Command, ConnState, ConnectConfig, DocSession, ErrorCode, Event, GenesisOutcome, Message, Person, ProcessClient,
+    Problem, Publish, PublishKind, Queued, Received, Role, SessionClient, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
 };
 
 use crate::collab_actions::Host;
@@ -63,69 +63,6 @@ pub(crate) struct JoinForm {
     pub code: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Phase {
-    /// The sharer has asked for the document and has no answer yet.
-    Sharing,
-    /// The joiner has joined and has not seen the genesis.
-    AwaitingGenesis,
-    /// The genesis is here and is being checked against version zero's file.
-    Verifying,
-    Live,
-}
-
-struct Queued {
-    id: String,
-    author: Author,
-    bytes: Vec<u8>,
-}
-
-struct DocState {
-    id: String,
-    title: String,
-    invite: String,
-    role: Role,
-    phase: Phase,
-    /// This person's key.
-    me: String,
-    /// The replica's peer id for this person in this document.
-    peer: u64,
-    /// The genesis, until version zero's file has come to check it against.
-    genesis: Option<Vec<u8>>,
-    /// Updates of others that arrived before the document was shown.
-    queued: Vec<Queued>,
-    /// This person's own deltas made before the document existed (a sharer's
-    /// edits while `share` was being answered): sent in order once it does.
-    outbox: Vec<Vec<u8>>,
-    people: BTreeSet<String>,
-    last_update: Option<String>,
-    problem: Option<String>,
-    heads: Vec<HeadInfo>,
-    conflict: bool,
-}
-
-impl DocState {
-    fn new(id: String, title: String, invite: String, role: Role, phase: Phase, me: String, peer: u64) -> DocState {
-        DocState {
-            id,
-            title,
-            invite,
-            role,
-            phase,
-            people: BTreeSet::from([me.clone()]),
-            me,
-            peer,
-            genesis: None,
-            queued: Vec::new(),
-            outbox: Vec::new(),
-            last_update: None,
-            problem: None,
-            heads: Vec::new(),
-            conflict: false,
-        }
-    }
-}
-
 struct Connected {
     principal: String,
     server: String,
@@ -149,7 +86,7 @@ pub(crate) struct Session {
     host: Weak<Host>,
     buf: RefCell<Option<gtk::TextBuffer>>,
     proc: RefCell<Option<Proc>>,
-    doc: RefCell<Option<DocState>>,
+    doc: RefCell<Option<DocSession>>,
     generation: Cell<u64>,
 }
 
@@ -203,6 +140,17 @@ fn read_docx(bytes: &[u8], tag: &str) -> Result<Document, String> {
     read
 }
 
+/// The words for a problem the session state holds as data.
+fn problem_text(problem: &Problem) -> String {
+    match problem {
+        Problem::Refused(why) => format!("{} {why}", suite_common::i18n("A change was refused:")),
+        Problem::Gap { author, expected, found } => suite_common::i18n("Updates from %1 are missing: expected number %2, found %3.")
+            .replace("%1", &short(&author.principal))
+            .replace("%2", &expected.to_string())
+            .replace("%3", &found.to_string()),
+    }
+}
+
 fn clock() -> String {
     glib::DateTime::now_local().ok().and_then(|t| t.format("%H:%M:%S").ok()).map(|s| s.to_string()).unwrap_or_default()
 }
@@ -235,14 +183,14 @@ impl Session {
     }
 
     pub(crate) fn invite(&self) -> Option<String> {
-        self.doc.borrow().as_ref().map(|d| d.invite.clone()).filter(|i| !i.is_empty())
+        self.doc.borrow().as_ref().map(|d| d.invite().to_owned()).filter(|i| !i.is_empty())
     }
 
     pub(crate) fn conflict(&self) -> bool {
-        self.doc.borrow().as_ref().is_some_and(|d| d.conflict)
+        self.doc.borrow().as_ref().is_some_and(|d| d.conflict())
     }
 
-    fn with_doc<R>(&self, f: impl FnOnce(&mut DocState) -> R) -> Option<R> {
+    fn with_doc<R>(&self, f: impl FnOnce(&mut DocSession) -> R) -> Option<R> {
         self.doc.borrow_mut().as_mut().map(f)
     }
 
@@ -420,7 +368,7 @@ impl Session {
 
     /// The tab or window is going: leave quietly.
     pub(crate) fn shutdown(self: &Rc<Self>) {
-        if let Some(doc) = self.with_doc(|d| d.id.clone()).filter(|d| !d.is_empty()) {
+        if let Some(doc) = self.with_doc(|d| d.id().to_owned()).filter(|d| !d.is_empty()) {
             self.send(Command::Leave { doc }, None);
         }
         self.end_session();
@@ -515,7 +463,7 @@ impl Session {
             }
         };
         let title = self.document_title();
-        *self.doc.borrow_mut() = Some(DocState::new(String::new(), title.clone(), String::new(), Role::Owner, Phase::Sharing, principal, peer));
+        *self.doc.borrow_mut() = Some(DocSession::sharing(title.clone(), principal, peer));
         // From now on edits are recorded; they are published once the document exists.
         model.borrow_mut().attach_shared(shared, self.hooks(false));
         self.send(
@@ -529,13 +477,10 @@ impl Session {
             },
             Some(Box::new(move |this, event| match event {
                 Event::Shared { doc, invite, .. } => {
-                    this.with_doc(|d| {
-                        d.id = doc;
-                        d.invite = invite.clone();
-                        d.phase = Phase::Live;
-                    });
                     // What was edited while the document was being made.
-                    this.flush_outbox();
+                    for command in this.with_doc(|d| d.shared(doc, invite.clone())).unwrap_or_default() {
+                        this.send(command, None);
+                    }
                     this.refresh();
                     done(this, Ok(invite));
                 }
@@ -574,23 +519,8 @@ impl Session {
     /// One local action's update: out at once, or in the outbox while the
     /// document does not exist yet.
     fn publish(self: &Rc<Self>, delta: Vec<u8>) {
-        let live_doc = self.with_doc(|d| match d.phase {
-            Phase::Live if d.role >= Role::Editor => Ok(d.id.clone()),
-            Phase::Live => Err(false),
-            _ => {
-                d.outbox.push(delta.clone());
-                Err(true)
-            }
-        });
-        if let Some(Ok(doc)) = live_doc {
-            self.send(Command::PublishUpdate { doc, bytes: delta }, None);
-        }
-    }
-
-    fn flush_outbox(self: &Rc<Self>) {
-        let Some((doc, outbox)) = self.with_doc(|d| (d.id.clone(), std::mem::take(&mut d.outbox))) else { return };
-        for bytes in outbox {
-            self.send(Command::PublishUpdate { doc: doc.clone(), bytes }, None);
+        if let Some(Publish::Send(command)) = self.with_doc(|d| d.publish(delta)) {
+            self.send(command, None);
         }
     }
 
@@ -600,7 +530,7 @@ impl Session {
         if *why == Refusal::Replaced {
             let this = self.clone();
             glib::idle_add_local_once(move || {
-                if let Some(doc) = this.with_doc(|d| d.id.clone()).filter(|d| !d.is_empty()) {
+                if let Some(doc) = this.with_doc(|d| d.id().to_owned()).filter(|d| !d.is_empty()) {
                     this.send(Command::Leave { doc }, None);
                 }
                 this.end_session();
@@ -632,7 +562,7 @@ impl Session {
                         Command::Join { invite: code },
                         Some(Box::new(move |this, event| match event {
                             Event::Joined { doc, title, role, .. } => {
-                                *this.doc.borrow_mut() = Some(DocState::new(doc, title.clone(), invite, role, Phase::AwaitingGenesis, principal, new_peer()));
+                                *this.doc.borrow_mut() = Some(DocSession::joined(doc, title.clone(), invite, role, principal, new_peer()));
                                 this.refresh();
                                 done(this, Ok(title));
                             }
@@ -653,7 +583,7 @@ impl Session {
 
     /// The join cannot go on: say why, and leave.
     fn abort_join(self: &Rc<Self>, why: &str) {
-        if let Some(doc) = self.with_doc(|d| d.id.clone()) {
+        if let Some(doc) = self.with_doc(|d| d.id().to_owned()) {
             self.send(Command::Leave { doc }, None);
         }
         self.end_session();
@@ -661,32 +591,23 @@ impl Session {
     }
 
     fn on_genesis(self: &Rc<Self>, doc_id: &str, id: String, base_version: String, author: Author, bytes: Vec<u8>) {
-        let first = self
-            .with_doc(|d| {
-                if d.id != doc_id {
-                    return None;
-                }
-                d.people.insert(author.principal.clone());
-                if d.genesis.is_some() || d.phase != Phase::AwaitingGenesis {
-                    return Some(false);
-                }
-                d.genesis = Some(bytes);
-                d.phase = Phase::Verifying;
-                Some(true)
-            })
-            .flatten();
-        let Some(first) = first else { return };
-        self.send(Command::Applied { doc: doc_id.to_owned(), id }, None);
-        if first {
-            // Version zero's file is the record the genesis is checked against.
-            self.send(
-                Command::FetchVersion { doc: doc_id.to_owned(), id: base_version },
-                Some(Box::new(|this, event| match event {
-                    Event::VersionFile { bytes, .. } => this.finish_join(&bytes),
-                    Event::Error { message, .. } => this.abort_join(&message),
-                    _ => {}
-                })),
-            );
+        match self.with_doc(|d| d.genesis(doc_id, id, base_version, &author, bytes)) {
+            Some(GenesisOutcome::Acknowledge(applied)) => {
+                self.send(applied, None);
+            }
+            Some(GenesisOutcome::Verify { acknowledge, fetch }) => {
+                self.send(acknowledge, None);
+                // Version zero's file is the record the genesis is checked against.
+                self.send(
+                    fetch,
+                    Some(Box::new(|this, event| match event {
+                        Event::VersionFile { bytes, .. } => this.finish_join(&bytes),
+                        Event::Error { message, .. } => this.abort_join(&message),
+                        _ => {}
+                    })),
+                );
+            }
+            Some(GenesisOutcome::Ignored) | None => {}
         }
     }
 
@@ -694,7 +615,7 @@ impl Session {
     /// must be equal, or the join fails visibly. Then the document opens in a
     /// tab of its own.
     fn finish_join(self: &Rc<Self>, file: &[u8]) {
-        let prepared = self.with_doc(|d| (d.genesis.take(), d.peer, d.title.clone(), d.role)).and_then(|(g, p, t, r)| g.map(|g| (g, p, t, r)));
+        let prepared = self.with_doc(|d| d.take_genesis()).flatten();
         let Some((genesis, peer, title, role)) = prepared else { return };
         let built = read_docx(file, "version-zero").and_then(|base| {
             let (shared, document) = Shared::join(peer, &genesis, &base).map_err(|e| e.to_string())?;
@@ -714,13 +635,7 @@ impl Session {
             return self.abort_join(&suite_common::i18n("The shared document could not be opened in a tab."));
         };
         model.borrow_mut().attach_shared(shared, self.hooks(role < Role::Editor));
-        let queued = self
-            .with_doc(|d| {
-                d.phase = Phase::Live;
-                std::mem::take(&mut d.queued)
-            })
-            .unwrap_or_default();
-        for update in queued {
+        for update in self.with_doc(|d| d.go_live()).unwrap_or_default() {
             self.apply_update(update.id, update.author, update.bytes);
         }
         self.refresh();
@@ -732,51 +647,37 @@ impl Session {
     /// One update of another person: a dry run into the replica and the
     /// buffer, then an answer for the sidecar.
     fn apply_update(self: &Rc<Self>, id: String, author: Author, bytes: Vec<u8>) {
-        let queued = self.with_doc(|d| {
-            if d.phase == Phase::Live {
-                false
-            } else {
-                d.queued.push(Queued { id: id.clone(), author: author.clone(), bytes: bytes.clone() });
-                true
-            }
-        });
-        if queued != Some(false) {
-            return;
-        }
+        let Some(Received::Apply(update)) = self.with_doc(|d| d.receive_update(Queued { id, author, bytes })) else { return };
         let (Some(model), Some(buf)) = (self.model(), self.buffer()) else { return };
         let imported = match model.try_borrow_mut() {
-            Ok(mut m) => m.import_remote(&buf, &bytes),
+            Ok(mut m) => m.import_remote(&buf, &update.bytes),
             Err(_) => {
                 // The model is mid-edit: take the update once that is done.
                 let this = self.clone();
-                glib::idle_add_local_once(move || this.apply_update(id, author, bytes));
+                glib::idle_add_local_once(move || this.apply_update(update.id, update.author, update.bytes));
                 return;
             }
         };
-        let Some(doc_id) = self.with_doc(|d| d.id.clone()) else { return };
         match imported {
             Ok(imported) => {
-                self.send(Command::Applied { doc: doc_id, id }, None);
+                let last = format!("{} {} {}", suite_common::i18n("Last update from"), short(&update.author.principal), clock());
+                if let Some(applied) = self.with_doc(|d| d.applied(&update, last)) {
+                    self.send(applied, None);
+                }
                 if let Some(unsent) = imported.unsent {
                     self.publish(unsent);
                 }
-                let at = clock();
-                self.with_doc(|d| {
-                    d.people.insert(author.principal.clone());
-                    d.last_update = Some(format!("{} {} {}", suite_common::i18n("Last update from"), short(&author.principal), at));
-                });
                 if imported.changed {
                     crate::live::sync_actions(&buf);
                 }
             }
-            Err(e) => self.reject(doc_id, id, &e),
+            Err(e) => {
+                if let Some(rejected) = self.with_doc(|d| d.rejected(update.id, e.to_string())) {
+                    self.send(rejected, None);
+                }
+            }
         }
         self.refresh();
-    }
-
-    fn reject(self: &Rc<Self>, doc: String, id: String, why: &CollabError) {
-        self.send(Command::Rejected { doc, id, why: why.to_string() }, None);
-        self.with_doc(|d| d.problem = Some(format!("{} {why}", suite_common::i18n("A change was refused:"))));
     }
 
     fn on_event(self: &Rc<Self>, event: Event) {
@@ -789,30 +690,13 @@ impl Session {
             }
             Event::Genesis { doc, id, base_version, author, bytes } => self.on_genesis(&doc, id, base_version, author, bytes),
             Event::Update { doc, id, author, bytes, .. } => {
-                if self.with_doc(|d| d.id == doc) == Some(true) {
+                if self.with_doc(|d| d.is_doc(&doc)) == Some(true) {
                     self.apply_update(id, author, bytes);
                 }
             }
-            Event::Heads { doc, heads, conflict } => {
-                self.with_doc(|d| {
-                    if d.id == doc {
-                        d.people.extend(heads.iter().map(|h| h.author.principal.clone()));
-                        d.heads = heads;
-                        d.conflict = conflict;
-                    }
-                });
-                self.refresh();
-            }
-            Event::Dropped { reason, .. } => {
-                self.with_doc(|d| d.problem = Some(format!("{} {reason}", suite_common::i18n("A change was refused:"))));
-                self.refresh();
-            }
-            Event::Gap { author, expected, found, .. } => {
-                let why = suite_common::i18n("Updates from %1 are missing: expected number %2, found %3.")
-                    .replace("%1", &short(&author.principal))
-                    .replace("%2", &expected.to_string())
-                    .replace("%3", &found.to_string());
-                self.with_doc(|d| d.problem = Some(why));
+            // The document's own state: heads, people, the conflict flag, problems.
+            event @ (Event::Heads { .. } | Event::Dropped { .. } | Event::Gap { .. }) => {
+                self.with_doc(|d| d.on_event(event));
                 self.refresh();
             }
             Event::Error { message, .. } => self.toast(&message),
@@ -833,7 +717,7 @@ impl Session {
     /// copy of it is published as a version. A failed publish never fails the
     /// save (RFC-0005 2.3 point 4).
     pub(crate) fn publish_saved(self: &Rc<Self>, path: &Path) {
-        let doc = self.with_doc(|d| (d.phase == Phase::Live && d.role >= Role::Editor).then(|| d.id.clone())).flatten();
+        let doc = self.with_doc(|d| d.can_publish().then(|| d.id().to_owned())).flatten();
         let Some(doc) = doc else { return };
         if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
             return self.toast(&suite_common::i18n("Saved. Only .docx files are shared as versions."));
@@ -860,7 +744,7 @@ impl Session {
         let guard = self.doc.borrow();
         let doc = guard.as_ref()?;
         let lines: Vec<String> = doc
-            .heads
+            .heads()
             .iter()
             .map(|head| {
                 let who = if head.mine { suite_common::i18n("You") } else { short(&head.author.principal) };
@@ -876,7 +760,7 @@ impl Session {
     }
 
     pub(crate) fn has_other_head(&self) -> bool {
-        self.with_doc(|d| their_head(&d.heads).is_some()).unwrap_or(false)
+        self.with_doc(|d| their_head(d.heads()).is_some()).unwrap_or(false)
     }
 
     /// Keep this document: publish it as the merge of every version.
@@ -885,7 +769,7 @@ impl Session {
     }
 
     fn publish_merge(self: &Rc<Self>, message: String) {
-        let Some((doc, heads)) = self.with_doc(|d| (d.id.clone(), d.heads.iter().map(|h| h.id.clone()).collect::<Vec<_>>())) else { return };
+        let Some((doc, heads)) = self.with_doc(|d| (d.id().to_owned(), d.heads().iter().map(|h| h.id.clone()).collect::<Vec<_>>())) else { return };
         let Some(model) = self.model() else { return };
         let current = model.borrow().document().clone();
         match docx_bytes(&current) {
@@ -896,7 +780,7 @@ impl Session {
 
     /// Fetch the file of the other version and hand it to `then`.
     fn fetch_theirs(self: &Rc<Self>, then: impl FnOnce(&Rc<Session>, String, Vec<u8>) + 'static) {
-        let Some((doc, theirs)) = self.with_doc(|d| their_head(&d.heads).map(|h| (d.id.clone(), h.id.clone()))).flatten() else { return };
+        let Some((doc, theirs)) = self.with_doc(|d| their_head(d.heads()).map(|h| (d.id().to_owned(), h.id.clone()))).flatten() else { return };
         let id = theirs.clone();
         self.send(
             Command::FetchVersion { doc, id },
@@ -964,18 +848,18 @@ impl Session {
         let guard = self.doc.borrow();
         let doc = guard.as_ref()?;
         let conn = proc.as_ref().map_or(ConnState::Offline { since_ms: 0 }, |p| p.conn.clone());
-        let words = connection_words(&conn, doc.people.len());
+        let words = connection_words(&conn, doc.people().len());
         let people = doc
-            .people
+            .people()
             .iter()
-            .map(|p| if *p == doc.me { format!("{} ({})", short(p), suite_common::i18n("you")) } else { short(p) })
+            .map(|p| if p == doc.me() { format!("{} ({})", short(p), suite_common::i18n("you")) } else { short(p) })
             .collect::<Vec<_>>()
             .join("\n");
-        let problem = doc.problem.clone().or_else(|| match &conn {
+        let problem = doc.problem().map(problem_text).or_else(|| match &conn {
             ConnState::Error { message } => Some(message.clone()),
             _ => None,
         });
-        Some(StatusModel { words, people, last_update: doc.last_update.clone(), problem })
+        Some(StatusModel { words, people, last_update: doc.last_update().map(str::to_owned), problem })
     }
 }
 
