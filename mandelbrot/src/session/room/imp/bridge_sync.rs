@@ -314,10 +314,19 @@ impl Room {
         };
         let info = BridgeInfo::select(&contents[0], &contents[1]);
         // Features only count in bridged rooms.
-        self.bridge_features
-            .replace(features.filter(|_| info.is_some()));
+        let features = features.filter(|_| info.is_some());
+        let features_changed = *self.bridge_features.borrow() != features;
+        let had_bridge = self.bridge.borrow().is_some();
+        let has_bridge = info.is_some();
+        self.bridge_features.replace(features);
         self.set_disappearing_timer(disappearing);
         self.set_bridge_info(info);
+        // Users of the features follow `bridge`; it only notifies when the
+        // bridge comes or goes, so tell them about new features of the same
+        // bridge too.
+        if features_changed && had_bridge && has_bridge {
+            self.obj().notify_bridge();
+        }
     }
 
     /// Set the disappearing-message timer.

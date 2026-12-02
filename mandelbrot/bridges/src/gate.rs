@@ -24,6 +24,64 @@ pub enum FileCheck {
     Unsupported,
 }
 
+/// How a message's length compares to the network's limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextLength {
+    /// No limit, or far from it: nothing to show.
+    Fine,
+    /// Close to the limit: `remaining` more characters fit.
+    Near {
+        /// Characters left before the limit.
+        remaining: u32,
+    },
+    /// Over the limit by `excess` characters: the network won't take it.
+    Over {
+        /// Characters over the limit.
+        excess: u32,
+    },
+}
+
+impl TextLength {
+    /// Where a message of `len` characters stands against a limit of `max`.
+    ///
+    /// The count shows once the message is within a tenth of the limit (at
+    /// least the last 20 characters), so short limits warn early enough and
+    /// long ones don't distract.
+    pub fn of(len: usize, max: u32) -> Self {
+        let len = u32::try_from(len).unwrap_or(u32::MAX);
+        if len > max {
+            return Self::Over { excess: len - max };
+        }
+        let remaining = max - len;
+        if remaining <= (max / 10).max(20) {
+            Self::Near { remaining }
+        } else {
+            Self::Fine
+        }
+    }
+
+    /// Whether the message can be sent.
+    pub fn can_send(self) -> bool {
+        !matches!(self, Self::Over { .. })
+    }
+}
+
+/// Which of the user's reactions to remove before adding another, on a
+/// network that keeps at most `max` reactions per user on a message.
+///
+/// `own` holds the user's current reactions with their timestamps. The
+/// oldest go first, as the bridge itself replaces them; with `max` 1 the
+/// previous reaction is replaced.
+pub fn reactions_to_replace<K>(max: u32, mut own: Vec<(K, u64)>) -> Vec<K> {
+    let max = usize::try_from(max).unwrap_or(usize::MAX);
+    if max == 0 || own.len() < max {
+        return Vec::new();
+    }
+    own.sort_by_key(|(_, ts)| *ts);
+    let excess = own.len() + 1 - max;
+    own.into_iter().take(excess).map(|(key, _)| key).collect()
+}
+
 /// Which actions a room allows.
 pub trait FeatureGate {
     /// Replying to a message.
@@ -49,6 +107,13 @@ pub trait FeatureGate {
     fn can_send_msgtype(&self, msgtype: &str) -> bool;
     /// The longest text message the network accepts, if limited.
     fn max_text_length(&self) -> Option<u32>;
+    /// How a text message of `len` characters fits the network's limit.
+    fn text_length(&self, len: usize) -> TextLength {
+        self.max_text_length()
+            .map_or(TextLength::Fine, |max| TextLength::of(len, max))
+    }
+    /// The most reactions one user can leave on a message, if limited.
+    fn max_reactions(&self) -> Option<u32>;
 }
 
 fn within(age: Duration, max_secs: Option<u64>) -> bool {
@@ -68,7 +133,9 @@ impl FeatureGate for Option<&RoomFeatures> {
         self.is_none_or(|f| {
             f.edit.is_usable()
                 && within(age, f.edit_max_age)
-                && f.edit_max_count.is_none_or(|max| edit_count < max)
+                && f.edit_max_count
+                    .filter(|max| *max > 0)
+                    .is_none_or(|max| edit_count < max)
         })
     }
 
@@ -112,7 +179,12 @@ impl FeatureGate for Option<&RoomFeatures> {
     }
 
     fn max_text_length(&self) -> Option<u32> {
-        self.and_then(|f| f.max_text_length)
+        // mautrix omits zero, meaning no limit.
+        self.and_then(|f| f.max_text_length).filter(|max| *max > 0)
+    }
+
+    fn max_reactions(&self) -> Option<u32> {
+        self.and_then(|f| f.reaction_count).filter(|max| *max > 0)
     }
 }
 
@@ -149,6 +221,8 @@ mod tests {
         );
         assert!(none.allowed_reactions().is_none());
         assert!(none.max_text_length().is_none());
+        assert_eq!(none.text_length(1_000_000), TextLength::Fine);
+        assert!(none.max_reactions().is_none());
     }
 
     #[test]
@@ -192,5 +266,68 @@ mod tests {
         let g = Some(&f);
         assert!(g.can_edit(Duration::ZERO, 1));
         assert!(!g.can_edit(Duration::ZERO, 2));
+    }
+
+    #[test]
+    fn zero_limits_mean_unlimited() {
+        let f: RoomFeatures = serde_json::from_value(json!({
+            "edit": 2, "edit_max_count": 0, "max_text_length": 0, "reaction": 2, "reaction_count": 0
+        }))
+        .unwrap();
+        let g = Some(&f);
+        assert!(g.can_edit(Duration::ZERO, 50));
+        assert!(g.max_text_length().is_none());
+        assert!(g.max_reactions().is_none());
+    }
+
+    #[test]
+    fn text_length_thresholds() {
+        // A tenth of the limit…
+        assert_eq!(TextLength::of(0, 65536), TextLength::Fine);
+        assert_eq!(TextLength::of(58_982, 65536), TextLength::Fine);
+        assert_eq!(
+            TextLength::of(58_983, 65536),
+            TextLength::Near { remaining: 6553 }
+        );
+        assert_eq!(
+            TextLength::of(65536, 65536),
+            TextLength::Near { remaining: 0 }
+        );
+        assert_eq!(TextLength::of(65538, 65536), TextLength::Over { excess: 2 });
+        // …but at least the last 20 characters.
+        assert_eq!(TextLength::of(29, 50), TextLength::Fine);
+        assert_eq!(TextLength::of(30, 50), TextLength::Near { remaining: 20 });
+        assert!(TextLength::of(50, 50).can_send());
+        assert!(!TextLength::of(51, 50).can_send());
+
+        let f: RoomFeatures = serde_json::from_value(json!({"max_text_length": 100})).unwrap();
+        assert_eq!(Some(&f).text_length(101), TextLength::Over { excess: 1 });
+    }
+
+    #[test]
+    fn reaction_count_replaces_oldest() {
+        // One reaction per user: the previous one goes.
+        assert_eq!(reactions_to_replace(1, vec![("👍", 5)]), vec!["👍"]);
+        assert_eq!(
+            reactions_to_replace(1, Vec::<(&str, u64)>::new()),
+            [] as [&str; 0]
+        );
+        // Room for one more.
+        assert_eq!(
+            reactions_to_replace(3, vec![("a", 1), ("b", 2)]),
+            [] as [&str; 0]
+        );
+        // Full: the oldest goes.
+        assert_eq!(
+            reactions_to_replace(2, vec![("new", 9), ("old", 1)]),
+            vec!["old"]
+        );
+        // Over the limit already (the limit shrank): back down to max - 1.
+        assert_eq!(
+            reactions_to_replace(2, vec![("c", 3), ("a", 1), ("b", 2)]),
+            vec!["a", "b"]
+        );
+        // No limit.
+        assert_eq!(reactions_to_replace(0, vec![("a", 1)]), [] as [&str; 0]);
     }
 }

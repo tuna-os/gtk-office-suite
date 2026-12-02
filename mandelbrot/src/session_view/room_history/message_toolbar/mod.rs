@@ -4,6 +4,7 @@ use adw::{prelude::*, subclass::prelude::*};
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
 use gettextrs::{gettext, pgettext};
 use gtk::{gdk, gio, glib, glib::clone};
+use mandelbrot_bridges::gate::{FeatureGate, TextLength};
 use matrix_sdk::{
     attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, Thumbnail},
     room::edit::EditedContent,
@@ -35,7 +36,7 @@ use super::message_row::MessageContent;
 use crate::{
     Application, Window,
     components::{AvatarImageSafetySetting, CustomEntry, LabelWithWidgets, LoadingButton},
-    gettext_f,
+    gettext_f, ngettext_f,
     prelude::*,
     session::{Event, Member, Room, RoomListRoomInfo, Timeline},
     spawn, spawn_tokio, toast,
@@ -125,6 +126,8 @@ mod imp {
         bridge_commands_button: TemplateChild<gtk::MenuButton>,
         #[template_child]
         record_voice_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        text_limit_label: TemplateChild<gtk::Label>,
         #[template_child]
         send_voice_button: TemplateChild<gtk::Button>,
         #[template_child]
@@ -337,6 +340,7 @@ mod imp {
                     self,
                     move |_| {
                         imp.update_related_event();
+                        imp.update_send_state();
                     }
                 ));
                 self.room_handlers.replace(vec![
@@ -494,6 +498,72 @@ mod imp {
             }
         }
 
+        /// How the text in the composer fits the length limit of the bridged
+        /// network, if the room is bridged to one with a limit.
+        ///
+        /// Mentions count as one character here; the exact length is checked
+        /// again when sending.
+        fn text_length(&self) -> TextLength {
+            let features = self
+                .timeline
+                .upgrade()
+                .and_then(|timeline| timeline.room().bridge_features());
+            let len = self.message_entry.buffer().char_count();
+            features
+                .as_ref()
+                .text_length(usize::try_from(len).unwrap_or_default())
+        }
+
+        /// Update the send button and the length warning for the text in the
+        /// composer.
+        ///
+        /// Returns whether the composer is empty.
+        fn update_send_state(&self) -> bool {
+            let is_empty = self.is_buffer_empty();
+            let length = self.text_length();
+            self.send_button
+                .set_sensitive(!is_empty && length.can_send());
+            self.record_voice_button.set_visible(is_empty);
+
+            let label = &self.text_limit_label;
+            match length {
+                TextLength::Fine => {
+                    label.set_visible(false);
+                }
+                TextLength::Near { remaining } => {
+                    label.set_label(&remaining.to_string());
+                    label.set_tooltip_text(Some(&ngettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}',
+                        // this is a variable name.
+                        "{count} character left",
+                        "{count} characters left",
+                        remaining,
+                        &[("count", &remaining.to_string())],
+                    )));
+                    label.remove_css_class("error");
+                    label.add_css_class("dim-label");
+                    label.set_visible(true);
+                }
+                TextLength::Over { excess } => {
+                    // A minus sign, not a hyphen.
+                    label.set_label(&format!("\u{2212}{excess}"));
+                    label.set_tooltip_text(Some(&ngettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}',
+                        // this is a variable name.
+                        "{count} character over the limit",
+                        "{count} characters over the limit",
+                        excess,
+                        &[("count", &excess.to_string())],
+                    )));
+                    label.remove_css_class("dim-label");
+                    label.add_css_class("error");
+                    label.set_visible(true);
+                }
+            }
+
+            is_empty
+        }
+
         /// The current composer state.
         fn current_composer_state(&self) -> ComposerState {
             let timeline = self.timeline.upgrade();
@@ -556,16 +626,12 @@ mod imp {
                 #[weak(rename_to = imp)]
                 self,
                 move |_| {
-                    let is_empty = imp.is_buffer_empty();
-                    imp.send_button.set_sensitive(!is_empty);
-                    imp.record_voice_button.set_visible(is_empty);
+                    let is_empty = imp.update_send_state();
                     imp.send_typing_notification(!is_empty);
                 }
             ));
 
-            let is_empty = self.is_buffer_empty();
-            self.send_button.set_sensitive(!is_empty);
-            self.record_voice_button.set_visible(is_empty);
+            self.update_send_state();
 
             // Markdown highlighting.
             let markdown_binding = obj
@@ -737,8 +803,6 @@ mod imp {
         /// In a bridged room, only what the other network accepts is offered
         /// (#2581).
         fn enable_sending_non_text_messages(&self, enable: bool) {
-            use mandelbrot_bridges::gate::FeatureGate;
-
             let features = self
                 .timeline
                 .upgrade()
@@ -803,7 +867,48 @@ mod imp {
         }
 
         /// Set the event to edit.
+        ///
+        /// In a bridged room, the network may not accept an edit of this
+        /// message anymore (#2629); then the user is told instead.
         pub(super) fn set_edit(&self, event: &Event) {
+            if !self.can_compose_message() {
+                return;
+            }
+
+            if event.room().bridge_features().is_none() {
+                self.set_edit_source(event);
+                return;
+            }
+
+            let event = event.clone();
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    if event.bridge_allows_edit().await {
+                        imp.set_edit_source(&event);
+                        return;
+                    }
+                    let network = event
+                        .room()
+                        .bridge()
+                        .map(|bridge| bridge.network_name())
+                        .unwrap_or_default();
+                    toast!(
+                        imp.obj(),
+                        gettext_f(
+                            // Translators: Do NOT translate the content between '{' and '}',
+                            // this is a variable name.
+                            "This message can no longer be edited on {network}",
+                            &[("network", &network)],
+                        )
+                    );
+                }
+            ));
+        }
+
+        /// Put the message of `event` in the composer, to edit it.
+        fn set_edit_source(&self, event: &Event) {
             if !self.can_compose_message() {
                 return;
             }
@@ -906,6 +1011,33 @@ mod imp {
             else {
                 return;
             };
+
+            // The bridged network would refuse a message over its length limit;
+            // keep it in the composer so it can be shortened.
+            let room = timeline.room();
+            let features = room.bridge_features();
+            let length = features
+                .as_ref()
+                .text_length(content.msgtype.body().chars().count());
+            if let TextLength::Over { .. } = length {
+                let network = room
+                    .bridge()
+                    .map(|bridge| bridge.network_name())
+                    .unwrap_or_default();
+                let max = features.as_ref().max_text_length().unwrap_or_default();
+                toast!(
+                    self.obj(),
+                    ngettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}', these
+                        // are variable names.
+                        "Messages on {network} can be at most {max} character long",
+                        "Messages on {network} can be at most {max} characters long",
+                        max,
+                        &[("network", &network), ("max", &max.to_string())],
+                    )
+                );
+                return;
+            }
 
             let matrix_timeline = timeline.matrix_timeline();
 
@@ -1755,7 +1887,7 @@ fn bridge_file_rejection(
     mime: &mime::Mime,
     info: &AttachmentInfo,
 ) -> Option<String> {
-    use mandelbrot_bridges::gate::{FeatureGate, FileCheck};
+    use mandelbrot_bridges::gate::FileCheck;
 
     let room = timeline.room();
     let features = room.bridge_features()?;

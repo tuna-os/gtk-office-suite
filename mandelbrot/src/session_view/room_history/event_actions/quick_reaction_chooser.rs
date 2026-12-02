@@ -6,59 +6,13 @@ use gtk::{
 
 use crate::{session::ReactionList, utils::BoundObject};
 
-/// A quick reaction.
-#[derive(Debug, Clone, Copy)]
-struct QuickReaction {
-    /// The emoji that is presented.
-    key: &'static str,
-    /// The number of the column where this reaction is presented.
-    ///
-    /// There are 4 columns in total.
-    column: i32,
-    /// The number of the row where this reaction is presented.
-    ///
-    /// There are 2 rows in total.
-    row: i32,
-}
+/// The quick reactions to present, when the room accepts any reaction.
+static QUICK_REACTIONS: &[&str] = &["👍️", "👎️", "😄", "🎉", "😕", "❤️", "🚀"];
 
-/// The quick reactions to present.
-static QUICK_REACTIONS: &[QuickReaction] = &[
-    QuickReaction {
-        key: "👍️",
-        column: 0,
-        row: 0,
-    },
-    QuickReaction {
-        key: "👎️",
-        column: 1,
-        row: 0,
-    },
-    QuickReaction {
-        key: "😄",
-        column: 2,
-        row: 0,
-    },
-    QuickReaction {
-        key: "🎉",
-        column: 3,
-        row: 0,
-    },
-    QuickReaction {
-        key: "😕",
-        column: 0,
-        row: 1,
-    },
-    QuickReaction {
-        key: "❤️",
-        column: 1,
-        row: 1,
-    },
-    QuickReaction {
-        key: "🚀",
-        column: 2,
-        row: 1,
-    },
-];
+/// The number of columns of the grid.
+const COLUMNS: usize = 4;
+/// The number of cells in the grid, including the "More reactions" button.
+const CELLS: usize = 8;
 
 mod imp {
 
@@ -76,11 +30,17 @@ mod imp {
     pub struct QuickReactionChooser {
         #[template_child]
         reaction_grid: TemplateChild<gtk::Grid>,
+        #[template_child]
+        more_button: TemplateChild<gtk::Button>,
         /// The list of reactions of the event for which this chooser is
         /// presented.
         #[property(get, set = Self::set_reactions, explicit_notify, nullable)]
         reactions: BoundObject<ReactionList>,
         reaction_bindings: RefCell<HashMap<String, glib::Binding>>,
+        /// The reaction buttons, with their key.
+        buttons: RefCell<Vec<(String, gtk::ToggleButton)>>,
+        /// The only reactions the room accepts, if it restricts them.
+        allowed_reactions: RefCell<Option<Vec<String>>>,
     }
 
     #[glib::object_subclass]
@@ -109,21 +69,7 @@ mod imp {
 
         fn constructed(&self) {
             self.parent_constructed();
-
-            // Construct the quick reactions.
-            let grid = &self.reaction_grid;
-            for reaction in QUICK_REACTIONS {
-                let button = gtk::ToggleButton::builder()
-                    .label(reaction.key)
-                    .action_name("event.toggle-reaction")
-                    .action_target(&reaction.key.to_variant())
-                    .css_classes(["flat", "circular"])
-                    .build();
-                button.connect_clicked(|button| {
-                    button.activate_action("context-menu.close", None).unwrap();
-                });
-                grid.attach(&button, reaction.column, reaction.row, 1, 1);
-            }
+            self.build_buttons();
         }
     }
 
@@ -142,22 +88,7 @@ mod imp {
             }
 
             self.reactions.disconnect_signals();
-            for (_, binding) in self.reaction_bindings.borrow_mut().drain() {
-                binding.unbind();
-            }
-
-            // Reset the state of the buttons.
-            for row in 0..=1 {
-                for column in 0..=3 {
-                    if let Some(button) = self
-                        .reaction_grid
-                        .child_at(column, row)
-                        .and_downcast::<gtk::ToggleButton>()
-                    {
-                        button.set_active(false);
-                    }
-                }
-            }
+            self.reset_buttons_state();
 
             if let Some(reactions) = reactions {
                 let signal_handler = reactions.connect_items_changed(clone!(
@@ -173,36 +104,92 @@ mod imp {
             self.update_reactions();
         }
 
+        /// Set the only reactions the room accepts, or `None` if it accepts
+        /// any.
+        pub(super) fn set_allowed_reactions(&self, allowed: Option<Vec<String>>) {
+            if *self.allowed_reactions.borrow() == allowed {
+                return;
+            }
+            self.allowed_reactions.replace(allowed);
+
+            self.reset_buttons_state();
+            for (_, button) in self.buttons.take() {
+                self.reaction_grid.remove(&button);
+            }
+            self.build_buttons();
+            self.update_reactions();
+        }
+
+        /// Create the reaction buttons for the reactions to offer.
+        fn build_buttons(&self) {
+            let allowed = self.allowed_reactions.borrow();
+            let keys: Vec<&str> = match allowed.as_deref() {
+                Some(allowed) => allowed.iter().map(String::as_str).collect(),
+                None => QUICK_REACTIONS.to_vec(),
+            };
+
+            // Leave the last cell for "More reactions" when they don't all fit.
+            let show_more = allowed.is_none() || keys.len() > CELLS;
+            let n_buttons = if show_more {
+                keys.len().min(CELLS - 1)
+            } else {
+                keys.len()
+            };
+            self.more_button.set_visible(show_more);
+
+            let mut buttons = Vec::with_capacity(n_buttons);
+            for (index, key) in keys.into_iter().take(n_buttons).enumerate() {
+                let button = gtk::ToggleButton::builder()
+                    .label(key)
+                    .action_name("event.toggle-reaction")
+                    .action_target(&key.to_variant())
+                    .css_classes(["flat", "circular"])
+                    .build();
+                button.connect_clicked(|button| {
+                    button.activate_action("context-menu.close", None).unwrap();
+                });
+                #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+                self.reaction_grid.attach(
+                    &button,
+                    (index % COLUMNS) as i32,
+                    (index / COLUMNS) as i32,
+                    1,
+                    1,
+                );
+                buttons.push((key.to_owned(), button));
+            }
+            self.buttons.replace(buttons);
+        }
+
+        /// Unbind the buttons from the reactions and untoggle them.
+        fn reset_buttons_state(&self) {
+            for (_, binding) in self.reaction_bindings.borrow_mut().drain() {
+                binding.unbind();
+            }
+            for (_, button) in self.buttons.borrow().iter() {
+                button.set_active(false);
+            }
+        }
+
         /// Update the state of the quick reactions.
         fn update_reactions(&self) {
             let mut reaction_bindings = self.reaction_bindings.borrow_mut();
             let reactions = self.reactions.obj();
 
-            for reaction_item in QUICK_REACTIONS {
+            for (key, button) in self.buttons.borrow().iter() {
                 if let Some(reaction) = reactions
                     .as_ref()
-                    .and_then(|reactions| reactions.reaction_group_by_key(reaction_item.key))
+                    .and_then(|reactions| reactions.reaction_group_by_key(key))
                 {
-                    if reaction_bindings.get(reaction_item.key).is_none() {
-                        let button = self
-                            .reaction_grid
-                            .child_at(reaction_item.column, reaction_item.row)
-                            .unwrap();
+                    if reaction_bindings.get(key).is_none() {
                         let binding = reaction
-                            .bind_property("has-own-user", &button, "active")
+                            .bind_property("has-own-user", button, "active")
                             .sync_create()
                             .build();
-                        reaction_bindings.insert(reaction_item.key.to_string(), binding);
+                        reaction_bindings.insert(key.clone(), binding);
                     }
-                } else if let Some(binding) = reaction_bindings.remove(reaction_item.key) {
-                    if let Some(button) = self
-                        .reaction_grid
-                        .child_at(reaction_item.column, reaction_item.row)
-                        .and_downcast::<gtk::ToggleButton>()
-                    {
-                        button.set_active(false);
-                    }
-
+                } else if let Some(binding) = reaction_bindings.remove(key) {
+                    button.set_active(false);
                     binding.unbind();
                 }
             }
@@ -227,6 +214,14 @@ glib::wrapper! {
 impl QuickReactionChooser {
     pub fn new() -> Self {
         glib::Object::new()
+    }
+
+    /// Set the only reactions the room accepts, or `None` if it accepts any.
+    ///
+    /// In a bridged room, the network may only accept some reactions
+    /// (`allowed_reactions`); then only those are offered.
+    pub(crate) fn set_allowed_reactions(&self, allowed: Option<Vec<String>>) {
+        self.imp().set_allowed_reactions(allowed);
     }
 
     /// Connect to the signal emitted when the "More reactions" button is

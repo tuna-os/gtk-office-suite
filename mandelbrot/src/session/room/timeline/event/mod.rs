@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use gtk::{gio, glib, glib::closure_local, prelude::*, subclass::prelude::*};
 use indexmap::IndexMap;
@@ -6,6 +6,7 @@ use mandelbrot_bridges::message::{
     ActionMessage, MessageExtras, TRANSCRIPTION_EVENT_TYPE, Transcription, VIEW_LIMITED_EVENT_TYPE,
     ViewLimitedUpdate, displayed_content,
 };
+use mandelbrot_bridges::gate::FeatureGate;
 use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, EmbeddedEvent, Error as TimelineError, EventSendState,
     EventTimelineItem, MembershipChange, Message, MsgLikeKind, PollState, TimelineDetails,
@@ -13,11 +14,11 @@ use matrix_sdk_ui::timeline::{
 };
 use ruma::{
     MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId, UserId,
-    events::{AnySyncTimelineEvent, TimelineEventType, receipt::Receipt},
+    events::{AnySyncTimelineEvent, TimelineEventType, receipt::Receipt, relation::RelationType},
     serde::Raw,
 };
 use serde::{Deserialize, de::IgnoredAny};
-use tracing::{debug, error};
+use tracing::{debug, error, warn};
 
 mod reaction_group;
 mod reaction_list;
@@ -1026,6 +1027,74 @@ impl Event {
 
         // Finally, check that the current permissions allow us to send messages.
         self.room().permissions().can_send_message()
+    }
+
+    /// How long ago this event was sent, by its server timestamp.
+    pub(crate) fn age(&self) -> Duration {
+        let sent_ms = u64::from(self.origin_server_ts().get());
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        Duration::from_millis(now_ms.saturating_sub(sent_ms))
+    }
+
+    /// The number of times the sender edited this event, among the edits in
+    /// the event cache.
+    pub(crate) async fn edit_count(&self) -> u32 {
+        let Some(event_id) = self.event_id() else {
+            return 0;
+        };
+        let sender = self.sender_id();
+        let matrix_room = self.room().matrix_room().clone();
+        let handle = spawn_tokio!(async move {
+            let (cache, _drop_handles) = matrix_room.event_cache().await?;
+            let edits = cache
+                .find_event_relations(&event_id, Some(vec![RelationType::Replacement]))
+                .await?;
+            // Only the sender's own edits apply.
+            let count = edits
+                .iter()
+                .filter(|edit| {
+                    edit.raw()
+                        .get_field::<OwnedUserId>("sender")
+                        .ok()
+                        .flatten()
+                        .is_some_and(|edit_sender| edit_sender == sender)
+                })
+                .count();
+            Ok::<_, matrix_sdk::event_cache::EventCacheError>(count)
+        });
+
+        match handle.await.expect("task was not aborted") {
+            Ok(count) => u32::try_from(count).unwrap_or(u32::MAX),
+            Err(error) => {
+                warn!("Could not count the edits of an event: {error}");
+                0
+            }
+        }
+    }
+
+    /// Whether the bridged network still accepts an edit of this message,
+    /// given its age and how many times it was edited
+    /// (`edit_max_age`/`edit_max_count`).
+    ///
+    /// Always `true` outside bridged rooms.
+    pub(crate) async fn bridge_allows_edit(&self) -> bool {
+        let Some(features) = self.room().bridge_features() else {
+            return true;
+        };
+        let features = Some(&features);
+        let age = self.age();
+        let is_edited = self.message().is_some_and(|message| message.is_edited());
+        if !features.can_edit(age, u32::from(is_edited)) {
+            return false;
+        }
+        // Only count when it can make a difference.
+        let max_count = features.and_then(|f| f.edit_max_count).unwrap_or_default();
+        if !is_edited || max_count <= 1 {
+            return true;
+        }
+        features.can_edit(age, self.edit_count().await)
     }
 
     /// Whether this event can be reacted to.
