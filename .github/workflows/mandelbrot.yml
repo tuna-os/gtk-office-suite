@@ -78,6 +78,38 @@ jobs:
       - name: bridges tests
         run: cargo test --manifest-path mandelbrot/bridges/Cargo.toml
 
+  # The bridges crate against a real mautrix bridge (#2591): Synapse and
+  # beeper/dummybridge from tests/e2e/bridges/stack.sh, on loopback. Not part
+  # of the gate yet; it builds the bridge from source, which is slower.
+  bridges-e2e:
+    needs: changes
+    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
+    name: Mandelbrot bridges e2e (dummybridge)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # beeper/dummybridge has no maintained image; pin the source instead.
+      DUMMYBRIDGE_REV: f96de85b8c2cae6a8530a26e0e51835df5168385
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: build dummybridge
+        run: |
+          git clone --filter=blob:none https://github.com/beeper/dummybridge "$RUNNER_TEMP/dummybridge"
+          git -C "$RUNNER_TEMP/dummybridge" checkout --quiet "$DUMMYBRIDGE_REV"
+          docker build -q -f "$RUNNER_TEMP/dummybridge/cmd/dummybridge/Dockerfile" \
+            -t localhost/dummybridge:dev "$RUNNER_TEMP/dummybridge"
+      - name: start the stack
+        run: ENGINE=docker DATA="$RUNNER_TEMP/stack" mandelbrot/tests/e2e/bridges/stack.sh up
+      - name: test
+        env:
+          MANDELBROT_BRIDGE_STACK: "1"
+        run: cargo test --manifest-path mandelbrot/bridges/Cargo.toml --test stack -- --nocapture
+      - name: bridge logs
+        if: failure()
+        run: docker logs mb-dummybridge 2>&1 | tail -100
+
   # mandelbrot/Cargo.lock against mandelbrot/deny.toml: the check
   # mandelbrot/hooks/checks runs before a commit (`cargo deny --all-features
   # check`). `--all-features` because the shipped Flatpak builds with
