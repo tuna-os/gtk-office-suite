@@ -554,7 +554,8 @@ pub fn autonum_label(scheme: &str, n: u32) -> String {
 
 fn alpha(n: u32) -> String {
     // A..Z, then AA..ZZ (repeated letter), as Office numbers lists.
-    let n = n.max(1) - 1;
+    // Capped: `startAt` comes from the file, and the label grows with it.
+    let n = n.clamp(1, 26 * 26) - 1;
     let letter = (b'A' + (n % 26) as u8) as char;
     letter.to_string().repeat((n / 26 + 1) as usize)
 }
