@@ -815,9 +815,11 @@ mod imp {
 
         /// Show the bridge actions the network supports.
         fn update_bridge_actions(&self) {
+            // Network actions need us in the room.
             let can_delete_chat = self
                 .room
                 .obj()
+                .filter(Room::is_joined)
                 .and_then(|room| room.bridge_features())
                 .is_some_and(|features| features.delete_chat);
             self.delete_bridged_chat_row.set_visible(can_delete_chat);
@@ -836,7 +838,8 @@ mod imp {
             let current = room.disappearing_timer();
             self.disappearing_row
                 .set_visible(capability.is_some() || current > 0);
-            self.disappearing_row.set_sensitive(capability.is_some());
+            self.disappearing_row
+                .set_sensitive(capability.is_some() && room.is_joined());
 
             let mut choices = vec![0];
             match capability.as_ref().map(|c| c.timers.as_slice()) {
