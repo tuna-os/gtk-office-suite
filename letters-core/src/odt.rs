@@ -1970,8 +1970,11 @@ fn list_style_faces(xml: &str) -> std::collections::HashMap<String, Vec<Option<L
                 "style:text-properties" => {
                     let (Some(style), Some(l)) = (current.as_ref(), level) else { continue };
                     let face = attr_val(&e, "style:font-name").or_else(|| attr_val(&e, "fo:font-family"));
-                    if let (Some(face), Some(levels)) = (face, out.get_mut(style)) {
-                        levels[l - 1] = Some(LabelFace::Own(face));
+                    // An empty level element has no end to close it, so the
+                    // level may be one an earlier list style named: this
+                    // style may hold fewer.
+                    if let (Some(face), Some(slot)) = (face, out.get_mut(style).and_then(|levels| levels.get_mut(l - 1))) {
+                        *slot = Some(LabelFace::Own(face));
                     }
                 }
                 _ => {}
@@ -4853,13 +4856,14 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         }
                         "table:table-cell" => {
                             let span = attr_val(&e, "table:number-columns-spanned").and_then(|n| n.parse::<usize>().ok()).unwrap_or(1).max(1);
-                            hf_cell = hf_table.as_ref().filter(|(_, cols)| hf_col + span <= cols.len()).map(|(left, cols)| {
+                            // The span is the file's number: with the column added it may not fit a usize.
+                            hf_cell = hf_table.as_ref().filter(|(_, cols)| hf_col.checked_add(span).is_some_and(|end| end <= cols.len())).map(|(left, cols)| {
                                 let pad = style.as_ref().and_then(|n| named.cell_padding.get(n)).copied().unwrap_or_default();
                                 let x = left + cols[..hf_col].iter().sum::<f64>();
                                 let w: f64 = cols[hf_col..hf_col + span].iter().sum();
                                 crate::model::HfCell { left_pt: x + pad.left_pt, width_pt: (w - pad.left_pt - pad.right_pt).max(1.0) }
                             });
-                            hf_col += span;
+                            hf_col = hf_col.saturating_add(span);
                         }
                         _ => hf_col += 1,
                     }

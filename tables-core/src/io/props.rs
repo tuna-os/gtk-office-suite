@@ -54,7 +54,7 @@ pub struct SheetXlsxProps {
     /// URL, or the place in the workbook for an internal link.
     pub links: Vec<(usize, usize, String)>,
     /// Cells whose shared string is rich text, 0-based `(row, col, runs)`.
-    pub rich_text: Vec<(usize, usize, Vec<crate::sheet::TextRun>)>,
+    pub rich_text: Vec<(usize, usize, std::sync::Arc<[crate::sheet::TextRun]>)>,
     /// Cell notes, 0-based `(row, col, text)`: xlsx's `comments` part,
     /// ODF's `office:annotation`.
     pub notes: Vec<(usize, usize, String)>,
@@ -331,11 +331,17 @@ fn runs_text(xml: &str, run: &str) -> String {
     out
 }
 
+/// What one sheet's link cells may hold, targets included. Each cell of a
+/// linked range gets the target, and a file can name the same wide range
+/// any number of times: the cells past this are left without their link.
+const MAX_LINK_BYTES: usize = 64 << 20;
+
 /// A worksheet's `<hyperlink ref=".." r:id=".."/>` cells, each with its
 /// target: the URL its relationship names, else its `location`. A range
-/// links every cell in it.
+/// links every cell in it, up to [`MAX_LINK_BYTES`] for the sheet.
 pub(super) fn parse_xlsx_hyperlinks(xml: &str, rels: &std::collections::HashMap<String, String>) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
+    let mut room = MAX_LINK_BYTES;
     let Some(block) = xml.split("<hyperlinks>").nth(1) else { return out };
     for tag in block.split("</hyperlinks>").next().unwrap_or("").split("<hyperlink ").skip(1) {
         let tag = tag.split('>').next().unwrap_or("");
@@ -351,8 +357,13 @@ pub(super) fn parse_xlsx_hyperlinks(xml: &str, rels: &std::collections::HashMap<
         if r1.saturating_sub(r0) > 10_000 || c1.saturating_sub(c0) > 1_000 {
             continue;
         }
+        let cost = std::mem::size_of::<(usize, usize, String)>() + target.len();
         for r in r0..=r1.min(crate::sheet::SHEET_MAX_ROWS - 1) {
             for c in c0..=c1.min(crate::sheet::SHEET_MAX_COLS - 1) {
+                if cost > room {
+                    return out;
+                }
+                room -= cost;
                 out.push((r, c, target.clone()));
             }
         }
@@ -543,7 +554,13 @@ pub fn read_sheet_props_from_xlsx(
     let mdw = max_digit_width(default_font.as_ref());
     // After the styles: a run's theme colours resolve against the palette
     // they set.
-    let rich_strings = super::xlsx_styles::rich_shared_strings(&zip.optional_part_to_string("xl/sharedStrings.xml", &mut budget));
+    // Shared: every cell that names a rich string points at its one list of
+    // runs. A copy for each cell is the cells times the runs.
+    let rich_strings: Vec<Option<std::sync::Arc<[crate::sheet::TextRun]>>> =
+        super::xlsx_styles::rich_shared_strings(&zip.optional_part_to_string("xl/sharedStrings.xml", &mut budget))
+            .into_iter()
+            .map(|runs| runs.map(Into::into))
+            .collect();
 
     for name in names {
         let Some(part) = parts.get(name) else { continue };
