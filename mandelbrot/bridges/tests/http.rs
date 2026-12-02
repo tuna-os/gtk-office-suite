@@ -9,7 +9,7 @@ use std::{
 use mandelbrot_bridges::{
     Error,
     beeper::BeeperClient,
-    provisioning::{LoginStepType, ProvisioningClient, http_client},
+    provisioning::{Backfill, LoginStepType, ProvisioningClient, http_client},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -232,6 +232,79 @@ async fn redirects_are_not_followed() {
     let err = client.whoami().await.unwrap_err();
     assert!(matches!(err, Error::Api(_)), "{err:?}");
     assert_eq!(log.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn backfill_outcomes() {
+    let room = ruma::room_id!("!portal:example.org");
+    let path = "POST /_matrix/provision/v3/backfill/!portal:example.org";
+    let client = |base: &str| ProvisioningClient::new(http_client(), base, alice(), "tok").unwrap();
+
+    // A batch was fetched.
+    let (base, log) = serve(vec![(path, (200, "{}".to_owned()))]).await;
+    assert_eq!(
+        client(&base).backfill(room).await.unwrap(),
+        Backfill::Fetched
+    );
+    let req = log.lock().unwrap()[0].clone();
+    assert_eq!(req.method, "POST");
+    assert!(req.target.contains("user_id=%40alice%3Aexample.org"));
+
+    // Nothing older on the network.
+    let (base, _) = serve(vec![(path, (204, String::new()))]).await;
+    assert_eq!(
+        client(&base).backfill(room).await.unwrap(),
+        Backfill::NoMoreHistory
+    );
+
+    // No batch sending on this homeserver, or manual backfill off.
+    let (base, _) = serve(vec![(
+        path,
+        (
+            404,
+            r#"{"errcode":"M_UNRECOGNIZED","error":"Homeserver does not support batch sending historical messages"}"#
+                .to_owned(),
+        ),
+    )])
+    .await;
+    assert_eq!(
+        client(&base).backfill(room).await.unwrap(),
+        Backfill::Unsupported
+    );
+
+    // Not a portal of this bridge.
+    let (base, _) = serve(vec![(
+        path,
+        (
+            404,
+            r#"{"errcode":"M_NOT_FOUND","error":"Portal not found"}"#.to_owned(),
+        ),
+    )])
+    .await;
+    assert_eq!(
+        client(&base).backfill(room).await.unwrap(),
+        Backfill::Unsupported
+    );
+
+    // An endpoint the bridge doesn't have (the mock's default 404).
+    let (base, _) = serve(vec![]).await;
+    assert_eq!(
+        client(&base).backfill(room).await.unwrap(),
+        Backfill::Unsupported
+    );
+
+    // Too slow this time: an error, so it can be retried.
+    let (base, _) = serve(vec![(
+        path,
+        (
+            504,
+            r#"{"errcode":"FI.MAU.BRIDGE_BACKFILL_TIMEOUT","error":"Backfill did not complete within 25 seconds"}"#
+                .to_owned(),
+        ),
+    )])
+    .await;
+    let err = client(&base).backfill(room).await.unwrap_err();
+    assert_eq!(err.errcode(), Some("FI.MAU.BRIDGE_BACKFILL_TIMEOUT"));
 }
 
 #[tokio::test]

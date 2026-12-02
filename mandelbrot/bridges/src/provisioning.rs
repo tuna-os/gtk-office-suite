@@ -9,7 +9,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use reqwest::{Method, RequestBuilder};
-use ruma::{OwnedRoomId, OwnedUserId, UserId};
+use ruma::{OwnedRoomId, OwnedUserId, RoomId, UserId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 
@@ -498,6 +498,19 @@ pub struct CreatedGroup {
     pub failed_participants: BTreeMap<String, serde_json::Value>,
 }
 
+/// What a manual backfill request did (see [`ProvisioningClient::backfill`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backfill {
+    /// The bridge fetched a batch of older messages into the room.
+    Fetched,
+    /// The network has no older messages for this room.
+    NoMoreHistory,
+    /// The bridge can't backfill this room on request: the homeserver can't
+    /// batch-send history (only Beeper's can), manual backfill is off, or the
+    /// room isn't one of its portals.
+    Unsupported,
+}
+
 /// Well-known bridgev2 error codes.
 pub mod errcode {
     /// The user has the maximum number of logins.
@@ -506,6 +519,9 @@ pub mod errcode {
     pub const LOGIN_LOST: &str = "FI.MAU.BRIDGE.LOGIN_LOST";
     /// The login already finished.
     pub const LOGIN_ALREADY_FINISHED: &str = "FI.MAU.BRIDGE.LOGIN_ALREADY_FINISHED";
+    /// A manual backfill didn't finish within the bridge's 25 seconds; it
+    /// may still be running.
+    pub const BACKFILL_TIMEOUT: &str = "FI.MAU.BRIDGE_BACKFILL_TIMEOUT";
 }
 
 /// How requests to a bridge authenticate.
@@ -844,11 +860,47 @@ impl ProvisioningClient {
         .await
     }
 
+    /// Asks the bridge to fetch one more batch of older messages from the
+    /// network into `room_id` (`POST /v3/backfill/{roomID}`).
+    ///
+    /// Bridges only offer this where the homeserver can insert history
+    /// (Beeper's); everywhere else the answer is [`Backfill::Unsupported`]
+    /// rather than an error. A timeout ([`errcode::BACKFILL_TIMEOUT`]) and
+    /// other failures are errors: trying again later may work.
+    pub async fn backfill(&self, room_id: &RoomId) -> Result<Backfill> {
+        let resp = self
+            .request(Method::POST, &["backfill", room_id.as_str()])
+            .json(&serde_json::json!({}))
+            .send()
+            .await?;
+        if resp.status() == reqwest::StatusCode::NO_CONTENT {
+            return Ok(Backfill::NoMoreHistory);
+        }
+        match decode::<serde_json::Value>(resp).await {
+            Ok(_) => Ok(Backfill::Fetched),
+            Err(error) if backfill_unsupported(&error) => Ok(Backfill::Unsupported),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Provisioning capabilities (group types and their limits). Kept as raw
     /// JSON: its shape is still moving between bridge versions.
     pub async fn capabilities(&self) -> Result<serde_json::Value> {
         self.send(self.request(Method::GET, &["capabilities"]))
             .await
+    }
+}
+
+/// Whether `error` says the bridge can't backfill on request at all, as
+/// opposed to failing this time.
+fn backfill_unsupported(error: &crate::Error) -> bool {
+    match error.errcode() {
+        // No batch sending, manual backfill off (`M_UNRECOGNIZED`), or not a
+        // portal of this bridge (`M_NOT_FOUND`).
+        Some(code) => code == "M_UNRECOGNIZED" || code == "M_NOT_FOUND",
+        // A bridge too old for the endpoint, behind a proxy that answers
+        // without a Matrix error body.
+        None => matches!(error.status(), Some(404 | 405 | 501)),
     }
 }
 
