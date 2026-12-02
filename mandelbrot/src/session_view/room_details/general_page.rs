@@ -837,14 +837,21 @@ mod imp {
             self.delete_bridged_chat_row
                 .set_visible(can(|f| f.delete_chat));
             // Relaying is for groups: in a DM there is nobody to relay for.
-            let is_group = self
-                .room
-                .obj()
-                .filter(Room::is_joined)
-                .and_then(|room| room.bridge())
+            // It is a self-hosting feature: Beeper's bridges don't relay.
+            let room = self.room.obj().filter(Room::is_joined);
+            let is_group = room
+                .as_ref()
+                .and_then(Room::bridge)
                 .and_then(|bridge| bridge.info())
                 .is_some_and(|info| info.room_type().is_none_or(|t| t != "dm"));
-            self.relay_row.set_visible(is_group);
+            let is_beeper = room.and_then(|room| room.session()).is_some_and(|session| {
+                session
+                    .client()
+                    .homeserver()
+                    .host_str()
+                    .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+            });
+            self.relay_row.set_visible(is_group && !is_beeper);
             self.block_button.set_visible(can(|f| f.block_user));
             self.unblock_button
                 .set_visible(can(|f| f.block_user && !f.no_unblock));
