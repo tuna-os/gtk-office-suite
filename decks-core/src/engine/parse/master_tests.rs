@@ -355,3 +355,23 @@ fn a_masters_hidden_shape_is_not_drawn() {
     assert_eq!(shapes.len(), 1, "{shapes:?}");
     assert!(matches!(&shapes[0], SlideObject::Shape { w, .. } if (w - 20.0).abs() < 0.01), "{shapes:?}");
 }
+
+/// A layout's picture keeps its `a:srcRect`: the wave graphic of a real
+/// title layout is cropped, and drawing the whole image in the cropped
+/// box put it ~20px low (#1392).
+#[test]
+fn a_layouts_picture_keeps_its_crop() {
+    let xml = r##"<p:sldLayout xmlns:p="x" xmlns:a="y" xmlns:r="z"><p:cSld><p:spTree>
+        <p:pic><p:nvPicPr><p:cNvPr id="8" name="Picture 8"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>
+          <p:blipFill><a:blip r:embed="rId2"/><a:srcRect l="42" t="4033" r="133" b="3211"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+          <p:spPr><a:xfrm><a:off x="95250" y="95250"/><a:ext cx="952500" cy="952500"/></a:xfrm></p:spPr></p:pic>
+        </p:spTree></p:cSld></p:sldLayout>"##;
+    let (_, shapes) = master_shapes(xml, SlideScale::default(), &Theme::default(), &mut |_| Some("/tmp/x.png".into()));
+    match &shapes[..] {
+        [SlideObject::Image { crop, .. }] => {
+            assert!((crop.top - 0.04033).abs() < 1e-6 && (crop.bottom - 0.03211).abs() < 1e-6, "{crop:?}");
+            assert!((crop.left - 0.00042).abs() < 1e-6 && (crop.right - 0.00133).abs() < 1e-6, "{crop:?}");
+        }
+        other => panic!("expected one cropped picture, got {other:?}"),
+    }
+}

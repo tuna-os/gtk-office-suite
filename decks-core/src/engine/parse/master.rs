@@ -99,6 +99,8 @@ pub(super) fn master_shapes(
         /// relationship.
         picture: bool,
         embed: Option<String>,
+        /// The picture's `a:srcRect`: the part of the image its box shows.
+        crop: crate::engine::Crop,
         /// A connector (`p:cxnSp`); `sp_index` is then its index into
         /// `cxn_paints`.
         connector: bool,
@@ -196,6 +198,7 @@ pub(super) fn master_shapes(
                         sp_index: sp_count,
                         picture: false,
                         embed: None,
+                        crop: Default::default(),
                         connector: false,
                         rotation: 0.0,
                         raw: (0.0, 0.0),
@@ -220,6 +223,7 @@ pub(super) fn master_shapes(
                         sp_index: cxn_count,
                         picture: false,
                         embed: None,
+                        crop: Default::default(),
                         connector: true,
                         rotation: 0.0,
                         raw: (0.0, 0.0),
@@ -241,11 +245,17 @@ pub(super) fn master_shapes(
                         sp_index: usize::MAX,
                         picture: true,
                         embed: None,
+                        crop: Default::default(),
                         connector: false,
                         rotation: 0.0,
                         raw: (0.0, 0.0),
                         hidden: false,
                     });
+                }
+                "a:srcRect" => {
+                    if let Some(p) = cur.as_mut().filter(|p| p.picture) {
+                        p.crop = parse_src_rect(e);
+                    }
                 }
                 "a:blip" => {
                     if let Some(p) = cur.as_mut().filter(|p| p.picture) {
@@ -362,7 +372,7 @@ pub(super) fn master_shapes(
                     // colour), where it stands among its shapes.
                     if let Some(p) = cur.take().filter(|p| !p.hidden).map(|p| placed(p, &groups, scale)) {
                         if let Some(path) = p.embed.as_deref().filter(|_| !p.has_ph && p.w > 0.0 && p.h > 0.0).and_then(&mut *pictures) {
-                            shapes.push(SlideObject::Image { path, x: p.x, y: p.y, w: p.w, h: p.h, rotation: p.rotation, crop: Default::default() });
+                            shapes.push(SlideObject::Image { path, x: p.x, y: p.y, w: p.w, h: p.h, rotation: p.rotation, crop: p.crop });
                         }
                     }
                 }
