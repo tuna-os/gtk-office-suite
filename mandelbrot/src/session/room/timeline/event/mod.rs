@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use gtk::{gio, glib, glib::closure_local, prelude::*, subclass::prelude::*};
 use indexmap::IndexMap;
+use mandelbrot_bridges::message::ActionMessage;
 use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, EmbeddedEvent, Error as TimelineError, EventSendState,
     EventTimelineItem, MembershipChange, Message, MsgLikeKind, PollState, TimelineDetails,
@@ -698,6 +699,28 @@ impl Event {
         Some((name, profile.has_fallback))
     }
 
+    /// The call this message stands for, when a bridge sent it as a call
+    /// notice (`com.beeper.action_message`).
+    pub(crate) fn bridged_call(&self) -> Option<ActionMessage> {
+        #[derive(serde::Deserialize)]
+        struct Content {
+            #[serde(rename = "com.beeper.action_message")]
+            action: Option<serde_json::Value>,
+        }
+        self.message()?;
+        // Read only this field: it is checked for every message. Bridges
+        // don't edit call notices, so the original content is enough.
+        let action = self
+            .raw()?
+            .get_field::<Content>("content")
+            .ok()
+            .flatten()?
+            .action?;
+        ActionMessage::deserialize(action)
+            .ok()
+            .filter(ActionMessage::is_call)
+    }
+
     /// The raw JSON source for this event, if it has been echoed back
     /// by the server.
     pub(crate) fn raw(&self) -> Option<Raw<AnySyncTimelineEvent>> {
@@ -825,7 +848,8 @@ impl Event {
 
     /// Whether this event can show a header.
     pub(crate) fn can_show_header(&self) -> bool {
-        self.item().content().can_show_header()
+        // Bridged call notices are shown like calls, without a header.
+        self.item().content().can_show_header() && self.bridged_call().is_none()
     }
 
     /// Get the ID of the root event of the thread this event is a reply in,

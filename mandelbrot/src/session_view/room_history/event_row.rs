@@ -286,7 +286,8 @@ mod imp {
         fn build_event_widget(&self, event: Event) {
             let obj = self.obj();
 
-            if event.is_call_event() {
+            // Bridges send calls on the network as call notices.
+            if event.is_call_event() || event.bridged_call().is_some() {
                 let child = obj.child_or_default::<CallRow>();
                 child.set_event(event);
             } else if event.is_state_event() {
