@@ -265,6 +265,9 @@ mod imp {
         /// When the chat was marked done (archived) in Beeper's inbox, in
         /// milliseconds, or 0 (`com.beeper.inbox.done`).
         inbox_done_at: Cell<i64>,
+        /// Whether the bridged network has no older messages to give for
+        /// this chat, or can't give them on request.
+        pub(super) network_history_done: Cell<bool>,
         /// The disappearing-message timer of this room in milliseconds, or 0
         /// when messages don't disappear (`com.beeper.disappearing_timer`).
         #[property(get)]
@@ -2372,6 +2375,17 @@ impl Room {
         self.imp()
             .send_bridge_media_request(event_id, request)
             .await
+    }
+
+    /// Whether the bridged network has no older messages to give for this
+    /// chat, or can't give them on request.
+    pub(crate) fn network_history_done(&self) -> bool {
+        self.imp().network_history_done.get()
+    }
+
+    /// Remember that the bridged network has no more history to give.
+    pub(crate) fn set_network_history_done(&self) {
+        self.imp().network_history_done.set(true);
     }
 
     /// Recompute the category, e.g. once the session's bridges are known.

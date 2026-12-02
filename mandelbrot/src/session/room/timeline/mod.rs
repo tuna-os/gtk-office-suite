@@ -11,8 +11,8 @@ use mandelbrot_bridges::message::{TRANSCRIPTION_EVENT_TYPE, VIEW_LIMITED_EVENT_T
 use matrix_sdk_ui::{
     eyeball_im::VectorDiff,
     timeline::{
-        RoomExt, Timeline as SdkTimeline, TimelineEventItemId, TimelineFocus,
-        TimelineItem as SdkTimelineItem, default_event_filter,
+        RoomExt, Timeline as SdkTimeline, TimelineEventFocusThreadMode, TimelineEventItemId,
+        TimelineFocus, TimelineItem as SdkTimelineItem, default_event_filter,
     },
 };
 use ruma::{
@@ -63,6 +63,9 @@ const PRELOAD_GAP: std::time::Duration = std::time::Duration::from_millis(400);
 /// This matches 20 minutes.
 const MAX_TIME_BETWEEN_HEADERS: u64 = 20 * 60 * 1000;
 
+/// How many events around the focused event a focused timeline loads first.
+const FOCUSED_CONTEXT_EVENTS: u16 = 20;
+
 mod imp {
     use std::{
         cell::{Cell, OnceCell, RefCell},
@@ -85,6 +88,10 @@ mod imp {
         /// thread, as a string.
         #[property(get = Self::thread_root_id_string, set = Self::set_thread_root_id_string, construct_only, nullable, type = Option<String>)]
         thread_root_id_string: OnceCell<Option<OwnedEventId>>,
+        /// The event this timeline is focused on, if it shows older history
+        /// around one event instead of the live end of the room, as a string.
+        #[property(get = Self::focus_event_id_string, set = Self::set_focus_event_id_string, construct_only, nullable, type = Option<String>)]
+        focus_event_id_string: OnceCell<Option<OwnedEventId>>,
         /// The underlying SDK timeline.
         matrix_timeline: OnceCell<Arc<SdkTimeline>>,
         /// Items added at the start of the timeline.
@@ -147,7 +154,7 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
 
-            if self.thread_root_id().is_none() {
+            if self.thread_root_id().is_none() && self.focus_event_id().is_none() {
                 self.room().typing_list().connect_is_empty_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -224,6 +231,25 @@ mod imp {
             self.thread_root_id_string.get().and_then(Option::as_deref)
         }
 
+        /// Set the ID of the event this timeline is focused on, as a string.
+        fn set_focus_event_id_string(&self, event_id: Option<String>) {
+            let event_id = event_id
+                .map(|id| EventId::parse(id).expect("focused event ID should be a valid event ID"));
+            self.focus_event_id_string
+                .set(event_id)
+                .expect("focused event ID is uninitialized");
+        }
+
+        /// The ID of the event this timeline is focused on, as a string.
+        fn focus_event_id_string(&self) -> Option<String> {
+            self.focus_event_id().map(ToString::to_string)
+        }
+
+        /// The ID of the event this timeline is focused on, if any.
+        pub(super) fn focus_event_id(&self) -> Option<&EventId> {
+            self.focus_event_id_string.get().and_then(Option::as_deref)
+        }
+
         /// The room containing this timeline.
         fn room(&self) -> &Room {
             self.room.get().expect("room should be initialized")
@@ -242,11 +268,22 @@ mod imp {
             };
             let matrix_room = room.matrix_room().clone();
             let utd_hook = crate::utils::matrix::utd::hook_manager(matrix_room.client());
-            let focus = match self.thread_root_id() {
-                Some(root_event_id) => TimelineFocus::Thread {
+            let focus = match (self.thread_root_id(), self.focus_event_id()) {
+                (Some(root_event_id), _) => TimelineFocus::Thread {
                     root_event_id: root_event_id.to_owned(),
                 },
-                None => TimelineFocus::Live {
+                // History around one event. Its pagination starts from the
+                // server's tokens for that event, so it sees history inserted
+                // before it after the live timeline reached its start, e.g.
+                // what a bridge just fetched from the network.
+                (None, Some(event_id)) => TimelineFocus::Event {
+                    target: event_id.to_owned(),
+                    num_context_events: FOCUSED_CONTEXT_EVENTS,
+                    thread_mode: TimelineEventFocusThreadMode::Automatic {
+                        hide_threaded_events: true,
+                    },
+                },
+                (None, None) => TimelineFocus::Live {
                     // We support opening thread timelines from the thread
                     // roots, so we can hide in-thread replies.
                     hide_threaded_events: true,
@@ -1051,6 +1088,40 @@ impl Timeline {
         ));
 
         obj
+    }
+
+    /// Construct a `Timeline` showing the history of `room` around
+    /// `event_id`, instead of its live end.
+    pub(crate) fn focused_on(room: &Room, event_id: &EventId) -> Self {
+        let obj = glib::Object::builder::<Self>()
+            .property("room", room)
+            .property("focus-event-id-string", event_id.as_str())
+            .build();
+
+        let imp = obj.imp();
+        spawn!(clone!(
+            #[weak]
+            imp,
+            async move {
+                imp.init_matrix_timeline().await;
+            }
+        ));
+
+        obj
+    }
+
+    /// Whether this timeline shows the history around one event instead of
+    /// the live end of the room.
+    pub(crate) fn is_focused(&self) -> bool {
+        self.imp().focus_event_id().is_some()
+    }
+
+    /// The ID of the oldest event loaded in this timeline, if any.
+    pub(crate) fn oldest_event_id(&self) -> Option<OwnedEventId> {
+        let items = self.items();
+        (0..items.n_items())
+            .filter_map(|i| items.item(i).and_downcast::<Event>())
+            .find_map(|event| event.event_id())
     }
 
     /// Construct a new `Timeline` for the given room, focused on the thread

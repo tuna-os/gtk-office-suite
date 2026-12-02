@@ -151,6 +151,30 @@ impl BridgeManager {
             .find(|b| b.bot_id() == bot_id)
     }
 
+    /// Ask the bridge of `room` to fetch older messages from the network into
+    /// it (#2631). Returns a message for the user on failure.
+    pub(crate) async fn backfill_room(
+        &self,
+        room: &crate::session::Room,
+    ) -> Result<mandelbrot_bridges::provisioning::Backfill, String> {
+        let bridge = room
+            .bridge()
+            .and_then(|bridge| UserId::parse(bridge.bot_id()).ok())
+            .and_then(|bot| self.bridge(&bot));
+        let Some(bridge) = bridge else {
+            return Ok(mandelbrot_bridges::provisioning::Backfill::Unsupported);
+        };
+        let Some(client) = self.provisioning_client(&bridge).await else {
+            return Err(gettextrs::gettext("Could not reach the bridge"));
+        };
+        let room_id = room.room_id().to_owned();
+        let handle = spawn_tokio!(async move { client.backfill(&room_id).await });
+        handle
+            .await
+            .expect("task was not aborted")
+            .map_err(|error| user_facing_error(&error))
+    }
+
     /// Whether `room_id` is the management room (bot chat) of one of the
     /// bridges, as the bridge reports it.
     pub(crate) fn is_management_room(&self, room_id: &ruma::RoomId) -> bool {
