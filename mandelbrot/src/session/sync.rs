@@ -436,6 +436,22 @@ impl Session {
 
     /// Start syncing the Matrix client with the classic `/sync` endpoint.
     fn classic_sync(&self) {
+        // Classic sync brings the rooms' full state, bridge state included;
+        // load the account's bridges once the first responses are in.
+        glib::timeout_add_seconds_local_once(
+            10,
+            clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move || {
+                    let obj = imp.obj().clone();
+                    spawn!(async move {
+                        obj.bridges().refresh().await;
+                    });
+                }
+            ),
+        );
+
         let client = self.client().clone();
         let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
 
