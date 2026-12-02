@@ -598,7 +598,7 @@ async fn follow_bridge_state(
     client: matrix_sdk::Client,
     sender: tokio::sync::mpsc::UnboundedSender<Vec<ruma::OwnedRoomId>>,
 ) {
-    let Some(sliding_sync) = bridge_state_sync(&client, "bridge-state-live", None).await else {
+    let Some(sliding_sync) = bridge_state_sync(&client, "bridge-live", None).await else {
         return;
     };
     let stream = sliding_sync.sync();
@@ -627,6 +627,8 @@ async fn follow_bridge_state(
 
 /// A sliding sync connection with one list over all rooms that only asks for
 /// bridge state. `poll_timeout` `None` keeps the default long poll.
+///
+/// `id` must be shorter than 16 characters.
 async fn bridge_state_sync(
     client: &matrix_sdk::Client,
     id: &str,
