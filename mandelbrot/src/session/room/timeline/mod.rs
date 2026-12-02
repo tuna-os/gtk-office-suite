@@ -1235,6 +1235,14 @@ fn show_in_timeline(
     rules: &RoomVersionRules,
     own_user_id: &UserId,
 ) -> bool {
+    // Bridges' annotations of other events. They are hidden, but go through
+    // the timeline so the ones in loaded history are seen too. The SDK's
+    // default filter drops every custom event type, so check them first.
+    if let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::_Custom(_)) = any {
+        let event_type = any.event_type().to_string();
+        return event_type == TRANSCRIPTION_EVENT_TYPE || event_type == VIEW_LIMITED_EVENT_TYPE;
+    }
+
     // Make sure we do not show events that cannot be shown.
     if !default_event_filter(any, rules) {
         return false;
@@ -1264,12 +1272,6 @@ fn show_in_timeline(
                     || ev.content.mentions.as_ref().is_some_and(|mentions| {
                         mentions.room || mentions.user_ids.contains(own_user_id)
                     })
-            }
-            // Bridges' annotations of other events. They are hidden, but go
-            // through the timeline so the ones in loaded history are seen too.
-            AnySyncMessageLikeEvent::_Custom(_) => {
-                let event_type = msg.event_type().to_string();
-                event_type == TRANSCRIPTION_EVENT_TYPE || event_type == VIEW_LIMITED_EVENT_TYPE
             }
             _ => false,
         },
