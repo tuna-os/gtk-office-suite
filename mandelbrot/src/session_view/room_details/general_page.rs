@@ -981,6 +981,16 @@ mod imp {
             .await;
         }
 
+        /// Unblock the other side on the bridged network.
+        #[template_callback]
+        async fn unblock_bridged_contact(&self) {
+            self.send_bridge_action(
+                "com.beeper.block_user",
+                serde_json::json!({ "block": false }),
+            )
+            .await;
+        }
+
         /// Send a Beeper room action event that the bridge forwards to the
         /// network.
         async fn send_bridge_action(

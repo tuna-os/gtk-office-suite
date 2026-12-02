@@ -154,6 +154,13 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
         icon-name: "error-symbolic";
         accessible-role: presentation;
       }
+
+      [suffix]
+      Gtk.Button {
+        label: _("Unblock");
+        valign: center;
+        clicked => $unblock_bridged_contact() swapped;
+      }
     }
 
     // When the network has disappearing messages (#2584).
