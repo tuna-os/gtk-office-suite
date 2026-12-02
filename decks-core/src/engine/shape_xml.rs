@@ -432,6 +432,10 @@ pub(crate) fn inline_scheme_colors(xml: &str, theme: &Theme) -> String {
     const CLOSE: &str = "</a:schemeClr>";
     let mut out = String::with_capacity(xml.len());
     let mut rest = xml;
+    // Whether an end tag may still lie ahead. Once a search to the end of
+    // the part finds none, no later one will: a megabyte of start tags
+    // with no end tag was searched whole for each of them (#2605).
+    let mut closes_ahead = true;
     while let Some(at) = rest.find("<a:schemeClr") {
         out.push_str(&rest[..at]);
         let tail = &rest[at..];
@@ -440,11 +444,10 @@ pub(crate) fn inline_scheme_colors(xml: &str, theme: &Theme) -> String {
             rest = tail;
             break;
         };
-        let end = if tail[..tag_end].ends_with('/') {
-            tag_end + 1
-        } else {
-            tail.find(CLOSE).map_or(tag_end + 1, |e| e + CLOSE.len())
-        };
+        let empty = tail[..tag_end].ends_with('/');
+        let close = if empty || !closes_ahead { None } else { tail.find(CLOSE) };
+        closes_ahead &= empty || close.is_some();
+        let end = close.map_or(tag_end + 1, |e| e + CLOSE.len());
         let element = &tail[..end];
         let root = parse_tree(&format!(r#"<x xmlns:a="a">{element}</x>"#));
         match root.find("x").and_then(|x| first_color(x, theme, None)) {
@@ -845,7 +848,7 @@ pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::H
             let flag = |k: &str| matches!(tbl_pr.and_then(|p| p.attr(k)), Some("1") | Some("true"));
             let style_id = tbl_pr.and_then(|p| p.child("a:tableStyleId")).map(|n| n.text.trim().to_string());
             let style = style_id.as_deref().and_then(super::table::builtin_style);
-            let col_widths = tbl
+            let col_widths: Vec<f64> = tbl
                 .child("a:tblGrid")
                 .map(|g| g.children_named("a:gridCol").filter_map(|c| c.attr("w")?.parse().ok()).collect())
                 .unwrap_or_default();
@@ -854,7 +857,12 @@ pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::H
                 .children_named("a:tr")
                 .map(|tr| {
                     row_heights.push(tr.attr("h").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0));
+                    // No more cells than the grid has columns. The cells
+                    // past it were never drawn, and the canvas places a
+                    // cell's own edge by its column: one past the grid
+                    // was an index past the end on the first draw (#2605).
                     tr.children_named("a:tc")
+                        .take(col_widths.len())
                         .map(|tc| {
                             let span = |k: &str| tc.attr(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).clamp(1, 1000);
                             let set = |k: &str| matches!(tc.attr(k), Some("1" | "true"));
@@ -936,11 +944,22 @@ pub(crate) fn frame_charts(xml: &str) -> Vec<FrameChart> {
     let root = parse_tree(xml);
     let mut frames = Vec::new();
     root.find_all("p:graphicFrame", &mut frames);
+    // The first descendant that is a chart with a relationship, in
+    // document order. A walk with its own stack, as `find_all` is: what a
+    // graphic frame holds is as deep as its author made it, and recursion
+    // overflowed the thread's stack on 20,000 levels (#2605).
     fn chart_ref(n: &Node) -> Option<&Node> {
-        n.children.iter().find_map(|c| {
-            let local = c.name.rsplit(':').next().unwrap_or(&c.name);
-            if local == "chart" && c.attr("r:id").is_some() { Some(c) } else { chart_ref(c) }
-        })
+        let mut stack = vec![n.children.iter()];
+        while let Some(level) = stack.last_mut() {
+            match level.next() {
+                None => {
+                    stack.pop();
+                }
+                Some(c) if c.name.rsplit(':').next() == Some("chart") && c.attr("r:id").is_some() => return Some(c),
+                Some(c) => stack.push(c.children.iter()),
+            }
+        }
+        None
     }
     frames
         .into_iter()
