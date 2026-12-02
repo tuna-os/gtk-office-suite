@@ -1,0 +1,1 @@
+- Collaboration: the session state machine (phases, queue-until-live, outbox order, Applied/Rejected answers, heads and conflict) moved from the Letters shell into the GTK-free `suite-collab` as `DocSession`, with unit tests; behaviour is unchanged (#2460).
