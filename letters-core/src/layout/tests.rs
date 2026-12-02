@@ -2038,3 +2038,21 @@ fn a_pages_last_line_may_hang_its_proportional_extra_past_the_margin() {
     assert_eq!(first_page(1.15, 2.5), 40, "2.5pt past: more than the extra");
     assert_eq!(first_page(1.0, 0.5), 40, "single spacing: no leeway");
 }
+
+/// A row height is the file's number. A row taller than its page goes on
+/// over the pages after it, one for each page of height, so a height with
+/// no bound was a document with no end (a 343-byte .odt asking for
+/// 1,000,000,000,000pt). The height stops at the largest page Writer makes.
+#[test]
+fn a_row_height_from_the_file_is_bounded() {
+    let mut d = Document::new();
+    d.paragraphs = vec![Paragraph { style: ParaStyle { table_cell: Some(TableCell { table: 0, row: 0, col: 0 }), ..Default::default() }, runs: vec![Run::plain("x")] }];
+    // Small enough to end on a tree without the bound: 143,288 pages there.
+    d.table_rows.insert(0, vec![Some(RowHeight { pt: 100_000_000.0, exact: false })]);
+    let pages = lay(&d).pages.len();
+    let page = LINE * LINES_PER_PAGE as f64;
+    assert!(pages as f64 <= (MAX_ROW_HEIGHT_PT / page).ceil() + 1.0, "{pages} pages for one row");
+    // A height inside the bound is kept: three pages' worth takes three pages.
+    d.table_rows.insert(0, vec![Some(RowHeight { pt: 3.0 * page, exact: false })]);
+    assert_eq!(lay(&d).pages.len(), 3);
+}

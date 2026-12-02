@@ -972,7 +972,7 @@ mod tests {
             TextRun { text: "Claim Form\n".into(), font: Some(RunFont { bold: true, size: Some(14.0), ..RunFont::default() }) },
             TextRun { text: "v2.5.1".into(), font: Some(RunFont { italic: true, size: Some(10.0), family: Some("Verdana".into()), ..RunFont::default() }) },
         ];
-        sheet.rich_text.insert((0, 1), runs);
+        sheet.rich_text.insert((0, 1), runs.into());
         save_sheets_to_xlsx(&path, &[sheet]).unwrap();
 
         let (_, sheets) = crate::io::load_workbook(&path).unwrap();
