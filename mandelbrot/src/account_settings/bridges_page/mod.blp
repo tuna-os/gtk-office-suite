@@ -54,4 +54,38 @@ template $BridgesPage: Adw.PreferencesPage {
       ]
     }
   }
+
+  // Mandelbrot builds on Beeper's service: point people to Beeper's own apps
+  // and Beeper Plus for what only they have.
+  Adw.PreferencesGroup beeper_group {
+    title: _("Beeper");
+    description: _("Mandelbrot is an independent Matrix client, not made by Beeper. Beeper’s own apps have more, and a Beeper Plus subscription supports the service your bridges run on.");
+    visible: false;
+
+    Adw.ActionRow {
+      title: _("Beeper Plus");
+      subtitle: _("Send later, reminders, incognito mode and more in Beeper’s apps");
+      activatable: true;
+      activated => $open_beeper_plus() swapped;
+
+      [suffix]
+      Gtk.Image {
+        icon-name: "external-link-symbolic";
+        accessible-role: presentation;
+      }
+    }
+
+    Adw.ActionRow {
+      title: _("Get the Beeper App");
+      subtitle: "beeper.com";
+      activatable: true;
+      activated => $open_beeper() swapped;
+
+      [suffix]
+      Gtk.Image {
+        icon-name: "external-link-symbolic";
+        accessible-role: presentation;
+      }
+    }
+  }
 }

@@ -324,8 +324,9 @@ mod imp {
             content.append(
                 &gtk::Label::builder()
                     .label(gettext(
-                        "Unofficial: Mandelbrot signs in through the same private Beeper service \
-                         as Beeper’s own command-line tool. Beeper may change it at any time.",
+                        "Mandelbrot is not made by Beeper. It signs in through the same private \
+                         Beeper service as Beeper’s own command-line tool, which Beeper may \
+                         change at any time. Beeper’s own apps and Beeper Plus offer more.",
                     ))
                     .wrap(true)
                     .justify(gtk::Justification::Center)

@@ -42,6 +42,11 @@ here appears.
   (`matrix_sdk::reqwest`) and tokens.
 * **P5. Don't promise what the network can't do.** If room features say the
   network drops edits, the edit action isn't offered.
+* **P6. Play nice with Beeper.** Beeper runs the service Beeper accounts
+  depend on. Mandelbrot says plainly that it is not made by Beeper, points
+  Beeper users to Beeper's own apps and Beeper Plus for what only those have
+  (Bridges page, sign-in page), doesn't recreate paid Beeper Plus features
+  against Beeper's service, and doesn't work around account or bridge limits.
 
 ## 3. Protocol surface
 

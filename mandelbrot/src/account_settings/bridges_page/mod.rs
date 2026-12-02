@@ -20,6 +20,12 @@ use crate::{
     spawn, spawn_tokio, toast,
 };
 
+/// Beeper's page about its Beeper Plus subscription.
+const BEEPER_PLUS_URL: &str =
+    "https://help.beeper.com/beeper-plus/beeper-plus-and-beeper-plus-plus-faqs";
+/// Beeper's website.
+const BEEPER_URL: &str = "https://www.beeper.com/";
+
 mod imp {
     use glib::subclass::InitializingObject;
 
@@ -35,6 +41,8 @@ mod imp {
         empty_page: TemplateChild<adw::StatusPage>,
         #[template_child]
         refresh_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        beeper_group: TemplateChild<adw::PreferencesGroup>,
         /// The current session.
         #[property(get, set = Self::set_session, nullable)]
         session: glib::WeakRef<Session>,
@@ -77,6 +85,14 @@ mod imp {
                 return;
             }
             self.session.set(session);
+            self.beeper_group
+                .set_visible(session.is_some_and(|session| {
+                    session
+                        .client()
+                        .homeserver()
+                        .host_str()
+                        .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+                }));
 
             let Some(manager) = session.map(Session::bridges) else {
                 self.bridges_list
@@ -116,6 +132,31 @@ mod imp {
         fn update_empty(&self, n_items: u32) {
             self.empty_page.set_visible(n_items == 0);
             self.bridges_list.set_visible(n_items > 0);
+        }
+
+        /// Open Beeper's page about Beeper Plus.
+        #[template_callback]
+        fn open_beeper_plus(&self) {
+            self.open_uri(BEEPER_PLUS_URL);
+        }
+
+        /// Open Beeper's website, where its apps are.
+        #[template_callback]
+        fn open_beeper(&self) {
+            self.open_uri(BEEPER_URL);
+        }
+
+        fn open_uri(&self, uri: &str) {
+            let root = self.obj().root().and_downcast::<gtk::Window>();
+            gtk::UriLauncher::new(uri).launch(
+                root.as_ref(),
+                gtk::gio::Cancellable::NONE,
+                |result| {
+                    if let Err(error) = result {
+                        tracing::warn!("Could not open the link: {error}");
+                    }
+                },
+            );
         }
 
         /// Reload the bridges.
