@@ -159,6 +159,19 @@ template $MessageToolbar: Adw.Bin {
             }
           }
 
+          // Characters left before the bridged network's length limit, shown
+          // near the limit (#2629).
+          Gtk.Label text_limit_label {
+            valign: end;
+            margin-bottom: 9;
+            visible: false;
+
+            styles [
+              "caption",
+              "numeric",
+            ]
+          }
+
           Gtk.Button record_voice_button {
             valign: end;
             icon-name: "microphone-symbolic";
