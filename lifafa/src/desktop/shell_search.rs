@@ -5,8 +5,8 @@
 //! registers that object on the app's own session-bus connection when it
 //! starts. A result is a message (its Message-ID); activating one opens a
 //! `mid:` link, the way the app already opens one handed to it. What is
-//! searched is the local mail cache (`Cache::shell_search`: subject, sender
-//! and preview, never bodies), read through the read-only connection the
+//! searched is the local mail cache (`Cache::shell_search`: subject, sender,
+//! preview and indexed body text), read through the read-only connection the
 //! assistant uses, so a provider call never writes.
 //!
 //! The suite's office apps share `suite_common::shell_search`, which searches
