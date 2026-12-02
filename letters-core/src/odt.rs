@@ -177,6 +177,9 @@ fn run_style_props(st: &RunStyle, size_hp: Option<u16>) -> String {
     if st.kerned {
         props.push_str(" style:letter-kerning=\"true\"");
     }
+    if let Some(pct) = st.text_scale_pct {
+        props.push_str(&format!(" style:text-scale=\"{pct}%\""));
+    }
     if st.underline {
         props.push_str(" style:text-underline-style=\"solid\"");
     }
@@ -1758,6 +1761,14 @@ struct AutoStyles {
     /// and the default style alike: resolved by `para_kerned` and
     /// `text_kerning`, as an explicit "false" undoes a parent's "true".
     kerning: std::collections::HashMap<String, bool>,
+    /// Style → its own `style:text-scale`, a percentage of the glyphs'
+    /// width; resolved up the chain as `kerning` is, by `para_scale` and
+    /// `text_scale`.
+    scale: std::collections::HashMap<String, u16>,
+    /// A paragraph style's own `fo:text-align`, where it sets one:
+    /// resolved up the chain by `para_align`, so a paragraph takes its
+    /// named style's alignment where its own style says none.
+    align: std::collections::HashMap<String, Alignment>,
     /// A text style's own `style:text-position`, when it sets one: the
     /// shift as a percentage of the font size where it is one at the full
     /// size (`"<n>% 100%"`), None for super- and subscript, which
@@ -2069,7 +2080,7 @@ fn list_style_indents(xml: &str) -> ListIndentMap {
 const DEFAULT_PARA: &str = "\u{0}default-paragraph";
 
 fn parse_auto_styles(xml: &str) -> AutoStyles {
-    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
+    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), align: Default::default(), scale: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
     let mut reader = Reader::from_str(xml);
     let mut cur_name: Option<String> = None;
     let mut cur_family = String::new();
@@ -2202,6 +2213,11 @@ fn parse_auto_styles(xml: &str) -> AutoStyles {
                             if let Some(k) = attr_val(&e, "style:letter-kerning") {
                                 out.kerning.insert(name.clone(), k == "true");
                             }
+                            if let Some(pct) = attr_val(&e, "style:text-scale").and_then(|v| v.trim().trim_end_matches('%').trim().parse::<f64>().ok()) {
+                                if pct.is_finite() && pct > 0.0 {
+                                    out.scale.insert(name.clone(), pct.round().clamp(1.0, 1000.0) as u16);
+                                }
+                            }
                             let mut st = RunStyle::default();
                             match attr_val(&e, "fo:font-weight").as_deref() {
                                 Some("bold") => st.bold = true,
@@ -2306,12 +2322,16 @@ fn parse_auto_styles(xml: &str) -> AutoStyles {
                             if let Some(v) = attr_val(&e, "style:contextual-spacing") {
                                 out.contextual.insert(name.clone(), v == "true");
                             }
-                            let align = match attr_val(&e, "fo:text-align").as_deref() {
-                                Some("center") => Alignment::Center,
-                                Some("end") | Some("right") => Alignment::Right,
-                                Some("justify") => Alignment::Justify,
+                            let own_align = attr_val(&e, "fo:text-align").map(|v| match v.as_str() {
+                                "center" => Alignment::Center,
+                                "end" | "right" => Alignment::Right,
+                                "justify" => Alignment::Justify,
                                 _ => Alignment::Left,
-                            };
+                            });
+                            if let Some(a) = own_align {
+                                out.align.insert(name.clone(), a);
+                            }
+                            let align = own_align.unwrap_or(Alignment::Left);
                             let brk = attr_val(&e, "fo:break-before").as_deref() == Some("page");
                             let spacing = attr_val(&e, "fo:line-height")
                                 .and_then(|v| v.trim_end_matches('%').parse::<f32>().ok())
@@ -4044,6 +4064,11 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                             style.first_line_indent_pt = auto_para.first_line_indent_pt;
                             style.tab_stops_pt = auto_para.tab_stops_pt.clone();
                         }
+                        // Its alignment is the nearest its style chain sets:
+                        // a heading naming "Heading 1" directly is centred
+                        // where that style is (the vessel declaration's
+                        // title, #2530).
+                        style.alignment = para_align(&name, &auto, &named);
                         // What the paragraph's own style leaves unset, its
                         // parent named style decides: Writer's "Standard" is
                         // where most documents keep their space after and
@@ -4175,7 +4200,11 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         None => RunStyle::default(),
                     };
                     let name = attr_val(&e, "text:style-name");
-                    let text_base = RunStyle { kerned: para_kerned(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named), ..text_base };
+                    let text_base = RunStyle {
+                        kerned: para_kerned(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named),
+                        text_scale_pct: para_scale(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named),
+                        ..text_base
+                    };
                     let shift = para_shift(name.as_deref(), &auto, &named);
                     let size = effective_size_hp(text_base.font_size_hp, para.as_ref().and_then(|p| p.style.heading), &doc);
                     let text_base = RunStyle { position_hp: shift.and_then(|pct| shift_hp(pct, size)), ..text_base };
@@ -4188,6 +4217,10 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                     let own = name.as_deref().map(|n| text_style(n, &auto, &named)).unwrap_or_default();
                     let mut st = inherit(span_stack.last(), own);
                     st.kerned = name.as_deref().and_then(|n| text_kerning(n, &auto, &named)).unwrap_or_else(|| span_stack.last().is_some_and(|o| o.kerned));
+                    st.text_scale_pct = match name.as_deref().and_then(|n| text_scale(n, &auto, &named)) {
+                        Some(pct) => (pct != 100).then_some(pct),
+                        None => span_stack.last().and_then(|o| o.text_scale_pct),
+                    };
                     if let Some(Some(link)) = link_colors.last() {
                         let direct = name.as_deref().is_some_and(|n| auto.text.get(n).is_some_and(|t| t.color.is_some()));
                         // A colour from a named style gives way to the
@@ -5349,6 +5382,52 @@ fn para_kerned(name: &str, auto: &AutoStyles, named: &AutoStyles) -> bool {
         cur = auto.para_parent.get(&n).or_else(|| named.para_parent.get(&n)).cloned();
     }
     own(DEFAULT_PARA).unwrap_or(false)
+}
+
+/// A paragraph style's `style:text-scale`: the nearest up its chain, then
+/// the default style's. None is 100%.
+fn para_scale(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Option<u16> {
+    let own = |n: &str| auto.scale.get(n).or_else(|| named.scale.get(n)).copied();
+    let mut cur = Some(name.to_string());
+    let mut found = None;
+    for _ in 0..16 {
+        let Some(n) = cur else { break };
+        if let Some(pct) = own(&n) {
+            found = Some(pct);
+            break;
+        }
+        cur = auto.para_parent.get(&n).or_else(|| named.para_parent.get(&n)).cloned();
+    }
+    found.or_else(|| own(DEFAULT_PARA)).filter(|&pct| pct != 100)
+}
+
+/// A text style's own `style:text-scale`, the nearest up its chain; None
+/// leaves its paragraph's.
+fn text_scale(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Option<u16> {
+    let mut cur = Some(name.to_string());
+    for _ in 0..16 {
+        let n = cur?;
+        if let Some(&pct) = auto.scale.get(&n).or_else(|| named.scale.get(&n)) {
+            return Some(pct);
+        }
+        cur = auto.text_parent.get(&n).or_else(|| named.text_parent.get(&n)).cloned();
+    }
+    None
+}
+
+/// A paragraph style's alignment: the nearest `fo:text-align` up its
+/// chain, then the default style's; left where none sets one.
+fn para_align(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Alignment {
+    let own = |n: &str| auto.align.get(n).or_else(|| named.align.get(n)).copied();
+    let mut cur = Some(name.to_string());
+    for _ in 0..16 {
+        let Some(n) = cur else { break };
+        if let Some(a) = own(&n) {
+            return a;
+        }
+        cur = auto.para_parent.get(&n).or_else(|| named.para_parent.get(&n)).cloned();
+    }
+    own(DEFAULT_PARA).unwrap_or(Alignment::Left)
 }
 
 /// A text style's own `style:letter-kerning`, the nearest up its chain;
@@ -6888,6 +6967,52 @@ mod tests {
     /// Kerning follows the style chain to the default style, and a style
     /// that says "false" undoes its parent's "true": Writer kerns only what
     /// asks for it.
+    #[test]
+    fn text_scale_follows_the_style_chain_and_is_written_back() {
+        // The vessel declaration's Heading 3 is set at 105% (#2530).
+        let styles = "<office:document-styles><office:styles>\
+             <style:style style:name=\"Wide\" style:family=\"paragraph\"><style:text-properties style:text-scale=\"105%\"/></style:style>\
+             </office:styles></office:document-styles>";
+        let content = "<office:document-content><office:automatic-styles>\
+             <style:style style:name=\"P1\" style:family=\"paragraph\" style:parent-style-name=\"Wide\"/>\
+             <style:style style:name=\"T1\" style:family=\"text\"><style:text-properties style:text-scale=\"100%\"/></style:style>\
+             <style:style style:name=\"T2\" style:family=\"text\"><style:text-properties style:text-scale=\"80%\"/></style:style>\
+             </office:automatic-styles><office:body><office:text>\
+             <text:p>plain</text:p><text:p text:style-name=\"P1\">wide <text:span text:style-name=\"T1\">normal</text:span> <text:span text:style-name=\"T2\">narrow</text:span></text:p>\
+             </office:text></office:body></office:document-content>";
+        let d = read_package(content, styles);
+        let scales: Vec<Vec<(String, Option<u16>)>> = d.paragraphs.iter().map(|p| p.runs.iter().map(|r| (r.text.clone(), r.style.text_scale_pct)).collect()).collect();
+        assert_eq!(
+            scales,
+            [vec![("plain".into(), None)], vec![("wide ".into(), Some(105)), ("normal".into(), None), (" ".into(), Some(105)), ("narrow".into(), Some(80))]]
+        );
+        let back = round_trip(&d);
+        let scales_back: Vec<Option<u16>> = back.paragraphs[1].runs.iter().map(|r| r.style.text_scale_pct).collect();
+        assert_eq!(scales_back, [Some(105), None, Some(105), Some(80)], "written back");
+    }
+
+    #[test]
+    fn alignment_follows_the_style_chain() {
+        // The vessel declaration's title is a text:h naming "Heading1",
+        // a named style centred by its own paragraph properties (#2530).
+        let styles = "<office:document-styles><office:styles>\
+             <style:style style:name=\"Heading1\" style:family=\"paragraph\"><style:paragraph-properties fo:text-align=\"center\"/></style:style>\
+             <style:style style:name=\"Plain\" style:family=\"paragraph\"/>\
+             </office:styles></office:document-styles>";
+        let content = "<office:document-content><office:automatic-styles>\
+             <style:style style:name=\"P1\" style:family=\"paragraph\" style:parent-style-name=\"Heading1\"><style:paragraph-properties fo:margin-top=\"0in\"/></style:style>\
+             <style:style style:name=\"P2\" style:family=\"paragraph\" style:parent-style-name=\"Heading1\"><style:paragraph-properties fo:text-align=\"start\"/></style:style>\
+             </office:automatic-styles><office:body><office:text>\
+             <text:h text:style-name=\"Heading1\" text:outline-level=\"1\">named</text:h>\
+             <text:p text:style-name=\"P1\">inherits</text:p>\
+             <text:p text:style-name=\"P2\">own left</text:p>\
+             <text:p text:style-name=\"Plain\">plain</text:p>\
+             </office:text></office:body></office:document-content>";
+        let d = read_package(content, styles);
+        let aligned: Vec<Alignment> = d.paragraphs.iter().map(|p| p.style.alignment).collect();
+        assert_eq!(aligned, [Alignment::Center, Alignment::Center, Alignment::Left, Alignment::Left]);
+    }
+
     #[test]
     fn letter_kerning_follows_the_style_chain() {
         let styles = "<office:document-styles><office:styles>\

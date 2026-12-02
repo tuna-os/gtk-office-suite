@@ -206,11 +206,12 @@ enum Attr {
     Caps,
     Spacing,
     Position,
+    Scale,
 }
 
 /// Every attribute, in a fixed order.
 fn attrs() -> impl Iterator<Item = Attr> {
-    MarkKey::ALL.into_iter().map(Attr::Key).chain([Attr::Regular, Attr::Upright, Attr::Kerned, Attr::Caps, Attr::Spacing, Attr::Position])
+    MarkKey::ALL.into_iter().map(Attr::Key).chain([Attr::Regular, Attr::Upright, Attr::Kerned, Attr::Caps, Attr::Spacing, Attr::Position, Attr::Scale])
 }
 
 fn json<T: Serialize>(value: &T) -> Result<String, CollabError> {
@@ -245,6 +246,7 @@ impl Attr {
             Attr::Caps => "caps",
             Attr::Spacing => "spacing",
             Attr::Position => "position",
+            Attr::Scale => "scale",
         }
     }
 
@@ -295,6 +297,7 @@ impl Attr {
             Attr::Caps => flag(style.caps),
             Attr::Spacing => style.letter_spacing_tw.map(|tw| LoroValue::I64(i64::from(tw))),
             Attr::Position => style.position_hp.map(|hp| LoroValue::I64(i64::from(hp))),
+            Attr::Scale => style.text_scale_pct.map(|pct| LoroValue::I64(i64::from(pct))),
         })
     }
 
@@ -341,6 +344,7 @@ impl Attr {
             Attr::Caps => style.caps = flag()?,
             Attr::Spacing => style.letter_spacing_tw = Some(i32::try_from(int()?).map_err(|_| wrong("a spacing"))?),
             Attr::Position => style.position_hp = Some(i32::try_from(int()?).map_err(|_| wrong("a position"))?),
+            Attr::Scale => style.text_scale_pct = Some(u16::try_from(int()?).map_err(|_| wrong("a scale"))?),
         }
         Ok(())
     }
