@@ -430,6 +430,54 @@ pub struct DisappearingTimer {
     pub timer: u64,
 }
 
+/// Remove the "Name: " fallback a bridge adds in front of a relayed message
+/// whose per-message profile has `has_fallback`, so the name isn't shown
+/// twice. `name` is the profile's display name.
+///
+/// The HTML fallback is `<strong data-mx-profile-fallback>Name: </strong>` at
+/// the start; sanitizers often drop the attribute, so a bare `<strong>` with
+/// exactly that text is removed too.
+pub fn strip_profile_fallback(
+    name: &str,
+    body: &str,
+    html: Option<&str>,
+) -> (String, Option<String>) {
+    let prefix = format!("{name}: ");
+    let body = body.strip_prefix(&prefix).unwrap_or(body).to_owned();
+    let html = html.map(|html| strip_html_fallback(name, html).unwrap_or_else(|| html.to_owned()));
+    (body, html)
+}
+
+fn strip_html_fallback(name: &str, html: &str) -> Option<String> {
+    let rest = html.trim_start().strip_prefix("<strong")?;
+    let tag_end = rest.find('>')?;
+    let attrs = rest[..tag_end].trim();
+    let attrs = attrs
+        .strip_prefix("data-mx-profile-fallback")
+        .unwrap_or(attrs)
+        .trim_start_matches("=\"\"")
+        .trim();
+    if !attrs.is_empty() {
+        return None;
+    }
+    let rest = &rest[tag_end + 1..];
+    let close = rest.find("</strong")?;
+    let inner = &rest[..close];
+    if inner != format!("{}: ", escape_html(name)) && inner != format!("{name}: ") {
+        return None;
+    }
+    let after = &rest[close..];
+    Some(after[after.find('>')? + 1..].to_owned())
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
 /// The disappearing-message timers a network allows.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct DisappearingTimerCapability {
@@ -614,6 +662,28 @@ mod tests {
             future.status,
             MessageSendStatusKind::Other("QUEUED_ON_MARS".to_owned())
         );
+    }
+
+    #[test]
+    fn profile_fallback_is_stripped() {
+        let (body, html) = strip_profile_fallback(
+            "Ann & Bo",
+            "Ann & Bo: hello",
+            Some("<strong data-mx-profile-fallback>Ann &amp; Bo: </strong>hello <em>there</em>"),
+        );
+        assert_eq!(body, "hello");
+        assert_eq!(html.as_deref(), Some("hello <em>there</em>"));
+
+        // After a sanitizer dropped the attribute.
+        let (body, html) =
+            strip_profile_fallback("Ann", "Ann: hi", Some("<strong>Ann: </strong>hi"));
+        assert_eq!((body.as_str(), html.as_deref()), ("hi", Some("hi")));
+
+        // Someone else's bold text stays.
+        let (_, html) = strip_profile_fallback("Ann", "Bob: hi", Some("<strong>Bob: </strong>hi"));
+        assert_eq!(html.as_deref(), Some("<strong>Bob: </strong>hi"));
+        let (body, html) = strip_profile_fallback("Ann", "hi", None);
+        assert_eq!((body.as_str(), html), ("hi", None));
     }
 
     #[test]

@@ -653,9 +653,24 @@ impl Event {
     /// The name this message was sent under, when a bridge relayed it for
     /// someone on another network (`com.beeper.per_message_profile`).
     pub(crate) fn per_message_name(&self) -> Option<String> {
+        self.per_message_profile().map(|(name, _)| name)
+    }
+
+    /// The per-message name, if the bridge also put it in front of the text
+    /// (`has_fallback`).
+    pub(crate) fn per_message_fallback_name(&self) -> Option<String> {
+        self.per_message_profile()
+            .filter(|(_, has_fallback)| *has_fallback)
+            .map(|(name, _)| name)
+    }
+
+    /// The per-message display name and whether it has a text fallback.
+    fn per_message_profile(&self) -> Option<(String, bool)> {
         #[derive(serde::Deserialize)]
         struct Profile {
             displayname: Option<String>,
+            #[serde(default)]
+            has_fallback: bool,
         }
         let content = self
             .raw()?
@@ -664,7 +679,8 @@ impl Event {
             .flatten()?;
         let profile: Profile =
             serde_json::from_value(content.get("com.beeper.per_message_profile")?.clone()).ok()?;
-        profile.displayname.filter(|name| !name.is_empty())
+        let name = profile.displayname.filter(|name| !name.is_empty())?;
+        Some((name, profile.has_fallback))
     }
 
     /// The raw JSON source for this event, if it has been echoed back
