@@ -1609,7 +1609,7 @@ impl GeneralPage {
 }
 
 /// A disappearing-message timer as shown in room details.
-fn disappearing_label(ms: u64) -> String {
+pub(crate) fn disappearing_label(ms: u64) -> String {
     const MINUTE: u64 = 60_000;
     const HOUR: u64 = 60 * MINUTE;
     const DAY: u64 = 24 * HOUR;

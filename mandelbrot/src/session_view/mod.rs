@@ -21,9 +21,9 @@ mod room_history;
 mod sidebar;
 mod space_overview;
 
+pub(crate) use self::create_direct_chat_dialog::CreateDirectChatDialog;
 use self::{
-    content::Content, create_direct_chat_dialog::CreateDirectChatDialog,
-    create_room_dialog::CreateRoomDialog, explore::Explore, invite::Invite,
+    content::Content, create_room_dialog::CreateRoomDialog, explore::Explore, invite::Invite,
     invite_request::InviteRequest, media_viewer::MediaViewer, room_details::RoomDetails,
     room_history::RoomHistory, sidebar::Sidebar, space_overview::SpaceOverview,
 };

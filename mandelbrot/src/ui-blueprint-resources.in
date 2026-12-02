@@ -83,7 +83,9 @@ session_view/call/mod.blp
 session_view/call/participant_tile.blp
 session_view/call/prescreen.blp
 session_view/content.blp
+session_view/create_direct_chat_dialog/group_page.blp
 session_view/create_direct_chat_dialog/mod.blp
+session_view/create_direct_chat_dialog/network_page.blp
 session_view/create_room_dialog.blp
 session_view/explore/mod.blp
 session_view/explore/public_room_row.blp
