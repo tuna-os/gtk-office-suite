@@ -3660,6 +3660,8 @@ fn map_paragraph(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, table_style
                 font_size_hp: size_hp,
                 color,
                 letter_spacing_tw: r.character_spacing().or(eff.spacing).map(|t| t.0).filter(|&t| t != 0),
+                // Word's `w:w` is not read yet (#2530).
+                text_scale_pct: None,
                 // Raised or lowered at its own size: the business
                 // appointment rules' Normal lowers every run half a point,
                 // which LibreOffice makes room for on every line.

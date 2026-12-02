@@ -353,9 +353,13 @@ impl PangoShaper {
         // paragraph indented 72pt with a 72pt hang drew its first line at
         // 72pt and the rest at 144pt instead of at 0pt and 72pt.
         let hang = hang_pt(req);
-        layout.set_width(to_units(req.width_pt.max(1.0) + hang));
+        // Stretched text is shaped in a box as much narrower, and drawn
+        // stretched back (`super::text_scale`): lengths here are the
+        // layout's own, unstretched.
+        let scale = super::text_scale(req.runs);
+        layout.set_width(to_units((req.width_pt.max(1.0) + hang) / scale));
         layout.set_wrap(pango::WrapMode::WordChar);
-        layout.set_indent(to_units(req.first_line_indent_pt));
+        layout.set_indent(to_units(req.first_line_indent_pt / scale));
         layout.set_alignment(match req.alignment {
             Alignment::Center => pango::Alignment::Center,
             Alignment::Right => pango::Alignment::Right,
@@ -364,7 +368,7 @@ impl PangoShaper {
         layout.set_justify(req.alignment == Alignment::Justify);
         if req.right_tab {
             let mut tabs = pango::TabArray::new(1, false);
-            tabs.set_tab(0, pango::TabAlign::Right, to_units(req.width_pt));
+            tabs.set_tab(0, pango::TabAlign::Right, to_units(req.width_pt / scale));
             layout.set_tabs(Some(&tabs));
         } else if !req.tab_stops.is_empty() {
             let mut tabs = pango::TabArray::new(req.tab_stops.len() as i32, false);
@@ -375,7 +379,7 @@ impl PangoShaper {
                     crate::model::TabAlign::Decimal => pango::TabAlign::Decimal,
                     crate::model::TabAlign::Left => pango::TabAlign::Left,
                 };
-                tabs.set_tab(i as i32, align, to_units(t.pos_pt));
+                tabs.set_tab(i as i32, align, to_units(t.pos_pt / scale));
             }
             layout.set_tabs(Some(&tabs));
         }
@@ -429,8 +433,9 @@ fn hang_pt(req: &ShapeRequest<'_>) -> f64 {
 }
 
 /// The lines of `layout`, placed relative to the text box: `hang` is what
-/// `layout` widened it by for a hanging first line (`hang_pt`).
-fn line_boxes(layout: &pango::Layout, hang: f64) -> Vec<LineBox> {
+/// `layout` widened it by for a hanging first line (`hang_pt`), `scale`
+/// how much its text is drawn stretched across (`super::text_scale`).
+fn line_boxes(layout: &pango::Layout, hang: f64, scale: f64) -> Vec<LineBox> {
     let text = layout.text();
     let char_at = |byte: i32| text[..(byte.max(0) as usize).min(text.len())].chars().count();
     // Inline objects: (char index, byte index).
@@ -452,12 +457,12 @@ fn line_boxes(layout: &pango::Layout, hang: f64) -> Vec<LineBox> {
                 objects: objects
                     .iter()
                     .filter(|(ci, _)| (cs..ce).contains(ci))
-                    .map(|&(ci, bi)| (ci, to_pt(layout.index_to_pos(bi).x()) - hang))
+                    .map(|&(ci, bi)| (ci, to_pt(layout.index_to_pos(bi).x()) * scale - hang))
                     .collect(),
                 start: cs,
                 end: ce,
-                x_pt: to_pt(logical.x()) - hang,
-                width_pt: to_pt(logical.width()),
+                x_pt: to_pt(logical.x()) * scale - hang,
+                width_pt: to_pt(logical.width()) * scale,
                 ascent_pt: to_pt(baseline - logical.y()),
                 descent_pt: to_pt(logical.y() + logical.height() - baseline),
                 text_pt: None,
@@ -474,7 +479,7 @@ impl Shaper for PangoShaper {
     fn shape(&mut self, req: &ShapeRequest<'_>) -> Vec<LineBox> {
         let layout = self.layout(req);
         self.layouts.insert(request_key(req), layout.clone());
-        let mut lines = line_boxes(&layout, hang_pt(req));
+        let mut lines = line_boxes(&layout, hang_pt(req), super::text_scale(req.runs));
         // A line is as tall as the font's ascent, descent *and* line gap,
         // as LibreOffice and Word space lines (Liberation Serif 12pt:
         // 13.8pt); Pango's logical extents leave the gap out. The gap is
@@ -1030,6 +1035,11 @@ impl Typeset {
         let _ = cr.restore();
     }
 
+    /// How much paragraph `para`'s text is drawn stretched across.
+    fn text_scale(&self, para: usize) -> f64 {
+        self.doc.paragraphs.get(para).map_or(1.0, |p| super::text_scale(&p.runs))
+    }
+
     fn paragraph_layout(&self, para: usize, box_w: f64) -> Option<pango::Layout> {
         let p = self.doc.paragraphs.get(para)?;
         // The item's own number, as the engine shaped it: a wide label
@@ -1117,7 +1127,7 @@ impl Typeset {
         let best = lines.iter().min_by(|a, b| distance(a).partial_cmp(&distance(b)).unwrap_or(std::cmp::Ordering::Equal))?;
         let layout = self.paragraph_layout(best.para, best.box_w)?;
         let line = layout.line_readonly(best.line as i32)?;
-        let hit = line.x_to_index(to_units(x_pt - best.x));
+        let hit = line.x_to_index(to_units((x_pt - best.x) / self.text_scale(best.para)));
         let text = layout.text();
         let byte = (hit.index().max(0) as usize).min(text.len());
         let mut offset = text[..byte].chars().count() + hit.trailing().max(0) as usize;
@@ -1147,7 +1157,7 @@ impl Typeset {
             let pl = layout.line_readonly(line.line as i32)?;
             let text = layout.text();
             let byte = text.char_indices().nth(pos.offset).map_or(text.len(), |(b, _)| b);
-            let x = to_pt(pl.index_to_x(byte as i32, false));
+            let x = to_pt(pl.index_to_x(byte as i32, false)) * self.text_scale(line.para);
             return Some(Caret { page: index, x_pt: line.x + x, top_pt: line.top, height_pt: line.height });
         }
         None
@@ -1197,8 +1207,9 @@ impl Typeset {
                 let Some(pl) = layout.line_readonly(l.line as i32) else { continue };
                 let text = layout.text();
                 let byte = |c: usize| text.char_indices().nth(c).map_or(text.len(), |(b, _)| b) as i32;
-                let x0 = to_pt(pl.index_to_x(byte(s), false));
-                let mut x1 = to_pt(pl.index_to_x(byte(e), false));
+                let scale = self.text_scale(l.para);
+                let x0 = to_pt(pl.index_to_x(byte(s), false)) * scale;
+                let mut x1 = to_pt(pl.index_to_x(byte(e), false)) * scale;
                 // A selection running past the paragraph end shows its
                 // newline as a space's width.
                 if whole_rest {
@@ -1416,12 +1427,26 @@ impl Typeset {
                 Item::Line { source: Source::Paragraph(p) | Source::Repeat(p), line, box_width_pt, x_pt, baseline_pt, .. } => {
                     let Some(layout) = self.paragraph_layout(*p, *box_width_pt) else { continue };
                     if let Some(l) = layout.line_readonly(*line as i32) {
-                        cr.move_to(*x_pt, *baseline_pt);
+                        // Stretched text is drawn from its line's start
+                        // through a stretch across (`super::text_scale`).
+                        let scale = self.text_scale(*p);
+                        let (x, baseline) = if scale == 1.0 {
+                            (*x_pt, *baseline_pt)
+                        } else {
+                            let _ = cr.save();
+                            cr.translate(*x_pt, *baseline_pt);
+                            cr.scale(scale, 1.0);
+                            (0.0, 0.0)
+                        };
+                        cr.move_to(x, baseline);
                         show_line(cr, &l);
                         if self.doc.paragraphs.get(*p).is_some_and(|p| p.style.toc.is_some()) {
-                            self.draw_leader(cr, *p, &layout, &l, *x_pt, *baseline_pt);
+                            self.draw_leader(cr, *p, &layout, &l, x, baseline);
                         } else {
-                            self.draw_tab_leaders(cr, *p, &layout, &l, *x_pt, *baseline_pt);
+                            self.draw_tab_leaders(cr, *p, &layout, &l, x, baseline);
+                        }
+                        if scale != 1.0 {
+                            let _ = cr.restore();
                         }
                     }
                 }
@@ -1502,8 +1527,12 @@ impl Typeset {
                     let p = super::note_paragraph(&self.doc, *n, &self.opts);
                     let layout = self.shaper.layout(&paragraph_request(&p, *box_width_pt, &self.opts));
                     if let Some(l) = layout.line_readonly(*line as i32) {
-                        cr.move_to(*x_pt, *baseline_pt);
+                        let _ = cr.save();
+                        cr.translate(*x_pt, *baseline_pt);
+                        cr.scale(super::text_scale(&p.runs), 1.0);
+                        cr.move_to(0.0, 0.0);
                         show_line(cr, &l);
+                        let _ = cr.restore();
                     }
                 }
                 Item::TextBox { x_pt, y_pt, width_pt, height_pt, text_box, .. } => {
@@ -2073,6 +2102,37 @@ mod tests {
     /// Only a run that asks for kerning is kerned, as Writer and Word draw
     /// it: "AVAVAV" in Liberation Sans is narrower kerned.
     #[test]
+    /// Text set at 105% (ODF's `style:text-scale`) is drawn 5% wider, as
+    /// Writer draws it, and wraps as much sooner (#2530).
+    fn stretched_text_is_wider_and_wraps_sooner() {
+        let opts = LayoutOptions::default();
+        let shaper = PangoShaper::new();
+        let lines = |pct: Option<u16>, text: &str, width_pt: f64| {
+            let style = crate::model::RunStyle { text_scale_pct: pct, bold: true, font_family: Some("Liberation Sans".into()), ..Default::default() };
+            let runs = [Run { text: text.into(), style }];
+            let req = ShapeRequest {
+                runs: &runs,
+                heading: None,
+                code: false,
+                look: Look::Body,
+                alignment: Alignment::Left,
+                width_pt,
+                first_line_indent_pt: 0.0,
+                tab_stops: Vec::new(),
+                right_tab: false,
+                defaults: &opts,
+            };
+            line_boxes(&shaper.layout(&req), 0.0, crate::layout::text_scale(&runs))
+        };
+        let plain = lines(None, "PARTICULARS OF VESSEL", 400.0)[0].width_pt;
+        let wide = lines(Some(105), "PARTICULARS OF VESSEL", 400.0)[0].width_pt;
+        assert!((wide - plain * 1.05).abs() < 0.5, "plain {plain} wide {wide}");
+        // A box the plain line just fits: stretched, it no longer does.
+        assert_eq!(lines(None, "PARTICULARS OF VESSEL", plain + 1.0).len(), 1);
+        assert_eq!(lines(Some(105), "PARTICULARS OF VESSEL", plain + 1.0).len(), 2);
+    }
+
+    #[test]
     fn only_a_kerned_run_is_kerned() {
         let opts = LayoutOptions::default();
         let shaper = PangoShaper::new();
@@ -2091,7 +2151,7 @@ mod tests {
                 right_tab: false,
                 defaults: &opts,
             };
-            line_boxes(&shaper.layout(&req), 0.0)[0].width_pt
+            line_boxes(&shaper.layout(&req), 0.0, 1.0)[0].width_pt
         };
         assert!(width(true) + 1.0 < width(false), "kerned {} unkerned {}", width(true), width(false));
     }
@@ -2122,7 +2182,7 @@ mod tests {
                 right_tab: false,
                 defaults: &opts,
             };
-            let lines = line_boxes(&shaper.layout(&req), 0.0);
+            let lines = line_boxes(&shaper.layout(&req), 0.0, 1.0);
             let chars: Vec<char> = text.chars().collect();
             for l in &lines[..lines.len() - 1] {
                 assert_ne!(chars[l.end - 1], '\t', "a wrapped line ends in the tab ({n} words): {lines:?}");
@@ -2236,10 +2296,13 @@ mod tests {
     #[test]
     fn hit_test_and_caret_are_inverse() {
         let text = "The quick brown fox jumps over the lazy dog. ".repeat(6);
-        let mut d = doc(3, text.trim_end());
+        let mut d = doc(4, text.trim_end());
         d.paragraphs[1].style.alignment = crate::model::Alignment::Center;
+        // Stretched text, drawn wider than shaped (#2530).
+        d.paragraphs[3].style.alignment = crate::model::Alignment::Center;
+        d.paragraphs[3].runs[0].style.text_scale_pct = Some(120);
         let t = Typeset::new(d, LayoutOptions::default());
-        for (para, offset) in [(0, 0), (0, 10), (0, 100), (1, 57), (2, 200)] {
+        for (para, offset) in [(0, 0), (0, 10), (0, 100), (1, 57), (2, 200), (3, 0), (3, 57), (3, 200)] {
             let c = t.caret(TextPos { para, offset }).expect("a caret");
             let hit = t.hit_test(c.page, c.x_pt + 0.1, c.top_pt + c.height_pt / 2.0).expect("a hit");
             assert_eq!(hit, TextPos { para, offset }, "caret {c:?}");
@@ -2249,11 +2312,11 @@ mod tests {
         let first = t.caret(TextPos { para: 0, offset: 0 }).unwrap();
         assert_eq!(t.hit_test(0, 10.0, first.top_pt + 2.0), Some(TextPos { para: 0, offset: 0 }));
         let below = t.hit_test(0, 1000.0, 800.0).unwrap();
-        assert_eq!(below.para, 2);
+        assert_eq!(below.para, 3);
         // The caret at the end of a paragraph is after its last char.
-        let len = t.layout_len(2);
-        let end = t.caret(TextPos { para: 2, offset: len }).unwrap();
-        let before = t.caret(TextPos { para: 2, offset: len - 1 }).unwrap();
+        let len = t.layout_len(3);
+        let end = t.caret(TextPos { para: 3, offset: len }).unwrap();
+        let before = t.caret(TextPos { para: 3, offset: len - 1 }).unwrap();
         assert!(end.x_pt > before.x_pt);
     }
 
