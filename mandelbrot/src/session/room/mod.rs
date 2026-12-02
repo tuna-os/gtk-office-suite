@@ -250,6 +250,12 @@ mod imp {
         bridge_drop_guard: OnceCell<EventHandlerDropGuard>,
         /// The handler for bridge delivery statuses.
         bridge_status_drop_guard: OnceCell<EventHandlerDropGuard>,
+        /// The disappearing-message timer of this room in milliseconds, or 0
+        /// when messages don't disappear (`com.beeper.disappearing_timer`).
+        #[property(get)]
+        disappearing_timer: Cell<u64>,
+        /// When the disappearing-message timer starts, if it is set.
+        disappearing_timer_kind: RefCell<Option<mandelbrot_bridges::room::DisappearingType>>,
         /// What the bridged network supports in this room
         /// (`com.beeper.room_features`), if the bridge says.
         bridge_features: RefCell<Option<mandelbrot_bridges::room::RoomFeatures>>,
@@ -2188,6 +2194,34 @@ impl Room {
     }
 
     /// Update the successor of this room.
+    /// The disappearing-message timer, if set.
+    pub(crate) fn disappearing_timer_setting(
+        &self,
+    ) -> Option<mandelbrot_bridges::room::DisappearingTimer> {
+        self.imp().disappearing_timer_setting()
+    }
+
+    /// Change the disappearing-message timer (`None` turns it off).
+    pub(crate) async fn set_disappearing_timer_setting(
+        &self,
+        timer: Option<mandelbrot_bridges::room::DisappearingTimer>,
+    ) -> Result<(), matrix_sdk::Error> {
+        let content = mandelbrot_bridges::room::DisappearingTimer::state_content(timer.as_ref());
+        let matrix_room = self.matrix_room().clone();
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .send_state_event_raw(
+                    mandelbrot_bridges::room::DISAPPEARING_TIMER_EVENT_TYPE,
+                    "",
+                    content,
+                )
+                .await
+        });
+        handle.await.expect("task was not aborted")?;
+        self.imp().set_disappearing_timer(timer);
+        Ok(())
+    }
+
     /// Reload what this room is bridged to from the room state.
     pub(crate) fn reload_bridge_info(&self) {
         let obj = self.clone();

@@ -56,6 +56,13 @@ mod imp {
         room_topic: TemplateChild<gtk::Label>,
         #[template_child]
         delete_bridged_chat_row: TemplateChild<adw::ButtonRow>,
+        #[template_child]
+        disappearing_row: TemplateChild<adw::ComboRow>,
+        /// The timers offered by `disappearing_row`, in milliseconds (0 is
+        /// off).
+        disappearing_choices: RefCell<Vec<u64>>,
+        /// Whether `disappearing_row` is being updated from the room.
+        updating_disappearing: Cell<bool>,
 
         #[template_child]
         edit_details_btn: TemplateChild<gtk::Button>,
@@ -155,6 +162,18 @@ mod imp {
     impl ObjectImpl for GeneralPage {
         fn constructed(&self) {
             self.parent_constructed();
+
+            self.disappearing_row.connect_selected_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    if !imp.updating_disappearing.get() {
+                        spawn!(async move {
+                            imp.change_disappearing_timer().await;
+                        });
+                    }
+                }
+            ));
 
             let obj = self.obj();
             self.room_topic.connect_activate_link(clone!(
@@ -281,6 +300,13 @@ mod imp {
             self.join_rule_handler.replace(Some(join_rule_handler));
 
             let room_handler_ids = vec![
+                room.connect_disappearing_timer_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_bridge_actions();
+                    }
+                )),
                 room.connect_bridge_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -795,6 +821,87 @@ mod imp {
                 .and_then(|room| room.bridge_features())
                 .is_some_and(|features| features.delete_chat);
             self.delete_bridged_chat_row.set_visible(can_delete_chat);
+            self.update_disappearing_row();
+        }
+
+        /// Show the disappearing-message timer and the ones the network
+        /// allows.
+        fn update_disappearing_row(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let capability = room
+                .bridge_features()
+                .and_then(|features| features.disappearing_timer);
+            let current = room.disappearing_timer();
+            self.disappearing_row
+                .set_visible(capability.is_some() || current > 0);
+            self.disappearing_row.set_sensitive(capability.is_some());
+
+            let mut choices = vec![0];
+            match capability.as_ref().map(|c| c.timers.as_slice()) {
+                Some(timers) if !timers.is_empty() => choices.extend_from_slice(timers),
+                _ => choices.extend([3_600_000, 86_400_000, 604_800_000]),
+            }
+            if !choices.contains(&current) {
+                choices.push(current);
+            }
+            choices.sort_unstable();
+            choices.dedup();
+
+            let labels: Vec<String> = choices.iter().map(|ms| disappearing_label(*ms)).collect();
+            let model =
+                gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+            self.updating_disappearing.set(true);
+            self.disappearing_row.set_model(Some(&model));
+            let selected = choices.iter().position(|ms| *ms == current).unwrap_or(0);
+            self.disappearing_row.set_selected(selected as u32);
+            self.updating_disappearing.set(false);
+            self.disappearing_choices.replace(choices);
+        }
+
+        /// Apply the timer chosen in `disappearing_row`.
+        async fn change_disappearing_timer(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let Some(timer) = self
+                .disappearing_choices
+                .borrow()
+                .get(self.disappearing_row.selected() as usize)
+                .copied()
+            else {
+                return;
+            };
+            if timer == room.disappearing_timer() {
+                return;
+            }
+            let setting = (timer > 0).then(|| {
+                use mandelbrot_bridges::room::DisappearingType;
+                let types = room
+                    .bridge_features()
+                    .and_then(|features| features.disappearing_timer)
+                    .map(|c| c.types)
+                    .unwrap_or_default();
+                // Prefer a timer that starts once read, like most networks do.
+                let kind = if types.contains(&DisappearingType::AfterRead) {
+                    DisappearingType::AfterRead
+                } else {
+                    types
+                        .into_iter()
+                        .next()
+                        .unwrap_or(DisappearingType::AfterSend)
+                };
+                mandelbrot_bridges::room::DisappearingTimer { kind, timer }
+            });
+            if let Err(error) = room.set_disappearing_timer_setting(setting).await {
+                error!("Could not change the disappearing messages timer: {error}");
+                toast!(
+                    self.obj(),
+                    gettext("Could not change disappearing messages")
+                );
+                self.update_disappearing_row();
+            }
         }
 
         /// Delete the chat on the bridged network, after confirmation (#2594).
@@ -1301,5 +1408,43 @@ impl GeneralPage {
             .property("room", room)
             .property("members", members)
             .build()
+    }
+}
+
+/// A disappearing-message timer as shown in room details.
+fn disappearing_label(ms: u64) -> String {
+    const MINUTE: u64 = 60_000;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    const WEEK: u64 = 7 * DAY;
+
+    let count = |n: u64| (u32::try_from(n).unwrap_or(u32::MAX), n.to_string());
+    if ms == 0 {
+        gettext("Off")
+    } else if ms % WEEK == 0 {
+        let (n, text) = count(ms / WEEK);
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name. A disappearing messages timer.
+        crate::ngettext_f("1 week", "{n} weeks", n, &[("n", &text)])
+    } else if ms % DAY == 0 {
+        let (n, text) = count(ms / DAY);
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name. A disappearing messages timer.
+        crate::ngettext_f("1 day", "{n} days", n, &[("n", &text)])
+    } else if ms % HOUR == 0 {
+        let (n, text) = count(ms / HOUR);
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name. A disappearing messages timer.
+        crate::ngettext_f("1 hour", "{n} hours", n, &[("n", &text)])
+    } else if ms % MINUTE == 0 {
+        let (n, text) = count(ms / MINUTE);
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name. A disappearing messages timer.
+        crate::ngettext_f("1 minute", "{n} minutes", n, &[("n", &text)])
+    } else {
+        let (n, text) = count(ms / 1000);
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name. A disappearing messages timer.
+        crate::ngettext_f("1 second", "{n} seconds", n, &[("n", &text)])
     }
 }

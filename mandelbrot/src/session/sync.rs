@@ -556,7 +556,8 @@ impl Session {
 /// room is loaded. Returns whether it got that far.
 async fn fetch_bridge_state(client: matrix_sdk::Client) -> bool {
     use mandelbrot_bridges::room::{
-        BRIDGE_EVENT_TYPE, HALF_SHOT_BRIDGE_EVENT_TYPE, ROOM_FEATURES_EVENT_TYPE,
+        BRIDGE_EVENT_TYPE, DISAPPEARING_TIMER_EVENT_TYPE, HALF_SHOT_BRIDGE_EVENT_TYPE,
+        ROOM_FEATURES_EVENT_TYPE,
     };
     use matrix_sdk::sliding_sync::{SlidingSyncList, SlidingSyncListLoadingState, SlidingSyncMode};
     use ruma::events::StateEventType;
@@ -571,6 +572,7 @@ async fn fetch_bridge_state(client: matrix_sdk::Client) -> bool {
                 BRIDGE_EVENT_TYPE,
                 HALF_SHOT_BRIDGE_EVENT_TYPE,
                 ROOM_FEATURES_EVENT_TYPE,
+                DISAPPEARING_TIMER_EVENT_TYPE,
             ]
             .into_iter()
             .map(|event_type| (StateEventType::from(event_type), "*".to_owned()))

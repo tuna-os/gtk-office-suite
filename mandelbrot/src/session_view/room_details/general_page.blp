@@ -156,6 +156,12 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
       }
     }
 
+    // When the network has disappearing messages (#2584).
+    Adw.ComboRow disappearing_row {
+      title: _("Disappearing Messages");
+      visible: false;
+    }
+
     Adw.ButtonRow {
       selectable: false;
       title: _("Open on the Web");

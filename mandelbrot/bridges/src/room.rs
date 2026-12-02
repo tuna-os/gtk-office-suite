@@ -272,6 +272,9 @@ pub struct RoomFeatures {
     /// Deleting the whole chat is bridged (`com.beeper.delete_chat`).
     #[serde(default)]
     pub delete_chat: bool,
+    /// Which disappearing-message timers the network allows, if any.
+    #[serde(default)]
+    pub disappearing_timer: Option<DisappearingTimerCapability>,
     /// Fields this version doesn't model.
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
@@ -427,7 +430,33 @@ pub struct DisappearingTimer {
     pub timer: u64,
 }
 
+/// The disappearing-message timers a network allows.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct DisappearingTimerCapability {
+    /// When the timer may start.
+    #[serde(default)]
+    pub types: Vec<DisappearingType>,
+    /// The allowed durations in milliseconds; empty means any.
+    #[serde(default)]
+    pub timers: Vec<u64>,
+    /// Whether "off" is sent as no event content rather than `{}`.
+    #[serde(default)]
+    pub omit_empty_timer: bool,
+}
+
 impl DisappearingTimer {
+    /// The state event content for `timer`, where `None` turns disappearing
+    /// messages off.
+    pub fn state_content(timer: Option<&Self>) -> serde_json::Value {
+        match timer {
+            Some(timer) => serde_json::json!({
+                "type": timer.kind.as_str(),
+                "timer": timer.timer,
+            }),
+            None => serde_json::json!({}),
+        }
+    }
+
     /// Parses a timer state event, mapping the "off" content `{}` to `None`.
     pub fn from_state(content: &serde_json::Value) -> Option<Self> {
         Self::deserialize(content).ok().filter(|t| t.timer > 0)
@@ -585,6 +614,30 @@ mod tests {
             future.status,
             MessageSendStatusKind::Other("QUEUED_ON_MARS".to_owned())
         );
+    }
+
+    #[test]
+    fn disappearing_timer_capability_and_content() {
+        let features: RoomFeatures = serde_json::from_value(json!({
+            "disappearing_timer": {
+                "types": ["after_read", "after_send"],
+                "timers": [86_400_000, 604_800_000]
+            }
+        }))
+        .unwrap();
+        let cap = features.disappearing_timer.unwrap();
+        assert_eq!(cap.types[0], DisappearingType::AfterRead);
+        assert_eq!(cap.timers, vec![86_400_000, 604_800_000]);
+
+        let timer = DisappearingTimer {
+            kind: DisappearingType::AfterSend,
+            timer: 3_600_000,
+        };
+        assert_eq!(
+            DisappearingTimer::state_content(Some(&timer)),
+            json!({"type": "after_send", "timer": 3_600_000})
+        );
+        assert_eq!(DisappearingTimer::state_content(None), json!({}));
     }
 
     #[test]

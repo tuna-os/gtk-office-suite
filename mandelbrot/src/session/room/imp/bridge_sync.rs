@@ -5,8 +5,9 @@ use gtk::{
     subclass::prelude::*,
 };
 use mandelbrot_bridges::room::{
-    BRIDGE_EVENT_TYPE, BridgeInfo, HALF_SHOT_BRIDGE_EVENT_TYPE, MESSAGE_SEND_STATUS_EVENT_TYPE,
-    MessageSendStatus, ROOM_FEATURES_EVENT_TYPE, RoomFeatures,
+    BRIDGE_EVENT_TYPE, BridgeInfo, DISAPPEARING_TIMER_EVENT_TYPE, DisappearingTimer,
+    HALF_SHOT_BRIDGE_EVENT_TYPE, MESSAGE_SEND_STATUS_EVENT_TYPE, MessageSendStatus,
+    ROOM_FEATURES_EVENT_TYPE, RoomFeatures,
 };
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use ruma::{
@@ -25,6 +26,7 @@ fn is_bridge_event_type(event_type: &str) -> bool {
     event_type == BRIDGE_EVENT_TYPE
         || event_type == HALF_SHOT_BRIDGE_EVENT_TYPE
         || event_type == ROOM_FEATURES_EVENT_TYPE
+        || event_type == DISAPPEARING_TIMER_EVENT_TYPE
 }
 
 impl Room {
@@ -141,6 +143,25 @@ impl Room {
                 })
                 .min_by(|a, b| a.0.cmp(&b.0))
                 .map(|(_, content)| content);
+            let disappearing = matrix_room
+                .get_state_events(StateEventType::from(DISAPPEARING_TIMER_EVENT_TYPE))
+                .await?
+                .into_iter()
+                .find_map(|raw| match raw {
+                    RawAnySyncOrStrippedState::Sync(raw)
+                        if raw
+                            .get_field::<String>("state_key")
+                            .ok()
+                            .flatten()
+                            .is_some_and(|k| k.is_empty()) =>
+                    {
+                        raw.get_field::<serde_json::Value>("content")
+                            .ok()
+                            .flatten()
+                            .and_then(|content| DisappearingTimer::from_state(&content))
+                    }
+                    _ => None,
+                });
             let mut contents = Vec::new();
             for event_type in [BRIDGE_EVENT_TYPE, HALF_SHOT_BRIDGE_EVENT_TYPE] {
                 let events = matrix_room
@@ -166,10 +187,10 @@ impl Room {
                 typed.sort_by(|a, b| a.0.cmp(&b.0));
                 contents.push(typed.into_iter().map(|(_, c)| c).collect::<Vec<_>>());
             }
-            Ok::<_, matrix_sdk::Error>((contents, features))
+            Ok::<_, matrix_sdk::Error>((contents, features, disappearing))
         });
 
-        let (contents, features) = match handle.await.expect("task was not aborted") {
+        let (contents, features, disappearing) = match handle.await.expect("task was not aborted") {
             Ok(result) => result,
             Err(error) => {
                 warn!(room_id = %self.room_id(), "Could not load bridge state: {error}");
@@ -180,7 +201,25 @@ impl Room {
         // Features only count in bridged rooms.
         self.bridge_features
             .replace(features.filter(|_| info.is_some()));
+        self.set_disappearing_timer(disappearing);
         self.set_bridge_info(info);
+    }
+
+    /// Set the disappearing-message timer.
+    pub(crate) fn set_disappearing_timer(&self, timer: Option<DisappearingTimer>) {
+        let ms = timer.as_ref().map_or(0, |t| t.timer);
+        self.disappearing_timer_kind.replace(timer.map(|t| t.kind));
+        if self.disappearing_timer.get() != ms {
+            self.disappearing_timer.set(ms);
+            self.obj().notify_disappearing_timer();
+        }
+    }
+
+    /// The disappearing-message timer, if set.
+    pub(crate) fn disappearing_timer_setting(&self) -> Option<DisappearingTimer> {
+        let kind = self.disappearing_timer_kind.borrow().clone()?;
+        let timer = self.disappearing_timer.get();
+        (timer > 0).then_some(DisappearingTimer { kind, timer })
     }
 
     /// Set the bridge info, creating or dropping the bridge object.
