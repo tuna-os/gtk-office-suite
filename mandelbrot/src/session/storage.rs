@@ -61,7 +61,11 @@ mod tests {
 
     #[test]
     fn choices_ascend() {
-        assert!(MEDIA_CACHE_LIMIT_CHOICES_MIB.windows(2).all(|w| w[0] < w[1]));
+        assert!(
+            MEDIA_CACHE_LIMIT_CHOICES_MIB
+                .windows(2)
+                .all(|w| w[0] < w[1])
+        );
     }
 
     #[test]
@@ -70,7 +74,8 @@ mod tests {
             media_retention_policy(50).max_cache_size,
             Some(50 * 1024 * 1024)
         );
-        // The default limit is the SDK default, so nothing changes for existing accounts.
+        // The default limit is the SDK default, so nothing changes for existing
+        // accounts.
         assert_eq!(
             media_retention_policy(DEFAULT_MEDIA_CACHE_LIMIT_MIB),
             MediaRetentionPolicy::default()
@@ -91,7 +96,10 @@ mod tests {
     fn nearest_choice() {
         assert_eq!(choice_index(0), 0);
         assert_eq!(choice_index(390), choice_index(400));
-        assert_eq!(choice_index(u32::MAX), MEDIA_CACHE_LIMIT_CHOICES_MIB.len() - 1);
+        assert_eq!(
+            choice_index(u32::MAX),
+            MEDIA_CACHE_LIMIT_CHOICES_MIB.len() - 1
+        );
         assert_eq!(choice_limit(999), DEFAULT_MEDIA_CACHE_LIMIT_MIB);
     }
 }

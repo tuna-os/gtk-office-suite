@@ -2,7 +2,9 @@ use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
 use matrix_sdk_base::crypto::types::events::UtdCause;
-use matrix_sdk_ui::timeline::{EncryptedMessage, MsgLikeKind, TimelineDetails, TimelineItemContent};
+use matrix_sdk_ui::timeline::{
+    EncryptedMessage, MsgLikeKind, TimelineDetails, TimelineItemContent,
+};
 use ruma::{
     OwnedEventId, OwnedTransactionId,
     events::room::message::{FormattedBody, MessageType},
@@ -423,13 +425,7 @@ trait MessageContentContainer: ChildPropertyExt {
                 let child = self.child_or_default::<MessageText>();
                 let (formatted, body) =
                     self.without_profile_fallback(&message.formatted, &message.body);
-                child.with_markup(
-                    formatted,
-                    body,
-                    &room,
-                    format,
-                    detect_at_room,
-                );
+                child.with_markup(formatted, body, &room, format, detect_at_room);
             }
             MessageType::ServerNotice(message) => {
                 let child = self.child_or_default::<MessageInfo>();
@@ -439,13 +435,7 @@ trait MessageContentContainer: ChildPropertyExt {
                 let child = self.child_or_default::<MessageText>();
                 let (formatted, body) =
                     self.without_profile_fallback(&message.formatted, &message.body);
-                child.with_markup(
-                    formatted,
-                    body,
-                    &room,
-                    format,
-                    detect_at_room,
-                );
+                child.with_markup(formatted, body, &room, format, detect_at_room);
             }
             msgtype => {
                 warn!("Event not supported: {msgtype:?}");

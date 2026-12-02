@@ -1259,10 +1259,13 @@ mod imp {
             let Some(session) = self.session.upgrade() else {
                 return false;
             };
-            self.direct_member
-                .borrow()
-                .as_ref()
-                .is_some_and(|member| session.bridges().bridge(member.user_id()).is_some())
+            let bridges = session.bridges();
+            bridges.is_management_room(self.matrix_room().room_id())
+                || self
+                    .direct_member
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|member| bridges.bridge(member.user_id()).is_some())
         }
 
         /// Whether Beeper's inbox has this chat as done since its latest

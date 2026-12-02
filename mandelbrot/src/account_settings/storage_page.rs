@@ -74,11 +74,11 @@ mod imp {
                 let labels = labels.iter().map(String::as_str).collect::<Vec<_>>();
 
                 self.syncing_limit.set(true);
-                self.limit_row.set_model(Some(&gtk::StringList::new(&labels)));
-                self.limit_row.set_selected(
-                    media_cache_limit_choice_index(session.settings().media_cache_limit_mib())
-                        as u32,
-                );
+                self.limit_row
+                    .set_model(Some(&gtk::StringList::new(&labels)));
+                self.limit_row.set_selected(media_cache_limit_choice_index(
+                    session.settings().media_cache_limit_mib(),
+                ) as u32);
                 self.syncing_limit.set(false);
             }
 
@@ -99,7 +99,8 @@ mod imp {
                     match session.store_sizes().await {
                         Ok((media, event_cache)) => {
                             imp.media_size_row.set_subtitle(&size_label(media));
-                            imp.event_cache_size_row.set_subtitle(&size_label(event_cache));
+                            imp.event_cache_size_row
+                                .set_subtitle(&size_label(event_cache));
                         }
                         Err(error) => {
                             error!("Could not get the size of the stores: {error}");

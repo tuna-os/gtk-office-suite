@@ -151,6 +151,16 @@ impl BridgeManager {
             .find(|b| b.bot_id() == bot_id)
     }
 
+    /// Whether `room_id` is the management room (bot chat) of one of the
+    /// bridges, as the bridge reports it.
+    pub(crate) fn is_management_room(&self, room_id: &ruma::RoomId) -> bool {
+        self.imp()
+            .list()
+            .iter::<Bridge>()
+            .flatten()
+            .any(|bridge| bridge.management_room().as_deref() == Some(room_id))
+    }
+
     fn get_or_add(&self, bot_id: &UserId) -> Bridge {
         self.bridge(bot_id).unwrap_or_else(|| {
             let bridge = Bridge::new(bot_id.to_owned());
