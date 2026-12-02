@@ -111,12 +111,11 @@ impl Room {
         let handle = matrix_room.add_event_handler(move |event: Raw<AnyRoomAccountDataEvent>| {
             let obj_weak = obj_weak.clone();
             async move {
-                let is_mute = event
-                    .get_field::<String>("type")
-                    .ok()
-                    .flatten()
-                    .is_some_and(|t| t == MUTE_ACCOUNT_DATA_TYPE);
-                if !is_mute {
+                let event_type = event.get_field::<String>("type").ok().flatten();
+                let is_mute = event_type.as_deref() == Some(MUTE_ACCOUNT_DATA_TYPE);
+                let is_inbox_done =
+                    event_type.as_deref() == Some(mandelbrot_bridges::beeper::INBOX_DONE_TYPE);
+                if !is_mute && !is_inbox_done {
                     return;
                 }
                 let content = event
@@ -127,7 +126,13 @@ impl Room {
                 let ctx = glib::MainContext::default();
                 ctx.spawn(async move {
                     if let Some(obj) = obj_weak.upgrade() {
-                        obj.imp().set_network_mute(&content);
+                        if is_inbox_done {
+                            let done_at =
+                                mandelbrot_bridges::beeper::inbox_done_at(&content).unwrap_or(0);
+                            obj.imp().set_inbox_done_at(done_at);
+                        } else {
+                            obj.imp().set_network_mute(&content);
+                        }
                     }
                 });
             }
@@ -136,6 +141,27 @@ impl Room {
         self.network_mute_drop_guard
             .set(drop_guard)
             .expect("mute handler is set once");
+    }
+
+    /// Read `com.beeper.inbox.done` from the store.
+    pub(super) async fn load_inbox_done(&self) {
+        let matrix_room = self.matrix_room().clone();
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .account_data(RoomAccountDataEventType::from(
+                    mandelbrot_bridges::beeper::INBOX_DONE_TYPE,
+                ))
+                .await
+        });
+        if let Ok(Some(raw)) = handle.await.expect("task was not aborted") {
+            let done_at = raw
+                .get_field::<JsonValue>("content")
+                .ok()
+                .flatten()
+                .and_then(|content| mandelbrot_bridges::beeper::inbox_done_at(&content))
+                .unwrap_or(0);
+            self.set_inbox_done_at(done_at);
+        }
     }
 
     /// Read `com.beeper.mute` from the store.

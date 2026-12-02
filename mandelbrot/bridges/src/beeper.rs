@@ -391,8 +391,71 @@ pub fn matrix_login_body(jwt: &str, device_display_name: &str) -> serde_json::Va
     })
 }
 
+/// Room account data marking a chat as done (archived) in Beeper's inbox:
+/// `{updated_ts, at_ts}`. The chat stays archived until a message newer
+/// than `at_ts` arrives.
+pub const INBOX_DONE_TYPE: &str = "com.beeper.inbox.done";
+
+/// When a `com.beeper.inbox.done` content archived the chat (milliseconds),
+/// or `None` if it doesn't.
+pub fn inbox_done_at(content: &serde_json::Value) -> Option<i64> {
+    content
+        .get("at_ts")
+        .and_then(serde_json::Value::as_i64)
+        .filter(|ts| *ts > 0)
+}
+
+/// Archive (`done`) or unarchive a chat in Beeper's inbox, through the
+/// homeserver's `com.beeper.inbox` API, so Beeper's apps agree.
+///
+/// Unarchiving moves the done time to the epoch: any message is newer.
+pub async fn set_inbox_done(
+    http: &reqwest::Client,
+    homeserver: &Url,
+    user_id: &str,
+    room_id: &str,
+    access_token: &str,
+    done: bool,
+    now_ms: i64,
+) -> Result<()> {
+    let url = endpoint::join(
+        homeserver,
+        &[
+            "_matrix",
+            "client",
+            "unstable",
+            "com.beeper.inbox",
+            "user",
+            user_id,
+            "rooms",
+            room_id,
+            "inbox_state",
+        ],
+    );
+    let at_delta = if done { 0 } else { -now_ms };
+    let response = http
+        .put(url)
+        .bearer_auth(access_token)
+        .timeout(REQUEST_TIMEOUT)
+        .json(&serde_json::json!({ "done": { "at_delta": at_delta } }))
+        .send()
+        .await?;
+    let _: serde_json::Value = decode(response).await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn inbox_done_at_reads_at_ts() {
+        assert_eq!(inbox_done_at(&serde_json::json!({})), None);
+        assert_eq!(inbox_done_at(&serde_json::json!({"at_ts": 0})), None);
+        assert_eq!(
+            inbox_done_at(&serde_json::json!({"updated_ts": 5, "at_ts": 1234})),
+            Some(1234)
+        );
+    }
+
     use serde_json::json;
 
     use super::*;

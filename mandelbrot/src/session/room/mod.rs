@@ -261,6 +261,9 @@ mod imp {
         network_mute_drop_guard: OnceCell<EventHandlerDropGuard>,
         /// When a timed network mute ends.
         network_mute_expiry: RefCell<Option<glib::SourceId>>,
+        /// When the chat was marked done (archived) in Beeper's inbox, in
+        /// milliseconds, or 0 (`com.beeper.inbox.done`).
+        inbox_done_at: Cell<i64>,
         /// The disappearing-message timer of this room in milliseconds, or 0
         /// when messages don't disappear (`com.beeper.disappearing_timer`).
         #[property(get)]
@@ -329,6 +332,7 @@ mod imp {
                             .await;
                         imp.load_bridge_info().await;
                         imp.load_network_mute().await;
+                        imp.load_inbox_done().await;
                         imp.watch_room_info();
 
                         imp.is_room_info_initialized.set(true);
@@ -623,7 +627,9 @@ mod imp {
                         RoomCategory::Space
                     } else if matrix_room.is_favourite() {
                         RoomCategory::Favorite
-                    } else if matrix_room.is_low_priority() {
+                    } else if matrix_room.is_low_priority() || self.is_inbox_done() {
+                        // Beeper's archive works like low priority: out of
+                        // the way until a new message arrives.
                         RoomCategory::LowPriority
                     } else {
                         RoomCategory::Normal
@@ -1221,6 +1227,27 @@ mod imp {
 
             self.latest_activity.set(latest_activity);
             self.obj().notify_latest_activity();
+
+            // A new message brings a chat back from Beeper's archive.
+            if self.inbox_done_at.get() > 0 {
+                let imp = self.ref_counted();
+                spawn!(async move { imp.update_category().await });
+            }
+        }
+
+        /// Whether Beeper's inbox has this chat as done since its latest
+        /// message.
+        pub(super) fn is_inbox_done(&self) -> bool {
+            let done_at = self.inbox_done_at.get();
+            done_at > 0 && u64::try_from(done_at).is_ok_and(|ts| ts >= self.latest_activity.get())
+        }
+
+        /// Set when the chat was marked done in Beeper's inbox.
+        pub(super) fn set_inbox_done_at(&self, done_at: i64) {
+            if self.inbox_done_at.replace(done_at) != done_at {
+                let imp = self.ref_counted();
+                spawn!(async move { imp.update_category().await });
+            }
         }
 
         /// Update whether this room is marked as unread.
@@ -1664,6 +1691,9 @@ mod imp {
 
                 match category {
                     TargetRoomCategory::Favorite => {
+                        if previous_category == RoomCategory::LowPriority {
+                            set_beeper_inbox_done(&matrix_room, false).await;
+                        }
                         if !matrix_room.is_favourite() {
                             // This method handles removing the low priority tag.
                             matrix_room.set_is_favourite(true, None).await?;
@@ -1676,6 +1706,9 @@ mod imp {
                         }
                     }
                     TargetRoomCategory::Normal => {
+                        if previous_category == RoomCategory::LowPriority {
+                            set_beeper_inbox_done(&matrix_room, false).await;
+                        }
                         if matrix_room.is_favourite() {
                             matrix_room.set_is_favourite(false, None).await?;
                         }
@@ -1688,6 +1721,7 @@ mod imp {
                         }
                     }
                     TargetRoomCategory::LowPriority => {
+                        set_beeper_inbox_done(&matrix_room, true).await;
                         if !matrix_room.is_low_priority() {
                             // This method handles removing the favourite tag.
                             matrix_room.set_is_low_priority(true, None).await?;
@@ -2352,4 +2386,35 @@ struct RoomMemberMembershipUnsigned {
 #[derive(Deserialize)]
 struct RoomMemberMembershipContent {
     membership: MembershipState,
+}
+
+/// On Beeper's homeserver, mark the chat done (archived) or not in Beeper's
+/// inbox too, so Beeper's apps agree. Failures only get logged: the room
+/// tag, which bridges also follow, is still set.
+async fn set_beeper_inbox_done(matrix_room: &MatrixRoom, done: bool) {
+    let client = matrix_room.client();
+    let homeserver = client.homeserver();
+    if !homeserver
+        .host_str()
+        .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+    {
+        return;
+    }
+    let (Some(access_token), Some(user_id)) = (client.access_token(), client.user_id()) else {
+        return;
+    };
+    let now_ms = i64::try_from(glib::real_time() / 1000).unwrap_or(i64::MAX);
+    if let Err(error) = mandelbrot_bridges::beeper::set_inbox_done(
+        &mandelbrot_bridges::provisioning::http_client(),
+        &homeserver,
+        user_id.as_str(),
+        matrix_room.room_id().as_str(),
+        &access_token,
+        done,
+        now_ms,
+    )
+    .await
+    {
+        warn!("Could not update the Beeper inbox state: {error}");
+    }
 }
