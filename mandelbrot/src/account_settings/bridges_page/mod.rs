@@ -3,6 +3,7 @@
 
 mod cookie_login;
 mod login_dialog;
+mod register_dialog;
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -128,10 +129,24 @@ mod imp {
             });
         }
 
-        /// Ask for a bridge bot and its provisioning address.
+        /// Add a bridge: register a self-hosted one with a Beeper account,
+        /// or point Mandelbrot at one's provisioning address.
         #[template_callback]
         fn add_bridge(&self) {
-            self.obj().configure_bridge(None);
+            let obj = self.obj();
+            let Some(session) = obj.session() else {
+                return;
+            };
+            let is_beeper = session
+                .client()
+                .homeserver()
+                .host_str()
+                .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host);
+            if is_beeper {
+                register_dialog::RegisterBridgeDialog::new(&session).present(Some(&*obj));
+            } else {
+                obj.configure_bridge(None);
+            }
         }
 
         /// The row of one bridge.

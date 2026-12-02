@@ -290,6 +290,98 @@ impl BeeperClient {
     }
 }
 
+/// A self-hosted bridge registered with a Beeper account (`bbctl register`).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct SelfHostedRegistration {
+    /// The appservice registration to give the bridge. It is JSON, which is
+    /// also valid YAML, so it can be saved as the bridge's
+    /// `registration.yaml` as is.
+    pub registration: serde_json::Value,
+    /// The homeserver URL for the bridge's configuration.
+    pub homeserver_url: String,
+    /// The homeserver domain for the bridge's configuration.
+    pub homeserver_domain: String,
+}
+
+impl SelfHostedRegistration {
+    /// The appservice token, which authenticates the bridge.
+    pub fn as_token(&self) -> Option<&str> {
+        self.registration.get("as_token").and_then(|v| v.as_str())
+    }
+}
+
+/// Whether `name` is a valid self-hosted bridge name: `sh-` and then
+/// lowercase letters, digits and dashes.
+pub fn is_valid_self_hosted_name(name: &str) -> bool {
+    name.strip_prefix("sh-").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest.len() <= 32
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    })
+}
+
+impl BeeperClient {
+    /// Register (or get, if it exists) the self-hosted bridge `bridge` of
+    /// `username`'s account with Beeper's homeserver, like `bbctl register`,
+    /// and mark it as starting so Beeper waits for it.
+    ///
+    /// `homeserver` is the account's homeserver (`https://matrix.beeper.com`).
+    pub async fn register_self_hosted(
+        &self,
+        homeserver: &Url,
+        username: &str,
+        access_token: &str,
+        bridge: &str,
+    ) -> Result<SelfHostedRegistration> {
+        if !is_valid_self_hosted_name(bridge) {
+            return Err(Error::InvalidEndpoint(
+                "self-hosted bridge names start with sh-".to_owned(),
+            ));
+        }
+        let hungry = endpoint::join(
+            &endpoint::validate(homeserver.as_str())?,
+            &["_hungryserv", username],
+        );
+        let url = endpoint::join(
+            &hungry,
+            &["_matrix", "asmux", "mxauth", "appservice", username, bridge],
+        );
+        let registration: serde_json::Value = self
+            .send(
+                self.http
+                    .put(url)
+                    .bearer_auth(access_token)
+                    .timeout(REQUEST_TIMEOUT)
+                    .json(&serde_json::json!({ "push": false, "self_hosted": true })),
+            )
+            .await?;
+        let result = SelfHostedRegistration {
+            registration,
+            homeserver_url: hungry.to_string(),
+            homeserver_domain: "beeper.local".to_owned(),
+        };
+        if let Some(as_token) = result.as_token() {
+            let _: serde_json::Value = self
+                .send(
+                    self.request(
+                        Method::POST,
+                        &["bridgebox", username, "bridge", bridge, "bridge_state"],
+                        as_token,
+                    )
+                    .json(&serde_json::json!({
+                        "stateEvent": "STARTING",
+                        "reason": "SELF_HOST_REGISTERED",
+                        "isSelfHosted": true,
+                    })),
+                )
+                .await?;
+        }
+        Ok(result)
+    }
+}
+
 /// The Matrix `/login` body for a Beeper JWT.
 pub fn matrix_login_body(jwt: &str, device_display_name: &str) -> serde_json::Value {
     serde_json::json!({
@@ -357,6 +449,16 @@ mod tests {
     fn login_token_debug_redacts_jwt() {
         let token: LoginToken = serde_json::from_value(json!({"token": "eyJsecret"})).unwrap();
         assert!(!format!("{token:?}").contains("eyJsecret"));
+    }
+
+    #[test]
+    fn self_hosted_names() {
+        assert!(is_valid_self_hosted_name("sh-whatsapp"));
+        assert!(is_valid_self_hosted_name("sh-my-bridge2"));
+        assert!(!is_valid_self_hosted_name("whatsapp"));
+        assert!(!is_valid_self_hosted_name("sh-"));
+        assert!(!is_valid_self_hosted_name("sh-Bad"));
+        assert!(!is_valid_self_hosted_name("sh-../x"));
     }
 
     #[test]
