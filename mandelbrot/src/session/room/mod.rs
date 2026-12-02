@@ -270,9 +270,6 @@ mod imp {
         /// What the bridged network supports in this room
         /// (`com.beeper.room_features`), if the bridge says.
         bridge_features: RefCell<Option<mandelbrot_bridges::room::RoomFeatures>>,
-        /// Events removed on the network without a trace, whose placeholder
-        /// is hidden.
-        hidden_redactions: RefCell<std::collections::HashSet<OwnedEventId>>,
         /// The latest bridge delivery status of our events, by event ID.
         bridge_statuses: RefCell<
             std::collections::HashMap<OwnedEventId, mandelbrot_bridges::room::MessageSendStatus>,
@@ -2262,12 +2259,6 @@ impl Room {
         event_id: &EventId,
     ) -> Option<mandelbrot_bridges::room::MessageSendStatus> {
         self.imp().bridge_status(event_id)
-    }
-
-    /// Whether the event was removed with a request to leave no
-    /// placeholder.
-    pub(crate) fn is_redaction_hidden(&self, event_id: &EventId) -> bool {
-        self.imp().is_redaction_hidden(event_id)
     }
 
     /// Update the successor of this room.
