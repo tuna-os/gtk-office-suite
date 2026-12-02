@@ -46,7 +46,7 @@ mod typing_list;
 
 pub(crate) use self::{
     aliases::{AddAltAliasError, RegisterLocalAliasError, RoomAliases},
-    bridge::RoomBridge,
+    bridge::{BridgeMediaRequest, RoomBridge},
     category::{RoomCategory, TargetRoomCategory},
     highlight_flags::HighlightFlags,
     join_rule::{JoinRule, JoinRuleValue},
@@ -84,6 +84,7 @@ mod imp {
 
     use super::*;
 
+    mod bridge_content;
     mod bridge_sync;
     mod info_sync;
 
@@ -277,6 +278,17 @@ mod imp {
         bridge_statuses: RefCell<
             std::collections::HashMap<OwnedEventId, mandelbrot_bridges::room::MessageSendStatus>,
         >,
+        /// The avatars of bridges' per-message profiles, by name and image.
+        per_message_avatars:
+            RefCell<std::collections::HashMap<String, crate::components::AvatarData>>,
+        /// Transcripts of voice messages that bridges sent, by event ID.
+        transcripts: RefCell<std::collections::HashMap<OwnedEventId, String>>,
+        /// The views left of view-once media, by event ID.
+        view_once_remaining: RefCell<std::collections::HashMap<OwnedEventId, u32>>,
+        /// The view-once media opened in this session.
+        open_view_once: RefCell<HashSet<OwnedEventId>>,
+        /// The messages with a request to the bridge in flight.
+        pending_bridge_requests: RefCell<HashSet<OwnedEventId>>,
     }
 
     #[glib::object_subclass]
@@ -2293,6 +2305,52 @@ impl Room {
         event_id: &EventId,
     ) -> Option<mandelbrot_bridges::room::MessageSendStatus> {
         self.imp().bridge_status(event_id)
+    }
+
+    /// The avatar of a bridge's per-message profile named `name`.
+    pub(crate) fn per_message_avatar(
+        &self,
+        name: &str,
+        image: Option<mandelbrot_bridges::message::BridgedImage>,
+    ) -> crate::components::AvatarData {
+        self.imp().per_message_avatar(name, image)
+    }
+
+    /// Remember what a bridge's event says about another event.
+    pub(crate) fn add_bridge_annotation(&self, annotation: BridgeAnnotation) {
+        self.imp().add_bridge_annotation(annotation);
+    }
+
+    /// The transcript a bridge sent for the voice message `event_id`.
+    pub(crate) fn transcript(&self, event_id: &EventId) -> Option<String> {
+        self.imp().transcript(event_id)
+    }
+
+    /// The views left of the view-once media `event_id`, if known.
+    pub(crate) fn view_once_remaining(&self, event_id: &EventId) -> Option<u32> {
+        self.imp().view_once_remaining(event_id)
+    }
+
+    /// Whether the view-once media `event_id` was opened in this session.
+    pub(crate) fn is_view_once_open(&self, event_id: &EventId) -> bool {
+        self.imp().is_view_once_open(event_id)
+    }
+
+    /// Whether a request about `event_id` is waiting for the bridge.
+    pub(crate) fn is_bridge_request_pending(&self, event_id: &EventId) -> bool {
+        self.imp().is_bridge_request_pending(event_id)
+    }
+
+    /// Ask this room's bridge to act on the message `event_id`. Returns a
+    /// message for the user on failure.
+    pub(crate) async fn send_bridge_media_request(
+        &self,
+        event_id: OwnedEventId,
+        request: BridgeMediaRequest,
+    ) -> Result<(), String> {
+        self.imp()
+            .send_bridge_media_request(event_id, request)
+            .await
     }
 
     /// Update the successor of this room.

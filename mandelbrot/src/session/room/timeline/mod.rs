@@ -7,6 +7,7 @@ use gtk::{
     prelude::*,
     subclass::prelude::*,
 };
+use mandelbrot_bridges::message::{TRANSCRIPTION_EVENT_TYPE, VIEW_LIMITED_EVENT_TYPE};
 use matrix_sdk_ui::{
     eyeball_im::VectorDiff,
     timeline::{
@@ -165,10 +166,11 @@ mod imp {
                 true,
                 move |obj| {
                     // Bridges mark events nobody needs to see, like the implicit
-                    // name of a new chat.
+                    // name of a new chat, and annotate others with events of
+                    // their own, like transcripts, shown on the annotated event.
                     if obj
                         .downcast_ref::<Event>()
-                        .is_some_and(Event::is_excluded_from_timeline)
+                        .is_some_and(Event::is_hidden_in_timeline)
                     {
                         return false;
                     }
@@ -647,16 +649,15 @@ mod imp {
         fn update_items_headers(&self, pos: u32, nb: u32) {
             let sdk_items = self.sdk_items();
 
-            let (mut previous_sender, mut previous_timestamp) = if pos > 0 {
-                sdk_items
-                    .item(pos - 1)
-                    .and_downcast::<Event>()
-                    .filter(Event::can_show_header)
-                    .map(|event| (event.sender_id(), event.origin_server_ts()))
-            } else {
-                None
-            }
-            .unzip();
+            // Look back past the events that are hidden from the timeline.
+            let (mut previous_sender, mut previous_timestamp) = (0..pos)
+                .rev()
+                .map(|i| sdk_items.item(i).and_downcast::<Event>())
+                .find(|event| event.as_ref().is_none_or(|e| !e.is_hidden_in_timeline()))
+                .flatten()
+                .filter(Event::can_show_header)
+                .map(|event| (event.sender_id(), event.origin_server_ts()))
+                .unzip();
 
             // Update the headers of changed events plus the first event after them.
             for i in pos..=pos + nb {
@@ -667,6 +668,12 @@ mod imp {
                     previous_sender = None;
                     continue;
                 };
+
+                // Hidden events don't separate the events around them.
+                if current.is_hidden_in_timeline() {
+                    current.set_header_state(EventHeaderState::Hidden);
+                    continue;
+                }
 
                 let current_sender = current.sender_id();
 
@@ -874,6 +881,17 @@ mod imp {
 
                 if event.is_room_create() {
                     self.set_has_room_create(true);
+                }
+
+                // A bridge's transcript or view-once update: show it on the
+                // event it is about.
+                if let Some(annotation) = event.bridge_annotation() {
+                    let target = TimelineEventItemId::EventId(annotation.event_id().to_owned());
+                    self.room().add_bridge_annotation(annotation);
+                    let target = self.event_map.borrow().get(&target).cloned();
+                    if let Some(target) = target {
+                        target.emit_bridge_content_changed();
+                    }
                 }
             }
 
@@ -1246,6 +1264,12 @@ fn show_in_timeline(
                     || ev.content.mentions.as_ref().is_some_and(|mentions| {
                         mentions.room || mentions.user_ids.contains(own_user_id)
                     })
+            }
+            // Bridges' annotations of other events. They are hidden, but go
+            // through the timeline so the ones in loaded history are seen too.
+            AnySyncMessageLikeEvent::_Custom(_) => {
+                let event_type = msg.event_type().to_string();
+                event_type == TRANSCRIPTION_EVENT_TYPE || event_type == VIEW_LIMITED_EVENT_TYPE
             }
             _ => false,
         },

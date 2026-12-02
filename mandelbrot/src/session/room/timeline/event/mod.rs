@@ -2,6 +2,10 @@ use std::sync::Arc;
 
 use gtk::{gio, glib, glib::closure_local, prelude::*, subclass::prelude::*};
 use indexmap::IndexMap;
+use mandelbrot_bridges::message::{
+    ActionMessage, MessageExtras, TRANSCRIPTION_EVENT_TYPE, Transcription, VIEW_LIMITED_EVENT_TYPE,
+    ViewLimitedUpdate, displayed_content,
+};
 use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, EmbeddedEvent, Error as TimelineError, EventSendState,
     EventTimelineItem, MembershipChange, Message, MsgLikeKind, PollState, TimelineDetails,
@@ -29,6 +33,25 @@ use crate::{
     spawn_tokio,
     utils::matrix::{MediaMessage, raw_eq, timestamp_to_date},
 };
+
+/// What a bridge's event adds to another event.
+#[derive(Debug, Clone)]
+pub(crate) enum BridgeAnnotation {
+    /// The transcript of a voice message (`com.beeper.transcription`).
+    Transcription(Transcription),
+    /// The views left of view-once media (`com.beeper.view_limited`).
+    ViewLimited(ViewLimitedUpdate),
+}
+
+impl BridgeAnnotation {
+    /// The event this is about.
+    pub(crate) fn event_id(&self) -> &ruma::EventId {
+        match self {
+            Self::Transcription(t) => &t.event_id,
+            Self::ViewLimited(v) => &v.event_id,
+        }
+    }
+}
 
 /// The possible states of a message.
 #[derive(Debug, Default, Hash, Eq, PartialEq, Clone, Copy, glib::Enum)]
@@ -167,8 +190,14 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for Event {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("item-changed").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    Signal::builder("item-changed").build(),
+                    // What a bridge added to this event elsewhere changed,
+                    // e.g. a transcript arrived.
+                    Signal::builder("bridge-content-changed").build(),
+                ]
+            });
             SIGNALS.as_ref()
         }
 
@@ -658,6 +687,68 @@ impl Event {
         self.per_message_profile().map(|(name, _)| name)
     }
 
+    /// What this event adds to another one, when it is a bridge's
+    /// transcript or view-once update. These events are not shown
+    /// themselves.
+    pub(crate) fn bridge_annotation(&self) -> Option<BridgeAnnotation> {
+        let item = self.item();
+        let TimelineItemContent::MsgLike(msg_like) = item.content() else {
+            return None;
+        };
+        let MsgLikeKind::Other(other) = &msg_like.kind else {
+            return None;
+        };
+        let event_type = other.event_type().to_string();
+        if event_type != TRANSCRIPTION_EVENT_TYPE && event_type != VIEW_LIMITED_EVENT_TYPE {
+            return None;
+        }
+        let content = self
+            .raw()?
+            .get_field::<serde_json::Value>("content")
+            .ok()
+            .flatten()?;
+        if event_type == TRANSCRIPTION_EVENT_TYPE {
+            Transcription::from_content(&content).map(BridgeAnnotation::Transcription)
+        } else {
+            ViewLimitedUpdate::from_content(&content).map(BridgeAnnotation::ViewLimited)
+        }
+    }
+
+    /// Whether this event is kept out of the visible timeline: bridges'
+    /// annotations of other events, and events bridges exclude.
+    pub(crate) fn is_hidden_in_timeline(&self) -> bool {
+        let item = self.item();
+        if let TimelineItemContent::MsgLike(msg_like) = item.content()
+            && let MsgLikeKind::Other(other) = &msg_like.kind
+        {
+            let event_type = other.event_type().to_string();
+            if event_type == TRANSCRIPTION_EVENT_TYPE || event_type == VIEW_LIMITED_EVENT_TYPE {
+                return true;
+            }
+        }
+        self.is_excluded_from_timeline()
+    }
+
+    /// Emit the signal that what a bridge added to this event changed.
+    pub(crate) fn emit_bridge_content_changed(&self) {
+        self.emit_by_name::<()>("bridge-content-changed", &[]);
+    }
+
+    /// Connect to the signal emitted when what a bridge added to this event
+    /// changed.
+    pub(crate) fn connect_bridge_content_changed<F: Fn(&Self) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "bridge-content-changed",
+            true,
+            closure_local!(move |obj: Self| {
+                f(&obj);
+            }),
+        )
+    }
+
     /// Whether a bridge asked clients not to show this event
     /// (`com.beeper.exclude_from_timeline`).
     pub(crate) fn is_excluded_from_timeline(&self) -> bool {
@@ -696,6 +787,44 @@ impl Event {
             serde_json::from_value(content.get("com.beeper.per_message_profile")?.clone()).ok()?;
         let name = profile.displayname.filter(|name| !name.is_empty())?;
         Some((name, profile.has_fallback))
+    }
+
+    /// The Beeper extensions of this message as it is displayed, that is
+    /// after its latest edit.
+    ///
+    /// Empty for events that were not echoed back by the server yet.
+    pub(crate) fn bridge_extras(&self) -> MessageExtras {
+        let content = |raw: &Raw<AnySyncTimelineEvent>| {
+            raw.get_field::<serde_json::Value>("content").ok().flatten()
+        };
+        let item = self.item();
+        let Some(original) = item.original_json().and_then(content) else {
+            return MessageExtras::default();
+        };
+        let edit = item.latest_edit_raw().as_ref().and_then(content);
+        MessageExtras::from_content(displayed_content(&original, edit.as_ref()))
+    }
+
+    /// The call this message stands for, when a bridge sent it as a call
+    /// notice (`com.beeper.action_message`).
+    pub(crate) fn bridged_call(&self) -> Option<ActionMessage> {
+        #[derive(serde::Deserialize)]
+        struct Content {
+            #[serde(rename = "com.beeper.action_message")]
+            action: Option<serde_json::Value>,
+        }
+        self.message()?;
+        // Read only this field: it is checked for every message. Bridges
+        // don't edit call notices, so the original content is enough.
+        let action = self
+            .raw()?
+            .get_field::<Content>("content")
+            .ok()
+            .flatten()?
+            .action?;
+        ActionMessage::deserialize(action)
+            .ok()
+            .filter(ActionMessage::is_call)
     }
 
     /// The raw JSON source for this event, if it has been echoed back
@@ -825,7 +954,8 @@ impl Event {
 
     /// Whether this event can show a header.
     pub(crate) fn can_show_header(&self) -> bool {
-        self.item().content().can_show_header()
+        // Bridged call notices are shown like calls, without a header.
+        self.item().content().can_show_header() && self.bridged_call().is_none()
     }
 
     /// Get the ID of the root event of the thread this event is a reply in,

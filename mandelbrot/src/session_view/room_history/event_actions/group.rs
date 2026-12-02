@@ -334,8 +334,16 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         let is_from_own_user = event.sender_id() == *own_user_id;
         let permissions = room.permissions();
         let has_event_id = event.event_id().is_some();
+        // View-once media from someone else is never saved or copied, like on
+        // its network.
+        let is_view_once = !is_from_own_user && event.bridge_extras().view_limited.is_some();
 
         match message.msgtype() {
+            MessageType::Image(_)
+            | MessageType::Video(_)
+            | MessageType::Audio(_)
+            | MessageType::File(_)
+                if is_view_once => {}
             MessageType::Text(_) | MessageType::Emote(_) => {
                 // Copy text.
                 action_group.add_action_entries([gio::ActionEntry::builder("copy-text")

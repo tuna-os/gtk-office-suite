@@ -12,6 +12,9 @@
 //! * [`provisioning`]: the mautrix bridgev2 provisioning API
 //!   (`/_matrix/provision/v3`): logins, login flows and steps, contacts,
 //!   starting chats.
+//! * [`message`]: Beeper extensions to messages — call notices, per-message
+//!   profiles, bundled link previews, transcripts, unresolved and view-once
+//!   media.
 //! * [`gate`]: which actions to offer in a room, from its room features.
 //! * [`commands`]: the bot-command fallback that works with every bridge.
 //! * [`beeper`]: Beeper's account API (`api.beeper.com`): email-code login and
@@ -25,6 +28,7 @@ pub mod commands;
 pub mod endpoint;
 pub mod error;
 pub mod gate;
+pub mod message;
 pub mod provisioning;
 pub mod room;
 pub mod state;
