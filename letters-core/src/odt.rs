@@ -1765,6 +1765,10 @@ struct AutoStyles {
     /// width; resolved up the chain as `kerning` is, by `para_scale` and
     /// `text_scale`.
     scale: std::collections::HashMap<String, u16>,
+    /// A paragraph style's own `fo:text-align`, where it sets one:
+    /// resolved up the chain by `para_align`, so a paragraph takes its
+    /// named style's alignment where its own style says none.
+    align: std::collections::HashMap<String, Alignment>,
     /// A text style's own `style:text-position`, when it sets one: the
     /// shift as a percentage of the font size where it is one at the full
     /// size (`"<n>% 100%"`), None for super- and subscript, which
@@ -2076,7 +2080,7 @@ fn list_style_indents(xml: &str) -> ListIndentMap {
 const DEFAULT_PARA: &str = "\u{0}default-paragraph";
 
 fn parse_auto_styles(xml: &str) -> AutoStyles {
-    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), scale: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
+    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), align: Default::default(), scale: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
     let mut reader = Reader::from_str(xml);
     let mut cur_name: Option<String> = None;
     let mut cur_family = String::new();
@@ -2318,12 +2322,16 @@ fn parse_auto_styles(xml: &str) -> AutoStyles {
                             if let Some(v) = attr_val(&e, "style:contextual-spacing") {
                                 out.contextual.insert(name.clone(), v == "true");
                             }
-                            let align = match attr_val(&e, "fo:text-align").as_deref() {
-                                Some("center") => Alignment::Center,
-                                Some("end") | Some("right") => Alignment::Right,
-                                Some("justify") => Alignment::Justify,
+                            let own_align = attr_val(&e, "fo:text-align").map(|v| match v.as_str() {
+                                "center" => Alignment::Center,
+                                "end" | "right" => Alignment::Right,
+                                "justify" => Alignment::Justify,
                                 _ => Alignment::Left,
-                            };
+                            });
+                            if let Some(a) = own_align {
+                                out.align.insert(name.clone(), a);
+                            }
+                            let align = own_align.unwrap_or(Alignment::Left);
                             let brk = attr_val(&e, "fo:break-before").as_deref() == Some("page");
                             let spacing = attr_val(&e, "fo:line-height")
                                 .and_then(|v| v.trim_end_matches('%').parse::<f32>().ok())
@@ -4056,6 +4064,11 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                             style.first_line_indent_pt = auto_para.first_line_indent_pt;
                             style.tab_stops_pt = auto_para.tab_stops_pt.clone();
                         }
+                        // Its alignment is the nearest its style chain sets:
+                        // a heading naming "Heading 1" directly is centred
+                        // where that style is (the vessel declaration's
+                        // title, #2530).
+                        style.alignment = para_align(&name, &auto, &named);
                         // What the paragraph's own style leaves unset, its
                         // parent named style decides: Writer's "Standard" is
                         // where most documents keep their space after and
@@ -5400,6 +5413,21 @@ fn text_scale(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Option<u16> 
         cur = auto.text_parent.get(&n).or_else(|| named.text_parent.get(&n)).cloned();
     }
     None
+}
+
+/// A paragraph style's alignment: the nearest `fo:text-align` up its
+/// chain, then the default style's; left where none sets one.
+fn para_align(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Alignment {
+    let own = |n: &str| auto.align.get(n).or_else(|| named.align.get(n)).copied();
+    let mut cur = Some(name.to_string());
+    for _ in 0..16 {
+        let Some(n) = cur else { break };
+        if let Some(a) = own(&n) {
+            return a;
+        }
+        cur = auto.para_parent.get(&n).or_else(|| named.para_parent.get(&n)).cloned();
+    }
+    own(DEFAULT_PARA).unwrap_or(Alignment::Left)
 }
 
 /// A text style's own `style:letter-kerning`, the nearest up its chain;
@@ -6961,6 +6989,28 @@ mod tests {
         let back = round_trip(&d);
         let scales_back: Vec<Option<u16>> = back.paragraphs[1].runs.iter().map(|r| r.style.text_scale_pct).collect();
         assert_eq!(scales_back, [Some(105), None, Some(105), Some(80)], "written back");
+    }
+
+    #[test]
+    fn alignment_follows_the_style_chain() {
+        // The vessel declaration's title is a text:h naming "Heading1",
+        // a named style centred by its own paragraph properties (#2530).
+        let styles = "<office:document-styles><office:styles>\
+             <style:style style:name=\"Heading1\" style:family=\"paragraph\"><style:paragraph-properties fo:text-align=\"center\"/></style:style>\
+             <style:style style:name=\"Plain\" style:family=\"paragraph\"/>\
+             </office:styles></office:document-styles>";
+        let content = "<office:document-content><office:automatic-styles>\
+             <style:style style:name=\"P1\" style:family=\"paragraph\" style:parent-style-name=\"Heading1\"><style:paragraph-properties fo:margin-top=\"0in\"/></style:style>\
+             <style:style style:name=\"P2\" style:family=\"paragraph\" style:parent-style-name=\"Heading1\"><style:paragraph-properties fo:text-align=\"start\"/></style:style>\
+             </office:automatic-styles><office:body><office:text>\
+             <text:h text:style-name=\"Heading1\" text:outline-level=\"1\">named</text:h>\
+             <text:p text:style-name=\"P1\">inherits</text:p>\
+             <text:p text:style-name=\"P2\">own left</text:p>\
+             <text:p text:style-name=\"Plain\">plain</text:p>\
+             </office:text></office:body></office:document-content>";
+        let d = read_package(content, styles);
+        let aligned: Vec<Alignment> = d.paragraphs.iter().map(|p| p.style.alignment).collect();
+        assert_eq!(aligned, [Alignment::Center, Alignment::Center, Alignment::Left, Alignment::Left]);
     }
 
     #[test]
