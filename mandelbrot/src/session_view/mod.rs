@@ -529,7 +529,7 @@ mod imp {
             let category_score = match room.category() {
                 RoomCategory::Invited => 5,
                 RoomCategory::Favorite => 4,
-                RoomCategory::Normal => 3,
+                RoomCategory::Normal | RoomCategory::Bridges => 3,
                 RoomCategory::LowPriority => 2,
                 RoomCategory::Left => 1,
                 RoomCategory::Knocked

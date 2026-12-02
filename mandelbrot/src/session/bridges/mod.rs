@@ -230,6 +230,11 @@ impl BridgeManager {
             self.reload_bridge(&bridge).await;
         }
 
+        // Chats with the bots just found move to the Bridges section.
+        for room in session.room_list().iter::<crate::session::Room>().flatten() {
+            room.refresh_category();
+        }
+
         imp.set_loading(false);
     }
 

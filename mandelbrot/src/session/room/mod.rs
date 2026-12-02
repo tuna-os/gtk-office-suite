@@ -643,6 +643,8 @@ mod imp {
                         // Beeper's archive works like low priority: out of
                         // the way until a new message arrives.
                         RoomCategory::LowPriority
+                    } else if self.is_bridge_bot_chat() {
+                        RoomCategory::Bridges
                     } else {
                         RoomCategory::Normal
                     }
@@ -1098,6 +1100,10 @@ mod imp {
             self.direct_member.replace(member);
             self.obj().notify_direct_member();
             self.update_avatar();
+
+            // A chat with a bridge bot has its own section.
+            let imp = self.ref_counted();
+            spawn!(async move { imp.update_category().await });
         }
 
         /// The ID of the other user, if this is a direct chat and there is only
@@ -1245,6 +1251,18 @@ mod imp {
                 let imp = self.ref_counted();
                 spawn!(async move { imp.update_category().await });
             }
+        }
+
+        /// Whether this is the direct chat with the bot of a bridge the
+        /// session knows (#2580).
+        fn is_bridge_bot_chat(&self) -> bool {
+            let Some(session) = self.session.upgrade() else {
+                return false;
+            };
+            self.direct_member
+                .borrow()
+                .as_ref()
+                .is_some_and(|member| session.bridges().bridge(member.user_id()).is_some())
         }
 
         /// Whether Beeper's inbox has this chat as done since its latest
@@ -2351,6 +2369,12 @@ impl Room {
         self.imp()
             .send_bridge_media_request(event_id, request)
             .await
+    }
+
+    /// Recompute the category, e.g. once the session's bridges are known.
+    pub(crate) fn refresh_category(&self) {
+        let obj = self.clone();
+        spawn!(async move { obj.imp().update_category().await });
     }
 
     /// Update the successor of this room.
