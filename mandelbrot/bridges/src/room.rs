@@ -328,6 +328,16 @@ pub struct RoomFeatures {
     pub other: BTreeMap<String, serde_json::Value>,
 }
 
+/// Whether two reaction keys are the same emoji, ignoring the emoji
+/// presentation selector (U+FE0F) that clients add or drop inconsistently
+/// (`👍️` vs `👍`).
+pub fn same_reaction(a: &str, b: &str) -> bool {
+    const VS16: char = '\u{fe0f}';
+    a.chars()
+        .filter(|c| *c != VS16)
+        .eq(b.chars().filter(|c| *c != VS16))
+}
+
 impl RoomFeatures {
     /// Whether a reaction with `key` can be sent.
     pub fn allows_reaction(&self, key: &str) -> bool {
@@ -335,7 +345,7 @@ impl RoomFeatures {
             && self
                 .allowed_reactions
                 .as_ref()
-                .is_none_or(|allowed| allowed.iter().any(|a| a == key))
+                .is_none_or(|allowed| allowed.iter().any(|a| same_reaction(a, key)))
     }
 
     /// Whether a message of `msgtype` with `mime` can be sent, and the
@@ -707,6 +717,10 @@ mod tests {
                 .unwrap();
         assert!(features.allows_reaction("👍"));
         assert!(!features.allows_reaction("🦀"));
+        // With or without the emoji presentation selector.
+        assert!(features.allows_reaction("👍\u{fe0f}"));
+        assert!(features.allows_reaction("❤"));
+        assert!(!same_reaction("👍", "👎"));
     }
 
     #[test]
