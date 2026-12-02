@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gtk::{gio, glib, glib::closure_local, prelude::*, subclass::prelude::*};
 use indexmap::IndexMap;
-use mandelbrot_bridges::message::ActionMessage;
+use mandelbrot_bridges::message::{ActionMessage, MessageExtras, displayed_content};
 use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, EmbeddedEvent, Error as TimelineError, EventSendState,
     EventTimelineItem, MembershipChange, Message, MsgLikeKind, PollState, TimelineDetails,
@@ -697,6 +697,22 @@ impl Event {
             serde_json::from_value(content.get("com.beeper.per_message_profile")?.clone()).ok()?;
         let name = profile.displayname.filter(|name| !name.is_empty())?;
         Some((name, profile.has_fallback))
+    }
+
+    /// The Beeper extensions of this message as it is displayed, that is
+    /// after its latest edit.
+    ///
+    /// Empty for events that were not echoed back by the server yet.
+    pub(crate) fn bridge_extras(&self) -> MessageExtras {
+        let content = |raw: &Raw<AnySyncTimelineEvent>| {
+            raw.get_field::<serde_json::Value>("content").ok().flatten()
+        };
+        let item = self.item();
+        let Some(original) = item.original_json().and_then(content) else {
+            return MessageExtras::default();
+        };
+        let edit = item.latest_edit_raw().as_ref().and_then(content);
+        MessageExtras::from_content(displayed_content(&original, edit.as_ref()))
     }
 
     /// The call this message stands for, when a bridge sent it as a call

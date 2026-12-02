@@ -84,6 +84,7 @@ mod imp {
 
     use super::*;
 
+    mod bridge_content;
     mod bridge_sync;
     mod info_sync;
 
@@ -274,6 +275,9 @@ mod imp {
         bridge_statuses: RefCell<
             std::collections::HashMap<OwnedEventId, mandelbrot_bridges::room::MessageSendStatus>,
         >,
+        /// The avatars of bridges' per-message profiles, by name and image.
+        per_message_avatars:
+            RefCell<std::collections::HashMap<String, crate::components::AvatarData>>,
     }
 
     #[glib::object_subclass]
@@ -2259,6 +2263,15 @@ impl Room {
         event_id: &EventId,
     ) -> Option<mandelbrot_bridges::room::MessageSendStatus> {
         self.imp().bridge_status(event_id)
+    }
+
+    /// The avatar of a bridge's per-message profile named `name`.
+    pub(crate) fn per_message_avatar(
+        &self,
+        name: &str,
+        image: Option<mandelbrot_bridges::message::BridgedImage>,
+    ) -> crate::components::AvatarData {
+        self.imp().per_message_avatar(name, image)
     }
 
     /// Update the successor of this room.

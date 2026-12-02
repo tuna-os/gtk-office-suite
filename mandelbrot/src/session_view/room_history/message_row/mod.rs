@@ -1,4 +1,5 @@
 use adw::{prelude::*, subclass::prelude::*};
+use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
 use tracing::error;
 
@@ -24,7 +25,7 @@ use self::{
 };
 use super::{EventTimestamp, ReadReceiptsList};
 use crate::{
-    components::UserProfileDialog,
+    components::{AvatarData, UserProfileDialog},
     ngettext_f,
     prelude::*,
     session::{Event, EventHeaderState, Member},
@@ -67,6 +68,10 @@ mod imp {
         /// The sender of the event that is presented.
         #[property(get = Self::sender)]
         sender: PhantomData<Option<Member>>,
+        /// The avatar to show: the sender's, or the per-message profile's when
+        /// a bridge relayed the message for someone else.
+        #[property(get, nullable)]
+        avatar_data: RefCell<Option<AvatarData>>,
         /// The texture of the image preview displayed by the descendant of this
         /// widget, if any.
         #[property(get = Self::texture)]
@@ -144,6 +149,7 @@ mod imp {
             }
 
             let sender = event.sender();
+            self.update_avatar(&event, &sender);
             self.display_name.set_sender(Some(sender));
             self.display_name
                 .set_override_name(event.per_message_name());
@@ -191,6 +197,41 @@ mod imp {
             self.update_content();
             self.update_header();
             self.update_thread_indicator();
+        }
+
+        /// Show the per-message profile's avatar when a bridge relayed the
+        /// message for someone else (`com.beeper.per_message_profile`), else
+        /// the sender's. The avatar still opens the real sender's profile.
+        fn update_avatar(&self, event: &Event, sender: &Member) {
+            let profile = event.bridge_extras().per_message_profile;
+            let avatar = profile.and_then(|profile| {
+                let image = profile.avatar();
+                let name = profile.display_name.or_else(|| {
+                    // An avatar without a name: keep the sender's name for the
+                    // initials.
+                    image.is_some().then(|| sender.disambiguated_name())
+                })?;
+                Some(event.room().per_message_avatar(&name, image))
+            });
+
+            let tooltip = if avatar.is_some() {
+                crate::gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}',
+                    // this is a variable name. On a message a bridge relayed for
+                    // someone on another network.
+                    "Relayed by {user}",
+                    &[("user", &sender.disambiguated_name())],
+                )
+            } else {
+                gettext("Show Sender Profile")
+            };
+            self.avatar_button.set_tooltip_text(Some(&tooltip));
+
+            let data = avatar.unwrap_or_else(|| sender.avatar_data());
+            if self.avatar_data.borrow().as_ref() != Some(&data) {
+                self.avatar_data.replace(Some(data));
+                self.obj().notify_avatar_data();
+            }
         }
 
         /// The sender of the event that is presented.
