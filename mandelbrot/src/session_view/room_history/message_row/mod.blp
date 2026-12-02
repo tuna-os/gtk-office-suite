@@ -55,13 +55,23 @@ template $ContentMessageRow: Adw.Bin {
       }
     }
 
-    $ContentMessageContent content {
-      hexpand: true;
-      vexpand: true;
+    Gtk.Box {
+      orientation: vertical;
+      spacing: 6;
 
       layout {
         column: 1;
         row: 1;
+      }
+
+      $ContentMessageContent content {
+        hexpand: true;
+        vexpand: true;
+      }
+
+      // What a bridge added to the message; hidden for plain messages.
+      $ContentMessageBridgeExtras bridge_extras {
+        hexpand: true;
       }
     }
 

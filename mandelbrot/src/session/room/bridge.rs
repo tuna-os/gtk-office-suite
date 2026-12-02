@@ -2,7 +2,10 @@
 //! spec R2 in `docs/design/bridges-and-beeper.md`).
 
 use gtk::{glib, prelude::*, subclass::prelude::*};
-use mandelbrot_bridges::room::BridgeInfo;
+use mandelbrot_bridges::{
+    message::{UnresolvedMedia, ViewLimited},
+    room::BridgeInfo,
+};
 use ruma::OwnedMxcUri;
 
 use crate::{
@@ -151,4 +154,14 @@ impl RoomBridge {
     pub(crate) fn info(&self) -> Option<BridgeInfo> {
         self.imp().info.borrow().clone()
     }
+}
+
+/// A request to a room's bridge about one of its messages.
+#[derive(Debug, Clone)]
+pub(crate) enum BridgeMediaRequest {
+    /// Fetch media the bridge left on the network
+    /// (`com.beeper.unresolved_media`).
+    Resolve(UnresolvedMedia),
+    /// Use one view of view-once media (`com.beeper.view_limited`).
+    ViewOnce(ViewLimited),
 }

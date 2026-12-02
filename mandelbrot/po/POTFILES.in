@@ -108,6 +108,7 @@ src/login/session_setup_view.blp
 src/secret/linux.rs
 src/session/mod.rs
 src/session/notifications/mod.rs
+src/session/room/imp/bridge_content.rs
 src/session/room/join_rule.rs
 src/session/room/mod.rs
 src/session/room/permissions.rs
@@ -182,6 +183,8 @@ src/session_view/room_history/event_actions/quick_reaction_chooser.blp
 src/session_view/room_history/event_timestamp.rs
 src/session_view/room_history/member_timestamp/row.rs
 src/session_view/room_history/message_row/audio.rs
+src/session_view/room_history/message_row/bridge_extras.blp
+src/session_view/room_history/message_row/bridge_extras.rs
 src/session_view/room_history/message_row/content.rs
 src/session_view/room_history/message_row/file.blp
 src/session_view/room_history/message_row/file.rs

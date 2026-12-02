@@ -4,6 +4,7 @@ use gtk::{gdk, glib, glib::clone};
 use tracing::error;
 
 mod audio;
+mod bridge_extras;
 mod caption;
 mod content;
 mod file;
@@ -20,8 +21,8 @@ mod visual_media;
 
 pub use self::content::{ContentFormat, MessageContent};
 use self::{
-    message_state_stack::MessageStateStack, reaction_list::MessageReactionList,
-    sender_name::MessageSenderName,
+    bridge_extras::MessageBridgeExtras, message_state_stack::MessageStateStack,
+    reaction_list::MessageReactionList, sender_name::MessageSenderName,
 };
 use super::{EventTimestamp, ReadReceiptsList};
 use crate::{
@@ -51,6 +52,8 @@ mod imp {
         display_name: TemplateChild<MessageSenderName>,
         #[template_child]
         content: TemplateChild<MessageContent>,
+        #[template_child]
+        bridge_extras: TemplateChild<MessageBridgeExtras>,
         #[template_child]
         message_state: TemplateChild<MessageStateStack>,
         #[template_child]
@@ -186,10 +189,26 @@ mod imp {
                 }
             ));
 
+            // A transcript or a bridge's answer arrived: refresh only what the
+            // bridge added, so a playing voice message isn't reset.
+            let bridge_content_handler = event.connect_bridge_content_changed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.update_bridge_extras();
+                }
+            ));
+
             self.reactions
                 .set_reaction_list(&event.room().get_or_create_members(), &event.reactions());
-            self.event
-                .set(event, vec![header_state_handler, item_changed_handler]);
+            self.event.set(
+                event,
+                vec![
+                    header_state_handler,
+                    item_changed_handler,
+                    bridge_content_handler,
+                ],
+            );
 
             obj.notify_event();
             obj.notify_sender();
@@ -268,7 +287,42 @@ mod imp {
                 return;
             };
 
-            self.content.update_for_event(&event);
+            self.bridge_extras.update_for_event(&event);
+            if self.bridge_extras.hides_content() {
+                self.hide_content();
+            } else {
+                self.content.set_visible(true);
+                self.content.update_for_event(&event);
+            }
+        }
+
+        /// Update what a bridge added to the current event, and the content
+        /// if view-once media was just opened.
+        fn update_bridge_extras(&self) {
+            let Some(event) = self.event.obj() else {
+                return;
+            };
+
+            self.bridge_extras.update_for_event(&event);
+            let hides_content = self.bridge_extras.hides_content();
+            if hides_content == self.content.is_visible() {
+                if hides_content {
+                    self.hide_content();
+                } else {
+                    self.content.set_visible(true);
+                    self.content.update_for_event(&event);
+                }
+            }
+        }
+
+        /// Hide the content, for view-once media that wasn't opened. The
+        /// media isn't loaded until it is.
+        fn hide_content(&self) {
+            self.content.set_visible(false);
+            if self.content.child().is_some() {
+                self.content.set_child(None::<&gtk::Widget>);
+                self.obj().notify_texture();
+            }
         }
 
         /// Get the texture displayed by this widget, if any.
