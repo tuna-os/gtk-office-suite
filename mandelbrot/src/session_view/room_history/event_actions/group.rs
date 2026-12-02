@@ -1,4 +1,4 @@
-use std::{ops::Deref, time::Duration};
+use std::ops::Deref;
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -165,7 +165,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         // What the bridged network supports, if this is a bridged room (#2581).
         let features = room.bridge_features();
         let features = features.as_ref();
-        let age = event_age(event);
+        let age = event.age();
 
         // Redact/remove the event. Our own messages can only be removed for
         // everyone when the bridged network supports it.
@@ -348,12 +348,15 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                     ))
                     .build()]);
 
-                // Edit message, if the bridged network allows editing it.
+                // Edit message, if the bridged network allows editing it: not
+                // too old, and not edited too many times already.
                 let features = room.bridge_features();
+                let features = features.as_ref();
+                let is_edited = message.is_edited();
                 if has_event_id
                     && is_from_own_user
                     && permissions.can_send_message()
-                    && features.as_ref().can_edit(event_age(event), 0)
+                    && features.can_edit(event.age(), u32::from(is_edited))
                 {
                     action_group.add_action_entries([gio::ActionEntry::builder("edit")
                         .activate(clone!(
@@ -364,6 +367,22 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                             }
                         ))
                         .build()]);
+
+                    // Counting the edits takes a lookup; drop the action if
+                    // they are used up.
+                    let max_edits = features.and_then(|f| f.edit_max_count).unwrap_or_default();
+                    if is_edited && max_edits > 1 {
+                        let event = event.clone();
+                        spawn!(clone!(
+                            #[weak]
+                            action_group,
+                            async move {
+                                if !event.bridge_allows_edit().await {
+                                    action_group.remove_action("edit");
+                                }
+                            }
+                        ));
+                    }
                 }
             }
             MessageType::File(_) => {
@@ -869,10 +888,3 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
 }
 
 /// How long ago `event` was sent.
-fn event_age(event: &Event) -> Duration {
-    let sent_ms = u64::from(event.origin_server_ts().get());
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-    Duration::from_millis(now_ms.saturating_sub(sent_ms))
-}

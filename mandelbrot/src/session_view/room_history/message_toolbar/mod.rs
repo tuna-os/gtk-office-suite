@@ -867,7 +867,48 @@ mod imp {
         }
 
         /// Set the event to edit.
+        ///
+        /// In a bridged room, the network may not accept an edit of this
+        /// message anymore (#2629); then the user is told instead.
         pub(super) fn set_edit(&self, event: &Event) {
+            if !self.can_compose_message() {
+                return;
+            }
+
+            if event.room().bridge_features().is_none() {
+                self.set_edit_source(event);
+                return;
+            }
+
+            let event = event.clone();
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    if event.bridge_allows_edit().await {
+                        imp.set_edit_source(&event);
+                        return;
+                    }
+                    let network = event
+                        .room()
+                        .bridge()
+                        .map(|bridge| bridge.network_name())
+                        .unwrap_or_default();
+                    toast!(
+                        imp.obj(),
+                        gettext_f(
+                            // Translators: Do NOT translate the content between '{' and '}',
+                            // this is a variable name.
+                            "This message can no longer be edited on {network}",
+                            &[("network", &network)],
+                        )
+                    );
+                }
+            ));
+        }
+
+        /// Put the message of `event` in the composer, to edit it.
+        fn set_edit_source(&self, event: &Event) {
             if !self.can_compose_message() {
                 return;
             }
