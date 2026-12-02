@@ -45,6 +45,17 @@ use crate::{
 
 /// The number of events to request when loading more history.
 const MAX_BATCH_SIZE: u16 = 20;
+
+/// Background preloads of room timelines, one at a time for the whole app.
+///
+/// Every room the user is likely to open preloads its timeline. With classic
+/// sync (Beeper, say, with hundreds of bridged chats), most need a `/messages`
+/// request, and sending them all at once gets the account rate-limited and
+/// the timelines not loaded. Timelines the user opens don't wait for this.
+static PRELOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+/// The pause between two background preloads.
+const PRELOAD_GAP: std::time::Duration = std::time::Duration::from_millis(400);
 /// The maximum time between contiguous events before we show their header, in
 /// milliseconds.
 ///
@@ -457,8 +468,18 @@ mod imp {
 
         /// Preload the timeline, if there are not enough items.
         async fn preload(&self) {
-            if self.filtered_sdk_items.n_items() < u32::from(MAX_BATCH_SIZE) {
+            if self.filtered_sdk_items.n_items() >= u32::from(MAX_BATCH_SIZE) {
+                return;
+            }
+            let Ok(_permit) = PRELOADS.acquire().await else {
+                return;
+            };
+            // The timeline may have loaded while waiting, if the room was opened.
+            if self.filtered_sdk_items.n_items() < u32::from(MAX_BATCH_SIZE)
+                && self.can_paginate_backwards()
+            {
                 self.paginate_backwards(|| ControlFlow::Break(())).await;
+                glib::timeout_future(PRELOAD_GAP).await;
             }
         }
 
