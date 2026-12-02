@@ -17,6 +17,7 @@ use crate::{
     components::Avatar,
     gettext_f,
     session::{Bridge, BridgeHealth, BridgeLogin, BridgeManager, Session, User},
+    session_view::CreateDirectChatDialog,
     spawn, spawn_tokio, toast,
 };
 
@@ -317,10 +318,8 @@ impl BridgesPage {
             #[weak(rename_to = obj)]
             self,
             #[weak]
-            manager,
-            #[weak]
             bridge,
-            move |_| obj.start_chat(&manager, &bridge)
+            move |_| obj.start_chat(&bridge)
         ));
         row.add_row(&start_row);
 
@@ -502,111 +501,39 @@ impl BridgesPage {
         dialog.present(Some(self));
     }
 
-    /// Ask for a phone number or username and open the chat with them on
-    /// the bridged network.
-    fn start_chat(&self, manager: &BridgeManager, bridge: &Bridge) {
-        let dialog = adw::AlertDialog::builder()
-            .heading(gettext_f(
-                // Translators: Do NOT translate the content between '{' and '}', this is a
-                // variable name.
-                "New Chat on {network}",
-                &[("network", &bridge.network_name())],
-            ))
-            .body(gettext(
-                "Enter a phone number with its country code, or a username",
-            ))
-            .default_response("start")
-            .close_response("cancel")
-            .build();
-        let entry = adw::EntryRow::builder()
-            .title(gettext("Phone Number or Username"))
-            .activates_default(true)
-            .build();
-        let list = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .css_classes(["boxed-list"])
-            .build();
-        list.append(&entry);
-        dialog.set_extra_child(Some(&list));
-        dialog.add_responses(&[
-            ("cancel", &gettext("Cancel")),
-            ("start", &gettext("Start Chat")),
-        ]);
-        dialog.set_response_enabled("start", false);
-        entry.connect_changed(clone!(
-            #[weak]
-            dialog,
-            move |entry| {
-                dialog.set_response_enabled("start", !entry.text().trim().is_empty());
-            }
+    /// Start a chat on the network of `bridge`: with one account, go
+    /// straight to its contacts; with several, let the user pick one.
+    fn start_chat(&self, bridge: &Bridge) {
+        let Some(session) = self.session() else {
+            return;
+        };
+        let logins = bridge.logins();
+        if logins.n_items() == 0 {
+            toast!(self, gettext("Add an account on this network first"));
+            return;
+        }
+        let dialog = CreateDirectChatDialog::new(&session);
+        if logins.n_items() == 1
+            && let Some(login) = logins.item(0).and_downcast::<BridgeLogin>()
+        {
+            dialog.show_network(bridge, &login);
+        }
+        dialog.connect_room_opened(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| obj.close_settings()
         ));
-        dialog.set_response_appearance("start", adw::ResponseAppearance::Suggested);
-        dialog.connect_response(
-            None,
-            clone!(
-                #[weak(rename_to = obj)]
-                self,
-                #[weak]
-                manager,
-                #[weak]
-                bridge,
-                #[weak]
-                entry,
-                move |_, response| {
-                    if response != "start" {
-                        return;
-                    }
-                    let identifier = entry.text().trim().to_owned();
-                    if identifier.is_empty() {
-                        return;
-                    }
-                    spawn!(async move {
-                        let Some(client) = manager.provisioning_client(&bridge).await else {
-                            toast!(obj, bridge.status_text());
-                            return;
-                        };
-                        let handle =
-                            spawn_tokio!(async move { client.create_dm(&identifier, None).await });
-                        let contact = match handle.await.expect("task was not aborted") {
-                            Ok(contact) => contact,
-                            Err(error) => {
-                                warn!("Could not start bridged chat: {error}");
-                                toast!(obj, crate::session::bridges::user_facing_error(&error));
-                                return;
-                            }
-                        };
-                        let Some(room_id) = contact.dm_room_id else {
-                            toast!(obj, gettext("The bridge did not create the chat"));
-                            return;
-                        };
-                        let Some(session) = obj.session() else {
-                            return;
-                        };
-                        // The bridge creates the room and invites us; wait for it.
-                        let Some(room) = session
-                            .room_list()
-                            .get_wait(&room_id, Some(std::time::Duration::from_secs(30)))
-                            .await
-                        else {
-                            toast!(obj, gettext("The new chat did not arrive yet"));
-                            return;
-                        };
-                        // The bridge invites us to the chat we just asked for:
-                        // accept it right away.
-                        if room.category() == crate::session::RoomCategory::Invited
-                            && let Err(error) = room
-                                .change_category(crate::session::TargetRoomCategory::Normal)
-                                .await
-                        {
-                            warn!("Could not join the bridged chat: {error}");
-                        }
-                        obj.show_room(room);
-                    });
-                }
-            ),
-        );
         dialog.present(Some(self));
-        entry.grab_focus();
+    }
+
+    /// Close the settings, after a room was shown.
+    fn close_settings(&self) {
+        if let Some(dialog) = self
+            .ancestor(adw::Dialog::static_type())
+            .and_downcast::<adw::Dialog>()
+        {
+            dialog.close();
+        }
     }
 
     /// Show `room` in the main window and close the settings.
@@ -619,12 +546,7 @@ impl BridgesPage {
             return;
         };
         window.session_view().select_room(room);
-        if let Some(dialog) = self
-            .ancestor(adw::Dialog::static_type())
-            .and_downcast::<adw::Dialog>()
-        {
-            dialog.close();
-        }
+        self.close_settings();
     }
 
     /// Open (or create) the chat with the bridge's bot and show it.
