@@ -583,7 +583,9 @@ impl NotificationsSettings {
         else {
             return;
         };
-        if !room.is_bridged() {
+        // Also clear a mute set elsewhere (another Beeper client or the
+        // network) when the room isn't bridged.
+        if !room.is_bridged() && !room.network_muted() {
             return;
         }
         // -1 means muted until unmuted.

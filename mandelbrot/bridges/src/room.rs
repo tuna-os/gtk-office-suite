@@ -15,6 +15,28 @@ pub const ROOM_FEATURES_EVENT_TYPE: &str = "com.beeper.room_features";
 pub const DISAPPEARING_TIMER_EVENT_TYPE: &str = "com.beeper.disappearing_timer";
 /// Message event type of bridge delivery receipts.
 pub const MESSAGE_SEND_STATUS_EVENT_TYPE: &str = "com.beeper.message_send_status";
+/// Room account data saying the chat is muted (`com.beeper.mute`). Bridges
+/// read it to mute the chat on the network, and on servers that advertise
+/// `com.beeper.account_data_mute` (Beeper's) they write it when the chat is
+/// muted there.
+pub const MUTE_ACCOUNT_DATA_TYPE: &str = "com.beeper.mute";
+
+/// How long a `com.beeper.mute` content keeps the chat muted, at `now_ms`
+/// (milliseconds since the Unix epoch): `None` when it isn't muted,
+/// `Some(None)` when muted until unmuted, `Some(Some(ms))` when muted for
+/// `ms` more milliseconds.
+pub fn mute_remaining(content: &serde_json::Value, now_ms: i64) -> Option<Option<u64>> {
+    let until = content
+        .get("muted_until")
+        .and_then(serde_json::Value::as_i64)?;
+    if until < 0 {
+        Some(None)
+    } else if until > now_ms {
+        Some(Some(until.abs_diff(now_ms)))
+    } else {
+        None
+    }
+}
 
 /// One section (protocol, network or channel) of a bridge info event.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -513,6 +535,22 @@ impl DisappearingTimer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mute_remaining_reads_muted_until() {
+        use serde_json::json;
+        assert_eq!(mute_remaining(&json!({}), 1000), None);
+        assert_eq!(mute_remaining(&json!({"muted_until": 0}), 1000), None);
+        assert_eq!(
+            mute_remaining(&json!({"muted_until": -1}), 1000),
+            Some(None)
+        );
+        assert_eq!(mute_remaining(&json!({"muted_until": 500}), 1000), None);
+        assert_eq!(
+            mute_remaining(&json!({"muted_until": 4000}), 1000),
+            Some(Some(3000))
+        );
+    }
+
     use serde_json::json;
 
     use super::*;

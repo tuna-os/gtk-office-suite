@@ -6,13 +6,16 @@ use gtk::{
 };
 use mandelbrot_bridges::room::{
     BRIDGE_EVENT_TYPE, BridgeInfo, DISAPPEARING_TIMER_EVENT_TYPE, DisappearingTimer,
-    HALF_SHOT_BRIDGE_EVENT_TYPE, MESSAGE_SEND_STATUS_EVENT_TYPE, MessageSendStatus,
-    ROOM_FEATURES_EVENT_TYPE, RoomFeatures,
+    HALF_SHOT_BRIDGE_EVENT_TYPE, MESSAGE_SEND_STATUS_EVENT_TYPE, MUTE_ACCOUNT_DATA_TYPE,
+    MessageSendStatus, ROOM_FEATURES_EVENT_TYPE, RoomFeatures, mute_remaining,
 };
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use ruma::{
     OwnedEventId,
-    events::{AnySyncMessageLikeEvent, AnySyncStateEvent, StateEventType},
+    events::{
+        AnyRoomAccountDataEvent, AnySyncMessageLikeEvent, AnySyncStateEvent,
+        RoomAccountDataEventType, StateEventType,
+    },
     serde::Raw,
 };
 use serde_json::Value as JsonValue;
@@ -99,6 +102,92 @@ impl Room {
         self.bridge_status_drop_guard
             .set(drop_guard)
             .expect("bridge status handler is set once");
+    }
+
+    /// Follow `com.beeper.mute` in this room's account data.
+    pub(super) fn watch_network_mute(&self) {
+        let matrix_room = self.matrix_room();
+        let obj_weak = SendWeakRef::from(self.obj().downgrade());
+        let handle = matrix_room.add_event_handler(move |event: Raw<AnyRoomAccountDataEvent>| {
+            let obj_weak = obj_weak.clone();
+            async move {
+                let is_mute = event
+                    .get_field::<String>("type")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|t| t == MUTE_ACCOUNT_DATA_TYPE);
+                if !is_mute {
+                    return;
+                }
+                let content = event
+                    .get_field::<JsonValue>("content")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                let ctx = glib::MainContext::default();
+                ctx.spawn(async move {
+                    if let Some(obj) = obj_weak.upgrade() {
+                        obj.imp().set_network_mute(&content);
+                    }
+                });
+            }
+        });
+        let drop_guard = matrix_room.client().event_handler_drop_guard(handle);
+        self.network_mute_drop_guard
+            .set(drop_guard)
+            .expect("mute handler is set once");
+    }
+
+    /// Read `com.beeper.mute` from the store.
+    pub(super) async fn load_network_mute(&self) {
+        let matrix_room = self.matrix_room().clone();
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .account_data(RoomAccountDataEventType::from(MUTE_ACCOUNT_DATA_TYPE))
+                .await
+        });
+        match handle.await.expect("task was not aborted") {
+            Ok(Some(raw)) => {
+                let content = raw
+                    .get_field::<JsonValue>("content")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                self.set_network_mute(&content);
+            }
+            Ok(None) => {}
+            Err(error) => warn!("Could not load the network mute of a room: {error}"),
+        }
+    }
+
+    /// Apply a `com.beeper.mute` content, and unmute when a timed mute ends.
+    fn set_network_mute(&self, content: &JsonValue) {
+        if let Some(source) = self.network_mute_expiry.take() {
+            source.remove();
+        }
+        let now_ms = i64::try_from(glib::real_time() / 1000).unwrap_or(i64::MAX);
+        let remaining = mute_remaining(content, now_ms);
+        if let Some(Some(ms)) = remaining {
+            // Wake at the end of the mute (in whole seconds, rounded up).
+            let seconds = u32::try_from(ms.div_ceil(1000)).unwrap_or(u32::MAX);
+            let obj_weak = self.obj().downgrade();
+            let source = glib::timeout_add_seconds_local_once(seconds, move || {
+                if let Some(obj) = obj_weak.upgrade() {
+                    let imp = obj.imp();
+                    imp.network_mute_expiry.take();
+                    imp.network_muted.set(false);
+                    obj.notify_network_muted();
+                    imp.update_notifications_setting();
+                }
+            });
+            self.network_mute_expiry.replace(Some(source));
+        }
+        let muted = remaining.is_some();
+        if self.network_muted.get() != muted {
+            self.network_muted.set(muted);
+            self.obj().notify_network_muted();
+            self.update_notifications_setting();
+        }
     }
 
     /// Record a delivery status and refresh the event it is about.

@@ -250,6 +250,17 @@ mod imp {
         bridge_drop_guard: OnceCell<EventHandlerDropGuard>,
         /// The handler for bridge delivery statuses.
         bridge_status_drop_guard: OnceCell<EventHandlerDropGuard>,
+        /// The setting from the user's push rules for this room, before the
+        /// network mute is applied.
+        rule_notifications_setting: Cell<NotificationsRoomSetting>,
+        /// Whether the chat is muted through `com.beeper.mute`, e.g. on the
+        /// bridged network or from another Beeper client.
+        #[property(get)]
+        network_muted: Cell<bool>,
+        /// The handler for `com.beeper.mute` changes.
+        network_mute_drop_guard: OnceCell<EventHandlerDropGuard>,
+        /// When a timed network mute ends.
+        network_mute_expiry: RefCell<Option<glib::SourceId>>,
         /// The disappearing-message timer of this room in milliseconds, or 0
         /// when messages don't disappear (`com.beeper.disappearing_timer`).
         #[property(get)]
@@ -306,6 +317,7 @@ mod imp {
             self.set_up_typing();
             self.watch_send_queue();
             self.watch_bridge_state();
+            self.watch_network_mute();
 
             spawn!(
                 glib::Priority::DEFAULT_IDLE,
@@ -316,6 +328,7 @@ mod imp {
                         imp.update_with_room_info(imp.matrix_room().clone_info())
                             .await;
                         imp.load_bridge_info().await;
+                        imp.load_network_mute().await;
                         imp.watch_room_info();
 
                         imp.is_room_info_initialized.set(true);
@@ -1455,6 +1468,18 @@ mod imp {
 
         /// Set the notifications setting for this room.
         fn set_notifications_setting(&self, setting: NotificationsRoomSetting) {
+            self.rule_notifications_setting.set(setting);
+            self.update_notifications_setting();
+        }
+
+        /// Apply the network mute on top of the push-rule setting: a chat
+        /// muted on the network shows as muted unless the user set this
+        /// room's notifications themselves.
+        pub(super) fn update_notifications_setting(&self) {
+            let mut setting = self.rule_notifications_setting.get();
+            if setting == NotificationsRoomSetting::Global && self.network_muted.get() {
+                setting = NotificationsRoomSetting::Mute;
+            }
             if self.notifications_setting.get() == setting {
                 return;
             }
