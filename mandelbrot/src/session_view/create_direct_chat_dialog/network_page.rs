@@ -529,7 +529,7 @@ mod imp {
                         .ancestor(CreateDirectChatDialog::static_type())
                         .and_downcast::<CreateDirectChatDialog>()
                     {
-                        dialog.open_room(room);
+                        dialog.open_room(room, None);
                     }
                 }
                 Err(message) => toast!(self.obj(), message),
