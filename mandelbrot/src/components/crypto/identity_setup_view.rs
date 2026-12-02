@@ -11,8 +11,8 @@ use crate::{
     components::{AuthDialog, AuthError, LoadingButton},
     identity_verification_view::IdentityVerificationView,
     session::{
-        CryptoIdentityState, IdentityVerification, RecoveryState, Session,
-        SessionVerificationState, can_recover,
+        CryptoIdentityState, IdentityVerification, RecoveryState, Session, SessionVerificationState,
+        can_recover,
     },
     spawn, toast,
     utils::BoundObjectWeakRef,

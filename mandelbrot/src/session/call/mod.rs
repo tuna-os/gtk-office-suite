@@ -19,8 +19,8 @@ use matrix_sdk::{Client, deserialized_responses::EncryptionInfo};
 use ruma::{
     OwnedRoomId, RoomId, UserId,
     events::{
-        StateEventType, call::member::SyncCallMemberEvent, macros::EventContent,
-        room::member::MembershipState,
+        StateEventType, call::member::SyncCallMemberEvent,
+        macros::EventContent, room::member::MembershipState,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -150,8 +150,7 @@ mod imp {
         /// The local screen share, per room.
         #[cfg(feature = "calls-media")]
         pub(super) screens: RefCell<HashMap<OwnedRoomId, super::ScreenSlot>>,
-        /// The preferred foci advertised by our homeserver (RTC transports
-        /// endpoint, `.well-known` fallback).
+        /// The preferred foci advertised by our homeserver (RTC transports endpoint, `.well-known` fallback).
         pub(super) preferred_foci: RefCell<Vec<Transport>>,
         /// Guards keeping the SDK event handlers alive.
         pub(super) handler_guards: RefCell<Vec<matrix_sdk::event_handler::EventHandlerDropGuard>>,
@@ -1165,9 +1164,6 @@ mod rtc_transport_tests {
         let foci = foci_for_room(&converted, room_id!("!room:example.org"));
         let focus = foci[0].as_livekit().expect("usable livekit focus");
         assert_eq!(focus.alias, "!room:example.org");
-        assert_eq!(
-            focus.service_url,
-            "https://matrix-rtc.example.org/livekit/jwt"
-        );
+        assert_eq!(focus.service_url, "https://matrix-rtc.example.org/livekit/jwt");
     }
 }

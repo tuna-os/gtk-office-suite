@@ -55,45 +55,31 @@ impl UtdAdvice {
     pub(crate) fn for_cause(cause: UtdCause) -> Self {
         let (message, action) = match cause {
             UtdCause::SentBeforeWeJoined => (
-                gettext(
-                    "You were not a member of this room when this message was sent, so it cannot be decrypted.",
-                ),
+                gettext("You were not a member of this room when this message was sent, so it cannot be decrypted."),
                 UtdAction::None,
             ),
             UtdCause::HistoricalMessageAndBackupIsDisabled => (
-                gettext(
-                    "This message was sent before this session existed and key backup is turned off. Turn on key backup to read history on new sessions.",
-                ),
+                gettext("This message was sent before this session existed and key backup is turned off. Turn on key backup to read history on new sessions."),
                 UtdAction::OpenEncryptionSettings,
             ),
             UtdCause::HistoricalMessageAndDeviceIsUnverified => (
-                gettext(
-                    "This message was sent before this session existed. Verify this session to recover the keys from your key backup.",
-                ),
+                gettext("This message was sent before this session existed. Verify this session to recover the keys from your key backup."),
                 UtdAction::OpenEncryptionSettings,
             ),
             UtdCause::VerificationViolation => (
-                gettext(
-                    "This message comes from a user whose verified identity has changed, so it was not decrypted.",
-                ),
+                gettext("This message comes from a user whose verified identity has changed, so it was not decrypted."),
                 UtdAction::None,
             ),
             UtdCause::UnsignedDevice => (
-                gettext(
-                    "This message was sent from a device its owner has not verified, so it was not decrypted.",
-                ),
+                gettext("This message was sent from a device its owner has not verified, so it was not decrypted."),
                 UtdAction::None,
             ),
             UtdCause::UnknownDevice => (
-                gettext(
-                    "The device that sent this message is unknown or has been removed, so it was not decrypted.",
-                ),
+                gettext("The device that sent this message is unknown or has been removed, so it was not decrypted."),
                 UtdAction::None,
             ),
             UtdCause::WithheldForUnverifiedOrInsecureDevice => (
-                gettext(
-                    "The sender did not share the key for this message because this session is not verified. Verify this session and ask them to resend it.",
-                ),
+                gettext("The sender did not share the key for this message because this session is not verified. Verify this session and ask them to resend it."),
                 UtdAction::OpenEncryptionSettings,
             ),
             UtdCause::WithheldBySender => (
@@ -101,9 +87,7 @@ impl UtdAdvice {
                 UtdAction::None,
             ),
             UtdCause::Unknown => (
-                gettext(
-                    "Could not decrypt this message. Other sessions of yours will be asked for the key automatically, and decryption is retried once it arrives. If it does not, check that key backup is on.",
-                ),
+                gettext("Could not decrypt this message. Other sessions of yours will be asked for the key automatically, and decryption is retried once it arrives. If it does not, check that key backup is on."),
                 UtdAction::OpenEncryptionSettings,
             ),
         };
@@ -172,10 +156,8 @@ mod tests {
 
     #[test]
     fn every_cause_has_a_distinct_message() {
-        let messages: std::collections::HashSet<_> = ALL
-            .iter()
-            .map(|c| UtdAdvice::for_cause(*c).message)
-            .collect();
+        let messages: std::collections::HashSet<_> =
+            ALL.iter().map(|c| UtdAdvice::for_cause(*c).message).collect();
         assert_eq!(messages.len(), ALL.len());
     }
 
