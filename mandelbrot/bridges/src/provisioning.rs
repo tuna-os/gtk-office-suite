@@ -469,6 +469,29 @@ pub struct CreateGroup {
     /// Username for networks with public group handles.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
+    /// Group avatar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<AvatarContent>,
+    /// Disappearing messages for the new group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disappear: Option<DisappearingTimer>,
+}
+
+/// `{"url": "mxc://…"}`.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct AvatarContent {
+    /// The `mxc://` URI of the image.
+    pub url: String,
+}
+
+/// A disappearing messages setting (`com.beeper.disappearing_timer`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DisappearingTimer {
+    /// `after_read` or `after_send`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The timer, in milliseconds.
+    pub timer: u64,
 }
 
 /// `{"name": …}`.
@@ -496,6 +519,118 @@ pub struct CreatedGroup {
     /// Participants who couldn't be added, by remote ID.
     #[serde(default)]
     pub failed_participants: BTreeMap<String, serde_json::Value>,
+}
+
+/// What a bridge's provisioning API supports (`GET /v3/capabilities`, mautrix
+/// `bridgev2.ProvisioningCapabilities`).
+///
+/// Unknown fields are ignored and missing ones default to "not supported", so
+/// newer and older bridges both parse.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Capabilities {
+    /// How users can be found on the network.
+    #[serde(deserialize_with = "null_as_default")]
+    pub resolve_identifier: ResolveIdentifierCapabilities,
+    /// The kinds of groups that can be created, by type ID.
+    #[serde(deserialize_with = "null_as_default")]
+    pub group_creation: BTreeMap<String, GroupTypeCapabilities>,
+    /// Whether sticker packs can be imported.
+    pub image_pack_import: bool,
+    /// Whether the user's network profile can be changed.
+    pub profile_update: bool,
+}
+
+/// How users can be found on the network.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ResolveIdentifierCapabilities {
+    /// DMs can be created after resolving an identifier.
+    pub create_dm: bool,
+    /// Users can be looked up by phone number.
+    pub lookup_phone: bool,
+    /// Users can be looked up by email address.
+    pub lookup_email: bool,
+    /// Users can be looked up by network-specific username.
+    pub lookup_username: bool,
+    /// Any phone number can be contacted without looking it up first.
+    pub any_phone: bool,
+    /// The contact list can be retrieved.
+    pub contact_list: bool,
+    /// Users can be searched by name.
+    pub search: bool,
+}
+
+impl ResolveIdentifierCapabilities {
+    /// Whether the bridge said anything about looking users up. Bridges that
+    /// don't fill in their capabilities report everything as unsupported
+    /// even when resolving identifiers works.
+    pub fn is_unset(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// One kind of group (`bridgev2.GroupTypeCapabilities`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct GroupTypeCapabilities {
+    /// A human-readable name of the type, like "Group" or "Channel".
+    pub type_description: String,
+    /// The group name.
+    pub name: GroupFieldCapability,
+    /// A public username or handle.
+    pub username: GroupFieldCapability,
+    /// The group avatar.
+    pub avatar: GroupFieldCapability,
+    /// The group topic or description.
+    pub topic: GroupFieldCapability,
+    /// Disappearing messages.
+    pub disappear: GroupFieldCapability,
+    /// The other members; lengths count members besides the creator.
+    pub participants: GroupFieldCapability,
+    /// A parent group or community.
+    pub parent: GroupFieldCapability,
+}
+
+/// One field of a group creation request (`bridgev2.GroupFieldCapability`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct GroupFieldCapability {
+    /// The field can be set when creating the group.
+    pub allowed: bool,
+    /// The field must be set.
+    pub required: bool,
+    /// Minimum length (or number of participants), 0 for none.
+    pub min_length: usize,
+    /// Maximum length (or number of participants), 0 for no limit.
+    pub max_length: usize,
+    /// For `disappear`: the allowed settings.
+    #[serde(rename = "settings")]
+    pub disappear_settings: Option<DisappearingTimerCapability>,
+}
+
+/// The disappearing message settings a group can use.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DisappearingTimerCapability {
+    /// `after_read`, `after_send`, …
+    #[serde(deserialize_with = "null_as_default")]
+    pub types: Vec<String>,
+    /// The allowed timers in milliseconds; empty for any.
+    #[serde(deserialize_with = "null_as_default")]
+    pub timers: Vec<u64>,
+    /// Whether "off" is sent by leaving the timer out.
+    pub omit_empty_timer: bool,
+}
+
+/// Deserialize `null` like a missing field. Go marshals empty maps and slices
+/// as `null`.
+fn null_as_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// Well-known bridgev2 error codes.
@@ -844,9 +979,9 @@ impl ProvisioningClient {
         .await
     }
 
-    /// Provisioning capabilities (group types and their limits). Kept as raw
-    /// JSON: its shape is still moving between bridge versions.
-    pub async fn capabilities(&self) -> Result<serde_json::Value> {
+    /// What the provisioning API supports: how users can be found, and the
+    /// group types with their fields.
+    pub async fn capabilities(&self) -> Result<Capabilities> {
         self.send(self.request(Method::GET, &["capabilities"]))
             .await
     }
@@ -1048,5 +1183,144 @@ mod tests {
             "https://example.org",
             &hs
         ));
+    }
+
+    /// A full response, as mautrix-go marshals `ProvisioningCapabilities`
+    /// for a network with contacts, search and two group types (fields with
+    /// `omitzero` left out when zero).
+    #[test]
+    fn parses_full_capabilities() {
+        let caps: Capabilities = serde_json::from_value(json!({
+            "resolve_identifier": {
+                "create_dm": true,
+                "lookup_phone": true,
+                "lookup_email": false,
+                "lookup_username": true,
+                "any_phone": true,
+                "contact_list": true,
+                "search": true
+            },
+            "group_creation": {
+                "group": {
+                    "type_description": "Group",
+                    "name": {"allowed": true, "required": true, "max_length": 100},
+                    "username": {"allowed": false},
+                    "avatar": {"allowed": true},
+                    "topic": {"allowed": true, "max_length": 2048},
+                    "disappear": {
+                        "allowed": true,
+                        "settings": {
+                            "types": ["after_send"],
+                            "timers": [86400000, 604800000, 7776000000_u64],
+                            "omit_empty_timer": true
+                        }
+                    },
+                    "participants": {"allowed": true, "required": true, "min_length": 1, "max_length": 1023},
+                    "parent": {"allowed": false}
+                },
+                "channel": {
+                    "type_description": "Channel",
+                    "name": {"allowed": true, "required": true},
+                    "username": {"allowed": true, "min_length": 5, "max_length": 32},
+                    "avatar": {"allowed": false},
+                    "topic": {"allowed": true},
+                    "disappear": {"allowed": false},
+                    "participants": {"allowed": false},
+                    "parent": {"allowed": false}
+                }
+            },
+            "image_pack_import": true
+        }))
+        .unwrap();
+        let ri = &caps.resolve_identifier;
+        assert!(ri.create_dm && ri.lookup_phone && ri.lookup_username && ri.any_phone);
+        assert!(ri.contact_list && ri.search && !ri.lookup_email);
+        assert!(!ri.is_unset());
+        assert!(caps.image_pack_import && !caps.profile_update);
+
+        let group = &caps.group_creation["group"];
+        assert_eq!(group.type_description, "Group");
+        assert!(group.name.allowed && group.name.required);
+        assert_eq!(group.name.max_length, 100);
+        assert!(!group.username.allowed);
+        assert_eq!(group.participants.min_length, 1);
+        assert_eq!(group.participants.max_length, 1023);
+        let disappear = group.disappear.disappear_settings.as_ref().unwrap();
+        assert_eq!(disappear.types, ["after_send"]);
+        assert_eq!(disappear.timers, [86_400_000, 604_800_000, 7_776_000_000]);
+        assert!(disappear.omit_empty_timer);
+
+        let channel = &caps.group_creation["channel"];
+        assert_eq!(channel.username.min_length, 5);
+        assert!(!channel.participants.allowed);
+        assert!(channel.disappear.disappear_settings.is_none());
+    }
+
+    /// A connector that leaves `Provisioning` at its zero value (dummybridge
+    /// does): every flag false, and no group types — `null` from Go's v1
+    /// encoder, `{}` from v2.
+    #[test]
+    fn parses_zero_capabilities() {
+        for group_creation in [json!(null), json!({})] {
+            let caps: Capabilities = serde_json::from_value(json!({
+                "resolve_identifier": {
+                    "create_dm": false,
+                    "lookup_phone": false,
+                    "lookup_email": false,
+                    "lookup_username": false,
+                    "any_phone": false,
+                    "contact_list": false,
+                    "search": false
+                },
+                "group_creation": group_creation
+            }))
+            .unwrap();
+            assert!(caps.resolve_identifier.is_unset());
+            assert!(caps.group_creation.is_empty());
+        }
+    }
+
+    #[test]
+    fn capabilities_tolerate_unknown_and_missing_fields() {
+        let caps: Capabilities = serde_json::from_value(json!({
+            "resolve_identifier": {"search": true, "lookup_carrier_pigeon": true},
+            "group_creation": {
+                "space": {"name": {"allowed": true, "future": 1}, "emoji": {"allowed": true}}
+            },
+            "future_capability": {"x": 1}
+        }))
+        .unwrap();
+        assert!(caps.resolve_identifier.search);
+        assert!(!caps.resolve_identifier.create_dm);
+        let space = &caps.group_creation["space"];
+        assert!(space.name.allowed);
+        assert_eq!(space.type_description, "");
+        assert!(!space.participants.allowed);
+
+        let empty: Capabilities = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(empty, Capabilities::default());
+    }
+
+    #[test]
+    fn serializes_create_group() {
+        let params = CreateGroup {
+            participants: vec!["alice".into(), "@dummy_bob:example.org".into()],
+            name: Some(NameContent {
+                name: "Friends".into(),
+            }),
+            disappear: Some(DisappearingTimer {
+                kind: "after_send".into(),
+                timer: 86_400_000,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            json!({
+                "participants": ["alice", "@dummy_bob:example.org"],
+                "name": {"name": "Friends"},
+                "disappear": {"type": "after_send", "timer": 86400000}
+            })
+        );
     }
 }
