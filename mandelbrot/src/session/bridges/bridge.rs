@@ -70,6 +70,9 @@ mod login_imp {
         /// The login ID on the bridge.
         #[property(get, construct_only)]
         login_id: RefCell<String>,
+        /// The bridge of this login.
+        #[property(get, construct_only)]
+        bridge: glib::WeakRef<super::Bridge>,
         /// The remote account, e.g. a phone number or a username.
         #[property(get, set)]
         name: RefCell<String>,
@@ -100,9 +103,10 @@ glib::wrapper! {
 }
 
 impl BridgeLogin {
-    fn new(login_id: &str, name: &str, state: &BridgeState) -> Self {
+    fn new(bridge: &Bridge, login_id: &str, name: &str, state: &BridgeState) -> Self {
         let obj: Self = glib::Object::builder()
             .property("login-id", login_id)
+            .property("bridge", bridge)
             .build();
         obj.update(name, state);
         obj
@@ -359,7 +363,7 @@ impl Bridge {
                 item.update(&login.name, &login.state);
                 updated.push(item);
             } else {
-                updated.push(BridgeLogin::new(&login.id, &login.name, &login.state));
+                updated.push(BridgeLogin::new(self, &login.id, &login.name, &login.state));
             }
         }
         logins.splice(0, logins.n_items(), &updated);

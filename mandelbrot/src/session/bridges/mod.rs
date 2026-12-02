@@ -497,6 +497,31 @@ impl BridgeManager {
     }
 }
 
+/// Wait for the room a bridge just created for us, accept its invite and
+/// return it.
+pub(crate) async fn join_bridged_room(
+    session: &Session,
+    room_id: &ruma::RoomId,
+) -> Result<crate::session::Room, String> {
+    use crate::session::{RoomCategory, TargetRoomCategory};
+
+    // The bridge creates the room and invites us; wait for it.
+    let Some(room) = session
+        .room_list()
+        .get_wait(room_id, Some(Duration::from_secs(30)))
+        .await
+    else {
+        return Err(gettextrs::gettext("The new chat did not arrive yet"));
+    };
+    // We asked for this chat: accept the invite right away.
+    if room.category() == RoomCategory::Invited
+        && let Err(error) = room.change_category(TargetRoomCategory::Normal).await
+    {
+        warn!("Could not join the bridged chat: {error}");
+    }
+    Ok(room)
+}
+
 /// A short message for an error from a bridge, for the UI.
 pub(crate) fn user_facing_error(error: &mandelbrot_bridges::Error) -> String {
     use gettextrs::gettext;
