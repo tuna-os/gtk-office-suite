@@ -295,6 +295,12 @@ impl BridgesPage {
             .sync_create()
             .build();
         address_row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+        // Beeper hosts its bridges; there is no address to set.
+        bridge
+            .bind_property("is-beeper", &address_row, "visible")
+            .invert_boolean()
+            .sync_create()
+            .build();
         address_row.connect_activated(clone!(
             #[weak(rename_to = obj)]
             self,

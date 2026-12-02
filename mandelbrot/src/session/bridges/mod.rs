@@ -279,22 +279,42 @@ impl BridgeManager {
                 mandelbrot_bridges::beeper::DEFAULT_DOMAIN,
             )?;
             let whoami = api.whoami(&access_token).await?;
-            let mut found = Vec::new();
-            for name in whoami.user.bridges.keys() {
+            // Ask every bridge at once, each with a short timeout, so a
+            // stopped self-hosted bridge doesn't hold up the others.
+            let requests = whoami.user.bridges.keys().map(|name| {
                 let provisioning = ProvisioningClient::beeper(
                     http_client(),
                     &homeserver,
                     name,
                     &user_id,
                     access_token.clone(),
-                )?;
-                match provisioning.whoami().await {
-                    Ok(bridge_whoami) => found.push((name.clone(), bridge_whoami)),
-                    Err(error) => {
-                        warn!(bridge = %name, "Could not reach Beeper bridge: {error}");
+                );
+                let name = name.clone();
+                async move {
+                    let result = match provisioning {
+                        Ok(client) => {
+                            tokio::time::timeout(Duration::from_secs(15), client.whoami()).await
+                        }
+                        Err(error) => Ok(Err(error)),
+                    };
+                    match result {
+                        Ok(Ok(bridge_whoami)) => Some((name, bridge_whoami)),
+                        Ok(Err(error)) => {
+                            warn!(bridge = %name, "Could not reach Beeper bridge: {error}");
+                            None
+                        }
+                        Err(_) => {
+                            warn!(bridge = %name, "Beeper bridge did not answer in time");
+                            None
+                        }
                     }
                 }
-            }
+            });
+            let found: Vec<_> = futures_util::future::join_all(requests)
+                .await
+                .into_iter()
+                .flatten()
+                .collect();
             Ok::<_, mandelbrot_bridges::Error>(found)
         });
 

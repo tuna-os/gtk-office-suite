@@ -168,6 +168,10 @@ mod imp {
         /// Whether the bridge can be managed through its provisioning API.
         #[property(get = Self::is_managed)]
         is_managed: std::marker::PhantomData<bool>,
+        /// Whether the bridge is hosted for a Beeper account (no address to
+        /// configure).
+        #[property(get = Self::is_beeper)]
+        is_beeper: std::marker::PhantomData<bool>,
         /// Whether the bridge is being loaded.
         #[property(get, set)]
         is_loading: Cell<bool>,
@@ -203,6 +207,7 @@ mod imp {
                 network_avatar: Default::default(),
                 provisioning_url: Default::default(),
                 is_managed: Default::default(),
+                is_beeper: Default::default(),
                 is_loading: Default::default(),
                 health: Default::default(),
                 status_text: Default::default(),
@@ -231,6 +236,10 @@ mod imp {
                 .get()
                 .map(ToString::to_string)
                 .unwrap_or_default()
+        }
+
+        fn is_beeper(&self) -> bool {
+            self.beeper_name.borrow().is_some()
         }
 
         fn is_managed(&self) -> bool {
@@ -311,6 +320,7 @@ impl Bridge {
         }
         self.imp().beeper_name.replace(name);
         self.notify_is_managed();
+        self.notify_is_beeper();
     }
 
     /// The login flows the client can complete.
