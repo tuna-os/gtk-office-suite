@@ -546,3 +546,46 @@ fn run_deep_nesting_child(budget: std::time::Duration) {
         }
     }
 }
+
+/// #2398: hostile `.pptx` values that stopped Decks on open or first draw.
+#[test]
+fn hostile_pptx_values_do_not_panic_or_blow_up() {
+    let sp = |sppr: &str, body: &str| {
+        format!(
+            "<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+             xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:spTree>\
+             <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"s\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+             <p:spPr>{sppr}</p:spPr>{body}</p:sp></p:spTree></p:cSld></p:sld>"
+        )
+    };
+    let cases = [
+        // item 1: a colour with half a multi-byte character
+        sp("<a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"10\" cy=\"10\"/></a:xfrm><a:solidFill><a:srgbClr val=\"0é000\"/></a:solidFill>", ""),
+        // item 2: a huge list start
+        sp("", "<p:txBody><a:bodyPr/><a:p><a:pPr><a:buAutoNum type=\"alphaUcPeriod\" startAt=\"4294967295\"/></a:pPr><a:r><a:t>x</a:t></a:r></a:p></p:txBody>"),
+        // item 5: a non-finite offset on a rotated shape, and a shadow distance
+        sp("<a:xfrm rot=\"60000\"><a:off x=\"inf\" y=\"0\"/><a:ext cx=\"10\" cy=\"10\"/></a:xfrm><a:effectLst><a:outerShdw dist=\"1e999\" dir=\"0\"><a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst>", ""),
+    ];
+    for slide in cases {
+        let bytes = pptx_with_slide(&slide);
+        let mut file = tempfile::Builder::new().suffix(".pptx").tempfile().unwrap();
+        file.write_all(&bytes).unwrap();
+        file.flush().unwrap();
+        let path = file.path().to_str().unwrap().to_string();
+        let read = catch_unwind(AssertUnwindSafe(|| decks_core::read_deck(&path)));
+        let read = read.expect("read_deck panicked on a hostile value");
+        // Items 2 and 3 do their harm after the read: lay the deck out.
+        if let Ok(deck) = read {
+            let out = tempfile::Builder::new().suffix(".pptx").tempfile().unwrap();
+            let _ = catch_unwind(AssertUnwindSafe(|| decks_core::write_deck(out.path().to_str().unwrap(), &deck)))
+                .expect("write_deck panicked");
+        }
+    }
+}
+
+#[test]
+fn a_wide_table_grid_is_bounded() {
+    let mut t = decks_core::engine::table::TableData { rows: vec![vec![Default::default()]; 2_000_000], ..Default::default() };
+    t.rows[0] = vec![Default::default(); 4];
+    assert!(t.owners().len() * 4 <= 1_000_000);
+}
