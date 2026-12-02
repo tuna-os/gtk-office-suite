@@ -1466,7 +1466,7 @@ mod tests {
                         "allowed": true,
                         "settings": {
                             "types": ["after_send"],
-                            "timers": [86400000, 604800000, 7776000000_u64],
+                            "timers": [86_400_000, 604_800_000, 7_776_000_000_u64],
                             "omit_empty_timer": true
                         }
                     },
@@ -1574,7 +1574,7 @@ mod tests {
             json!({
                 "participants": ["alice", "@dummy_bob:example.org"],
                 "name": {"name": "Friends"},
-                "disappear": {"type": "after_send", "timer": 86400000}
+                "disappear": {"type": "after_send", "timer": 86_400_000}
             })
         );
     }
