@@ -167,6 +167,20 @@ pub trait Shaper {
 /// A key identifying everything a shaper's result depends on: the runs and
 /// their styles, the paragraph's formatting and the width. Two requests
 /// with one key shape identically.
+/// How much a paragraph's glyphs are stretched across: its text's
+/// `text_scale_pct`, where every run of text has the same (a heading whose
+/// style is set at 105%, #2530). The paragraph is shaped in a box that
+/// much narrower and drawn stretched back, so its lines break where
+/// Writer's do. A paragraph whose runs differ is drawn unscaled.
+pub fn text_scale(runs: &[Run]) -> f64 {
+    let mut scales = runs.iter().filter(|r| !r.text.is_empty() && !is_object(r)).map(|r| r.style.text_scale_pct.unwrap_or(100));
+    let Some(first) = scales.next() else { return 1.0 };
+    if first == 100 || scales.any(|pct| pct != first) {
+        return 1.0;
+    }
+    f64::from(first) / 100.0
+}
+
 pub fn request_key(req: &ShapeRequest<'_>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
