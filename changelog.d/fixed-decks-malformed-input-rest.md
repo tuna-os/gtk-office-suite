@@ -1,0 +1,1 @@
+- Decks: a SmartArt drawing with very many relationships is renamed in one pass, a repeated chart cell in an `.odp` keeps at most 1024 characters of text, and a picture that claims more than about 134 million pixels is not decoded (the rest of #2398).
