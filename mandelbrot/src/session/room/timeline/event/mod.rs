@@ -650,6 +650,23 @@ impl Event {
         self.imp().origin_server_ts()
     }
 
+    /// The name this message was sent under, when a bridge relayed it for
+    /// someone on another network (`com.beeper.per_message_profile`).
+    pub(crate) fn per_message_name(&self) -> Option<String> {
+        #[derive(serde::Deserialize)]
+        struct Profile {
+            displayname: Option<String>,
+        }
+        let content = self
+            .raw()?
+            .get_field::<serde_json::Map<String, serde_json::Value>>("content")
+            .ok()
+            .flatten()?;
+        let profile: Profile =
+            serde_json::from_value(content.get("com.beeper.per_message_profile")?.clone()).ok()?;
+        profile.displayname.filter(|name| !name.is_empty())
+    }
+
     /// The raw JSON source for this event, if it has been echoed back
     /// by the server.
     pub(crate) fn raw(&self) -> Option<Raw<AnySyncTimelineEvent>> {

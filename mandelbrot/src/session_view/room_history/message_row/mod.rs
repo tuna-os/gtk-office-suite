@@ -145,6 +145,8 @@ mod imp {
 
             let sender = event.sender();
             self.display_name.set_sender(Some(sender));
+            self.display_name
+                .set_override_name(event.per_message_name());
 
             let state_binding = event
                 .bind_property("state", &*self.message_state, "state")
