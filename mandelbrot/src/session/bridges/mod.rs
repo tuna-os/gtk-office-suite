@@ -29,7 +29,7 @@ use ruma::{
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
-pub(crate) use self::bridge::{Bridge, BridgeHealth, BridgeLogin};
+pub(crate) use self::bridge::{Bridge, BridgeHealth, BridgeLogin, state_text};
 use crate::{prelude::*, session::Session, spawn_tokio};
 
 /// Global account data holding the user's bridge configuration.
@@ -281,7 +281,8 @@ impl BridgeManager {
             let whoami = api.whoami(&access_token).await?;
             // Ask every bridge at once, each with a short timeout, so a
             // stopped self-hosted bridge doesn't hold up the others.
-            let requests = whoami.user.bridges.keys().map(|name| {
+            let requests = whoami.user.bridges.iter().map(|(name, info)| {
+                let version = info.version.clone().unwrap_or_default();
                 let provisioning = ProvisioningClient::beeper(
                     http_client(),
                     &homeserver,
@@ -298,7 +299,7 @@ impl BridgeManager {
                         Err(error) => Ok(Err(error)),
                     };
                     match result {
-                        Ok(Ok(bridge_whoami)) => Some((name, bridge_whoami)),
+                        Ok(Ok(bridge_whoami)) => Some((name, version, bridge_whoami)),
                         Ok(Err(error)) => {
                             warn!(bridge = %name, "Could not reach Beeper bridge: {error}");
                             None
@@ -326,9 +327,10 @@ impl BridgeManager {
             }
         };
         let mut bots = Vec::with_capacity(found.len());
-        for (name, whoami) in found {
+        for (name, version, whoami) in found {
             let bridge = self.get_or_add(&whoami.bridge_bot);
             bridge.set_beeper_name(Some(name));
+            bridge.set_version(version);
             bridge.apply_whoami(session, &whoami);
             bots.push(whoami.bridge_bot);
         }

@@ -187,6 +187,9 @@ mod imp {
         /// The number of bridged rooms seen for this bridge.
         #[property(get, set)]
         room_count: Cell<u32>,
+        /// The bridge's version, when its host reports it (Beeper does).
+        #[property(get, set)]
+        version: RefCell<String>,
         /// The management room with the bot, if the bridge reported it.
         pub(super) management_room: RefCell<Option<OwnedRoomId>>,
         /// The available login flows.
@@ -216,6 +219,7 @@ mod imp {
                 management_room: Default::default(),
                 flows: Default::default(),
                 command_prefix: Default::default(),
+                version: Default::default(),
                 beeper_name: Default::default(),
             }
         }
@@ -329,6 +333,11 @@ impl Bridge {
     }
 
     /// The management room with the bot, if known.
+    /// The prefix bot commands need outside the management room (`!wa`).
+    pub(crate) fn command_prefix(&self) -> String {
+        self.imp().command_prefix.borrow().clone()
+    }
+
     pub(crate) fn management_room(&self) -> Option<OwnedRoomId> {
         self.imp().management_room.borrow().clone()
     }

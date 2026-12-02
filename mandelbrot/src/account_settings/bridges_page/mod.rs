@@ -4,6 +4,7 @@
 mod cookie_login;
 mod login_dialog;
 mod register_dialog;
+mod self_hosted;
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -43,6 +44,10 @@ mod imp {
         refresh_button: TemplateChild<gtk::Button>,
         #[template_child]
         beeper_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        self_hosted_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        self_hosted_list: TemplateChild<gtk::ListBox>,
         /// The current session.
         #[property(get, set = Self::set_session, nullable)]
         session: glib::WeakRef<Session>,
@@ -95,6 +100,7 @@ mod imp {
                 }));
 
             let Some(manager) = session.map(Session::bridges) else {
+                self.self_hosted_group.set_visible(false);
                 self.bridges_list
                     .bind_model(None::<&gtk::gio::ListModel>, |_| unreachable!());
                 return;
@@ -126,6 +132,7 @@ mod imp {
                 move |manager| imp.refresh_button.set_sensitive(!manager.is_loading())
             ));
             self.update_empty(manager.n_items());
+            self.reload_self_hosted();
             self.obj().notify_session();
         }
 
@@ -159,12 +166,18 @@ mod imp {
             );
         }
 
+        /// List the self-hosted bridges of a Beeper account.
+        fn reload_self_hosted(&self) {
+            self_hosted::reload(&self.obj(), &self.self_hosted_group, &self.self_hosted_list);
+        }
+
         /// Reload the bridges.
         #[template_callback]
         fn refresh(&self) {
             let Some(session) = self.session.upgrade() else {
                 return;
             };
+            self.reload_self_hosted();
             spawn!(async move {
                 session.bridges().refresh().await;
             });
@@ -337,6 +350,23 @@ impl BridgesPage {
             move |_| obj.open_bot_chat(&bridge)
         ));
         row.add_row(&bot_row);
+
+        // The version, when the bridge's host reports it.
+        let version_row = adw::ActionRow::builder()
+            .title(gettext("Version"))
+            .css_classes(["property"])
+            .subtitle_selectable(true)
+            .build();
+        bridge
+            .bind_property("version", &version_row, "subtitle")
+            .sync_create()
+            .build();
+        bridge
+            .bind_property("version", &version_row, "visible")
+            .transform_to(|_, version: String| Some(!version.is_empty()))
+            .sync_create()
+            .build();
+        row.add_row(&version_row);
 
         // Provisioning address.
         let address_row = adw::ActionRow::builder()

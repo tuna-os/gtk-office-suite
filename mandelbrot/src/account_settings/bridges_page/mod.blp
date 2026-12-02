@@ -55,6 +55,21 @@ template $BridgesPage: Adw.PreferencesPage {
     }
   }
 
+  // Self-hosted bridges registered with the Beeper account (#2596).
+  Adw.PreferencesGroup self_hosted_group {
+    title: _("Self-Hosted Bridges");
+    description: _("Bridges you run yourself and connected to your Beeper account");
+    visible: false;
+
+    Gtk.ListBox self_hosted_list {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+
   // Mandelbrot builds on Beeper's service: point people to Beeper's own apps
   // and Beeper Plus for what only they have.
   Adw.PreferencesGroup beeper_group {
