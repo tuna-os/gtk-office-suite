@@ -671,6 +671,32 @@ impl Event {
             .is_some_and(|flag| flag.exclude)
     }
 
+    /// Whether this event was redacted with a request not to show a
+    /// placeholder (`com.beeper.dont_render_redacted_placeholder`), as
+    /// bridges do for messages removed on the network without a trace.
+    pub(crate) fn is_redaction_hidden(&self) -> bool {
+        if self
+            .event_id()
+            .is_some_and(|event_id| self.room().is_redaction_hidden(&event_id))
+        {
+            return true;
+        }
+        self.raw()
+            .and_then(|raw| {
+                raw.get_field::<serde_json::Value>("unsigned")
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|unsigned| {
+                unsigned
+                    .pointer(
+                        "/redacted_because/content/com.beeper.dont_render_redacted_placeholder",
+                    )
+                    .and_then(serde_json::Value::as_bool)
+            })
+            .unwrap_or(false)
+    }
+
     /// The per-message name, if the bridge also put it in front of the text
     /// (`has_fallback`).
     pub(crate) fn per_message_fallback_name(&self) -> Option<String> {

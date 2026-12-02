@@ -75,12 +75,21 @@ impl Room {
         let handle = matrix_room.add_event_handler(move |event: Raw<AnySyncMessageLikeEvent>| {
             let obj_weak = obj_weak.clone();
             async move {
-                let is_status = event
-                    .get_field::<String>("type")
-                    .ok()
-                    .flatten()
-                    .is_some_and(|t| t == MESSAGE_SEND_STATUS_EVENT_TYPE);
-                if !is_status {
+                let event_type = event.get_field::<String>("type").ok().flatten();
+                if event_type.as_deref() == Some("m.room.redaction") {
+                    // Messages removed on the network without a trace.
+                    let Some(redacts) = hidden_redaction_target(&event) else {
+                        return;
+                    };
+                    let ctx = glib::MainContext::default();
+                    ctx.spawn(async move {
+                        if let Some(obj) = obj_weak.upgrade() {
+                            obj.imp().hide_redacted(redacts);
+                        }
+                    });
+                    return;
+                }
+                if event_type.as_deref() != Some(MESSAGE_SEND_STATUS_EVENT_TYPE) {
                     return;
                 }
                 let Some(status) = event
@@ -188,6 +197,18 @@ impl Room {
             self.obj().notify_network_muted();
             self.update_notifications_setting();
         }
+    }
+
+    /// Hide the placeholder of a message removed without a trace.
+    fn hide_redacted(&self, event_id: OwnedEventId) {
+        if self.hidden_redactions.borrow_mut().insert(event_id) {
+            self.live_timeline().refilter();
+        }
+    }
+
+    /// Whether the event was removed with a request to leave no placeholder.
+    pub(crate) fn is_redaction_hidden(&self, event_id: &ruma::EventId) -> bool {
+        self.hidden_redactions.borrow().contains(event_id)
     }
 
     /// Record a delivery status and refresh the event it is about.
@@ -329,4 +350,22 @@ impl Room {
             (None, None) => {}
         }
     }
+}
+
+/// The event a redaction removes, if it asks clients not to show a
+/// placeholder (`com.beeper.dont_render_redacted_placeholder`).
+fn hidden_redaction_target(event: &Raw<AnySyncMessageLikeEvent>) -> Option<OwnedEventId> {
+    let content = event.get_field::<JsonValue>("content").ok().flatten()?;
+    let hide = content
+        .get("com.beeper.dont_render_redacted_placeholder")
+        .and_then(JsonValue::as_bool)
+        .unwrap_or(false);
+    if !hide {
+        return None;
+    }
+    // Room v11 puts `redacts` in the content, older versions at the top level.
+    content
+        .get("redacts")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .or_else(|| event.get_field::<OwnedEventId>("redacts").ok().flatten())
 }

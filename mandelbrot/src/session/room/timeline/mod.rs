@@ -166,10 +166,11 @@ mod imp {
                 move |obj| {
                     // Bridges mark events nobody needs to see, like the implicit
                     // name of a new chat.
-                    if obj
-                        .downcast_ref::<Event>()
-                        .is_some_and(Event::is_excluded_from_timeline)
-                    {
+                    // Messages removed on the network without a trace leave
+                    // no placeholder either.
+                    if obj.downcast_ref::<Event>().is_some_and(|event| {
+                        event.is_excluded_from_timeline() || event.is_redaction_hidden()
+                    }) {
                         return false;
                     }
                     // Hide the timeline start item if we have the `m.room.create` event too.
@@ -1067,6 +1068,11 @@ impl Timeline {
     }
 
     /// The underlying SDK timeline.
+    /// Apply the item filter again, after something it checks changed.
+    pub(crate) fn refilter(&self) {
+        self.imp().filter.changed(gtk::FilterChange::MoreStrict);
+    }
+
     pub(crate) fn matrix_timeline(&self) -> Arc<SdkTimeline> {
         self.imp().matrix_timeline().clone()
     }
