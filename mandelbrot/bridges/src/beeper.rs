@@ -391,6 +391,24 @@ pub fn matrix_login_body(jwt: &str, device_display_name: &str) -> serde_json::Va
     })
 }
 
+/// A short form of a bridge version string. Beeper reports whole build
+/// strings like `megabridge-… mautrix-whatsapp/v0.2611.1-0.2026… maut…`;
+/// this picks the bridge's own `vX.Y.Z`. Anything else is returned as is.
+pub fn short_version(version: &str) -> &str {
+    version
+        .split_whitespace()
+        .find_map(|part| {
+            let (name, rest) = part.split_once('/')?;
+            if !name.starts_with("mautrix-") || name == "mautrix-go" {
+                return None;
+            }
+            let end = rest.find('-').unwrap_or(rest.len());
+            Some(&rest[..end])
+        })
+        .filter(|v| !v.is_empty())
+        .unwrap_or(version)
+}
+
 /// Room account data marking a chat as done (archived) in Beeper's inbox:
 /// `{updated_ts, at_ts}`. The chat stays archived until a message newer
 /// than `at_ts` arrives.
@@ -446,6 +464,19 @@ pub async fn set_inbox_done(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn short_version_picks_the_bridge_version() {
+        assert_eq!(
+            short_version(
+                "megabridge-0c92b89-7-xh7t5 mautrix-whatsapp/v0.2611.1-0.20261201153004-e575bf85feb5 \
+                 mautrix/v0.33.0+dev.0230f454 go/1.27.3 build/2026-12-01T18:35:05+00:00"
+            ),
+            "v0.2611.1"
+        );
+        assert_eq!(short_version("v1.2.3"), "v1.2.3");
+        assert_eq!(short_version(""), "");
+    }
+
     #[test]
     fn inbox_done_at_reads_at_ts() {
         assert_eq!(inbox_done_at(&serde_json::json!({})), None);

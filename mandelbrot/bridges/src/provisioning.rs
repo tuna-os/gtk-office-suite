@@ -597,6 +597,29 @@ pub struct GroupTypeCapabilities {
     pub parent: GroupFieldCapability,
 }
 
+impl GroupTypeCapabilities {
+    /// The type's description as a title: bridges describe types as phrases
+    /// like "a normal group", which reads as "Normal Group". Empty when the
+    /// bridge gave none.
+    pub fn title(&self) -> String {
+        let text = self.type_description.trim();
+        let lower = text.to_lowercase();
+        let text = ["a ", "an ", "the "]
+            .iter()
+            .find(|article| lower.starts_with(**article))
+            .map_or(text, |article| text[article.len()..].trim_start());
+        text.split_whitespace()
+            .map(|word| {
+                let mut chars = word.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect()
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
 /// One field of a group creation request (`bridgev2.GroupFieldCapability`).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -1098,6 +1121,21 @@ fn with_login(req: RequestBuilder, login: Option<&str>) -> RequestBuilder {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn group_type_title_drops_the_article() {
+        let caps = |d: &str| GroupTypeCapabilities {
+            type_description: d.to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(caps("a normal group").title(), "Normal Group");
+        assert_eq!(
+            caps("An announcement channel").title(),
+            "Announcement Channel"
+        );
+        assert_eq!(caps("supergroup").title(), "Supergroup");
+        assert_eq!(caps("").title(), "");
+    }
+
     use serde_json::json;
 
     use super::*;

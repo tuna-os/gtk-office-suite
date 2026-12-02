@@ -231,7 +231,7 @@ mod imp {
                 let caps = self.caps.borrow();
                 let mut rows = Vec::new();
                 for (type_id, type_caps) in &caps.group_creation {
-                    let title = if type_caps.type_description.is_empty() {
+                    let title = if type_caps.title().is_empty() {
                         gettext("New Group")
                     } else {
                         gettext_f(
@@ -239,7 +239,7 @@ mod imp {
                             // is a variable name. The type is the network's name for it, like
                             // "Group" or "Channel".
                             "New {type}",
-                            &[("type", &type_caps.type_description)],
+                            &[("type", &type_caps.title())],
                         )
                     };
                     let row = adw::ActionRow::builder()

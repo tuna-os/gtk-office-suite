@@ -54,12 +54,44 @@ template $CreateDirectChatDialog: $ToastableDialog {
               child: Gtk.Box {
                 orientation: vertical;
 
-                Adw.StatusPage {
-                  vexpand: true;
-                  icon-name: "system-search-symbolic";
-                  // Translators: In this string, 'Search' is a verb.
-                  title: _("Search");
-                  description: _("Search for people to start a new chat with");
+                // Not an AdwStatusPage: its own scrolled window gets squashed
+                // inside this one when the networks list is shown.
+                Gtk.Box {
+                  orientation: vertical;
+                  spacing: 12;
+                  margin-top: 36;
+                  margin-bottom: 36;
+                  margin-start: 12;
+                  margin-end: 12;
+                  vexpand: bind networks_group.visible inverted;
+                  valign: center;
+
+                  Gtk.Image {
+                    icon-name: "system-search-symbolic";
+                    pixel-size: 96;
+                    accessible-role: presentation;
+
+                    styles [
+                      "dimmed",
+                    ]
+                  }
+
+                  Gtk.Label {
+                    // Translators: In this string, 'Search' is a verb.
+                    label: _("Search");
+                    wrap: true;
+                    justify: center;
+
+                    styles [
+                      "title-1",
+                    ]
+                  }
+
+                  Gtk.Label {
+                    label: _("Search for people to start a new chat with");
+                    wrap: true;
+                    justify: center;
+                  }
                 }
 
                 Adw.Clamp {

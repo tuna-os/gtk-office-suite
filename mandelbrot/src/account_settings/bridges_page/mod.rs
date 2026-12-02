@@ -358,6 +358,13 @@ impl BridgesPage {
             .build();
         bridge
             .bind_property("version", &version_row, "subtitle")
+            .transform_to(|_, version: String| {
+                Some(mandelbrot_bridges::beeper::short_version(&version).to_owned())
+            })
+            .sync_create()
+            .build();
+        bridge
+            .bind_property("version", &version_row, "tooltip-text")
             .sync_create()
             .build();
         bridge

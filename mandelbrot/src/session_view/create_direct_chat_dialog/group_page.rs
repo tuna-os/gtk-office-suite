@@ -389,7 +389,7 @@ impl NewGroupPage {
         type_id: &str,
         caps: GroupTypeCapabilities,
     ) -> Self {
-        let title = if caps.type_description.is_empty() {
+        let title = if caps.title().is_empty() {
             gettext("New Group")
         } else {
             gettext_f(
@@ -397,7 +397,7 @@ impl NewGroupPage {
                 // variable name. The type is the network's name for it, like "Group" or
                 // "Channel".
                 "New {type}",
-                &[("type", &caps.type_description)],
+                &[("type", &caps.title())],
             )
         };
         let obj: Self = glib::Object::builder().property("title", title).build();

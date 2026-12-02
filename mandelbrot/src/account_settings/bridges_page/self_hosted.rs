@@ -85,7 +85,14 @@ fn row(
             .ok()
         })
         .map(|state| state_text(&state));
-    let subtitle = match (state, bridge.version.as_deref().filter(|v| !v.is_empty())) {
+    let subtitle = match (
+        state,
+        bridge
+            .version
+            .as_deref()
+            .map(beeper::short_version)
+            .filter(|v| !v.is_empty()),
+    ) {
         (Some(state), Some(version)) => format!("{state} · {version}"),
         (Some(state), None) => state,
         (None, Some(version)) => version.to_owned(),
