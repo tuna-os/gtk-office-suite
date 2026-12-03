@@ -179,3 +179,21 @@ fn when_two_charts_overlap_the_one_drawn_last_wins() {
     }
     assert_eq!(sh.chart_at_cell(6, 0), Some(1));
 }
+
+#[test]
+fn a_chart_is_placed_at_the_cell_its_placement_names() {
+    let mut c = chart(vec![ChartSeries { name: String::new(), cat: (1, 0, 4), val: (1, 1, 4), color: None }]);
+    assert_eq!(c.placement_label(), "E2");
+    assert!(c.place_at(" h12 "));
+    assert_eq!(c.anchor, (11, 7));
+    assert_eq!(c.placement_label(), "H12");
+}
+
+#[test]
+fn a_placement_that_is_not_a_cell_leaves_the_chart_where_it_was() {
+    let mut c = chart(vec![ChartSeries { name: String::new(), cat: (1, 0, 4), val: (1, 1, 4), color: None }]);
+    for bad in ["", "H", "12", "A0", "B2:C3", "ZZZZ1"] {
+        assert!(!c.place_at(bad), "{bad:?}");
+        assert_eq!(c.anchor, (1, 4));
+    }
+}

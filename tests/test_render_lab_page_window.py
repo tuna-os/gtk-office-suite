@@ -39,6 +39,30 @@ def test_capture_no_larger_than_the_page_is_scored_whole(monkeypatch):
     assert same is ours and scale == 1.04
 
 
+def test_a_slightly_larger_capture_is_cut_when_the_page_is_our_size(monkeypatch):
+    """14% more columns than the page, the words placing it at our own
+    size: the extra columns are cut, not read as a grid 11% too big
+    (tables/wide-unheaded-deep-sea-stock)."""
+    compare = _compare()
+    ref = Image.new("RGB", (960, 374), "white")
+    ours = Image.new("RGB", (1100, 401), "white")
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (40, 25, 1001, 399, 1.0007))
+    _, cut, scale = compare.window_to_page(ref, ours, 1.108)
+    assert cut.size == (961, 374)
+    assert scale == pytest.approx(1.0007)
+
+
+def test_a_slightly_larger_capture_is_whole_when_the_pairing_disagrees(monkeypatch):
+    """The same overflow, but the words put the page at half again our
+    size: that pairing is not trusted with a small cut."""
+    compare = _compare()
+    ref = Image.new("RGB", (600, 260), "white")
+    ours = Image.new("RGB", (1000, 430), "white")
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (0, 0, 900, 390, 1.5))
+    _, same, scale = compare.window_to_page(ref, ours, 1.1)
+    assert same is ours and scale == 1.1
+
+
 def test_without_paired_words_the_capture_is_scored_whole(monkeypatch):
     compare = _compare()
     ref = Image.new("RGB", (100, 100), "white")
@@ -46,3 +70,44 @@ def test_without_paired_words_the_capture_is_scored_whole(monkeypatch):
     monkeypatch.setattr(compare, "page_in_capture", lambda r, o: None)
     _, same, scale = compare.window_to_page(ref, ours, 9.0)
     assert same is ours and scale == 9.0
+
+
+def test_unpaired_long_sheet_is_trimmed_to_the_first_page_rows():
+    compare = _compare()
+    ref = Image.new("RGB", (100, 500), "white")  # page 1: 50 rows
+    ours = Image.new("RGB", (130, 950), "white")  # 73 rows, same pitch
+    cut, scale = compare.trim_to_page_rows(ref, ours, 1.5)
+    assert cut.size == (130, 650)
+    assert scale == pytest.approx(1.3)
+
+
+def test_matching_capture_is_not_trimmed():
+    compare = _compare()
+    ref = Image.new("RGB", (100, 500), "white")
+    ours = Image.new("RGB", (100, 520), "white")
+    cut, scale = compare.trim_to_page_rows(ref, ours, 1.0)
+    assert cut is ours and scale == 1.0
+
+
+def _w(text, x, y, box=None):
+    return (text, x, y, ("1", "1", "1"), box or (x - 10, y - 5, 20, 10))
+
+
+def test_word_touching_its_neighbour_still_pairs_with_the_page(monkeypatch):
+    """A right-aligned date abutting the next column reads as one token on
+    screen; its page word pairs with the part of that token (#1948)."""
+    compare = _compare()
+    ref = [_w("date", 50, 10), _w("4122026", 60, 40)]
+    ours = [_w("date", 150, 12), _w("4122026it", 100, 44, (60, 39, 90, 10)), _w("insolvency", 30, 44)]
+    pairs = compare.pair_words(ref, ours)
+    assert ((50, 10), (150, 12)) in pairs
+    (_, (ox, oy)) = [p for p in pairs if p[0] == (60, 40)][0]
+    assert oy == 44
+    assert 60 < ox < 60 + 90 * 7 / 9  # inside the part of the token holding the date
+
+
+def test_ambiguous_partial_match_is_not_paired():
+    compare = _compare()
+    ref = [_w("4122026", 60, 40)]
+    ours = [_w("4122026it", 100, 44), _w("4122026run", 100, 64)]
+    assert compare.pair_words(ref, ours) == []
