@@ -529,6 +529,13 @@ pub fn set_styled_text(
         // third of that size or lowered a quarter of it. Drawn full size, a data table's
         // superscript labels were too big for their boxes and wrapped
         // (dashboard-overpayment-project-2019's "CIRN / AC").
+        // Character spacing (pptx `spc`, hundredths of a point), at the
+        // drawing's scale as the size is: a title set 0.75 pt apart in
+        // PowerPoint was drawn tight and narrow (#1404).
+        if let Some(cpt) = run.style.letter_spacing_cpt.filter(|c| *c != 0) {
+            let px = f64::from(cpt) / 100.0 * scale * 96.0 / 72.0;
+            add(pango::AttrInt::new_letter_spacing((px * pango::SCALE as f64).round() as i32).into());
+        }
         let full = run.style.size_pt().map(|pt| pt * scale * 96.0 / 72.0 * pango::SCALE as f64).or_else(|| base_size(layout));
         match (run.style.vert_align, full) {
             (Some(v), Some(full)) => {

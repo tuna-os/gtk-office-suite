@@ -81,6 +81,10 @@ pub struct RunStyle {
     /// Text color as RRGGBB hex, no '#'; None is the default.
     pub color: Option<String>,
     pub vert_align: Option<VertAlign>,
+    /// Extra room after each character, in hundredths of a point (negative
+    /// tightens): DrawingML `spc`. None is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub letter_spacing_cpt: Option<i32>,
 }
 
 impl RunStyle {
