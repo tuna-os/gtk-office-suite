@@ -41,6 +41,11 @@ pub struct RunStyle {
     /// the audit-committee minutes ran a point short and took a word more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kerned: bool,
+    /// Glyphs stretched (over 100) or squeezed (under) to this percentage
+    /// of their width: ODF's `style:text-scale`. None is 100%. A Heading 3
+    /// at 105% is drawn 5% wider by Writer (the vessel declaration, #2530).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_scale_pct: Option<u16>,
     /// Drawn in capitals, whatever case the text is stored in: OOXML's
     /// `<w:caps/>`, ODF's `fo:text-transform="uppercase"` (a form's title
     /// style). The text keeps its own case.

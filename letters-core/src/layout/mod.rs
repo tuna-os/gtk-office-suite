@@ -167,6 +167,20 @@ pub trait Shaper {
 /// A key identifying everything a shaper's result depends on: the runs and
 /// their styles, the paragraph's formatting and the width. Two requests
 /// with one key shape identically.
+/// How much a paragraph's glyphs are stretched across: its text's
+/// `text_scale_pct`, where every run of text has the same (a heading whose
+/// style is set at 105%, #2530). The paragraph is shaped in a box that
+/// much narrower and drawn stretched back, so its lines break where
+/// Writer's do. A paragraph whose runs differ is drawn unscaled.
+pub fn text_scale(runs: &[Run]) -> f64 {
+    let mut scales = runs.iter().filter(|r| !r.text.is_empty() && !is_object(r)).map(|r| r.style.text_scale_pct.unwrap_or(100));
+    let Some(first) = scales.next() else { return 1.0 };
+    if first == 100 || scales.any(|pct| pct != first) {
+        return 1.0;
+    }
+    f64::from(first) / 100.0
+}
+
 pub fn request_key(req: &ShapeRequest<'_>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -550,6 +564,12 @@ pub const CELL_PADDING_PT: f64 = 5.4;
 /// Width of the cell rules the painter draws, in points. A row is its
 /// content plus one rule, as Word and LibreOffice measure it.
 pub const CELL_RULE_PT: f64 = 0.5;
+
+/// The tallest a file can make a table row, in points: 600 cm, the largest
+/// page Writer makes (Word's is 22 in). A row's height is the file's
+/// number, and a row taller than its page goes on over one page after
+/// another, so an unbounded height is an unbounded number of pages.
+pub const MAX_ROW_HEIGHT_PT: f64 = 600.0 * 72.0 / 2.54;
 
 /// Lay out `doc` into pages.
 /// Footnote text size relative to body text: Word's and LibreOffice's
@@ -1549,7 +1569,14 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 tall.push(Tall { row, col, width, last_row, top, page: flow.pages.len(), column: flow.column, bottom, fill: fill(col) });
             }
         };
-        let file_h = doc.table_rows.get(&first.table).and_then(|r| r.get(row as usize).copied().flatten()).filter(|h| h.pt.is_finite() && h.pt > 0.0);
+        // The height is the file's number, and a row taller than the page
+        // takes one more page for each page of it: no more than the bound.
+        let file_h = doc
+            .table_rows
+            .get(&first.table)
+            .and_then(|r| r.get(row as usize).copied().flatten())
+            .filter(|h| h.pt.is_finite() && h.pt > 0.0)
+            .map(|h| crate::model::RowHeight { pt: h.pt.min(MAX_ROW_HEIGHT_PT), ..h });
         // A fixed height: the row is that tall whatever it holds (taller
         // content runs past it, as Word clips it), and moves whole.
         if let Some(h) = file_h.filter(|h| h.exact) {

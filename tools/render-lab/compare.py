@@ -123,6 +123,39 @@ PAGE_WINDOW_MIN_PAIRS = 4
 PAGE_ROWS_SKEW = 1.15
 
 
+def pair_words(ref_words, our_words):
+    """Positions of words both sides read once: [((rx, ry), (ox, oy)), ...].
+
+    A word counts when it is three letters or more and read exactly once on
+    its side. On screen a right-aligned number can touch the next column's
+    text, so OCR reads "4122026it" where LibreOffice's page has "4122026"
+    (#1948). A reference word with no exact partner therefore pairs with the
+    one token of ours that contains it once; its centre is estimated from
+    the character offset inside that token's box."""
+
+    def once(words):
+        seen = Counter()
+        found = {}
+        for text, x, y, _line, box in words:
+            if len(text) >= 3:
+                seen[text] += 1
+                found[text] = (x, y, box)
+        return {t: v for t, v in found.items() if seen[t] == 1}
+
+    r, o = once(ref_words), once(our_words)
+    pairs = []
+    for t, (rx, ry, _) in r.items():
+        if t in o:
+            pairs.append(((rx, ry), o[t][:2]))
+            continue
+        hits = [(s, v) for s, v in o.items() if t in s and s.count(t) == 1 and s not in r]
+        if len(hits) == 1:
+            s, (_, oy, (left, _top, w, _h)) = hits[0]
+            mid = (s.index(t) + len(t) / 2) / len(s)
+            pairs.append(((rx, ry), (left + w * mid, oy)))
+    return pairs
+
+
 def page_in_capture(ref, ours):
     """Where LibreOffice's printed page sits in our capture, from the words
     both read: (left, top, right, bottom, scale) in our pixels, or None.
@@ -131,19 +164,11 @@ def page_in_capture(ref, ours):
     the two. Their spread gives the scale between the renderings, the
     median offset then places the page's corners."""
 
-    def once(img):
-        seen = Counter()
-        found = {}
-        for text, x, y, *_ in ocr_pass(img.convert("L"), 2, "11"):
-            if len(text) >= 3:
-                seen[text] += 1
-                found[text] = (x, y)
-        return {t: xy for t, xy in found.items() if seen[t] == 1}
-
     if not shutil.which("tesseract"):
         return None
-    r, o = once(ref), once(ours)
-    pairs = [(r[t], o[t]) for t in r.keys() & o.keys()]
+    pairs = pair_words(
+        ocr_pass(ref.convert("L"), 2, "11"), ocr_pass(ours.convert("L"), 2, "11")
+    )
     if len(pairs) < PAGE_WINDOW_MIN_PAIRS:
         return None
     ratios = []
