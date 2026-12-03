@@ -368,8 +368,8 @@
     "C": "amber"
   },
   "tables/real-insolvency-service-transactions-april-2026": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-july-2026-fiscal-risks-and-sustainability-charts": {
