@@ -142,13 +142,19 @@ impl DecksWindow {
                 // pages without the hidden slides, and a deck that opens
                 // on a hidden one (#1380) would otherwise be compared
                 // against the wrong page.
+                // Only when the slide on the canvas is not that one: making
+                // the current slide current again redraws it under the
+                // capture (a deck that opens on a shown slide went from
+                // green to amber).
                 {
                     let slides = ctl.slides.borrow();
                     if let Some(&first) = decks_core::engine::shown_slides(&slides).first() {
                         let id = slides[first].ids.slide;
                         drop(slides);
-                        ctl.select_slide(id);
-                        dump_canvas.queue_draw();
+                        if ctl.selected_slide_index() != Some(first) {
+                            ctl.select_slide(id);
+                            dump_canvas.queue_draw();
+                        }
                     }
                 }
                 let slide = crate::canvas::slide_geometry(dump_canvas.width() as f64, dump_canvas.height() as f64);
