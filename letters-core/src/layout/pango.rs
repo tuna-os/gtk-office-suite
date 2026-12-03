@@ -130,17 +130,11 @@ impl PangoShaper {
         let mut base = pango::FontDescription::new();
         base.set_family(if req.code { "Liberation Mono" } else { &req.defaults.font_family });
         let mut size = req.defaults.font_size_pt;
-        // A blank paragraph is as tall as its own (empty) run's font.
-        if req.runs.iter().all(|r| r.text.is_empty() && !super::is_object(r)) {
-            if let Some(st) = req.runs.first().map(|r| &r.style) {
-                if let Some(hp) = st.font_size_hp {
-                    size = f64::from(hp) / 2.0;
-                }
-                if let Some(f) = &st.font_family {
-                    base.set_family(&with_fallback(f));
-                }
-            }
-        }
+        // A blank paragraph is as tall as its own (empty) run's font, set
+        // below over its look: a blank heading whose style sets 11pt is an
+        // 11pt line, not its level's 12pt (the vessel declaration's answer
+        // box, two blank Heading 3 lines, stood 2.1pt tall).
+        let blank = req.runs.iter().all(|r| r.text.is_empty() && !super::is_object(r)).then(|| req.runs.first().map(|r| &r.style)).flatten();
         // A heading's look: the document's own heading style if it has
         // one (family, size, weight, slant, colour), else bold and scaled.
         let mut heading_color = None;
@@ -170,6 +164,14 @@ impl PangoShaper {
                 Look::Subtitle => heading_color = Some((0x6666, 0x6666, 0x6666)),
                 Look::Quote => base.set_style(pango::Style::Italic),
                 Look::Body => {}
+            }
+        }
+        if let Some(st) = blank {
+            if let Some(hp) = st.font_size_hp {
+                size = f64::from(hp) / 2.0;
+            }
+            if let Some(f) = &st.font_family {
+                base.set_family(&with_fallback(f));
             }
         }
         base.set_size(to_units(size));
@@ -2543,6 +2545,17 @@ mod tests {
             .filter_map(|i| match i { Item::Line { height_pt, .. } => Some(*height_pt), _ => None })
             .collect();
         assert!(h[1] > h[0] * 2.0, "a 28pt blank line under a 12pt one: {h:?}");
+        // A blank heading is its own run's size too, not its level's: the
+        // vessel declaration's answer box holds two blank 11pt Heading 3s.
+        let mut d = doc(2, "");
+        for p in &mut d.paragraphs {
+            p.style.heading = Some(3);
+            p.runs = vec![Run { text: String::new(), style: crate::model::RunStyle { font_size_hp: Some(22), ..Default::default() } }];
+        }
+        d.paragraphs[1].runs[0].style.font_size_hp = None;
+        let t = Typeset::new(d, LayoutOptions::default());
+        let h: Vec<f64> = t.tree().pages[0].items.iter().filter_map(|i| match i { Item::Line { height_pt, .. } => Some(*height_pt), _ => None }).collect();
+        assert!(h[0] < h[1], "an 11pt blank heading under its level's size: {h:?}");
     }
 
     /// Tab leaders and paragraph boxes draw without panic: leaders
