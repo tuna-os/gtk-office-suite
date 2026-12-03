@@ -440,6 +440,26 @@ fn nested(open: &str, close: &str, inner: &str, depth: usize) -> String {
 
 /// A pptx Decks wrote, its first slide replaced by `slide`.
 fn pptx_with_slide(slide: &str) -> Vec<u8> {
+    pptx_with_chart(slide, None)
+}
+
+/// A slide of one graphic frame that holds `graphic`.
+fn frame_slide(graphic: &str) -> String {
+    format!(
+        "<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+         xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+         xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" \
+         xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:cSld><p:spTree>\
+         <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"4\" name=\"f\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>\
+         <p:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"3000000\" cy=\"2000000\"/></p:xfrm>\
+         <a:graphic><a:graphicData>{graphic}</a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"
+    )
+}
+
+/// The same, and the slide's relationship `rIdChart` is the chart part
+/// `chart` when there is one: `<c:chart r:id="rIdChart"/>` in a graphic
+/// frame of `slide` shows it.
+fn pptx_with_chart(slide: &str, chart: Option<&str>) -> Vec<u8> {
     use std::io::Read;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("deep.pptx");
@@ -456,8 +476,16 @@ fn pptx_with_slide(slide: &str) -> Vec<u8> {
             if name == "ppt/slides/slide1.xml" {
                 bytes = slide.as_bytes().to_vec();
             }
+            if name == "ppt/slides/_rels/slide1.xml.rels" && chart.is_some() {
+                let rel = "<Relationship Id=\"rIdChart\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"../charts/chart1.xml\"/></Relationships>";
+                bytes = String::from_utf8(bytes).unwrap().replace("</Relationships>", rel).into_bytes();
+            }
             writer.start_file(name, SimpleFileOptions::default()).unwrap();
             writer.write_all(&bytes).unwrap();
+        }
+        if let Some(chart) = chart {
+            writer.start_file("ppt/charts/chart1.xml", SimpleFileOptions::default()).unwrap();
+            writer.write_all(chart.as_bytes()).unwrap();
         }
         writer.finish().unwrap();
     }
@@ -491,13 +519,22 @@ fn deep_nesting_child() {
         group.repeat(depth),
         "</p:grpSp>".repeat(depth)
     );
-    eprintln!("reading pptx groups");
-    let bytes = pptx_with_slide(&slide);
-    let mut file = tempfile::Builder::new().suffix(".pptx").tempfile().unwrap();
-    file.write_all(&bytes).unwrap();
-    file.flush().unwrap();
-    let path = file.path().to_str().unwrap().to_string();
-    let _ = catch_unwind(AssertUnwindSafe(|| decks_core::read_deck(&path)));
+    // #2605: what a graphic frame holds is as deep as its author made it,
+    // and a chart part of theme colours with no end tags had each one
+    // searched for to the end of the part.
+    let colours = format!("<c:chartSpace xmlns:c=\"c\" xmlns:a=\"a\">{}</c:chartSpace>", "<a:schemeClr val=\"accent1\">".repeat(depth));
+    for (name, bytes) in [
+        ("groups", pptx_with_slide(&slide)),
+        ("graphic frame", pptx_with_slide(&frame_slide(&format!("{}{}", "<a:x>".repeat(depth), "</a:x>".repeat(depth))))),
+        ("chart of theme colours", pptx_with_chart(&frame_slide("<c:chart r:id=\"rIdChart\"/>"), Some(&colours))),
+    ] {
+        eprintln!("reading pptx {name}");
+        let mut file = tempfile::Builder::new().suffix(".pptx").tempfile().unwrap();
+        file.write_all(&bytes).unwrap();
+        file.flush().unwrap();
+        let path = file.path().to_str().unwrap().to_string();
+        let _ = catch_unwind(AssertUnwindSafe(|| decks_core::read_deck(&path)));
+    }
     eprintln!("deep nesting: all read");
 }
 
@@ -545,4 +582,301 @@ fn run_deep_nesting_child(budget: std::time::Duration) {
             assert!(text.contains("deep nesting: all read"), "the child stopped early:\n{text}");
         }
     }
+}
+
+/// #2398: hostile `.pptx` values that stopped Decks on open or first draw.
+#[test]
+fn hostile_pptx_values_do_not_panic_or_blow_up() {
+    let sp = |sppr: &str, body: &str| {
+        format!(
+            "<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+             xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:spTree>\
+             <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"s\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+             <p:spPr>{sppr}</p:spPr>{body}</p:sp></p:spTree></p:cSld></p:sld>"
+        )
+    };
+    let cases = [
+        // item 1: a colour with half a multi-byte character
+        sp("<a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"10\" cy=\"10\"/></a:xfrm><a:solidFill><a:srgbClr val=\"0é000\"/></a:solidFill>", ""),
+        // item 2: a huge list start
+        sp("", "<p:txBody><a:bodyPr/><a:p><a:pPr><a:buAutoNum type=\"alphaUcPeriod\" startAt=\"4294967295\"/></a:pPr><a:r><a:t>x</a:t></a:r></a:p></p:txBody>"),
+        // item 5: a non-finite offset on a rotated shape, and a shadow distance
+        sp("<a:xfrm rot=\"60000\"><a:off x=\"inf\" y=\"0\"/><a:ext cx=\"10\" cy=\"10\"/></a:xfrm><a:effectLst><a:outerShdw dist=\"1e999\" dir=\"0\"><a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst>", ""),
+    ];
+    for slide in cases {
+        let bytes = pptx_with_slide(&slide);
+        let mut file = tempfile::Builder::new().suffix(".pptx").tempfile().unwrap();
+        file.write_all(&bytes).unwrap();
+        file.flush().unwrap();
+        let path = file.path().to_str().unwrap().to_string();
+        let read = catch_unwind(AssertUnwindSafe(|| decks_core::read_deck(&path)));
+        let read = read.expect("read_deck panicked on a hostile value");
+        // Items 2 and 3 do their harm after the read: lay the deck out.
+        if let Ok(deck) = read {
+            let out = tempfile::Builder::new().suffix(".pptx").tempfile().unwrap();
+            let _ = catch_unwind(AssertUnwindSafe(|| decks_core::write_deck(out.path().to_str().unwrap(), &deck)))
+                .expect("write_deck panicked");
+        }
+    }
+}
+
+#[test]
+fn a_wide_table_grid_is_bounded() {
+    let mut t = decks_core::engine::table::TableData { rows: vec![vec![Default::default()]; 2_000_000], ..Default::default() };
+    t.rows[0] = vec![Default::default(); 4];
+    assert!(t.owners().len() * 4 <= 1_000_000);
+}
+
+fn read_pptx_bytes(bytes: &[u8]) -> decks_core::Deck {
+    let mut file = tempfile::Builder::new().suffix(".pptx").tempfile().unwrap();
+    file.write_all(bytes).unwrap();
+    file.flush().unwrap();
+    decks_core::read_deck(file.path().to_str().unwrap()).expect("the deck reads")
+}
+
+/// #2605: the canvas draws a cell's own edge at its column's position, so
+/// a row the file gives more cells than its grid has columns must not
+/// reach it. The suite cannot draw; it holds the model to what the draw
+/// assumes.
+#[test]
+fn a_table_row_is_no_longer_than_its_grid() {
+    let cell = |pr: &str| format!("<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>x</a:t></a:r></a:p></a:txBody><a:tcPr>{pr}</a:tcPr></a:tc>");
+    let edge = "<a:lnL w=\"12700\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:lnL>";
+    for grid in ["", "<a:tblGrid><a:gridCol w=\"1000000\"/></a:tblGrid>"] {
+        let table = format!("<a:tbl><a:tblPr/>{grid}<a:tr h=\"370840\">{}{}{}</a:tr></a:tbl>", cell(""), cell(edge), cell(edge));
+        let deck = read_pptx_bytes(&pptx_with_slide(&frame_slide(&table)));
+        let tables: Vec<_> = deck.slides.iter().flat_map(|s| &s.objects).filter_map(|o| match o {
+            decks_core::SlideObject::Table { table, .. } => Some(table),
+            _ => None,
+        }).collect();
+        assert_eq!(tables.len(), 1, "the table is read");
+        for row in &tables[0].rows {
+            assert!(row.len() <= tables[0].col_widths.len(), "a row of {} cells in a grid of {}", row.len(), tables[0].col_widths.len());
+        }
+    }
+}
+
+/// #2605: cairo-rs makes a C string of chart text and panics on a NUL
+/// byte in it, on the first draw. No text read from a file has one.
+#[test]
+fn no_text_from_a_file_has_a_nul_byte() {
+    let chart = "<c:chartSpace xmlns:c=\"c\" xmlns:a=\"a\"><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>T\0itle</a:t></a:r></a:p></c:rich></c:tx></c:title>\
+                 <c:plotArea><c:barChart><c:ser><c:tx><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>S\0</c:v></c:pt></c:strCache></c:strRef></c:tx>\
+                 <c:cat><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>\0A</c:v></c:pt></c:strCache></c:strRef></c:cat>\
+                 <c:val><c:numRef><c:numCache><c:pt idx=\"0\"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>";
+    let framed = frame_slide("<c:chart r:id=\"rIdChart\"/>");
+    let run = framed.replace("<p:graphicFrame>", "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"s\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>A\0B</a:t></a:r><a:r><a:t>C&#0;D</a:t></a:r><a:r><a:t>E&#x0;F</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame>");
+    let deck = read_pptx_bytes(&pptx_with_chart(&run, Some(chart)));
+    let model = format!("{deck:?}");
+    assert!(model.contains("Chart"), "the chart is read: {model}");
+    assert!(model.contains("itle"), "its title is read: {model}");
+    // `{:?}` writes a NUL byte as a backslash and a zero.
+    assert!(!model.contains("\\0"), "a NUL byte reached the model: {model}");
+}
+
+/// A slide that states a number of each kind the `.pptx` reader keeps as a
+/// float: places, sizes, angles, widths, insets, spacing and path points.
+const SLIDE_OF_NUMBERS: &str = "<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+    xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+    xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" \
+    xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:cSld><p:spTree>\
+    <p:sp><p:nvSpPr><p:cNvPr id=\"7\" name=\"t\"/><p:cNvSpPr/><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr><p:spPr/>\
+    <p:txBody><a:bodyPr/><a:p><a:r><a:t>z</a:t></a:r></a:p></p:txBody></p:sp>\
+    <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"s\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+    <p:spPr><a:xfrm rot=\"60000\"><a:off x=\"100\" y=\"200\"/><a:ext cx=\"3000000\" cy=\"2000000\"/></a:xfrm>\
+    <a:prstGeom prst=\"roundRect\"><a:avLst><a:gd name=\"adj\" fmla=\"val 16667\"/></a:avLst></a:prstGeom>\
+    <a:gradFill><a:gsLst><a:gs pos=\"0\"><a:srgbClr val=\"FF0000\"><a:alpha val=\"50000\"/></a:srgbClr></a:gs>\
+    <a:gs pos=\"100000\"><a:srgbClr val=\"0000FF\"/></a:gs></a:gsLst><a:lin ang=\"5400000\"/></a:gradFill>\
+    <a:ln w=\"12700\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:ln>\
+    <a:effectLst><a:glow rad=\"63500\"><a:srgbClr val=\"00FF00\"><a:alpha val=\"40000\"/></a:srgbClr></a:glow>\
+    <a:outerShdw blurRad=\"50800\" dist=\"38100\" dir=\"2700000\"><a:srgbClr val=\"000000\"><a:alpha val=\"43000\"/></a:srgbClr></a:outerShdw></a:effectLst></p:spPr>\
+    <p:txBody><a:bodyPr lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" numCol=\"2\" spcCol=\"91440\"><a:normAutofit fontScale=\"90000\" lnSpcReduction=\"10000\"/></a:bodyPr>\
+    <a:p><a:pPr marL=\"342900\" indent=\"-342900\" lvl=\"1\"><a:lnSpc><a:spcPct val=\"90000\"/></a:lnSpc><a:spcBef><a:spcPts val=\"1000\"/></a:spcBef>\
+    <a:spcAft><a:spcPct val=\"20000\"/></a:spcAft><a:buSzPct val=\"80000\"/><a:buAutoNum type=\"romanUcPeriod\" startAt=\"3\"/></a:pPr>\
+    <a:r><a:rPr sz=\"1800\" baseline=\"30000\"/><a:t>x</a:t></a:r></a:p>\
+    <a:p><a:pPr><a:lnSpc><a:spcPts val=\"2400\"/></a:lnSpc><a:buSzPts val=\"1200\"/><a:buChar char=\"-\"/></a:pPr><a:r><a:t>y</a:t></a:r></a:p>\
+    <a:p><a:pPr><a:buSzPct val=\"70000\"/><a:buChar char=\"*\"/></a:pPr><a:r><a:t>w</a:t></a:r></a:p></p:txBody></p:sp>\
+    <p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"c\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+    <p:spPr><a:xfrm><a:off x=\"500\" y=\"600\"/><a:ext cx=\"1000000\" cy=\"1000000\"/></a:xfrm>\
+    <a:custGeom><a:pathLst><a:path w=\"1000\" h=\"1000\"><a:moveTo><a:pt x=\"0\" y=\"0\"/></a:moveTo><a:lnTo><a:pt x=\"1000\" y=\"0\"/></a:lnTo>\
+    <a:arcTo wR=\"500\" hR=\"500\" stAng=\"0\" swAng=\"5400000\"/><a:cubicBezTo><a:pt x=\"1\" y=\"2\"/><a:pt x=\"3\" y=\"4\"/><a:pt x=\"5\" y=\"6\"/></a:cubicBezTo>\
+    <a:close/></a:path></a:pathLst></a:custGeom><a:solidFill><a:srgbClr val=\"112233\"/></a:solidFill></p:spPr></p:sp>\
+    <p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"5\" name=\"l\"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x=\"10\" y=\"20\"/><a:ext cx=\"1000\" cy=\"2000\"/></a:xfrm>\
+    <a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom><a:ln w=\"25400\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:ln></p:spPr></p:cxnSp>\
+    <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"4\" name=\"f\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>\
+    <p:xfrm><a:off x=\"700\" y=\"800\"/><a:ext cx=\"3000000\" cy=\"2000000\"/></p:xfrm>\
+    <a:graphic><a:graphicData><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"1000000\"/><a:gridCol w=\"1000000\"/></a:tblGrid><a:tr h=\"370840\">\
+    <a:tc><a:txBody><a:bodyPr/><a:p><a:pPr marL=\"100\" indent=\"10\"/><a:r><a:t>x</a:t></a:r></a:p></a:txBody>\
+    <a:tcPr marL=\"91440\" marT=\"45720\" marR=\"91440\" marB=\"45720\"><a:lnL w=\"12700\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:lnL></a:tcPr></a:tc>\
+    <a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>y</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>\
+    <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"6\" name=\"g\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>\
+    <p:xfrm><a:off x=\"900\" y=\"1000\"/><a:ext cx=\"3000000\" cy=\"2000000\"/></p:xfrm>\
+    <a:graphic><a:graphicData><c:chart r:id=\"rIdChart\"/></a:graphicData></a:graphic></p:graphicFrame>\
+    </p:spTree></p:cSld></p:sld>";
+
+/// The chart of that slide's chart frame.
+const CHART_OF_NUMBERS: &str = "<c:chartSpace xmlns:c=\"c\"><c:chart><c:plotArea><c:barChart><c:ser>\
+    <c:cat><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>A</c:v></c:pt></c:strCache></c:strRef></c:cat>\
+    <c:val><c:numRef><c:numCache><c:pt idx=\"0\"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>";
+
+/// The layout of that slide: the place and the text style its title takes.
+const LAYOUT_OF_NUMBERS: &str = "<p:sldLayout xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+    xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:spTree>\
+    <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"t\"/><p:cNvSpPr/><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>\
+    <p:spPr><a:xfrm><a:off x=\"1100\" y=\"1200\"/><a:ext cx=\"3000000\" cy=\"1000000\"/></a:xfrm></p:spPr>\
+    <p:txBody><a:bodyPr lIns=\"91440\" tIns=\"45720\"/><a:lstStyle><a:lvl1pPr marL=\"342900\" indent=\"-342900\">\
+    <a:lnSpc><a:spcPct val=\"90000\"/></a:lnSpc><a:buSzPct val=\"80000\"/><a:buChar char=\"-\"/></a:lvl1pPr></a:lstStyle>\
+    <a:p><a:endParaRPr/></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sldLayout>";
+
+/// Where the numbers are in the attribute values of `xml`: each run of
+/// digits, with its sign and decimal point. Namespaces are left alone.
+fn numbers_in_attributes(xml: &str) -> Vec<std::ops::Range<usize>> {
+    let bytes = xml.as_bytes();
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(open) = xml[from..].find("=\"").map(|p| from + p + 2) {
+        let close = open + xml[open..].find('"').unwrap_or(0);
+        let name = xml[..open - 2].rsplit(char::is_whitespace).next().unwrap_or("");
+        let mut at = open;
+        while at < close && !name.starts_with("xmlns") {
+            if !bytes[at].is_ascii_digit() {
+                at += 1;
+                continue;
+            }
+            let start = if at > open && bytes[at - 1] == b'-' { at - 1 } else { at };
+            while at < close && (bytes[at].is_ascii_digit() || bytes[at] == b'.') {
+                at += 1;
+            }
+            found.push(start..at);
+        }
+        from = close + 1;
+    }
+    found
+}
+
+/// The first float in a model's `{:?}` that is not finite, or is past
+/// 1e15, which no unit of a slide reaches. Quoted text is not read.
+fn float_out_of_range(model: &str) -> Option<String> {
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut word = String::new();
+    for c in model.chars().chain(std::iter::once(' ')) {
+        if quoted {
+            quoted = escaped || c != '"';
+            escaped = !escaped && c == '\\';
+            continue;
+        }
+        if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+') {
+            word.push(c);
+            continue;
+        }
+        quoted = c == '"';
+        // `{:?}` writes a float with a point, an exponent, or as `inf` or `NaN`.
+        let float = word.contains(['.', 'e']) || matches!(word.trim_start_matches('-'), "inf" | "NaN");
+        if let (true, Ok(n)) = (float, word.parse::<f64>()) {
+            if n.is_nan() || n.abs() > 1e15 {
+                return Some(word);
+            }
+        }
+        word.clear();
+    }
+    None
+}
+
+/// `package` with `xml` as its part `name`, in place of the one it has.
+fn with_part(package: &[u8], name: &str, xml: &str) -> Vec<u8> {
+    use std::io::Read;
+    let mut source = zip::ZipArchive::new(Cursor::new(package)).unwrap();
+    let mut buffer = Vec::new();
+    {
+        let mut writer = zip::ZipWriter::new(Cursor::new(&mut buffer));
+        for i in 0..source.len() {
+            let mut entry = source.by_index(i).unwrap();
+            let entry_name = entry.name().unwrap().into_owned();
+            if entry_name == name {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            writer.start_file(entry_name, SimpleFileOptions::default()).unwrap();
+            writer.write_all(&bytes).unwrap();
+        }
+        writer.start_file(name, SimpleFileOptions::default()).unwrap();
+        writer.write_all(xml.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+    buffer
+}
+
+/// A number a file states is kept only when the model can hold it. Cairo
+/// refuses a transform by `inf` or `NaN`; every later call on that context
+/// is an error, and the canvas unwraps those. The suite cannot draw, so it
+/// holds the model to what the draw assumes: each number of a slide, in
+/// `.pptx`, of its layout, and of the `.odp` Decks writes of it, is replaced in turn by one
+/// that is not finite or is far past any unit, and no float of the model
+/// read back may be such a number.
+#[test]
+fn no_number_from_a_file_is_one_the_model_cannot_hold() {
+    use std::io::Read;
+    let read = |bytes: &[u8], suffix: &str| {
+        let mut file = tempfile::Builder::new().suffix(suffix).tempfile().unwrap();
+        file.write_all(bytes).unwrap();
+        file.flush().unwrap();
+        decks_core::read_deck(file.path().to_str().unwrap())
+    };
+    let layout = "ppt/slideLayouts/slideLayout1.xml";
+    let pptx = with_part(&pptx_with_chart(SLIDE_OF_NUMBERS, Some(CHART_OF_NUMBERS)), layout, LAYOUT_OF_NUMBERS);
+    let deck = read(&pptx, ".pptx").expect("the slide reads");
+    assert_eq!(deck.slides[0].objects.len(), 6, "its title, two shapes, line, table and chart are read");
+    assert_eq!(float_out_of_range(&format!("{deck:?}")), None, "the slide as written");
+    let odp = decks_core::odp::write_bytes(&deck).expect("write an odp");
+    let part = |name: &str| {
+        let mut xml = String::new();
+        zip::ZipArchive::new(Cursor::new(&odp)).unwrap().by_name(name).unwrap().read_to_string(&mut xml).unwrap();
+        xml
+    };
+    let parts = [
+        (&pptx, ".pptx", "ppt/slides/slide1.xml", SLIDE_OF_NUMBERS.to_string()),
+        (&pptx, ".pptx", layout, LAYOUT_OF_NUMBERS.to_string()),
+        (&odp, ".odp", "content.xml", part("content.xml")),
+        (&odp, ".odp", "styles.xml", part("styles.xml")),
+    ];
+    // Too many digits for a float is `inf` too, and has no letter in it:
+    // an ODF length is read up to its unit.
+    let hostile = ["inf".to_string(), "NaN".to_string(), "1e300".to_string(), "9".repeat(400)];
+    let (mut kept, mut stated) = (Vec::new(), 0);
+    for (package, suffix, name, xml) in &parts {
+        let numbers = numbers_in_attributes(xml);
+        assert!(!numbers.is_empty(), "{name} states no number");
+        stated += numbers.len();
+        for number in &numbers {
+            for bad in &hostile {
+                let changed = format!("{}{bad}{}", &xml[..number.start], &xml[number.end..]);
+                // A reader that refuses the file is a correct reader.
+                let Ok(deck) = read(&with_part(package, name, &changed), suffix) else { continue };
+                if let Some(float) = float_out_of_range(&format!("{deck:?}")) {
+                    let attribute = xml[..number.start].rfind(char::is_whitespace).map_or(0, |at| at + 1);
+                    kept.push(format!("{name}: {}{bad:.8} is {float} in the model", &xml[attribute..number.start]));
+                }
+            }
+        }
+    }
+    assert!(stated >= 150, "the four parts state {stated} numbers");
+    // A chart's own labels are placed by the text of an element.
+    let rels = "<Relationships><Relationship Id=\"rId1\" Target=\"../drawings/drawing1.xml\" \
+                Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartUserShapes\"/></Relationships>";
+    let labelled = with_part(&pptx, "ppt/charts/_rels/chart1.xml.rels", rels);
+    for share in ["0.25".to_string()].iter().chain(&hostile) {
+        let drawing = format!(
+            "<c:userShapes xmlns:c=\"c\" xmlns:a=\"a\" xmlns:cdr=\"cdr\"><cdr:relSizeAnchor><cdr:from><cdr:x>{share}</cdr:x><cdr:y>0.1</cdr:y></cdr:from>\
+             <cdr:to><cdr:x>0.5</cdr:x><cdr:y>0.5</cdr:y></cdr:to><cdr:sp><cdr:nvSpPr><cdr:cNvPr id=\"2\" name=\"u\"/><cdr:cNvSpPr/></cdr:nvSpPr><cdr:spPr/>\
+             <cdr:txBody><a:bodyPr/><a:p><a:r><a:t>u</a:t></a:r></a:p></cdr:txBody></cdr:sp></cdr:relSizeAnchor></c:userShapes>"
+        );
+        let Ok(deck) = read(&with_part(&labelled, "ppt/drawings/drawing1.xml", &drawing), ".pptx") else { continue };
+        assert!(share != "0.25" || deck.slides[0].objects.len() == 7, "the chart's label is read");
+        if let Some(float) = float_out_of_range(&format!("{deck:?}")) {
+            kept.push(format!("chart label: cdr:x {share:.8} is {float} in the model"));
+        }
+    }
+    assert!(kept.is_empty(), "{} numbers the model cannot hold:\n{}", kept.len(), kept.join("\n"));
 }

@@ -115,8 +115,15 @@ impl ZipBudget {
         name: &str,
     ) -> Result<String, PartError> {
         let bytes = self.read_entry(reader, name)?;
-        String::from_utf8(bytes)
-            .map_err(|_| PartError::Unreadable(format!("{name} is not valid UTF-8")))
+        let mut text = String::from_utf8(bytes)
+            .map_err(|_| PartError::Unreadable(format!("{name} is not valid UTF-8")))?;
+        // XML has no NUL character, but the parsers here pass one through
+        // into the model's text, and a draw call that makes a C string of
+        // that text panics on it (#2605). So no part's text has one.
+        if text.contains('\0') {
+            text.retain(|c| c != '\0');
+        }
+        Ok(text)
     }
 
     pub fn spent(&self) -> u64 {
@@ -326,6 +333,15 @@ pub fn check_xml_depth(path: &std::path::Path, limit: usize) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A part read as text has no NUL byte: XML has no such character,
+    /// and a draw call that makes a C string of text with one panics.
+    #[test]
+    fn a_part_read_as_text_has_no_nul_byte() {
+        let mut budget = ZipBudget::default();
+        let text = budget.read_entry_to_string(&mut &b"<a>x\0y</a>\0"[..], "part.xml").unwrap();
+        assert_eq!(text, "<a>xy</a>");
+    }
 
     #[test]
     fn xml_depth_counts_elements_and_nothing_else() {

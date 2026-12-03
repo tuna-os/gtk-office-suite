@@ -52,3 +52,14 @@ pub use write::{write_pptx, write_pptx_bytes};
 
 // odp.rs and the shape parsers share these quick_xml helpers.
 pub(crate) use parse::{resolve_general_ref, unescape_text};
+
+/// A number as a file writes it, for a field the model keeps as `f64`.
+///
+/// `None` for `inf`, `NaN` and anything past 1e15. Cairo refuses a
+/// transform by `inf` or `NaN`; every later call on that context is then
+/// an error, and the canvas unwraps those. The bound keeps the sums and
+/// products of what is left finite. No unit read here comes near it: the
+/// widest, an EMU coordinate, stops at about 2.7e13.
+pub(crate) fn file_number(v: &str) -> Option<f64> {
+    v.parse::<f64>().ok().filter(|n| n.abs() <= 1e15)
+}
