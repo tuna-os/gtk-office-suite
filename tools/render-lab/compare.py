@@ -494,6 +494,14 @@ def stitch_sheet_strips(lo_pages, dest_png):
     return dest_png
 
 
+def word_overlap(lo_path, ours_path):
+    """2 * shared / (ours + page) over the quick OCR bags, as
+    pick_sheet_page measures it; 0 when either side reads no words."""
+    ours, bag = page_bag(ours_path), page_bag(lo_path) or Counter()
+    total = sum(ours.values()) + sum(bag.values())
+    return 2 * sum((ours & bag).values()) / total if total else 0.0
+
+
 def pick_sheet_page(lo_pages, ours_path):
     """The printed page, among `lo_pages`, that starts our opening sheet:
     the first whose words are mostly (SHEET_CONTAINED) ours. A sheet too
@@ -546,9 +554,14 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
         # words with it (then the most structure).
         page_window = True
         candidates = lo_pages[:SHEET_CANDIDATES]
+        best = pick_sheet_page(candidates, ours_pages[0])
+        lo_page = page_no(best)
+        # The stitched strips stand in only when they share more of our words
+        # than the page picked alone: a form printed over many pages can look
+        # like strips and stitch into a picture of nothing we draw.
         stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"))
-        best = pick_sheet_page(([stitched] if stitched else []) + candidates, ours_pages[0])
-        lo_page = None if best == stitched else page_no(best)
+        if stitched and word_overlap(stitched, ours_pages[0]) > word_overlap(best, ours_pages[0]):
+            best, lo_page = stitched, None
         lo_pages = [best]
     if partial:
         lo_pages = lo_pages[: len(ours_pages)]
