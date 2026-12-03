@@ -569,10 +569,12 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
                 t.color.map(|[r, g, b]| format!("<a:solidFill><a:srgbClr val=\"{r:02X}{g:02X}{b:02X}\"/></a:solidFill>")).unwrap_or_default()
             );
             let run = rpr.replacen("<a:defRPr", "<a:rPr lang=\"en-US\"", 1).replace("</a:defRPr>", "</a:rPr>");
+            // A line a paragraph, as the reader reads them.
+            let paras: String =
+                t.text.split('\n').map(|line| format!("<a:p><a:pPr>{rpr}</a:pPr><a:r>{run}<a:t>{}</a:t></a:r></a:p>", esc(line))).collect();
             format!(
-                "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr>{rpr}</a:pPr><a:r>{run}<a:t>{}</a:t></a:r></a:p></c:rich></c:tx>\
-                 <c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>",
-                esc(&t.text)
+                "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>{paras}</c:rich></c:tx>\
+                 <c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>"
             )
         }
         None => "<c:autoTitleDeleted val=\"1\"/>".to_string(),
@@ -947,7 +949,7 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
 }
 
 /// A chart's title as its rich text gives it (`c:title/c:tx/c:rich`): the
-/// paragraphs' text a line each, sized, weighted and coloured as its first
+/// paragraphs' text a line each (and a line per `a:br`), sized, weighted and coloured as its first
 /// run is, else as the paragraph's defaults. A title with no text of its
 /// own (PowerPoint's automatic "Chart Title" or the series name) isn't
 /// read, nor one `c:autoTitleDeleted` removes.
@@ -957,7 +959,17 @@ fn chart_title(chart: &El) -> Option<ChartTitle> {
         .children
         .iter()
         .filter(|p| p.local == "p")
-        .map(|p| p.children.iter().filter(|r| r.local == "r" || r.local == "fld").filter_map(|r| r.child("t")).map(El::deep_text).collect())
+        .map(|p| {
+            p.children
+                .iter()
+                .filter_map(|r| match r.local.as_str() {
+                    "r" | "fld" => r.child("t").map(El::deep_text),
+                    // A line break inside the paragraph starts a line too.
+                    "br" => Some("\n".to_owned()),
+                    _ => None,
+                })
+                .collect()
+        })
         .collect();
     let text = lines.join("\n");
     if text.trim().is_empty() {
@@ -1397,6 +1409,23 @@ mod tests {
         let auto = HORIZONTAL.replacen("<c:chart>", "<c:chart><c:title><c:overlay val=\"0\"/></c:title>", 1);
         assert_eq!(parse_chart_space(&auto).unwrap().title, None);
         assert!(!chart_space_xml(&parse_chart_space(HORIZONTAL).unwrap()).contains("<c:title>"));
+    }
+
+    /// The staffing deck's respondent charts: a title broken with `a:br`
+    /// ("response rate" / "by year") reads as two lines, as LibreOffice
+    /// draws it, and a save keeps both.
+    #[test]
+    fn a_line_break_in_a_charts_title_starts_a_line() {
+        let titled = HORIZONTAL.replacen(
+            "<c:chart>",
+            r#"<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="2400" b="1"/></a:pPr>
+<a:r><a:rPr lang="en-US" b="1"/><a:t>response rate</a:t></a:r><a:br><a:rPr lang="en-US" b="1"/></a:br><a:r><a:rPr lang="en-US" b="1"/><a:t>by year</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#,
+            1,
+        );
+        let c = parse_chart_space(&titled).expect("a bar chart");
+        assert_eq!(c.title.as_ref().map(|t| t.text.as_str()), Some("response rate\nby year"));
+        let back = parse_chart_space(&chart_space_xml(&c)).expect("its own part");
+        assert_eq!(back, c, "a save keeps both lines");
     }
 
     /// An area or line chart keeps a reversed, deleted category axis on
