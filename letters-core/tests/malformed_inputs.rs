@@ -481,6 +481,19 @@ fn deep_nesting_child() {
         ("content controls", docx_body("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>", "<w:p><w:r><w:t>x</w:t></w:r></w:p>")),
         ("hyperlinks", docx_body("<w:p>", "</w:p>", "").replace("<w:p></w:p>", &format!(
             "<w:p>{}<w:r><w:t>x</w:t></w:r>{}</w:p>", "<w:hyperlink>".repeat(depth), "</w:hyperlink>".repeat(depth)))),
+        // #2606: content controls that are many, not deep. Each was searched
+        // for to the end of the part, and the part copied for each one
+        // changed. A comment holds as many nested tags as it likes: the
+        // depth limit counts elements, and these passes read text.
+        ("empty content controls", docx_body("", "", &format!("{}<w:p/>", "<w:sdt></w:sdt>".repeat(depth)))),
+        ("content control tags in a comment", docx_body("", "", &format!(
+            "<!--{}{}--><w:p/>", "<w:sdt>".repeat(depth), "</w:sdt>".repeat(depth)))),
+        ("content control tags around one long blank", docx_body("", "", &format!(
+            "<!--{}<w:sdtContent>{}</w:sdtContent>{}--><w:p/>", "<w:sdt>".repeat(depth), " ".repeat(depth * 16), "</w:sdt>".repeat(depth)))),
+        ("cell controls, then empty ones", docx_body("", "", &format!(
+            "<!--{}{}--><w:p/>", "<w:sdt><w:sdtContent><w:tc></w:tc></w:sdtContent></w:sdt>".repeat(depth * 3), "<w:sdt></w:sdt>".repeat(depth * 3)))),
+        ("a content control of many texts", docx_body("", "", &format!(
+            "<!--<w:sdt><w:sdtContent>{}</w:sdtContent></w:sdt>--><w:p/>", "<w:t>x</w:t>".repeat(depth * 2)))),
     ] {
         eprintln!("reading docx {name}");
         read_docx_without_unwinding(&docx_with_document(&document));
