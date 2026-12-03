@@ -1592,6 +1592,50 @@ fn a_merged_cell_spans_its_columns_and_rows() {
     assert_eq!(words, 25);
 }
 
+/// A merged cell that runs past the foot of the page continues at the
+/// top of its next row on the next page, as Writer splits it, rather than
+/// running into the footer (the Crime Supervisor form's "Type of
+/// Involvement" heading, merged down two rows at the foot of page 4).
+#[test]
+fn a_merged_cell_that_runs_past_the_foot_continues_on_the_next_page() {
+    let mut d = doc_of(LINES_PER_PAGE - 3, "x");
+    let table = d.insert_table_at(LINES_PER_PAGE - 3, 2, 2);
+    for p in d.paragraphs.iter_mut() {
+        let Some(c) = p.style.table_cell.filter(|c| c.table == table) else { continue };
+        p.runs = vec![Run::plain(match (c.row, c.col) {
+            // Five lines in one column, as MonoShaper wraps it.
+            (0, 0) => "word word word word word word word word word word word word word word word word word word word word word word word word word",
+            (1, 0) => "",
+            _ => "x",
+        })];
+    }
+    d.table_spans.insert(table, vec![crate::model::CellSpan { row: 0, col: 0, rows: 2, cols: 1 }]);
+    let t = lay(&d);
+    let foot = 841.9 - 72.0;
+    let words = |page: usize| -> usize {
+        t.pages[page].items.iter().filter_map(|i| match i {
+            Item::Line { text, top_pt, height_pt, .. } => {
+                assert!(top_pt + height_pt <= foot + 1e-6, "{text} past the foot of page {page}");
+                Some(text.matches("word").count())
+            }
+            _ => None,
+        }).sum()
+    };
+    let (first, second) = (words(0), words(1));
+    assert!(first > 0 && second > 0, "split: {first} here, {second} there");
+    assert_eq!(first + second, 25, "all its text");
+    // It goes on at the top of the second row, on the next page, and that
+    // row holds it.
+    let cell = |page: usize, row: u32, col: u32| t.pages[page].items.iter().find_map(|i| match i {
+        Item::Cell { table: tb, row: r, col: c, y_pt, height_pt, .. } if (*tb, *r, *c) == (table, row, col) => Some((*y_pt, *height_pt)),
+        _ => None,
+    });
+    let (row1_top, row1_h) = cell(1, 1, 1).expect("the second row on page 2");
+    let (merged_top, merged_h) = cell(1, 0, 0).expect("the merged cell's rest on page 2");
+    assert!((merged_top - row1_top).abs() < 1e-6 && (merged_top + merged_h - (row1_top + row1_h)).abs() < 1e-6, "{merged_top} {merged_h} {row1_top} {row1_h}");
+    assert!(row1_h >= second as f64 / 5.0 * LINE, "the row holds what continued: {row1_h}");
+}
+
 #[test]
 fn a_paragraph_that_keeps_its_lines_moves_whole() {
     let long = "abcd ".repeat(75); // 5 lines of 75 chars
