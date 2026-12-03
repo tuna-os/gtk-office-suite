@@ -126,15 +126,14 @@
       "automerge": false
     },
     {
-      "description": "The p2panda crates move as one: tools/collab-spike/dcp-p2p pins all six at one version, so a lone bump never resolves. 0.8 reshapes the store, spaces and signing APIs the binding uses; hold below it until the port (#2084).",
+      "description": "The p2panda crates move as one: tools/collab-spike/dcp-p2p pins all six at one version, so a lone bump never resolves. The binding is ported to 0.8 (#2084), so there is no version hold.",
       "matchManagers": [
         "cargo"
       ],
       "matchPackageNames": [
         "/^p2panda-/"
       ],
-      "groupName": "p2panda",
-      "allowedVersions": "<0.8"
+      "groupName": "p2panda"
     },
     {
       "description": "dcp-streams (both copies) stays on reqwest 0.12. Its transport trusts only the CA it is given, over rustls with ring (`rustls-tls-manual-roots`, `tls_built_in_root_certs(false)`), and collab-spike.yml's tree gate bans aws-lc-rs and rustls-platform-verifier. reqwest 0.13 drops that feature and builder method, and both of its rustls features pull rustls-platform-verifier (`rustls` adds aws-lc-rs too). Moving it is a TLS-stack decision (a preconfigured ring ClientConfig, and the gate), not a version bump.",

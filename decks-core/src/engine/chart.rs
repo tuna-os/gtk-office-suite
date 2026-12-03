@@ -332,7 +332,7 @@ pub const MAX_SERIES: usize = 16;
 /// "4F81BD" as RGB.
 fn hex_rgb(v: &str) -> Option<[u8; 3]> {
     let v = v.trim().trim_start_matches('#');
-    if v.len() != 6 {
+    if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let byte = |i: usize| u8::from_str_radix(&v[i..i + 2], 16).ok();
@@ -1191,6 +1191,9 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
                     .unwrap_or(1)
                     .clamp(1, 64);
                 let text: String = c.children.iter().filter(|p| p.name == "text:p").map(El::deep_text).collect::<Vec<_>>().join("\n");
+                // The text is kept once per repeat: a long one is cut, so a
+                // repeated cell cannot multiply it past what a label needs.
+                let text: String = text.chars().take(1024).collect();
                 let value = c.attr_local("value").and_then(|v| v.parse::<f64>().ok()).or_else(|| text.trim().parse().ok());
                 std::iter::repeat_n((text, value), repeat)
             })

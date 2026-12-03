@@ -651,6 +651,20 @@ Only after Phase 3 does the README table move an app to "usable for
 everyday documents". The claim is backed by the scorecard, the Tier C VM
 run on the release candidate, and a documented set of known gaps.
 
+Status (2026-11-29): Phase 3 is met (render-parity run 46185079177 on
+`main`: Tier C real documents 0 red, 49 amber, 35 green). The release
+candidate `v3.0.0-rc1` (c68802fa1) has its Tier C run (46223241834): real
+documents 0 red, 47 amber, 37 green, with no regressions; fixtures 3 red
+(the baselined Tables reds), 16 amber, 96 green; Tiers A and B 101 and 102
+green of 119. The known gaps are [KNOWN-GAPS.md](KNOWN-GAPS.md). With all
+three in place, the README still says "Not yet usable" for every app,
+because its rule is that an app's real documents and Tier C are green, and
+none is: Letters is closest (27 of 30 real documents, 71 of 79 Tier C).
+The tag itself was cut by hand, without the release steps in
+[RELEASE.md](RELEASE.md), so its Release revision check refuses it
+(the oracle and journeys lanes ran at older commits); it is evidence for
+this phase, not a publishable release.
+
 ## What stops until Phase 1 exits
 
 The open "strategist" issues (WASM plugins, CRDT sync, extension

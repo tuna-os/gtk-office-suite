@@ -170,8 +170,20 @@ pub(crate) fn placement(anchor: &str) -> ImageAnchor {
         },
         // Word's tight wrap follows its own wrap polygon, not read yet.
         contour: false,
+        gap_emu: match (attr(anchor, "<wp:anchor", "distL"), attr(anchor, "<wp:anchor", "distR")) {
+            (None, None) => None,
+            (l, r) => {
+                let emu = |v: Option<&str>| v.and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(114_300);
+                // Word's own default on both sides is the model's None.
+                Some((emu(l), emu(r))).filter(|&g| g != (WORD_GAP_EMU, WORD_GAP_EMU))
+            }
+        },
     }
 }
+
+/// Word's default room between a floating object and the text beside it,
+/// 0.125in, written where the model has none of its own.
+pub(crate) const WORD_GAP_EMU: u32 = 114_300;
 
 /// An anchor's `wp:wrap*` element: how text flows around it.
 pub(crate) fn wrap_element(wrap: Wrap) -> &'static str {
@@ -247,10 +259,12 @@ pub fn float(document_xml: &str, floating: &[(String, String, ImageAnchor)], fir
         let tail = &tail[tail.find("/>").or_else(|| tail.find('>')).unwrap_or(0)..];
         next_id += 1;
         out.push_str(&format!(
-            "<wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{next_id}\" \
+            "<wp:anchor distT=\"0\" distB=\"0\" distL=\"{}\" distR=\"{}\" simplePos=\"0\" relativeHeight=\"{next_id}\" \
              behindDoc=\"{}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\"><wp:simplePos x=\"0\" y=\"0\"/>\
              <wp:positionH relativeFrom=\"{}\">{}</wp:positionH><wp:positionV relativeFrom=\"{}\">{}</wp:positionV>\
              {extent}{}<wp:docPr id=\"{next_id}\" name=\"Picture {next_id}\" descr=\"{}\"{tail}</wp:anchor>",
+            anchor.gap_emu.map_or(WORD_GAP_EMU, |g| g.0),
+            anchor.gap_emu.map_or(WORD_GAP_EMU, |g| g.1),
             u8::from(anchor.behind),
             frame(anchor.h_from, "column"),
             position(anchor.x_emu, anchor.h_align, ["left", "center", "right"]),
@@ -341,9 +355,12 @@ pub fn header_footer_part(is_header: bool, text: &str, pictures: &[crate::model:
 fn text_box(text: &str, line: &crate::model::HfLine, float: crate::model::HfFloat, page_w_pt: f64, id: usize) -> String {
     use crate::model::{Alignment, HfFloat};
     let emu = |pt: f64| (pt * 12_700.0).round().max(0.0) as i64;
+    // LibreOffice draws an aligned box's text 2mm in from its inset
+    // (`docx_fields::ALIGNED_BOX_TEXT_PT`), which reading adds back.
+    let inset = |d: f64| emu(d - crate::docx_fields::ALIGNED_BOX_TEXT_PT);
     let (v_align, anchor, t_ins, b_ins) = match float {
-        HfFloat::Top(d) => ("top", "t", emu(d), 0),
-        HfFloat::Bottom(d) => ("bottom", "b", 0, emu(d)),
+        HfFloat::Top(d) => ("top", "t", inset(d), 0),
+        HfFloat::Bottom(d) => ("bottom", "b", 0, inset(d)),
     };
     let h_align = match line.alignment {
         Alignment::Center => "center",
@@ -516,8 +533,13 @@ mod tests {
                 behind: false,
                 wrap: Wrap::Parallel,
                 contour: false,
+                gap_emu: None,
             })
         );
+        // Word's distL/distR: the room it keeps beside the text.
+        let gap = |tag: &str| placement(&format!("{tag}<wp:wrapSquare wrapText=\"bothSides\"/></wp:anchor>")).gap_emu;
+        assert_eq!(gap("<wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"228600\">"), Some((0, 228_600)));
+        assert_eq!(gap("<wp:anchor distL=\"0\">"), Some((0, WORD_GAP_EMU)));
         let second = logos.pop_front().expect("the second use of rId7");
         assert_eq!((second.h_from, second.x_emu, second.v_from, second.y_emu, second.behind, second.wrap), (AnchorFrame::Page, 914_400, AnchorFrame::Page, 12_700, true, Wrap::TopBottom));
         assert_eq!(found.len(), 1, "a shape without a picture is not a placement");

@@ -81,9 +81,24 @@ pub fn draw_background_picture(cr: &cairo::Context, picture: &BackgroundPicture,
     if painted { mean_rgb(&picture.path, &surf) } else { None }
 }
 
+/// The most pixels a picture may have to be decoded: about 134 MP, a 16384
+/// by 8192 image, which is 512 MiB as RGBA. A 60 KB file can claim far more
+/// (one bit a pixel, deflated), so the size in its header is read first.
+const MAX_PICTURE_PIXELS: u64 = 16384 * 8192;
+
+/// Whether the raster picture at `path` is small enough to decode. A file
+/// whose header cannot be read is left to the decoders to refuse.
+fn within_pixel_limit(path: &str) -> bool {
+    let dims = image::ImageReader::open(path).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.into_dimensions().ok());
+    dims.is_none_or(|(w, h)| u64::from(w) * u64::from(h) <= MAX_PICTURE_PIXELS)
+}
+
 pub fn load_image(path: &str) -> Option<cairo::ImageSurface> {
     let cached = IMAGE_CACHE.with(|cache| cache.borrow().get(path).cloned());
     if let Some(surf) = cached { return Some(surf); }
+    // An SVG has no header the image crate reads, so it passes: `load_svg`
+    // rasterises it to a size of its own choosing.
+    if !within_pixel_limit(path) { return None; }
     if path.ends_with(".png") {
         if let Ok(mut file) = std::fs::File::open(path) {
             if let Ok(surf) = cairo::ImageSurface::create_from_png(&mut file) {
@@ -428,8 +443,19 @@ pub fn document_font_description(
     let mut desc = pango::FontDescription::new();
     desc.set_family(master_font_family(master));
     desc.set_absolute_size(base_pt * 96.0 / 72.0 * pango::SCALE as f64);
+    // Text is drawn at the font's text optical size, as Impress and
+    // PowerPoint draw it. Left unset, pango sets a variable font's `opsz`
+    // axis to the size the text is drawn at, so Adwaita Sans (the GNOME
+    // runtime's Segoe UI) took its tighter display cut above 14 pt: a 48 pt
+    // title came out 6% narrower than Impress's and kept on one line a title
+    // Impress wraps (the CNSC roundtable deck). 14 is the default of the
+    // runtime's variable faces; fonts with no `opsz` axis ignore it.
+    desc.set_variations(Some(TEXT_OPTICAL_SIZE));
     desc
 }
+
+/// The `opsz` slide text is drawn at, whatever its size.
+pub const TEXT_OPTICAL_SIZE: &str = "opsz=14";
 
 /// Put a text box's content into `layout`, styled run by run.
 ///
@@ -2294,6 +2320,16 @@ mod font_tests {
         assert_eq!(desc.weight(), pango::Weight::Normal);
     }
 
+    /// A variable font's optical size stays at its text cut at every
+    /// size, as in Impress, rather than following the size it is drawn at.
+    #[test]
+    fn the_description_pins_the_text_optical_size() {
+        for pt in [12.0, 48.0] {
+            let desc = document_font_description(None, pt);
+            assert_eq!(desc.variations().map(|v| v.to_string()).as_deref(), Some(TEXT_OPTICAL_SIZE));
+        }
+    }
+
     #[test]
     fn the_description_carries_the_size_it_was_asked_for() {
         let desc = document_font_description(None, 18.0);
@@ -2499,5 +2535,40 @@ mod handle_tests {
         let (tx, ty) = at(380.0, 150.0, cw, ch);
         assert_eq!(hit_test_handles(&obj, tx, ty + 7.5, cw, ch), Some(SelectionHandle::TopCenter));
         assert_eq!(hit_test_handles(&obj, tx, ty + 8.5, cw, ch), None);
+    }
+
+    /// A PNG of 60 KB can name 22,000 by 22,000 pixels. Its header is read
+    /// before any decoder allocates for it, and the picture is refused.
+    #[test]
+    fn a_picture_that_claims_too_many_pixels_is_not_decoded() {
+        use crate::canvas::{load_image, within_pixel_limit};
+        fn chunk(kind: &[u8], data: &[u8]) -> Vec<u8> {
+            let mut crc = 0xffff_ffffu32;
+            for b in kind.iter().chain(data) {
+                crc ^= u32::from(*b);
+                for _ in 0..8 {
+                    crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+                }
+            }
+            let mut out = (data.len() as u32).to_be_bytes().to_vec();
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            out.extend_from_slice(&(!crc).to_be_bytes());
+            out
+        }
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&22_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&22_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[1, 0, 0, 0, 0]); // 1 bit, greyscale
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(chunk(b"IHDR", &ihdr));
+        png.extend(chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]));
+        png.extend(chunk(b"IEND", &[]));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("huge.png");
+        std::fs::write(&path, &png).unwrap();
+        let path = path.to_str().unwrap();
+        assert!(!within_pixel_limit(path));
+        assert!(load_image(path).is_none());
     }
 }

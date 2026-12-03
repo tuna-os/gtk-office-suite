@@ -142,6 +142,36 @@ Work in this order; unchecked gates remain requirements, not claims:
   applicable terms before binary analysis; prefer behavioral specifications.
 
 
+## Corpus sheet-name evidence (#1680)
+
+Re-verified on `main` through the existing `Real-file open edit reopen`
+workflow, with no fixture or assertion change. Run
+[46456032542](https://github.com/tuna-os/gtk-office-suite/actions/runs/46456032542)
+(schedule, `main` at `a7693d17`, 2026-11-30) passed `corpus (tables)`, 15
+passed, first attempt, no failures to preserve. The multi-sheet fixture
+`tables/multisheet` has the sheets `Budget` and `Forecast`
+(`interop/build_open_corpus.py`), in three formats:
+
+| Fixture | Result |
+| --- | --- |
+| `tables_multisheet_xlsx` | PASSED |
+| `tables_multisheet_ods` | PASSED |
+| `tables_multisheet_xls` | PASSED |
+
+`tests/gui/test_file_corpus.py` asserts, per fixture: the opened
+`sheet_names` equal the manifest's; Ctrl+G `A10` selects row 9, column 0
+before the edit is typed; after Save As and relaunch, the reopened sheet
+names and cell contents equal the edited document, and the source file
+hash is unchanged. A failed journey keeps its files and `fixture.json`
+with `failed_stage` (`launch`, `open`, `edit`, `undo-redo`, `save-as`,
+`reopen`), which separates a product failure at a stage from a harness
+failure at `launch`. The run's artifact is `file-corpus-tables-46456032542`.
+
+Since `a7693d17`, the only change under `tables`, `tables-core`, `interop`
+or `tests/gui` is #2541 (ODS empty-cell styles). Not run locally: this
+checkout has no Xvfb or dogtail, so the evidence is the CI run and I did
+not inspect the artifact's per-fixture hashes.
+
 ## Work and acceptance
 - [x] Reproduce CSV/ODS/XLS open → edit → Ctrl+S; preserve the original and offer a correctly suffixed Save As when unsupported.
       `TablesCsvSaveSmoke`, `TablesOdsSaveSmoke` and `TablesXlsSaveSmoke` (tests/gui/test_smoke.py; fixtures written by

@@ -132,11 +132,13 @@ jobs:
             tests/test_render_lab_wide_column.py \
             tests/test_render_lab_tall_sheet.py \
             tests/test_render_lab_page_window.py \
+            tests/test_render_lab_unscaled.py \
             tests/test_render_lab_unprinted_headings.py \
             tests/test_render_lab_wrap.py \
             tests/test_pixel_scoreboard.py \
             tests/test_render_lab_locate.py \
             tests/test_render_lab_gtk_icon_race.py \
+            tests/test_render_lab_no_welcome.py \
             tests/test_flatpak_smoke_ink.py \
             tests/test_office_bench.py \
             tests/test_render_real_scope.py \
@@ -238,11 +240,13 @@ jobs:
             tests/test_render_lab_wide_column.py \
             tests/test_render_lab_tall_sheet.py \
             tests/test_render_lab_page_window.py \
+            tests/test_render_lab_unscaled.py \
             tests/test_render_lab_unprinted_headings.py \
             tests/test_render_lab_wrap.py \
             tests/test_pixel_scoreboard.py \
             tests/test_render_lab_locate.py \
             tests/test_render_lab_gtk_icon_race.py \
+            tests/test_render_lab_no_welcome.py \
             tests/test_flatpak_smoke_ink.py \
             tests/test_office_bench.py \
             tests/test_render_real_scope.py \

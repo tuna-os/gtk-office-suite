@@ -1,0 +1,1 @@
+- Letters: text a Word document highlights white (on a white page) is no longer drawn with a yellow highlight; Word and LibreOffice draw nothing there (#1364).

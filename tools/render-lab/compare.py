@@ -118,9 +118,48 @@ def reference_words(lo_path, ref, app):
 # How much more of the sheet our capture must hold than LibreOffice's
 # printed page shows before the page is cut out of it.
 PAGE_WINDOW_OVERFLOW = 1.15
+# A smaller overflow is cut too when the words place the page at our own
+# size (within GREEN_SCALE): a capture holding 14% more columns than the
+# page was scored whole, and its scale read the extra columns as a grid
+# 11% too big (tables/wide-unheaded-deep-sea-stock, #2657). An unsure
+# pairing (k far from 1) still needs the larger overflow.
+PAGE_WINDOW_OVERFLOW_SAME_SIZE = 1.05
 # Words both sides read once each, needed to place the page in ours.
 PAGE_WINDOW_MIN_PAIRS = 4
 PAGE_ROWS_SKEW = 1.15
+
+
+def pair_words(ref_words, our_words):
+    """Positions of words both sides read once: [((rx, ry), (ox, oy)), ...].
+
+    A word counts when it is three letters or more and read exactly once on
+    its side. On screen a right-aligned number can touch the next column's
+    text, so OCR reads "4122026it" where LibreOffice's page has "4122026"
+    (#1948). A reference word with no exact partner therefore pairs with the
+    one token of ours that contains it once; its centre is estimated from
+    the character offset inside that token's box."""
+
+    def once(words):
+        seen = Counter()
+        found = {}
+        for text, x, y, _line, box in words:
+            if len(text) >= 3:
+                seen[text] += 1
+                found[text] = (x, y, box)
+        return {t: v for t, v in found.items() if seen[t] == 1}
+
+    r, o = once(ref_words), once(our_words)
+    pairs = []
+    for t, (rx, ry, _) in r.items():
+        if t in o:
+            pairs.append(((rx, ry), o[t][:2]))
+            continue
+        hits = [(s, v) for s, v in o.items() if t in s and s.count(t) == 1 and s not in r]
+        if len(hits) == 1:
+            s, (_, oy, (left, _top, w, _h)) = hits[0]
+            mid = (s.index(t) + len(t) / 2) / len(s)
+            pairs.append(((rx, ry), (left + w * mid, oy)))
+    return pairs
 
 
 def page_in_capture(ref, ours):
@@ -131,19 +170,11 @@ def page_in_capture(ref, ours):
     the two. Their spread gives the scale between the renderings, the
     median offset then places the page's corners."""
 
-    def once(img):
-        seen = Counter()
-        found = {}
-        for text, x, y, *_ in ocr_pass(img.convert("L"), 2, "11"):
-            if len(text) >= 3:
-                seen[text] += 1
-                found[text] = (x, y)
-        return {t: xy for t, xy in found.items() if seen[t] == 1}
-
     if not shutil.which("tesseract"):
         return None
-    r, o = once(ref), once(ours)
-    pairs = [(r[t], o[t]) for t in r.keys() & o.keys()]
+    pairs = pair_words(
+        ocr_pass(ref.convert("L"), 2, "11"), ocr_pass(ours.convert("L"), 2, "11")
+    )
     if len(pairs) < PAGE_WINDOW_MIN_PAIRS:
         return None
     ratios = []
@@ -184,7 +215,8 @@ def window_to_page(ref, ours, scale):
     right, bottom = min(ours.width, int(round(right))), min(ours.height, int(round(bottom)))
     if right - left < 16 or bottom - top < 16:
         return ref, ours, scale
-    if ours.width <= (right - left) * PAGE_WINDOW_OVERFLOW and ours.height <= (bottom - top) * PAGE_WINDOW_OVERFLOW:
+    overflow = PAGE_WINDOW_OVERFLOW_SAME_SIZE if abs(k - 1.0) <= GREEN_SCALE else PAGE_WINDOW_OVERFLOW
+    if ours.width <= (right - left) * overflow and ours.height <= (bottom - top) * overflow:
         return ref, ours, scale
     return ref, ours.crop((left, top, right, bottom)), k
 
@@ -253,6 +285,21 @@ def align(app, lo_path, ours_path, page_window=False):
             ref = ref.crop((0, 0, shared_w, ref.height))
             ours = ours_ink.crop((0, 0, shared_w, ours_ink.height))
             scale = ours.height / ref.height
+        elif v_complete and not ruled and ref_h_clipped and not ours_h_clipped:
+            # A column wider than the paper is printed cut at the page's
+            # right edge, the rest of it not printed at all; our capture
+            # holds the whole column (#1949: a right-aligned heading in a
+            # 119-character column printed as "Forecast" alone). The rows
+            # are whole on both sides, so their height gives the scale, and
+            # ours is cut where that scale puts the page's edge.
+            # The same ink as the reference's box (fills included), so
+            # both start at the same cell.
+            ours_ink = cells.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+            k = ours_ink.height / ref.height
+            cut = int(round(ref.width * k))
+            if cut < ours_ink.width:
+                ours = ours_ink.crop((0, 0, cut, ours_ink.height))
+                scale = k
     if page_window:
         before = ours.size
         ref, ours, scale = window_to_page(ref, ours, scale)

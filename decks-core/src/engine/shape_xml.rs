@@ -432,6 +432,10 @@ pub(crate) fn inline_scheme_colors(xml: &str, theme: &Theme) -> String {
     const CLOSE: &str = "</a:schemeClr>";
     let mut out = String::with_capacity(xml.len());
     let mut rest = xml;
+    // Whether an end tag may still lie ahead. Once a search to the end of
+    // the part finds none, no later one will: a megabyte of start tags
+    // with no end tag was searched whole for each of them (#2605).
+    let mut closes_ahead = true;
     while let Some(at) = rest.find("<a:schemeClr") {
         out.push_str(&rest[..at]);
         let tail = &rest[at..];
@@ -440,11 +444,10 @@ pub(crate) fn inline_scheme_colors(xml: &str, theme: &Theme) -> String {
             rest = tail;
             break;
         };
-        let end = if tail[..tag_end].ends_with('/') {
-            tag_end + 1
-        } else {
-            tail.find(CLOSE).map_or(tag_end + 1, |e| e + CLOSE.len())
-        };
+        let empty = tail[..tag_end].ends_with('/');
+        let close = if empty || !closes_ahead { None } else { tail.find(CLOSE) };
+        closes_ahead &= empty || close.is_some();
+        let end = close.map_or(tag_end + 1, |e| e + CLOSE.len());
         let element = &tail[..end];
         let root = parse_tree(&format!(r#"<x xmlns:a="a">{element}</x>"#));
         match root.find("x").and_then(|x| first_color(x, theme, None)) {
@@ -475,7 +478,7 @@ fn fill_of(node: &Node, theme: &Theme, placeholder: Option<Color>) -> Option<Fil
                 .child("a:gsLst")?
                 .children_named("a:gs")
                 .filter_map(|gs| {
-                    let pos = gs.attr("pos").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / 100_000.0;
+                    let pos = gs.attr("pos").and_then(crate::engine::file_number).unwrap_or(0.0) / 100_000.0;
                     Some(GradientStop { pos: pos.clamp(0.0, 1.0), color: first_color(gs, theme, placeholder)? })
                 })
                 .collect();
@@ -487,7 +490,7 @@ fn fill_of(node: &Node, theme: &Theme, placeholder: Option<Color>) -> Option<Fil
             let angle = node
                 .child("a:lin")
                 .and_then(|l| l.attr("ang"))
-                .and_then(|v| v.parse::<f64>().ok())
+                .and_then(crate::engine::file_number)
                 .map_or(90.0, |a| a / 60_000.0);
             Some(Fill::Gradient(LinearGradient { stops, angle }))
         }
@@ -545,7 +548,7 @@ fn direct_color_ref(node: &Node) -> Option<super::theme::ColorRef> {
 
 /// A line (`a:ln`): its colour (None = no line) and width in EMU.
 fn line_of(ln: &Node, theme: &Theme, placeholder: Option<Color>) -> (Option<Option<Color>>, Option<f64>) {
-    let width = ln.attr("w").and_then(|v| v.parse::<f64>().ok());
+    let width = ln.attr("w").and_then(crate::engine::file_number);
     let color = match fill_among(ln, theme, placeholder) {
         Some(Fill::None) => Some(None),
         Some(Fill::Solid(c)) => Some(Some(c)),
@@ -561,13 +564,13 @@ fn line_of(ln: &Node, theme: &Theme, placeholder: Option<Color>) -> (Option<Opti
 /// An `a:glow`: its radius (EMU, scaled as a stroke width is), its colour
 /// and the colour's `a:alpha` (100% when unstated). None without a colour.
 fn glow_of(glow: &Node, theme: &Theme, scale: f64) -> Option<super::shape::Glow> {
-    let radius = glow.attr("rad").and_then(|r| r.parse::<f64>().ok()).unwrap_or(0.0) * scale;
+    let radius = glow.attr("rad").and_then(crate::engine::file_number).unwrap_or(0.0) * scale;
     let color = first_color(glow, theme, None)?;
     let alpha = glow
         .children
         .iter()
         .find_map(|c| c.child("a:alpha"))
-        .and_then(|a| a.attr("val")?.parse::<f64>().ok())
+        .and_then(|a| crate::engine::file_number(a.attr("val")?))
         .map_or(1.0, |v| (v / 100_000.0).clamp(0.0, 1.0));
     (radius > 0.0).then_some(super::shape::Glow { radius, color, alpha })
 }
@@ -578,7 +581,7 @@ fn alpha_of(effect: &Node) -> f64 {
         .children
         .iter()
         .find_map(|c| c.child("a:alpha"))
-        .and_then(|a| a.attr("val")?.parse::<f64>().ok())
+        .and_then(|a| crate::engine::file_number(a.attr("val")?))
         .map_or(1.0, |v| (v / 100_000.0).clamp(0.0, 1.0))
 }
 
@@ -586,7 +589,7 @@ fn alpha_of(effect: &Node) -> f64 {
 /// clockwise from right) as an offset, `blurRad` (EMU), the colour and its
 /// alpha; distances scaled as a stroke width is. None without a colour.
 fn shadow_of(shdw: &Node, theme: &Theme, scale: f64) -> Option<super::shape::Shadow> {
-    let num = |k: &str| shdw.attr(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    let num = |k: &str| shdw.attr(k).and_then(crate::engine::file_number).unwrap_or(0.0);
     let (dist, dir) = (num("dist") * scale, (num("dir") / 60_000.0).to_radians());
     let color = first_color(shdw, theme, None)?;
     // `rotWithShape` is true unless stated (CT_OuterShadowEffect).
@@ -710,7 +713,7 @@ fn resolve_sp(sp: &Node, theme: &Theme, scale: f64, group_fill: Option<&Fill>) -
     let round_adj = sppr
         .and_then(|p| p.find("a:gd"))
         .filter(|gd| gd.attr("name") == Some("adj"))
-        .and_then(|gd| gd.attr("fmla")?.strip_prefix("val ")?.trim().parse::<f64>().ok())
+        .and_then(|gd| crate::engine::file_number(gd.attr("fmla")?.strip_prefix("val ")?.trim()))
         .map(|v| v / 100_000.0);
 
     let effects = sppr.and_then(|p| p.child("a:effectLst"));
@@ -818,7 +821,7 @@ pub(crate) fn table_style_bold(xml: &str) -> std::collections::HashMap<String, (
 /// (EMU, default 12700, 1 pt), or an explicit no-line. An edge stating
 /// neither is the style's, `None`.
 fn cell_edge(ln: &Node, theme: &Theme) -> Option<super::table::CellEdge> {
-    let width_pt = ln.attr("w").and_then(|v| v.parse::<f64>().ok()).unwrap_or(12700.0) / 12700.0;
+    let width_pt = ln.attr("w").and_then(crate::engine::file_number).unwrap_or(12700.0) / 12700.0;
     if ln.child("a:noFill").is_some() {
         return Some(super::table::CellEdge { color: None, width_pt });
     }
@@ -838,23 +841,28 @@ pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::H
         .enumerate()
         .filter_map(|(index, frame)| {
             let xfrm = frame.child("p:xfrm")?;
-            let num = |n: Option<&Node>, k: &str| n.and_then(|n| n.attr(k)).and_then(|v| v.parse::<f64>().ok());
+            let num = |n: Option<&Node>, k: &str| n.and_then(|n| n.attr(k)).and_then(crate::engine::file_number);
             let (off, ext) = (xfrm.child("a:off"), xfrm.child("a:ext"));
             let tbl = frame.find("a:tbl")?;
             let tbl_pr = tbl.child("a:tblPr");
             let flag = |k: &str| matches!(tbl_pr.and_then(|p| p.attr(k)), Some("1") | Some("true"));
             let style_id = tbl_pr.and_then(|p| p.child("a:tableStyleId")).map(|n| n.text.trim().to_string());
             let style = style_id.as_deref().and_then(super::table::builtin_style);
-            let col_widths = tbl
+            let col_widths: Vec<f64> = tbl
                 .child("a:tblGrid")
-                .map(|g| g.children_named("a:gridCol").filter_map(|c| c.attr("w")?.parse().ok()).collect())
+                .map(|g| g.children_named("a:gridCol").filter_map(|c| crate::engine::file_number(c.attr("w")?)).collect())
                 .unwrap_or_default();
             let mut row_heights = Vec::new();
             let rows = tbl
                 .children_named("a:tr")
                 .map(|tr| {
-                    row_heights.push(tr.attr("h").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0));
+                    row_heights.push(tr.attr("h").and_then(crate::engine::file_number).unwrap_or(0.0));
+                    // No more cells than the grid has columns. The cells
+                    // past it were never drawn, and the canvas places a
+                    // cell's own edge by its column: one past the grid
+                    // was an index past the end on the first draw (#2605).
                     tr.children_named("a:tc")
+                        .take(col_widths.len())
                         .map(|tc| {
                             let span = |k: &str| tc.attr(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).clamp(1, 1000);
                             let set = |k: &str| matches!(tc.attr(k), Some("1" | "true"));
@@ -883,7 +891,7 @@ pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::H
                                 no_fill: tc.child("a:tcPr").is_some_and(|p| p.child("a:noFill").is_some()),
                                 edges: ["a:lnL", "a:lnR", "a:lnT", "a:lnB"].map(|k| tc.child("a:tcPr").and_then(|p| p.child(k)).and_then(|ln| cell_edge(ln, theme))),
                                 margins: tc.child("a:tcPr").filter(|p| ["marL", "marT", "marR", "marB"].iter().any(|k| p.attr(k).is_some())).map(|p| {
-                                    let m = |k: &str, d: f64| p.attr(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
+                                    let m = |k: &str, d: f64| p.attr(k).and_then(crate::engine::file_number).unwrap_or(d);
                                     (m("marL", 91440.0), m("marT", 45720.0), m("marR", 91440.0), m("marB", 45720.0))
                                 }),
                             }
@@ -936,18 +944,29 @@ pub(crate) fn frame_charts(xml: &str) -> Vec<FrameChart> {
     let root = parse_tree(xml);
     let mut frames = Vec::new();
     root.find_all("p:graphicFrame", &mut frames);
+    // The first descendant that is a chart with a relationship, in
+    // document order. A walk with its own stack, as `find_all` is: what a
+    // graphic frame holds is as deep as its author made it, and recursion
+    // overflowed the thread's stack on 20,000 levels (#2605).
     fn chart_ref(n: &Node) -> Option<&Node> {
-        n.children.iter().find_map(|c| {
-            let local = c.name.rsplit(':').next().unwrap_or(&c.name);
-            if local == "chart" && c.attr("r:id").is_some() { Some(c) } else { chart_ref(c) }
-        })
+        let mut stack = vec![n.children.iter()];
+        while let Some(level) = stack.last_mut() {
+            match level.next() {
+                None => {
+                    stack.pop();
+                }
+                Some(c) if c.name.rsplit(':').next() == Some("chart") && c.attr("r:id").is_some() => return Some(c),
+                Some(c) => stack.push(c.children.iter()),
+            }
+        }
+        None
     }
     frames
         .into_iter()
         .enumerate()
         .filter_map(|(index, frame)| {
             let xfrm = frame.child("p:xfrm")?;
-            let num = |n: Option<&Node>, k: &str| n.and_then(|n| n.attr(k)).and_then(|v| v.parse::<f64>().ok());
+            let num = |n: Option<&Node>, k: &str| n.and_then(|n| n.attr(k)).and_then(crate::engine::file_number);
             let (off, ext) = (xfrm.child("a:off"), xfrm.child("a:ext"));
             let rel_id = chart_ref(frame.child("a:graphic")?)?.attr("r:id")?.to_string();
             Some(FrameChart {
@@ -1019,7 +1038,7 @@ pub(crate) fn sp_geometries(xml: &str) -> Vec<Option<Vec<super::freeform::FreePa
 /// the caller knows: it is left 0.
 pub(super) fn cust_geom(geom: &Node) -> Option<Vec<super::freeform::FreePath>> {
     use super::freeform::{FreePath, PathCmd};
-    let num = |n: &Node, k: &str| n.attr(k).and_then(|v| v.parse::<f64>().ok());
+    let num = |n: &Node, k: &str| n.attr(k).and_then(crate::engine::file_number);
     let mut paths = Vec::new();
     for path in geom.child("a:pathLst")?.children_named("a:path") {
         let mut cmds = Vec::new();
