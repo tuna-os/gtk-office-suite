@@ -1,0 +1,1 @@
+- Letters: Word's horizontal text scale (`w:w`, a run's or its style's) is read and written back, so condensed or stretched text takes the width it does in Word (#2651).
