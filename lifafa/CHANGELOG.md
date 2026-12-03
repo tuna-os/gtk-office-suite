@@ -2,13 +2,6 @@
 
 ## Unreleased
 
-- **Changed: D-Bus through zbus 6** (#2027). zbus 6 drops its blocking
-  API; the calls Lifafa makes from plain threads (GNOME Online Accounts,
-  Evolution Data Server contacts, the settings portal, logind, the
-  launcher badge) now run zbus's async calls to completion on the same
-  thread, and the signal watchers wait on async streams. Nothing a user
-  does changes.
-
 - **Fixed: a message opened from a file can be saved and imported** (#398,
   reported by 3v1n0). In the window of a `.eml` or `.msg` file, or of a
   message attached to another, Save as File and View Source did nothing,
