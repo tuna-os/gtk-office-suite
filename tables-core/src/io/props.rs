@@ -54,7 +54,7 @@ pub struct SheetXlsxProps {
     /// URL, or the place in the workbook for an internal link.
     pub links: Vec<(usize, usize, String)>,
     /// Cells whose shared string is rich text, 0-based `(row, col, runs)`.
-    pub rich_text: Vec<(usize, usize, Vec<crate::sheet::TextRun>)>,
+    pub rich_text: Vec<(usize, usize, std::sync::Arc<[crate::sheet::TextRun]>)>,
     /// Cell notes, 0-based `(row, col, text)`: xlsx's `comments` part,
     /// ODF's `office:annotation`.
     pub notes: Vec<(usize, usize, String)>,
@@ -331,11 +331,17 @@ fn runs_text(xml: &str, run: &str) -> String {
     out
 }
 
+/// What one sheet's link cells may hold, targets included. Each cell of a
+/// linked range gets the target, and a file can name the same wide range
+/// any number of times: the cells past this are left without their link.
+const MAX_LINK_BYTES: usize = 64 << 20;
+
 /// A worksheet's `<hyperlink ref=".." r:id=".."/>` cells, each with its
 /// target: the URL its relationship names, else its `location`. A range
-/// links every cell in it.
+/// links every cell in it, up to [`MAX_LINK_BYTES`] for the sheet.
 pub(super) fn parse_xlsx_hyperlinks(xml: &str, rels: &std::collections::HashMap<String, String>) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
+    let mut room = MAX_LINK_BYTES;
     let Some(block) = xml.split("<hyperlinks>").nth(1) else { return out };
     for tag in block.split("</hyperlinks>").next().unwrap_or("").split("<hyperlink ").skip(1) {
         let tag = tag.split('>').next().unwrap_or("");
@@ -351,8 +357,13 @@ pub(super) fn parse_xlsx_hyperlinks(xml: &str, rels: &std::collections::HashMap<
         if r1.saturating_sub(r0) > 10_000 || c1.saturating_sub(c0) > 1_000 {
             continue;
         }
+        let cost = std::mem::size_of::<(usize, usize, String)>() + target.len();
         for r in r0..=r1.min(crate::sheet::SHEET_MAX_ROWS - 1) {
             for c in c0..=c1.min(crate::sheet::SHEET_MAX_COLS - 1) {
+                if cost > room {
+                    return out;
+                }
+                room -= cost;
                 out.push((r, c, target.clone()));
             }
         }
@@ -417,9 +428,32 @@ const PIXELS_PER_CHAR: f64 = 7.0;
 /// Row heights are stored in points; 96dpi pixels are 0.75pt each.
 const POINTS_PER_PIXEL: f64 = 0.75;
 
+#[cfg(test)]
 fn width_chars_to_pixels(chars: f64) -> f64 {
+    width_chars_to_pixels_with(chars, PIXELS_PER_CHAR)
+}
+
+fn width_chars_to_pixels_with(chars: f64, mdw: f64) -> f64 {
     let w = chars.max(0.0);
-    ((256.0 * w + (128.0 / PIXELS_PER_CHAR).trunc()) / 256.0 * PIXELS_PER_CHAR).trunc()
+    ((256.0 * w + (128.0 / mdw).trunc()) / 256.0 * mdw).trunc()
+}
+
+/// The maximum digit width in pixels of the workbook's default font: the
+/// unit every `<col width>` is measured in. Calibri 11 and Arial 10 are 7 px,
+/// Arial 11 is 8, Arial 12 is 9. Fonts we have no advance for keep 7 px (#1325).
+fn max_digit_width(font: Option<&(String, f64)>) -> f64 {
+    let Some((family, size)) = font else { return PIXELS_PER_CHAR };
+    if !size.is_finite() || *size <= 0.0 {
+        return PIXELS_PER_CHAR;
+    }
+    let digit_em = match family.to_ascii_lowercase().as_str() {
+        "calibri" => 0.507,
+        "arial" | "liberation sans" | "helvetica" => 0.556,
+        "verdana" => 0.636,
+        "times new roman" | "liberation serif" => 0.5,
+        _ => return PIXELS_PER_CHAR,
+    };
+    (size * 96.0 / 72.0 * digit_em).round().clamp(5.0, 20.0)
 }
 
 fn height_points_to_pixels(points: f64) -> f64 {
@@ -516,7 +550,13 @@ pub fn read_sheet_props_from_xlsx(
     let default_font = super::xlsx_styles::default_font(&styles_xml);
     // After the styles: a run's theme colours resolve against the palette
     // they set.
-    let rich_strings = super::xlsx_styles::rich_shared_strings(&zip.optional_part_to_string("xl/sharedStrings.xml", &mut budget));
+    // Shared: every cell that names a rich string points at its one list of
+    // runs. A copy for each cell is the cells times the runs.
+    let rich_strings: Vec<Option<std::sync::Arc<[crate::sheet::TextRun]>>> =
+        super::xlsx_styles::rich_shared_strings(&zip.optional_part_to_string("xl/sharedStrings.xml", &mut budget))
+            .into_iter()
+            .map(|runs| runs.map(Into::into))
+            .collect();
 
     for name in names {
         let Some(part) = parts.get(name) else { continue };
@@ -553,6 +593,7 @@ pub fn read_sheet_props_from_xlsx(
                 .filter(|h| h.is_finite());
         }
 
+        let mdw = max_digit_width(default_font.as_ref());
         if let Some(cols_block) = xml.split("<cols>").nth(1) {
             let cols_block = cols_block.split("</cols>").next().unwrap_or("");
             for tag in cols_block.split("<col ").skip(1) {
@@ -583,7 +624,7 @@ pub fn read_sheet_props_from_xlsx(
                         xml_attr(tag, "width")
                             .and_then(|v| v.parse::<f64>().ok())
                             .filter(|w| w.is_finite() && *w >= 0.0)
-                            .map(width_chars_to_pixels)
+                            .map(|w| width_chars_to_pixels_with(w, mdw))
                     } else {
                         None
                     };
@@ -858,6 +899,18 @@ mod sheet_props_tests {
         assert_eq!(width_chars_to_pixels(12.0), 84.0);
         assert_eq!(width_chars_to_pixels(40.0), 280.0);
         assert_eq!(width_chars_to_pixels(0.0), 0.0);
+    }
+
+    #[test]
+    fn column_widths_scale_with_the_workbooks_default_font() {
+        let mdw = |f: &str, s: f64| max_digit_width(Some(&(f.to_string(), s)));
+        assert_eq!(mdw("Calibri", 11.0), 7.0);
+        assert_eq!(mdw("Arial", 10.0), 7.0);
+        assert_eq!(mdw("Arial", 11.0), 8.0);
+        assert_eq!(mdw("Arial", 12.0), 9.0);
+        assert_eq!(mdw("Unknown Font", 12.0), 7.0);
+        assert_eq!(max_digit_width(None), 7.0);
+        assert_eq!(width_chars_to_pixels_with(40.0, 9.0), 360.0);
     }
 
     #[test]
@@ -1450,8 +1503,13 @@ pub(super) fn read_sheet_props_from_ods_within(
                 // repeated run of empty cells is how ODF says "the rest of
                 // the row/sheet", and styling each would allocate for
                 // cells nobody has.
+                // A short run (a few columns on a few rows) is a styled
+                // block such as a border under a header, not "the rest of
+                // the sheet", so it is styled too; the bound keeps the
+                // allocation small.
                 let has_value = tag.contains("office:value-type=");
-                if has_value || (crepeat == 1 && repeat == 1) {
+                let short_run = crepeat * repeat <= MAX_STYLED_EMPTY_RUN;
+                if has_value || short_run {
                     for column in c..(c + crepeat).min(max_cols) {
                         let style_name = xml_attr(tag, "table:style-name").or_else(|| col_cell_style.get(&column).copied());
                         let Some(x) = style_name.and_then(|n| cell_styles.get(n)) else { continue };
@@ -1476,6 +1534,9 @@ pub(super) fn read_sheet_props_from_ods_within(
     }
     out
 }
+
+/// Largest run of empty cells (columns x rows) that still gets its style.
+const MAX_STYLED_EMPTY_RUN: usize = 16;
 
 #[cfg(test)]
 mod odf_tests {
@@ -1735,6 +1796,31 @@ Due &lt;Friday&gt;</t></r></text></comment>
         assert_eq!(b.style.fill, Some(crate::style::Rgb(0xC6, 0xEF, 0xCE)));
         assert_eq!(b.border.top, BorderStyle::Solid);
         assert_eq!(styles.len(), 2, "the repeated empty run is not expanded: {styles:?}");
+    }
+
+    /// A short run of empty styled cells (a border under a header) keeps
+    /// its style; only long runs are skipped.
+    #[test]
+    fn short_styled_empty_runs_keep_their_border() {
+        use crate::sheet::BorderStyle;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("short.ods");
+        write_ods_fixture(
+            &path,
+            "<office:automatic-styles>\
+             <style:style style:name=\"ce14\" style:family=\"table-cell\">\
+             <style:table-cell-properties fo:border-top=\"0.74pt solid #000000\"/></style:style>\
+             </office:automatic-styles>\
+             <office:body><office:spreadsheet><table:table table:name=\"S\">\
+             <table:table-row>\
+             <table:table-cell table:style-name=\"ce14\" table:number-columns-repeated=\"2\"/>\
+             </table:table-row>\
+             </table:table></office:spreadsheet></office:body>",
+        );
+        let props = read_sheet_props_from_ods(path.to_str().unwrap());
+        let styles = &props["S"].cell_styles;
+        assert_eq!(styles.len(), 2, "{styles:?}");
+        assert_eq!(styles[1].2.border.top, BorderStyle::Solid);
     }
 
     /// A merge is written as a span on its anchor and `covered-table-cell`

@@ -1,0 +1,1 @@
+- Internal: the Lifafa upstream sync leaves upstream's `.github/workflows/` out, so a sync never needs a token with the `workflow` scope (#2245).

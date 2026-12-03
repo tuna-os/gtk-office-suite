@@ -14,11 +14,11 @@ pub(super) fn parse_coords(
     for attr in e.attributes().flatten() {
         if attr.key.as_ref() == k1 {
             if let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                v1 = val.parse::<f64>().ok();
+                v1 = val.parse::<f64>().ok().filter(|v| v.is_finite());
             }
         } else if attr.key.as_ref() == k2 {
             if let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                v2 = val.parse::<f64>().ok();
+                v2 = val.parse::<f64>().ok().filter(|v| v.is_finite());
             }
         }
     }

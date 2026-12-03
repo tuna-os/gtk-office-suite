@@ -1,0 +1,1 @@
+- Letters: three `.odt` files that stopped the app no longer do. A list level written without an end tag and a header table cell with a huge column span each ended the reader, and a table row with a minimum height of millions of points was laid out over pages without end. A row is now at most 600 cm tall (#2600).

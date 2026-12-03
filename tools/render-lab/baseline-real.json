@@ -212,7 +212,7 @@
   "letters/real-opt-out-form-accessible-version": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "letters/real-order-for-service-by-an-alternative-method-or-at": {
     "A": "green",
@@ -297,7 +297,7 @@
   "letters/real-wga-2025-26-cg-02-template-for-notification-of-t": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-2020-deep-sea-stock": {
     "A": "amber",

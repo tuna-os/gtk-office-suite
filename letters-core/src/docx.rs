@@ -844,7 +844,7 @@ fn open_with_chips(path: &str) -> Result<(rdocx::Document, Unwrapped), String> {
     // Controls around a whole table cell or row, which rdocx drops with
     // their cell, come off first: the cell stays, its placeholder text and
     // all.
-    let lifted = lift_cell_controls(&xml);
+    let lifted = crate::docx_controls::lift_cells(&xml);
     let xml = lifted.clone().unwrap_or(xml);
     // A table of contents first: it lifts the paragraphs out of their
     // content control before chips look at controls.
@@ -860,57 +860,6 @@ fn open_with_chips(path: &str) -> Result<(rdocx::Document, Unwrapped), String> {
     }
     let bytes = with_part(&bytes, "word/document.xml", |_| patched.clone())?;
     Ok((rdocx::Document::from_bytes(&bytes).map_err(|e| e.to_string())?, (chips, revisions, text_boxes)))
-}
-
-/// `document_xml` with each content control that wraps a whole table cell
-/// or row (`<w:sdt>…<w:sdtContent><w:tc>…`) replaced by what it holds; None
-/// when there is none. rdocx reads a row's cells and skips a control among
-/// them, so the cell went with it: the tier 2/3 notification form's date and
-/// "Choose an item." cells were missing, and the cells after them moved
-/// left into their columns.
-fn lift_cell_controls(document_xml: &str) -> Option<String> {
-    let mut xml = document_xml.to_string();
-    let mut changed = false;
-    let mut from = 0;
-    let opens = |s: &str, at: usize| [s[at..].find("<w:sdt>"), s[at..].find("<w:sdt ")].into_iter().flatten().min().map(|a| at + a);
-    while let Some(start) = opens(&xml, from) {
-        // Its matching end, counting nested controls.
-        let mut depth = 0usize;
-        let mut at = start;
-        let end = loop {
-            let open = opens(&xml, at + 1);
-            let Some(close) = xml[at + 1..].find("</w:sdt>").map(|a| at + 1 + a) else { break None };
-            match open {
-                Some(o) if o < close => {
-                    depth += 1;
-                    at = o;
-                }
-                _ if depth == 0 => break Some(close + "</w:sdt>".len()),
-                _ => {
-                    depth -= 1;
-                    at = close;
-                }
-            }
-        };
-        let Some(end) = end else { break };
-        let control = &xml[start..end];
-        let content = control.find("<w:sdtContent>").map(|c| c + "<w:sdtContent>".len()).zip(control.rfind("</w:sdtContent>"));
-        match content {
-            Some((c0, c1)) if c0 <= c1 && {
-                let inner = control[c0..c1].trim_start();
-                inner.starts_with("<w:tc>") || inner.starts_with("<w:tc ") || inner.starts_with("<w:tr>") || inner.starts_with("<w:tr ")
-            } =>
-            {
-                let inner = control[c0..c1].to_string();
-                xml.replace_range(start..end, &inner);
-                changed = true;
-                // Look again inside what it held: a cell's own controls.
-                from = start;
-            }
-            _ => from = start + 1,
-        }
-    }
-    changed.then_some(xml)
 }
 
 /// Tabs in run text as Word's `w:tab` elements. rdocx writes a tab as a
@@ -3660,6 +3609,8 @@ fn map_paragraph(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, table_style
                 font_size_hp: size_hp,
                 color,
                 letter_spacing_tw: r.character_spacing().or(eff.spacing).map(|t| t.0).filter(|&t| t != 0),
+                // Word's `w:w` is not read yet (#2530).
+                text_scale_pct: None,
                 // Raised or lowered at its own size: the business
                 // appointment rules' Normal lowers every run half a point,
                 // which LibreOffice makes room for on every line.

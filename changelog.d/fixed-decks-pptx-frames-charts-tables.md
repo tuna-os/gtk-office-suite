@@ -1,0 +1,1 @@
+- Decks: four `.pptx` files that stopped the app now open: a graphic frame nested thousands of levels deep, a chart part made of theme colour tags with no end tags (two minutes for a megabyte), a table row with more cells than its grid has columns, and a NUL byte in chart text (#2605).
