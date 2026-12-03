@@ -132,5 +132,5 @@ async fn dummy_bridge_provisioning_round_trip() {
     // logout both; the bridge forgets them.
     client.logout("pwuser").await.unwrap();
     client.logout("dawuser").await.unwrap();
-    assert!(client.logins().await.unwrap().is_empty());
+    assert_eq!(client.logins().await.unwrap(), Vec::<String>::new(), "no logins yet");
 }
