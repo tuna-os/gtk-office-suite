@@ -28,7 +28,7 @@ use super::placeholders::{inherited_indices, PhKey};
 use super::shape_xml::{first_color, parse_tree, Node, Theme};
 use super::text_body::{Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaStyle, Spacing, TextBody};
 use super::SlideScale;
-use suite_common_core::document::RunStyle;
+use suite_common_core::document::{RunStyle, VertAlign};
 
 /// Spacing as the file states it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,12 +52,17 @@ pub(crate) struct RunProps {
     color: Option<String>,
     /// The Latin typeface, theme references resolved.
     latin: Option<String>,
+    /// `cap`: "all", "small" or "none".
+    cap: Option<String>,
+    /// `baseline`: the run's shift in thousandths of a percent of its
+    /// size, raised above 0 (superscript) and lowered below (subscript).
+    baseline: Option<i32>,
 }
 
 impl RunProps {
     fn over(&mut self, top: &RunProps) {
         macro_rules! take { ($($f:ident),*) => { $( if top.$f.is_some() { self.$f = top.$f.clone(); } )* } }
-        take!(sz, b, i, u, strike, color, latin);
+        take!(sz, b, i, u, strike, color, latin, cap, baseline);
     }
 
     fn of(rpr: &Node, theme: &Theme) -> RunProps {
@@ -73,6 +78,8 @@ impl RunProps {
                 .and_then(|f| first_color(f, theme, None))
                 .map(|c| c.to_hex().to_lowercase()),
             latin: rpr.child("a:latin").and_then(|l| l.attr("typeface")).and_then(|t| theme.typeface(t)),
+            cap: rpr.attr("cap").map(str::to_string),
+            baseline: rpr.attr("baseline").and_then(|v| v.parse().ok()),
         }
     }
 
@@ -87,8 +94,19 @@ impl RunProps {
             // whole numbers dropped up to half a point, so a 19.84 pt run
             // (our 18 pt on an 11-inch page) read back as 19.5 pt.
             font_size_hp: self.sz.map(|s| (s as f64 / 50.0).round() as u16),
+            // The file's own hundredths where they're off the half-point
+            // grid: our 18 pt saved on a 28 cm ODP page is sz="1984", and
+            // rounding that to 20 pt first read it back as 18.14 pt.
+            font_size_cpt: self.sz.filter(|s| !s.is_multiple_of(50)),
             color: self.color.clone(),
             font_family: self.latin.clone(),
+            caps: self.cap.as_deref() == Some("all"),
+            small_caps: self.cap.as_deref() == Some("small"),
+            vert_align: match self.baseline {
+                Some(b) if b > 0 => Some(VertAlign::Superscript),
+                Some(b) if b < 0 => Some(VertAlign::Subscript),
+                _ => None,
+            },
             ..RunStyle::default()
         }
     }
@@ -104,6 +122,7 @@ struct LevelProps {
     indent: Option<f64>,
     bullet: Option<Bullet>,
     spc_bef: Option<RawSpacing>,
+    ln_spc: Option<RawSpacing>,
     spc_aft: Option<RawSpacing>,
     /// `Some(None)` is a `*Tx` element: follow the text.
     bu_font: Option<Option<String>>,
@@ -123,23 +142,23 @@ enum RawBuSize {
 impl LevelProps {
     fn over(&mut self, top: &LevelProps) {
         macro_rules! take { ($($f:ident),*) => { $( if top.$f.is_some() { self.$f = top.$f.clone(); } )* } }
-        take!(algn, mar_l, indent, bullet, spc_bef, spc_aft, bu_font, bu_size, bu_clr);
+        take!(algn, mar_l, indent, bullet, spc_bef, spc_aft, ln_spc, bu_font, bu_size, bu_clr);
         self.run.over(&top.run);
     }
 
     fn of(ppr: &Node, theme: &Theme) -> LevelProps {
-        let num = |k: &str| ppr.attr(k).and_then(|v| v.parse::<f64>().ok());
+        let num = |k: &str| ppr.attr(k).and_then(crate::engine::file_number);
         let spacing = |name: &str| {
             let s = ppr.child(name)?;
             if let Some(p) = s.child("a:spcPts") {
-                return p.attr("val")?.parse().ok().map(RawSpacing::Points);
+                return crate::engine::file_number(p.attr("val")?).map(RawSpacing::Points);
             }
-            s.child("a:spcPct")?.attr("val")?.parse().ok().map(RawSpacing::Percent)
+            crate::engine::file_number(s.child("a:spcPct")?.attr("val")?).map(RawSpacing::Percent)
         };
         let mut bullet = None;
         let (mut bu_font, mut bu_size, mut bu_clr) = (None, None, None);
         for c in &ppr.children {
-            let val = || c.attr("val").and_then(|v| v.parse::<f64>().ok());
+            let val = || c.attr("val").and_then(crate::engine::file_number);
             match c.name.as_str() {
                 "a:buFontTx" => bu_font = Some(None),
                 "a:buFont" => bu_font = Some(c.attr("typeface").and_then(|t| theme.typeface(t))),
@@ -165,6 +184,7 @@ impl LevelProps {
             indent: num("indent"),
             bullet,
             spc_bef: spacing("a:spcBef"),
+            ln_spc: spacing("a:lnSpc"),
             spc_aft: spacing("a:spcAft"),
             bu_font,
             bu_size,
@@ -203,17 +223,20 @@ struct BodyProps {
     /// `a:normAutofit` (Some) or `a:noAutofit`/`a:spAutoFit` (None), when
     /// stated.
     autofit: Option<Option<Autofit>>,
+    /// `numCol` and `spcCol` (EMU), when stated.
+    num_col: Option<u8>,
+    spc_col: Option<f64>,
 }
 
 impl BodyProps {
     fn of(body_pr: Option<&Node>) -> BodyProps {
         let Some(b) = body_pr else { return BodyProps::default() };
-        let num = |k: &str| b.attr(k).and_then(|v| v.parse::<f64>().ok());
+        let num = |k: &str| b.attr(k).and_then(crate::engine::file_number);
         BodyProps {
             anchor: b.attr("anchor").and_then(Anchor::from_drawingml),
             ins: [num("lIns"), num("tIns"), num("rIns"), num("bIns")],
             autofit: if let Some(n) = b.child("a:normAutofit") {
-                let frac = |k: &str| n.attr(k).and_then(|v| v.parse::<f64>().ok()).map(|v| v / 100_000.0);
+                let frac = |k: &str| n.attr(k).and_then(crate::engine::file_number).map(|v| v / 100_000.0);
                 Some(Some(Autofit {
                     font_scale: frac("fontScale").unwrap_or(1.0).clamp(0.01, 1.0),
                     line_reduction: frac("lnSpcReduction").unwrap_or(0.0).clamp(0.0, 0.9),
@@ -223,9 +246,17 @@ impl BodyProps {
             } else {
                 None
             },
+            num_col: b.attr("numCol").and_then(|v| v.parse::<u8>().ok()).map(|n| n.clamp(1, 16)),
+            spc_col: num("spcCol"),
         }
     }
     fn over(&mut self, top: &BodyProps) {
+        if top.num_col.is_some() {
+            self.num_col = top.num_col;
+        }
+        if top.spc_col.is_some() {
+            self.spc_col = top.spc_col;
+        }
         if top.anchor.is_some() {
             self.anchor = top.anchor;
         }
@@ -246,6 +277,8 @@ struct PhText {
     key: PhKey,
     lst: ListStyle,
     body: BodyProps,
+    /// The placeholder's own fill and outline, when it states them.
+    paint: Option<super::shape_xml::SpStyle>,
 }
 
 fn ph_key(sp: &Node) -> Option<PhKey> {
@@ -256,7 +289,7 @@ fn ph_key(sp: &Node) -> Option<PhKey> {
     })
 }
 
-fn placeholder_texts(root: &Node, theme: &Theme) -> Vec<PhText> {
+fn placeholder_texts(root: &Node, theme: &Theme, scale: f64) -> Vec<PhText> {
     let mut sps = Vec::new();
     root.find_all("p:sp", &mut sps);
     sps.into_iter()
@@ -267,6 +300,7 @@ fn placeholder_texts(root: &Node, theme: &Theme) -> Vec<PhText> {
                 key,
                 lst: ListStyle::of(tx.and_then(|t| t.child("a:lstStyle")), theme),
                 body: BodyProps::of(tx.and_then(|t| t.child("a:bodyPr"))),
+                paint: super::shape_xml::placeholder_paint(sp, theme, scale),
             })
         })
         .collect()
@@ -284,17 +318,33 @@ pub(crate) struct Inherited {
 }
 
 impl Inherited {
+    #[cfg(test)]
     pub(crate) fn read(layout_xml: &str, master_xml: &str, theme: &Theme) -> Inherited {
+        Self::read_scaled(layout_xml, master_xml, theme, 1.0)
+    }
+
+    /// As `read`, with placeholder outlines scaled onto the model's slide
+    /// (`scale` is the slide's EMU-to-model factor).
+    pub(crate) fn read_scaled(layout_xml: &str, master_xml: &str, theme: &Theme, scale: f64) -> Inherited {
         let master = parse_tree(master_xml);
         let tx = master.find("p:txStyles");
         let style = |name: &str| ListStyle::of(tx.and_then(|t| t.child(name)), theme);
         Inherited {
-            layout: placeholder_texts(&parse_tree(layout_xml), theme),
-            master: placeholder_texts(&master, theme),
+            layout: placeholder_texts(&parse_tree(layout_xml), theme, scale),
+            master: placeholder_texts(&master, theme, scale),
             title: style("p:titleStyle"),
             body: style("p:bodyStyle"),
             other: style("p:otherStyle"),
         }
+    }
+
+    /// The fill and outline a slide placeholder that states neither is
+    /// drawn with: its layout placeholder's, else its master's.
+    pub(crate) fn paint(&self, key: &PhKey) -> Option<&super::shape_xml::SpStyle> {
+        let lk: Vec<&PhKey> = self.layout.iter().map(|p| &p.key).collect();
+        let mk: Vec<&PhKey> = self.master.iter().map(|p| &p.key).collect();
+        let (l, m) = inherited_indices(key, &lk, &mk);
+        l.and_then(|i| self.layout[i].paint.as_ref()).or_else(|| m.and_then(|i| self.master[i].paint.as_ref()))
     }
 
     /// The list styles and body properties a shape inherits, least
@@ -329,6 +379,7 @@ pub(crate) struct SpText {
     pub runs: Vec<RunProps>,
     pub anchor: Anchor,
     pub insets: Option<Insets>,
+    pub columns: Option<super::text_body::Columns>,
     pub autofit: Option<Autofit>,
 }
 
@@ -340,6 +391,7 @@ impl SpText {
             paras: line_paras.iter().map(|&p| self.paras.get(p).cloned().unwrap_or_default()).collect(),
             anchor: self.anchor,
             insets: self.insets,
+            columns: self.columns,
             autofit: self.autofit,
             placeholder: None,
             // The caller (parse.rs) stamps the slide's own key after this.
@@ -349,9 +401,47 @@ impl SpText {
     }
 }
 
+/// A paragraph's style from its own `a:pPr` alone, scaled onto the
+/// model's slide: a table cell's paragraphs, which inherit no list
+/// style (the table's style speaks only to the text's weight and colour).
+/// Fields this does not read (and any a later change adds) keep their
+/// defaults.
+pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScale) -> ParaStyle {
+    let props = ppr.map(|p| LevelProps::of(p, theme)).unwrap_or_default();
+    let lvl = ppr.and_then(|n| n.attr("lvl")).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(8);
+    let pt = 96.0 / 72.0 * scale.text_factor();
+    let spacing = |s: Option<RawSpacing>| match s {
+        Some(RawSpacing::Points(h)) => Spacing::Units(h / 100.0 * pt),
+        Some(RawSpacing::Percent(v)) => Spacing::Lines(v / 100_000.0),
+        None => Spacing::default(),
+    };
+    let mut st = ParaStyle {
+        marker: MarkerStyle {
+            font: props.bu_font.clone().flatten(),
+            size: props.bu_size.flatten().map(|s| match s {
+                RawBuSize::Pct(v) => MarkerSize::Relative(v / 100_000.0),
+                RawBuSize::Pts(v) => MarkerSize::Points(v / 100.0 * scale.text_factor()),
+            }),
+            color: props.bu_clr.clone().flatten(),
+        },
+        ..ParaStyle::default()
+    };
+    st.align = props.algn.unwrap_or_default();
+    st.level = lvl as u8;
+    st.bullet = props.bullet.clone().unwrap_or_default();
+    st.margin_left = props.mar_l.unwrap_or(0.0) * scale.x;
+    st.indent = props.indent.unwrap_or(0.0) * scale.x;
+    st.space_before = spacing(props.spc_bef);
+    st.space_after = spacing(props.spc_aft);
+    st
+}
+
+/// Whether `sp` is a text box (`p:cNvSpPr txBox="1"`), not a shape.
+fn is_text_box(sp: &Node) -> bool {
+    sp.child("p:nvSpPr").and_then(|n| n.child("p:cNvSpPr")).and_then(|c| c.attr("txBox")).is_some_and(|v| v == "1" || v == "true")
+}
+
 /// The resolved text of every `p:sp` in a slide part, in document order.
-/// `ph_of(n)` is the placeholder key of the nth shape (None for a plain
-/// shape), which the caller already knows.
 pub(crate) fn sp_texts(slide_xml: &str, theme: &Theme, inh: &Inherited, scale: SlideScale) -> Vec<SpText> {
     let root = parse_tree(slide_xml);
     let mut sps = Vec::new();
@@ -370,29 +460,54 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
     let emu = |v: f64| v * scale.x;
     let mut out = SpText {
         anchor: body.anchor.unwrap_or_default(),
-        // A master's plain `a:normAutofit` says "shrink if needed" with
-        // nothing shrunk yet: only a stated scale changes the drawing.
-        autofit: body.autofit.flatten().filter(|a| !a.is_identity()),
-        // Only a placeholder or a box that states its insets gets them;
-        // a plain box keeps the canvas's default so it draws as before.
-        insets: if key.is_some() || body.ins.iter().any(Option::is_some) {
+        // A plain `a:normAutofit` (the slide's, or inherited) says "shrink
+        // if needed": the canvas measures the fit, so a box whose text
+        // overflows shrinks as PowerPoint and Impress shrink it, whether or
+        // not the last editor recorded a scale (the CNSC deck's closing
+        // slide ran past its box at full size).
+        autofit: body.autofit.flatten(),
+        // A placeholder, a box that states its insets, and text on a shape
+        // (an oval, a rectangle: not a text box) get DrawingML's insets,
+        // 0.1" across and 0.05" down where unstated, as PowerPoint and
+        // LibreOffice wrap a shape's text. A plain text box keeps the
+        // canvas's default so it draws as before.
+        insets: if key.is_some() || body.ins.iter().any(Option::is_some) || !is_text_box(sp) {
             let d = [91440.0, 45720.0, 91440.0, 45720.0];
             let i = |n: usize| body.ins[n].unwrap_or(d[n]);
             Some(Insets { left: emu(i(0)), top: i(1) * scale.y, right: emu(i(2)), bottom: i(3) * scale.y })
         } else {
             None
         },
+        columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
         ..SpText::default()
     };
     let Some(tx) = tx else { return out };
+    // The shape style's font reference (`p:style/a:fontRef`): its colour
+    // and its theme font, over the master's text styles and under the
+    // shape's own. A white-on-accent oval states its white only there,
+    // and the master's tx1 would turn its text dark.
+    let font_ref = sp.child("p:style").and_then(|s| s.child("a:fontRef")).map(|f| RunProps {
+        color: first_color(f, theme, None).map(|c| c.to_hex().to_lowercase()),
+        latin: match f.attr("idx") {
+            Some("major") => theme.typeface("+mj-lt"),
+            Some("minor") => theme.typeface("+mn-lt"),
+            _ => None,
+        },
+        ..RunProps::default()
+    });
     let pt = 96.0 / 72.0 * scale.text_factor();
     for p in tx.children_named("a:p") {
         let ppr = p.child("a:pPr");
         let lvl = ppr.and_then(|n| n.attr("lvl")).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(8);
         let mut props = LevelProps::default();
-        for l in &lists {
+        let (own, inherited) = lists.split_last().expect("the shape's own list style");
+        for l in inherited {
             props.over(l.level(lvl));
         }
+        if let Some(f) = &font_ref {
+            props.run.over(f);
+        }
+        props.over(own.level(lvl));
         if let Some(ppr) = ppr {
             props.over(&LevelProps::of(ppr, theme));
         }
@@ -408,6 +523,9 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
             margin_left: emu(props.mar_l.unwrap_or(0.0)),
             indent: emu(props.indent.unwrap_or(0.0)),
             space_before: spacing(props.spc_bef),
+            // Kept as stated, 100% included: a paragraph's 100% overrides
+            // a master's 90% and must say so when it is saved.
+            line_spacing: props.ln_spc.map(|s| spacing(Some(s))),
             space_after: spacing(props.spc_aft),
             marker: MarkerStyle {
                 font: props.bu_font.clone().flatten(),
@@ -417,6 +535,15 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
                 }),
                 color: props.bu_clr.clone().flatten(),
             },
+            // A paragraph with no text is as tall as its end mark: the
+            // level's run properties under its own `a:endParaRPr`.
+            end_run: (!p.children.iter().any(|c| c.name == "a:r" || c.name == "a:fld")).then(|| {
+                let mut run = props.run.clone();
+                if let Some(end) = p.child("a:endParaRPr") {
+                    run.over(&RunProps::of(end, theme));
+                }
+                run.style()
+            }),
         });
         for r in p.children.iter().filter(|c| c.name == "a:r" || c.name == "a:fld") {
             let mut run = props.run.clone();
@@ -428,6 +555,77 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
     }
     out
 }
+
+/// A text shape of a chart's own drawing (`c:userShapes`, a
+/// `cdr:relSizeAnchor`): where it sits as shares of the chart's frame
+/// (left, top, right, bottom), and its text, runs and body resolved as a
+/// slide text box's.
+pub(crate) struct ChartUserText {
+    pub frame: (f64, f64, f64, f64),
+    pub text: String,
+    pub runs: Vec<suite_common_core::document::Run>,
+    pub body: TextBody,
+}
+
+/// The text shapes of a chart drawing part: the labels a chart's author
+/// laid over it, which PowerPoint and Impress draw with the chart (a
+/// doughnut's "5.25%" in its hole, a key beside it).
+pub(crate) fn chart_user_texts(drawing_xml: &str, theme: &Theme, scale: SlideScale) -> Vec<ChartUserText> {
+    use suite_common_core::document::Run;
+    // The chart drawing's shapes are a slide's under another prefix; its
+    // anchors' shares (`cdr:x`, `cdr:y`) keep theirs, whose text the tree
+    // keeps.
+    let mut xml = drawing_xml.to_string();
+    for tag in ["relSizeAnchor", "from", "to", "sp", "nvSpPr", "cNvPr", "cNvSpPr", "spPr", "txBody", "style"] {
+        xml = xml.replace(&format!("<cdr:{tag}"), &format!("<p:{tag}")).replace(&format!("</cdr:{tag}>"), &format!("</p:{tag}>"));
+    }
+    let root = parse_tree(&xml);
+    let mut anchors = Vec::new();
+    root.find_all("p:relSizeAnchor", &mut anchors);
+    let inh = Inherited::default();
+    let mut out = Vec::new();
+    for a in anchors {
+        let share = |end: &str, axis: &str| a.child(end).and_then(|e| e.child(axis)).and_then(|n| crate::engine::file_number(n.text.trim())).map(|v| v.clamp(0.0, 1.0));
+        let (Some(x0), Some(y0), Some(x1), Some(y1)) = (share("p:from", "cdr:x"), share("p:from", "cdr:y"), share("p:to", "cdr:x"), share("p:to", "cdr:y")) else { continue };
+        let Some(sp) = a.find("p:sp") else { continue };
+        let Some(tx) = sp.child("p:txBody") else { continue };
+        let resolved = resolve_sp_text(sp, theme, &inh, scale);
+        let mut runs: Vec<Run> = Vec::new();
+        let mut k = 0usize;
+        let paras: Vec<&Node> = tx.children_named("a:p").collect();
+        for (i, p) in paras.iter().enumerate() {
+            if i > 0 {
+                match runs.last_mut() {
+                    Some(r) => r.text.push('\n'),
+                    None => runs.push(Run { text: "\n".into(), style: RunStyle::default() }),
+                }
+            }
+            for c in &p.children {
+                match c.name.as_str() {
+                    "a:r" | "a:fld" => {
+                        let text: String = c.child("a:t").map(|t| t.text.clone()).unwrap_or_default();
+                        let style = resolved.runs.get(k).map(RunProps::style).unwrap_or_default();
+                        k += 1;
+                        runs.push(Run { text, style });
+                    }
+                    "a:br" => match runs.last_mut() {
+                        Some(r) => r.text.push(super::LINE_BREAK),
+                        None => runs.push(Run { text: super::LINE_BREAK.to_string(), style: RunStyle::default() }),
+                    },
+                    _ => {}
+                }
+            }
+        }
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        if text.trim().is_empty() {
+            continue;
+        }
+        let lines: Vec<usize> = (0..paras.len()).collect();
+        out.push(ChartUserText { frame: (x0, y0, x1, y1), text, runs, body: resolved.body_for(&lines) });
+    }
+    out
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -479,7 +677,7 @@ mod tests {
 
     fn sp(ph: &str, body: &str) -> String {
         format!(
-            r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="x"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{body}</p:txBody></p:sp>"#
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="x"/><p:cNvSpPr txBox="1"/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{body}</p:txBody></p:sp>"#
         )
     }
 
@@ -543,12 +741,48 @@ mod tests {
         assert_eq!((y.font_size_hp, y.bold), (Some(64), false), "the next run is back to the level's defaults");
     }
 
+    /// Office's themes set body text at 90% (`a:lnSpc`), which every
+    /// placeholder inherits; a paragraph's own wins.
+    #[test]
+    fn line_spacing_is_inherited_and_overridden() {
+        let theme = Theme::default();
+        let master = MASTER.replace(
+            r#"<a:lvl1pPr marL="342900" indent="-342900" algn="l">"#,
+            r#"<a:lvl1pPr marL="342900" indent="-342900" algn="l"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc>"#,
+        );
+        let inh = Inherited::read(LAYOUT, &master, &theme);
+        let got = sp_texts(
+            &slide(&sp(r#"<p:ph idx="2"/>"#, r#"<a:p><a:r><a:t>a</a:t></a:r></a:p><a:p><a:pPr><a:lnSpc><a:spcPts val="3000"/></a:lnSpc></a:pPr><a:r><a:t>b</a:t></a:r></a:p>"#)),
+            &theme,
+            &inh,
+            SlideScale::default(),
+        );
+        assert_eq!(got[0].paras[0].line_spacing, Some(Spacing::Lines(0.9)));
+        assert!(matches!(got[0].paras[1].line_spacing, Some(Spacing::Units(u)) if u > 0.0), "{:?}", got[0].paras[1]);
+    }
+
     #[test]
     fn a_plain_text_box_takes_the_other_style_and_no_insets() {
         let got = resolve(&sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>"));
         assert_eq!(got[0].paras[0], ParaStyle::default());
         assert_eq!(got[0].runs[0].style().font_size_hp, Some(36));
         assert_eq!(got[0].insets, None);
+        // Text on a shape (no txBox) wraps inside DrawingML's insets.
+        let shape = sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>").replace(r#"<p:cNvSpPr txBox="1"/>"#, "<p:cNvSpPr/>");
+        assert_eq!(resolve(&shape)[0].insets, Some(Insets { left: 9.6, top: 4.8, right: 9.6, bottom: 4.8 }));
+    }
+
+    #[test]
+    fn a_slide_placeholder_takes_its_layout_placeholders_fill() {
+        let layout = r#"<p:sldLayout xmlns:a="a" xmlns:p="p"><p:cSld><p:spTree>
+<p:sp><p:nvSpPr><p:cNvPr id="2" name="Side"/><p:cNvSpPr/><p:nvPr><p:ph type="body" sz="quarter" idx="14"/></p:nvPr></p:nvSpPr><p:spPr><a:solidFill><a:srgbClr val="2E5E2E"/></a:solidFill></p:spPr></p:sp>
+<p:sp><p:nvSpPr><p:cNvPr id="3" name="Plain"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="13"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>
+</p:spTree></p:cSld></p:sldLayout>"#;
+        let theme = Theme::default();
+        let inh = Inherited::read(layout, MASTER, &theme);
+        let side = inh.paint(&PhKey { ty: "body".into(), idx: Some(14) }).map(|p| p.style.fill);
+        assert_eq!(side, Some(Some(super::super::shape::Color(0x2E, 0x5E, 0x2E))));
+        assert!(inh.paint(&PhKey { ty: "body".into(), idx: Some(13) }).is_none(), "a placeholder that states no paint gives none");
     }
 
     #[test]
@@ -560,6 +794,22 @@ mod tests {
         // The reader drops the leading empty paragraph: lines are paras 1, 2.
         let body = got[0].body_for(&[1, 2]);
         assert_eq!(body.paras.iter().map(|p| p.level).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn an_empty_paragraph_is_as_tall_as_its_end_mark() {
+        let got = resolve(&sp(
+            "",
+            r#"<a:p><a:r><a:rPr sz="2000"/><a:t>a</a:t></a:r></a:p><a:p><a:endParaRPr sz="800"/></a:p><a:p/><a:p><a:r><a:t>b</a:t></a:r></a:p>"#,
+        ));
+        let ends: Vec<_> = got[0].paras.iter().map(|p| p.end_run.as_ref().map(|r| r.font_size_hp)).collect();
+        // A paragraph with text has no end look of its own; an empty one
+        // takes its endParaRPr, or the level's size when it states none.
+        assert_eq!(ends[0], None);
+        assert_eq!(ends[1], Some(Some(16)));
+        assert!(ends[2].is_some(), "an empty paragraph with no endParaRPr still follows its level");
+        assert_ne!(ends[2], Some(Some(40)), "not the run before it");
+        assert_eq!(ends[3], None);
     }
 
     #[test]
@@ -576,14 +826,14 @@ mod tests {
     }
 
     #[test]
-    fn a_shrunk_body_keeps_its_scale_and_a_plain_autofit_is_nothing() {
+    fn a_shrunk_body_keeps_its_scale_and_a_plain_autofit_still_shrinks() {
         let body = |pr: &str| {
             format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="x"/><p:cNvSpPr/><p:nvPr><p:ph idx="2"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody>{pr}<a:lstStyle/><a:p><a:r><a:t>a</a:t></a:r></a:p></p:txBody></p:sp>"#)
         };
         let got = resolve(&(body(r#"<a:bodyPr><a:normAutofit fontScale="62500" lnSpcReduction="20000"/></a:bodyPr>"#)
             + &body(r#"<a:bodyPr><a:normAutofit/></a:bodyPr>"#)));
         assert_eq!(got[0].autofit, Some(Autofit { font_scale: 0.625, line_reduction: 0.2 }));
-        assert_eq!(got[1].autofit, None);
+        assert_eq!(got[1].autofit, Some(Autofit { font_scale: 1.0, line_reduction: 0.0 }), "measured on the canvas, shrunk only on overflow");
         // The sizes themselves are the author's.
         assert_eq!(got[0].runs[0].style().font_size_hp, Some(64));
     }
@@ -610,6 +860,32 @@ mod tests {
         let m = &got[0].paras[1].marker;
         assert_eq!((m.font.as_deref(), m.size), (None, Some(MarkerSize::Points(12.0))));
         assert_eq!(m.color.as_deref(), Some("c00000"), "the colour is still inherited");
+    }
+
+    /// A white-on-accent oval states its white only in its style's
+    /// `a:fontRef`: that sits over the master's text colour, under the
+    /// run's own (the pay-centre innovation deck's call-outs).
+    #[test]
+    fn a_shape_styles_font_reference_colours_its_text() {
+        let theme = super::super::shape_xml::theme(
+            r#"<a:theme xmlns:a="a"><a:themeElements><a:fontScheme name="x">
+               <a:majorFont><a:latin typeface="Heading Face"/></a:majorFont>
+               <a:minorFont><a:latin typeface="Body Face"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#,
+        );
+        let master = MASTER.replace(
+            r#"<a:defRPr sz="1800"/>"#,
+            r#"<a:defRPr sz="1800"><a:solidFill><a:srgbClr val="111111"/></a:solidFill></a:defRPr>"#,
+        );
+        let inh = Inherited::read(LAYOUT, &master, &theme);
+        let styled = r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name="o"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/>
+            <p:style><a:lnRef idx="2"><a:srgbClr val="000000"/></a:lnRef><a:fillRef idx="1"><a:srgbClr val="000000"/></a:fillRef>
+            <a:effectRef idx="0"><a:srgbClr val="000000"/></a:effectRef><a:fontRef idx="major"><a:srgbClr val="FFFFFF"/></a:fontRef></p:style>
+            <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>a</a:t></a:r><a:r><a:rPr><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:rPr><a:t>b</a:t></a:r></a:p></p:txBody></p:sp>"#;
+        let got = sp_texts(&slide(&(styled.to_string() + &sp("", "<a:p><a:r><a:t>c</a:t></a:r></a:p>"))), &theme, &inh, SlideScale::default());
+        assert_eq!(got[0].runs[0].style().color.as_deref(), Some("ffffff"), "the style's, over the master's");
+        assert_eq!(got[0].runs[0].style().font_family.as_deref(), Some("Heading Face"), "idx=major is the heading face");
+        assert_eq!(got[0].runs[1].style().color.as_deref(), Some("00ff00"), "the run's own wins");
+        assert_eq!(got[1].runs[0].style().color.as_deref(), Some("111111"), "a box with no style keeps the master's");
     }
 
     #[test]

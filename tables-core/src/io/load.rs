@@ -3,7 +3,7 @@
 //
 // Split out of io.rs (issue #247).
 
-use super::props::{parse_sheet_qualified_range, read_sheet_props_from_ods, read_sheet_props_from_xlsx};
+use super::props::{parse_sheet_qualified_range, read_sheet_props_from_ods_within, read_sheet_props_from_xlsx};
 
 // io.rs — Spreadsheet file I/O: xlsx/ods/csv/tsv import, xlsx export.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -97,7 +97,14 @@ fn read_xlsx_sheet<RS: std::io::Read + std::io::Seek>(
         reach.0.max(crate::sheet::DEFAULT_ROWS),
         reach.1.max(crate::sheet::DEFAULT_COLS),
     )])?;
-    Ok((calamine::Range::from_sparse(values), calamine::Range::from_sparse(formulas)))
+    // calamine 0.39 refuses a sparse range past its own cell limit
+    // (RUSTSEC-2026-0628); the budget above is the tighter one, so this
+    // only reports what it says.
+    let too_big = |e: calamine::CellLimitExceeded| format!("Cannot read sheet {name}: {e}");
+    Ok((
+        calamine::Range::from_sparse(values).map_err(too_big)?,
+        calamine::Range::from_sparse(formulas).map_err(too_big)?,
+    ))
 }
 
 /// Import a value-only range (xls, or an xlsx without formulas) into the
@@ -144,15 +151,23 @@ fn load_xlsx_ranges_into_engine(
     // writes (#1983). A cell with a formula loads as the formula, any other
     // as its value.
     let (vr0, vc0) = values.start().unwrap_or((0, 0));
+    // A formula over another workbook (`'[1]Sheet'!A1`) can't be
+    // recalculated without it: it loads as the value the file cached for
+    // it, as Excel and Calc show it until the link is updated, rather than
+    // as #REF!. The package scan reports the link as not carried.
+    let live = |f: &String| !f.is_empty() && !names_another_workbook(f);
     for (r, c, cell) in values.used_cells() {
         let (row, col) = (vr0 + r as u32, vc0 + c as u32);
-        if formulas.get_value((row, col)).is_some_and(|f| !f.is_empty()) {
+        if formulas.get_value((row, col)).is_some_and(live) {
             continue;
         }
         put_data(engine, row as usize, col as usize, cell).map_err(|e| format!("import {e}"))?;
     }
     let (fr0, fc0) = formulas.start().unwrap_or((0, 0));
     for (r, c, formula) in formulas.used_cells() {
+        if !live(formula) {
+            continue;
+        }
         let input = if formula.starts_with('=') {
             formula.to_string()
         } else {
@@ -163,6 +178,44 @@ fn load_xlsx_ranges_into_engine(
     }
     engine.evaluate();
     Ok((rows.max(1), cols.max(1)))
+}
+
+/// Whether a formula refers to another workbook: an external reference's
+/// index in brackets (`[1]Sheet1!A1`, `'[2]Q1:Q4'!B2`), outside any string
+/// and not after a name, where brackets index a table's column
+/// (`Sales[2024]`).
+fn names_another_workbook(formula: &str) -> bool {
+    let b = formula.as_bytes();
+    let mut in_string = false;
+    for i in 0..b.len() {
+        match b[i] {
+            b'"' => in_string = !in_string,
+            b'[' if !in_string => {
+                let after_name = i > 0 && (b[i - 1].is_ascii_alphanumeric() || matches!(b[i - 1], b'_' | b'.' | b']' | b'['));
+                let digits = b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+                if !after_name && digits > 0 && b.get(i + 1 + digits) == Some(&b']') {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A file's merges, each cut to the part of it inside `sheet`, as a merge
+/// made in the app must be (`controller::ops`, `Op::Merge`). A file can
+/// state a merge of the whole grid in forty bytes, and the writer, the
+/// export and the used range walk every cell a merge covers: the sheet
+/// opened, and the first save ran out of memory. A merge left with one
+/// cell is no merge.
+fn merges_within(sheet: &SheetModel, merges: &[(usize, usize, usize, usize)]) -> Vec<(usize, usize, usize, usize)> {
+    merges
+        .iter()
+        .filter(|(r, c, _, _)| *r < sheet.rows && *c < sheet.cols)
+        .map(|&(r, c, rows, cols)| (r, c, rows.min(sheet.rows - r), cols.min(sheet.cols - c)))
+        .filter(|&(_, _, rows, cols)| rows > 1 || cols > 1)
+        .collect()
 }
 
 /// `.xlsb` is a binary container, not the XML package the xlsx reader
@@ -223,24 +276,96 @@ pub fn load_file_into_engine(
                 .map_err(|e| format!("Cannot read formulas: {}", e))?;
             load_xlsx_ranges_into_engine(&range, &super::odf_formula::a1_formulas(&formulas), engine)
         }
-        "csv" | "tsv" => {
-            let content =
-                std::fs::read_to_string(path).map_err(|e| format!("Cannot read file: {}", e))?;
-            let delim = if ext == "tsv" { '\t' } else { ',' };
-            let records = parse_delimited(&content, delim);
-            let mut max_cols = 0usize;
-            for (r, cols) in records.iter().enumerate() {
-                max_cols = max_cols.max(cols.len());
-                for (c, val) in cols.iter().enumerate() {
-                    engine.put_cell_text(r, c, val)
-                        .map_err(|e| format!("import {e}"))?;
-                }
-            }
-            engine.evaluate();
-            Ok((records.len().max(1), max_cols.max(1)))
-        }
+        // The name says which delimiter; only a file misnamed as a workbook
+        // has its delimiter guessed (load_text_workbook).
+        "csv" | "tsv" => load_delimited_into_engine(path, Some(if ext == "tsv" { '\t' } else { ',' }), engine),
         _ => Err(format!("Unsupported format: .{}", ext)),
     }
+}
+
+/// Load a delimited text file into the engine: comma-separated unless
+/// `delim` says otherwise or, with none given, the first line is plainly
+/// tab- or semicolon-separated. Text that is not UTF-8 is read as Latin-1,
+/// as the GOV.UK statistics CSVs are (ISO-8859-1).
+fn load_delimited_into_engine(
+    path: &str,
+    delim: Option<char>,
+    engine: &mut TablesEngine,
+) -> Result<(usize, usize), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read file: {}", e))?;
+    let content = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => e.into_bytes().iter().map(|&b| b as char).collect(),
+    };
+    let delim = delim.unwrap_or_else(|| guess_delimiter(&content));
+    let records = parse_delimited(&content, delim);
+    let mut max_cols = 0usize;
+    for (r, cols) in records.iter().enumerate() {
+        max_cols = max_cols.max(cols.len());
+        for (c, val) in cols.iter().enumerate() {
+            engine
+                .put_cell_text(r, c, val)
+                .map_err(|e| format!("import {e}"))?;
+        }
+    }
+    engine.evaluate();
+    Ok((records.len().max(1), max_cols.max(1)))
+}
+
+/// The delimiter a text table's first record uses most, outside quoted
+/// fields: comma, tab or semicolon, comma when none. A header such as
+/// `"Tags (a; b; c)",Count` is comma-separated.
+fn guess_delimiter(content: &str) -> char {
+    let mut counts = [0usize; 3];
+    let mut quoted = false;
+    for ch in content.chars() {
+        match ch {
+            '"' => quoted = !quoted,
+            '\n' | '\r' if !quoted => break,
+            ',' if !quoted => counts[0] += 1,
+            '\t' if !quoted => counts[1] += 1,
+            ';' if !quoted => counts[2] += 1,
+            _ => {}
+        }
+    }
+    let delims = [',', '\t', ';'];
+    let best = (0..3).max_by_key(|&i| (counts[i], i == 0)).unwrap_or(0);
+    if counts[best] == 0 { ',' } else { delims[best] }
+}
+
+/// What a file holds, by its first bytes, whatever its name says.
+#[derive(Debug, PartialEq)]
+enum Content {
+    /// A zip package: xlsx, xlsm or ods.
+    Zip,
+    /// An OLE compound file: a legacy .xls.
+    Ole,
+    /// Anything else, read as delimited text.
+    Text,
+}
+
+fn sniff(path: &str) -> Option<Content> {
+    use std::io::Read;
+    let mut head = [0u8; 512];
+    let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
+    let head = &head[..n];
+    Some(if head.starts_with(b"PK\x03\x04") {
+        Content::Zip
+    } else if head.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
+        Content::Ole
+    } else if head.iter().find(|b| !b.is_ascii_whitespace()).is_none_or(|&b| b == b'<') {
+        // Empty, or markup (an HTML error page saved under the download's
+        // name, a flat XML document): not a table of text, so the file is
+        // opened as its name says and fails there with a load error.
+        return None;
+    } else if head.iter().any(|&b| b == 0 || (b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0c))) {
+        // Binary: a corrupt, truncated or zero-filled download. Opened as
+        // its name says, it fails with a load error rather than showing a
+        // sheet of junk that a save would write over the file.
+        return None;
+    } else {
+        Content::Text
+    })
 }
 
 /// Parse CSV/TSV text into records of fields, following RFC 4180 (#1979):
@@ -506,17 +631,22 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
                     sheet.cell_protections[*r][*c] = x.protection.clone();
                 }
             }
+            for (r, c, target) in &props.links {
+                if *r < sheet.rows && *c < sheet.cols {
+                    sheet.links.insert((*r, *c), target.clone());
+                }
+            }
+            for (r, c, runs) in &props.rich_text {
+                if *r < sheet.rows && *c < sheet.cols {
+                    sheet.rich_text.insert((*r, *c), runs.clone());
+                }
+            }
             for (r, c, note) in &props.notes {
                 if *r < sheet.rows && *c < sheet.cols {
                     sheet.notes[*r][*c] = Some(note.clone());
                 }
             }
-            sheet.merges = props
-                .merges
-                .iter()
-                .copied()
-                .filter(|(r, c, _, _)| *r < sheet.rows && *c < sheet.cols)
-                .collect();
+            sheet.merges = merges_within(&sheet, &props.merges);
             sheet.protection = props.protection.clone();
         }
         sheets.push(sheet);
@@ -538,7 +668,11 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
         if name == "_xlnm.Print_Area" {
             if let Some((sheet_name, r0, c0, r1, c1)) = parse_sheet_qualified_range(formula) {
                 if let Some(sheet) = sheets.iter_mut().find(|s| s.name == sheet_name) {
-                    sheet.print_area = Some((r0, c0, r1, c1));
+                    // Inside the sheet, as a merge is (`merges_within`):
+                    // the export walks every cell of it.
+                    if r0 < sheet.rows && c0 < sheet.cols {
+                        sheet.print_area = Some((r0, c0, r1.min(sheet.rows - 1), c1.min(sheet.cols - 1)));
+                    }
                 }
             }
             continue;
@@ -557,6 +691,11 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
     for (owner, spec) in super::read_charts_detailed(path, &sheets).0 {
         if let Some(sheet) = sheets.iter_mut().find(|s| s.name == owner) {
             sheet.charts.push(spec);
+        }
+    }
+    for (owner, picture) in super::read_pictures(path, &sheets) {
+        if let Some(sheet) = sheets.iter_mut().find(|s| s.name == owner) {
+            sheet.pictures.push(picture);
         }
     }
     for (owner, rule) in super::read_cond_rules_detailed(path).0 {
@@ -586,6 +725,16 @@ pub fn load_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>), Stri
         .and_then(|extension| extension.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    // A file is read as what it holds when its name says otherwise, as
+    // LibreOffice does: a GOV.UK statistics download served as .xlsx is a
+    // Latin-1 CSV, and opened as a workbook it showed nothing at all.
+    let workbook = matches!(extension.as_str(), "xlsx" | "xlsm" | "xls" | "ods");
+    match (sniff(path), extension.as_str()) {
+        (Some(Content::Text), _) if workbook => return load_text_workbook(path),
+        (Some(Content::Ole), ext) if ext != "xls" && workbook => return load_xls_workbook(path),
+        (Some(Content::Zip), "xls") => return load_xlsx_workbook(path),
+        _ => {}
+    }
     match extension.as_str() {
         "xlsb" => Err(XLSB_UNSUPPORTED.to_string()),
         "xlsx" | "xlsm" => load_xlsx_workbook(path),
@@ -593,6 +742,36 @@ pub fn load_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>), Stri
         "ods" => load_ods_workbook(path),
         _ => load_single_sheet(path),
     }
+}
+
+/// Whether `load_workbook` reads `path` as delimited text: a .csv or .tsv,
+/// or text named as a workbook. Such a file carries no column widths, so
+/// Tables sizes its columns to their contents as Calc's CSV import does.
+pub fn is_delimited_text(path: &str) -> bool {
+    let extension = std::path::Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match extension.as_str() {
+        "csv" | "tsv" => true,
+        "xlsx" | "xlsm" | "xls" | "ods" => sniff(path) == Some(Content::Text),
+        _ => false,
+    }
+}
+
+/// A delimited text file named as a workbook, as one sheet.
+fn load_text_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>), String> {
+    use crate::sheet::{DEFAULT_COLS, DEFAULT_ROWS};
+    let mut engine = TablesEngine::new(DEFAULT_ROWS, DEFAULT_COLS)?;
+    let (rows, cols) = load_delimited_into_engine(path, None, &mut engine)?;
+    engine.rows = engine.rows.max(rows);
+    engine.cols = engine.cols.max(cols);
+    crate::sheet::check_cell_budget([("Sheet1", engine.rows, engine.cols)])?;
+    let sheet_id = engine.sheet_id_at(0).unwrap_or(0);
+    let mut sheet = SheetModel::new("Sheet1", engine.rows, engine.cols, sheet_id);
+    sheet.sync_from_engine(&engine);
+    Ok((engine, vec![sheet]))
 }
 
 /// Fallback for formats that carry a single unnamed table (csv/tsv).
@@ -709,7 +888,8 @@ pub fn load_ods_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>), 
     // Indices are clamped to this grid for the same reason as there: the
     // sheet is sized from its cell content, and a file can legally name a
     // width for a column past the last one holding data.
-    let props = read_sheet_props_from_ods(path);
+    let sizes = sheets.iter().map(|s| (s.name.clone(), (s.rows, s.cols))).collect();
+    let props = read_sheet_props_from_ods_within(path, Some(&sizes));
     for sheet in &mut sheets {
         let Some(p) = props.get(&sheet.name) else { continue };
         if let Some(setup) = &p.page_setup {
@@ -723,17 +903,18 @@ pub fn load_ods_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>), 
                 sheet.col_widths[c] = px;
             }
         }
+        sheet.fit_rows = p.fit_rows.iter().copied().filter(|&r| r < sheet.rows).collect();
         for (&r, &px) in &p.row_heights {
             if r < sheet.row_heights.len() {
                 sheet.row_heights[r] = px;
             }
         }
-        sheet.merges = p
-            .merges
-            .iter()
-            .copied()
-            .filter(|(r, c, _, _)| *r < sheet.rows && *c < sheet.cols)
-            .collect();
+        sheet.merges = merges_within(sheet, &p.merges);
+        // Rows and columns the file hides (`table:visibility`), as Calc
+        // draws them: a collapsed row or column takes no space. ods has no
+        // autofilter definition here, so every hide is a manual one.
+        *sheet.hidden_rows_manual = p.hidden_rows.iter().copied().filter(|&r| r < sheet.rows).collect();
+        *sheet.hidden_cols = p.hidden_cols.iter().copied().filter(|&c| c < sheet.cols).collect();
         // Number formats, cell styles, borders and cell protection, as the
         // xlsx reader applies them, and the sheet's protection (TBL-005).
         for (r, c, x) in &p.cell_styles {
@@ -745,6 +926,11 @@ pub fn load_ods_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>), 
             }
         }
         sheet.protection = p.protection.clone();
+        for (r, c, target) in &p.links {
+            if *r < sheet.rows && *c < sheet.cols {
+                sheet.links.insert((*r, *c), target.clone());
+            }
+        }
         for (r, c, note) in &p.notes {
             if *r < sheet.rows && *c < sheet.cols {
                 sheet.notes[*r][*c] = Some(note.clone());
@@ -791,6 +977,12 @@ mod tests {
     use super::*;
     use calamine::Cell;
 
+    /// A range from its cells; the tests' handful never meets calamine's
+    /// cell limit.
+    fn sparse<T: calamine::CellType>(cells: Vec<Cell<T>>) -> calamine::Range<T> {
+        calamine::Range::from_sparse(cells).expect("a few cells are under calamine's limit")
+    }
+
     /// Build source OOXML directly so import behavior is independent of our
     /// exporter (in particular its protection defaults and blank-cell policy).
     fn protection_fixture(styles: &str, sheets: &[(&str, &str)]) -> tempfile::TempPath {
@@ -825,6 +1017,25 @@ mod tests {
         }
         zip.finish().unwrap();
         path
+    }
+
+    /// A formula over another workbook opens as the value the file cached
+    /// for it, not #REF!; a formula over this workbook still recalculates,
+    /// and a table's column named by a number isn't taken for a link.
+    #[test]
+    fn a_formula_over_another_workbook_keeps_its_cached_value() {
+        let styles = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="1"><xf/></cellXfs></styleSheet>"#;
+        let body = r#"<sheetData><row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>SUM('[1]1:34'!E5)</f><v>1051</v></c><c r="C1"><f>[2]Sheet1!A1*2</f><v>7</v></c><c r="D1"><f>A1*3</f><v>0</v></c></row></sheetData>"#;
+        let path = protection_fixture(styles, &[("Sheet1", body)]);
+        let (engine, _) = load_xlsx_workbook(path.to_str().unwrap()).unwrap();
+        assert_eq!(engine.cell_at(0, 0, 1), "1051");
+        assert_eq!(engine.cell_at(0, 0, 2), "7");
+        assert_eq!(engine.cell_at(0, 0, 3), "6", "a formula over this workbook recalculates");
+        assert!(names_another_workbook("SUM('[1]1:34'!E4)"));
+        assert!(names_another_workbook("=[12]Data!B2+1"));
+        assert!(!names_another_workbook("SUM(Sales[2024])"));
+        assert!(!names_another_workbook("Sales[[#This Row],[Q1]]"));
+        assert!(!names_another_workbook(r#"CONCAT("[1]", A1)"#));
     }
 
     #[test]
@@ -1033,14 +1244,13 @@ mod tests {
     /// A single-sheet workbook retains the sheet name and all cell values.
     #[test]
     fn build_named_workbook_single_sheet_round_trips() {
-        use calamine::Range;
         // Cell::new takes (u32 row, u32 col) position.
         let cells = vec![
             Cell::new((0, 0), Data::String("hello".into())),
             Cell::new((0, 1), Data::Float(42.0)),
             Cell::new((1, 0), Data::Bool(true)),
         ];
-        let range = Range::from_sparse(cells);
+        let range = sparse(cells);
 
         let result = build_named_workbook(vec![("Alpha".into(), range)]);
         assert!(result.is_ok(), "single-sheet workbook should succeed");
@@ -1061,8 +1271,7 @@ mod tests {
     /// formula. A number stays a number.
     #[test]
     fn text_that_looks_like_a_number_stays_text() {
-        use calamine::Range;
-        let range = Range::from_sparse(vec![
+        let range = sparse(vec![
             Cell::new((0, 0), Data::String("1041".into())),
             Cell::new((0, 1), Data::String("TRUE".into())),
             Cell::new((0, 2), Data::String("=A1+1".into())),
@@ -1088,12 +1297,11 @@ mod tests {
     /// correct names and cell data — none of sheet-1's cells bleed into sheet-2.
     #[test]
     fn build_named_workbook_two_sheets_isolated() {
-        use calamine::Range;
 
-        let range1 = Range::from_sparse(vec![
+        let range1 = sparse(vec![
             Cell::new((0, 0), Data::String("sheet1-cell".into())),
         ]);
-        let range2 = Range::from_sparse(vec![
+        let range2 = sparse(vec![
             Cell::new((0, 0), Data::String("sheet2-cell".into())),
         ]);
 
@@ -1122,9 +1330,8 @@ mod tests {
     /// immediately after loading without first calling set_active_sheet.
     #[test]
     fn build_named_workbook_active_sheet_is_zero_after_build() {
-        use calamine::Range;
-        let r1 = Range::from_sparse(vec![Cell::new((0, 0), Data::Int(1))]);
-        let r2 = Range::from_sparse(vec![Cell::new((0, 0), Data::Int(2))]);
+        let r1 = sparse(vec![Cell::new((0, 0), Data::Int(1))]);
+        let r2 = sparse(vec![Cell::new((0, 0), Data::Int(2))]);
         let (engine, _sheets) =
             build_named_workbook(vec![("S1".into(), r1), ("S2".into(), r2)]).unwrap();
         // Must read sheet 0's value without an explicit set_active_sheet call.
@@ -1189,6 +1396,41 @@ mod tests {
         let names: Vec<&str> = sheets.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, ["Accounts"]);
         assert_eq!(engine.cell(0, 1), "42");
+    }
+
+    /// A row or column Calc hides (`table:visibility="collapse"`) opens
+    /// hidden: the reader ignored it, so a sheet's collapsed working rows
+    /// all showed (render-real `2020-deep-sea-stock`).
+    #[test]
+    fn an_ods_opens_with_its_hidden_rows_and_columns_hidden() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hidden.ods");
+        let cell = |v: &str| format!(r#"<table:table-cell office:value-type="string"><text:p>{v}</text:p></table:table-cell>"#);
+        let row = |vis: &str, v: &str| format!(r#"<table:table-row{vis}>{}{}{}</table:table-row>"#, cell(v), cell(v), cell(v));
+        let content = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3">
+<office:body><office:spreadsheet><table:table table:name="S">
+<table:table-column/><table:table-column table:visibility="collapse"/><table:table-column/>
+{}{}{}</table:table></office:spreadsheet></office:body></office:document-content>"#,
+            row("", "a"),
+            row(r#" table:visibility="collapse""#, "b"),
+            row("", "c"),
+        );
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("mimetype", stored).unwrap();
+        zip.write_all(b"application/vnd.oasis.opendocument.spreadsheet").unwrap();
+        zip.start_file("META-INF/manifest.xml", stored).unwrap();
+        zip.write_all(br#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#).unwrap();
+        zip.start_file("content.xml", stored).unwrap();
+        zip.write_all(content.as_bytes()).unwrap();
+        zip.finish().unwrap();
+        let (_, sheets) = load_ods_workbook(path.to_str().unwrap()).expect("the workbook opens");
+        let s = &sheets[0];
+        assert!(s.is_row_hidden(1) && !s.is_row_hidden(0) && !s.is_row_hidden(2));
+        assert!(s.is_col_hidden(1) && !s.is_col_hidden(0) && !s.is_col_hidden(2));
     }
 
     /// Calc's sheet protection opens protected, with its selection and
@@ -1522,14 +1764,14 @@ mod tests {
     #[test]
     fn range_extent_measures_position_not_size() {
         use calamine::{Cell, Range};
-        let lone_corner = Range::from_sparse(vec![Cell::new((3, 3), Data::Int(1))]);
+        let lone_corner = sparse(vec![Cell::new((3, 3), Data::Int(1))]);
         assert_eq!(lone_corner.height(), 1, "the range itself is 1x1 ...");
         assert_eq!(range_extent(&lone_corner), (4, 4), "... but needs a 4x4 grid");
 
-        let from_origin = Range::from_sparse(vec![Cell::new((0, 0), Data::Int(1))]);
+        let from_origin = sparse(vec![Cell::new((0, 0), Data::Int(1))]);
         assert_eq!(range_extent(&from_origin), (1, 1));
 
-        let empty: Range<Data> = Range::from_sparse(vec![]);
+        let empty: Range<Data> = sparse(vec![]);
         assert_eq!(range_extent(&empty), (0, 0), "an empty range needs no grid");
     }
 
@@ -1588,9 +1830,9 @@ mod tests {
     #[test]
     fn a_workbook_larger_than_the_default_grid_keeps_its_size() {
         use crate::sheet::DEFAULT_ROWS;
-        use calamine::{Cell, Range};
+        use calamine::Cell;
         let tall = DEFAULT_ROWS + 40;
-        let range = Range::from_sparse(vec![
+        let range = sparse(vec![
             Cell::new((0, 0), Data::String("top".into())),
             Cell::new((tall as u32 - 1, 0), Data::String("bottom".into())),
         ]);

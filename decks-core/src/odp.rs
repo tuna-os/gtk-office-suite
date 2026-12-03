@@ -172,7 +172,7 @@ fn parse_transform(v: &str, w: f64, h: f64) -> Option<(f64, f64, f64)> {
     for (name, args) in transform_terms(v)? {
         match (name.as_str(), args.len()) {
             ("rotate", 1) => {
-                let a: f64 = args[0].parse().ok()?;
+                let a = crate::engine::file_number(&args[0])?;
                 (px, py) = rotate_point(a, px, py);
                 angle += a;
             }
@@ -457,6 +457,27 @@ pub(crate) struct GraphicStyles {
     clips: Vec<String>,
 }
 
+/// `style` with its shadow as LibreOffice keeps one: fixed to the page. A
+/// shadow that turns with its shape (pptx `rotWithShape`, the default) has
+/// its offset in the shape's frame; turned by the shape's `rotation`
+/// (degrees, clockwise) it is the page offset that draws the same (#2335).
+fn page_fixed_shadow(style: &crate::engine::shape::ShapeStyle, rotation: f64) -> std::borrow::Cow<'_, crate::engine::shape::ShapeStyle> {
+    match style.shadow {
+        Some(sh) if sh.rotate_with_shape => {
+            let (sin, cos) = rotation.to_radians().sin_cos();
+            let mut s = style.clone();
+            s.shadow = Some(crate::engine::shape::Shadow {
+                dx: sh.dx * cos - sh.dy * sin,
+                dy: sh.dx * sin + sh.dy * cos,
+                rotate_with_shape: false,
+                ..sh
+            });
+            std::borrow::Cow::Owned(s)
+        }
+        _ => std::borrow::Cow::Borrowed(style),
+    }
+}
+
 impl GraphicStyles {
     fn new(prefix: &str, deck: &Deck) -> Self {
         GraphicStyles {
@@ -519,9 +540,21 @@ impl GraphicStyles {
                     ),
                     None => String::new(),
                 };
+                let shadow = match s.shadow {
+                    Some(sh) => format!(
+                        " draw:shadow=\"visible\" draw:shadow-offset-x=\"{}pt\" draw:shadow-offset-y=\"{}pt\" \
+                         draw:shadow-color=\"#{}\" draw:shadow-opacity=\"{}%\" loext:shadow-blur=\"{}pt\"",
+                        snap(page_x(sh.dx)),
+                        snap(page_x(sh.dy)),
+                        sh.color.to_hex().to_lowercase(),
+                        (sh.alpha * 100.0).round(),
+                        snap(page_x(sh.blur))
+                    ),
+                    None => String::new(),
+                };
                 format!(
                     "<style:style style:name=\"{}{}\" style:family=\"graphic\">\
-                     <style:graphic-properties {fill} {stroke}{glow}/></style:style>",
+                     <style:graphic-properties {fill} {stroke}{glow}{shadow}/></style:style>",
                     self.prefix,
                     i + 1
                 )
@@ -596,7 +629,7 @@ fn shapes_xml(
                     } else {
                         graphics.text.paragraphs(body, &inner)
                     };
-                    let gs = graphics.name_of(&frame.style);
+                    let gs = graphics.name_of(&page_fixed_shadow(&frame.style, *rotation));
                     let geom = enhanced_geometry(&frame.kind);
                     pages.push_str(&format!(
                         "<draw:custom-shape draw:style-name=\"{gs}\" {}>{paras}{geom}</draw:custom-shape>",
@@ -690,7 +723,7 @@ fn shapes_xml(
                 SlideObject::Shape { kind, x, y, w, h, rotation, style } => {
                     use crate::engine::shape::ShapeKind;
                     let at = geometry(*x, *y, *w, *h, *rotation);
-                    let gs = graphics.name_of(style);
+                    let gs = graphics.name_of(&page_fixed_shadow(style, *rotation));
                     pages.push_str(&match kind {
                         ShapeKind::Rect => format!("<draw:rect draw:style-name=\"{gs}\" {at}/>"),
                         ShapeKind::RoundRect { radius } => format!(
@@ -1166,7 +1199,7 @@ pub(crate) fn parse_length_pt(v: &str) -> Option<f64> {
     let v = v.trim();
     let split = v.find(|c: char| c.is_ascii_alphabetic())?;
     let (num, unit) = v.split_at(split);
-    let n: f64 = num.parse().ok()?;
+    let n = crate::engine::file_number(num)?;
     Some(match unit {
         "pt" => n,
         "cm" => n * 72.0 / 2.54,
@@ -1276,7 +1309,7 @@ fn freeform_paths(e: &quick_xml::events::BytesStart) -> Option<Vec<crate::engine
     if !matches!(ty.as_str(), "non-primitive" | "ooxml-non-primitive") {
         return None;
     }
-    let view: Vec<f64> = attr(e, "svg:viewBox")?.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+    let view: Vec<f64> = attr(e, "svg:viewBox")?.split_whitespace().filter_map(crate::engine::file_number).collect();
     let [_, _, vw, vh] = view.as_slice() else { return None };
     crate::engine::freeform::from_enhanced_path(&attr(e, "draw:enhanced-path")?, *vw, *vh)
 }
@@ -1651,7 +1684,7 @@ fn parse_pages(
     let mut paras: Vec<crate::engine::ParaStyle> = Vec::new();
     let body_of = |frame_style: &Option<String>, paras: &mut Vec<crate::engine::ParaStyle>| {
         let (anchor, insets) = text_defs.frame(frame_style.as_deref(), scale);
-        crate::engine::TextBody { paras: std::mem::take(paras), anchor, insets, autofit: None, placeholder: None, placeholder_key: None, frame: None }
+        crate::engine::TextBody { paras: std::mem::take(paras), anchor, insets, autofit: None, placeholder: None, placeholder_key: None, frame: None, columns: None }
     };
 
     // `svg:x`/`svg:y` place an unrotated shape; a rotated one carries

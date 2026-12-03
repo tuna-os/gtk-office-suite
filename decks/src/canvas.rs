@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use decks_core::engine::{BackgroundPicture, Slide, SlideObject, MasterSlide};
 use decks_core::engine::Run;
+use decks_core::engine::VertAlign;
 
 // ── Image loading with cache ─────────────────────────────────────────
 
@@ -80,9 +81,24 @@ pub fn draw_background_picture(cr: &cairo::Context, picture: &BackgroundPicture,
     if painted { mean_rgb(&picture.path, &surf) } else { None }
 }
 
+/// The most pixels a picture may have to be decoded: about 134 MP, a 16384
+/// by 8192 image, which is 512 MiB as RGBA. A 60 KB file can claim far more
+/// (one bit a pixel, deflated), so the size in its header is read first.
+const MAX_PICTURE_PIXELS: u64 = 16384 * 8192;
+
+/// Whether the raster picture at `path` is small enough to decode. A file
+/// whose header cannot be read is left to the decoders to refuse.
+fn within_pixel_limit(path: &str) -> bool {
+    let dims = image::ImageReader::open(path).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.into_dimensions().ok());
+    dims.is_none_or(|(w, h)| u64::from(w) * u64::from(h) <= MAX_PICTURE_PIXELS)
+}
+
 pub fn load_image(path: &str) -> Option<cairo::ImageSurface> {
     let cached = IMAGE_CACHE.with(|cache| cache.borrow().get(path).cloned());
     if let Some(surf) = cached { return Some(surf); }
+    // An SVG has no header the image crate reads, so it passes: `load_svg`
+    // rasterises it to a size of its own choosing.
+    if !within_pixel_limit(path) { return None; }
     if path.ends_with(".png") {
         if let Ok(mut file) = std::fs::File::open(path) {
             if let Ok(surf) = cairo::ImageSurface::create_from_png(&mut file) {
@@ -90,6 +106,10 @@ pub fn load_image(path: &str) -> Option<cairo::ImageSurface> {
                 return Some(surf);
             }
         }
+    }
+    if let Some(surf) = load_svg(path) {
+        IMAGE_CACHE.with(|c| { c.borrow_mut().insert(path.to_string(), surf.clone()); });
+        return Some(surf);
     }
     // Sniff the format from the bytes: images extracted from a pptx are
     // written to extensionless temp files on purpose (gh-268: the
@@ -119,6 +139,37 @@ pub fn load_image(path: &str) -> Option<cairo::ImageSurface> {
     }
     surface.flush();
     IMAGE_CACHE.with(|c| { c.borrow_mut().insert(path.to_string(), surface.clone()); });
+    Some(surface)
+}
+
+/// An SVG picture (Office's SVG-only graphics: icons, a title slide's
+/// artwork), rasterised through gdk-pixbuf's SVG loader at a size that
+/// stays sharp when the picture fills a slide. `None` for anything that is
+/// not SVG text, which the other decoders handle.
+fn load_svg(path: &str) -> Option<cairo::ImageSurface> {
+    use gtk4::gdk::prelude::GdkCairoContextExt;
+    use std::io::Read;
+    let mut head = [0u8; 512];
+    let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
+    let text = String::from_utf8_lossy(&head[..n]);
+    let t = text.trim_start_matches('\u{feff}').trim_start();
+    if !(t.starts_with("<svg") || (t.starts_with("<?xml") || t.starts_with("<!--")) && text.contains("<svg")) {
+        return None;
+    }
+    let (_, w, h) = gtk4::gdk_pixbuf::Pixbuf::file_info(path)?;
+    let (w, h) = (w.max(1) as f64, h.max(1) as f64);
+    // The long side at 2048 px: an icon drawn small, or artwork filling a
+    // slide, both stay crisp, and memory stays bounded.
+    let k = 2048.0 / w.max(h);
+    let (pw, ph) = ((w * k).round().max(1.0) as i32, (h * k).round().max(1.0) as i32);
+    let pixbuf = gtk4::gdk_pixbuf::Pixbuf::from_file_at_scale(path, pw, ph, true).ok()?;
+    let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, pixbuf.width(), pixbuf.height()).ok()?;
+    {
+        let cr = cairo::Context::new(&surface).ok()?;
+        cr.set_source_pixbuf(&pixbuf, 0.0, 0.0);
+        cr.paint().ok()?;
+    }
+    surface.flush();
     Some(surface)
 }
 
@@ -384,10 +435,27 @@ pub fn document_font_description(
     master: Option<&MasterSlide>,
     base_pt: f64,
 ) -> pango::FontDescription {
-    let mut desc = pango::FontDescription::from_string(master_font_family(master));
+    // The family is a name, not a description string: `from_string` reads
+    // trailing style words, so "Segoe UI Semilight" became Segoe UI at
+    // semilight weight, a lighter and narrower face than the regular one
+    // PowerPoint and Impress fall back to when the font is missing, and a
+    // banner that wraps in both fitted on one line.
+    let mut desc = pango::FontDescription::new();
+    desc.set_family(master_font_family(master));
     desc.set_absolute_size(base_pt * 96.0 / 72.0 * pango::SCALE as f64);
+    // Text is drawn at the font's text optical size, as Impress and
+    // PowerPoint draw it. Left unset, pango sets a variable font's `opsz`
+    // axis to the size the text is drawn at, so Adwaita Sans (the GNOME
+    // runtime's Segoe UI) took its tighter display cut above 14 pt: a 48 pt
+    // title came out 6% narrower than Impress's and kept on one line a title
+    // Impress wraps (the CNSC roundtable deck). 14 is the default of the
+    // runtime's variable faces; fonts with no `opsz` axis ignore it.
+    desc.set_variations(Some(TEXT_OPTICAL_SIZE));
     desc
 }
+
+/// The `opsz` slide text is drawn at, whatever its size.
+pub const TEXT_OPTICAL_SIZE: &str = "opsz=14";
 
 /// Put a text box's content into `layout`, styled run by run.
 ///
@@ -406,12 +474,16 @@ pub fn set_styled_text(
     runs: &[Run],
     scale: f64,
 ) {
+    // A word too long for its line breaks without a hyphen in PowerPoint
+    // and Impress ("TECHNOLOG" over "Y"); Pango adds one by default.
+    let attrs = pango::AttrList::new();
+    attrs.insert(pango::AttrInt::new_insert_hyphens(false));
     if runs.is_empty() {
+        hang_trailing_spaces(&attrs, text);
         layout.set_text(text);
-        layout.set_attributes(None);
+        layout.set_attributes(Some(&attrs));
         return;
     }
-    let attrs = pango::AttrList::new();
     let mut buf = String::new();
     for run in runs {
         let start = buf.len() as u32;
@@ -441,12 +513,41 @@ pub fn set_styled_text(
         if run.style.strikethrough {
             add(pango::AttrInt::new_strikethrough(true).into());
         }
-        if let Some(hp) = run.style.font_size_hp {
-            let pt = hp as f64 / 2.0 * scale;
-            add(pango::AttrSize::new_size_absolute(
-                (pt * 96.0 / 72.0 * pango::SCALE as f64) as i32,
-            )
-            .into());
+        // Capitals as the run asks (pptx `cap="all"` / `cap="small"`), drawn
+        // by Pango so the stored text keeps its case: a title typed in lower
+        // case under `cap="small"` reads as small capitals in PowerPoint and
+        // Impress, and was drawn in lower case.
+        if run.style.caps {
+            add(pango::AttrInt::new_text_transform(pango::TextTransform::Uppercase).into());
+        } else if run.style.small_caps {
+            add(pango::AttrInt::new_variant(pango::Variant::SmallCaps).into());
+        }
+        // The exact size where the reader kept one (a 19 pt run on a
+        // 13.33-inch deck is 14.25 pt here, not the 14.5 its half points say).
+        // A superscript or subscript run is drawn as Impress draws one
+        // from a pptx: at 58% of its size (`DFLT_ESC_PROP`), raised a
+        // third of that size or lowered a quarter of it. Drawn full size, a data table's
+        // superscript labels were too big for their boxes and wrapped
+        // (dashboard-overpayment-project-2019's "CIRN / AC").
+        let full = run.style.size_pt().map(|pt| pt * scale * 96.0 / 72.0 * pango::SCALE as f64).or_else(|| base_size(layout));
+        match (run.style.vert_align, full) {
+            (Some(v), Some(full)) => {
+                add(pango::AttrSize::new_size_absolute((full * ESCAPED_SIZE) as i32).into());
+                let rise = match v {
+                    VertAlign::Superscript => SUPERSCRIPT_RISE,
+                    VertAlign::Subscript => -SUBSCRIPT_DROP,
+                };
+                add(pango::AttrInt::new_rise((full * rise) as i32).into());
+            }
+            _ => {
+                if let Some(pt) = run.style.size_pt() {
+                    let pt = pt * scale;
+                    add(pango::AttrSize::new_size_absolute(
+                        (pt * 96.0 / 72.0 * pango::SCALE as f64) as i32,
+                    )
+                    .into());
+                }
+            }
         }
         // The run's own colour. The readers have always stored it (pptx
         // a:rPr solidFill, odp fo:color) and the writers write it back,
@@ -456,8 +557,47 @@ pub fn set_styled_text(
             add(pango::AttrColor::new_foreground(r, g, b).into());
         }
     }
+    hang_trailing_spaces(&attrs, &buf);
     layout.set_text(&buf);
     layout.set_attributes(Some(&attrs));
+}
+
+/// A superscript's or subscript's size, as a share of its run's
+/// (Impress's `DFLT_ESC_PROP`, which its pptx import gives every shifted
+/// run), and how far each is raised or lowered, as a share of the full
+/// size. Impress shifts a run as far as its `baseline` says; the model
+/// keeps only the direction, so these are the shifts PowerPoint's own
+/// superscript and subscript come close to (a third up; its subscript's
+/// `baseline="-25000"`, which the writer writes, down).
+const ESCAPED_SIZE: f64 = 0.58;
+const SUPERSCRIPT_RISE: f64 = 0.33;
+const SUBSCRIPT_DROP: f64 = 0.25;
+
+/// The layout's base font size in absolute Pango units (device pixels
+/// times `pango::SCALE`), for a run that has no size of its own.
+fn base_size(layout: &pango::Layout) -> Option<f64> {
+    let desc = layout.font_description()?;
+    let size = f64::from(desc.size());
+    (size > 0.0).then(|| if desc.is_size_absolute() { size } else { size * 96.0 / 72.0 })
+}
+
+/// Spaces that end a paragraph take no room: PowerPoint and Impress let
+/// them hang past the box's edge, so they neither wrap the last word nor
+/// shift a centred line. Pango counts them, and "Phase One & Two
+/// Transactions" followed by two spaces wrapped its last word in a box it
+/// fits (aiva-progress-dashboard, slide 2). Given zero width, not removed,
+/// so the text and its indices are unchanged; a paragraph of nothing but
+/// spaces keeps them, as they hold its line open.
+fn hang_trailing_spaces(attrs: &pango::AttrList, text: &str) {
+    let kept = text.trim_end_matches([' ', '\t', '\u{a0}']).len();
+    if kept == 0 || kept == text.len() {
+        return;
+    }
+    let none = pango::Rectangle::new(0, 0, 0, 0);
+    let mut a: pango::Attribute = pango::AttrShape::new(&none, &none).into();
+    a.set_start_index(kept as u32);
+    a.set_end_index(text.len() as u32);
+    attrs.insert(a);
 }
 
 /// `RRGGBB` (optionally `#`-prefixed) as Pango's 16-bit colour channels.
@@ -468,35 +608,6 @@ fn hex_rgb16(hex: &str) -> Option<(u16, u16, u16)> {
     }
     let c = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok().map(|v| v as u16 * 257);
     Some((c(0)?, c(2)?, c(4)?))
-}
-
-/// The layout one master decoration is drawn from.
-///
-/// Extracted so the master path's *use* of the runs is reachable from a
-/// test: #732 left the equivalent call inside `draw_slide_multi` uncovered,
-/// and a call site that silently stops passing its runs is exactly how a
-/// carried style stops being drawn without anything failing.
-///
-/// Drawn through pango, and through the same run styling the slides use, so
-/// a master's own emphasis shows. The cairo toy API this replaces could do
-/// neither: it took one weight for the whole box — hardcoded bold, which
-/// drew every unemphasised decoration as though the design asked for bold —
-/// and it has no concept of a line break, so a multi-line decoration was
-/// silently drawn as one line.
-pub fn master_decoration_layout(
-    cr: &cairo::Context,
-    master: &MasterSlide,
-    text: &str,
-    runs: &[Run],
-    scale: f64,
-) -> pango::Layout {
-    let layout = pangocairo::functions::create_layout(cr);
-    layout.set_font_description(Some(&document_font_description(
-        Some(master),
-        11.0 * scale,
-    )));
-    set_styled_text(&layout, text, runs, scale);
-    layout
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -592,6 +703,25 @@ pub fn draw_slide_objects(
     let _ = cr.restore();
 }
 
+/// The slide-number field PowerPoint caches in a master's or layout's
+/// text (`a:fld type="slidenum"`).
+const SLIDE_NUMBER_FIELD: &str = "\u{2039}#\u{203a}";
+
+/// `obj` with every slide-number field in its text replaced by `number`.
+fn with_slide_number(obj: &SlideObject, number: usize) -> SlideObject {
+    let mut out = obj.clone();
+    if let SlideObject::TextBox { text, runs, .. } = &mut out {
+        if text.contains(SLIDE_NUMBER_FIELD) {
+            let n = number.to_string();
+            *text = text.replace(SLIDE_NUMBER_FIELD, &n);
+            for r in runs.iter_mut() {
+                r.text = r.text.replace(SLIDE_NUMBER_FIELD, &n);
+            }
+        }
+    }
+    out
+}
+
 /// A slide's frame on the canvas `(x, y, w, h)` and the background colour
 /// (Cairo channels) text contrasts with.
 pub type SlideFrame = ((f64, f64, f64, f64), (f64, f64, f64));
@@ -674,14 +804,14 @@ pub fn draw_slide_base(
                     cr.rectangle(sx, sy, sw, sh);
                     cr.fill().unwrap();
                 }
-                SlideObject::TextBox { text, x, y, runs, .. } => {
-                    let sx = ox + (x / 960.0) * slide_w;
-                    let sy = oy + (y / 540.0) * slide_h;
-                    cr.set_source_rgba(0.3, 0.3, 0.3, 0.4);
-                    let layout =
-                        master_decoration_layout(cr, master, text, runs, slide_w / 960.0);
-                    cr.move_to(sx + 4.0, sy + 4.0);
-                    pangocairo::functions::show_layout(cr, &layout);
+                // Text on the master (a footer, a slide number) is drawn as
+                // a slide's text box is, in its own look and the master's
+                // font, its slide-number field (`‹#›`, as PowerPoint caches
+                // it) reading this slide's number. It used to be drawn grey
+                // at 40% and nudged 4 px, whatever the file said.
+                SlideObject::TextBox { .. } => {
+                    let numbered = with_slide_number(obj, slide + 1);
+                    draw_object(cr, &numbered, (ox, oy, slide_w, slide_h), slide_bg_rgb, Some(master));
                 }
                 // A styled shape (an odp master's, a theme's decoration)
                 // carries its own paint, and a picture (a logo, a band of
@@ -900,6 +1030,11 @@ pub fn draw_object(
                     .iter()
                     .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
                     .collect();
+                let series_colors: Vec<Option<(f64, f64, f64)>> = chart
+                    .series_colors
+                    .iter()
+                    .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
+                    .collect();
                 let opts = suite_common::charts::Options {
                     stacked: chart.stacked,
                     labels: chart.labels,
@@ -908,6 +1043,22 @@ pub fn draw_object(
                     point_colors: &colors,
                     no_legend: chart.no_legend,
                     transparent: chart.transparent,
+                    horizontal: chart.horizontal,
+                    reversed: chart.reversed,
+                    percent: chart.percent,
+                    text_color: chart.text_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
+                    // Hundredths of a point on the model's slide (the
+                    // reader scaled the file's), in the model's units
+                    // of 96 to the inch.
+                    text_px: chart.text_size.map(|v| v as f64 / 100.0 * 96.0 / 72.0),
+                    series_colors: &series_colors,
+                    gap: chart.gap.map(f64::from),
+                    hide_category_axis: chart.hide_category_axis,
+                    title: chart.title.as_ref().map(|t| t.text.as_str()),
+                    title_px: chart.title.as_ref().and_then(|t| t.size).map(|v| v as f64 / 100.0 * 96.0 / 72.0),
+                    title_bold: chart.title.as_ref().is_some_and(|t| t.bold),
+                    title_color: chart.title.as_ref().and_then(|t| t.color).map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
+                    label_texts: &chart.label_texts,
                 };
                 suite_common::charts::draw_chart_with(cr, &categories, &series, chart.kind, w, h, &opts);
             } else {
@@ -935,6 +1086,15 @@ pub fn draw_object(
                     cr.rectangle(sx, sy, sw, sh);
                     cr.clip();
                     cr.translate(sx, sy);
+                    // A mirrored picture is mirrored within its box.
+                    if crop.flip_h {
+                        cr.translate(sw, 0.0);
+                        cr.scale(-1.0, 1.0);
+                    }
+                    if crop.flip_v {
+                        cr.translate(0.0, sh);
+                        cr.scale(1.0, -1.0);
+                    }
                     cr.scale(sw / cw, sh / ch);
                     cr.set_source_surface(&img_surf, -cx, -cy).unwrap();
                     cr.paint().unwrap();
@@ -1091,6 +1251,7 @@ pub fn draw_shape(
         k if is_line(k) => {
             cr.move_to(x, y);
             cr.line_to(x + w, y + h);
+            paint_effects(cr, style, scale, false);
             paint_path(cr, style, (x, y, w, h), scale, false, true);
             cr.new_path();
             return;
@@ -1101,6 +1262,8 @@ pub fn draw_shape(
             for p in paths.iter().filter(|p| p.fill) {
                 trace_freeform(cr, p, (x, y, w, h));
             }
+            paint_effects(cr, style, scale, true);
+            let style = &*without_effects(style);
             paint_path(cr, style, (x, y, w, h), scale, true, false);
             cr.new_path();
             for p in paths.iter().filter(|p| p.stroke) {
@@ -1132,8 +1295,27 @@ pub fn draw_shape(
         }
         _ => {
             // Each layer painted over the one before (a cube's faces); a hole
-            // in a layer (a donut's) is a subpath wound against it.
-            for layer in outline(kind, w, h).unwrap_or_default() {
+            // in a layer (a donut's) is a subpath wound against it. The
+            // effects are cast once, from every layer together, under all.
+            let layers = outline(kind, w, h).unwrap_or_default();
+            if style.glow.is_some() || style.shadow.is_some() {
+                for layer in &layers {
+                    for poly in layer {
+                        for (i, (px, py)) in poly.iter().enumerate() {
+                            if i == 0 {
+                                cr.move_to(x + px, y + py);
+                            } else {
+                                cr.line_to(x + px, y + py);
+                            }
+                        }
+                        cr.close_path();
+                    }
+                }
+                paint_effects(cr, style, scale, true);
+                cr.new_path();
+            }
+            let style = &*without_effects(style);
+            for layer in layers {
                 for poly in layer {
                     for (i, (px, py)) in poly.into_iter().enumerate() {
                         if i == 0 {
@@ -1150,8 +1332,174 @@ pub fn draw_shape(
             return;
         }
     }
-    paint_path(cr, style, (x, y, w, h), scale, true, true);
+    paint_effects(cr, style, scale, true);
+    paint_path(cr, &without_effects(style), (x, y, w, h), scale, true, true);
     cr.new_path();
+}
+
+/// Paint the current path blurred, for a shadow or a glow: filled if
+/// `filled`, outlined `stroke` wide if given, rendered into an alpha mask
+/// at device resolution, box-blurred three times (near enough a Gaussian of
+/// half the radius, as DrawingML's `blurRad` and LibreOffice draw it), then
+/// painted through in the colour. False, with nothing painted, when the
+/// mask would be too big to blur.
+fn blurred(cr: &cairo::Context, blur: f64, filled: bool, stroke: Option<f64>, (r, g, b, a): (f64, f64, f64, f64)) -> bool {
+    let m = cr.matrix();
+    // The radius in device pixels, along the context's scale.
+    let dev_blur = blur * (m.xx() * m.yy() - m.xy() * m.yx()).abs().sqrt();
+    let (mut x1, mut y1, mut x2, mut y2) = cr.fill_extents().unwrap();
+    if let Some(width) = stroke {
+        cr.set_line_width(width);
+        let (sx1, sy1, sx2, sy2) = cr.stroke_extents().unwrap();
+        (x1, y1, x2, y2) = (x1.min(sx1), y1.min(sy1), x2.max(sx2), y2.max(sy2));
+    }
+    let corners = [(x1, y1), (x2, y1), (x1, y2), (x2, y2)].map(|(x, y)| cr.user_to_device(x, y));
+    let pad = (2.0 * dev_blur).ceil() + 2.0;
+    let bx = corners.iter().map(|c| c.0).fold(f64::INFINITY, f64::min).floor() - pad;
+    let by = corners.iter().map(|c| c.1).fold(f64::INFINITY, f64::min).floor() - pad;
+    let ex = corners.iter().map(|c| c.0).fold(f64::NEG_INFINITY, f64::max).ceil() + pad;
+    let ey = corners.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max).ceil() + pad;
+    let (w, h) = (ex - bx, ey - by);
+    if !(w > 0.0 && h > 0.0 && w * h <= 16_000_000.0) {
+        return false;
+    }
+    let Ok(mut mask) = cairo::ImageSurface::create(cairo::Format::A8, w as i32, h as i32) else { return false };
+    {
+        let Ok(mc) = cairo::Context::new(&mask) else { return false };
+        let path = cr.copy_path().unwrap();
+        mc.translate(-bx, -by);
+        mc.transform(m);
+        mc.append_path(&path);
+        mc.set_source_rgba(0.0, 0.0, 0.0, 1.0);
+        if filled {
+            mc.fill_preserve().unwrap();
+        }
+        if let Some(width) = stroke {
+            mc.set_line_width(width);
+            mc.stroke().unwrap();
+        }
+    }
+    mask.flush();
+    let stride = mask.stride() as usize;
+    let (w, h) = (w as usize, h as usize);
+    {
+        let Ok(mut data) = mask.data() else { return false };
+        // Three box passes of this half-width give a Gaussian of sigma
+        // blur / 2.
+        let sigma = dev_blur / 2.0;
+        let radius = (((12.0 * sigma * sigma / 3.0 + 1.0).sqrt() - 1.0) / 2.0).round().max(1.0) as usize;
+        let mut line = Vec::new();
+        for _ in 0..3 {
+            for y in 0..h {
+                box_blur(&mut data[y * stride..y * stride + w], 1, radius, &mut line);
+            }
+            for x in 0..w {
+                box_blur(&mut data[x..(h - 1) * stride + x + 1], stride, radius, &mut line);
+            }
+        }
+    }
+    mask.mark_dirty();
+    // The path stays: the shape is painted from it after its effects.
+    cr.save().unwrap();
+    cr.identity_matrix();
+    cr.set_source_rgba(r, g, b, a);
+    cr.mask_surface(&mask, bx, by).unwrap();
+    cr.restore().unwrap();
+    true
+}
+
+/// One box-blur pass of half-width `radius` along a line of samples
+/// `step` apart, in place.
+fn box_blur(data: &mut [u8], step: usize, radius: usize, line: &mut Vec<u32>) {
+    let n = data.len().div_ceil(step);
+    line.clear();
+    line.extend((0..n).map(|i| data[i * step] as u32));
+    let width = (2 * radius + 1) as u32;
+    let at = |i: isize| if i < 0 || i as usize >= n { 0 } else { line[i as usize] };
+    let mut sum: u32 = (-(radius as isize)..=radius as isize).map(at).sum();
+    for i in 0..n {
+        data[i * step] = ((sum + width / 2) / width) as u8;
+        sum += at(i as isize + radius as isize + 1);
+        sum -= at(i as isize - radius as isize);
+    }
+}
+
+/// A shape's effects, under it: its shadow, then its glow, from the
+/// current path (left as it was). Painted once per shape, before any of its
+/// layers, as PowerPoint and LibreOffice cast one shadow for the whole shape
+/// (#2332).
+///
+/// `area` is whether the path encloses anything: a line has none, so its
+/// shadow is its outline's even when its style carries a fill.
+fn paint_effects(cr: &cairo::Context, style: &decks_core::engine::shape::ShapeStyle, scale: f64, area: bool) {
+    // The shadow, under everything: the shape's path moved by the offset
+    // and filled in the shadow's colour, blurred to its radius (#2332). A
+    // shape with no fill casts its outline's shadow.
+    // A shape with neither fill nor outline casts no shadow of its own;
+    // PowerPoint and LibreOffice shadow its text instead.
+    let casts = (area && (style.fill.is_some() || style.gradient.is_some())) || style.stroke.is_some();
+    if let (true, Some(sh)) = (casts, style.shadow) {
+        let (r, g, b) = sh.color.to_f64();
+        let path = cr.copy_path().unwrap();
+        cr.save().unwrap();
+        cr.new_path();
+        // The context is already turned with the shape (draw_object). A
+        // shadow fixed to the slide undoes that turn for its offset.
+        let (mut dx, mut dy) = (sh.dx * scale, sh.dy * scale);
+        if !sh.rotate_with_shape {
+            let m = cr.matrix();
+            let turn = m.yx().atan2(m.xx());
+            let (sin, cos) = (-turn).sin_cos();
+            (dx, dy) = (dx * cos - dy * sin, dx * sin + dy * cos);
+        }
+        cr.translate(dx, dy);
+        cr.append_path(&path);
+        let filled = area && (style.fill.is_some() || style.gradient.is_some());
+        let line_width = style.stroke.map_or(1.0, |s| s.width * scale).max(0.5);
+        let blur = sh.blur * scale;
+        let outline = (!filled).then_some(line_width);
+        if !(blur > 0.0 && blurred(cr, blur, filled, outline, (r, g, b, sh.alpha))) {
+            cr.set_source_rgba(r, g, b, sh.alpha);
+            if filled {
+                cr.fill().unwrap();
+            } else {
+                cr.set_line_width(line_width);
+                cr.stroke().unwrap();
+            }
+        }
+        cr.restore().unwrap();
+        cr.new_path();
+        cr.append_path(&path);
+    }
+    // The glow, under the shape: the shape grown by half the radius and
+    // blurred over the other half, so it is solid at the edge and fades out
+    // to the radius, as PowerPoint and LibreOffice draw it (#2332). A
+    // glow too big to blur falls back to strokes ever narrower.
+    if let Some(glow) = style.glow {
+        let (r, g, b) = glow.color.to_f64();
+        let reach = glow.radius * scale;
+        let filled = area && (style.fill.is_some() || style.gradient.is_some());
+        let outline = style.stroke.map_or(0.0, |s| s.width * scale);
+        if reach > 0.0 && !blurred(cr, reach / 2.0, filled, Some(reach + outline), (r, g, b, glow.alpha)) {
+            const PASSES: u32 = 8;
+            for i in (1..=PASSES).rev() {
+                cr.set_source_rgba(r, g, b, glow.alpha / PASSES as f64);
+                cr.set_line_width(2.0 * reach * i as f64 / PASSES as f64);
+                cr.stroke_preserve().unwrap();
+            }
+        }
+    }
+}
+
+/// The style without its effects, for layers painted after `paint_effects`.
+fn without_effects(style: &decks_core::engine::shape::ShapeStyle) -> std::borrow::Cow<'_, decks_core::engine::shape::ShapeStyle> {
+    if style.glow.is_none() && style.shadow.is_none() {
+        return std::borrow::Cow::Borrowed(style);
+    }
+    let mut s = style.clone();
+    s.glow = None;
+    s.shadow = None;
+    std::borrow::Cow::Owned(s)
 }
 
 /// Fill (with `fill`) and outline (with `stroke`) the current path in a
@@ -1164,21 +1512,6 @@ fn paint_path(
     fill: bool,
     stroke: bool,
 ) {
-    // The glow, under the shape: the outline stroked ever narrower in the
-    // glow's colour, each pass a share of its opacity, so it is densest at
-    // the edge and fades out to the radius, as a blurred halo does (#2332).
-    if let (true, Some(glow)) = (fill, style.glow) {
-        const PASSES: u32 = 8;
-        let (r, g, b) = glow.color.to_f64();
-        let reach = glow.radius * scale;
-        if reach > 0.0 {
-            for i in (1..=PASSES).rev() {
-                cr.set_source_rgba(r, g, b, glow.alpha / PASSES as f64);
-                cr.set_line_width(2.0 * reach * i as f64 / PASSES as f64);
-                cr.stroke_preserve().unwrap();
-            }
-        }
-    }
     if fill {
         if let Some(grad) = &style.gradient {
             // Colours run along `angle` (clockwise from left-to-right) across
@@ -1197,7 +1530,7 @@ fn paint_path(
             cr.fill_preserve().unwrap();
         } else if let Some(fill) = style.fill {
             let (r, g, b) = fill.to_f64();
-            cr.set_source_rgb(r, g, b);
+            cr.set_source_rgba(r, g, b, style.fill_alpha.unwrap_or(1.0));
             cr.fill_preserve().unwrap();
         }
     }
@@ -1269,25 +1602,32 @@ pub fn draw_table(
 ) {
     let (cols, mut rows) = table.fitted(w, h);
     let (mx, my) = table.margins();
-    let (pad_x, pad_y) = (mx * scale, my * scale);
     // A merged cell is drawn once, over every column and row it spans; a
     // cell it covers draws nothing of its own.
     let owners = table.owners();
     let owner = |r: usize, c: usize| owners.get(r).and_then(|o| o.get(c)).copied().unwrap_or((r, c));
     // A cell's text, laid out to its width (`cw`) in its paint.
-    let layout_of = |r: usize, c: usize, cw: f64| -> Option<pango::Layout> {
+    // A cell's text as a text body: its paragraph styles and anchor, at
+    // its own margins, else the table's (model units).
+    let body_of = |r: usize, c: usize| -> Option<(String, Vec<Run>, decks_core::engine::TextBody)> {
         let cell = table.rows.get(r)?.get(c)?;
-        let layout = pangocairo::functions::create_layout(cr);
-        layout.set_font_description(Some(font));
-        layout.set_width(((cw - 2.0 * pad_x).max(1.0) * pango::SCALE as f64) as i32);
-        layout.set_wrap(pango::WrapMode::WordChar);
-        set_styled_text(&layout, &cell.text(), &cell.runs, scale);
+        let (l, t, rr, b) = cell.margins.unwrap_or((mx, my, mx, my));
+        let body = decks_core::engine::TextBody {
+            paras: cell.paras.clone(),
+            anchor: cell.anchor,
+            insets: Some(decks_core::engine::Insets { left: l, top: t, right: rr, bottom: b }),
+            ..Default::default()
+        };
+        // A style's bold header, on each run that doesn't state itself
+        // regular (b="0"); of the built-in styles only Light Style 1 bolds
+        // it, as in Impress (see `TableData::cell_paint`).
+        let mut runs = cell.runs.clone();
         if table.cell_paint(r, c).bold {
-            let attrs = layout.attributes().unwrap_or_default();
-            attrs.insert(pango::AttrInt::new_weight(pango::Weight::Bold));
-            layout.set_attributes(Some(&attrs));
+            for run in runs.iter_mut().filter(|run| !run.style.regular) {
+                run.style.bold = true;
+            }
         }
-        Some(layout)
+        Some((cell.text(), runs, body))
     };
     // A row is as tall as the file says, or as its text needs: a height in
     // a table is a least height, which PowerPoint and Impress grow to fit
@@ -1299,8 +1639,8 @@ pub fn draw_table(
                 continue;
             }
             let cw: f64 = cols.iter().skip(c).take(table.rows[r][c].span().0).sum();
-            if let Some(layout) = layout_of(r, c, cw) {
-                *row_h = row_h.max(f64::from(layout.pixel_size().1) + 2.0 * pad_y);
+            if let Some((text, runs, body)) = body_of(r, c) {
+                *row_h = row_h.max(crate::text_render::text_body_height(cr, &text, &runs, &body, cw, scale, font));
             }
         }
     }
@@ -1327,37 +1667,73 @@ pub fn draw_table(
                 cr.rectangle(cx, cy, *cw, *rh);
                 cr.fill().unwrap();
             }
-            if let Some(layout) = layout_of(r, c, *cw) {
+            if let Some((text, runs, body)) = body_of(r, c) {
                 let (tr, tg, tb) = paint.text.to_f64();
                 cr.set_source_rgb(tr, tg, tb);
                 cr.save().unwrap();
                 cr.rectangle(cx, cy, *cw, *rh);
                 cr.clip();
-                cr.move_to(cx + pad_x, cy + pad_y);
-                pangocairo::functions::show_layout(cr, &layout);
+                crate::text_render::draw_text_body(cr, &text, &runs, &body, (cx, cy, *cw, *rh), scale, font);
                 cr.restore().unwrap();
             }
             cx += col_w;
         }
         cy += row_h;
     }
-    // The style's rules ("Medium Style 2": white 1 pt rules inside),
-    // between two grid positions only where they are different cells.
-    let Some(rules) = table.rules() else { return };
-    let (lr, lg, lb) = rules.color.to_f64();
-    cr.set_source_rgb(lr, lg, lb);
     let width = |pt: f64| (pt * 960.0 / 720.0 * scale).max(1.0);
-    cr.set_line_width(width(rules.width_pt));
     let col_x: Vec<f64> = std::iter::once(x).chain(cols.iter().scan(x, |at, cw| { *at += cw; Some(*at) })).collect();
     let row_y: Vec<f64> = std::iter::once(y).chain(rows.iter().scan(y, |at, rh| { *at += rh; Some(*at) })).collect();
-    let (right, bottom) = (col_x[cols.len()], row_y[rows.len()]);
-    for r in 0..rows.len() {
-        for c in 0..cols.len() {
-            if rules.inside_v && c + 1 < cols.len() && owner(r, c) != owner(r, c + 1) {
+    if let Some(rules) = table.rules() {
+        draw_table_rules(cr, &rules, &col_x, &row_y, &owner, width);
+    }
+    // Each cell's own edges (`a:tcPr/a:lnL` and the like), over the
+    // style's rules: a table whose every cell states a black 1 pt box was
+    // drawn with the style's rules alone, no verticals at all.
+    for (r, row) in table.rows.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            if owner(r, c) != (r, c) || cell.edges.iter().all(Option::is_none) {
+                continue;
+            }
+            let (cs, rs) = cell.span();
+            let (x0, x1) = (col_x[c], col_x[(c + cs).min(cols.len())]);
+            let (y0, y1) = (row_y[r], row_y[(r + rs).min(rows.len())]);
+            let lines = [((x0, y0), (x0, y1)), ((x1, y0), (x1, y1)), ((x0, y0), (x1, y0)), ((x0, y1), (x1, y1))];
+            for (edge, (from, to)) in cell.edges.iter().zip(lines) {
+                let Some(decks_core::engine::table::CellEdge { color: Some(color), width_pt }) = edge else { continue };
+                let (er, eg, eb) = color.to_f64();
+                cr.set_source_rgb(er, eg, eb);
+                cr.set_line_width(width(*width_pt));
+                cr.move_to(from.0, from.1);
+                cr.line_to(to.0, to.1);
+                cr.stroke().unwrap();
+            }
+        }
+    }
+}
+
+/// A table style's rules ("Medium Style 2": white 1 pt rules inside),
+/// between two grid positions only where they are different cells.
+fn draw_table_rules(
+    cr: &cairo::Context,
+    rules: &decks_core::engine::table::Rules,
+    col_x: &[f64],
+    row_y: &[f64],
+    owner: &dyn Fn(usize, usize) -> (usize, usize),
+    width: impl Fn(f64) -> f64,
+) {
+    let (cols, rows) = (col_x.len() - 1, row_y.len() - 1);
+    let (x, y) = (col_x[0], row_y[0]);
+    let (lr, lg, lb) = rules.color.to_f64();
+    cr.set_source_rgb(lr, lg, lb);
+    cr.set_line_width(width(rules.width_pt));
+    let (right, bottom) = (col_x[cols], row_y[rows]);
+    for r in 0..rows {
+        for c in 0..cols {
+            if rules.inside_v && c + 1 < cols && owner(r, c) != owner(r, c + 1) {
                 cr.move_to(col_x[c + 1], row_y[r]);
                 cr.line_to(col_x[c + 1], row_y[r + 1]);
             }
-            if rules.inside_h && r + 1 < rows.len() && owner(r, c) != owner(r + 1, c) {
+            if rules.inside_h && r + 1 < rows && owner(r, c) != owner(r + 1, c) {
                 cr.move_to(col_x[c], row_y[r + 1]);
                 cr.line_to(col_x[c + 1], row_y[r + 1]);
             }
@@ -1380,31 +1756,23 @@ pub fn draw_table(
     }
 }
 
-/// Render slide `index` exactly as the editor canvas draws it, cropped to
-/// the slide, at `width` pixels wide (height follows 16:9). Used by the
-/// render lab's Tier A capture (`test-render-dump`), so it deliberately goes
-/// through `draw_slide` rather than a separate export path: what we compare
-/// against LibreOffice must be what the user sees.
+/// Render slide `index` at `width` pixels wide (height follows 16:9), its
+/// objects drawn by the same `draw_object` the editor canvas and a show
+/// use, without the editor's own marks. Used by the render lab's Tier A
+/// capture (`test-render-dump`): what we compare against LibreOffice is
+/// the slide the user sees, not the badge and border the editor puts
+/// around it.
 pub fn render_slide_png(
     slides: &[Slide], masters: &[MasterSlide], index: usize, width: i32, path: &std::path::Path,
 ) -> Result<(), String> {
     let height = width * 540 / 960;
-    // draw_slide insets the slide to 92% of the canvas; size the canvas so
-    // the slide lands at exactly width x height, then crop to it.
-    let canvas_w = (width as f64 / 0.92).ceil();
-    let canvas_h = (height as f64 / 0.92).ceil();
-    let full = cairo::ImageSurface::create(cairo::Format::ARgb32, canvas_w as i32, canvas_h as i32)
-        .map_err(|e| e.to_string())?;
-    {
-        let cr = cairo::Context::new(&full).map_err(|e| e.to_string())?;
-        draw_slide(&cr, canvas_w, canvas_h, slides, index, None, masters, (0.0, 0.5, 1.0));
-    }
-    let (ox, oy, _, _) = slide_geometry(canvas_w, canvas_h);
+    // The slide alone, as an export draws it: no editor badge (the slide's
+    // number, drawn top right in every capture), border or placeholder
+    // prompt, none of which is in the document or in LibreOffice's page.
     let out = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).map_err(|e| e.to_string())?;
     {
         let cr = cairo::Context::new(&out).map_err(|e| e.to_string())?;
-        cr.set_source_surface(&full, -ox.round(), -oy.round()).map_err(|e| e.to_string())?;
-        cr.paint().map_err(|e| e.to_string())?;
+        draw_slide_in(&cr, width as f64, height as f64, slides, index, masters, Chrome::Export);
     }
     let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
     out.write_to_png(&mut file).map_err(|e| e.to_string())
@@ -1502,7 +1870,7 @@ mod freeform_tests {
         let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 100, 100).unwrap();
         {
             let cr = cairo::Context::new(&surface).unwrap();
-            let style = ShapeStyle { glow: None, fill: Some(Color(255, 0, 0)), gradient: None, stroke: None, fill_src: None, stroke_src: None };
+            let style = ShapeStyle { glow: None, shadow: None, fill_alpha: None, fill: Some(Color(255, 0, 0)), gradient: None, stroke: None, fill_src: None, stroke_src: None };
             super::draw_shape(&cr, &ShapeKind::Freeform(vec![wedge]), &style, (0.0, 0.0, 100.0, 100.0), 1.0);
         }
         let stride = surface.stride() as usize;
@@ -1533,7 +1901,7 @@ mod font_tests {
             w: 200.0,
             h: 100.0,
             rotation: 0.0,
-            style: ShapeStyle { glow: None, fill: Some(c), gradient: None, stroke: None, fill_src: None, stroke_src: None },
+            style: ShapeStyle { glow: None, shadow: None, fill_alpha: None, fill: Some(c), gradient: None, stroke: None, fill_src: None, stroke_src: None },
         };
         let slide = Slide { hidden: false,
             title: String::new(),
@@ -1791,6 +2159,53 @@ mod font_tests {
         assert_eq!((fam[0].start_index(), fam[0].end_index()), (6, 11));
     }
 
+    /// A superscript or subscript run is drawn as Impress draws one: at
+    /// 58% of its size, raised a third of its size or lowered a quarter,
+    /// whether it states its size or takes the layout's.
+    #[test]
+    fn a_shifted_run_is_drawn_smaller_and_raised_or_lowered() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let px = |pt: f64| pt * 96.0 / 72.0 * pango::SCALE as f64;
+        for (own, base) in [(Some(20), None), (None, Some(10.0))] {
+            let layout = pangocairo::functions::create_layout(&cr);
+            if let Some(pt) = base {
+                let mut desc = pango::FontDescription::from_string("Sans");
+                desc.set_size((pt * pango::SCALE as f64) as i32);
+                layout.set_font_description(Some(&desc));
+            }
+            let style = |v| RunStyle { font_size_hp: own, vert_align: Some(v), ..Default::default() };
+            let runs = vec![Run { text: "up".into(), style: style(VertAlign::Superscript) }, Run { text: "down".into(), style: style(VertAlign::Subscript) }];
+            set_styled_text(&layout, "updown", &runs, 1.0);
+            let attrs = layout.attributes().expect("attributes set").attributes();
+            let full = px(own.map_or(10.0, |hp| f64::from(hp) / 2.0));
+            let sizes: Vec<i32> = attrs.iter().filter(|a| a.type_() == pango::AttrType::AbsoluteSize).map(|a| a.downcast_ref::<pango::AttrSize>().unwrap().size()).collect();
+            assert_eq!(sizes, [(full * 0.58) as i32; 2], "{own:?} {base:?}");
+            let rises: Vec<i32> = attrs.iter().filter(|a| a.type_() == pango::AttrType::Rise).map(|a| a.downcast_ref::<pango::AttrInt>().unwrap().value()).collect();
+            assert_eq!(rises, [(full * 0.33) as i32, (full * -0.25) as i32], "{own:?} {base:?}");
+        }
+    }
+
+    /// A run in capitals or small capitals is drawn so, whatever case it
+    /// is typed in: "lower" under `cap="all"` takes the width of "LOWER",
+    /// and under `cap="small"` more than the lower case and less than the
+    /// full capitals (render-real staffing questionnaire's titles).
+    #[test]
+    fn a_runs_capitals_are_drawn() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let width = |text: &str, style: RunStyle| {
+            let layout = pangocairo::functions::create_layout(&cr);
+            layout.set_font_description(Some(&pango::FontDescription::from_string("Liberation Sans 20")));
+            set_styled_text(&layout, text, &[Run { text: text.into(), style }], 1.0);
+            layout.pixel_size().0
+        };
+        let (lower, upper) = (width("lower", RunStyle::default()), width("LOWER", RunStyle::default()));
+        assert_eq!(width("lower", RunStyle { caps: true, ..Default::default() }), upper, "all capitals");
+        let small = width("lower", RunStyle { small_caps: true, ..Default::default() });
+        assert!(small > lower && small < upper, "small capitals: {lower} < {small} < {upper}");
+    }
+
     #[test]
     fn a_slide_resolves_the_master_it_points_at() {
         let masters = vec![master(7, "A"), master(8, "B")];
@@ -1871,11 +2286,85 @@ mod font_tests {
     }
 
     #[test]
+    fn a_word_broken_across_lines_gets_no_hyphen() {
+        let l = layout();
+        let mut d = pango::FontDescription::from_string("Sans");
+        d.set_absolute_size(20.0 * pango::SCALE as f64);
+        l.set_font_description(Some(&d));
+        l.set_width(60 * pango::SCALE);
+        l.set_wrap(pango::WrapMode::WordChar);
+        set_styled_text(&l, "TECHNOLOGY", &[], 1.0);
+        assert!(l.line_count() > 1, "the word must break to test anything");
+        let shown: String = (0..l.line_count())
+            .map(|i| {
+                let line = l.line_readonly(i).unwrap();
+                let (start, len) = (line.start_index() as usize, line.length() as usize);
+                l.text()[start..start + len].to_string()
+            })
+            .collect();
+        assert_eq!(shown, "TECHNOLOGY");
+        // Pango draws an inserted hyphen as an extra glyph on the line's end;
+        // with hyphens off each line holds exactly its own characters.
+        let hyphenated = (0..l.line_count()).any(|i| {
+            let line = l.line_readonly(i).unwrap();
+            line.runs().iter().any(|r| r.glyph_string().num_glyphs() > r.item().num_chars())
+        });
+        assert!(!hyphenated, "no hyphen glyph was added");
+    }
+
+    #[test]
+    fn a_family_named_after_a_weight_keeps_its_whole_name() {
+        let m = master(7, "Segoe UI Semilight");
+        let desc = document_font_description(Some(&m), 18.0);
+        assert_eq!(desc.family().map(|f| f.to_string()).as_deref(), Some("Segoe UI Semilight"));
+        assert_eq!(desc.weight(), pango::Weight::Normal);
+    }
+
+    /// A variable font's optical size stays at its text cut at every
+    /// size, as in Impress, rather than following the size it is drawn at.
+    #[test]
+    fn the_description_pins_the_text_optical_size() {
+        for pt in [12.0, 48.0] {
+            let desc = document_font_description(None, pt);
+            assert_eq!(desc.variations().map(|v| v.to_string()).as_deref(), Some(TEXT_OPTICAL_SIZE));
+        }
+    }
+
+    #[test]
     fn the_description_carries_the_size_it_was_asked_for() {
         let desc = document_font_description(None, 18.0);
         assert_eq!(desc.family().map(|f| f.to_string()).as_deref(), Some("Sans"));
         assert_eq!(desc.size(), (18.0 * 96.0 / 72.0 * pango::SCALE as f64) as i32);
         assert!(desc.is_size_absolute());
+    }
+
+    /// Spaces that end a paragraph hang past the edge, as in PowerPoint
+    /// and Impress: a title exactly as wide as its box with two spaces
+    /// after it stays on one line, and the text keeps its spaces. Spaces
+    /// inside a paragraph still take room.
+    #[test]
+    fn spaces_that_end_a_paragraph_take_no_room() {
+        let font = pango::FontDescription::from_string("Sans Bold 44");
+        let title = "Phase One & Two Transactions";
+        let l = layout();
+        l.set_font_description(Some(&font));
+        set_styled_text(&l, title, &[], 1.0);
+        let width = l.extents().1.width();
+        let l = layout();
+        l.set_font_description(Some(&font));
+        l.set_wrap(pango::WrapMode::WordChar);
+        l.set_width(width + pango::SCALE);
+        let padded = format!("{title}  ");
+        set_styled_text(&l, &padded, &[Run { text: padded.clone(), style: Default::default() }], 1.0);
+        assert_eq!(l.line_count(), 1, "the trailing spaces wrapped the last word");
+        assert_eq!(l.text().as_str(), padded, "the spaces are kept");
+        let inner = layout();
+        inner.set_font_description(Some(&font));
+        set_styled_text(&inner, "Phase  One", &[], 1.0);
+        let one = layout();
+        one.set_font_description(Some(&font));
+        set_styled_text(&one, "Phase One", &[], 1.0);
+        assert!(inner.extents().1.width() > one.extents().1.width(), "a space inside the text still takes room");
     }
 
     fn layout() -> pango::Layout {
@@ -1896,7 +2385,8 @@ mod font_tests {
         l.set_attributes(Some(&pango::AttrList::new()));
         set_styled_text(&l, "just text", &[], 1.0);
         assert_eq!(l.text(), "just text");
-        assert!(l.attributes().is_none(), "a stale attribute list survived");
+        let kinds: Vec<_> = l.attributes().map(|a| a.attributes().iter().map(|x| x.type_()).collect()).unwrap_or_default();
+        assert_eq!(kinds, vec![pango::AttrType::InsertHyphens], "a stale attribute list survived");
     }
 
     /// The drawn string is the runs concatenated — the same string the model
@@ -1946,61 +2436,23 @@ mod font_tests {
         );
     }
 
-    fn ctx() -> cairo::Context {
-        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 64, 64)
-            .expect("an image surface needs no display");
-        cairo::Context::new(&surface).expect("context")
-    }
-
-    /// The master path actually passes its decoration's runs through.
-    ///
-    /// The gap #732 recorded and could not close: a call site that stops
-    /// passing its runs draws unstyled text and nothing fails, because
-    /// nothing asserts over what was drawn. Going through the layout the
-    /// master path builds — rather than the pixels it produces — makes that
-    /// reachable without depending on which fonts are installed.
     #[test]
-    fn a_master_decorations_emphasis_reaches_the_layout_it_is_drawn_from() {
-        let m = master(7, "Cantarell");
-        let l = master_decoration_layout(
-            &ctx(),
-            &m,
-            "ACME Confidential",
-            &[
-                run("ACME ", RunStyle::default()),
-                run(
-                    "Confidential",
-                    RunStyle { bold: true, ..RunStyle::default() },
-                ),
-            ],
-            1.0,
-        );
-        assert_eq!(l.text(), "ACME Confidential");
-        let attrs = l
-            .attributes()
-            .expect("the decoration's runs never reached the layout");
-        assert!(
-            attrs
-                .attributes()
-                .into_iter()
-                .any(|a| a.type_() == pango::AttrType::Weight),
-            "the decoration was drawn without its emphasis"
-        );
-    }
-
-    /// And the master's font still reaches it, which the same call site is
-    /// also responsible for.
-    #[test]
-    fn a_master_decoration_is_drawn_in_the_masters_font() {
-        let m = master(7, "Liberation Serif");
-        let l = master_decoration_layout(&ctx(), &m, "plain", &[], 1.0);
-        assert_eq!(
-            l.font_description()
-                .and_then(|d| d.family())
-                .map(|f| f.to_string())
-                .as_deref(),
-            Some("Liberation Serif")
-        );
+    fn a_master_slide_number_field_reads_the_slide_it_is_drawn_on() {
+        let field = SLIDE_NUMBER_FIELD;
+        let obj = SlideObject::TextBox {
+            text: format!("Page {field}"),
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 20.0,
+            rotation: 0.0,
+            runs: vec![run("Page ", RunStyle::default()), run(field, RunStyle { bold: true, ..RunStyle::default() })],
+            body: Default::default(),
+        };
+        let SlideObject::TextBox { text, runs, .. } = with_slide_number(&obj, 6) else { unreachable!() };
+        assert_eq!(text, "Page 6");
+        assert_eq!(runs.iter().map(|r| r.text.as_str()).collect::<String>(), "Page 6", "the runs say it too");
+        assert!(runs[1].style.bold, "in the field's own look");
     }
 }
 
@@ -2021,7 +2473,7 @@ mod line_tests {
             let cr = cairo::Context::new(&surface).unwrap();
             cr.set_source_rgb(0.0, 0.0, 0.0);
             cr.paint().unwrap();
-            let style = ShapeStyle { glow: None,
+            let style = ShapeStyle { glow: None, shadow: None, fill_alpha: None,
                 fill: Some(Color(68, 114, 196)),
                 gradient: None,
                 stroke: Some(Stroke { color: Color(255, 255, 255), width: 2.0 }),
@@ -2083,5 +2535,40 @@ mod handle_tests {
         let (tx, ty) = at(380.0, 150.0, cw, ch);
         assert_eq!(hit_test_handles(&obj, tx, ty + 7.5, cw, ch), Some(SelectionHandle::TopCenter));
         assert_eq!(hit_test_handles(&obj, tx, ty + 8.5, cw, ch), None);
+    }
+
+    /// A PNG of 60 KB can name 22,000 by 22,000 pixels. Its header is read
+    /// before any decoder allocates for it, and the picture is refused.
+    #[test]
+    fn a_picture_that_claims_too_many_pixels_is_not_decoded() {
+        use crate::canvas::{load_image, within_pixel_limit};
+        fn chunk(kind: &[u8], data: &[u8]) -> Vec<u8> {
+            let mut crc = 0xffff_ffffu32;
+            for b in kind.iter().chain(data) {
+                crc ^= u32::from(*b);
+                for _ in 0..8 {
+                    crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+                }
+            }
+            let mut out = (data.len() as u32).to_be_bytes().to_vec();
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            out.extend_from_slice(&(!crc).to_be_bytes());
+            out
+        }
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&22_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&22_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[1, 0, 0, 0, 0]); // 1 bit, greyscale
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(chunk(b"IHDR", &ihdr));
+        png.extend(chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]));
+        png.extend(chunk(b"IEND", &[]));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("huge.png");
+        std::fs::write(&path, &png).unwrap();
+        let path = path.to_str().unwrap();
+        assert!(!within_pixel_limit(path));
+        assert!(load_image(path).is_none());
     }
 }

@@ -149,6 +149,29 @@ impl ShapeKind {
         }
     }
 
+    /// How far the preset's text rectangle (DrawingML `a:rect` in
+    /// presetShapeDefinitions.xml) sits inside a `w` by `h` box, as left,
+    /// top, right and bottom: an ellipse's text sits in its inscribed
+    /// rectangle, a diamond's in its middle half, a rounded rectangle's
+    /// clear of its corners. Nothing for the rest.
+    pub fn text_inset(&self, w: f64, h: f64) -> (f64, f64, f64, f64) {
+        // 1 - cos 45°: where the ellipse's diagonals cross it.
+        const ELLIPSE: f64 = 1.0 - std::f64::consts::FRAC_1_SQRT_2;
+        match self {
+            k if is_elliptical(k) => {
+                let (x, y) = (w / 2.0 * ELLIPSE, h / 2.0 * ELLIPSE);
+                (x, y, x, y)
+            }
+            ShapeKind::Diamond => (w / 4.0, h / 4.0, w / 4.0, h / 4.0),
+            ShapeKind::RoundRect { radius } => {
+                // il = x1 * 29289 / 100000, x1 the corner's radius.
+                let i = radius.clamp(0.0, 0.5) * w.min(h) * ELLIPSE;
+                (i, i, i, i)
+            }
+            _ => (0.0, 0.0, 0.0, 0.0),
+        }
+    }
+
     /// The DrawingML preset name to write back.
     pub fn prst(&self) -> &str {
         match self {
@@ -232,6 +255,36 @@ pub struct ShapeStyle {
     /// `loext:glow-*`), drawn under the shape (#2332).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glow: Option<Glow>,
+    /// A shadow cast under the shape (DrawingML `a:outerShdw`, ODF
+    /// `draw:shadow`), #2332.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<Shadow>,
+    /// The solid fill's opacity, 0..1 (DrawingML `a:alpha` on the fill's
+    /// colour, ODF `draw:opacity`); None is opaque. A translucent box over
+    /// a dark slide shows the slide through it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill_alpha: Option<f64>,
+}
+
+/// An outer shadow: its offset from the shape (dx right, dy down) and blur
+/// radius, in the same units as a stroke's width, its colour and opacity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Shadow {
+    pub dx: f64,
+    pub dy: f64,
+    pub blur: f64,
+    pub color: Color,
+    pub alpha: f64,
+    /// Whether the offset turns with a rotated shape (DrawingML
+    /// `rotWithShape`, true unless stated) or stays fixed to the slide, as
+    /// LibreOffice's shadows do.
+    #[serde(default = "rotates_by_default")]
+    pub rotate_with_shape: bool,
+}
+
+fn rotates_by_default() -> bool {
+    true
 }
 
 /// A glow: how far it reaches past the outline, in the same units as a
@@ -260,6 +313,8 @@ impl Default for ShapeStyle {
             fill_src: Some(FillSrc::Color(ColorRef::Rgb(accent1.to_hex()))),
             stroke_src: Some(StrokeSrc::Color(ColorRef::Rgb(line.to_hex()))),
             glow: None,
+            shadow: None,
+            fill_alpha: None,
         }
     }
 }

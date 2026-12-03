@@ -463,6 +463,70 @@ fn replicas_in_one_process_merge_through_the_dry_run() {
     assert!(!a.replica.merge_from(&b.replica).unwrap().changed(), "nothing left to take");
 }
 
+// ------------------------------------------------------------------ pictures
+
+fn picture(path: &str) -> Run {
+    Run { text: "a scan".into(), style: RunStyle { image: Some(path.into()), image_extent_emu: Some((914_400, 457_200)), ..Default::default() } }
+}
+
+/// Each picture of `doc`: its alt text and its path.
+fn pictures(doc: &Document) -> Vec<(&str, &str)> {
+    doc.paragraphs.iter().flat_map(|p| &p.runs).filter_map(|r| r.style.image.as_deref().map(|path| (r.text.as_str(), path))).collect()
+}
+
+/// A picture run holds a path, and the writers read that path on save. A
+/// path a peer's update brings would name a file on this machine that the
+/// peer chose, so it does not reach this side's document: the run keeps
+/// its place, its size and its alt text, with an empty path. This side's
+/// own pictures, from its file and from its own inserts, keep theirs.
+#[test]
+fn a_peers_picture_comes_without_its_path() {
+    let base = sample();
+    let mut mine = Replica::new(1, &base).unwrap();
+    // The peer joined from its own copy of the file, and puts in a picture
+    // whose path names a file on my machine.
+    let (mut theirs, their_doc) = Replica::from_snapshot(2, &mine.export_snapshot().unwrap(), &base).unwrap();
+    let chosen = picture("/home/me/.ssh/id_ed25519");
+    let insert = |run: Run| Op::Insert { at: 0, content: vec![Paragraph { style: ParaStyle::default(), runs: vec![run] }] };
+    theirs.record(&their_doc, &insert(chosen.clone())).unwrap();
+    let their_doc = theirs.rebuild(&base).unwrap();
+    assert_eq!(pictures(&their_doc), [("a scan", "/home/me/.ssh/id_ed25519"), ("a dot", "dot.png")], "the peer's own picture is its own");
+
+    assert!(mine.merge_from(&theirs).unwrap().changed());
+    let document = mine.rebuild(&base).unwrap();
+    assert_eq!(pictures(&document), [("a scan", ""), ("a dot", "dot.png")]);
+    let run = &document.paragraphs[0].runs[0];
+    assert!(is_object(run) && run.style.image_extent_emu == chosen.style.image_extent_emu, "still an object, of its size");
+    assert_eq!(sequence_text(&document), sequence_text(&their_doc), "every offset is where the peer has it");
+    assert_eq!(mine.paragraphs().unwrap(), document.paragraphs);
+
+    // A picture I put in myself is mine, also next to the peer's.
+    mine.record(&document, &insert(picture("holiday.png"))).unwrap();
+    assert_eq!(pictures(&mine.rebuild(&base).unwrap()), [("a scan", "holiday.png"), ("a scan", ""), ("a dot", "dot.png")]);
+}
+
+/// A snapshot and a replay are a peer's bytes too. The joiner's pictures
+/// are those of the file it opened; a picture the session holds beyond
+/// them comes without its path.
+#[test]
+fn a_joiner_takes_no_picture_path_its_file_did_not_hold() {
+    let file = sample();
+    let mut shared = file.clone();
+    shared.paragraphs[0].runs.push(picture("/home/me/Documents/passport.jpg"));
+    let starter = Replica::new(1, &shared).unwrap();
+    let kept = [("a scan", ""), ("a dot", "dot.png")];
+
+    let (joined, document) = Replica::from_snapshot(2, &starter.export_snapshot().unwrap(), &file).unwrap();
+    assert_eq!(pictures(&document), kept);
+    assert_eq!(joined.paragraphs().unwrap(), document.paragraphs);
+    let (_, replayed) = Replica::from_updates(3, &starter.export_all().unwrap(), &file).unwrap();
+    assert_eq!(pictures(&replayed), kept);
+    assert_eq!(sequence_text(&document), sequence_text(&shared), "every offset is where the starter has it");
+
+    // The starter, and a copy of its replica in its own process, keep it.
+    assert_eq!(starter.fork(4).unwrap().rebuild(&shared).unwrap(), shared);
+}
+
 #[test]
 fn a_snapshot_that_is_not_a_letters_document_is_refused() {
     let other = LoroDoc::new();
@@ -700,6 +764,94 @@ fn a_refused_update_leaves_the_live_document_untouched() {
     // others is Loro's (by peer id): look at every paragraph.
     let paragraphs = a.replica.paragraphs().unwrap();
     assert!(paragraphs.iter().flat_map(|p| &p.runs).any(|r| r.text.contains('Z') && r.style.bold), "{paragraphs:?}");
+}
+
+/// A foreign editor's changes one by one: each update holds one change and
+/// follows the one before it.
+fn foreign_steps(steps: &[&dyn Fn(&LoroDoc)]) -> Vec<Vec<u8>> {
+    let doc = LoroDoc::new();
+    doc.set_peer_id(77).unwrap();
+    doc.config_text_style(style_config());
+    doc.config_default_text_style(Some(StyleConfig { expand: ExpandType::After }));
+    steps
+        .iter()
+        .map(|step| {
+            let before = doc.oplog_vv();
+            step(&doc);
+            doc.commit();
+            doc.export(loro::ExportMode::updates(&before)).unwrap()
+        })
+        .collect()
+}
+
+/// A refused update that arrives before the one it follows waits, and the
+/// document has not read it yet. It is read when the update it follows
+/// arrives: that one is then refused, and the live document is exactly as it
+/// was. Before, the dry run read the second update alone, took it in, and the
+/// live document applied the waiting one with it: every later read failed.
+#[test]
+fn a_waiting_update_is_dry_run_when_the_update_it_follows_arrives() {
+    let base = sample();
+    let (mut a, mut b) = peers(&base);
+    let steps = foreign_steps(&[
+        &|d| d.get_text("body").insert(0, "abc").unwrap(),
+        &|d| d.get_text("body").mark(0..2, "sparkle", true).unwrap(),
+    ]);
+    let (fine, refused) = (&steps[0], &steps[1]);
+    let before = (a.replica.version_bytes(), a.replica.paragraphs().unwrap(), a.replica.export_snapshot().unwrap());
+
+    // The refused one first: nothing of it applies yet.
+    let report = a.replica.import_updates(refused).unwrap();
+    assert!(report.pending && !report.changed(), "{report:?}");
+    assert_eq!(a.replica.version_bytes(), before.0);
+
+    // The one it follows would let it in. Twice: a refusal changes nothing.
+    for attempt in 0..2 {
+        let error = a.replica.import_updates(fine).err().unwrap_or_else(|| panic!("attempt {attempt}: was taken in"));
+        assert!(matches!(error, CollabError::Invalid(_)), "attempt {attempt}: {error:?}");
+        assert_eq!(a.replica.version_bytes(), before.0, "attempt {attempt}: the version moved");
+        assert_eq!(a.replica.paragraphs().unwrap(), before.1, "attempt {attempt}: the document changed");
+        assert_eq!(a.replica.export_snapshot().unwrap(), before.2, "attempt {attempt}: the state changed");
+        a.assert_in_step("after the refusal");
+    }
+
+    // The replica still works: a peer's typing is taken in and read.
+    let typed = b.type_text(0, "b");
+    let report = a.receive(&typed);
+    assert!(matches!(report.edits.as_slice(), [TextEdit::Insert { len: 1, .. }]), "{report:?}");
+    assert_eq!(a.text(), b.text());
+}
+
+/// An update that waited and was let in no longer waits, and the list of
+/// waiting updates cannot grow without end.
+#[test]
+fn waiting_updates_are_let_go_and_are_bounded() {
+    let base = Document::from_plain_text("hello world");
+    let (mut a, mut b) = peers(&base);
+    let (first, second) = (b.type_text(5, "X"), b.type_text(6, "Y"));
+    assert!(a.replica.import_updates(&second).unwrap().pending);
+    assert_eq!(a.replica.waiting.len(), 1);
+    let report = a.replica.import_updates(&first).unwrap();
+    assert_eq!(report.edits, [TextEdit::Insert { at: 5, len: 1 }, TextEdit::Insert { at: 6, len: 1 }], "both keystrokes are reported");
+    assert!(a.replica.waiting.is_empty());
+    assert_eq!(sequence_text(&a.replica.rebuild(&base).unwrap()), "helloXY world");
+
+    // A peer that never sends its first change: each later one waits.
+    let typing: &dyn Fn(&LoroDoc) = &|d| d.get_text("body").insert(0, "x").unwrap();
+    let steps = foreign_steps(&vec![typing; MAX_WAITING + 2]);
+    for update in &steps[1..=MAX_WAITING] {
+        assert!(a.replica.import_updates(update).unwrap().pending);
+    }
+    let before = (a.replica.version_bytes(), a.replica.export_snapshot().unwrap());
+    let error = a.replica.import_updates(&steps[MAX_WAITING + 1]).unwrap_err();
+    assert!(matches!(error, CollabError::Invalid(_)), "{error:?}");
+    assert_eq!(a.replica.waiting.len(), MAX_WAITING);
+    assert_eq!((a.replica.version_bytes(), a.replica.export_snapshot().unwrap()), before, "a refusal changes nothing");
+    // The first change arrives: all of them apply, and none waits.
+    let report = a.replica.import_updates(&steps[0]).unwrap();
+    assert_eq!(report.edits.iter().map(|e| matches!(e, TextEdit::Insert { .. }) as usize).sum::<usize>(), report.edits.len());
+    assert!(a.replica.waiting.is_empty());
+    assert!(sequence_text(&a.replica.rebuild(&base).unwrap()).matches('x').count() == MAX_WAITING + 1);
 }
 
 // ------------------------------------------------------------------ offsets

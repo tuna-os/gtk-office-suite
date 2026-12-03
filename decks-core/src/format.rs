@@ -264,7 +264,7 @@ fn promote(obj: &mut SlideObject) {
             w: *w,
             h: *h,
             rotation: *rotation,
-            style: ShapeStyle { glow: None, fill: Some(PLAIN_RECT), gradient: None, stroke: None, fill_src: Some(FillSrc::Color(ColorRef::Rgb(PLAIN_RECT.to_hex()))), stroke_src: None },
+            style: ShapeStyle { glow: None, shadow: None, fill_alpha: None, fill: Some(PLAIN_RECT), gradient: None, stroke: None, fill_src: Some(FillSrc::Color(ColorRef::Rgb(PLAIN_RECT.to_hex()))), stroke_src: None },
         },
         SlideObject::Circle { x, y, r, rotation } => SlideObject::Shape {
             kind: ShapeKind::Ellipse,
@@ -273,7 +273,7 @@ fn promote(obj: &mut SlideObject) {
             w: *r * 2.0,
             h: *r * 2.0,
             rotation: *rotation,
-            style: ShapeStyle { glow: None, fill: Some(PLAIN_CIRCLE), gradient: None, stroke: None, fill_src: Some(FillSrc::Color(ColorRef::Rgb(PLAIN_CIRCLE.to_hex()))), stroke_src: None },
+            style: ShapeStyle { glow: None, shadow: None, fill_alpha: None, fill: Some(PLAIN_CIRCLE), gradient: None, stroke: None, fill_src: Some(FillSrc::Color(ColorRef::Rgb(PLAIN_CIRCLE.to_hex()))), stroke_src: None },
         },
         _ => return,
     };
@@ -286,7 +286,11 @@ pub fn edit_style(s: &mut RunStyle, edit: &FormatEdit) -> bool {
     let before = s.clone();
     match edit {
         FormatEdit::FontFamily(f) => s.font_family = f.clone(),
-        FormatEdit::FontSize(pt) => s.font_size_hp = Some((pt * 2.0).round().clamp(1.0, u16::MAX as f64) as u16),
+        FormatEdit::FontSize(pt) => {
+            s.font_size_hp = Some((pt * 2.0).round().clamp(1.0, u16::MAX as f64) as u16);
+            // A size the user picks is the size: a read run's finer one goes.
+            s.font_size_cpt = None;
+        }
         FormatEdit::Bold(b) => s.bold = *b,
         FormatEdit::Italic(i) => s.italic = *i,
         FormatEdit::Underline(u) => s.underline = *u,

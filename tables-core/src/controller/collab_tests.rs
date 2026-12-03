@@ -370,6 +370,91 @@ fn an_update_that_decodes_but_would_break_the_workbook_is_refused_by_the_dry_run
     assert_eq!(image(&b.rebuild().unwrap()), before, "and it adds nothing to the workbook");
 }
 
+/// A refused update that arrives before the one it follows waits, and the
+/// dry run has not read it yet. It is read when the update it follows
+/// arrives: that one is then refused, and the live document is exactly as it
+/// was. Before, the dry run read the second update alone, took it in, and the
+/// live document applied the waiting one with it, unread.
+#[test]
+fn a_waiting_update_is_dry_run_when_the_update_it_follows_arrives() {
+    let mut state_a = workbook();
+    let mut a = Replica::new(1, &state_a);
+    let genesis = a.export_snapshot();
+    let (mut b, _) = Replica::from_snapshot(2, &genesis).unwrap();
+    let (version, before) = (b.version_bytes(), image(&b.rebuild().unwrap()));
+
+    // One forger, two changes: a cell nobody minds, then one that is refused.
+    let doc = LoroDoc::from_snapshot(&genesis).unwrap();
+    doc.set_peer_id(0xBAD6).unwrap();
+    let key = match doc.get_movable_list("sheets").to_vec().first() {
+        Some(LoroValue::String(key)) => key.to_string(),
+        other => panic!("the genesis has no sheet: {other:?}"),
+    };
+    let step = |write: &dyn Fn(&LoroDoc)| {
+        let from = doc.oplog_vv();
+        write(&doc);
+        doc.commit();
+        doc.export(ExportMode::updates(&from)).unwrap()
+    };
+    let fine = step(&|doc| doc.get_map(format!("cells:{key}")).insert("x|y|zz", "from the future").unwrap());
+    let refused = step(&|doc| doc.get_map(format!("cells:{key}")).insert("x|y|v", 3.5).unwrap());
+
+    // The refused one first: nothing of it applies yet.
+    let report = b.import_updates(&refused).unwrap();
+    assert!(report.pending && !report.changed(), "{report:?}");
+    assert_eq!(b.version_bytes(), version);
+
+    // The one it follows would let it in. Twice: a refusal changes nothing.
+    for attempt in 0..2 {
+        let error = b.import_updates(&fine).unwrap_err();
+        assert!(matches!(error, CollabError::Invalid(_)), "attempt {attempt}: {error}");
+        assert_eq!(b.version_bytes(), version, "attempt {attempt}: the live document moved");
+        assert_eq!(image(&b.rebuild().unwrap()), before, "attempt {attempt}: the workbook changed");
+    }
+
+    // Nothing is wedged: a peer's edit is still taken in.
+    let sheet = state_a.sheets[0].borrow().sheet_id;
+    let typed = record_delta(&mut state_a, &mut a, &[Op::SetCell { sheet, row: 4, col: 2, input: "7".into() }]);
+    assert!(b.import_updates(&typed).unwrap().changed());
+    assert_eq!(image(&b.rebuild().unwrap()), image(&state_a));
+}
+
+/// The list of waiting updates cannot grow without end, and an update that
+/// was let in no longer waits.
+#[test]
+fn waiting_updates_are_bounded_and_let_go() {
+    let a = Replica::new(1, &workbook());
+    let genesis = a.export_snapshot();
+    let (mut b, _) = Replica::from_snapshot(2, &genesis).unwrap();
+    // A peer that never sends its first change: each later one waits.
+    let doc = LoroDoc::from_snapshot(&genesis).unwrap();
+    doc.set_peer_id(0xBAD7).unwrap();
+    let key = match doc.get_movable_list("sheets").to_vec().first() {
+        Some(LoroValue::String(key)) => key.to_string(),
+        other => panic!("the genesis has no sheet: {other:?}"),
+    };
+    let max = super::collab::MAX_WAITING;
+    let steps: Vec<Vec<u8>> = (0..max + 2)
+        .map(|i| {
+            let from = doc.oplog_vv();
+            doc.get_map(format!("cells:{key}")).insert(&format!("x|y{i}|zz"), "from the future").unwrap();
+            doc.commit();
+            doc.export(ExportMode::updates(&from)).unwrap()
+        })
+        .collect();
+    for update in &steps[1..=max] {
+        assert!(b.import_updates(update).unwrap().pending);
+    }
+    let version = b.version_bytes();
+    let error = b.import_updates(&steps[max + 1]).unwrap_err();
+    assert!(matches!(error, CollabError::Invalid(_)), "{error}");
+    assert_eq!(b.version_bytes(), version, "a refusal changes nothing");
+    // The first change arrives: the ones that waited apply, and none waits.
+    let report = b.import_updates(&steps[0]).unwrap();
+    assert!(report.changed() && !report.pending, "{report:?}");
+    assert!(b.import_updates(&steps[max + 1]).unwrap().changed(), "and there is room again");
+}
+
 #[test]
 fn a_report_says_a_cell_edit_is_not_structural_and_a_row_insert_a_sheet_delete_are() {
     let mut state_a = workbook();

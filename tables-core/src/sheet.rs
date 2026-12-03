@@ -953,6 +953,22 @@ pub struct ChartSeries {
     pub color: Option<String>,
 }
 
+/// A picture floating over a sheet (`xdr:pic` in a drawing part), as it
+/// was read: drawn over the cells and written back on save at the same
+/// anchor, offset and size. Pictures the reader skips (hidden, grouped,
+/// not PNG/JPEG/GIF/BMP) and shapes are not kept; the package scan says so.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetPicture {
+    /// The cell its top-left corner sits in, (row, col).
+    pub anchor: (usize, usize),
+    /// Its corner's offset into that cell, in pixels.
+    pub offset_px: (f64, f64),
+    pub width_px: f64,
+    pub height_px: f64,
+    /// The image file's bytes (PNG, JPEG, GIF…), shared between copies.
+    pub data: std::sync::Arc<[u8]>,
+}
+
 /// One embedded chart: kind, title, series, axes, legend, and placement.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "collab", derive(serde::Serialize, serde::Deserialize))]
@@ -1060,6 +1076,24 @@ impl ChartSpec {
             width_px,
             height_px,
         })
+    }
+
+    /// The anchor cell as the name box writes it ("H12").
+    pub fn placement_label(&self) -> String {
+        format!("{}{}", col_label(self.anchor.1), self.anchor.0 + 1)
+    }
+
+    /// Move the chart's top-left corner to the cell `text` names ("H12").
+    /// Returns `false`, leaving the chart where it was, when `text` is not a
+    /// cell inside the sheet.
+    pub fn place_at(&mut self, text: &str) -> bool {
+        match parse_cell_ref(text) {
+            Some(anchor) => {
+                self.anchor = anchor;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Whether this chart covers the centre of cell (`row`, `col`) on `sheet`.
@@ -1335,6 +1369,50 @@ impl Default for SheetProtection {
     }
 }
 
+/// The font of one run of a rich-text cell. A run with a font of its own
+/// (xlsx `<rPr>`) states all of it; one without uses the cell's.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct RunFont {
+    pub family: Option<String>,
+    /// Points.
+    pub size: Option<f64>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub color: Option<crate::style::Rgb>,
+}
+
+/// Move a map keyed by (row, col) with its cells when rows (`rows`) or
+/// columns are inserted (`delta` > 0) or deleted (< 0) at `at`; deleted
+/// cells' entries go with them.
+fn shift_cell_keys<V>(map: &mut std::collections::HashMap<(usize, usize), V>, rows: bool, at: usize, delta: isize) {
+    if map.is_empty() {
+        return;
+    }
+    let old = std::mem::take(map);
+    for ((r, c), v) in old {
+        let k = if rows { r } else { c };
+        let moved = if k < at {
+            Some(k)
+        } else if delta < 0 && k < at + delta.unsigned_abs() {
+            None
+        } else {
+            k.checked_add_signed(delta)
+        };
+        if let Some(k) = moved {
+            map.insert(if rows { (k, c) } else { (r, k) }, v);
+        }
+    }
+}
+
+/// One piece of a rich-text cell's value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextRun {
+    pub text: String,
+    pub font: Option<RunFont>,
+}
+
 #[derive(Clone)]
 pub struct SheetModel {
     pub name: String,
@@ -1377,6 +1455,8 @@ pub struct SheetModel {
     pub merges: Vec<(usize, usize, usize, usize)>,
     /// Charts anchored on this sheet, persisted into xlsx (ADR 0003 §3).
     pub charts: Vec<ChartSpec>,
+    /// Pictures floating over this sheet, as read from xlsx.
+    pub pictures: Vec<SheetPicture>,
     /// Pivot tables defined on this sheet.
     pub pivot_tables: Vec<PivotTableSpec>,
     /// Sheet protection status.
@@ -1388,6 +1468,19 @@ pub struct SheetModel {
     /// Cell notes (Excel's notes, Calc's comments): plain text shown on
     /// hover, marked by a red corner.
     pub notes: Vec<Vec<Option<String>>>,
+    /// Rows the file asked to be fitted to their content when it is opened
+    /// (an ods optimal-height row): fitted to every cell's text, the
+    /// sheet's default font included, not only wrapped or resized cells.
+    /// Read once, on open; the fitted heights are what the sheet keeps.
+    pub fit_rows: std::collections::HashSet<usize>,
+    /// Cells whose text is styled piece by piece (xlsx rich text: a bold
+    /// title over a small italic version line), keyed by (row, col). Drawn
+    /// only while the cell still shows exactly these runs' text, so an edit
+    /// falls back to the cell's own style. Shared: the cells that name one
+    /// shared string point at one list of runs, not at a copy each.
+    pub rich_text: std::collections::HashMap<(usize, usize), std::sync::Arc<[TextRun]>>,
+    /// Hyperlinked cells and their targets, keyed by (row, col).
+    pub links: std::collections::HashMap<(usize, usize), String>,
     /// The explicit filter definition (TBL-003), if the sheet has one.
     /// `hidden_rows` below is derived from it; the definition is what
     /// persists (xlsx autoFilter), undoes and clears as one.
@@ -1468,6 +1561,10 @@ impl SheetModel {
             default_font_family: DEFAULT_FONT_FAMILY.to_string(), default_font_size: DEFAULT_FONT_SIZE,
             merges: Vec::new(),
             charts: Vec::new(),
+            fit_rows: std::collections::HashSet::new(),
+            pictures: Vec::new(),
+            rich_text: std::collections::HashMap::new(),
+            links: std::collections::HashMap::new(),
             pivot_tables: Vec::new(),
             protection: SheetProtection::default(),
             cell_protections: vec![vec![CellProtection::default(); cols]; rows],
@@ -1488,9 +1585,28 @@ impl SheetModel {
     /// Insert blank rows while preserving every row-oriented sheet feature.
     /// Keeping this operation in the model prevents the UI and importers from
     /// silently shifting values without shifting their formats or metadata.
+    /// Move rich text with its cells when rows (`rows`) or columns are
+    /// inserted (`delta` > 0) or deleted (< 0) at `at`; deleted cells'
+    /// runs go with them.
+    fn shift_rich_text(&mut self, rows: bool, at: usize, delta: isize) {
+        shift_cell_keys(&mut self.rich_text, rows, at, delta);
+        shift_cell_keys(&mut self.links, rows, at, delta);
+    }
+
+    /// The cell's styled runs, if it has them and still shows their text.
+    pub fn rich_runs(&self, r: usize, c: usize, shown: &str) -> Option<&[TextRun]> {
+        let runs = self.rich_text.get(&(r, c))?;
+        let mut rest = shown;
+        for run in runs.iter() {
+            rest = rest.strip_prefix(run.text.as_str())?;
+        }
+        rest.is_empty().then_some(&runs[..])
+    }
+
     pub fn insert_rows(&mut self, at: usize, count: usize) {
         assert!(at <= self.rows);
         if count == 0 { return; }
+        self.shift_rich_text(true, at, count as isize);
         insert_matrix_rows(&mut self.data, at, count, self.cols);
         insert_matrix_rows(&mut self.formulas, at, count, self.cols);
         insert_matrix_rows(&mut self.formats, at, count, self.cols);
@@ -1508,6 +1624,7 @@ impl SheetModel {
         assert!(at <= self.rows && count <= self.rows - at);
         if count == 0 { return; }
         let end = at + count;
+        self.shift_rich_text(true, at, -(count as isize));
         delete_matrix_rows(&mut self.data, at, end);
         delete_matrix_rows(&mut self.formulas, at, end);
         delete_matrix_rows(&mut self.formats, at, end);
@@ -1526,6 +1643,7 @@ impl SheetModel {
     pub fn insert_cols(&mut self, at: usize, count: usize) {
         assert!(at <= self.cols);
         if count == 0 { return; }
+        self.shift_rich_text(false, at, count as isize);
         insert_matrix_cols(&mut self.data, at, count);
         insert_matrix_cols(&mut self.formulas, at, count);
         insert_matrix_cols(&mut self.formats, at, count);
@@ -1543,6 +1661,7 @@ impl SheetModel {
         assert!(at <= self.cols && count <= self.cols - at);
         if count == 0 { return; }
         let end = at + count;
+        self.shift_rich_text(false, at, -(count as isize));
         delete_matrix_cols(&mut self.data, at, end);
         delete_matrix_cols(&mut self.formulas, at, end);
         delete_matrix_cols(&mut self.formats, at, end);
@@ -2667,6 +2786,25 @@ mod selection_tests {
 #[cfg(test)]
 mod sort_tests {
     use super::*;
+
+    #[test]
+    fn rich_text_follows_its_cell_and_gives_way_to_an_edit() {
+        let mut s = SheetModel::new("t", 4, 4, 0);
+        let runs = vec![
+            TextRun { text: "Title\n".into(), font: None },
+            TextRun { text: "v2".into(), font: Some(RunFont { italic: true, ..RunFont::default() }) },
+        ];
+        s.rich_text.insert((1, 1), runs.into());
+        assert!(s.rich_runs(1, 1, "Title\nv2").is_some());
+        assert!(s.rich_runs(1, 1, "Edited").is_none(), "an edited cell draws in its own style");
+        s.insert_rows(0, 2);
+        s.insert_cols(1, 1);
+        assert!(s.rich_runs(3, 2, "Title\nv2").is_some(), "the runs move with the cell");
+        s.links.insert((5, 0), "https://example.org".into());
+        s.delete_rows(3, 1);
+        assert!(s.rich_text.is_empty(), "a deleted cell's runs go with it");
+        assert!(s.links.contains_key(&(4, 0)), "a link moves with its cell");
+    }
 
     #[test]
     fn toggle_sort_does_not_panic_and_sorts() {

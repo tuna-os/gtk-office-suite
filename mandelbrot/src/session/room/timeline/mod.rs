@@ -220,6 +220,7 @@ mod imp {
                 }
             };
             let matrix_room = room.matrix_room().clone();
+            let utd_hook = crate::utils::matrix::utd::hook_manager(matrix_room.client());
             let focus = match self.thread_root_id() {
                 Some(root_event_id) => TimelineFocus::Thread {
                     root_event_id: root_event_id.to_owned(),
@@ -235,6 +236,7 @@ mod imp {
                     .timeline_builder()
                     .with_focus(focus)
                     .event_filter(filter)
+                    .with_unable_to_decrypt_hook(utd_hook)
                     .add_failed_to_parse(false)
                     .build()
                     .await
@@ -1121,6 +1123,16 @@ impl Timeline {
         // timeline, and there are not enough events in the timeline to know if there
         // are unread messages.
         None
+    }
+
+    /// The ID of the most recent remote event in this timeline, if any.
+    pub(crate) fn last_event_id(&self) -> Option<OwnedEventId> {
+        let sdk_items = self.imp().sdk_items();
+
+        (0..sdk_items.n_items())
+            .rev()
+            .filter_map(|pos| sdk_items.item(pos).and_downcast::<Event>())
+            .find_map(|event| event.event_id())
     }
 
     /// The IDs of redactable events sent by the given user in this timeline.

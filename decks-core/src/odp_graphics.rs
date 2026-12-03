@@ -36,7 +36,7 @@ fn hex(c: Color) -> String {
 
 fn color(v: &str) -> Option<Color> {
     let v = v.trim().trim_start_matches('#');
-    if v.len() != 6 {
+    if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let p = |i: usize| u8::from_str_radix(&v[i..i + 2], 16).ok();
@@ -95,7 +95,10 @@ pub(crate) fn fill_attrs(style: &ShapeStyle, gradients: &[LinearGradient]) -> St
         return format!("draw:fill=\"gradient\" draw:fill-gradient-name=\"{}\"", gradient_name(i));
     }
     match style.fill {
-        Some(c) => format!("draw:fill=\"solid\" draw:fill-color=\"{}\"", hex(c)),
+        Some(c) => match style.fill_alpha {
+            Some(a) => format!("draw:fill=\"solid\" draw:fill-color=\"{}\" draw:opacity=\"{}%\"", hex(c), (a * 100.0).round()),
+            None => format!("draw:fill=\"solid\" draw:fill-color=\"{}\"", hex(c)),
+        },
         None => "draw:fill=\"none\"".to_string(),
     }
 }
@@ -116,6 +119,16 @@ struct Props {
     glow_radius_pt: Option<f64>,
     glow_color: Option<Color>,
     glow_transparency: Option<f64>,
+    /// `draw:shadow` and its offset (points), colour, opacity and
+    /// LibreOffice's blur (points).
+    shadow: Option<String>,
+    shadow_dx_pt: Option<f64>,
+    shadow_dy_pt: Option<f64>,
+    shadow_color: Option<Color>,
+    shadow_opacity: Option<f64>,
+    shadow_blur_pt: Option<f64>,
+    /// The fill's opacity (`draw:opacity`), 0..1.
+    opacity: Option<f64>,
 }
 
 impl Props {
@@ -129,6 +142,13 @@ impl Props {
         self.glow_radius_pt = self.glow_radius_pt.or(base.glow_radius_pt);
         self.glow_color = self.glow_color.or(base.glow_color);
         self.glow_transparency = self.glow_transparency.or(base.glow_transparency);
+        self.shadow = self.shadow.take().or_else(|| base.shadow.clone());
+        self.shadow_dx_pt = self.shadow_dx_pt.or(base.shadow_dx_pt);
+        self.shadow_dy_pt = self.shadow_dy_pt.or(base.shadow_dy_pt);
+        self.shadow_color = self.shadow_color.or(base.shadow_color);
+        self.shadow_opacity = self.shadow_opacity.or(base.shadow_opacity);
+        self.shadow_blur_pt = self.shadow_blur_pt.or(base.shadow_blur_pt);
+        self.opacity = self.opacity.or(base.opacity);
     }
 }
 
@@ -191,7 +211,28 @@ impl GraphicDefs {
                         if let Some(c) = attr(&e, "loext:glow-color").as_deref().and_then(color) {
                             p.glow_color = Some(c);
                         }
-                        if let Some(t) = attr(&e, "loext:glow-transparency").and_then(|v| v.trim().trim_end_matches('%').parse::<f64>().ok()) {
+                        if let Some(v) = attr(&e, "draw:shadow") {
+                            p.shadow = Some(v);
+                        }
+                        if let Some(v) = attr(&e, "draw:shadow-offset-x").and_then(|v| crate::odp::parse_length_pt(&v)) {
+                            p.shadow_dx_pt = Some(v);
+                        }
+                        if let Some(v) = attr(&e, "draw:shadow-offset-y").and_then(|v| crate::odp::parse_length_pt(&v)) {
+                            p.shadow_dy_pt = Some(v);
+                        }
+                        if let Some(c) = attr(&e, "draw:shadow-color").as_deref().and_then(color) {
+                            p.shadow_color = Some(c);
+                        }
+                        if let Some(o) = attr(&e, "draw:opacity").and_then(|v| v.trim().trim_end_matches('%').parse::<f64>().ok()) {
+                            p.opacity = Some((o / 100.0).clamp(0.0, 1.0));
+                        }
+                        if let Some(o) = attr(&e, "draw:shadow-opacity").and_then(|v| crate::engine::file_number(v.trim().trim_end_matches('%'))) {
+                            p.shadow_opacity = Some((o / 100.0).clamp(0.0, 1.0));
+                        }
+                        if let Some(v) = attr(&e, "loext:shadow-blur").and_then(|v| crate::odp::parse_length_pt(&v)) {
+                            p.shadow_blur_pt = Some(v);
+                        }
+                        if let Some(t) = attr(&e, "loext:glow-transparency").and_then(|v| crate::engine::file_number(v.trim().trim_end_matches('%'))) {
                             p.glow_transparency = Some((t / 100.0).clamp(0.0, 1.0));
                         }
                     }
@@ -232,7 +273,7 @@ impl GraphicDefs {
             .collect::<Option<_>>()?;
         let [t, r, b, l] = v[..] else { return None };
         let (w, h) = natural;
-        (w > 0.0 && h > 0.0).then(|| crate::engine::Crop { left: l / w, top: t / h, right: r / w, bottom: b / h })
+        (w > 0.0 && h > 0.0).then(|| crate::engine::Crop { left: l / w, top: t / h, right: r / w, bottom: b / h, ..Default::default() })
     }
 
     /// The paint of graphic style `name`, its outline scaled by `k` (model
@@ -282,7 +323,20 @@ impl GraphicDefs {
             }
             _ => None,
         };
-        Some(ShapeStyle { glow, fill, gradient, stroke, fill_src, stroke_src })
+        // ODF's defaults where a visible shadow states none: 0.2 cm each
+        // way, grey 808080, opaque, unblurred.
+        let shadow = (p.shadow.as_deref() == Some("visible")).then(|| crate::engine::shape::Shadow {
+            dx: p.shadow_dx_pt.unwrap_or(0.2 / 2.54 * 72.0) * k,
+            dy: p.shadow_dy_pt.unwrap_or(0.2 / 2.54 * 72.0) * k,
+            blur: p.shadow_blur_pt.unwrap_or(0.0) * k,
+            color: p.shadow_color.unwrap_or(Color(0x80, 0x80, 0x80)),
+            alpha: p.shadow_opacity.unwrap_or(1.0),
+            // LibreOffice keeps a shadow's offset fixed to the page.
+            rotate_with_shape: false,
+        });
+        // A solid fill's opacity; opaque is no statement.
+        let fill_alpha = (p.fill.as_deref() == Some("solid")).then_some(p.opacity).flatten().filter(|a| *a < 1.0);
+        Some(ShapeStyle { glow, shadow, fill, gradient, stroke, fill_src, stroke_src, fill_alpha })
     }
 }
 
@@ -291,15 +345,15 @@ impl GraphicDefs {
 fn parse_angle(v: &str) -> f64 {
     let v = v.trim();
     if let Some(d) = v.strip_suffix("deg") {
-        return d.trim().parse().unwrap_or(0.0);
+        return crate::engine::file_number(d.trim()).unwrap_or(0.0);
     }
     if let Some(r) = v.strip_suffix("rad") {
-        return r.trim().parse::<f64>().map(f64::to_degrees).unwrap_or(0.0);
+        return crate::engine::file_number(r.trim()).map_or(0.0, f64::to_degrees);
     }
     if let Some(g) = v.strip_suffix("grad") {
         return g.trim().parse::<f64>().map(|g| g * 0.9).unwrap_or(0.0);
     }
-    v.parse::<f64>().map(|t| t / 10.0).unwrap_or(0.0)
+    crate::engine::file_number(v).map_or(0.0, |t| t / 10.0)
 }
 
 /// The model's shape kind for an ODF shape: a `draw:rect` (rounded when it
@@ -339,6 +393,10 @@ mod tests {
         assert_eq!(odf_angle(90.0), 0.0, "top to bottom is ODF's 0");
         assert_eq!(parse_angle("900"), 90.0);
         assert_eq!(parse_angle("45deg"), 45.0);
+        // An angle that is not a number the model can hold is no turn.
+        for angle in ["NaN", "inf", "NaNdeg", "infrad", "1e300deg"] {
+            assert_eq!(parse_angle(angle), 0.0, "{angle}");
+        }
     }
 
     #[test]

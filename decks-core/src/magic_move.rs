@@ -144,6 +144,7 @@ fn between(from: &SlideObject, to: &SlideObject, t: f64) -> SlideObject {
                 let sb = y.style.font_size_hp.unwrap_or(36) as f64;
                 if sa != sb {
                     y.style.font_size_hp = Some(lerp(sa, sb, t).round().max(1.0) as u16);
+                    y.style.font_size_cpt = None;
                 }
             }
         }
@@ -197,7 +198,7 @@ mod tests {
             w: 50.0,
             h: 50.0,
             rotation: 0.0,
-            style: ShapeStyle { glow: None, fill: Some(fill), gradient: None, stroke: None, fill_src: None, stroke_src: None },
+            style: ShapeStyle { glow: None, shadow: None, fill_alpha: None, fill: Some(fill), gradient: None, stroke: None, fill_src: None, stroke_src: None },
         }
     }
 
