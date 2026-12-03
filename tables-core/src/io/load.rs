@@ -475,12 +475,14 @@ fn finish_field(field: &mut String, quoted: bool) -> String {
 /// A sheet's validations as the file states them: `(sheet index, [(range, source)])`.
 type SheetValidations = (usize, Vec<((usize, usize, usize, usize), super::props::ValidationSource)>);
 
+/// Which sheet a list is read for, the sheet it names, and the area.
+type ListRangeKey = (usize, Option<String>, (usize, usize, usize, usize));
+
 fn apply_validations(sheets: &mut [SheetModel], per_sheet: &[SheetValidations]) {
     use super::props::ValidationSource;
     use crate::sheet::ValidationRule;
     // One read per distinct source range, shared by every cell that names it.
-    let mut range_cache: std::collections::HashMap<(usize, Option<String>, (usize, usize, usize, usize)), ValidationRule> =
-        std::collections::HashMap::new();
+    let mut range_cache: std::collections::HashMap<ListRangeKey, ValidationRule> = std::collections::HashMap::new();
     for (index, list) in per_sheet {
         for ((top, left, bottom, right), source) in list {
             let rule = match source {
