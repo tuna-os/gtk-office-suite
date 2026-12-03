@@ -1518,7 +1518,16 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
     let pad = doc.table_padding.get(&first.table).copied().unwrap_or_default();
     // A table without rules has no rule in its rows' height either.
     let ruled = !doc.table_unruled.contains(&first.table);
-    let rule_pt = if ruled { doc.table_rule_widths.get(&first.table).copied().unwrap_or(CELL_RULE_PT) } else { 0.0 };
+    // A double rule is two lines with a gap as wide between them, so it
+    // takes three times its line's width (Word's `w:val="double"`, which
+    // Writer draws so): a double-ruled row of the Crime Supervisor form
+    // stood 1pt taller in Writer than with one line's width.
+    let rule_pt = if ruled {
+        let line = doc.table_rule_widths.get(&first.table).copied().unwrap_or(CELL_RULE_PT);
+        if doc.table_rule_double.contains(&first.table) { 3.0 * line } else { line }
+    } else {
+        0.0
+    };
     let opts = flow.opts.clone();
     flow.y += std::mem::take(&mut flow.pending_after);
     // A row's height holds the rule under it; the table's top rule stands
@@ -1619,6 +1628,14 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
             if flow.y + need > flow.bottom() + 1e-6 && need <= flow.bottom() - flow.top() {
                 break_table(flow, header);
             }
+        }
+        // A row whose minimum height does not fit what is left of the page
+        // starts the next, as Writer moves it, however its lines would split:
+        // the Crime Supervisor form's 90.65pt "Skills" row moved to page 3
+        // where 90pt was left on page 2 (#1930). One that fits splits as
+        // usual, and one taller than a page splits from where it is.
+        if file_h.is_some_and(|h| flow.y + h.pt + rule_pt > flow.bottom() + 1e-6 && h.pt + rule_pt <= flow.bottom() - flow.top()) && !flow.column_is_empty() {
+            break_table(flow, header);
         }
         let mut next = vec![0usize; slices.len()];
         // A merged cell that ends here needs the row to reach the end of
