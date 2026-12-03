@@ -1,0 +1,1 @@
+- Decks: a numbered list that starts at a huge number no longer makes a Roman label of megabytes, and a number in a `.pptx` or `.odp` that is not finite (`inf`, `NaN`, 400 digits) or is far past any unit is no longer kept. Such a number in a table or chart frame, a line width, an inset, a margin, a path point or a layout's placeholder reached the drawing code, which stops on it.
