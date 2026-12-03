@@ -519,8 +519,8 @@
     "C": "green"
   },
   "tables/tall-unprinted-sheet": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/unheaded-bordered-musts": {
@@ -548,8 +548,8 @@
     "C": "amber"
   },
   "tables/wide-column-right-align": {
-    "A": "red",
-    "B": "red",
+    "A": "amber",
+    "B": "amber",
     "C": "red"
   },
   "tables/wide-unheaded-complaint-log": {
@@ -558,13 +558,13 @@
     "C": "green"
   },
   "tables/wide-unheaded-consumption-estimates": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/wide-unheaded-contact-list": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/wide-unheaded-deep-sea-stock": {
@@ -573,8 +573,8 @@
     "C": "green"
   },
   "tables/wide-unheaded-transactions": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/worksheet-image": {
