@@ -1136,7 +1136,8 @@ impl Document {
             header_lines: Vec::new(),
             footer_lines: Vec::new(),
             space_adds: false,
-            justify_shrinks: false,
+            // A new document is a Word 2013 one, as its .docx says.
+            justify_shrinks: true,
             first_header: None,
             first_footer: None,
             page: None,

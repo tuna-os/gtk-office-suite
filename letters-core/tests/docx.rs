@@ -2629,6 +2629,22 @@ fn a_word_2013_file_justifies_by_shrinking_spaces() {
         *settings = settings.replace("w:val=\"15\"", "w:val=\"14\"");
     });
     assert!(!older.justify_shrinks);
+    // A document that does not shrink (one read from an older Word file,
+    // or an ODF one) is written as an older Word's, so it keeps its line
+    // breaks through a save, and its tables their place.
+    let mut plain = Document::from_plain_text("body");
+    plain.justify_shrinks = false;
+    assert!(!round_trip(&plain).justify_shrinks);
+    let mut d = Document::from_plain_text("after");
+    let table = d.insert_table_at(0, 1, 1);
+    d.table_indent.insert(table, 20.0);
+    d.table_padding.insert(table, letters_core::model::CellPadding { left_pt: 5.4, right_pt: 5.4, ..Default::default() });
+    for shrinks in [true, false] {
+        d.justify_shrinks = shrinks;
+        let back = round_trip(&d);
+        assert_eq!(back.justify_shrinks, shrinks);
+        assert_eq!(back.table_indent.values().copied().collect::<Vec<_>>(), [20.0], "shrinks {shrinks}");
+    }
 }
 
 /// A blank paragraph is a line of its mark's font (`w:pPr/w:rPr`), as Word
