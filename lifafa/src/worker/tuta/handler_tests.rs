@@ -961,6 +961,9 @@ async fn a_clicked_message_is_fetched_before_the_list_syncs_queued_ahead_of_it()
     });
     let (mut w, _) = worker(transport);
     let uid = cache_row(&w, "Work", "m1");
+    // Its Tuta id is known, as after the listing that showed it: else the
+    // body load resolves it with a sync of its own and never asks.
+    w.state.uids.insert(uid, "m1".into());
     let (tx, rx) = mpsc::unbounded_channel();
     w.rx = rx;
     let folder_id = folder_id(&w.state, "Work");
