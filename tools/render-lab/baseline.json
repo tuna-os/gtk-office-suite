@@ -504,8 +504,8 @@
     "C": "green"
   },
   "tables/print-fit-page": {
-    "A": "green",
-    "B": "green",
+    "A": "amber",
+    "B": "amber",
     "C": "green"
   },
   "tables/print-scale": {
