@@ -1,0 +1,1 @@
+- Fixed: Decks no longer stops on a `.pptx` or `.odp` with a non-ASCII colour value, a huge list `startAt`, a non-finite coordinate or shadow distance, or an enormous table grid; a master name is no longer read as markup in the Edit Master banner (#2398).

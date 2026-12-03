@@ -164,6 +164,24 @@ fn dialog(
         group.add(&text_row("Title", "chart-title", title0, |c, t| c.title = t));
         group.add(&text_row("Horizontal axis title", "chart-x-title", x0, |c, t| c.x_axis_title = Some(t).filter(|t| !t.trim().is_empty())));
         group.add(&text_row("Vertical axis title", "chart-y-title", y0, |c, t| c.y_axis_title = Some(t).filter(|t| !t.trim().is_empty())));
+        // Where the chart's top-left corner sits. Text that is not a cell is
+        // ignored, so the chart keeps its last good place while typing.
+        let place0 = draft.borrow().placement_label();
+        let place_row = adw::EntryRow::builder().title(suite_common::i18n("Placement (top-left cell)")).build();
+        place_row.set_widget_name("chart-placement");
+        place_row.set_text(&place0);
+        {
+            let draft = draft.clone();
+            place_row.connect_changed(move |r| {
+                let ok = draft.borrow_mut().place_at(&r.text());
+                if ok {
+                    r.remove_css_class("error");
+                } else {
+                    r.add_css_class("error");
+                }
+            });
+        }
+        group.add(&place_row);
         const LEGENDS: [(&str, LegendPosition); 5] = [
             ("Right", LegendPosition::Right),
             ("Bottom", LegendPosition::Bottom),

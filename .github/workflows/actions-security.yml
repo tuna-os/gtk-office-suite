@@ -1,7 +1,18 @@
 name: actions-security
 
+# The jobs read only .github/ (workflows, local composite actions, the lock
+# file, dependabot/zizmor config) plus any nested .github/ tree or action.yml
+# zizmor may discover, so a pull request that changes none of those cannot
+# change either result and the run is not started. Pushes to main and
+# manual runs are unfiltered. Not a required check, so a skipped run blocks
+# nothing.
 on:
   pull_request:
+    paths:
+      - '.github/**'
+      - '**/.github/**'
+      - '**/action.yml'
+      - '**/action.yaml'
   push:
     branches:
       - main
@@ -45,3 +56,37 @@ jobs:
           version: v1.32.0
           advanced-security: false
           annotations: true
+
+  # Reports a package a workflow installs at run time without a hash pin (pip,
+  # npm, go install, or a script downloaded and run). Report-only for now
+  # (continue-on-error): the org policy (tuna-os/tunaos-packages#1037) wants a
+  # hashed requirements file where the job holds a write token, a secret or
+  # builds a release, and an exact version where it is read-only. This check
+  # does not tell the two apart, so it cannot be required yet; it becomes
+  # required once the credentialed and release sites are the only hits left
+  # or the shared check replaces it (#2297).
+  pinned-installs:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      SCORECARD_VERSION: 5.6.0
+      SCORECARD_SHA256: 19bde07129450cb65a95c6e3b9f34e034341579e6f0e241546ec3ae6efb2dd9a
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          curl -fsSLo "$RUNNER_TEMP/scorecard.tgz" \
+            "https://github.com/ossf/scorecard/releases/download/v${SCORECARD_VERSION}/scorecard_${SCORECARD_VERSION}_linux_amd64.tar.gz"
+          echo "${SCORECARD_SHA256}  $RUNNER_TEMP/scorecard.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/scorecard.tgz" -C "$RUNNER_TEMP" scorecard
+          "$RUNNER_TEMP/scorecard" --local . --checks Pinned-Dependencies \
+            --show-details --format json > "$RUNNER_TEMP/pinned.json"
+          unpinned='^Warn: (pipCommand|npmCommand|goCommand|nugetCommand|chocoCommand|downloadThenRun) not pinned by hash: \.github/workflows/'
+          jq -r --arg re "$unpinned" '.checks[0].details[]? | select(test($re))' "$RUNNER_TEMP/pinned.json"
+          jq -e --arg re "$unpinned" \
+            '.checks[0].name == "Pinned-Dependencies" and ([.checks[0].details[]? | select(test($re))] | length == 0)' \
+            "$RUNNER_TEMP/pinned.json" > /dev/null
