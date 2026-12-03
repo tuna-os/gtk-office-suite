@@ -504,13 +504,13 @@
     "C": "green"
   },
   "tables/print-fit-page": {
-    "A": "green",
-    "B": "green",
+    "A": "amber",
+    "B": "amber",
     "C": "green"
   },
   "tables/print-scale": {
-    "A": "red",
-    "B": "red",
+    "A": "green",
+    "B": "green",
     "C": "red"
   },
   "tables/tall-unheaded-postcodes": {
