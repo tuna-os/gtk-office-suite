@@ -323,7 +323,7 @@ fn drawing(tb: &TextBox, anchor: &ImageAnchor, id: u32) -> String {
     let [t, r, b, l] = tb.padding_emu;
     format!(
         "<mc:AlternateContent xmlns:mc=\"{MC}\"><mc:Choice xmlns:wps=\"{WPS}\" Requires=\"wps\"><w:drawing>\
-         <wp:anchor distT=\"0\" distB=\"0\" distL=\"114300\" distR=\"114300\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"{}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\">\
+         <wp:anchor distT=\"0\" distB=\"0\" distL=\"{}\" distR=\"{}\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"{}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\">\
          <wp:simplePos x=\"0\" y=\"0\"/><wp:positionH relativeFrom=\"{}\">{}</wp:positionH><wp:positionV relativeFrom=\"{}\">{}</wp:positionV>\
          <wp:extent cx=\"{w}\" cy=\"{h}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>{}<wp:docPr id=\"{id}\" name=\"Text Box {id}\"/><wp:cNvGraphicFramePr/>\
          <a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"{WPS}\"><wps:wsp><wps:cNvSpPr txBox=\"1\"/>\
@@ -331,6 +331,8 @@ fn drawing(tb: &TextBox, anchor: &ImageAnchor, id: u32) -> String {
          <wps:txbx><w:txbxContent>{paras}</w:txbxContent></wps:txbx>\
          <wps:bodyPr rot=\"0\" vert=\"horz\" wrap=\"square\" lIns=\"{l}\" tIns=\"{t}\" rIns=\"{r}\" bIns=\"{b}\" anchor=\"t\" anchorCtr=\"0\"><a:noAutofit/></wps:bodyPr>\
          </wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice></mc:AlternateContent>",
+        anchor.gap_emu.map_or(crate::docx_anchors::WORD_GAP_EMU, |g| g.0),
+        anchor.gap_emu.map_or(crate::docx_anchors::WORD_GAP_EMU, |g| g.1),
         u8::from(anchor.behind),
         frame(anchor.h_from, "column"),
         position(anchor.x_emu, anchor.h_align, ["left", "center", "right"]),

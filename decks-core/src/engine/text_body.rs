@@ -346,6 +346,20 @@ pub struct TextBody {
     /// white figures). `None` is a bare text box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Frame>,
+    /// The text set in columns (`a:bodyPr numCol`, `spcCol`): their count
+    /// and the space between them in model units. `None` is one column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<Columns>,
+}
+
+/// A text body's columns.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Columns {
+    /// Two or more.
+    pub count: u8,
+    /// The gap between two columns, in model units.
+    pub gap: f64,
 }
 
 /// A text box's own shape: its preset and how it is painted.
@@ -363,6 +377,7 @@ impl TextBody {
         self.anchor == Anchor::Top
             && self.insets.is_none()
             && self.autofit.is_none()
+            && self.columns.is_none()
             && self.paras.iter().all(|p| *p == ParaStyle::default())
     }
 
@@ -503,7 +518,7 @@ pub fn markers(styles: &[ParaStyle], empty: &[bool]) -> Vec<Option<String>> {
                 }
                 Bullet::AutoNum { scheme, start } => {
                     let n = counters[lvl].unwrap_or(*start);
-                    counters[lvl] = Some(n + 1);
+                    counters[lvl] = Some(n.saturating_add(1));
                     Some(autonum_label(scheme, n))
                 }
             }
@@ -539,12 +554,17 @@ pub fn autonum_label(scheme: &str, n: u32) -> String {
 
 fn alpha(n: u32) -> String {
     // A..Z, then AA..ZZ (repeated letter), as Office numbers lists.
-    let n = n.max(1) - 1;
+    // Capped: `startAt` comes from the file, and the label grows with it.
+    let n = n.clamp(1, 26 * 26) - 1;
     let letter = (b'A' + (n % 26) as u8) as char;
     letter.to_string().repeat((n / 26 + 1) as usize)
 }
 
-fn roman(mut n: u32) -> String {
+fn roman(n: u32) -> String {
+    // Capped as `alpha` is. 32,767 is the largest `startAt` the schema
+    // takes, and its numeral is 40 letters. Uncapped, the largest number
+    // the model holds is 4.29 MB of `M`, for each numbered paragraph.
+    let mut n = n.min(32_767);
     const TABLE: [(u32, &str); 13] = [
         (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
         (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
@@ -679,6 +699,20 @@ mod tests {
         assert_eq!(autonum_label("romanUcPeriod", 14), "XIV.");
         assert_eq!(autonum_label("romanLcPeriod", 4), "iv.");
         assert_eq!(autonum_label("arabicPlain", 7), "7");
+    }
+
+    /// The first number comes from the file (`startAt`, `text:start-value`),
+    /// a collaborator or a recovery snapshot: none of them may make a label
+    /// long, or a count that overflows.
+    #[test]
+    fn the_largest_number_makes_a_short_label_and_counts_no_further() {
+        for scheme in ["romanUcPeriod", "romanLcParenBoth", "alphaUcPeriod", "arabicPeriod"] {
+            assert!(autonum_label(scheme, u32::MAX).len() <= 64, "{scheme}");
+        }
+        assert_eq!(autonum_label("romanUcPeriod", 1994), "MCMXCIV.");
+        let top = ParaStyle { bullet: Bullet::AutoNum { scheme: "arabicPeriod".into(), start: u32::MAX }, ..Default::default() };
+        let last = Some("4294967295.".to_string());
+        assert_eq!(markers(&[top.clone(), top], &[false, false]), [last.clone(), last]);
     }
 
     #[test]

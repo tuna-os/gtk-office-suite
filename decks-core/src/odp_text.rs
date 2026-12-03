@@ -375,7 +375,7 @@ impl TextDefs {
                                     top: len(&e, "fo:margin-top"),
                                     bottom: len(&e, "fo:margin-bottom"),
                                     line: attr(&e, "fo:line-height")
-                                        .and_then(|v| v.trim().strip_suffix('%').and_then(|p| p.parse::<f64>().ok()))
+                                        .and_then(|v| v.trim().strip_suffix('%').and_then(crate::engine::file_number))
                                         .map(|p| p / 100.0),
                                 },
                             );
@@ -417,7 +417,7 @@ impl TextDefs {
                         };
                         let marker = MarkerStyle {
                             size: attr(&e, "text:bullet-relative-size")
-                                .and_then(|v| v.trim_end_matches('%').parse::<f64>().ok())
+                                .and_then(|v| crate::engine::file_number(v.trim_end_matches('%')))
                                 .map(|p| MarkerSize::Relative(p / 100.0)),
                             ..MarkerStyle::default()
                         };
@@ -543,6 +543,7 @@ mod tests {
             placeholder: None,
             placeholder_key: None,
             frame: None,
+            columns: None,
         };
         let mut w = TextStyles::new("T");
         let inner: Vec<String> = ["t", "a", "b", "c"].iter().map(|s| s.to_string()).collect();
