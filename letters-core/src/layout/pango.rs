@@ -427,7 +427,7 @@ const JUSTIFY_SHRINK: f64 = 0.25;
 /// Writer draws it. Returns the attributes it settled on.
 fn shrink_spaces(layout: &pango::Layout, attrs: &pango::AttrList, shrunk: &[(u32, u32, f64)]) -> pango::AttrList {
     let with = |upto: u32| {
-        let list = attrs.copy().unwrap_or_else(pango::AttrList::new);
+        let list = attrs.copy().unwrap_or_default();
         for &(s, e, pt) in shrunk.iter().filter(|(s, _, _)| *s < upto) {
             let mut a: pango::Attribute = pango::AttrInt::new_letter_spacing(-to_units(pt)).into();
             a.set_start_index(s);
