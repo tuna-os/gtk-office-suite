@@ -599,7 +599,7 @@ mod tests {
         assert_eq!((a.wrap, a.contour), (Wrap::Parallel, true));
         assert!(!placement(r#"<wp:anchor><wp:wrapSquare wrapText="bothSides"/></wp:anchor>"#).contour);
         let written = format!("<wp:anchor>{}</wp:anchor>", wrap_element(Wrap::Parallel, true));
-        assert_eq!(placement(&written).contour, true);
+        assert!(placement(&written).contour, "written back as contour");
         assert!(wrap_element(Wrap::Parallel, false).starts_with("<wp:wrapSquare"));
     }
 }
