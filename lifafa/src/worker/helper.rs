@@ -323,11 +323,13 @@ pub(super) fn run_helper(
     let started = Instant::now();
     let result = run_helper_once(executable, request, spec);
     // Each run signs in again, so the cost of one is what a slow open is
-    // made of (#2535).
+    // made of (#2535). The operation is read outside the macro: inside it
+    // `Value` names tracing's trait, not serde_json's.
+    let op = request.get("op").and_then(Value::as_str).unwrap_or("?");
     tracing::debug!(
         "helper {} op {} took {:?} ({})",
         spec.name,
-        request.get("op").and_then(Value::as_str).unwrap_or("?"),
+        op,
         started.elapsed(),
         if result.is_ok() { "ok" } else { "failed" }
     );
