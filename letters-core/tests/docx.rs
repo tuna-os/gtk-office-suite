@@ -2616,6 +2616,21 @@ fn a_tables_indent_reads_by_the_files_word_rules() {
     assert_eq!(with_mode("14"), [20.0], "the text 20pt in");
 }
 
+/// A file from Word 2013 or later (compatibility mode 15) justifies a line
+/// by shrinking its spaces where that fits one more word, as Writer lays
+/// it out (`JustifyLinesWithShrinking`); an older one does not (#2526).
+#[test]
+fn a_word_2013_file_justifies_by_shrinking_spaces() {
+    let d = Document::from_plain_text("body");
+    assert!(round_trip(&d).justify_shrinks, "Letters writes mode 15");
+    let older = doctor_parts(&d, |parts| {
+        let settings = parts.get_mut("word/settings.xml").unwrap();
+        assert!(settings.contains("w:val=\"15\""), "the writer's mode: {settings}");
+        *settings = settings.replace("w:val=\"15\"", "w:val=\"14\"");
+    });
+    assert!(!older.justify_shrinks);
+}
+
 /// A blank paragraph is a line of its mark's font (`w:pPr/w:rPr`), as Word
 /// and Writer size it: the screening checklist opens with two blank 22pt
 /// lines above its title, which drawn at the body size stood it 32px
