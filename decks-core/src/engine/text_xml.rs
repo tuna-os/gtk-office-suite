@@ -442,6 +442,18 @@ pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScal
     st
 }
 
+/// A table cell's paragraph style: its own `a:pPr`, and, for a paragraph
+/// with no run, the size its `a:endParaRPr` gives it. A blank line set at
+/// 10 pt between a cell's 10 pt paragraphs was as tall as the table's
+/// 18 pt default, and every gap in the cell doubled (#1409).
+pub(crate) fn cell_para_style(p: &Node, theme: &Theme, scale: SlideScale) -> ParaStyle {
+    let mut st = own_para_style(p.child("a:pPr"), theme, scale);
+    if !p.children.iter().any(|c| c.name == "a:r" || c.name == "a:fld") {
+        st.end_run = p.child("a:endParaRPr").map(|end| RunProps::of(end, theme).style());
+    }
+    st
+}
+
 /// Whether `sp` is a text box (`p:cNvSpPr txBox="1"`), not a shape.
 fn is_text_box(sp: &Node) -> bool {
     sp.child("p:nvSpPr").and_then(|n| n.child("p:cNvSpPr")).and_then(|c| c.attr("txBox")).is_some_and(|v| v == "1" || v == "true")

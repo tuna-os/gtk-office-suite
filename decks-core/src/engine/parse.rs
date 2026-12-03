@@ -397,6 +397,9 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
             t.table.cell_margins = Some((91440.0 * scale.x, 45720.0 * scale.y));
             for cell in t.table.rows.iter_mut().flatten() {
                 cell.runs = scale.text_runs(&cell.runs);
+                // An empty paragraph's end mark is sized as the runs are.
+                let body = super::text_body::TextBody { paras: std::mem::take(&mut cell.paras), ..Default::default() };
+                cell.paras = scale.text_body(body).paras;
                 cell.margins = cell.margins.map(|(l, t, r, b)| (l * scale.x, t * scale.y, r * scale.x, b * scale.y));
             }
         }
