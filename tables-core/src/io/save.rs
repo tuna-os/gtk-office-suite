@@ -289,9 +289,11 @@ pub fn save_sheets_to_xlsx_bytes(
             let w = sh.col_width(c);
             if (w - tables_core_default_col_width()).abs() > 0.5 {
                 // In pixels: the writer applies Excel's own character-width
-                // conversion, which props.rs inverts on read.
+                // conversion; props.rs reads widths as LibreOffice draws
+                // them, so the writer is asked for the width that reads
+                // back as `w`.
                 sheet
-                    .set_column_width_pixels(c as u16, w.round().max(1.0) as u32)
+                    .set_column_width_pixels(c as u16, super::props::xlsx_writer_pixels(w).max(1.0) as u32)
                     .map_err(|e| format!("Width error: {}", e))?;
             }
         }
