@@ -505,6 +505,12 @@ fn a_rows_rule_is_as_wide_as_its_table_says() {
     let thin = height(&d);
     d.table_rule_widths.insert(table, 0.75);
     assert!((height(&d) - (thin - CELL_RULE_PT + 0.75)).abs() < 1e-9, "{thin} -> {}", height(&d));
+    // A double rule is two lines and the gap between them: three times
+    // its line's width (the Crime Supervisor form's rows, 1pt taller in
+    // Writer with 0.5pt double rules).
+    d.table_rule_widths.remove(&table);
+    d.table_rule_double.insert(table);
+    assert!((height(&d) - (thin + 2.0 * CELL_RULE_PT)).abs() < 1e-9, "{thin} -> {}", height(&d));
 }
 
 /// A row taller than the space left splits at the foot of the page, as
@@ -544,6 +550,40 @@ fn a_tall_row_splits_across_pages() {
     let n = a.iter().filter(|l| l.starts_with("line ")).count();
     assert!(n > 10 && n < 80, "{n} lines on the first page");
     assert_eq!(b.first().map(String::as_str), Some(format!("line {n}").as_str()), "the next line, not a repeat or a gap");
+}
+
+/// A row whose declared minimum height does not fit what is left of the
+/// page starts the next one whole, as Writer moves it, even where its lines
+/// would split; one whose minimum fits splits as usual (#1930; measured in
+/// LibreOffice 24.2 with 108pt left: a 180pt or 120pt minimum moves, 100pt
+/// stays).
+#[test]
+fn a_row_whose_minimum_height_does_not_fit_starts_the_next_page() {
+    let page_of_row = |min_pt: f64, lines: usize| -> usize {
+        let mut d = doc_of(1, "after");
+        let table = d.insert_table_at(0, 2, 1);
+        for p in d.paragraphs.iter_mut() {
+            if p.style.table_cell == Some(TableCell { table, row: 0, col: 0 }) {
+                p.runs = vec![Run::plain("first")];
+            }
+        }
+        let at = d.paragraphs.iter().position(|p| p.style.table_cell == Some(TableCell { table, row: 1, col: 0 })).unwrap();
+        let cell: Vec<Paragraph> = (0..lines).map(|n| Paragraph {
+            style: ParaStyle { table_cell: Some(TableCell { table, row: 1, col: 0 }), ..Default::default() },
+            runs: vec![Run::plain(format!("line {n}"))],
+        }).collect();
+        d.paragraphs.splice(at..=at, cell);
+        // The first row leaves 108pt of an A4 page with 72pt margins.
+        let room = 841.9 - 144.0;
+        d.table_rows.insert(table, vec![Some(crate::model::RowHeight { pt: room - 108.0, exact: false }), Some(crate::model::RowHeight { pt: min_pt, exact: false })]);
+        let t = lay(&d);
+        t.pages.iter().position(|p| p.items.iter().any(|i| matches!(i, Item::Cell { row: 1, .. }))).unwrap()
+    };
+    assert_eq!(page_of_row(180.0, 1), 1, "a short row with a 180pt minimum moves");
+    assert_eq!(page_of_row(180.0, 30), 1, "and a long one too, before it splits");
+    assert_eq!(page_of_row(120.0, 1), 1);
+    assert_eq!(page_of_row(100.0, 1), 0, "a minimum that fits stays");
+    assert_eq!(page_of_row(0.1, 30), 0, "a long row with a small minimum splits from here");
 }
 
 /// A cell continued on the next page starts with its next line, at the
@@ -1106,6 +1146,38 @@ fn paragraphs_beside_a_parallel_picture_are_set_beside_it() {
     }
 }
 
+/// The room kept beside a picture is the file's own (`ImageAnchor::gap_emu`,
+/// ODF's `fo:margin`, Word's `distL`/`distR`), Word's 9pt only where it
+/// gives none; and a line whose top meets the picture's foot still sits
+/// beside it, as Writer sets it (render-lab `letters/floating-image-gap`:
+/// three 24pt lines beside a 72pt picture with no margin, and the fourth).
+#[test]
+fn text_beside_a_picture_keeps_its_own_room_and_meets_its_foot() {
+    use crate::model::{AnchorFrame, ImageAnchor, Wrap};
+    let firsts = |gap: Option<(u32, u32)>, lines: usize| -> Vec<(f64, f64)> {
+        let mut d = doc_of(lines + 1, "text");
+        d.paragraphs[0].runs.push(Run {
+            text: String::new(),
+            style: crate::model::RunStyle {
+                image: Some("/nonexistent.png".into()),
+                // Exactly four lines tall.
+                image_extent_emu: Some((2 * 914_400, (4.0 * LINE * 12_700.0).round() as u64)),
+                image_anchor: Some(ImageAnchor { h_from: AnchorFrame::Margin, v_from: AnchorFrame::Text, wrap: Wrap::Parallel, gap_emu: gap, ..Default::default() }),
+                ..Default::default()
+            },
+        });
+        let t = lay(&d);
+        line_items(&t.pages[0]).iter().filter(|l| l.1 == 0).map(|l| (l.2, l.3)).collect()
+    };
+    let lines = firsts(Some((0, 0)), 6);
+    let xs: Vec<f64> = lines.iter().map(|l| l.0).collect();
+    // Four lines beside it, the fifth (its top at the foot) too, then back.
+    assert_eq!(xs, [216.0, 216.0, 216.0, 216.0, 216.0, 72.0, 72.0], "{lines:?}");
+    let wide = firsts(Some((0, 228_600)), 1);
+    assert_eq!(wide[0].0, 72.0 + 144.0 + 18.0, "its right margin, 0.25in: {wide:?}");
+    assert_eq!(firsts(None, 1)[0].0, 72.0 + 144.0 + 9.0, "Word's 9pt without one");
+}
+
 /// Text wrapped top and bottom starts below the picture, and so does text
 /// with too little room beside one set to wrap parallel: the anchoring
 /// paragraph's own text too, as Writer moves it, while the picture stays
@@ -1592,6 +1664,50 @@ fn a_merged_cell_spans_its_columns_and_rows() {
     assert_eq!(words, 25);
 }
 
+/// A merged cell that runs past the foot of the page continues at the
+/// top of its next row on the next page, as Writer splits it, rather than
+/// running into the footer (the Crime Supervisor form's "Type of
+/// Involvement" heading, merged down two rows at the foot of page 4).
+#[test]
+fn a_merged_cell_that_runs_past_the_foot_continues_on_the_next_page() {
+    let mut d = doc_of(LINES_PER_PAGE - 3, "x");
+    let table = d.insert_table_at(LINES_PER_PAGE - 3, 2, 2);
+    for p in d.paragraphs.iter_mut() {
+        let Some(c) = p.style.table_cell.filter(|c| c.table == table) else { continue };
+        p.runs = vec![Run::plain(match (c.row, c.col) {
+            // Five lines in one column, as MonoShaper wraps it.
+            (0, 0) => "word word word word word word word word word word word word word word word word word word word word word word word word word",
+            (1, 0) => "",
+            _ => "x",
+        })];
+    }
+    d.table_spans.insert(table, vec![crate::model::CellSpan { row: 0, col: 0, rows: 2, cols: 1 }]);
+    let t = lay(&d);
+    let foot = 841.9 - 72.0;
+    let words = |page: usize| -> usize {
+        t.pages[page].items.iter().filter_map(|i| match i {
+            Item::Line { text, top_pt, height_pt, .. } => {
+                assert!(top_pt + height_pt <= foot + 1e-6, "{text} past the foot of page {page}");
+                Some(text.matches("word").count())
+            }
+            _ => None,
+        }).sum()
+    };
+    let (first, second) = (words(0), words(1));
+    assert!(first > 0 && second > 0, "split: {first} here, {second} there");
+    assert_eq!(first + second, 25, "all its text");
+    // It goes on at the top of the second row, on the next page, and that
+    // row holds it.
+    let cell = |page: usize, row: u32, col: u32| t.pages[page].items.iter().find_map(|i| match i {
+        Item::Cell { table: tb, row: r, col: c, y_pt, height_pt, .. } if (*tb, *r, *c) == (table, row, col) => Some((*y_pt, *height_pt)),
+        _ => None,
+    });
+    let (row1_top, row1_h) = cell(1, 1, 1).expect("the second row on page 2");
+    let (merged_top, merged_h) = cell(1, 0, 0).expect("the merged cell's rest on page 2");
+    assert!((merged_top - row1_top).abs() < 1e-6 && (merged_top + merged_h - (row1_top + row1_h)).abs() < 1e-6, "{merged_top} {merged_h} {row1_top} {row1_h}");
+    assert!(row1_h >= second as f64 / 5.0 * LINE, "the row holds what continued: {row1_h}");
+}
+
 #[test]
 fn a_paragraph_that_keeps_its_lines_moves_whole() {
     let long = "abcd ".repeat(75); // 5 lines of 75 chars
@@ -2037,4 +2153,22 @@ fn a_pages_last_line_may_hang_its_proportional_extra_past_the_margin() {
     assert_eq!(first_page(1.15, 2.0), 41, "2pt past: still within the extra");
     assert_eq!(first_page(1.15, 2.5), 40, "2.5pt past: more than the extra");
     assert_eq!(first_page(1.0, 0.5), 40, "single spacing: no leeway");
+}
+
+/// A row height is the file's number. A row taller than its page goes on
+/// over the pages after it, one for each page of height, so a height with
+/// no bound was a document with no end (a 343-byte .odt asking for
+/// 1,000,000,000,000pt). The height stops at the largest page Writer makes.
+#[test]
+fn a_row_height_from_the_file_is_bounded() {
+    let mut d = Document::new();
+    d.paragraphs = vec![Paragraph { style: ParaStyle { table_cell: Some(TableCell { table: 0, row: 0, col: 0 }), ..Default::default() }, runs: vec![Run::plain("x")] }];
+    // Small enough to end on a tree without the bound: 143,288 pages there.
+    d.table_rows.insert(0, vec![Some(RowHeight { pt: 100_000_000.0, exact: false })]);
+    let pages = lay(&d).pages.len();
+    let page = LINE * LINES_PER_PAGE as f64;
+    assert!(pages as f64 <= (MAX_ROW_HEIGHT_PT / page).ceil() + 1.0, "{pages} pages for one row");
+    // A height inside the bound is kept: three pages' worth takes three pages.
+    d.table_rows.insert(0, vec![Some(RowHeight { pt: 3.0 * page, exact: false })]);
+    assert_eq!(lay(&d).pages.len(), 3);
 }

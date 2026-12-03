@@ -116,6 +116,23 @@ impl PendingShape {
         }
     }
 
+    /// Blank paragraphs closing the text body, kept as lines. A top-anchored
+    /// box draws nothing for them, so they are left off; a bottom- or
+    /// middle-anchored one sits higher by their height, and Impress counts
+    /// them (a title ending `<a:br/>` and an empty 24 pt paragraph in a
+    /// bottom-anchored box rode 42 px low, #1395).
+    fn keep_trailing_blank_paras(&mut self) {
+        let n = self.pending_breaks.saturating_sub(1);
+        if n == 0 || self.runs.is_empty() {
+            return;
+        }
+        close_paragraphs(&mut self.runs, n);
+        for k in 0..n {
+            self.line_paras.push((self.paras_seen + k).saturating_sub(n));
+        }
+        self.pending_breaks = 0;
+    }
+
     /// Record one `a:t`'s text as a run, breaking the line first if a
     /// paragraph closed since the last one.
     fn push_run(&mut self, mut text: String) {
@@ -822,6 +839,9 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 // drawn with its layout's (or master's)
                                 // placeholder fill and outline.
                                 let paint = super::shape_xml::placeholder_or_own(paint, shape.ph.as_ref().and_then(|k| inherited.paint(k)));
+                                if text_style.is_some_and(|st| st.anchor != super::text_body::Anchor::Top) {
+                                    shape.keep_trailing_blank_paras();
+                                }
                                 let text = text_of(&shape.runs);
                                 let has_text = !text.trim().is_empty();
                                 // A title, subtitle or body placeholder is a
