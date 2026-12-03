@@ -97,7 +97,14 @@ fn read_xlsx_sheet<RS: std::io::Read + std::io::Seek>(
         reach.0.max(crate::sheet::DEFAULT_ROWS),
         reach.1.max(crate::sheet::DEFAULT_COLS),
     )])?;
-    Ok((calamine::Range::from_sparse(values), calamine::Range::from_sparse(formulas)))
+    // calamine 0.39 refuses a sparse range past its own cell limit
+    // (RUSTSEC-2026-0628); the budget above is the tighter one, so this
+    // only reports what it says.
+    let too_big = |e: calamine::CellLimitExceeded| format!("Cannot read sheet {name}: {e}");
+    Ok((
+        calamine::Range::from_sparse(values).map_err(too_big)?,
+        calamine::Range::from_sparse(formulas).map_err(too_big)?,
+    ))
 }
 
 /// Import a value-only range (xls, or an xlsx without formulas) into the
@@ -979,6 +986,12 @@ mod tests {
     use super::*;
     use calamine::Cell;
 
+    /// A range from its cells; the tests' handful never meets calamine's
+    /// cell limit.
+    fn sparse<T: calamine::CellType>(cells: Vec<Cell<T>>) -> calamine::Range<T> {
+        calamine::Range::from_sparse(cells).expect("a few cells are under calamine's limit")
+    }
+
     /// Build source OOXML directly so import behavior is independent of our
     /// exporter (in particular its protection defaults and blank-cell policy).
     fn protection_fixture(styles: &str, sheets: &[(&str, &str)]) -> tempfile::TempPath {
@@ -1240,14 +1253,13 @@ mod tests {
     /// A single-sheet workbook retains the sheet name and all cell values.
     #[test]
     fn build_named_workbook_single_sheet_round_trips() {
-        use calamine::Range;
         // Cell::new takes (u32 row, u32 col) position.
         let cells = vec![
             Cell::new((0, 0), Data::String("hello".into())),
             Cell::new((0, 1), Data::Float(42.0)),
             Cell::new((1, 0), Data::Bool(true)),
         ];
-        let range = Range::from_sparse(cells);
+        let range = sparse(cells);
 
         let result = build_named_workbook(vec![("Alpha".into(), range)]);
         assert!(result.is_ok(), "single-sheet workbook should succeed");
@@ -1268,8 +1280,7 @@ mod tests {
     /// formula. A number stays a number.
     #[test]
     fn text_that_looks_like_a_number_stays_text() {
-        use calamine::Range;
-        let range = Range::from_sparse(vec![
+        let range = sparse(vec![
             Cell::new((0, 0), Data::String("1041".into())),
             Cell::new((0, 1), Data::String("TRUE".into())),
             Cell::new((0, 2), Data::String("=A1+1".into())),
@@ -1295,12 +1306,11 @@ mod tests {
     /// correct names and cell data — none of sheet-1's cells bleed into sheet-2.
     #[test]
     fn build_named_workbook_two_sheets_isolated() {
-        use calamine::Range;
 
-        let range1 = Range::from_sparse(vec![
+        let range1 = sparse(vec![
             Cell::new((0, 0), Data::String("sheet1-cell".into())),
         ]);
-        let range2 = Range::from_sparse(vec![
+        let range2 = sparse(vec![
             Cell::new((0, 0), Data::String("sheet2-cell".into())),
         ]);
 
@@ -1329,9 +1339,8 @@ mod tests {
     /// immediately after loading without first calling set_active_sheet.
     #[test]
     fn build_named_workbook_active_sheet_is_zero_after_build() {
-        use calamine::Range;
-        let r1 = Range::from_sparse(vec![Cell::new((0, 0), Data::Int(1))]);
-        let r2 = Range::from_sparse(vec![Cell::new((0, 0), Data::Int(2))]);
+        let r1 = sparse(vec![Cell::new((0, 0), Data::Int(1))]);
+        let r2 = sparse(vec![Cell::new((0, 0), Data::Int(2))]);
         let (engine, _sheets) =
             build_named_workbook(vec![("S1".into(), r1), ("S2".into(), r2)]).unwrap();
         // Must read sheet 0's value without an explicit set_active_sheet call.
@@ -1764,14 +1773,14 @@ mod tests {
     #[test]
     fn range_extent_measures_position_not_size() {
         use calamine::{Cell, Range};
-        let lone_corner = Range::from_sparse(vec![Cell::new((3, 3), Data::Int(1))]);
+        let lone_corner = sparse(vec![Cell::new((3, 3), Data::Int(1))]);
         assert_eq!(lone_corner.height(), 1, "the range itself is 1x1 ...");
         assert_eq!(range_extent(&lone_corner), (4, 4), "... but needs a 4x4 grid");
 
-        let from_origin = Range::from_sparse(vec![Cell::new((0, 0), Data::Int(1))]);
+        let from_origin = sparse(vec![Cell::new((0, 0), Data::Int(1))]);
         assert_eq!(range_extent(&from_origin), (1, 1));
 
-        let empty: Range<Data> = Range::from_sparse(vec![]);
+        let empty: Range<Data> = sparse(vec![]);
         assert_eq!(range_extent(&empty), (0, 0), "an empty range needs no grid");
     }
 
@@ -1830,9 +1839,9 @@ mod tests {
     #[test]
     fn a_workbook_larger_than_the_default_grid_keeps_its_size() {
         use crate::sheet::DEFAULT_ROWS;
-        use calamine::{Cell, Range};
+        use calamine::Cell;
         let tall = DEFAULT_ROWS + 40;
-        let range = Range::from_sparse(vec![
+        let range = sparse(vec![
             Cell::new((0, 0), Data::String("top".into())),
             Cell::new((tall as u32 - 1, 0), Data::String("bottom".into())),
         ]);

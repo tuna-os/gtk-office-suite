@@ -623,6 +623,46 @@ fn size_bombs_child() {
     let typst = tables_core::export::to_typst_for_sheet(&engine, &sheets[0]);
     assert!(typst.len() < 1 << 20, "{} bytes of Typst for a sheet of one value", typst.len());
 
+    // A hundred links, each over 10,001 rows by 1,001 columns: a thousand
+    // million cells with a link of their own, from 5 KB of XML.
+    eprintln!("reading xlsx links over a wide range, a hundred times");
+    let links = format!("<hyperlinks>{}</hyperlinks>", "<hyperlink ref=\"A1:ALM10001\" location=\"Sheet1!A1\"/>".repeat(100));
+    let file = temp_file(&xlsx_with(&links, "", &[]), ".xlsx");
+    let (_, sheets) = tables_core::io::load_workbook(file.path().to_str().unwrap()).expect("the workbook opens");
+    assert_eq!(sheets[0].links.get(&(0, 0)).map(String::as_str), Some("Sheet1!A1"), "a link inside the sheet is kept");
+
+    // One rich shared string of 2,000 runs, named by 40,000 cells: each cell
+    // used to get its own copy, 80 million runs.
+    eprintln!("reading xlsx rich text named by many cells");
+    let strings = format!(
+        "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si>{}</si></sst>",
+        "<r><rPr><b/></rPr><t>a</t></r>".repeat(2_000)
+    );
+    let rows: String = (1..=400)
+        .map(|row| {
+            let cells: String = (0..100u8).map(|c| format!("<c r=\"{}{}{row}\" t=\"s\"><v>0</v></c>", (b'A' + c / 26) as char, (b'A' + c % 26) as char)).collect();
+            format!("<row r=\"{row}\">{cells}</row>")
+        })
+        .collect();
+    let part = |name, content: String| (name, content);
+    let file = temp_file(
+        &package(&[
+            part("_rels/.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>".to_string()),
+            part("xl/workbook.xml", "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>".to_string()),
+            part("xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>".to_string()),
+            part("xl/worksheets/sheet1.xml", format!("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>{rows}</sheetData></worksheet>")),
+            part("xl/sharedStrings.xml", strings),
+        ]),
+        ".xlsx",
+    );
+    let (_, sheets) = tables_core::io::load_workbook(file.path().to_str().unwrap()).expect("the workbook opens");
+    let rich = &sheets[0].rich_text;
+    assert_eq!(rich.len(), 40_000, "every cell has its runs");
+    // Columns AA to DV: the cells are named with two letters.
+    let (first, last) = (&rich[&(0, 26)], &rich[&(399, 125)]);
+    assert_eq!(first.len(), 2_000);
+    assert!(std::sync::Arc::ptr_eq(first, last), "the cells share one list of runs");
+
     // A chart from row 1 to row 1e19: its height is a sum over the rows.
     eprintln!("reading xlsx chart anchored past the grid");
     let rels = |kind: &str, target: &str| {

@@ -1477,8 +1477,9 @@ pub struct SheetModel {
     /// Cells whose text is styled piece by piece (xlsx rich text: a bold
     /// title over a small italic version line), keyed by (row, col). Drawn
     /// only while the cell still shows exactly these runs' text, so an edit
-    /// falls back to the cell's own style.
-    pub rich_text: std::collections::HashMap<(usize, usize), Vec<TextRun>>,
+    /// falls back to the cell's own style. Shared: the cells that name one
+    /// shared string point at one list of runs, not at a copy each.
+    pub rich_text: std::collections::HashMap<(usize, usize), std::sync::Arc<[TextRun]>>,
     /// Hyperlinked cells and their targets, keyed by (row, col).
     pub links: std::collections::HashMap<(usize, usize), String>,
     /// The explicit filter definition (TBL-003), if the sheet has one.
@@ -1597,10 +1598,10 @@ impl SheetModel {
     pub fn rich_runs(&self, r: usize, c: usize, shown: &str) -> Option<&[TextRun]> {
         let runs = self.rich_text.get(&(r, c))?;
         let mut rest = shown;
-        for run in runs {
+        for run in runs.iter() {
             rest = rest.strip_prefix(run.text.as_str())?;
         }
-        rest.is_empty().then_some(runs.as_slice())
+        rest.is_empty().then_some(&runs[..])
     }
 
     pub fn insert_rows(&mut self, at: usize, count: usize) {
@@ -2794,7 +2795,7 @@ mod sort_tests {
             TextRun { text: "Title\n".into(), font: None },
             TextRun { text: "v2".into(), font: Some(RunFont { italic: true, ..RunFont::default() }) },
         ];
-        s.rich_text.insert((1, 1), runs);
+        s.rich_text.insert((1, 1), runs.into());
         assert!(s.rich_runs(1, 1, "Title\nv2").is_some());
         assert!(s.rich_runs(1, 1, "Edited").is_none(), "an edited cell draws in its own style");
         s.insert_rows(0, 2);

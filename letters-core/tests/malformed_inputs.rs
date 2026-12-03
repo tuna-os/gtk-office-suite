@@ -197,7 +197,71 @@ fn hostile_documents() -> Vec<(String, String)> {
         ),
     ));
 
+    // A list level written as an empty element has no end tag, so the level
+    // it names stayed set after its list style closed. Text properties in a
+    // later list style with fewer levels then indexed past them.
+    cases.push((
+        "a list level that outlives its list style".to_string(),
+        "<office:document-content xmlns:office=\"o\" xmlns:text=\"t\" xmlns:style=\"s\">\
+         <office:automatic-styles>\
+         <text:list-style style:name=\"B\"><text:list-level-style-bullet text:level=\"1\"/></text:list-style>\
+         <text:list-level-style-bullet text:level=\"5\"/>\
+         <text:list-style style:name=\"B\"><style:text-properties style:font-name=\"F\"/></text:list-style>\
+         </office:automatic-styles>\
+         <office:body><office:text><text:p>x</text:p></office:text></office:body>\
+         </office:document-content>"
+            .to_string(),
+    ));
+
     cases
+}
+
+/// A package with a `styles.xml` beside a plain `content.xml`: headers,
+/// footers and page styles are read from there.
+fn package_with_styles(styles: &str) -> Vec<u8> {
+    let mut buffer = Vec::new();
+    {
+        let mut writer = zip::ZipWriter::new(Cursor::new(&mut buffer));
+        writer.start_file("content.xml", SimpleFileOptions::default()).unwrap();
+        writer
+            .write_all(
+                b"<office:document-content xmlns:office=\"o\" xmlns:text=\"t\">\
+                  <office:body><office:text><text:p>x</text:p></office:text></office:body>\
+                  </office:document-content>",
+            )
+            .unwrap();
+        writer.start_file("styles.xml", SimpleFileOptions::default()).unwrap();
+        writer.write_all(styles.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+    buffer
+}
+
+/// Hostile `styles.xml` parts, as [`hostile_documents`] is for the content.
+fn hostile_styles() -> Vec<(String, String)> {
+    // A header table's cell spanning more columns than a usize can count
+    // on from its own column: the sum wrapped (or overflowed, in a debug
+    // build) and the slice of column widths was taken backwards.
+    let spans = ["18446744073709551615", "18446744073709551614", "9223372036854775808", "3"];
+    spans
+        .iter()
+        .map(|span| {
+            (
+                format!("a header table cell spanning {span} columns"),
+                format!(
+                    "<office:document-styles xmlns:office=\"o\" xmlns:text=\"t\" xmlns:style=\"s\" xmlns:table=\"tb\">\
+                     <office:automatic-styles><style:style style:name=\"C1\" style:family=\"table-column\">\
+                     <style:table-column-properties style:column-width=\"3cm\"/></style:style></office:automatic-styles>\
+                     <office:master-styles><style:master-page style:name=\"Standard\"><style:header>\
+                     <table:table table:name=\"T\"><table:table-column table:style-name=\"C1\" table:number-columns-repeated=\"2\"/>\
+                     <table:table-row><table:table-cell><text:p>a</text:p></table:table-cell>\
+                     <table:table-cell table:number-columns-spanned=\"{span}\"><text:p>b</text:p></table:table-cell>\
+                     </table:table-row></table:table>\
+                     </style:header></style:master-page></office:master-styles></office:document-styles>"
+                ),
+            )
+        })
+        .collect()
 }
 
 // ── tests ────────────────────────────────────────────────────────────
@@ -207,6 +271,11 @@ fn a_hostile_document_is_an_error_not_a_crash() {
     let mut panicked = Vec::new();
     for (name, content) in hostile_documents() {
         if read_without_unwinding(&package(&content)).is_err() {
+            panicked.push(name);
+        }
+    }
+    for (name, styles) in hostile_styles() {
+        if read_without_unwinding(&package_with_styles(&styles)).is_err() {
             panicked.push(name);
         }
     }
@@ -412,6 +481,19 @@ fn deep_nesting_child() {
         ("content controls", docx_body("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>", "<w:p><w:r><w:t>x</w:t></w:r></w:p>")),
         ("hyperlinks", docx_body("<w:p>", "</w:p>", "").replace("<w:p></w:p>", &format!(
             "<w:p>{}<w:r><w:t>x</w:t></w:r>{}</w:p>", "<w:hyperlink>".repeat(depth), "</w:hyperlink>".repeat(depth)))),
+        // #2606: content controls that are many, not deep. Each was searched
+        // for to the end of the part, and the part copied for each one
+        // changed. A comment holds as many nested tags as it likes: the
+        // depth limit counts elements, and these passes read text.
+        ("empty content controls", docx_body("", "", &format!("{}<w:p/>", "<w:sdt></w:sdt>".repeat(depth)))),
+        ("content control tags in a comment", docx_body("", "", &format!(
+            "<!--{}{}--><w:p/>", "<w:sdt>".repeat(depth), "</w:sdt>".repeat(depth)))),
+        ("content control tags around one long blank", docx_body("", "", &format!(
+            "<!--{}<w:sdtContent>{}</w:sdtContent>{}--><w:p/>", "<w:sdt>".repeat(depth), " ".repeat(depth * 16), "</w:sdt>".repeat(depth)))),
+        ("cell controls, then empty ones", docx_body("", "", &format!(
+            "<!--{}{}--><w:p/>", "<w:sdt><w:sdtContent><w:tc></w:tc></w:sdtContent></w:sdt>".repeat(depth * 3), "<w:sdt></w:sdt>".repeat(depth * 3)))),
+        ("a content control of many texts", docx_body("", "", &format!(
+            "<!--<w:sdt><w:sdtContent>{}</w:sdtContent></w:sdt>--><w:p/>", "<w:t>x</w:t>".repeat(depth * 2)))),
     ] {
         eprintln!("reading docx {name}");
         read_docx_without_unwinding(&docx_with_document(&document));
