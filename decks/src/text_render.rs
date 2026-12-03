@@ -80,6 +80,33 @@ fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64, f64, 
     (l + fl, t + ft, r + fr, b + fb)
 }
 
+/// A single line's height on a slide, in the type's size (see
+/// `place_inner`).
+const SINGLE_LINE: f64 = 1.2;
+
+/// The largest type a paragraph sets, in pixels at the drawing's scale:
+/// its runs' sizes, the run its break was written in when it is empty,
+/// and the box's own size where a run has none.
+fn paragraph_size_px(
+    para: &[Run],
+    end_run: Option<&decks_core::engine::RunStyle>,
+    lead: Option<&decks_core::engine::RunStyle>,
+    desc: &pango::FontDescription,
+    text_scale: f64,
+) -> f64 {
+    let base = {
+        let size = f64::from(desc.size()) / pango::SCALE as f64;
+        if desc.is_size_absolute() { size } else { size * 96.0 / 72.0 }
+    };
+    let px = |s: &decks_core::engine::RunStyle| s.size_pt().map_or(base, |pt| pt * text_scale * 96.0 / 72.0);
+    let sizes: Vec<f64> = para.iter().filter(|r| !r.text.is_empty()).map(|r| px(&r.style)).collect();
+    if sizes.is_empty() {
+        end_run.or(para.first().map(|r| &r.style)).or(lead).map_or(base, px)
+    } else {
+        sizes.into_iter().fold(0.0, f64::max)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn place_inner(
     cr: &cairo::Context,
@@ -117,10 +144,7 @@ fn place_inner(
     // Impress also rounds a shrunk box's type to whole points; the model's
     // sizes are the slide's, scaled to its 960 units, so that rounding (at
     // most half a point) is not repeated here.
-    let (font_k, line_factor) = match fit {
-        Some(a) => (a.font_scale, (1.0 - a.line_reduction) as f32),
-        None => (1.0, 0.0),
-    };
+    let font_k = fit.map_or(1.0, |a| a.font_scale);
     let text_scale = scale * font_k;
     let mut desc = desc.clone();
     if font_k != 1.0 {
@@ -138,18 +162,12 @@ fn place_inner(
         layout.set_width((g.text_width * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        // The paragraph's own line spacing (a:lnSpc 90% is 0.9 of single),
-        // less what a shrunk box takes off (lnSpcReduction). An exact
-        // pitch is set below, once the line's own height is known.
+        // The paragraph's own line spacing is set below, once the line's
+        // own height is known.
         let fraction = match st.line_spacing {
             Some(decks_core::engine::Spacing::Lines(f)) => Some(f),
             _ => None,
         };
-        // lnSpcReduction is taken off the spacing (90% less 20% is 70%).
-        layout.set_line_spacing(match fraction {
-            Some(f) => (f - fit.map_or(0.0, |a| a.line_reduction)).max(0.1) as f32,
-            None => line_factor,
-        });
         match st.align {
             ParaAlign::Left => layout.set_alignment(pango::Alignment::Left),
             ParaAlign::Center => layout.set_alignment(pango::Alignment::Center),
@@ -184,25 +202,53 @@ fn place_inner(
             .line_readonly(0)
             .map(|line| line.pixel_extents().1.height() as f64)
             .unwrap_or(0.0);
-        if let (Some(decks_core::engine::Spacing::Units(u)), true) = (st.line_spacing, line_h > 0.0) {
-            layout.set_line_spacing((u * text_scale / line_h) as f32);
-        }
-        // Pango spaces the lines after the first; PowerPoint and Impress
-        // give the first line the same pitch, so a paragraph at 130% stands
-        // 30% of a line further from the one before it (the CNSC deck's
-        // outline: 66 px between one-line bullets where both draw 80).
-        // More than single goes above the line. Less than single leaves
-        // the first line whole, as Impress measures it: a title at 90% on
-        // three lines is 2.8 lines tall, and taking a tenth off its first
-        // line made the pay-centre deck's title fit unshrunk.
-        let pitch = match layout.line_spacing() {
-            f if f > 0.0 => f as f64,
-            _ => 1.0,
+        // Impress spaces a slide's lines by the type's size, not the
+        // font's: a single line is 1.2 times the size tall with its
+        // baseline one size down, whatever the font (Arial, Calibri and
+        // Times at 18, 36 and 72 pt all measure so, from a pptx or an odp).
+        // Pango's own pitch is the font's ascent and descent, 1.12 of the
+        // size for Arial, and the pay-centre deck's 36 pt outline drew
+        // 54 px apart where Impress draws 57.5 (#1584).
+        let size_px = paragraph_size_px(para, st.end_run.as_ref(), lead.get(i).and_then(|r| r.as_ref()), desc, text_scale);
+        let ascent = layout.baseline() as f64 / pango::SCALE as f64;
+        let exact = matches!(st.line_spacing, Some(decks_core::engine::Spacing::Units(_)));
+        let (top, first_h) = if exact || line_h <= 0.0 || size_px <= 0.0 {
+            if let (Some(decks_core::engine::Spacing::Units(u)), true) = (st.line_spacing, line_h > 0.0) {
+                layout.set_line_spacing((u * text_scale / line_h) as f32);
+            }
+            // Pango spaces the lines after the first; PowerPoint and
+            // Impress give the first line the same pitch.
+            let pitch = match layout.line_spacing() {
+                f if f > 0.0 => f as f64,
+                _ => 1.0,
+            };
+            let extra = ((pitch - 1.0) * line_h).max(0.0);
+            (extra, extra + line_h - fit.map_or(0.0, |a| a.line_reduction) * line_h)
+        } else {
+            // The paragraph's own spacing (a:lnSpc 90% is 0.9 of single),
+            // less what a shrunk box takes off (lnSpcReduction: 90% less
+            // 20% is 70%).
+            let reduction = fit.map_or(0.0, |a| a.line_reduction);
+            let fraction = (fraction.unwrap_or(1.0) - reduction).max(0.1);
+            let single = SINGLE_LINE * size_px;
+            // Pango's factor multiplies the height the font gives a line
+            // (its line gap included), not the line's extents.
+            let font_line = layout.line_readonly(0).map_or(0, |l| l.height()) as f64 / pango::SCALE as f64;
+            let font_line = if font_line > 0.0 { font_line } else { line_h };
+            layout.set_line_spacing((fraction * single / font_line) as f32);
+            // More than single goes above the first line, as PowerPoint
+            // and Impress give it the same pitch: a paragraph at 130%
+            // stands 30% of a line further from the one before it (the
+            // CNSC deck's outline). Less than single leaves the first
+            // line whole, as Impress measures it: a title at 90% on three
+            // lines is 2.8 lines tall, and taking a tenth off its first
+            // line made the pay-centre deck's title fit unshrunk. A
+            // shrunk box's reduction still comes off it.
+            let whole = single * fraction.max(1.0);
+            let baseline = whole - (SINGLE_LINE - 1.0) * size_px;
+            (baseline - ascent, whole - reduction * single)
         };
-        let first_extra = (pitch - 1.0) * line_h;
-        if first_extra > 0.0 {
-            y += first_extra;
-        }
+        let top = top.max(0.0);
         // Space above the first paragraph is not drawn: the inset is the
         // box's top margin, as PowerPoint lays it out.
         if i > 0 {
@@ -243,7 +289,9 @@ fn place_inner(
             let dy = (layout.baseline() - ml.baseline()) as f64 / pango::SCALE as f64;
             Marker { layout: ml, x: mx, dy }
         });
-        let h = layout.pixel_size().1 as f64;
+        // The paragraph's height as Impress counts it: its first line,
+        // then Pango's pitch for each line after.
+        let h = first_h + layout.pixel_size().1 as f64 - line_h;
         if column + 1 < count && y > 0.0 && y + h > inner_h {
             tallest = tallest.max(y);
             column += 1;
@@ -254,11 +302,8 @@ fn place_inner(
             m.x += col_x;
             m
         });
-        placed.push(Placed { layout, marker, x: g.text_x + col_x, y });
-        // Pango tightens the lines after a paragraph's first; the first
-        // line's share of a shrunk box's reduction comes off the advance.
-        let first_cut = fit.map_or(0.0, |a| a.line_reduction) * line_h;
-        y += h - first_cut + st.space_after.resolve(line_h / scale) * scale;
+        placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
+        y += h + st.space_after.resolve(line_h / scale) * scale;
     }
     let content_h = y.max(tallest);
     let dy = body.anchor.offset(inner_h, content_h);
@@ -501,6 +546,34 @@ mod tests {
         assert!((b1 - b0 - line * 1.5).abs() < 1.0, "the next paragraph is a line and a half on: {b0} {b1} {line}");
     }
 
+    /// Lines stand 1.2 times the type's size apart, the first baseline one
+    /// size down, whatever the font: Impress measures a slide's lines so
+    /// for Arial, Calibri and Times alike, where the fonts' own heights
+    /// differ (#1584).
+    #[test]
+    fn lines_are_spaced_by_the_type_size_not_the_font() {
+        for family in ["DejaVu Sans", "DejaVu Serif", "Liberation Sans"] {
+            let mut d = pango::FontDescription::from_string(family);
+            d.set_absolute_size(40.0 * pango::SCALE as f64);
+            let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+            let text = format!("One{}Two\nThree", decks_core::engine::LINE_BREAK);
+            let placed = place(&ctx(), &text, &runs(&text), &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d);
+            let baseline = |p: &Placed, line: usize| {
+                let mut iter = p.layout.iter();
+                for _ in 0..line {
+                    iter.next_line();
+                }
+                p.y + iter.baseline() as f64 / pango::SCALE as f64
+            };
+            let first = baseline(&placed[0], 0);
+            assert!((first - 40.0).abs() < 0.5, "{family}: the first baseline is one size down: {first}");
+            let second = baseline(&placed[0], 1);
+            assert!((second - first - 48.0).abs() < 0.5, "{family}: a line is 1.2 sizes on: {}", second - first);
+            let third = baseline(&placed[1], 0);
+            assert!((third - second - 48.0).abs() < 0.5, "{family}: so is the next paragraph's: {}", third - second);
+        }
+    }
+
     /// A break that ends the paragraph opens an empty line as tall as the
     /// text: a centred title ending in `<a:br/>` sits half a line higher,
     /// as Impress draws it (21.6 pt higher for 36 pt text, measured).
@@ -593,8 +666,9 @@ mod tests {
             ..Default::default()
         };
         let placed = place(&ctx(), "a", &runs("a"), &body, (0.0, 0.0, 300.0, 200.0), 1.0, &desc());
-        let h = placed[0].layout.pixel_size().1 as f64;
-        assert!((placed[0].y - (200.0 - h) / 2.0).abs() < 1e-9);
+        // A 12 px line is 14.4 tall, its baseline 12 down.
+        let baseline = placed[0].y + placed[0].layout.baseline() as f64 / pango::SCALE as f64;
+        assert!((baseline - ((200.0 - 14.4) / 2.0 + 12.0)).abs() < 1e-6, "{baseline}");
     }
 
     #[test]
