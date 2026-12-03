@@ -41,14 +41,25 @@ mod timing;
 mod write;
 
 pub use model::{BackgroundPicture, Crop, Deck, FillRect, MasterSlide, SkippedSlide, Slide, SlideObject, Transition, LINE_BREAK, MODEL_UNITS_PER_INCH, shown_slides, slide_page_size_pt};
-pub use text_body::{shrink_font_to_fit, Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaGeometry, ParaStyle, Spacing, TextBody};
+pub use text_body::{fit_like_impress, shrink_font_to_fit, Anchor, Autofit, Bullet, Columns, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaGeometry, ParaStyle, Spacing, TextBody};
 // `SlideObject::TextBox` carries `Vec<Run>`, so `Run`/`RunStyle` are already
 // part of this crate's public surface; re-exported so a consumer can name
 // the type it is handed without depending on letters-core directly.
-pub use suite_common_core::document::{Run, RunStyle};
+pub use suite_common_core::document::{Run, RunStyle, VertAlign};
 pub use parse::{parse_master_shapes, parse_master_shapes_scaled, parse_slide_size, read_pptx, SlideScale};
 pub use resolver::PrecedenceResolver;
 pub use write::{write_pptx, write_pptx_bytes};
 
 // odp.rs and the shape parsers share these quick_xml helpers.
 pub(crate) use parse::{resolve_general_ref, unescape_text};
+
+/// A number as a file writes it, for a field the model keeps as `f64`.
+///
+/// `None` for `inf`, `NaN` and anything past 1e15. Cairo refuses a
+/// transform by `inf` or `NaN`; every later call on that context is then
+/// an error, and the canvas unwraps those. The bound keeps the sums and
+/// products of what is left finite. No unit read here comes near it: the
+/// widest, an EMU coordinate, stops at about 2.7e13.
+pub(crate) fn file_number(v: &str) -> Option<f64> {
+    v.parse::<f64>().ok().filter(|n| n.abs() <= 1e15)
+}

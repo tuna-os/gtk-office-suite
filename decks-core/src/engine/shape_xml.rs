@@ -91,11 +91,12 @@ fn element(e: &BytesStart) -> Node {
 /// The elements whose text the tree keeps: a run's text, and the GUID of
 /// the style a table names.
 fn keeps_text(name: &str) -> bool {
-    matches!(name, "a:t" | "a:tableStyleId")
+    matches!(name, "a:t" | "a:tableStyleId" | "cdr:x" | "cdr:y")
 }
 
 /// The element tree of `xml`. Text is kept only inside `a:t` (and a
-/// table's `a:tableStyleId`), untrimmed: a run ending in a space is a word
+/// table's `a:tableStyleId`, and a chart drawing's anchor shares
+/// `cdr:x`/`cdr:y`), untrimmed: a run ending in a space is a word
 /// boundary.
 pub(super) fn parse_tree(xml: &str) -> Node {
     let mut reader = Reader::from_str(xml);
@@ -423,6 +424,42 @@ pub(super) fn first_color(node: &Node, theme: &Theme, placeholder: Option<Color>
         .and_then(|c| color_of(c, theme, placeholder))
 }
 
+/// `xml` (a chart part) with every theme colour (`a:schemeClr`, with its
+/// modifiers) replaced by the RGB it resolves to on the slide that shows
+/// it: a chart's colours follow that slide's theme and colour map, and the
+/// chart reader knows no theme.
+pub(crate) fn inline_scheme_colors(xml: &str, theme: &Theme) -> String {
+    const CLOSE: &str = "</a:schemeClr>";
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    // Whether an end tag may still lie ahead. Once a search to the end of
+    // the part finds none, no later one will: a megabyte of start tags
+    // with no end tag was searched whole for each of them (#2605).
+    let mut closes_ahead = true;
+    while let Some(at) = rest.find("<a:schemeClr") {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        // A truncated tag: the text before it is already out.
+        let Some(tag_end) = tail.find('>') else {
+            rest = tail;
+            break;
+        };
+        let empty = tail[..tag_end].ends_with('/');
+        let close = if empty || !closes_ahead { None } else { tail.find(CLOSE) };
+        closes_ahead &= empty || close.is_some();
+        let end = close.map_or(tag_end + 1, |e| e + CLOSE.len());
+        let element = &tail[..end];
+        let root = parse_tree(&format!(r#"<x xmlns:a="a">{element}</x>"#));
+        match root.find("x").and_then(|x| first_color(x, theme, None)) {
+            Some(c) => out.push_str(&format!(r#"<a:srgbClr val="{:02X}{:02X}{:02X}"/>"#, c.0, c.1, c.2)),
+            None => out.push_str(element),
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A resolved fill.
 #[derive(Clone)]
 enum Fill {
@@ -441,7 +478,7 @@ fn fill_of(node: &Node, theme: &Theme, placeholder: Option<Color>) -> Option<Fil
                 .child("a:gsLst")?
                 .children_named("a:gs")
                 .filter_map(|gs| {
-                    let pos = gs.attr("pos").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0) / 100_000.0;
+                    let pos = gs.attr("pos").and_then(crate::engine::file_number).unwrap_or(0.0) / 100_000.0;
                     Some(GradientStop { pos: pos.clamp(0.0, 1.0), color: first_color(gs, theme, placeholder)? })
                 })
                 .collect();
@@ -453,7 +490,7 @@ fn fill_of(node: &Node, theme: &Theme, placeholder: Option<Color>) -> Option<Fil
             let angle = node
                 .child("a:lin")
                 .and_then(|l| l.attr("ang"))
-                .and_then(|v| v.parse::<f64>().ok())
+                .and_then(crate::engine::file_number)
                 .map_or(90.0, |a| a / 60_000.0);
             Some(Fill::Gradient(LinearGradient { stops, angle }))
         }
@@ -511,7 +548,7 @@ fn direct_color_ref(node: &Node) -> Option<super::theme::ColorRef> {
 
 /// A line (`a:ln`): its colour (None = no line) and width in EMU.
 fn line_of(ln: &Node, theme: &Theme, placeholder: Option<Color>) -> (Option<Option<Color>>, Option<f64>) {
-    let width = ln.attr("w").and_then(|v| v.parse::<f64>().ok());
+    let width = ln.attr("w").and_then(crate::engine::file_number);
     let color = match fill_among(ln, theme, placeholder) {
         Some(Fill::None) => Some(None),
         Some(Fill::Solid(c)) => Some(Some(c)),
@@ -527,13 +564,13 @@ fn line_of(ln: &Node, theme: &Theme, placeholder: Option<Color>) -> (Option<Opti
 /// An `a:glow`: its radius (EMU, scaled as a stroke width is), its colour
 /// and the colour's `a:alpha` (100% when unstated). None without a colour.
 fn glow_of(glow: &Node, theme: &Theme, scale: f64) -> Option<super::shape::Glow> {
-    let radius = glow.attr("rad").and_then(|r| r.parse::<f64>().ok()).unwrap_or(0.0) * scale;
+    let radius = glow.attr("rad").and_then(crate::engine::file_number).unwrap_or(0.0) * scale;
     let color = first_color(glow, theme, None)?;
     let alpha = glow
         .children
         .iter()
         .find_map(|c| c.child("a:alpha"))
-        .and_then(|a| a.attr("val")?.parse::<f64>().ok())
+        .and_then(|a| crate::engine::file_number(a.attr("val")?))
         .map_or(1.0, |v| (v / 100_000.0).clamp(0.0, 1.0));
     (radius > 0.0).then_some(super::shape::Glow { radius, color, alpha })
 }
@@ -544,7 +581,7 @@ fn alpha_of(effect: &Node) -> f64 {
         .children
         .iter()
         .find_map(|c| c.child("a:alpha"))
-        .and_then(|a| a.attr("val")?.parse::<f64>().ok())
+        .and_then(|a| crate::engine::file_number(a.attr("val")?))
         .map_or(1.0, |v| (v / 100_000.0).clamp(0.0, 1.0))
 }
 
@@ -552,7 +589,7 @@ fn alpha_of(effect: &Node) -> f64 {
 /// clockwise from right) as an offset, `blurRad` (EMU), the colour and its
 /// alpha; distances scaled as a stroke width is. None without a colour.
 fn shadow_of(shdw: &Node, theme: &Theme, scale: f64) -> Option<super::shape::Shadow> {
-    let num = |k: &str| shdw.attr(k).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    let num = |k: &str| shdw.attr(k).and_then(crate::engine::file_number).unwrap_or(0.0);
     let (dist, dir) = (num("dist") * scale, (num("dir") / 60_000.0).to_radians());
     let color = first_color(shdw, theme, None)?;
     // `rotWithShape` is true unless stated (CT_OuterShadowEffect).
@@ -578,6 +615,28 @@ pub(crate) struct SpStyle {
     /// `roundRect`'s corner adjustment (`adj`), as a fraction of the
     /// shorter side, when the shape states one.
     pub round_adj: Option<f64>,
+}
+
+/// A layout's or master's placeholder paint, when its own `p:spPr` states
+/// a fill or an outline: what a slide placeholder that states neither is
+/// drawn with (the green panel a section layout gives its side body).
+pub(crate) fn placeholder_paint(sp: &Node, theme: &Theme, scale: f64) -> Option<SpStyle> {
+    let sppr = sp.child("p:spPr")?;
+    let states = sppr.children.iter().any(|c| matches!(c.name.as_str(), "a:solidFill" | "a:gradFill" | "a:ln"));
+    states.then(|| resolve_sp(sp, theme, scale, None))
+}
+
+/// A slide placeholder's paint: its own, unless it states neither a fill
+/// nor an outline, when it takes its layout's (or master's) placeholder
+/// paint. An explicit `a:noFill` is a statement: a slide that removes a
+/// placeholder's fill keeps it removed.
+pub(crate) fn placeholder_or_own(own: SpStyle, inherited: Option<&SpStyle>) -> SpStyle {
+    let s = &own.style;
+    let states = s.fill.is_some() || s.gradient.is_some() || s.stroke.is_some() || s.fill_src.is_some() || s.stroke_src.is_some();
+    match inherited {
+        Some(p) if !states => p.clone(),
+        _ => own,
+    }
 }
 
 fn resolve_sp(sp: &Node, theme: &Theme, scale: f64, group_fill: Option<&Fill>) -> SpStyle {
@@ -654,7 +713,7 @@ fn resolve_sp(sp: &Node, theme: &Theme, scale: f64, group_fill: Option<&Fill>) -
     let round_adj = sppr
         .and_then(|p| p.find("a:gd"))
         .filter(|gd| gd.attr("name") == Some("adj"))
-        .and_then(|gd| gd.attr("fmla")?.strip_prefix("val ")?.trim().parse::<f64>().ok())
+        .and_then(|gd| crate::engine::file_number(gd.attr("fmla")?.strip_prefix("val ")?.trim()))
         .map(|v| v / 100_000.0);
 
     let effects = sppr.and_then(|p| p.child("a:effectLst"));
@@ -691,7 +750,7 @@ pub(crate) struct FrameTable {
 
 /// A table cell's runs. `links` are the part's external hyperlink
 /// relationships, for an `a:hlinkClick` on a run (#1998).
-fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>) -> Vec<suite_common_core::document::Run> {
+fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>, theme: &Theme) -> Vec<suite_common_core::document::Run> {
     use suite_common_core::document::{Run, RunStyle};
     let mut runs = Vec::new();
     for (pi, p) in tx_body.children_named("a:p").enumerate() {
@@ -711,10 +770,19 @@ fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>) ->
             if let Some(rpr) = r.child("a:rPr") {
                 let on = |k: &str| matches!(rpr.attr(k), Some("1") | Some("true"));
                 style.bold = on("b");
+                // A stated b="0": regular even in a header row the table's
+                // style draws bold.
+                style.regular = matches!(rpr.attr("b"), Some("0") | Some("false"));
                 style.italic = on("i");
+                // The run's own colour: over the style's header white.
+                style.color = rpr.child("a:solidFill").and_then(|f| first_color(f, theme, None)).map(|c| c.to_hex().to_lowercase());
                 if let Some(sz) = rpr.attr("sz").and_then(|v| v.parse::<u32>().ok()) {
                     style.font_size_hp = Some((sz / 50) as u16);
                 }
+                // Its own typeface (`a:latin`), theme fonts resolved: a
+                // table set in Arial on a Calibri theme was drawn in the
+                // theme's face.
+                style.font_family = rpr.child("a:latin").and_then(|l| l.attr("typeface")).and_then(|t| theme.typeface(t));
                 style.link = rpr
                     .child("a:hlinkClick")
                     .filter(|h| h.attr("action").is_none_or(str::is_empty))
@@ -732,9 +800,38 @@ fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>) ->
     runs
 }
 
+/// The weight each table style in `ppt/tableStyles.xml` gives its header
+/// row and first column (`a:firstRow`/`a:firstCol` `a:tcTxStyle b="on"`),
+/// by style id (upper-cased, braces kept).
+pub(crate) fn table_style_bold(xml: &str) -> std::collections::HashMap<String, (bool, bool)> {
+    let root = parse_tree(xml);
+    let mut styles = Vec::new();
+    root.find_all("a:tblStyle", &mut styles);
+    styles
+        .into_iter()
+        .filter_map(|st| {
+            let id = st.attr("styleId")?.trim().to_ascii_uppercase();
+            let bold = |part: &str| st.child(part).and_then(|p| p.child("a:tcTxStyle")).and_then(|t| t.attr("b")) == Some("on");
+            Some((id, (bold("a:firstRow"), bold("a:firstCol"))))
+        })
+        .collect()
+}
+
+/// A cell edge (`a:lnL` and the like): a line in its colour and width
+/// (EMU, default 12700, 1 pt), or an explicit no-line. An edge stating
+/// neither is the style's, `None`.
+fn cell_edge(ln: &Node, theme: &Theme) -> Option<super::table::CellEdge> {
+    let width_pt = ln.attr("w").and_then(crate::engine::file_number).unwrap_or(12700.0) / 12700.0;
+    if ln.child("a:noFill").is_some() {
+        return Some(super::table::CellEdge { color: None, width_pt });
+    }
+    let color = first_color(ln.child("a:solidFill")?, theme, None)?;
+    Some(super::table::CellEdge { color: Some(color), width_pt })
+}
+
 /// Every table in a part's graphic frames.
 /// `links` are the part's external hyperlink relationships, by id.
-pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::HashMap<String, String>) -> Vec<FrameTable> {
+pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::HashMap<String, String>, scale: super::SlideScale) -> Vec<FrameTable> {
     use super::table::{TableCell, TableData};
     let root = parse_tree(xml);
     let mut frames = Vec::new();
@@ -744,28 +841,33 @@ pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::H
         .enumerate()
         .filter_map(|(index, frame)| {
             let xfrm = frame.child("p:xfrm")?;
-            let num = |n: Option<&Node>, k: &str| n.and_then(|n| n.attr(k)).and_then(|v| v.parse::<f64>().ok());
+            let num = |n: Option<&Node>, k: &str| n.and_then(|n| n.attr(k)).and_then(crate::engine::file_number);
             let (off, ext) = (xfrm.child("a:off"), xfrm.child("a:ext"));
             let tbl = frame.find("a:tbl")?;
             let tbl_pr = tbl.child("a:tblPr");
             let flag = |k: &str| matches!(tbl_pr.and_then(|p| p.attr(k)), Some("1") | Some("true"));
             let style_id = tbl_pr.and_then(|p| p.child("a:tableStyleId")).map(|n| n.text.trim().to_string());
             let style = style_id.as_deref().and_then(super::table::builtin_style);
-            let col_widths = tbl
+            let col_widths: Vec<f64> = tbl
                 .child("a:tblGrid")
-                .map(|g| g.children_named("a:gridCol").filter_map(|c| c.attr("w")?.parse().ok()).collect())
+                .map(|g| g.children_named("a:gridCol").filter_map(|c| crate::engine::file_number(c.attr("w")?)).collect())
                 .unwrap_or_default();
             let mut row_heights = Vec::new();
             let rows = tbl
                 .children_named("a:tr")
                 .map(|tr| {
-                    row_heights.push(tr.attr("h").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0));
+                    row_heights.push(tr.attr("h").and_then(crate::engine::file_number).unwrap_or(0.0));
+                    // No more cells than the grid has columns. The cells
+                    // past it were never drawn, and the canvas places a
+                    // cell's own edge by its column: one past the grid
+                    // was an index past the end on the first draw (#2605).
                     tr.children_named("a:tc")
+                        .take(col_widths.len())
                         .map(|tc| {
                             let span = |k: &str| tc.attr(k).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1).clamp(1, 1000);
                             let set = |k: &str| matches!(tc.attr(k), Some("1" | "true"));
                             TableCell {
-                                runs: tc.child("a:txBody").map(|b| runs_of(b, links)).unwrap_or_default(),
+                                runs: tc.child("a:txBody").map(|b| runs_of(b, links, theme)).unwrap_or_default(),
                                 fill: tc
                                     .child("a:tcPr")
                                     .and_then(|p| p.child("a:solidFill"))
@@ -773,6 +875,25 @@ pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::H
                                 col_span: span("gridSpan"),
                                 row_span: span("rowSpan"),
                                 covered: set("hMerge") || set("vMerge"),
+                                // Its own margins (EMU here; the slide's
+                                // scale applies in parse.rs), DrawingML's
+                                // defaults for any it leaves out.
+                                paras: tc
+                                    .child("a:txBody")
+                                    .map(|b| b.children_named("a:p").map(|p| super::text_xml::own_para_style(p.child("a:pPr"), theme, scale)).collect())
+                                    .filter(|ps: &Vec<super::text_body::ParaStyle>| ps.iter().any(|p| *p != super::text_body::ParaStyle::default()))
+                                    .unwrap_or_default(),
+                                anchor: tc
+                                    .child("a:tcPr")
+                                    .and_then(|p| p.attr("anchor"))
+                                    .and_then(super::text_body::Anchor::from_drawingml)
+                                    .unwrap_or_default(),
+                                no_fill: tc.child("a:tcPr").is_some_and(|p| p.child("a:noFill").is_some()),
+                                edges: ["a:lnL", "a:lnR", "a:lnT", "a:lnB"].map(|k| tc.child("a:tcPr").and_then(|p| p.child(k)).and_then(|ln| cell_edge(ln, theme))),
+                                margins: tc.child("a:tcPr").filter(|p| ["marL", "marT", "marR", "marB"].iter().any(|k| p.attr(k).is_some())).map(|p| {
+                                    let m = |k: &str, d: f64| p.attr(k).and_then(crate::engine::file_number).unwrap_or(d);
+                                    (m("marL", 91440.0), m("marT", 45720.0), m("marR", 91440.0), m("marB", 45720.0))
+                                }),
                             }
                         })
                         .collect()
@@ -790,11 +911,13 @@ pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::H
                     rows,
                     first_row: flag("firstRow"),
                     band_row: flag("bandRow"),
+                    first_col: flag("firstCol"),
                     // The style's own colour: an accent, or the dark text
                     // colour for a family's plain style.
                     accent: theme.slot(style.map_or("accent1", |(_, slot)| slot)),
                     cell_margins: None,
                     style_id: style_id.filter(|_| style.is_some()),
+                    file_bold: None,
                 },
             })
         })
@@ -821,18 +944,29 @@ pub(crate) fn frame_charts(xml: &str) -> Vec<FrameChart> {
     let root = parse_tree(xml);
     let mut frames = Vec::new();
     root.find_all("p:graphicFrame", &mut frames);
+    // The first descendant that is a chart with a relationship, in
+    // document order. A walk with its own stack, as `find_all` is: what a
+    // graphic frame holds is as deep as its author made it, and recursion
+    // overflowed the thread's stack on 20,000 levels (#2605).
     fn chart_ref(n: &Node) -> Option<&Node> {
-        n.children.iter().find_map(|c| {
-            let local = c.name.rsplit(':').next().unwrap_or(&c.name);
-            if local == "chart" && c.attr("r:id").is_some() { Some(c) } else { chart_ref(c) }
-        })
+        let mut stack = vec![n.children.iter()];
+        while let Some(level) = stack.last_mut() {
+            match level.next() {
+                None => {
+                    stack.pop();
+                }
+                Some(c) if c.name.rsplit(':').next() == Some("chart") && c.attr("r:id").is_some() => return Some(c),
+                Some(c) => stack.push(c.children.iter()),
+            }
+        }
+        None
     }
     frames
         .into_iter()
         .enumerate()
         .filter_map(|(index, frame)| {
             let xfrm = frame.child("p:xfrm")?;
-            let num = |n: Option<&Node>, k: &str| n.and_then(|n| n.attr(k)).and_then(|v| v.parse::<f64>().ok());
+            let num = |n: Option<&Node>, k: &str| n.and_then(|n| n.attr(k)).and_then(crate::engine::file_number);
             let (off, ext) = (xfrm.child("a:off"), xfrm.child("a:ext"));
             let rel_id = chart_ref(frame.child("a:graphic")?)?.attr("r:id")?.to_string();
             Some(FrameChart {
@@ -904,7 +1038,7 @@ pub(crate) fn sp_geometries(xml: &str) -> Vec<Option<Vec<super::freeform::FreePa
 /// the caller knows: it is left 0.
 pub(super) fn cust_geom(geom: &Node) -> Option<Vec<super::freeform::FreePath>> {
     use super::freeform::{FreePath, PathCmd};
-    let num = |n: &Node, k: &str| n.attr(k).and_then(|v| v.parse::<f64>().ok());
+    let num = |n: &Node, k: &str| n.attr(k).and_then(crate::engine::file_number);
     let mut paths = Vec::new();
     for path in geom.child("a:pathLst")?.children_named("a:path") {
         let mut cmds = Vec::new();
@@ -943,6 +1077,36 @@ pub(super) fn cust_geom(geom: &Node) -> Option<Vec<super::freeform::FreePath>> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_charts_theme_colours_become_the_rgb_they_resolve_to() {
+        let theme = Theme::default();
+        let xml = r#"<c:spPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></c:spPr><a:solidFill><a:schemeClr val="accent1"><a:lumMod val="50000"/></a:schemeClr></a:solidFill>"#;
+        let out = inline_scheme_colors(xml, &theme);
+        assert!(!out.contains("schemeClr"), "{out}");
+        let accent = first_color(&parse_tree(r#"<x xmlns:a="a"><a:schemeClr val="accent1"/></x>"#).children[0], &theme, None).unwrap();
+        assert!(out.contains(&format!("{:02X}{:02X}{:02X}", accent.0, accent.1, accent.2)), "{out}");
+        assert_eq!(out.matches("<a:srgbClr").count(), 2, "the modified one too: {out}");
+        assert_eq!(inline_scheme_colors("<a:srgbClr val=\"123456\"/>", &theme), "<a:srgbClr val=\"123456\"/>");
+        // A truncated part: the text before the unterminated tag once, then
+        // the tag as it was.
+        assert_eq!(inline_scheme_colors("<c:a/><a:schemeClr val", &theme), "<c:a/><a:schemeClr val");
+    }
+
+    #[test]
+    fn a_placeholder_takes_its_layouts_paint_only_when_it_states_none() {
+        let theme = Theme::default();
+        let sp = |sppr: &str| {
+            let root = parse_tree(&format!(r#"<p:sp xmlns:a="a" xmlns:p="p"><p:spPr>{sppr}</p:spPr></p:sp>"#));
+            resolve_sp(root.find("p:sp").unwrap(), &theme, 1.0, None)
+        };
+        let layout = sp(r#"<a:solidFill><a:srgbClr val="2E5E2E"/></a:solidFill>"#);
+        let green = Some(Color(0x2E, 0x5E, 0x2E));
+        assert_eq!(placeholder_or_own(sp(""), Some(&layout)).style.fill, green, "states nothing: the layout's");
+        assert_eq!(placeholder_or_own(sp("<a:noFill/>"), Some(&layout)).style.fill, None, "an explicit noFill stays");
+        assert_eq!(placeholder_or_own(sp(r#"<a:ln><a:noFill/></a:ln>"#), Some(&layout)).style.fill, None, "a stated outline is a statement");
+        assert_eq!(placeholder_or_own(sp(""), None).style.fill, None);
+    }
+
     /// A table names its style by GUID: the reader keeps it and takes the
     /// style's own colour (dark 1 for a plain style).
     #[test]
@@ -951,7 +1115,7 @@ mod tests {
             <a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>{616DA210-FB5B-4158-B5E0-FEB733F419BA}</a:tableStyleId></a:tblPr>
             <a:tblGrid><a:gridCol w="100"/></a:tblGrid><a:tr h="50"><a:tc><a:txBody><a:p><a:r><a:t>Year</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
             </a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>"#;
-        let tables = frame_tables(xml, &Theme::default(), &Default::default());
+        let tables = frame_tables(xml, &Theme::default(), &Default::default(), super::super::SlideScale::default());
         let t = &tables[0].table;
         assert_eq!(t.style_id.as_deref(), Some("{616DA210-FB5B-4158-B5E0-FEB733F419BA}"));
         assert_eq!(t.family(), super::super::table::StyleFamily::LightStyle3);
@@ -1003,7 +1167,7 @@ mod tests {
           <a:tr h="914400"><a:tc><a:txBody><a:p><a:r><a:rPr b="1"/><a:t>Head </a:t></a:r><a:r><a:t>one</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>
             <a:tc><a:txBody><a:p><a:r><a:t>R1C2</a:t></a:r></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:tcPr></a:tc></a:tr>
           </a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>"#;
-        let t = frame_tables(xml, &theme(THEME_2007), &Default::default());
+        let t = frame_tables(xml, &theme(THEME_2007), &Default::default(), super::super::SlideScale::default());
         assert_eq!(t.len(), 1);
         let f = &t[0];
         assert_eq!((f.index, f.x, f.w), (0, 914400.0, 7315200.0));
@@ -1015,6 +1179,43 @@ mod tests {
         assert!(d.rows[0][0].runs[0].style.bold);
         assert_eq!(d.rows[0][1].fill, Some(Color(0xFF, 0, 0)));
         assert_eq!(d.accent, Some(Color(0x4F, 0x81, 0xBD)));
+    }
+
+    /// The backlog-reduction deck's table: Arial runs on a Calibri theme,
+    /// and every cell boxed in its own half-point black line over a
+    /// stated no-fill.
+    #[test]
+    fn a_cell_keeps_its_typeface_its_edges_and_its_no_fill() {
+        use super::super::table::CellEdge;
+        let ln = |k: &str, inner: &str| format!(r#"<a:{k} w="6350">{inner}</a:{k}>"#);
+        let black = r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#;
+        let xml = format!(
+            r#"<p:spTree><p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="2438400" cy="914400"/></p:xfrm>
+          <a:graphic><a:graphicData><a:tbl><a:tblPr bandRow="1"/><a:tblGrid><a:gridCol w="2438400"/></a:tblGrid>
+          <a:tr h="914400"><a:tc><a:txBody><a:p><a:r><a:rPr sz="1400"><a:latin typeface="Arial"/></a:rPr><a:t>1</a:t></a:r></a:p></a:txBody>
+          <a:tcPr>{}{}{}<a:noFill/></a:tcPr></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>"#,
+            ln("lnL", black),
+            ln("lnR", black),
+            ln("lnB", "<a:noFill/>"),
+        );
+        let t = frame_tables(&xml, &theme(THEME_2007), &Default::default(), super::super::SlideScale::default());
+        let cell = &t[0].table.rows[0][0];
+        assert_eq!(cell.runs[0].style.font_family.as_deref(), Some("Arial"));
+        let line = CellEdge { color: Some(Color(0, 0, 0)), width_pt: 0.5 };
+        assert_eq!(cell.edges, [Some(line), Some(line), None, Some(CellEdge { color: None, width_pt: 0.5 })]);
+        assert!(cell.no_fill);
+        assert_eq!(t[0].table.cell_paint(0, 0).fill, None, "the band doesn't paint a cell that states no fill");
+    }
+
+    #[test]
+    fn a_packages_table_styles_say_which_parts_are_bold() {
+        let xml = r#"<a:tblStyleLst xmlns:a="a" def="{X}"><a:tblStyle styleId="{5c22544a-7ee6-4342-b048-85bdc9fd1c3a}" styleName="Medium Style 2 - Accent 1">
+          <a:firstCol><a:tcTxStyle b="on"/></a:firstCol><a:firstRow><a:tcTxStyle b="on"><a:schemeClr val="lt1"/></a:tcTxStyle></a:firstRow></a:tblStyle>
+          <a:tblStyle styleId="{OTHER}"><a:firstRow><a:tcTxStyle b="off"/></a:firstRow></a:tblStyle></a:tblStyleLst>"#;
+        let got = table_style_bold(xml);
+        assert_eq!(got.get("{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"), Some(&(true, true)));
+        assert_eq!(got.get("{OTHER}"), Some(&(false, false)));
+        assert!(table_style_bold("").is_empty());
     }
 
     #[test]

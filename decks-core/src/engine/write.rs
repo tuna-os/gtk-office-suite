@@ -62,6 +62,15 @@ fn write_xfrm<W: std::io::Write>(
     writer: &mut Writer<W>,
     at: Placement,
 ) -> Result<(), quick_xml::Error> {
+    write_xfrm_flipped(writer, at, (false, false))
+}
+
+/// `a:xfrm`, mirrored as `(flip_h, flip_v)` say.
+fn write_xfrm_flipped<W: std::io::Write>(
+    writer: &mut Writer<W>,
+    at: Placement,
+    (flip_h, flip_v): (bool, bool),
+) -> Result<(), quick_xml::Error> {
     let Placement { x, y, w, h, rotation } = at;
     let mut xfrm = BytesStart::new("a:xfrm");
     if rotation.is_finite() && rotation.abs() > f64::EPSILON {
@@ -69,6 +78,12 @@ fn write_xfrm<W: std::io::Write>(
         if rot != 0 {
             xfrm.push_attribute(("rot", rot.to_string().as_str()));
         }
+    }
+    if flip_h {
+        xfrm.push_attribute(("flipH", "1"));
+    }
+    if flip_v {
+        xfrm.push_attribute(("flipV", "1"));
     }
     writer.write_event(Event::Start(xfrm))?;
 
@@ -150,6 +165,12 @@ fn write_body_pr<W: std::io::Write>(writer: &mut Writer<W>, body: &TextBody) -> 
     if body.anchor != Anchor::Top || body.placeholder.is_some() {
         b.push_attribute(("anchor", body.anchor.to_drawingml()));
     }
+    if let Some(cols) = body.columns {
+        b.push_attribute(("numCol", cols.count.to_string().as_str()));
+        if cols.gap > 0.0 {
+            b.push_attribute(("spcCol", emu(cols.gap).as_str()));
+        }
+    }
     let Some(fit) = body.autofit else {
         writer.write_event(Event::Empty(b))?;
         return Ok(());
@@ -177,7 +198,8 @@ fn write_body_pr<W: std::io::Write>(writer: &mut Writer<W>, body: &TextBody) -> 
 /// placeholder inherits its master's body style (bullets, indents), which a
 /// plain box of ours never asked for.
 fn write_para_pr<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, placeholder: bool) -> Result<(), quick_xml::Error> {
-    if *st == ParaStyle::default() && !placeholder {
+    // The end mark is written after the runs (`write_end_para`), not here.
+    if (ParaStyle { end_run: None, ..st.clone() }) == ParaStyle::default() && !placeholder {
         return Ok(());
     }
     let mut p = BytesStart::new("a:pPr");
@@ -194,6 +216,19 @@ fn write_para_pr<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, plac
         p.push_attribute(("algn", st.align.to_drawingml()));
     }
     writer.write_event(Event::Start(p))?;
+    // CT_TextParagraphProperties order: lnSpc, spcBef, spcAft. A stated
+    // line spacing is written whatever it is, 100% included.
+    if let Some(line) = st.line_spacing {
+        let (el, val) = match line {
+            Spacing::Units(u) => ("a:spcPts", (file_size(u) * 72.0 / 96.0 * 100.0).round() as i64),
+            Spacing::Lines(f) => ("a:spcPct", (f * 100_000.0).round() as i64),
+        };
+        writer.write_event(Event::Start(BytesStart::new("a:lnSpc")))?;
+        let mut e = BytesStart::new(el);
+        e.push_attribute(("val", val.to_string().as_str()));
+        writer.write_event(Event::Empty(e))?;
+        writer.write_event(Event::End(BytesEnd::new("a:lnSpc")))?;
+    }
     for (name, sp) in [("a:spcBef", st.space_before), ("a:spcAft", st.space_after)] {
         let (el, val) = match sp {
             Spacing::Units(u) if u != 0.0 => ("a:spcPts", (file_size(u) * 72.0 / 96.0 * 100.0).round() as i64),
@@ -282,6 +317,9 @@ fn write_paragraphs<W: std::io::Write>(
     // precisely why it needed fixing rather than measuring once and
     // trusting.
     let mut para = 0usize;
+    // Whether the open paragraph has a run: an empty one writes its end
+    // mark's size, which is how tall PowerPoint sets it.
+    let mut wrote = false;
     writer.write_event(Event::Start(BytesStart::new("a:p")))?;
     write_para_pr(writer, &body.para(0), body.placeholder.is_some())?;
     for (run, piece, starts_paragraph) in effective.iter().flat_map(|run| {
@@ -291,6 +329,8 @@ fn write_paragraphs<W: std::io::Write>(
         })
     }) {
         if starts_paragraph {
+            write_end_para(writer, &body.para(para), wrote)?;
+            wrote = false;
             writer.write_event(Event::End(BytesEnd::new("a:p")))?;
             writer.write_event(Event::Start(BytesStart::new("a:p")))?;
             para += 1;
@@ -307,10 +347,22 @@ fn write_paragraphs<W: std::io::Write>(
             }
             if !line.is_empty() {
                 write_run(writer, &run.style, line, links)?;
+                wrote = true;
             }
         }
     }
+    write_end_para(writer, &body.para(para), wrote)?;
     writer.write_event(Event::End(BytesEnd::new("a:p")))?;
+    Ok(())
+}
+
+/// An empty paragraph's `a:endParaRPr`, with the size it was read with.
+fn write_end_para<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, wrote: bool) -> Result<(), quick_xml::Error> {
+    let Some(hp) = st.end_run.as_ref().and_then(|r| r.size_pt()).map(|pt| pt * 2.0).filter(|_| !wrote) else { return Ok(()) };
+    let mut end = BytesStart::new("a:endParaRPr");
+    end.push_attribute(("lang", "en-US"));
+    end.push_attribute(("sz", ((file_size(hp) * 50.0).round() as u32).to_string().as_str()));
+    writer.write_event(Event::Empty(end))?;
     Ok(())
 }
 
@@ -319,12 +371,22 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
     writer.write_event(Event::Start(BytesStart::new("a:r")))?;
     let mut r_pr = BytesStart::new("a:rPr");
     r_pr.push_attribute(("lang", "en-US"));
-    let sz = (file_size(style.font_size_hp.unwrap_or(36) as f64) * 50.0).round() as u32;
+    // The exact size where the reader kept one: a 19 pt run on a
+    // 13.33-inch deck was saved back as 19.33 pt (sz 1933) from the half
+    // points it had been rounded to.
+    let sz = (file_size(style.size_pt().map_or(36.0, |pt| pt * 2.0)) * 50.0).round() as u32;
     r_pr.push_attribute(("sz", sz.to_string().as_str()));
-    if style.bold { r_pr.push_attribute(("b", "1")); }
+    if style.bold { r_pr.push_attribute(("b", "1")); } else if style.regular { r_pr.push_attribute(("b", "0")); }
     if style.italic { r_pr.push_attribute(("i", "1")); }
     if style.underline { r_pr.push_attribute(("u", "sng")); }
     if style.strikethrough { r_pr.push_attribute(("strike", "sngStrike")); }
+    if style.caps { r_pr.push_attribute(("cap", "all")); } else if style.small_caps { r_pr.push_attribute(("cap", "small")); }
+    // PowerPoint's own superscript and subscript shifts.
+    match style.vert_align {
+        Some(suite_common_core::document::VertAlign::Superscript) => r_pr.push_attribute(("baseline", "30000")),
+        Some(suite_common_core::document::VertAlign::Subscript) => r_pr.push_attribute(("baseline", "-25000")),
+        None => {}
+    }
     let family = style.font_family.as_deref().map(str::trim).filter(|f| !f.is_empty());
     let link = style.link.as_ref().and_then(|target| links.get(target));
     if style.color.is_some() || family.is_some() || link.is_some() {
@@ -808,6 +870,9 @@ fn write_table<W: std::io::Write>(
     if table.band_row {
         tbl_pr.push_attribute(("bandRow", "1"));
     }
+    if table.first_col {
+        tbl_pr.push_attribute(("firstCol", "1"));
+    }
     writer.write_event(Event::Start(tbl_pr))?;
     writer.write_event(Event::Start(BytesStart::new("a:tableStyleId")))?;
     let style_id = table.style_id.as_deref().unwrap_or(super::table::DEFAULT_STYLE_ID);
@@ -854,19 +919,50 @@ fn write_table<W: std::io::Write>(
             writer.write_event(Event::Start(BytesStart::new("a:txBody")))?;
             writer.write_event(Event::Empty(BytesStart::new("a:bodyPr")))?;
             writer.write_event(Event::Empty(BytesStart::new("a:lstStyle")))?;
-            write_paragraphs(writer, &cell.text(), &cell.runs, &TextBody::default(), links)?;
+            // The cell's paragraph styles (alignment, bullets, indents).
+            let body = TextBody { paras: cell.paras.clone(), ..TextBody::default() };
+            write_paragraphs(writer, &cell.text(), &cell.runs, &body, links)?;
             writer.write_event(Event::End(BytesEnd::new("a:txBody")))?;
-            match cell.fill {
-                Some(fill) => {
-                    writer.write_event(Event::Start(BytesStart::new("a:tcPr")))?;
+            // The cell's own margins, as it stated them.
+            let mut tc_pr = BytesStart::new("a:tcPr");
+            if cell.anchor != super::text_body::Anchor::Top {
+                tc_pr.push_attribute(("anchor", cell.anchor.to_drawingml()));
+            }
+            if let Some((l, t, r, b)) = cell.margins {
+                for (k, v) in [("marL", emu(l)), ("marR", emu(r)), ("marT", emu_y(t)), ("marB", emu_y(b))] {
+                    tc_pr.push_attribute((k, v.as_str()));
+                }
+            }
+            // Its own edges, then its fill, in the schema's order.
+            let edges: Vec<_> = ["a:lnL", "a:lnR", "a:lnT", "a:lnB"].into_iter().zip(cell.edges).filter_map(|(k, e)| Some((k, e?))).collect();
+            if edges.is_empty() && cell.fill.is_none() && !cell.no_fill {
+                writer.write_event(Event::Empty(tc_pr))?;
+            } else {
+                writer.write_event(Event::Start(tc_pr))?;
+                let solid = |writer: &mut Writer<W>, color: super::shape::Color| -> quick_xml::Result<()> {
                     writer.write_event(Event::Start(BytesStart::new("a:solidFill")))?;
                     let mut srgb = BytesStart::new("a:srgbClr");
-                    srgb.push_attribute(("val", fill.to_hex().as_str()));
+                    srgb.push_attribute(("val", color.to_hex().as_str()));
                     writer.write_event(Event::Empty(srgb))?;
                     writer.write_event(Event::End(BytesEnd::new("a:solidFill")))?;
-                    writer.write_event(Event::End(BytesEnd::new("a:tcPr")))?;
+                    Ok(())
+                };
+                for (k, e) in edges {
+                    let mut ln = BytesStart::new(k);
+                    ln.push_attribute(("w", ((e.width_pt * 12700.0).round() as i64).to_string().as_str()));
+                    writer.write_event(Event::Start(ln))?;
+                    match e.color {
+                        Some(color) => solid(writer, color)?,
+                        None => writer.write_event(Event::Empty(BytesStart::new("a:noFill")))?,
+                    }
+                    writer.write_event(Event::End(BytesEnd::new(k)))?;
                 }
-                None => writer.write_event(Event::Empty(BytesStart::new("a:tcPr")))?,
+                match cell.fill {
+                    Some(fill) => solid(writer, fill)?,
+                    None if cell.no_fill => writer.write_event(Event::Empty(BytesStart::new("a:noFill")))?,
+                    None => {}
+                }
+                writer.write_event(Event::End(BytesEnd::new("a:tcPr")))?;
             }
             writer.write_event(Event::End(BytesEnd::new("a:tc")))?;
         }
@@ -966,7 +1062,7 @@ fn write_image<W: std::io::Write>(
 
     // spPr
     writer.write_event(Event::Start(BytesStart::new("p:spPr")))?;
-    write_xfrm(writer, at)?;
+    write_xfrm_flipped(writer, at, (crop.flip_h, crop.flip_v))?;
 
     let mut prst_geom = BytesStart::new("a:prstGeom");
     prst_geom.push_attribute(("prst", "rect"));
@@ -1811,7 +1907,15 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
                         write_image(&mut writer, id, j + 1, &rel_id, Placement { x: *x, y: *y, w: *w, h: *h, rotation: *rotation }, crop).map_err(|e| e.to_string())?;
                     }
                     SlideObject::Chart { x, y, w, h, rotation, chart } => {
-                        charts.push(super::chart::chart_space_xml(chart));
+                        // The text size back onto the file's slide, as
+                        // a run's is (`file_size`).
+                        let mut chart = chart.clone();
+                        let back = |v: u32| file_size(v as f64).round().max(1.0) as u32;
+                        chart.text_size = chart.text_size.map(back);
+                        if let Some(t) = chart.title.as_mut() {
+                            t.size = t.size.map(back);
+                        }
+                        charts.push(super::chart::chart_space_xml(&chart));
                         let rel_id = format!("rId{}", slide_rels.len() + 1);
                         slide_rels.push((rel_id.clone(), super::chart::CHART_REL, format!("../charts/chart{}.xml", charts.len())));
                         write_chart_frame(&mut writer, id, j + 1, &rel_id, Placement { x: *x, y: *y, w: *w, h: *h, rotation: *rotation }).map_err(|e| e.to_string())?;

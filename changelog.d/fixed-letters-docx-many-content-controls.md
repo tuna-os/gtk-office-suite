@@ -1,0 +1,1 @@
+- Letters: a `.docx` with very many content controls opens in time that grows with its size. A 10 KB file of 64,000 empty controls took over a minute, and one with a few thousand control tags nested in a comment took far longer (#2606).

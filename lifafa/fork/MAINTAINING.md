@@ -51,8 +51,8 @@ no Tuta or Proton account configured. If it would, it goes upstream.
   [`touchpoints.txt`](touchpoints.txt). `fork/check-touchpoints.sh` fails when
   the fork modifies an upstream file that is not listed. It compares lifafa/
   with the upstream commit in `fork/UPSTREAM_BASE`, so run it from anywhere in
-  the suite checkout, after a sync as well as before a pull request. No
-  workflow runs it yet (#2243).
+  the suite checkout, after a sync as well as before a pull request. `lifafa.yml`
+  runs it on every pull request that touches lifafa/.
 - **Rules for touchpoints:**
   - Keep each edit as small as the language allows: one match arm that calls
     into a fork-only module, not inline logic.
@@ -82,6 +82,10 @@ diff since then to `lifafa/`.
   2. opens a pull request with the result, conflicts included;
   3. leaves the build, the tests and the licence and advisory checks to
      `lifafa.yml` on that pull request.
+- **Upstream's `.github/workflows/` is never synced.** The script leaves
+  those paths out and names them. This keeps every sync free of workflow
+  edits, so the sync pull request does not need a token with the `workflow`
+  scope; take a change to upstream's CI by hand if the fork wants it.
 - **On a conflict** the files keep their conflict markers, and the pull
   request lists them and waits for a person. Files upstream changed that the
   fork has deleted are left out, and the script names them.

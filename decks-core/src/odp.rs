@@ -172,7 +172,7 @@ fn parse_transform(v: &str, w: f64, h: f64) -> Option<(f64, f64, f64)> {
     for (name, args) in transform_terms(v)? {
         match (name.as_str(), args.len()) {
             ("rotate", 1) => {
-                let a: f64 = args[0].parse().ok()?;
+                let a = crate::engine::file_number(&args[0])?;
                 (px, py) = rotate_point(a, px, py);
                 angle += a;
             }
@@ -1199,7 +1199,7 @@ pub(crate) fn parse_length_pt(v: &str) -> Option<f64> {
     let v = v.trim();
     let split = v.find(|c: char| c.is_ascii_alphabetic())?;
     let (num, unit) = v.split_at(split);
-    let n: f64 = num.parse().ok()?;
+    let n = crate::engine::file_number(num)?;
     Some(match unit {
         "pt" => n,
         "cm" => n * 72.0 / 2.54,
@@ -1309,7 +1309,7 @@ fn freeform_paths(e: &quick_xml::events::BytesStart) -> Option<Vec<crate::engine
     if !matches!(ty.as_str(), "non-primitive" | "ooxml-non-primitive") {
         return None;
     }
-    let view: Vec<f64> = attr(e, "svg:viewBox")?.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+    let view: Vec<f64> = attr(e, "svg:viewBox")?.split_whitespace().filter_map(crate::engine::file_number).collect();
     let [_, _, vw, vh] = view.as_slice() else { return None };
     crate::engine::freeform::from_enhanced_path(&attr(e, "draw:enhanced-path")?, *vw, *vh)
 }
@@ -1684,7 +1684,7 @@ fn parse_pages(
     let mut paras: Vec<crate::engine::ParaStyle> = Vec::new();
     let body_of = |frame_style: &Option<String>, paras: &mut Vec<crate::engine::ParaStyle>| {
         let (anchor, insets) = text_defs.frame(frame_style.as_deref(), scale);
-        crate::engine::TextBody { paras: std::mem::take(paras), anchor, insets, autofit: None, placeholder: None, placeholder_key: None, frame: None }
+        crate::engine::TextBody { paras: std::mem::take(paras), anchor, insets, autofit: None, placeholder: None, placeholder_key: None, frame: None, columns: None }
     };
 
     // `svg:x`/`svg:y` place an unrotated shape; a rotated one carries

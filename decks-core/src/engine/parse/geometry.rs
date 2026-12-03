@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use quick_xml::events::BytesStart;
+
 pub(super) fn parse_coords(
     e: &BytesStart,
     k1: &str,
@@ -12,11 +14,11 @@ pub(super) fn parse_coords(
     for attr in e.attributes().flatten() {
         if attr.key.as_ref() == k1 {
             if let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                v1 = val.parse::<f64>().ok();
+                v1 = crate::engine::file_number(&val);
             }
         } else if attr.key.as_ref() == k2 {
             if let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                v2 = val.parse::<f64>().ok();
+                v2 = crate::engine::file_number(&val);
             }
         }
     }
@@ -71,8 +73,7 @@ pub(super) fn parse_rotation(e: &BytesStart) -> Option<f64> {
             continue;
         }
         let val = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok()?;
-        let deg = val.trim().parse::<f64>().ok()? / 60_000.0;
-        return if deg.is_finite() { Some(deg) } else { None };
+        return crate::engine::file_number(val.trim()).map(|v| v / 60_000.0);
     }
     None
 }
@@ -135,11 +136,35 @@ impl SlideScale {
         runs.iter()
             .map(|r| {
                 let mut r = r.clone();
-                let hp = r.style.font_size_hp.unwrap_or(36) as f64;
-                r.style.font_size_hp = Some((hp * k).round().clamp(1.0, u16::MAX as f64) as u16);
+                Self::scale_size(&mut r.style, k);
                 r
             })
             .collect()
+    }
+
+    /// `body` with each empty paragraph's end mark sized as `text_runs`
+    /// sizes the runs: a blank line between bullets on a 13.33-inch slide
+    /// was drawn at its unscaled size, 1.33x the height of the text round it.
+    pub fn text_body(&self, mut body: super::super::text_body::TextBody) -> super::super::text_body::TextBody {
+        let k = self.text_factor();
+        if (k - 1.0).abs() >= 1e-6 {
+            for end in body.paras.iter_mut().filter_map(|p| p.end_run.as_mut()) {
+                Self::scale_size(end, k);
+            }
+        }
+        body
+    }
+
+    /// The style's size on the model's slide: half points, rounded, and
+    /// the exact size in hundredths of a point beside them, so the 14.25 pt
+    /// a 19 pt run becomes isn't drawn at 14.5 or saved back as 19.33.
+    fn scale_size(style: &mut suite_common_core::document::RunStyle, k: f64) {
+        let pt = style.size_pt().unwrap_or(18.0) * k;
+        style.font_size_hp = Some((pt * 2.0).round().clamp(1.0, u16::MAX as f64) as u16);
+        // Only off the half-point grid: a size that lands on it is the
+        // half points alone, as a run a writer gave that size is.
+        let cpt = (pt * 100.0).round().clamp(1.0, u32::MAX as f64) as u32;
+        style.font_size_cpt = (!cpt.is_multiple_of(50)).then_some(cpt);
     }
 }
 

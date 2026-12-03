@@ -30,6 +30,10 @@ struct RawPara {
     /// direct edge; `Some(None)` is a direct edge the model drops
     /// (nil, or an unmodelled look), which still suppresses the style's.
     borders: [Option<Option<RawBorder>>; 4],
+    /// Each legacy form checkbox's state in the paragraph, in order
+    /// (`w:ffData/w:checkBox`: `w:checked` over `w:default`). rdocx gives
+    /// the FORMCHECKBOX field but not its state.
+    checks: Vec<(Option<bool>, Option<bool>)>,
 }
 
 /// A tab stop as the file spells it: its position in twips, its
@@ -163,6 +167,7 @@ fn raw_paragraph_props(path: &str) -> RawParas {
         // a tab character inside a run. Only the former has a position,
         // so the flag is what keeps a tabbed line from inventing stops.
         let mut in_tabs = false;
+        let mut in_checkbox = false;
         // The paragraph whose properties the scan is inside, if the scan
         // pushed one for it: `w:p` inside a text box (`w:txbxContent`)
         // is not a body paragraph, so it pushes none and sets none of
@@ -233,6 +238,15 @@ fn raw_paragraph_props(path: &str) -> RawParas {
                     }
                     "w:txbxContent" => txbx_depth += 1,
                     "w:tabs" => in_tabs = true,
+                    // A text box's checkboxes are not its paragraph's: the
+                    // reader matches them to that paragraph's fields by
+                    // position.
+                    "w:checkBox" if txbx_depth == 0 => {
+                        if let Some(last) = last_mut(&mut out, list) {
+                            last.checks.push((None, None));
+                            in_checkbox = true;
+                        }
+                    }
                     "w:p" => {
                         // A skipped paragraph (in a text box, or nested
                         // past the tables the scan pairs) clears the
@@ -268,6 +282,7 @@ fn raw_paragraph_props(path: &str) -> RawParas {
                     "w:tbl" => table_depth = table_depth.saturating_sub(1),
                     "w:txbxContent" => txbx_depth = txbx_depth.saturating_sub(1),
                     "w:tabs" => in_tabs = false,
+                    "w:checkBox" => in_checkbox = false,
                     "w:p" => {
                         if txbx_depth == 0 {
                             in_para = false;
@@ -297,6 +312,17 @@ fn raw_paragraph_props(path: &str) -> RawParas {
                     "w:sectPr" => {
                         if let Some(para) = sect_owner(&out, in_para, ppr_depth, table_depth, txbx_depth, list, sect_change) {
                             out.sections.push(RawSection { para, ..Default::default() });
+                        }
+                    }
+                    "w:checkBox" if txbx_depth == 0 => {
+                        if let Some(last) = last_mut(&mut out, list) {
+                            last.checks.push((None, None));
+                        }
+                    }
+                    "w:default" | "w:checked" if in_checkbox => {
+                        let on = on_off(&e);
+                        if let Some(state) = last_mut(&mut out, list).and_then(|l| l.checks.last_mut()) {
+                            if e.name().as_ref() == "w:checked" { state.1 = Some(on) } else { state.0 = Some(on) }
                         }
                     }
                     // A `w:p` with nothing in it is still a paragraph.
@@ -815,6 +841,11 @@ fn open_with_chips(path: &str) -> Result<(rdocx::Document, Unwrapped), String> {
     if !found || !(xml.contains("<w:sdt") || xml.contains("<w:ins ") || xml.contains("<w:del ") || xml.contains("<w:comment") || xml.contains("TOC \\") || xml.contains("<w:txbxContent") || xml.contains("<wps:cNvCnPr") || xml.contains("prst=\"line\"")) {
         return Ok((rdocx::Document::open(path).map_err(|e| e.to_string())?, (Vec::new(), Vec::new(), Vec::new())));
     }
+    // Controls around a whole table cell or row, which rdocx drops with
+    // their cell, come off first: the cell stays, its placeholder text and
+    // all.
+    let lifted = crate::docx_controls::lift_cells(&xml);
+    let xml = lifted.clone().unwrap_or(xml);
     // A table of contents first: it lifts the paragraphs out of their
     // content control before chips look at controls.
     let toc = crate::docx_toc::unwrap(&xml);
@@ -824,7 +855,7 @@ fn open_with_chips(path: &str) -> Result<(rdocx::Document, Unwrapped), String> {
     let patched = commented.clone().unwrap_or(patched);
     // Text boxes rdocx does not read (docx_text_boxes).
     let (patched, text_boxes) = crate::docx_text_boxes::unwrap(&patched);
-    if chips.is_empty() && revisions.is_empty() && commented.is_none() && toc.is_none() && text_boxes.is_empty() {
+    if lifted.is_none() && chips.is_empty() && revisions.is_empty() && commented.is_none() && toc.is_none() && text_boxes.is_empty() {
         return Ok((rdocx::Document::open(path).map_err(|e| e.to_string())?, (Vec::new(), Vec::new(), Vec::new())));
     }
     let bytes = with_part(&bytes, "word/document.xml", |_| patched.clone())?;
@@ -1204,7 +1235,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
     // recoverable. Each table's paragraphs are gathered on their own and
     // put where the table sits, after the contextual pass above, which
     // counts body paragraphs only.
-    let mut table_paragraphs: Vec<Vec<Paragraph>> = Vec::with_capacity(tables.len());
+    let mut table_paragraphs: Vec<(Vec<Paragraph>, Vec<Option<u32>>)> = Vec::with_capacity(tables.len());
     // The cell half of the scan, trusted on the same terms as the body
     // half: only when it counted exactly the paragraphs rdocx walks here.
     let mut cell_paragraphs = 0usize;
@@ -1220,6 +1251,11 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
     let mut table_spans: std::collections::BTreeMap<u32, Vec<crate::model::CellSpan>> = Default::default();
     for (ti, table) in tables.iter().enumerate() {
         let mut paragraphs: Vec<Paragraph> = Vec::new();
+        // Word's number for each of `paragraphs` that is a numbered item
+        // (`WordCounter`): a list in a cell counts and is labelled as one
+        // in the body is. Counted with the body's numbering, a cell's list
+        // of "1)" items drew "1." on each (the Crime Supervisor form).
+        let mut numbers: Vec<(usize, u32)> = Vec::new();
         let spans = table_spans.entry(ti as u32).or_default();
         // Per grid column: the vertical merge open there (`w:vMerge`
         // restart), as an index into `spans`.
@@ -1263,11 +1299,14 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
                     });
                 }
                 let mut wrote_any = false;
-                let mut keep = |para: Paragraph| {
+                let mut keep = |para: Paragraph, number: Option<u32>| {
                     let mut para = para;
                     para.style.table_cell = Some(crate::model::TableCell {
                         table: ti as u32, row: ri as u32, col,
                     });
+                    if let Some(n) = number {
+                        numbers.push((paragraphs.len(), n));
+                    }
                     paragraphs.push(para);
                     wrote_any = true;
                 };
@@ -1279,8 +1318,16 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
                             // An empty paragraph is a line of the cell:
                             // a form's answer box is a cell of them.
                             let mut para = map_paragraph(&doc, &cp, table.style_id(), raw_cell);
+                            // A list in a cell resolves its indent as one in
+                            // the body does: its own `w:ind w:left` over its
+                            // level's, with the level's hanging indent. It
+                            // kept the raw left, and the layout added the
+                            // list's indent on top: the outside-appointments
+                            // decision's numbers stood 24 px right of Word's.
+                            list_indent_from_declared(&doc, &cp, &mut para.style);
                             drop_cell_page_breaks(&mut para, &cp);
-                            keep(para);
+                            let n = counter.number(&doc, &cp, &mut para.style);
+                            keep(para, n);
                         }
                         // A table nested in a cell belongs to its outer
                         // cell, as in the ODT reader: the model has no
@@ -1290,7 +1337,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
                         rdocx::CellItemRef::Table(nested) => {
                             for_each_nested_paragraph(&nested, &mut |cp| {
                                 if !cp.text().is_empty() {
-                                    keep(map_paragraph(&doc, cp, table.style_id(), None));
+                                    keep(map_paragraph(&doc, cp, table.style_id(), None), None);
                                 }
                             });
                         }
@@ -1311,17 +1358,24 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
                 }
             }
         }
-        // Row-major within each row, as every reader of the grid expects.
-        paragraphs.sort_by_key(|p| p.style.table_cell.map(|c| (c.row, c.col)));
+        // Row-major within each row, as every reader of the grid expects;
+        // each paragraph's Word number goes with it.
+        let mut word: Vec<Option<u32>> = vec![None; paragraphs.len()];
+        for (k, n) in numbers {
+            word[k] = Some(n);
+        }
+        let mut cells: Vec<(Paragraph, Option<u32>)> = paragraphs.into_iter().zip(word).collect();
+        cells.sort_by_key(|(p, _)| p.style.table_cell.map(|c| (c.row, c.col)));
+        let (paragraphs, word): (Vec<Paragraph>, Vec<Option<u32>>) = cells.into_iter().unzip();
         spans.retain(|s| s.rows > 1 || s.cols > 1);
-        table_paragraphs.push(paragraphs);
+        table_paragraphs.push((paragraphs, word));
     }
     table_spans.retain(|_, spans| !spans.is_empty());
     // Each table's paragraph count, for where the sections end.
-    let table_lens: Vec<usize> = table_paragraphs.iter().map(Vec::len).collect();
+    let table_lens: Vec<usize> = table_paragraphs.iter().map(|(cells, _)| cells.len()).collect();
     // In reverse, so each insertion leaves the earlier positions valid;
     // tables at one position keep their order.
-    for (ti, mut cells) in table_paragraphs.into_iter().enumerate().rev() {
+    for (ti, (mut cells, word)) in table_paragraphs.into_iter().enumerate().rev() {
         // The first of the tables a page break comes before starts the page.
         if tables_at.as_ref().is_some_and(|t| table_breaks.contains(&t[ti]) && (ti == 0 || t[ti - 1] != t[ti])) {
             if let Some(first) = cells.first_mut() {
@@ -1329,7 +1383,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
             }
         }
         let at = tables_at.as_ref().map_or(paragraphs.len(), |t| kept_before[t[ti].min(body.len())]);
-        word_numbers.splice(at..at, std::iter::repeat_n(None, cells.len()));
+        word_numbers.splice(at..at, word);
         paragraphs.splice(at..at, cells);
     }
     number_as_word_does(&mut paragraphs, &word_numbers);
@@ -1372,6 +1426,16 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
             (!rows.is_empty()).then_some((ti as u32, rows))
         })
         .collect();
+    // Each table's heading: its leading rows marked `w:tblHeader`, which
+    // Word repeats at the top of every page the table runs on to.
+    let table_header_rows = tables
+        .iter()
+        .enumerate()
+        .filter_map(|(ti, t)| {
+            let n = (0..t.row_count()).take_while(|&r| t.row(r).is_some_and(|row| row.is_header())).count() as u32;
+            (n > 0).then_some((ti as u32, n))
+        })
+        .collect();
     // A table sized as a share of the text's width (`w:tblW w:type="pct"`).
     let table_relative = tables.iter().enumerate().filter(|(_, t)| matches!(t.width_mode(), Some(rdocx::TableWidth::Percentage(_)))).map(|(ti, _)| ti as u32).collect();
     let table_open_edges = tables.iter().enumerate().filter(|(ti, _)| !table_unruled.contains(&(*ti as u32))).filter_map(|(ti, t)| Some((ti as u32, cell_open_edges(t)?))).collect();
@@ -1397,7 +1461,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         header_pictures: Vec::new(),
         footer_pictures: Vec::new(),
         header_alignment: Alignment::Left,
-        footer_alignment: Alignment::Left, header_lines: Vec::new(), footer_lines: Vec::new(), first_header: None, first_footer: None, space_adds: false,
+        footer_alignment: Alignment::Left, header_lines: Vec::new(), footer_lines: Vec::new(), first_header: None, first_footer: None, space_adds: false, justify_shrinks: modern,
         page: read_page_geometry(&doc),
         base_font: read_base_font(&doc),
         heading_styles: read_heading_styles(&doc),
@@ -1413,6 +1477,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         table_rule_widths,
         table_rule_double,
         table_whole_rows,
+        table_header_rows,
         table_relative,
         table_open_edges,
         table_valign,
@@ -1992,6 +2057,14 @@ fn without_covered_cells(xml: &str) -> String {
 /// Write a Document to a .docx file.
 pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), String> {
     let mut out = rdocx::Document::new();
+    // The file says which Word's rules it is laid out by: Word 2013's
+    // (compatibility mode 15, which rdocx writes) where its justified lines
+    // shrink their spaces as such a file's do, an older Word's otherwise,
+    // so a document keeps its line breaks through a save (#2526).
+    let modern = doc.justify_shrinks;
+    if !modern {
+        out.set_compatibility_setting("compatibilityMode", "http://schemas.microsoft.com/office/word", "14").map_err(|e| e.to_string())?;
+    }
     // Smart chips, written as sentinels and made content controls below.
     let mut chips: Vec<(crate::chips::Chip, String)> = Vec::new();
     let mut text_boxes: Vec<(crate::model::TextBox, crate::model::ImageAnchor)> = Vec::new();
@@ -2069,6 +2142,13 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
                 out.add_paragraph("").add_run("").add_break(rdocx::BreakKind::Page);
                 post.push(ParaPost::trivial());
             }
+            // A list in a cell is numbered by the same instances as the
+            // body's lists, allocated before the table borrows the document.
+            for (slot, kind, level) in [(0usize, ListKind::Bullet, rdocx::ListLevel::bullet()), (1, ListKind::Numbered, rdocx::ListLevel::decimal())] {
+                if list_ids[slot].is_none() && group.iter().any(|p| p.style.list == kind) {
+                    list_ids[slot] = out.add_numbering_definition(&vec![level; 9]).and_then(|d| out.add_numbering_instance(d, &[])).ok();
+                }
+            }
             let mut tbl = out.add_table(rows, cols);
             // The file's column widths, when the table still has as many
             // columns as it was read with; rdocx's own are equal.
@@ -2085,9 +2165,9 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
             if let Some(pad) = doc.table_padding.get(&tc0.table) {
                 tbl.set_cell_margins(rdocx::Length::pt(pad.top_pt), rdocx::Length::pt(pad.right_pt), rdocx::Length::pt(pad.bottom_pt), rdocx::Length::pt(pad.left_pt));
             }
-            // The file says Word 2013's rules, under which `w:tblInd` is the
-            // table's edge: its left padding left of its text.
-            let pad_left = doc.table_padding.get(&tc0.table).copied().unwrap_or_default().left_pt;
+            // Under Word 2013's rules `w:tblInd` is the table's edge, its
+            // left padding left of its text; under older ones, its text.
+            let pad_left = if modern { doc.table_padding.get(&tc0.table).copied().unwrap_or_default().left_pt } else { 0.0 };
             tbl.set_indent(rdocx::Length::pt(doc.table_indent.get(&tc0.table).copied().unwrap_or(0.0) - pad_left));
             // A table is written with the rules it is drawn with: a 0.5pt
             // grid (rdocx writes none, and Word and Writer drew a Letters
@@ -2128,6 +2208,11 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
                     row.set_cant_split();
                 }
             }
+            for r in 0..doc.table_header_rows.get(&tc0.table).copied().unwrap_or(0) {
+                if let Some(mut row) = tbl.row(r as usize) {
+                    row.set_header();
+                }
+            }
             if let Some(heights) = doc.table_rows.get(&tc0.table) {
                 for (r, h) in heights.iter().enumerate().take(rows) {
                     let (Some(h), Some(mut row)) = (h, tbl.row(r)) else { continue };
@@ -2147,13 +2232,22 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
                     // A cell paragraph's typography, which the reader maps
                     // the same way it maps a body paragraph's: without
                     // this a save dropped what a read kept.
-                    if p.style.left_indent_pt != 0.0 {
+                    let listed = list_ids[usize::from(p.style.list == ListKind::Numbered)].filter(|_| p.style.list != ListKind::None);
+                    if let Some(num_id) = listed {
+                        // Its list, written as a body item's is: the text one
+                        // list indent per level in from its own indent, the
+                        // marker a hanging indent before it. A save dropped
+                        // a cell's list entirely.
+                        let text = (p.style.left_indent_pt + crate::lists::text_indent_pt(p.style.list_level)).max(0.0);
+                        let hanging = p.style.list_hanging_pt.unwrap_or(crate::lists::HANGING_PT);
+                        cp = cp.numbering(num_id, u32::from(p.style.list_level)).indent_left(rdocx::Length::pt(text)).hanging_indent(rdocx::Length::pt(hanging));
+                    } else if p.style.left_indent_pt != 0.0 {
                         cp = cp.indent_left(rdocx::Length::pt(p.style.left_indent_pt));
                     }
                     if p.style.right_indent_pt != 0.0 {
                         cp = cp.indent_right(rdocx::Length::pt(p.style.right_indent_pt));
                     }
-                    if p.style.first_line_indent_pt != 0.0 {
+                    if p.style.first_line_indent_pt != 0.0 && listed.is_none() {
                         cp = cp.first_line_indent(rdocx::Length::pt(p.style.first_line_indent_pt));
                     }
                     if p.style.space_before_pt != 0.0 {
@@ -2164,6 +2258,9 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
                     }
                     if p.style.keep_lines {
                         cp = cp.keep_together(true);
+                    }
+                    if p.style.text_align_top {
+                        cp = cp.text_alignment(rdocx::ParagraphTextAlignment::Top);
                     }
                     if let Some(control) = p.style.widow_control {
                         cp = cp.widow_control(control);
@@ -2309,6 +2406,9 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
         }
         if para.style.keep_lines {
             p = p.keep_together(true);
+        }
+        if para.style.text_align_top {
+            p = p.text_alignment(rdocx::ParagraphTextAlignment::Top);
         }
         if let Some(control) = para.style.widow_control {
             p = p.widow_control(control);
@@ -3033,6 +3133,35 @@ impl WordCounter {
     }
 }
 
+/// The glyph a bulleted level's text (`w:lvlText`) draws, where it is not
+/// the plain bullet: Word's "o" and "-" as they are, and the Symbol and
+/// Wingdings characters Word stores in the private use area as the
+/// Unicode characters LibreOffice maps them to. `None` for the plain
+/// bullet and for a symbol it has no mapping for, which draw as the
+/// plain bullet. A level's "o" or "\u{25aa}" drawn as "\u{2022}" was
+/// a visible miss on most real forms with nested lists.
+fn bullet_glyph(text: &str) -> Option<String> {
+    let mut chars = text.chars();
+    let (c, rest) = (chars.next()?, chars.next());
+    if rest.is_some() {
+        return None;
+    }
+    let glyph = match c as u32 {
+        // Symbol's bullet, and Wingdings' square, arrowhead, tick, diamond,
+        // filled square and hollow square.
+        0xF0B7 => '\u{2022}',
+        0xF0A7 => '\u{25aa}',
+        0xF0D8 => '\u{27a2}',
+        0xF0FC => '\u{2713}',
+        0xF076 => '\u{2756}',
+        0xF06E => '\u{25a0}',
+        0xF071 => '\u{274f}',
+        0xF000..=0xF0FF => return None,
+        _ => c,
+    };
+    (glyph != crate::lists::BULLET && !glyph.is_whitespace()).then(|| glyph.to_string())
+}
+
 /// Level `level` of list instance `num_id`: its first number, format and
 /// level text. The instance's own replacement of the level (a
 /// `w:lvlOverride` holding a `w:lvl`) wins over its definition's.
@@ -3050,6 +3179,21 @@ fn numbering_level(doc: &rdocx::Document, num_id: u32, level: u32) -> Option<(u3
     }
     let l = doc.numbering_level(num_id, level)?;
     Some((l.start, number_format(l.format_name), l.level_text.map(str::to_string)))
+}
+
+/// The face level `level` of list instance `num_id` draws its label in
+/// (its `w:rPr/w:rFonts`), the replacement's before the definition's. Not
+/// Symbol, Wingdings or Webdings: their private-use bullets are read as
+/// the Unicode glyphs they show (`bullet_glyph`), which those faces lack.
+fn level_font(doc: &rdocx::Document, num_id: u32, level: u32) -> Option<String> {
+    let replacement = level_replacement(doc, num_id, level);
+    let rpr = match &replacement {
+        Some(l) => l.marker_properties_value()?.clone(),
+        None => doc.numbering_level(num_id, level)?.marker_properties?.clone(),
+    };
+    let face = rpr.font_ascii.or(rpr.font_hansi)?;
+    let symbol = ["symbol", "wingdings", "webdings"].iter().any(|s| face.to_ascii_lowercase().starts_with(s));
+    (!symbol && !face.trim().is_empty()).then_some(face)
 }
 
 /// List instance `num_id`'s own replacement of level `level` (a
@@ -3149,10 +3293,12 @@ fn number_as_word_does(paragraphs: &mut [Paragraph], word_numbers: &[Option<u32>
 /// "none", or a shading fill that shows. Forms pasted from the web shade
 /// whole paragraphs white (`w:shd w:fill="FFFFFF"`) on a white page; read
 /// as a highlight, that text drew yellow where Word and LibreOffice draw
-/// nothing.
+/// nothing. A white highlight is the same nothing on a white page: the
+/// business appointment rules mark their filled-in answers so, and we drew
+/// them yellow (render-real `dcms-business-appointment-rules-between-october`).
 fn run_is_highlighted(r: &rdocx::RunRef<'_>) -> bool {
     if let Some(name) = r.highlight_color() {
-        return name != "none";
+        return name != "none" && !name.eq_ignore_ascii_case("white");
     }
     r.shading_fill().is_some_and(|fill| !fill.eq_ignore_ascii_case("auto") && !fill.eq_ignore_ascii_case("FFFFFF"))
 }
@@ -3337,6 +3483,8 @@ fn map_paragraph(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, table_style
 
     let base = read_base_font(doc);
     let mut runs = Vec::new();
+    // Legacy form checkboxes met so far, to take each one's state.
+    let mut checkboxes = 0usize;
     for (idx, r) in p.runs().enumerate() {
         // Inline images: extract bytes to a cache file so the model's
         // image path is always locally readable.
@@ -3397,7 +3545,18 @@ fn map_paragraph(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, table_style
             }
             continue;
         }
-        let text = r.text();
+        // A legacy form checkbox (a FORMCHECKBOX field) has no result
+        // text: it is drawn as a box, ticked when checked, as Word and
+        // LibreOffice draw it. Dropped, a declaration form's "tick at
+        // least one" boxes were not there at all.
+        let checkbox = r.items().into_iter().any(|item| matches!(item, rdocx::RunItemRef::Field(f) if f.name().eq_ignore_ascii_case("FORMCHECKBOX")));
+        let text = if checkbox {
+            let checked = raw.and_then(|raw| raw.checks.get(checkboxes)).is_some_and(|&(default, checked)| checked.or(default).unwrap_or(false));
+            checkboxes += 1;
+            if checked { "\u{2612}" } else { "\u{2610}" }.to_string()
+        } else {
+            r.text()
+        };
         if text.is_empty() { continue; }
         // A style's font, size and colour (a heading style's 16pt blue)
         // are the run's too; only what differs from the body font is
@@ -3474,6 +3633,8 @@ fn map_paragraph(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, table_style
                 font_size_hp: size_hp,
                 color,
                 letter_spacing_tw: r.character_spacing().or(eff.spacing).map(|t| t.0).filter(|&t| t != 0),
+                // Word's `w:w` is not read yet (#2530).
+                text_scale_pct: None,
                 // Raised or lowered at its own size: the business
                 // appointment rules' Normal lowers every run half a point,
                 // which LibreOffice makes room for on every line.
@@ -3517,6 +3678,18 @@ fn map_paragraph(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, table_style
         style: ParaStyle {
             heading, alignment, list, code_block, block_quote,
             list_level, list_start,
+            // A bullet drawn with its level's own glyph ("o", "-"); a
+            // numbered item's label is the counter's (`WordCounter`).
+            list_label: numbering
+                .filter(|_| list == ListKind::Bullet)
+                .and_then(|(num_id, level)| numbering_level(doc, num_id, level)?.2)
+                .and_then(|text| bullet_glyph(&text))
+                .map(|glyph| ListLabel { prefix: glyph, format: NumberFormat::None, suffix: String::new() }),
+            list_label_font: numbering.and_then(|(num_id, level)| level_font(doc, num_id, level)),
+            text_align_top: match p.text_alignment() {
+                Some(a) => a == rdocx::ParagraphTextAlignment::Top,
+                None => styled.text_alignment.as_deref() == Some("top"),
+            },
             named_style, own_look, page_break_before, keep_with_next, keep_lines, widow_control,
             line_height: para_line_height(
                 p.line_spacing_multiple(),
@@ -4026,6 +4199,51 @@ mod tests {
 
     fn para(text: &str) -> String {
         format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>")
+    }
+
+    /// A content control around a whole cell keeps its cell: the tier 2/3
+    /// notification form's date and drop-down cells were dropped, and the
+    /// cells after them moved into their columns.
+    #[test]
+    fn a_control_around_a_cell_keeps_the_cell() {
+        let dir = tempfile::tempdir().unwrap();
+        let cell = |t: &str| format!("<w:tc>{}</w:tc>", para(t));
+        let body = format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>\
+             <w:tr>{}<w:sdt><w:sdtPr><w:showingPlcHdr/><w:date/></w:sdtPr><w:sdtContent>{}</w:sdtContent></w:sdt>{}</w:tr>\
+             <w:sdt><w:sdtPr/><w:sdtContent><w:tr>{}{}{}</w:tr></w:sdtContent></w:sdt></w:tbl>{}",
+            cell("Date"), cell("Click or tap to enter a date."), cell("After"),
+            cell("a"), cell("b"), cell("c"), para("End")
+        );
+        let path = docx_with_body(dir.path(), &body, "c.docx");
+        let doc = super::read(path.to_str().unwrap()).unwrap();
+        assert_eq!(doc.to_plain_text(), "Date\nClick or tap to enter a date.\nAfter\na\nb\nc\nEnd");
+    }
+
+    /// A legacy form checkbox (`FORMCHECKBOX`, its state in `w:ffData`)
+    /// reads as a box, ticked when checked or checked by default, in the
+    /// body and in a table cell. It has no result text, so it read as
+    /// nothing: the crime supervisor form's "tick at least one of the
+    /// boxes below" had no boxes.
+    #[test]
+    fn a_legacy_form_checkbox_reads_as_a_box() {
+        let boxed = |state: &str| {
+            format!(
+                "<w:r><w:fldChar w:fldCharType=\"begin\"><w:ffData><w:name w:val=\"C\"/><w:enabled/><w:checkBox><w:sizeAuto/>{state}</w:checkBox></w:ffData></w:fldChar></w:r>\
+                 <w:r><w:instrText xml:space=\"preserve\"> FORMCHECKBOX </w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r>"
+            )
+        };
+        let line = format!(
+            "<w:p><w:r><w:t xml:space=\"preserve\">a </w:t></w:r>{}<w:r><w:t xml:space=\"preserve\"> b </w:t></w:r>{}<w:r><w:t xml:space=\"preserve\"> c </w:t></w:r>{}</w:p>",
+            boxed("<w:default w:val=\"0\"/>"),
+            boxed("<w:default w:val=\"0\"/><w:checked/>"),
+            boxed("<w:default w:val=\"1\"/>"),
+        );
+        let body = format!("{line}<w:tbl><w:tr><w:tc>{line}</w:tc></w:tr></w:tbl>");
+        let dir = tempfile::tempdir().unwrap();
+        let d = read(docx_with_body(dir.path(), &body, "boxes.docx").to_str().unwrap()).unwrap();
+        let texts: Vec<String> = d.paragraphs.iter().map(|p| p.text()).filter(|t| !t.is_empty()).collect();
+        assert_eq!(texts, ["a \u{2610} b \u{2612} c \u{2612}", "a \u{2610} b \u{2612} c \u{2612}"], "{texts:?}");
     }
 
     /// A page break before a table starts the table on the new page: the

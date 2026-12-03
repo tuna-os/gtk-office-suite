@@ -77,6 +77,10 @@ pub(super) fn master_shapes(
     let mut in_bg = false;
     let mut in_text = false;
     let mut in_rpr = false;
+    // The groups the walker is inside: a layout's logo is often a group
+    // whose children are placed in its own child space (`a:chOff`).
+    let mut groups: Vec<GroupFrame> = Vec::new();
+    let mut in_grp_pr = false;
     // (x, y, w, h, prst, has_ph, text)
     struct Pending {
         x: f64,
@@ -98,9 +102,28 @@ pub(super) fn master_shapes(
         /// A connector (`p:cxnSp`); `sp_index` is then its index into
         /// `cxn_paints`.
         connector: bool,
+        /// Clockwise degrees (`a:xfrm rot`).
+        rotation: f64,
+        /// Its size in its own EMU, before groups and scale: the space a
+        /// custom geometry's unsized path is drawn in.
+        raw: (f64, f64),
+        /// Hidden (`p:cNvPr hidden="1"`): PowerPoint and Impress do not
+        /// draw it (think-cell's data store on a master, drawn here as a
+        /// broken picture at the slide's corner).
+        hidden: bool,
     }
     let paints = sp_styles(xml, theme, scale.x);
+    // Each p:sp's own paths (`a:custGeom`): a logo's mark drawn as itself,
+    // not as the rectangle its frame is.
+    let geometries = super::super::shape_xml::sp_geometries(xml);
     let cxn_paints = cxn_styles(xml, theme, scale.x);
+    // Each p:sp's text body (alignment, insets, anchor, spacing) resolved
+    // as on a slide, under the part's own `p:otherStyle` where it has one:
+    // a master's or layout's text box kept only its runs, so a
+    // right-aligned classification label ("PROTECTED B") was drawn from
+    // its box's left edge, clear of the white patch a slide puts over it.
+    let inherited = crate::engine::text_xml::Inherited::read_scaled("", xml, theme, scale.x);
+    let texts = crate::engine::text_xml::sp_texts(xml, theme, &inherited, scale);
     let mut sp_count = 0usize;
     let mut cxn_count = 0usize;
     impl Pending {
@@ -113,6 +136,14 @@ pub(super) fn master_shapes(
             self.pending_breaks = 0;
             self.runs.push(Run { text, style: self.cur_style.clone() });
         }
+    }
+    // A finished shape's frame, through the groups it sits in, in model
+    // units.
+    fn placed(mut p: Pending, groups: &[GroupFrame], scale: SlideScale) -> Pending {
+        p.raw = (p.w, p.h);
+        let ((x, y, w, h), rotation) = in_groups(groups, (p.x, p.y, p.w, p.h), p.rotation);
+        (p.x, p.y, p.w, p.h, p.rotation) = (x * scale.x, y * scale.y, w * scale.x, h * scale.y, rotation);
+        p
     }
     let mut cur: Option<Pending> = None;
     while let Ok(ev) = reader.read_event_into(&mut buf) {
@@ -127,6 +158,18 @@ pub(super) fn master_shapes(
             }
             Event::Start(ref e) | Event::Empty(ref e) => match e.name().as_ref() {
                 "p:bg" => in_bg = true,
+                "p:grpSp" => groups.push(GroupFrame::default()),
+                "p:grpSpPr" if cur.is_none() && matches!(ev, Event::Start(_)) => in_grp_pr = true,
+                "a:xfrm" | "a:off" | "a:ext" | "a:chOff" | "a:chExt" if in_grp_pr => {
+                    if let Some(g) = groups.last_mut() {
+                        g.note(e);
+                    }
+                }
+                "a:xfrm" => {
+                    if let Some(p) = cur.as_mut() {
+                        p.rotation = parse_rotation(e).unwrap_or(0.0);
+                    }
+                }
                 // A line break inside the paragraph, as on a slide.
                 "a:br" => {
                     if let Some(p) = cur.as_mut() {
@@ -154,6 +197,9 @@ pub(super) fn master_shapes(
                         picture: false,
                         embed: None,
                         connector: false,
+                        rotation: 0.0,
+                        raw: (0.0, 0.0),
+                        hidden: false,
                     });
                     sp_count += 1;
                 }
@@ -175,6 +221,9 @@ pub(super) fn master_shapes(
                         picture: false,
                         embed: None,
                         connector: true,
+                        rotation: 0.0,
+                        raw: (0.0, 0.0),
+                        hidden: false,
                     });
                     cxn_count += 1;
                 }
@@ -193,10 +242,20 @@ pub(super) fn master_shapes(
                         picture: true,
                         embed: None,
                         connector: false,
+                        rotation: 0.0,
+                        raw: (0.0, 0.0),
+                        hidden: false,
                     });
                 }
                 "a:blip" => {
                     if let Some(p) = cur.as_mut().filter(|p| p.picture) {
+                        p.embed = parse_blip_embed(e);
+                    }
+                }
+                // An SVG-only picture (`asvg:svgBlip`), unless the blip
+                // named a PNG fallback.
+                n if n.ends_with(":svgBlip") => {
+                    if let Some(p) = cur.as_mut().filter(|p| p.picture && p.embed.is_none()) {
                         p.embed = parse_blip_embed(e);
                     }
                 }
@@ -205,14 +264,19 @@ pub(super) fn master_shapes(
                         p.has_ph = true;
                     }
                 }
+                "p:cNvPr" => {
+                    if let Some(p) = cur.as_mut() {
+                        p.hidden |= e.try_get_attribute("hidden").ok().flatten().is_some_and(|a| matches!(a.value.as_ref(), "1" | "true"));
+                    }
+                }
                 "a:off" => {
                     if let Some(p) = cur.as_mut() {
                         let (x, y) = parse_coords(e, "x", "y");
                         if let Some(x) = x {
-                            p.x = x * scale.x;
+                            p.x = x;
                         }
                         if let Some(y) = y {
-                            p.y = y * scale.y;
+                            p.y = y;
                         }
                     }
                 }
@@ -220,10 +284,10 @@ pub(super) fn master_shapes(
                     if let Some(p) = cur.as_mut() {
                         let (w, h) = parse_coords(e, "cx", "cy");
                         if let Some(w) = w {
-                            p.w = w * scale.x;
+                            p.w = w;
                         }
                         if let Some(h) = h {
-                            p.h = h * scale.y;
+                            p.h = h;
                         }
                     }
                 }
@@ -249,6 +313,17 @@ pub(super) fn master_shapes(
                             // Lowercase and without the '#', matching the
                             // slide walker and `RunStyle`'s documented form.
                             p.cur_style.color = Some(val.value.to_lowercase());
+                        }
+                    }
+                }
+                // A theme colour on a run (`accent2`: the CNSC logo's
+                // orange), resolved against the part's theme.
+                "a:schemeClr" if in_rpr => {
+                    if let Some(p) = cur.as_mut() {
+                        if let Some(val) = e.attributes().filter_map(|a| a.ok()).find(|a| a.key.as_ref() == "val") {
+                            if let Some(color) = theme.slot(&val.value.to_lowercase()) {
+                                p.cur_style.color = Some(color.to_hex().to_lowercase());
+                            }
                         }
                     }
                 }
@@ -278,17 +353,21 @@ pub(super) fn master_shapes(
                 _ => {}
             },
             Event::End(ref e) => match e.name().as_ref() {
+                "p:grpSpPr" => in_grp_pr = false,
+                "p:grpSp" => {
+                    groups.pop();
+                }
                 "p:pic" => {
                     // A master's or layout's picture (a logo, a band of
                     // colour), where it stands among its shapes.
-                    if let Some(p) = cur.take() {
+                    if let Some(p) = cur.take().filter(|p| !p.hidden).map(|p| placed(p, &groups, scale)) {
                         if let Some(path) = p.embed.as_deref().filter(|_| !p.has_ph && p.w > 0.0 && p.h > 0.0).and_then(&mut *pictures) {
-                            shapes.push(SlideObject::Image { path, x: p.x, y: p.y, w: p.w, h: p.h, rotation: 0.0, crop: Default::default() });
+                            shapes.push(SlideObject::Image { path, x: p.x, y: p.y, w: p.w, h: p.h, rotation: p.rotation, crop: Default::default() });
                         }
                     }
                 }
                 "p:cxnSp" => {
-                    if let Some(p) = cur.take().filter(|p| p.connector && (p.w > 0.0 || p.h > 0.0)) {
+                    if let Some(p) = cur.take().filter(|p| !p.hidden).map(|p| placed(p, &groups, scale)).filter(|p| p.connector && (p.w > 0.0 || p.h > 0.0)) {
                         let paint = cxn_paints.get(p.sp_index).cloned().unwrap_or_default();
                         // A connector with a flat box (a bent or curved one
                         // whose ends are level) is a straight segment: drawn
@@ -297,7 +376,7 @@ pub(super) fn master_shapes(
                         if (p.w == 0.0 || p.h == 0.0) && !crate::engine::shape::is_line(&kind) {
                             kind = ShapeKind::from_prst("line");
                         }
-                        shapes.push(SlideObject::Shape { kind, x: p.x, y: p.y, w: p.w, h: p.h, rotation: 0.0, style: paint.style });
+                        shapes.push(SlideObject::Shape { kind, x: p.x, y: p.y, w: p.w, h: p.h, rotation: p.rotation, style: paint.style });
                     }
                 }
                 "p:bg" => in_bg = false,
@@ -309,7 +388,7 @@ pub(super) fn master_shapes(
                     }
                 }
                 "p:sp" => {
-                    if let Some(p) = cur.take() {
+                    if let Some(p) = cur.take().filter(|p| !p.hidden).map(|p| placed(p, &groups, scale)) {
                         // A line has no height (or width) of its own.
                         let line = crate::engine::shape::is_line(&ShapeKind::from_prst(p.prst.as_deref().unwrap_or("rect")));
                         let sized = if line { p.w > 0.0 || p.h > 0.0 } else { p.w > 0.0 && p.h > 0.0 };
@@ -317,19 +396,32 @@ pub(super) fn master_shapes(
                             let text = text_of(&p.runs);
                             let has_text = !text.trim().is_empty();
                             if has_text {
+                                // One line of the text per `a:p`, in order.
+                                let lines: Vec<usize> = (0..text.split('\n').count()).collect();
+                                let body = texts.get(p.sp_index).map(|t| t.body_for(&lines)).unwrap_or_default();
                                 shapes.push(SlideObject::TextBox {
                                     text,
                                     x: p.x,
                                     y: p.y,
                                     w: p.w,
                                     h: p.h,
-                                    rotation: 0.0,
+                                    rotation: p.rotation,
                                     runs: p.runs,
-                                    body: Default::default(),
+                                    body,
                                 });
                             } else {
                                 let paint = paints.get(p.sp_index).cloned().unwrap_or_default();
-                                let mut kind = ShapeKind::from_prst(p.prst.as_deref().unwrap_or("rect"));
+                                let mut kind = match geometries.get(p.sp_index).cloned().flatten() {
+                                    Some(mut paths) => {
+                                        for path in &mut paths {
+                                            if path.w <= 0.0 || path.h <= 0.0 {
+                                                (path.w, path.h) = (p.raw.0.max(1.0), p.raw.1.max(1.0));
+                                            }
+                                        }
+                                        ShapeKind::Freeform(paths)
+                                    }
+                                    None => ShapeKind::from_prst(p.prst.as_deref().unwrap_or("rect")),
+                                };
                                 if let (ShapeKind::RoundRect { radius }, Some(adj)) = (&mut kind, paint.round_adj) {
                                     *radius = adj.clamp(0.0, 0.5);
                                 }
@@ -339,7 +431,7 @@ pub(super) fn master_shapes(
                                     y: p.y,
                                     w: p.w,
                                     h: p.h,
-                                    rotation: 0.0,
+                                    rotation: p.rotation,
                                     style: paint.style,
                                 });
                             }

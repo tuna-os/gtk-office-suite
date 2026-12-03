@@ -54,7 +54,7 @@ pub(crate) fn register(app: &adw::Application, add_bar: impl Fn(&adw::Banner), h
             let Some(slide_id) = ctl.selection().slide_id else { return };
             let Some(master_id) = ctl.edit_master(slide_id) else { return };
             let name = masters.borrow().iter().find(|m| m.id == master_id).map(|m| m.name.clone()).unwrap_or_default();
-            banner.set_title(&format!("Editing the master \u{201c}{name}\u{201d}: every slide that uses it changes"));
+            banner.set_title(&gtk::glib::markup_escape_text(&format!("Editing the master \u{201c}{name}\u{201d}: every slide that uses it changes")));
             banner.set_revealed(true);
             set_deck_actions(&app2, false);
             redraw(0);
