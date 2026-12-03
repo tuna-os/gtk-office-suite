@@ -148,14 +148,10 @@ mod imp {
                 button.connect_clicked(|button| {
                     button.activate_action("context-menu.close", None).unwrap();
                 });
-                #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
-                self.reaction_grid.attach(
-                    &button,
-                    (index % COLUMNS) as i32,
-                    (index / COLUMNS) as i32,
-                    1,
-                    1,
-                );
+                // A handful of buttons: the grid's cells fit an i32.
+                let column = i32::try_from(index % COLUMNS).unwrap_or_default();
+                let row = i32::try_from(index / COLUMNS).unwrap_or_default();
+                self.reaction_grid.attach(&button, column, row, 1, 1);
                 buttons.push((key.to_owned(), button));
             }
             self.buttons.replace(buttons);
