@@ -41,6 +41,11 @@ pub struct RunStyle {
     /// the audit-committee minutes ran a point short and took a word more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kerned: bool,
+    /// Glyphs stretched (over 100) or squeezed (under) to this percentage
+    /// of their width: ODF's `style:text-scale`. None is 100%. A Heading 3
+    /// at 105% is drawn 5% wider by Writer (the vessel declaration, #2530).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_scale_pct: Option<u16>,
     /// Drawn in capitals, whatever case the text is stored in: OOXML's
     /// `<w:caps/>`, ODF's `fo:text-transform="uppercase"` (a form's title
     /// style). The text keeps its own case.
@@ -208,6 +213,11 @@ pub struct ImageAnchor {
     /// opaque pixels, as Writer traces a picture's automatic contour.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub contour: bool,
+    /// The room kept between it and the text beside it, left and right,
+    /// in EMU: Word's `distL`/`distR`, ODF's graphic `fo:margin-left`/
+    /// `fo:margin-right`. None is Word's default, 0.125in a side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_emu: Option<(u32, u32)>,
 }
 
 /// How text flows around a floating picture or text box.
@@ -795,6 +805,12 @@ pub struct Document {
     /// Word file.
     #[serde(default, skip_serializing_if = "is_false")]
     pub space_adds: bool,
+    /// Whether a justified line may shrink its spaces to fit one more word:
+    /// Word 2013's "smart justify" (a .docx in compatibility mode 15), which
+    /// Writer follows as `JustifyLinesWithShrinking`. Each space between
+    /// words may give up a quarter of its width (#2526).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub justify_shrinks: bool,
     /// The first page's own header, when it has one (Word's "different
     /// first page", ODF's `style:header-first`): a title page's letterhead
     /// over a running header. `None` is the first page with the header the
@@ -1125,6 +1141,8 @@ impl Document {
             header_lines: Vec::new(),
             footer_lines: Vec::new(),
             space_adds: false,
+            // A new document is a Word 2013 one, as its .docx says.
+            justify_shrinks: true,
             first_header: None,
             first_footer: None,
             page: None,

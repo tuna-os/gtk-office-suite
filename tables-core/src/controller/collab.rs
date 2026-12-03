@@ -102,6 +102,10 @@ fn blank_cell() -> CellContent {
 }
 
 const FIELDS: [&str; 7] = ["v", "nf", "st", "bd", "va", "lk", "no"];
+/// How many updates may wait for ones they follow. Each is given to the dry
+/// run of every later update, so a peer must not be able to grow the list
+/// without end; one more is refused.
+pub(super) const MAX_WAITING: usize = 256;
 
 /// A cell's fields as stored: `None` where the field is at its default.
 fn encode_cell(c: &CellContent, blank: &CellContent) -> [Option<String>; 7] {
@@ -246,12 +250,17 @@ pub struct Replica {
     /// Sheets deleted here, by the local id undo brings them back with.
     dead: HashMap<u32, SheetMirror>,
     names: BTreeMap<String, String>,
+    /// The updates that wait inside `doc` for ones they follow, as they
+    /// came. A fork of `doc` does not carry what waits, so the dry run of
+    /// a later update gives them to its fork again
+    /// ([`Replica::import_updates`]). At most [`MAX_WAITING`].
+    waiting: Vec<Vec<u8>>,
 }
 
 impl Replica {
     fn with_doc(doc: LoroDoc, peer: u64) -> Self {
         doc.set_peer_id(peer).expect("a valid peer id");
-        Replica { doc, peer, counter: 0, live: HashMap::new(), dead: HashMap::new(), names: BTreeMap::new() }
+        Replica { doc, peer, counter: 0, live: HashMap::new(), dead: HashMap::new(), names: BTreeMap::new(), waiting: Vec::new() }
     }
 
     /// Start a shared document from `state`, as peer `peer`.
@@ -346,7 +355,11 @@ impl Replica {
     /// still decodes: every cell field it wrote must parse as its type, and
     /// an update that changes sheets, lines, names or sheet properties must
     /// still build a workbook. On any error the replica is exactly as it
-    /// was. The fork copies the document, so a call costs time in
+    /// was. An update that waits is part of the dry run of the update that
+    /// lets it in: the fork is given every waiting update first, so it
+    /// applies what the live document would apply, and when that is refused
+    /// the update that would let it in is refused with it.
+    /// The fork copies the document, so a call costs time in
     /// proportion to the document, and one that reshapes the workbook
     /// costs a rebuild on top; the sidecar batches for that reason.
     ///
@@ -357,13 +370,29 @@ impl Replica {
         LoroDoc::decode_import_blob_meta(updates, true).map_err(decode_error)?;
         self.doc.commit();
         let probe = self.doc.fork();
+        // What waits in the live document is not in its fork. Without it the
+        // fork would read only this update, and the live document would then
+        // apply the waiting ones unread.
+        for waiting in &self.waiting {
+            probe.import(waiting).map_err(decode_error)?;
+        }
         let (tape, _subscription) = watch(&probe);
         let status = probe.import(updates).map_err(decode_error)?;
         let mut tape = std::mem::take(&mut *tape.lock().unwrap_or_else(PoisonError::into_inner));
         tape.check(&probe)?;
+        let waits = |status: &loro::ImportStatus| status.pending.as_ref().is_some_and(|range| !range.is_empty());
+        tape.report.pending = waits(&status);
+        if tape.report.pending && self.waiting.len() >= MAX_WAITING {
+            return Err(CollabError::Invalid(format!("{MAX_WAITING} updates already wait for ones they follow")));
+        }
         self.doc.import(updates).map_err(decode_error)?;
+        // The fork now holds this update too: an update it takes in whole no
+        // longer waits.
+        self.waiting.retain(|waiting| probe.import(waiting).is_ok_and(|status| waits(&status)));
+        if tape.report.pending {
+            self.waiting.push(updates.to_vec());
+        }
         tape.report.ops = status.success.iter().map(|(_, &(from, to))| usize::try_from(to - from).unwrap_or(0)).sum();
-        tape.report.pending = status.pending.is_some_and(|range| !range.is_empty());
         Ok(tape.report)
     }
 
