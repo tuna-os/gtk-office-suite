@@ -51,27 +51,46 @@ pub(super) fn inline(slide_xml: &str, rels: &str, slide_dir: &str, mut read: imp
         let drawing = named.or(drawings.get(nth).copied());
         let shapes = drawing.and_then(|d| {
             let path = part_path(slide_dir, &d.target);
-            let mut shapes = shapes_of(&read(&path))?;
+            let shapes = shapes_of(&read(&path))?;
             // The drawing's relationships, renamed so they can't collide
             // with the slide's, their targets made relative to the slide.
             let (dir, file) = path.rsplit_once('/').unwrap_or(("", &path));
-            for r in relationships(&read(&format!("{dir}/_rels/{file}.rels"))) {
-                let id = format!("dgm{nth}_{}", r.id);
-                if !shapes.contains(&format!("=\"{}\"", r.id)) {
-                    continue;
-                }
-                for attr in ["r:embed", "r:link", "r:id"] {
-                    shapes = shapes.replace(&format!("{attr}=\"{}\"", r.id), &format!("{attr}=\"{id}\""));
-                }
-                // An external target (a hyperlink's URL) is kept as written.
-                let rel = if r.external {
-                    format!(r#"<Relationship Id="{id}" Type="{}" Target="{}" TargetMode="External"/>"#, r.kind, r.target)
-                } else {
-                    format!(r#"<Relationship Id="{id}" Type="{}" Target="{}"/>"#, r.kind, relative_to(slide_dir, &part_path(dir, &r.target)))
-                };
-                extra_rels.push_str(&rel);
+            // One pass over the drawing, whatever the number of relationships
+            // (a hostile part can name many): each `r:embed`, `r:link` or
+            // `r:id` value that is one of the drawing's relationships is
+            // renamed, and its relationship added once.
+            let drawing_rels = relationships(&read(&format!("{dir}/_rels/{file}.rels")));
+            let mut by_id: std::collections::HashMap<&str, &Rel> = std::collections::HashMap::new();
+            for r in &drawing_rels {
+                by_id.entry(r.id.as_str()).or_insert(r);
             }
-            Some(shapes)
+            let mut renamed = String::with_capacity(shapes.len());
+            let mut added: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            let mut rest = shapes.as_str();
+            while let Some((at, key_len)) = next_rel_attr(rest) {
+                let value_at = at + key_len;
+                let Some(value_len) = rest[value_at..].find('"') else { break };
+                let value = &rest[value_at..value_at + value_len];
+                renamed.push_str(&rest[..value_at]);
+                if let Some(r) = by_id.get(value) {
+                    let id = format!("dgm{nth}_{}", r.id);
+                    renamed.push_str(&id);
+                    if added.insert(r.id.as_str()) {
+                        // An external target (a hyperlink's URL) is kept as written.
+                        let rel = if r.external {
+                            format!(r#"<Relationship Id="{id}" Type="{}" Target="{}" TargetMode="External"/>"#, r.kind, r.target)
+                        } else {
+                            format!(r#"<Relationship Id="{id}" Type="{}" Target="{}"/>"#, r.kind, relative_to(slide_dir, &part_path(dir, &r.target)))
+                        };
+                        extra_rels.push_str(&rel);
+                    }
+                } else {
+                    renamed.push_str(value);
+                }
+                rest = &rest[value_at + value_len..];
+            }
+            renamed.push_str(rest);
+            Some(renamed)
         });
         match (shapes, frame_box(frame)) {
             (Some(shapes), Some((x, y, w, h))) => out.push_str(&format!(
@@ -85,6 +104,22 @@ pub(super) fn inline(slide_xml: &str, rels: &str, slide_dir: &str, mut read: imp
     }
     out.push_str(rest);
     (out, extra_rels)
+}
+
+/// The first `r:embed="`, `r:link="` or `r:id="` in `xml`: where it starts and
+/// the length of that text. One scan, however many there are.
+fn next_rel_attr(xml: &str) -> Option<(usize, usize)> {
+    let mut i = 0;
+    while let Some(j) = xml[i..].find("r:") {
+        let at = i + j;
+        for key in ["r:embed=\"", "r:link=\"", "r:id=\""] {
+            if xml[at..].starts_with(key) {
+                return Some((at, key.len()));
+            }
+        }
+        i = at + 2;
+    }
+    None
 }
 
 /// Part `part`'s path relative to folder `dir`, as a relationship target.
@@ -371,5 +406,33 @@ mod tests {
         let (out, extra) = inline(&format!("<p:spTree>{FRAME}</p:spTree>"), RELS, "ppt/slides", read);
         assert!(out.contains(r#"<a:hlinkClick r:id="dgm0_rId2"/>"#), "{out}");
         assert_eq!(extra, r#"<Relationship Id="dgm0_rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/a?b=1&amp;c=2" TargetMode="External"/>"#);
+    }
+
+    /// A drawing part can come with a very large number of relationships and
+    /// as many references: one pass renames them all, and a relationship
+    /// the drawing does not use, or names twice, is added at most once.
+    #[test]
+    fn many_relationships_are_renamed_in_one_pass() {
+        let n = 5000;
+        let mut shapes = String::new();
+        let mut rels = String::from("<Relationships>");
+        for i in 0..n {
+            shapes.push_str(&format!(r#"<a:blip r:embed="rId{i}"/>"#));
+            rels.push_str(&format!(r#"<Relationship Id="rId{i}" Type="http://x/image" Target="../media/{i}.png"/>"#));
+        }
+        shapes.push_str(r#"<a:blip r:embed="rId0"/><a:blip r:embed="unknown"/>"#);
+        rels.push_str(r#"<Relationship Id="unused" Type="http://x/image" Target="../media/u.png"/></Relationships>"#);
+        let drawing = DRAWING.replace("<a:r><a:t>Communication</a:t></a:r>", &shapes);
+        let read = |name: &str| match name {
+            "ppt/diagrams/data1.xml" => DATA.to_string(),
+            "ppt/diagrams/drawing1.xml" => drawing.clone(),
+            "ppt/diagrams/_rels/drawing1.xml.rels" => rels.clone(),
+            _ => String::new(),
+        };
+        let (out, extra) = inline(&format!("<p:spTree>{FRAME}</p:spTree>"), RELS, "ppt/slides", read);
+        assert!(out.contains(r#"<a:blip r:embed="dgm0_rId4999"/>"#));
+        assert!(out.contains(r#"<a:blip r:embed="unknown"/>"#), "an unknown id is left as written");
+        assert_eq!(extra.matches("<Relationship ").count(), n, "each used relationship once");
+        assert!(!extra.contains("unused"));
     }
 }

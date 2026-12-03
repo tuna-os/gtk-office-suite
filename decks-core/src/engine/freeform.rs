@@ -122,7 +122,7 @@ pub fn from_enhanced_path(d: &str, vw: f64, vh: f64) -> Option<Vec<FreePath>> {
     let mut i = 0;
     let mut cmd = 'M';
     let num = |i: &mut usize| -> Option<f64> {
-        let v = tokens.get(*i)?.parse::<f64>().ok()?;
+        let v = crate::engine::file_number(tokens.get(*i)?)?;
         *i += 1;
         Some(v)
     };
