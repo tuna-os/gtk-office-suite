@@ -485,7 +485,7 @@ fn floating_style(name: &str, a: &crate::model::ImageAnchor) -> String {
     format!(
         "<style:style style:name=\"{name}\" style:family=\"graphic\"><style:graphic-properties style:wrap=\"{}\" \
          style:run-through=\"{}\" style:horizontal-pos=\"{}\" style:horizontal-rel=\"{}\" style:vertical-pos=\"{}\" \
-         style:vertical-rel=\"{}\"{}/></style:style>",
+         style:vertical-rel=\"{}\"{}{}/></style:style>",
         match a.wrap {
             crate::model::Wrap::None => "run-through",
             crate::model::Wrap::Parallel => "parallel",
@@ -497,6 +497,12 @@ fn floating_style(name: &str, a: &crate::model::ImageAnchor) -> String {
         pos(a.v_align, ["from-top", "top", "middle", "bottom"]),
         rel(a.v_from),
         if a.contour { " style:wrap-contour=\"true\" style:wrap-contour-mode=\"full\"" } else { "" },
+        // Word's 9pt a side where the model has none: Writer keeps no room
+        // for a frame that names none.
+        {
+            let (l, r) = a.gap_emu.unwrap_or((114_300, 114_300));
+            format!(" fo:margin-left=\"{}pt\" fo:margin-right=\"{}pt\"", f64::from(l) / 12700.0, f64::from(r) / 12700.0)
+        },
     )
 }
 
@@ -529,6 +535,16 @@ fn graphic_placement(e: &quick_xml::events::BytesStart<'_>) -> crate::model::Ima
             _ => crate::model::Wrap::None,
         },
         contour: attr_val(e, "style:wrap-contour").as_deref() == Some("true"),
+        gap_emu: {
+            let all = attr_val(e, "fo:margin").and_then(|v| parse_length_pt(&v));
+            let side = |name: &str| attr_val(e, name).and_then(|v| parse_length_pt(&v)).or(all);
+            let emu = |pt: f64| (pt.max(0.0) * 12700.0).round() as u32;
+            match (side("fo:margin-left"), side("fo:margin-right")) {
+                (None, None) => None,
+                // Word's 9pt on both sides is the model's None.
+                (l, r) => Some((emu(l.unwrap_or(9.0)), emu(r.unwrap_or(9.0)))).filter(|&g| g != (114_300, 114_300)),
+            }
+        },
         ..Default::default()
     }
 }
@@ -5815,6 +5831,8 @@ mod tests {
             ImageAnchor { h_from: AnchorFrame::Page, x_emu: 914_400, v_from: AnchorFrame::Page, v_align: Some(AnchorAlign::Center), behind: true, ..Default::default() },
             // Wrapped to its contour (`style:wrap-contour`).
             ImageAnchor { h_from: AnchorFrame::Margin, v_from: AnchorFrame::Text, wrap: crate::model::Wrap::Parallel, contour: true, ..Default::default() },
+            // With its own room beside the text (`fo:margin-left`/`-right`).
+            ImageAnchor { h_from: AnchorFrame::Margin, v_from: AnchorFrame::Text, wrap: crate::model::Wrap::Parallel, gap_emu: Some((0, 228_600)), ..Default::default() },
         ];
         let mut d = Document::from_plain_text("");
         d.paragraphs = placements
