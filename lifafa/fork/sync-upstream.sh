@@ -14,6 +14,12 @@
 # changed the same lines, the file is left with conflict markers to resolve,
 # never silently overwritten. On success UPSTREAM_BASE names the new commit.
 #
+# Upstream's own CI (.github/workflows/) is never applied: Lifafa has its own
+# workflows in the suite's root .github/workflows/, a push that changes a
+# workflow file needs a token with the `workflow` scope (UPSTREAM_SYNC_TOKEN),
+# and nothing under lifafa/.github would run anyway. Those paths are left out
+# and listed, like the files the fork deleted.
+#
 # Exit status: 0 when it applied cleanly (or there was nothing new), 1 when
 # files were left with conflicts (listed on stderr), 2 on any other failure.
 # It changes the working tree only; committing is the caller's job.
@@ -59,10 +65,19 @@ while IFS= read -r path; do
     fi
 done < <(git diff --no-renames --name-only --diff-filter=MD "$base" "$target")
 
+# Upstream's workflow files (also the ones a past import left under
+# lifafa/.github/workflows/) are never part of the sync.
+skip_workflows=':(exclude).github/workflows'
+workflow_changes=$(git diff --no-renames --name-only "$base" "$target" -- .github/workflows)
+
 patch=$(mktemp)
 trap 'rm -f "$patch"' EXIT
 git diff --no-renames --binary --full-index "$base" "$target" -- . \
-    "${excluded[@]/#/:(exclude)}" > "$patch"
+    "$skip_workflows" "${excluded[@]/#/:(exclude)}" > "$patch"
+if [ -n "$workflow_changes" ]; then
+    echo "sync-upstream: left out, upstream CI workflows (not synced):" >&2
+    printf '  %s\n' $workflow_changes >&2
+fi
 if [ ${#excluded[@]} -gt 0 ]; then
     echo "sync-upstream: left out, not in lifafa/ (deleted or renamed here):" >&2
     printf '  %s\n' "${excluded[@]}" >&2

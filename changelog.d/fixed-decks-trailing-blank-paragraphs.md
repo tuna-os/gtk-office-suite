@@ -1,0 +1,1 @@
+- Decks: a bottom- or middle-anchored text box keeps the blank paragraphs that close it, so a title ending on a line break and an empty paragraph sits where Impress puts it (#1395).

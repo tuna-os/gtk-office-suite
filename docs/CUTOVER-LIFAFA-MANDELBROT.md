@@ -235,6 +235,18 @@ The questions those answer:
   notices: tuna-os/lifafa #22 and tuna-os/mandelbrot #255.
 - [ ] Last release from each standalone repository, its notes saying where
   the next one comes from.
+- [ ] Lifafa: every security fix merged under `lifafa/` here is also on
+  tuna-os/lifafa `main` before that last release is tagged there. Until
+  step 2 is done that repository is the only place Lifafa is published
+  from, so a fix made only here does not reach anyone who installed Lifafa.
+  The list below of merges there covers changes moving to this repository.
+  This one covers the other direction. Carried: #2341 (tuna-os/lifafa
+  `7b120dc1`). Not carried, checked on 2026-12-02 against tuna-os/lifafa
+  `7b120dc1`: #2288 (lettre 0.11.24; it has 0.11.22), #2298 (end-to-end
+  encrypted Tuta and Proton mail kept from AI agents; it has no
+  `src/cache/sealed.rs`) and #2433 (url 2.5.9 for RUSTSEC-2026-0592; it
+  has 2.5.8). Add any security fix merged here later. Strike this box if
+  Lifafa's next release comes from this repository instead.
 - [ ] A notice at the top of each standalone README: "Development moved to
   tuna-os/gtk-office-suite (`lifafa/`, `mandelbrot/`)", with the issue and
   release links.

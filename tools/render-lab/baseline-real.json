@@ -26,7 +26,7 @@
   },
   "decks/real-2024-09-05-update-backlog-reduction-leveraging-a": {
     "A": "amber",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "decks/real-2024-10-29-presentation-oerb-terms-of-reference": {
@@ -37,7 +37,7 @@
   "decks/real-2024-11-20-presentation-pay-centre-impact-assess": {
     "A": "green",
     "B": "amber",
-    "C": "amber"
+    "C": "green"
   },
   "decks/real-2024-11-presentation-pay-centre-innovation": {
     "A": "green",
@@ -76,7 +76,7 @@
   },
   "decks/real-2025-05-05-presentation-ccrm-dgpod": {
     "A": "amber",
-    "B": "red",
+    "B": "amber",
     "C": "amber"
   },
   "decks/real-2025-07-02-monthly-status-report-hr-pay-project": {
@@ -90,9 +90,9 @@
     "C": "amber"
   },
   "decks/real-2025-08-presentation-aiva-progress-dashboard": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "decks/real-2025-10-29-presentation-quarterly-progress-updat": {
     "A": "green",
@@ -112,11 +112,11 @@
   "decks/real-cnsc-collaborative-roundtable-on-regulatory-effi": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "decks/real-dashboard-public-opinion-survey-pulse-check-janu": {
     "A": "amber",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "decks/real-human-resources-policies-and-delegations-leaders": {
@@ -152,17 +152,17 @@
   "letters/real-affordable-housing-supply-data-dictionary": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "letters/real-annex-a-annual-report-form": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "letters/real-audit-and-risk-assurance-committee-minutes-24-ja": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "letters/real-consultation-questions-downloadable-alternative": {
     "A": "green",
@@ -171,7 +171,7 @@
   },
   "letters/real-crime-supervisor-declaration-form": {
     "A": "amber",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "letters/real-dcms-business-appointment-rules-between-october": {
@@ -181,7 +181,7 @@
   },
   "letters/real-declaration-of-vessel-operation": {
     "A": "green",
-    "B": "green",
+    "B": "amber",
     "C": "green"
   },
   "letters/real-directions-relating-to-an-account-form-bp15": {
@@ -192,12 +192,12 @@
   "letters/real-explanatory-note": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "letters/real-explanatory-note-2": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "letters/real-expression-of-interest-form": {
     "A": "green",
@@ -205,13 +205,13 @@
     "C": "green"
   },
   "letters/real-notes-on-the-completion-of-form-w1-excise-wareho": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "letters/real-opt-out-form-accessible-version": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "green"
   },
   "letters/real-order-for-service-by-an-alternative-method-or-at": {
@@ -257,7 +257,7 @@
   "letters/real-sma-positive-result-call-checklist": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "letters/real-sma-post-telephone-call-email-template": {
     "A": "green",
@@ -267,12 +267,12 @@
   "letters/real-social-housing-sales-data-dictionary": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "letters/real-statistical-release-october-to-december-2020": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "letters/real-terms-of-reference": {
     "A": "green",
@@ -282,12 +282,12 @@
   "letters/real-tier-2-3-notification-of-dealing-with-a-non-uk-t": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "letters/real-transparency-information-about-outside-appointme": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "letters/real-uk-nsc-open-call-request-form": {
     "A": "green",
@@ -297,12 +297,12 @@
   "letters/real-wga-2025-26-cg-02-template-for-notification-of-t": {
     "A": "green",
     "B": "green",
-    "C": "amber"
+    "C": "green"
   },
   "tables/real-2020-deep-sea-stock": {
     "A": "amber",
-    "B": "red",
-    "C": "red"
+    "B": "amber",
+    "C": "amber"
   },
   "tables/real-air-safety-course-application-form-dhasc-fsc-fla": {
     "A": "amber",
@@ -315,8 +315,8 @@
   },
   "tables/real-available-data-and-their-modes-of-access": {
     "A": "green",
-    "B": "red",
-    "C": "red"
+    "B": "green",
+    "C": "green"
   },
   "tables/real-avian-influenza-in-wild-birds-2026": {
     "A": "amber",
@@ -324,8 +324,8 @@
   },
   "tables/real-bics-sectoral-consumption-estimates": {
     "A": "amber",
-    "B": "red",
-    "C": "red"
+    "B": "amber",
+    "C": "amber"
   },
   "tables/real-competition-in-uk-electricity-markets-2025-data": {
     "A": "amber",
@@ -338,7 +338,7 @@
     "C": "amber"
   },
   "tables/real-draft-schedule-4-complaint-log": {
-    "A": "green",
+    "A": "amber",
     "B": "amber",
     "C": "amber"
   },
@@ -364,13 +364,13 @@
   },
   "tables/real-hmt-annual-report-and-accounts-core-tables-2025": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-insolvency-service-transactions-april-2026": {
     "A": "amber",
-    "B": "red",
-    "C": "red"
+    "B": "amber",
+    "C": "amber"
   },
   "tables/real-july-2026-fiscal-risks-and-sustainability-charts": {
     "A": "amber",
@@ -398,13 +398,13 @@
   },
   "tables/real-norfolk-public-review-annex-c-additional-postcod": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "tables/real-otsi-annual-review-2025-2026-tables": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "tables/real-planning-inspectorate-management-information-app": {
     "A": "amber",
@@ -418,8 +418,8 @@
   },
   "tables/real-safeguarding-children-affected-by-a-parent-s-alc": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "tables/real-schedule-of-musts-2026": {
     "A": "amber",

@@ -105,6 +105,16 @@ fn box_anchor(part_xml: &str, at: usize) -> Option<&str> {
     Some(&part_xml[anchor..end])
 }
 
+/// How much further in from the page's edge LibreOffice draws the text of
+/// a box aligned to the page's top or bottom than its inset puts it: 2mm,
+/// whatever the font, the box's height or inset, the header distance or
+/// the margin (LibreOffice 24.2: a top-aligned box's text 5.7pt below its
+/// inset, a bottom-aligned one's foot 5.67pt above it; a box placed by
+/// offset gets none). Its box is where Word puts it; only the text moves
+/// (render-real `crime-supervisor-declaration-form`, whose "OFFICIAL"
+/// marking stood 7px out from LibreOffice's on every page).
+pub(crate) const ALIGNED_BOX_TEXT_PT: f64 = 2.0 * 72.0 / 25.4;
+
 /// Where the text box whose paragraph starts at `part_xml[at..]` floats:
 /// set against the page's top or bottom edge (`wp:positionV` from the
 /// page, by alignment or offset), its text inset by the box's
@@ -126,8 +136,8 @@ fn box_float(part_xml: &str, at: usize) -> Option<crate::model::HfFloat> {
     let body = anchor.find("<wps:bodyPr").map_or("", |b| &anchor[b..]);
     let inset = |name: &str| attr(body, 0, name).and_then(|v| v.parse::<f64>().ok()).unwrap_or(45_720.0) / 12_700.0;
     match inner("wp:align").as_deref() {
-        Some("top") => Some(HfFloat::Top(inset("tIns"))),
-        Some("bottom") => Some(HfFloat::Bottom(inset("bIns"))),
+        Some("top") => Some(HfFloat::Top(inset("tIns") + ALIGNED_BOX_TEXT_PT)),
+        Some("bottom") => Some(HfFloat::Bottom(inset("bIns") + ALIGNED_BOX_TEXT_PT)),
         Some(_) => None,
         None => inner("wp:posOffset").and_then(|o| o.parse::<f64>().ok()).map(|o| HfFloat::Top(o / 12_700.0 + inset("tIns"))),
     }
@@ -706,8 +716,8 @@ mod tests {
         };
         let float = |v: &str, body: &str| story(&part(v, body), "").1.first().and_then(|l| l.float);
         let page = |inner: &str| format!(r#"<wp:positionV relativeFrom="page">{inner}</wp:positionV>"#);
-        assert_eq!(float(&page("<wp:align>top</wp:align>"), r#"<wps:bodyPr tIns="190500" bIns="0"/>"#), Some(HfFloat::Top(15.0)));
-        assert_eq!(float(&page("<wp:align>bottom</wp:align>"), r#"<wps:bodyPr tIns="0" bIns="190500"/>"#), Some(HfFloat::Bottom(15.0)));
+        assert_eq!(float(&page("<wp:align>top</wp:align>"), r#"<wps:bodyPr tIns="190500" bIns="0"/>"#), Some(HfFloat::Top(15.0 + ALIGNED_BOX_TEXT_PT)));
+        assert_eq!(float(&page("<wp:align>bottom</wp:align>"), r#"<wps:bodyPr tIns="0" bIns="190500"/>"#), Some(HfFloat::Bottom(15.0 + ALIGNED_BOX_TEXT_PT)));
         assert_eq!(float(&page("<wp:posOffset>127000</wp:posOffset>"), "<wps:bodyPr/>"), Some(HfFloat::Top(10.0 + 3.6)));
         assert_eq!(float(r#"<wp:positionV relativeFrom="paragraph"><wp:align>top</wp:align></wp:positionV>"#, "<wps:bodyPr/>"), None);
         assert_eq!(story(&part(&page("<wp:align>top</wp:align>"), "<wps:bodyPr/>"), "").1[1].float, None, "the anchoring line does not");

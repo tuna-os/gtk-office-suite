@@ -63,3 +63,27 @@ def test_matching_capture_is_not_trimmed():
     ours = Image.new("RGB", (100, 520), "white")
     cut, scale = compare.trim_to_page_rows(ref, ours, 1.0)
     assert cut is ours and scale == 1.0
+
+
+def _w(text, x, y, box=None):
+    return (text, x, y, ("1", "1", "1"), box or (x - 10, y - 5, 20, 10))
+
+
+def test_word_touching_its_neighbour_still_pairs_with_the_page(monkeypatch):
+    """A right-aligned date abutting the next column reads as one token on
+    screen; its page word pairs with the part of that token (#1948)."""
+    compare = _compare()
+    ref = [_w("date", 50, 10), _w("4122026", 60, 40)]
+    ours = [_w("date", 150, 12), _w("4122026it", 100, 44, (60, 39, 90, 10)), _w("insolvency", 30, 44)]
+    pairs = compare.pair_words(ref, ours)
+    assert ((50, 10), (150, 12)) in pairs
+    (_, (ox, oy)) = [p for p in pairs if p[0] == (60, 40)][0]
+    assert oy == 44
+    assert 60 < ox < 60 + 90 * 7 / 9  # inside the part of the token holding the date
+
+
+def test_ambiguous_partial_match_is_not_paired():
+    compare = _compare()
+    ref = [_w("4122026", 60, 40)]
+    ours = [_w("4122026it", 100, 44), _w("4122026run", 100, 64)]
+    assert compare.pair_words(ref, ours) == []
