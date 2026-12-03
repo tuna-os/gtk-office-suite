@@ -70,10 +70,10 @@ ignore = [
     # zvariant, zvariant_derive and zbus_names were folded into zbus 6 and are no longer
     # released on their own. Lifafa's own code is on zbus 6 (#2027); zbus 5 is left only
     # through ksni 0.3, secret-service 5 and zbus-secret-service-keyring-store 1, until
-    # they move to zbus 6.
-    { id = "RUSTSEC-2026-0370", reason = "zvariant merged into zbus 6; via zbus 5 in lifafa/Cargo.lock only (ksni, secret-service, the keyring store) — resolve when they move to zbus 6; review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus 6; via zbus 5 in lifafa/Cargo.lock only — resolve when ksni and the keyring store move to zbus 6; review by 2027-01-01" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus 6; via zbus 5 in lifafa/Cargo.lock only — resolve when ksni and the keyring store move to zbus 6; review by 2027-01-01" },
+    # they move to zbus 6 (#2677).
+    { id = "RUSTSEC-2026-0370", reason = "zvariant merged into zbus 6; via zbus 5 in lifafa/Cargo.lock only (ksni, secret-service, the keyring store) — resolve when they move to zbus 6 (#2677); review by 2027-01-01" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names merged into zbus 6; via zbus 5 in lifafa/Cargo.lock only — resolve when ksni and the keyring store move to zbus 6 (#2677); review by 2027-01-01" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive merged into zbus 6; via zbus 5 in lifafa/Cargo.lock only — resolve when ksni and the keyring store move to zbus 6 (#2677); review by 2027-01-01" },
     # pin-utils is archived; async-imap 0.12 (the latest) still depends on it. Its macros
     # expand at compile time to code std now provides.
     { id = "RUSTSEC-2026-0441", reason = "pin-utils archived, no further release; via async-imap 0.12.0 (latest) in lifafa/Cargo.lock only — drop when async-imap moves to core::pin::pin! (#1986); review by 2027-01-01" },
