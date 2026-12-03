@@ -9,7 +9,7 @@ Live test of [`mandelbrot-bridges`](../../../bridges)' provisioning client
 | `bridge/` | Image build of [beeper/dummybridge](https://github.com/beeper/dummybridge) at a pinned commit (a mautrix-go bridgev2 connector), plus a contact-list overlay |
 | `synapse/` | Synapse config and the bridge's appservice registration (fixed test tokens) |
 | `daw-stub/` | Answers the bridge's `display_and_wait` long poll, which upstream sends to `random.mau.fi` |
-| `run.sh` | Up, wait, `cargo test --test e2e -- --ignored`, down |
+| `run.sh` | Up, wait, `cargo test --features e2e --test e2e`, down |
 
 The bridge runs with `provisioning.allow_matrix_auth: true`. The test registers
 a user, requests an OpenID token and drives `ProvisioningClient` through

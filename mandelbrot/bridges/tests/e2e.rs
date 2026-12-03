@@ -1,12 +1,14 @@
 //! Live test of the provisioning client against the e2e stack in
 //! `tests/e2e/bridges/` (Synapse + the mautrix-go bridgev2 dummy bridge).
 //!
-//! Ignored by default: it needs the stack. Run it with
-//! `tests/e2e/bridges/run.sh`, or by hand with the stack up:
-//! `cargo test --manifest-path mandelbrot/bridges/Cargo.toml --test e2e -- --ignored`.
+//! Built only with the `e2e` feature, since it needs the stack. Run it
+//! with `tests/e2e/bridges/run.sh`, or by hand with the stack up:
+//! `cargo test --manifest-path mandelbrot/bridges/Cargo.toml --features e2e --test e2e`.
 //!
 //! `BRIDGES_E2E_HS` (default `http://127.0.0.1:8018`) is Synapse and
 //! `BRIDGES_E2E_BRIDGE` (default `http://127.0.0.1:29319`) the bridge.
+
+#![cfg(feature = "e2e")]
 
 use std::{collections::BTreeMap, env};
 
@@ -68,7 +70,6 @@ fn form(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 #[tokio::test]
-#[ignore = "needs the e2e stack: tests/e2e/bridges/run.sh"]
 async fn dummy_bridge_provisioning_round_trip() {
     let hs = var("BRIDGES_E2E_HS", "http://127.0.0.1:8018");
     let bridge = var("BRIDGES_E2E_BRIDGE", "http://127.0.0.1:29319");

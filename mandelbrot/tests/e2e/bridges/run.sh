@@ -54,4 +54,4 @@ done
 [ "$i" -lt 120 ] || { echo "bridge never answered at $BRIDGE" >&2; exit 1; }
 
 export BRIDGES_E2E_HS=$HS BRIDGES_E2E_BRIDGE=$BRIDGE
-cargo test --manifest-path ../../../bridges/Cargo.toml --test e2e -- --ignored --nocapture
+cargo test --manifest-path ../../../bridges/Cargo.toml --features e2e --test e2e -- --nocapture
