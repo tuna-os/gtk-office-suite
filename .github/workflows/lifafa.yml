@@ -76,7 +76,7 @@ jobs:
             gtk4-devel libadwaita-devel webkitgtk6.0-devel poppler-glib-devel \
             cairo-devel pango-devel openssl-devel dbus-devel gettext \
             xorg-x11-server-Xvfb mesa-dri-drivers \
-            dbus-daemon gnome-keyring libsecret
+            dbus-daemon gnome-keyring libsecret util-linux-core
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -113,12 +113,17 @@ jobs:
       # tokens, EDS sources, the predecessors' services) must keep being found,
       # and not be written a second time, by whatever keyring crate Lifafa
       # builds with (#2024). The tests seed those items with secret-tool.
+      # The daemon starts with no capabilities (an empty bounding set): as
+      # root in the container it holds some but not all, tries to drop all
+      # but ipc_lock, and Fedora 45's aborts when the container refuses that.
+      # The test keyring needs no locked memory.
       - name: keyring migration tests (gnome-keyring)
         working-directory: lifafa
         run: |
           dbus-run-session -- sh -ec '
             export XDG_DATA_HOME="$(mktemp -d)" XDG_RUNTIME_DIR="$(mktemp -d)"
-            printf test | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            printf test | setpriv --bounding-set=-all --inh-caps=-all -- \
+              gnome-keyring-daemon --unlock --components=secrets >/dev/null
             sleep 1
             cargo test --locked keyring_migration -- --ignored --test-threads=1
           '
