@@ -3095,6 +3095,22 @@ fn section_style_columns(xml: &str) -> std::collections::HashMap<String, (u8, Op
     }
 }
 
+/// A boolean `config:config-item` of settings.xml: true where the item is
+/// there and says "true".
+fn config_flag(settings: &str, name: &str) -> bool {
+    let mut reader = Reader::from_str(settings);
+    let mut found = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) if e.name().as_ref() == "config:config-item" => found = attr_val(&e, "config:name").as_deref() == Some(name),
+            Ok(Event::Text(t)) if found => return unescape_text(&t).trim() == "true",
+            Ok(Event::End(e)) if e.name().as_ref() == "config:config-item" => found = false,
+            Ok(Event::Eof) | Err(_) => return false,
+            _ => {}
+        }
+    }
+}
+
 /// Read an .odt into the model.
 pub fn read(path: &str) -> Result<Document, String> {
     read_parts(path).map(|(doc, _)| doc)
@@ -3459,6 +3475,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         if e.is_missing() { "no content.xml — not an ODT?".to_string() } else { e.to_string() }
     })?;
     let styles = zip.optional_part_to_string("styles.xml", &mut budget);
+    let settings = zip.optional_part_to_string("settings.xml", &mut budget);
 
     let auto = parse_auto_styles(&content);
     let mut list_styles = list_style_kinds(&styles);
@@ -3501,7 +3518,8 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         };
         kept_label_face(face_families.get(&face).cloned().unwrap_or(face))
     };
-    let mut doc = Document { paragraphs: Vec::new(), footnotes: Vec::new(), header: None, footer: None, header_pictures: Vec::new(), footer_pictures: Vec::new(), header_alignment: Default::default(), footer_alignment: Default::default(), header_lines: Vec::new(), footer_lines: Vec::new(), page: None, base_font: read_base_font(&styles), heading_styles: read_heading_styles(&styles), comments: Vec::new(), table_columns: Default::default(), table_rows: Default::default(), table_spans: Default::default(), table_fills: Default::default(), sections: Vec::new(), next_section_id: 0, table_padding: Default::default(), table_unruled: Default::default(), table_rule_colors: Default::default(), table_rule_widths: Default::default(), table_rule_double: Default::default(), table_relative: Default::default(), table_open_edges: Default::default(), table_valign: Default::default(), table_whole_rows: Default::default(), table_header_rows: Default::default(), table_indent: Default::default(), first_header: None, first_footer: None, space_adds: true };
+    let mut doc = Document { paragraphs: Vec::new(), footnotes: Vec::new(), header: None, footer: None, header_pictures: Vec::new(), footer_pictures: Vec::new(), header_alignment: Default::default(), footer_alignment: Default::default(), header_lines: Vec::new(), footer_lines: Vec::new(), page: None, base_font: read_base_font(&styles), heading_styles: read_heading_styles(&styles), comments: Vec::new(), table_columns: Default::default(), table_rows: Default::default(), table_spans: Default::default(), table_fills: Default::default(), sections: Vec::new(), next_section_id: 0, table_padding: Default::default(), table_unruled: Default::default(), table_rule_colors: Default::default(), table_rule_widths: Default::default(), table_rule_double: Default::default(), table_relative: Default::default(), table_open_edges: Default::default(), table_valign: Default::default(), table_whole_rows: Default::default(), table_header_rows: Default::default(), table_indent: Default::default(), first_header: None, first_footer: None, space_adds: true, justify_shrinks: false };
+    doc.justify_shrinks = config_flag(&settings, "JustifyLinesWithShrinking");
     let mut reader = Reader::from_str(&content);
     let mut in_body = false;
     let mut para: Option<Paragraph> = None;
@@ -7011,6 +7029,17 @@ mod tests {
         let d = read_package(content, styles);
         let aligned: Vec<Alignment> = d.paragraphs.iter().map(|p| p.style.alignment).collect();
         assert_eq!(aligned, [Alignment::Center, Alignment::Center, Alignment::Left, Alignment::Left]);
+    }
+
+    #[test]
+    fn a_settings_item_is_read_by_name() {
+        let settings = "<office:document-settings><office:settings><config:config-item-set config:name=\"ooo:configuration-settings\">\
+             <config:config-item config:name=\"AddParaTableSpacing\" config:type=\"boolean\">true</config:config-item>\
+             <config:config-item config:name=\"JustifyLinesWithShrinking\" config:type=\"boolean\">true</config:config-item>\
+             </config:config-item-set></office:settings></office:document-settings>";
+        assert!(config_flag(settings, "JustifyLinesWithShrinking"));
+        assert!(!config_flag(&settings.replace(">true</config:config-item></config:config-item-set>", ">false</config:config-item></config:config-item-set>"), "JustifyLinesWithShrinking"));
+        assert!(!config_flag("", "JustifyLinesWithShrinking"));
     }
 
     #[test]
