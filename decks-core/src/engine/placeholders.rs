@@ -131,7 +131,7 @@ pub(crate) fn parse_placeholders(xml: &str) -> Vec<Placeholder> {
                         let v = attr
                             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                             .ok()
-                            .and_then(|v| v.parse::<f64>().ok());
+                            .and_then(|v| crate::engine::file_number(&v));
                         if attr.key.as_ref() == k1 {
                             g[i] = v;
                         } else if attr.key.as_ref() == k2 {
