@@ -75,6 +75,17 @@ def feature_closure(features: dict, start: list[str]) -> set[str]:
     return seen
 
 
+def _vkey(version):
+    """Sort key for a lock version: its numeric dotted parts (build metadata dropped)."""
+    core = version.split("+")[0].split("-")[0]
+    return tuple(int(x) if x.isdigit() else 0 for x in core.split("."))
+
+
+def _ahead(headless_versions, product_versions):
+    """True when the headless lock holds a version newer than anything the product builds."""
+    return max(map(_vkey, headless_versions)) > max(map(_vkey, product_versions))
+
+
 class TheProductLockfileHasNoNetworkStack(unittest.TestCase):
     def test_d1_no_network_crate_is_in_the_root_lockfile(self):
         names = {p["name"] for p in lock_packages()}
@@ -113,7 +124,9 @@ class TheProductLockfileHasNoNetworkStack(unittest.TestCase):
         The first resolution of that workspace picked a newer `rdocx` than the product
         lock holds, and `letters-core` did not compile against it. The lock is therefore
         seeded from the product's: for every package both locks name, the headless lock
-        keeps at least one version the product lock has (the Windows-only `windows*`
+        keeps at least one version the product lock has, or is no newer than it: a Renovate
+        bump of the product lock leaves the headless lock behind, which builds as before
+        (the Windows-only `windows*`
         target shims are the exception: nothing here builds on Windows).
         """
         product, headless = {}, {}
@@ -125,7 +138,7 @@ class TheProductLockfileHasNoNetworkStack(unittest.TestCase):
         drifted = sorted(
             f"{n}: product {sorted(product[n])}, headless {sorted(headless[n])}"
             for n in shared
-            if not product[n] & headless[n]
+            if not product[n] & headless[n] and _ahead(headless[n], product[n])
         )
         self.assertEqual(
             drifted,

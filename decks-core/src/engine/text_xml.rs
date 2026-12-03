@@ -147,18 +147,18 @@ impl LevelProps {
     }
 
     fn of(ppr: &Node, theme: &Theme) -> LevelProps {
-        let num = |k: &str| ppr.attr(k).and_then(|v| v.parse::<f64>().ok());
+        let num = |k: &str| ppr.attr(k).and_then(crate::engine::file_number);
         let spacing = |name: &str| {
             let s = ppr.child(name)?;
             if let Some(p) = s.child("a:spcPts") {
-                return p.attr("val")?.parse().ok().map(RawSpacing::Points);
+                return crate::engine::file_number(p.attr("val")?).map(RawSpacing::Points);
             }
-            s.child("a:spcPct")?.attr("val")?.parse().ok().map(RawSpacing::Percent)
+            crate::engine::file_number(s.child("a:spcPct")?.attr("val")?).map(RawSpacing::Percent)
         };
         let mut bullet = None;
         let (mut bu_font, mut bu_size, mut bu_clr) = (None, None, None);
         for c in &ppr.children {
-            let val = || c.attr("val").and_then(|v| v.parse::<f64>().ok());
+            let val = || c.attr("val").and_then(crate::engine::file_number);
             match c.name.as_str() {
                 "a:buFontTx" => bu_font = Some(None),
                 "a:buFont" => bu_font = Some(c.attr("typeface").and_then(|t| theme.typeface(t))),
@@ -231,12 +231,12 @@ struct BodyProps {
 impl BodyProps {
     fn of(body_pr: Option<&Node>) -> BodyProps {
         let Some(b) = body_pr else { return BodyProps::default() };
-        let num = |k: &str| b.attr(k).and_then(|v| v.parse::<f64>().ok());
+        let num = |k: &str| b.attr(k).and_then(crate::engine::file_number);
         BodyProps {
             anchor: b.attr("anchor").and_then(Anchor::from_drawingml),
             ins: [num("lIns"), num("tIns"), num("rIns"), num("bIns")],
             autofit: if let Some(n) = b.child("a:normAutofit") {
-                let frac = |k: &str| n.attr(k).and_then(|v| v.parse::<f64>().ok()).map(|v| v / 100_000.0);
+                let frac = |k: &str| n.attr(k).and_then(crate::engine::file_number).map(|v| v / 100_000.0);
                 Some(Some(Autofit {
                     font_scale: frac("fontScale").unwrap_or(1.0).clamp(0.01, 1.0),
                     line_reduction: frac("lnSpcReduction").unwrap_or(0.0).clamp(0.0, 0.9),
@@ -585,7 +585,7 @@ pub(crate) fn chart_user_texts(drawing_xml: &str, theme: &Theme, scale: SlideSca
     let inh = Inherited::default();
     let mut out = Vec::new();
     for a in anchors {
-        let share = |end: &str, axis: &str| a.child(end).and_then(|e| e.child(axis)).and_then(|n| n.text.trim().parse::<f64>().ok()).map(|v| v.clamp(0.0, 1.0));
+        let share = |end: &str, axis: &str| a.child(end).and_then(|e| e.child(axis)).and_then(|n| crate::engine::file_number(n.text.trim())).map(|v| v.clamp(0.0, 1.0));
         let (Some(x0), Some(y0), Some(x1), Some(y1)) = (share("p:from", "cdr:x"), share("p:from", "cdr:y"), share("p:to", "cdr:x"), share("p:to", "cdr:y")) else { continue };
         let Some(sp) = a.find("p:sp") else { continue };
         let Some(tx) = sp.child("p:txBody") else { continue };
