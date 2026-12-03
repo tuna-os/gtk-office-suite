@@ -39,6 +39,30 @@ def test_capture_no_larger_than_the_page_is_scored_whole(monkeypatch):
     assert same is ours and scale == 1.04
 
 
+def test_a_slightly_larger_capture_is_cut_when_the_page_is_our_size(monkeypatch):
+    """14% more columns than the page, the words placing it at our own
+    size: the extra columns are cut, not read as a grid 11% too big
+    (tables/wide-unheaded-deep-sea-stock)."""
+    compare = _compare()
+    ref = Image.new("RGB", (960, 374), "white")
+    ours = Image.new("RGB", (1100, 401), "white")
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (40, 25, 1001, 399, 1.0007))
+    _, cut, scale = compare.window_to_page(ref, ours, 1.108)
+    assert cut.size == (961, 374)
+    assert scale == pytest.approx(1.0007)
+
+
+def test_a_slightly_larger_capture_is_whole_when_the_pairing_disagrees(monkeypatch):
+    """The same overflow, but the words put the page at half again our
+    size: that pairing is not trusted with a small cut."""
+    compare = _compare()
+    ref = Image.new("RGB", (600, 260), "white")
+    ours = Image.new("RGB", (1000, 430), "white")
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (0, 0, 900, 390, 1.5))
+    _, same, scale = compare.window_to_page(ref, ours, 1.1)
+    assert same is ours and scale == 1.1
+
+
 def test_without_paired_words_the_capture_is_scored_whole(monkeypatch):
     compare = _compare()
     ref = Image.new("RGB", (100, 100), "white")

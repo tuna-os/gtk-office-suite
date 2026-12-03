@@ -118,6 +118,12 @@ def reference_words(lo_path, ref, app):
 # How much more of the sheet our capture must hold than LibreOffice's
 # printed page shows before the page is cut out of it.
 PAGE_WINDOW_OVERFLOW = 1.15
+# A smaller overflow is cut too when the words place the page at our own
+# size (within GREEN_SCALE): a capture holding 14% more columns than the
+# page was scored whole, and its scale read the extra columns as a grid
+# 11% too big (tables/wide-unheaded-deep-sea-stock, #2657). An unsure
+# pairing (k far from 1) still needs the larger overflow.
+PAGE_WINDOW_OVERFLOW_SAME_SIZE = 1.05
 # Words both sides read once each, needed to place the page in ours.
 PAGE_WINDOW_MIN_PAIRS = 4
 PAGE_ROWS_SKEW = 1.15
@@ -209,7 +215,8 @@ def window_to_page(ref, ours, scale):
     right, bottom = min(ours.width, int(round(right))), min(ours.height, int(round(bottom)))
     if right - left < 16 or bottom - top < 16:
         return ref, ours, scale
-    if ours.width <= (right - left) * PAGE_WINDOW_OVERFLOW and ours.height <= (bottom - top) * PAGE_WINDOW_OVERFLOW:
+    overflow = PAGE_WINDOW_OVERFLOW_SAME_SIZE if abs(k - 1.0) <= GREEN_SCALE else PAGE_WINDOW_OVERFLOW
+    if ours.width <= (right - left) * overflow and ours.height <= (bottom - top) * overflow:
         return ref, ours, scale
     return ref, ours.crop((left, top, right, bottom)), k
 
