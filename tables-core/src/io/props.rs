@@ -155,7 +155,7 @@ pub(super) fn odf_validation(condition: &str) -> Option<ValidationSource> {
                 return Some(ValidationSource::ListRange(sheet, parse_area(&format!("{a}:{b}"))?));
             }
         }
-        let items = items.into_iter().map(|i| i.trim_matches('"').replace("\"\"", "\"")).filter(|i| !i.is_empty()).collect();
+        let items: Vec<String> = items.into_iter().map(|i| i.trim_matches('"').replace("\"\"", "\"")).filter(|i| !i.is_empty()).collect();
         return Some(ValidationSource::Rule(ValidationRule::List(items.into())));
     }
     let between = |name: &str| -> Option<(Option<String>, Option<String>)> {
