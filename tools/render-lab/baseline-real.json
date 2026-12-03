@@ -40,7 +40,7 @@
     "C": "green"
   },
   "decks/real-2024-11-presentation-pay-centre-innovation": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -85,7 +85,7 @@
     "C": "amber"
   },
   "decks/real-2025-07-30-presentation-recommendation-to-discon": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -175,13 +175,13 @@
     "C": "amber"
   },
   "letters/real-dcms-business-appointment-rules-between-october": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "letters/real-declaration-of-vessel-operation": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "green"
   },
   "letters/real-directions-relating-to-an-account-form-bp15": {

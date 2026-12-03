@@ -190,8 +190,8 @@
     "C": "green"
   },
   "letters/floating-image-gap": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "letters/font-families": {
@@ -355,7 +355,7 @@
     "C": "green"
   },
   "letters/table-row-min-height-page-break": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },

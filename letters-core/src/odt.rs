@@ -485,7 +485,7 @@ fn floating_style(name: &str, a: &crate::model::ImageAnchor) -> String {
     format!(
         "<style:style style:name=\"{name}\" style:family=\"graphic\"><style:graphic-properties style:wrap=\"{}\" \
          style:run-through=\"{}\" style:horizontal-pos=\"{}\" style:horizontal-rel=\"{}\" style:vertical-pos=\"{}\" \
-         style:vertical-rel=\"{}\"{}/></style:style>",
+         style:vertical-rel=\"{}\"{}{}/></style:style>",
         match a.wrap {
             crate::model::Wrap::None => "run-through",
             crate::model::Wrap::Parallel => "parallel",
@@ -497,6 +497,12 @@ fn floating_style(name: &str, a: &crate::model::ImageAnchor) -> String {
         pos(a.v_align, ["from-top", "top", "middle", "bottom"]),
         rel(a.v_from),
         if a.contour { " style:wrap-contour=\"true\" style:wrap-contour-mode=\"full\"" } else { "" },
+        // Word's 9pt a side where the model has none: Writer keeps no room
+        // for a frame that names none.
+        {
+            let (l, r) = a.gap_emu.unwrap_or((114_300, 114_300));
+            format!(" fo:margin-left=\"{}pt\" fo:margin-right=\"{}pt\"", f64::from(l) / 12700.0, f64::from(r) / 12700.0)
+        },
     )
 }
 
@@ -529,6 +535,16 @@ fn graphic_placement(e: &quick_xml::events::BytesStart<'_>) -> crate::model::Ima
             _ => crate::model::Wrap::None,
         },
         contour: attr_val(e, "style:wrap-contour").as_deref() == Some("true"),
+        gap_emu: {
+            let all = attr_val(e, "fo:margin").and_then(|v| parse_length_pt(&v));
+            let side = |name: &str| attr_val(e, name).and_then(|v| parse_length_pt(&v)).or(all);
+            let emu = |pt: f64| (pt.max(0.0) * 12700.0).round() as u32;
+            match (side("fo:margin-left"), side("fo:margin-right")) {
+                (None, None) => None,
+                // Word's 9pt on both sides is the model's None.
+                (l, r) => Some((emu(l.unwrap_or(9.0)), emu(r.unwrap_or(9.0)))).filter(|&g| g != (114_300, 114_300)),
+            }
+        },
         ..Default::default()
     }
 }
@@ -3095,6 +3111,22 @@ fn section_style_columns(xml: &str) -> std::collections::HashMap<String, (u8, Op
     }
 }
 
+/// A boolean `config:config-item` of settings.xml: true where the item is
+/// there and says "true".
+fn config_flag(settings: &str, name: &str) -> bool {
+    let mut reader = Reader::from_str(settings);
+    let mut found = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) if e.name().as_ref() == "config:config-item" => found = attr_val(&e, "config:name").as_deref() == Some(name),
+            Ok(Event::Text(t)) if found => return unescape_text(&t).trim() == "true",
+            Ok(Event::End(e)) if e.name().as_ref() == "config:config-item" => found = false,
+            Ok(Event::Eof) | Err(_) => return false,
+            _ => {}
+        }
+    }
+}
+
 /// Read an .odt into the model.
 pub fn read(path: &str) -> Result<Document, String> {
     read_parts(path).map(|(doc, _)| doc)
@@ -3459,6 +3491,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         if e.is_missing() { "no content.xml — not an ODT?".to_string() } else { e.to_string() }
     })?;
     let styles = zip.optional_part_to_string("styles.xml", &mut budget);
+    let settings = zip.optional_part_to_string("settings.xml", &mut budget);
 
     let auto = parse_auto_styles(&content);
     let mut list_styles = list_style_kinds(&styles);
@@ -3501,7 +3534,8 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         };
         kept_label_face(face_families.get(&face).cloned().unwrap_or(face))
     };
-    let mut doc = Document { paragraphs: Vec::new(), footnotes: Vec::new(), header: None, footer: None, header_pictures: Vec::new(), footer_pictures: Vec::new(), header_alignment: Default::default(), footer_alignment: Default::default(), header_lines: Vec::new(), footer_lines: Vec::new(), page: None, base_font: read_base_font(&styles), heading_styles: read_heading_styles(&styles), comments: Vec::new(), table_columns: Default::default(), table_rows: Default::default(), table_spans: Default::default(), table_fills: Default::default(), sections: Vec::new(), next_section_id: 0, table_padding: Default::default(), table_unruled: Default::default(), table_rule_colors: Default::default(), table_rule_widths: Default::default(), table_rule_double: Default::default(), table_relative: Default::default(), table_open_edges: Default::default(), table_valign: Default::default(), table_whole_rows: Default::default(), table_header_rows: Default::default(), table_indent: Default::default(), first_header: None, first_footer: None, space_adds: true };
+    let mut doc = Document { paragraphs: Vec::new(), footnotes: Vec::new(), header: None, footer: None, header_pictures: Vec::new(), footer_pictures: Vec::new(), header_alignment: Default::default(), footer_alignment: Default::default(), header_lines: Vec::new(), footer_lines: Vec::new(), page: None, base_font: read_base_font(&styles), heading_styles: read_heading_styles(&styles), comments: Vec::new(), table_columns: Default::default(), table_rows: Default::default(), table_spans: Default::default(), table_fills: Default::default(), sections: Vec::new(), next_section_id: 0, table_padding: Default::default(), table_unruled: Default::default(), table_rule_colors: Default::default(), table_rule_widths: Default::default(), table_rule_double: Default::default(), table_relative: Default::default(), table_open_edges: Default::default(), table_valign: Default::default(), table_whole_rows: Default::default(), table_header_rows: Default::default(), table_indent: Default::default(), first_header: None, first_footer: None, space_adds: true, justify_shrinks: false };
+    doc.justify_shrinks = config_flag(&settings, "JustifyLinesWithShrinking");
     let mut reader = Reader::from_str(&content);
     let mut in_body = false;
     let mut para: Option<Paragraph> = None;
@@ -5797,6 +5831,8 @@ mod tests {
             ImageAnchor { h_from: AnchorFrame::Page, x_emu: 914_400, v_from: AnchorFrame::Page, v_align: Some(AnchorAlign::Center), behind: true, ..Default::default() },
             // Wrapped to its contour (`style:wrap-contour`).
             ImageAnchor { h_from: AnchorFrame::Margin, v_from: AnchorFrame::Text, wrap: crate::model::Wrap::Parallel, contour: true, ..Default::default() },
+            // With its own room beside the text (`fo:margin-left`/`-right`).
+            ImageAnchor { h_from: AnchorFrame::Margin, v_from: AnchorFrame::Text, wrap: crate::model::Wrap::Parallel, gap_emu: Some((0, 228_600)), ..Default::default() },
         ];
         let mut d = Document::from_plain_text("");
         d.paragraphs = placements
@@ -7011,6 +7047,17 @@ mod tests {
         let d = read_package(content, styles);
         let aligned: Vec<Alignment> = d.paragraphs.iter().map(|p| p.style.alignment).collect();
         assert_eq!(aligned, [Alignment::Center, Alignment::Center, Alignment::Left, Alignment::Left]);
+    }
+
+    #[test]
+    fn a_settings_item_is_read_by_name() {
+        let settings = "<office:document-settings><office:settings><config:config-item-set config:name=\"ooo:configuration-settings\">\
+             <config:config-item config:name=\"AddParaTableSpacing\" config:type=\"boolean\">true</config:config-item>\
+             <config:config-item config:name=\"JustifyLinesWithShrinking\" config:type=\"boolean\">true</config:config-item>\
+             </config:config-item-set></office:settings></office:document-settings>";
+        assert!(config_flag(settings, "JustifyLinesWithShrinking"));
+        assert!(!config_flag(&settings.replace(">true</config:config-item></config:config-item-set>", ">false</config:config-item></config:config-item-set>"), "JustifyLinesWithShrinking"));
+        assert!(!config_flag("", "JustifyLinesWithShrinking"));
     }
 
     #[test]
