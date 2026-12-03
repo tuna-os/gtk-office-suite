@@ -231,6 +231,9 @@ fn para_style_props(st: &ParaStyle) -> String {
     if st.keep_lines {
         props.push_str(" fo:keep-together=\"always\"");
     }
+    if st.text_align_top {
+        props.push_str(" style:vertical-align=\"top\"");
+    }
     match st.widow_control {
         Some(false) => props.push_str(" fo:widows=\"1\" fo:orphans=\"1\""),
         Some(true) => props.push_str(" fo:widows=\"2\" fo:orphans=\"2\""),
@@ -1875,6 +1878,9 @@ struct AutoParaStyle {
     keep_with_next: bool,
     keep_lines: bool,
     widow_control: Option<bool>,
+    /// `style:vertical-align`, where the style sets it: whether the
+    /// paragraph's text sits at its lines' top (`ParaStyle::text_align_top`).
+    text_align_top: Option<bool>,
     line_spacing: f32,
     line_height: Option<LineHeight>,
     shading: Option<String>,
@@ -2383,6 +2389,7 @@ fn parse_auto_styles(xml: &str) -> AutoStyles {
                                 page_break_before: brk,
                                 keep_with_next: attr_val(&e, "fo:keep-with-next").as_deref() == Some("always"),
                                 keep_lines: attr_val(&e, "fo:keep-together").as_deref() == Some("always"),
+                                text_align_top: attr_val(&e, "style:vertical-align").map(|v| v.trim() == "top"),
                                 widow_control: {
                                     let widows = attr_val(&e, "fo:widows").and_then(|v| v.parse::<u32>().ok());
                                     let orphans = attr_val(&e, "fo:orphans").and_then(|v| v.parse::<u32>().ok());
@@ -3377,6 +3384,7 @@ struct InheritedPara {
     keep_with_next: bool,
     keep_lines: bool,
     widow_control: Option<bool>,
+    text_align_top: Option<bool>,
     line_height: Option<LineHeight>,
     shading: Option<String>,
     borders: ParaBorders,
@@ -3393,6 +3401,9 @@ fn inherited_para(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Inherite
             out.keep_lines |= st.keep_lines;
             if out.widow_control.is_none() {
                 out.widow_control = st.widow_control;
+            }
+            if out.text_align_top.is_none() {
+                out.text_align_top = st.text_align_top;
             }
             // The nearest style that sets a line height decides it: a
             // heading's 100% over Normal's exact one.
@@ -4157,6 +4168,8 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                             style.line_spacing = v;
                         }
                         let inh = inherited_para(&name, &auto, &named);
+                        // The nearest style in the chain that sets it decides.
+                        style.text_align_top = inh.text_align_top.unwrap_or(false);
                         style.keep_with_next |= inh.keep_with_next;
                         style.keep_lines |= inh.keep_lines;
                         if style.widow_control.is_none() {
@@ -5970,6 +5983,19 @@ mod tests {
         let path = dir.path().join("t.odt");
         write(doc, path.to_str().unwrap()).expect("write odt");
         read(path.to_str().unwrap()).expect("read odt")
+    }
+
+    /// Text set to its lines' top (Word's `w:textAlignment top`) is
+    /// written as ODF's `style:vertical-align="top"` and read back; a
+    /// paragraph without it stays baseline-aligned (#2424).
+    #[test]
+    fn text_aligned_to_the_top_survives_a_save() {
+        let mut d = Document::from_plain_text("top\nbaseline");
+        d.paragraphs[0].style.text_align_top = true;
+        let rt = round_trip(&d);
+        assert!(rt.paragraphs[0].style.text_align_top, "the first paragraph keeps it");
+        assert!(!rt.paragraphs[1].style.text_align_top, "the second never had it");
+        assert!(round_trip(&rt).paragraphs[0].style.text_align_top, "and again");
     }
 
     /// The document's body font and size are in the file: a Calibri 11pt
