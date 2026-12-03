@@ -2795,6 +2795,57 @@ fn text_aligned_to_the_top_is_read_and_kept() {
     assert_eq!(tops, [true, true, false], "a save kept it");
 }
 
+/// A list in table cells is numbered and labelled as one in the body is:
+/// its level's text ("a)" for `%1)` in lower letters), and Word's count,
+/// which a plain paragraph between two items does not restart. The Crime
+/// Supervisor form's "a) b) c)" and "1) 2) 3) 4)" drew "1. 2. 3." and
+/// "1. 1. 1. 1.".
+#[test]
+fn a_list_in_table_cells_is_labelled_and_counted_as_words() {
+    let mut d = Document::from_plain_text("before");
+    let table = d.insert_table_at(1, 4, 1);
+    for (row, (text, item)) in [("one", true), ("between", false), ("two", true), ("three", true)].into_iter().enumerate() {
+        let p = d.paragraphs.iter_mut().find(|p| p.style.table_cell.is_some_and(|c| c.table == table && c.row == row as u32)).unwrap();
+        p.runs = vec![Run::plain(text)];
+        if item {
+            p.style.list = ListKind::Numbered;
+        }
+    }
+    let rt = doctor_parts(&d, |parts| {
+        let numbering = parts.get_mut("word/numbering.xml").unwrap();
+        let abs_at = numbering.find("<w:abstractNum ").expect("fixture shape changed");
+        numbering.insert_str(
+            abs_at,
+            "<w:abstractNum w:abstractNumId=\"92\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"lowerLetter\"/><w:lvlText w:val=\"%1)\"/></w:lvl></w:abstractNum>",
+        );
+        *numbering = numbering.replace("</w:numbering>", "<w:num w:numId=\"92\"><w:abstractNumId w:val=\"92\"/></w:num></w:numbering>");
+        let body = parts.get_mut("word/document.xml").unwrap();
+        let mut out = String::new();
+        let mut rest = body.as_str();
+        let mut n = 0;
+        while let Some(at) = rest.find("<w:numPr>") {
+            let end = at + rest[at..].find("</w:numPr>").unwrap() + "</w:numPr>".len();
+            out.push_str(&rest[..at]);
+            out.push_str("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"92\"/></w:numPr>");
+            rest = &rest[end..];
+            n += 1;
+        }
+        out.push_str(rest);
+        assert_eq!(n, 3, "fixture shape changed: {body}");
+        *body = out;
+    });
+    let ordinals = letters_core::lists::ordinals(rt.paragraphs.iter().map(|p| &p.style));
+    let items: Vec<(String, u32, Option<letters_core::model::ListLabel>)> = rt
+        .paragraphs
+        .iter()
+        .zip(&ordinals)
+        .filter(|(p, _)| p.style.list == ListKind::Numbered)
+        .map(|(p, &n)| (p.runs.iter().map(|r| r.text.as_str()).collect(), n, p.style.list_label.clone()))
+        .collect();
+    let label = Some(letters_core::model::ListLabel { prefix: String::new(), format: letters_core::model::NumberFormat::LowerLetter, suffix: ")".into() });
+    assert_eq!(items, [("one".into(), 1, label.clone()), ("two".into(), 2, label.clone()), ("three".into(), 3, label)]);
+}
+
 /// A list item numbered by its own `w:numPr` takes its level's indent
 /// over its paragraph style's, as Word and Writer resolve it: a "List
 /// Paragraph" (0.5in) item at a level of 0.25in stands at 0.25in. One
