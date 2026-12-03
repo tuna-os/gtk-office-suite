@@ -45,6 +45,10 @@ pub struct LayoutOptions {
     /// (`Document::space_adds`) rather than the larger applying.
     #[serde(default)]
     pub space_adds: bool,
+    /// Whether a justified line may shrink its spaces to fit
+    /// (`Document::justify_shrinks`).
+    #[serde(default)]
+    pub justify_shrinks: bool,
 }
 
 impl LayoutOptions {
@@ -75,6 +79,7 @@ impl LayoutOptions {
         }
         o.heading_styles.clone_from(&doc.heading_styles);
         o.space_adds = doc.space_adds;
+        o.justify_shrinks = doc.justify_shrinks;
         o
     }
 }
@@ -91,6 +96,7 @@ impl Default for LayoutOptions {
             footer_distance_pt: 36.0,
             heading_styles: Vec::new(),
             space_adds: false,
+            justify_shrinks: false,
         }
     }
 }
@@ -189,7 +195,7 @@ pub fn request_key(req: &ShapeRequest<'_>) -> u64 {
     (req.width_pt.to_bits(), req.first_line_indent_pt.to_bits()).hash(&mut h);
     req.tab_stops.iter().map(|t| (t.pos_pt.to_bits(), t.align)).collect::<Vec<_>>().hash(&mut h);
     req.right_tab.hash(&mut h);
-    (&req.defaults.font_family, req.defaults.font_size_pt.to_bits()).hash(&mut h);
+    (&req.defaults.font_family, req.defaults.font_size_pt.to_bits(), req.defaults.justify_shrinks).hash(&mut h);
     if let Some(level) = req.heading {
         format!("{:?}", req.defaults.heading_style(level)).hash(&mut h);
     }

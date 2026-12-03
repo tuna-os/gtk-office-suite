@@ -1461,7 +1461,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         header_pictures: Vec::new(),
         footer_pictures: Vec::new(),
         header_alignment: Alignment::Left,
-        footer_alignment: Alignment::Left, header_lines: Vec::new(), footer_lines: Vec::new(), first_header: None, first_footer: None, space_adds: false,
+        footer_alignment: Alignment::Left, header_lines: Vec::new(), footer_lines: Vec::new(), first_header: None, first_footer: None, space_adds: false, justify_shrinks: modern,
         page: read_page_geometry(&doc),
         base_font: read_base_font(&doc),
         heading_styles: read_heading_styles(&doc),
@@ -2057,6 +2057,14 @@ fn without_covered_cells(xml: &str) -> String {
 /// Write a Document to a .docx file.
 pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), String> {
     let mut out = rdocx::Document::new();
+    // The file says which Word's rules it is laid out by: Word 2013's
+    // (compatibility mode 15, which rdocx writes) where its justified lines
+    // shrink their spaces as such a file's do, an older Word's otherwise,
+    // so a document keeps its line breaks through a save (#2526).
+    let modern = doc.justify_shrinks;
+    if !modern {
+        out.set_compatibility_setting("compatibilityMode", "http://schemas.microsoft.com/office/word", "14").map_err(|e| e.to_string())?;
+    }
     // Smart chips, written as sentinels and made content controls below.
     let mut chips: Vec<(crate::chips::Chip, String)> = Vec::new();
     let mut text_boxes: Vec<(crate::model::TextBox, crate::model::ImageAnchor)> = Vec::new();
@@ -2157,9 +2165,9 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
             if let Some(pad) = doc.table_padding.get(&tc0.table) {
                 tbl.set_cell_margins(rdocx::Length::pt(pad.top_pt), rdocx::Length::pt(pad.right_pt), rdocx::Length::pt(pad.bottom_pt), rdocx::Length::pt(pad.left_pt));
             }
-            // The file says Word 2013's rules, under which `w:tblInd` is the
-            // table's edge: its left padding left of its text.
-            let pad_left = doc.table_padding.get(&tc0.table).copied().unwrap_or_default().left_pt;
+            // Under Word 2013's rules `w:tblInd` is the table's edge, its
+            // left padding left of its text; under older ones, its text.
+            let pad_left = if modern { doc.table_padding.get(&tc0.table).copied().unwrap_or_default().left_pt } else { 0.0 };
             tbl.set_indent(rdocx::Length::pt(doc.table_indent.get(&tc0.table).copied().unwrap_or(0.0) - pad_left));
             // A table is written with the rules it is drawn with: a 0.5pt
             // grid (rdocx writes none, and Word and Writer drew a Letters
