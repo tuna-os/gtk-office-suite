@@ -213,6 +213,11 @@ pub struct ImageAnchor {
     /// opaque pixels, as Writer traces a picture's automatic contour.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub contour: bool,
+    /// The room kept between it and the text beside it, left and right,
+    /// in EMU: Word's `distL`/`distR`, ODF's graphic `fo:margin-left`/
+    /// `fo:margin-right`. None is Word's default, 0.125in a side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_emu: Option<(u32, u32)>,
 }
 
 /// How text flows around a floating picture or text box.

@@ -1106,6 +1106,38 @@ fn paragraphs_beside_a_parallel_picture_are_set_beside_it() {
     }
 }
 
+/// The room kept beside a picture is the file's own (`ImageAnchor::gap_emu`,
+/// ODF's `fo:margin`, Word's `distL`/`distR`), Word's 9pt only where it
+/// gives none; and a line whose top meets the picture's foot still sits
+/// beside it, as Writer sets it (render-lab `letters/floating-image-gap`:
+/// three 24pt lines beside a 72pt picture with no margin, and the fourth).
+#[test]
+fn text_beside_a_picture_keeps_its_own_room_and_meets_its_foot() {
+    use crate::model::{AnchorFrame, ImageAnchor, Wrap};
+    let firsts = |gap: Option<(u32, u32)>, lines: usize| -> Vec<(f64, f64)> {
+        let mut d = doc_of(lines + 1, "text");
+        d.paragraphs[0].runs.push(Run {
+            text: String::new(),
+            style: crate::model::RunStyle {
+                image: Some("/nonexistent.png".into()),
+                // Exactly four lines tall.
+                image_extent_emu: Some((2 * 914_400, (4.0 * LINE * 12_700.0).round() as u64)),
+                image_anchor: Some(ImageAnchor { h_from: AnchorFrame::Margin, v_from: AnchorFrame::Text, wrap: Wrap::Parallel, gap_emu: gap, ..Default::default() }),
+                ..Default::default()
+            },
+        });
+        let t = lay(&d);
+        line_items(&t.pages[0]).iter().filter(|l| l.1 == 0).map(|l| (l.2, l.3)).collect()
+    };
+    let lines = firsts(Some((0, 0)), 6);
+    let xs: Vec<f64> = lines.iter().map(|l| l.0).collect();
+    // Four lines beside it, the fifth (its top at the foot) too, then back.
+    assert_eq!(xs, [216.0, 216.0, 216.0, 216.0, 216.0, 72.0, 72.0], "{lines:?}");
+    let wide = firsts(Some((0, 228_600)), 1);
+    assert_eq!(wide[0].0, 72.0 + 144.0 + 18.0, "its right margin, 0.25in: {wide:?}");
+    assert_eq!(firsts(None, 1)[0].0, 72.0 + 144.0 + 9.0, "Word's 9pt without one");
+}
+
 /// Text wrapped top and bottom starts below the picture, and so does text
 /// with too little room beside one set to wrap parallel: the anchoring
 /// paragraph's own text too, as Writer moves it, while the picture stays
