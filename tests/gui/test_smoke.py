@@ -5629,14 +5629,23 @@ class TablesSheetStructureSmoke(TablesCellEntryMixin, BaseGUITestCase):
         self._select("A1")
         # A jump leaves the keyboard in fx; Escape gives it back to the grid.
         rawinput.keyCombo("Escape")
+        # A popover opened under the parked Xvfb pointer moves focus to the item
+        # beneath it (the soak shuffles journeys, so that spot differs per run),
+        # and Return then ran another command (#2279). Park the pointer clear of
+        # the window first.
+        rawinput.absoluteMotion(2, 2)
         rawinput.keyCombo("<Shift>F10")
         # GTK 4.14 gives a popover menu's items no accessible names, so the
-        # menu is checked by its fourteen items and used as the keyboard does:
-        # it opens on its first item, Insert Rows Above, and Return runs it.
-        self.wait_until(
-            lambda: len(self.app.findChildren(lambda n: n.roleName == "menu item" and n.showing)),
-            lambda n: n == 14, description="the cells' context menu and its fourteen commands")
-        rawinput.keyCombo("Return")
+        # menu is checked by its fourteen items, and the first of them, Insert
+        # Rows Above, is the topmost. It is activated through AT-SPI, not by
+        # where the keyboard focus happens to sit.
+        def menu_items():
+            return self.app.findChildren(lambda n: n.roleName == "menu item" and n.showing)
+        items = self.wait_until(
+            menu_items, lambda ns: len(ns) == 14,
+            description="the cells' context menu and its fourteen commands")
+        items = sorted(items, key=lambda n: n.position[1])
+        items[0].do_action(0)
         self._wait_cells(lambda c: c.get((1, 0), ("",))[0] == "head", "Insert Rows Above to move A1 down a row")
 
     def test_inserting_and_deleting_lines_rewrites_formulas_and_undo_restores(self):

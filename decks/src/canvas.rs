@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use decks_core::engine::{BackgroundPicture, Slide, SlideObject, MasterSlide};
 use decks_core::engine::Run;
+use decks_core::engine::VertAlign;
 
 // ── Image loading with cache ─────────────────────────────────────────
 
@@ -80,9 +81,24 @@ pub fn draw_background_picture(cr: &cairo::Context, picture: &BackgroundPicture,
     if painted { mean_rgb(&picture.path, &surf) } else { None }
 }
 
+/// The most pixels a picture may have to be decoded: about 134 MP, a 16384
+/// by 8192 image, which is 512 MiB as RGBA. A 60 KB file can claim far more
+/// (one bit a pixel, deflated), so the size in its header is read first.
+const MAX_PICTURE_PIXELS: u64 = 16384 * 8192;
+
+/// Whether the raster picture at `path` is small enough to decode. A file
+/// whose header cannot be read is left to the decoders to refuse.
+fn within_pixel_limit(path: &str) -> bool {
+    let dims = image::ImageReader::open(path).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.into_dimensions().ok());
+    dims.is_none_or(|(w, h)| u64::from(w) * u64::from(h) <= MAX_PICTURE_PIXELS)
+}
+
 pub fn load_image(path: &str) -> Option<cairo::ImageSurface> {
     let cached = IMAGE_CACHE.with(|cache| cache.borrow().get(path).cloned());
     if let Some(surf) = cached { return Some(surf); }
+    // An SVG has no header the image crate reads, so it passes: `load_svg`
+    // rasterises it to a size of its own choosing.
+    if !within_pixel_limit(path) { return None; }
     if path.ends_with(".png") {
         if let Ok(mut file) = std::fs::File::open(path) {
             if let Ok(surf) = cairo::ImageSurface::create_from_png(&mut file) {
@@ -427,8 +443,19 @@ pub fn document_font_description(
     let mut desc = pango::FontDescription::new();
     desc.set_family(master_font_family(master));
     desc.set_absolute_size(base_pt * 96.0 / 72.0 * pango::SCALE as f64);
+    // Text is drawn at the font's text optical size, as Impress and
+    // PowerPoint draw it. Left unset, pango sets a variable font's `opsz`
+    // axis to the size the text is drawn at, so Adwaita Sans (the GNOME
+    // runtime's Segoe UI) took its tighter display cut above 14 pt: a 48 pt
+    // title came out 6% narrower than Impress's and kept on one line a title
+    // Impress wraps (the CNSC roundtable deck). 14 is the default of the
+    // runtime's variable faces; fonts with no `opsz` axis ignore it.
+    desc.set_variations(Some(TEXT_OPTICAL_SIZE));
     desc
 }
+
+/// The `opsz` slide text is drawn at, whatever its size.
+pub const TEXT_OPTICAL_SIZE: &str = "opsz=14";
 
 /// Put a text box's content into `layout`, styled run by run.
 ///
@@ -497,12 +524,30 @@ pub fn set_styled_text(
         }
         // The exact size where the reader kept one (a 19 pt run on a
         // 13.33-inch deck is 14.25 pt here, not the 14.5 its half points say).
-        if let Some(pt) = run.style.size_pt() {
-            let pt = pt * scale;
-            add(pango::AttrSize::new_size_absolute(
-                (pt * 96.0 / 72.0 * pango::SCALE as f64) as i32,
-            )
-            .into());
+        // A superscript or subscript run is drawn as Impress draws one
+        // from a pptx: at 58% of its size (`DFLT_ESC_PROP`), raised a
+        // third of that size or lowered a quarter of it. Drawn full size, a data table's
+        // superscript labels were too big for their boxes and wrapped
+        // (dashboard-overpayment-project-2019's "CIRN / AC").
+        let full = run.style.size_pt().map(|pt| pt * scale * 96.0 / 72.0 * pango::SCALE as f64).or_else(|| base_size(layout));
+        match (run.style.vert_align, full) {
+            (Some(v), Some(full)) => {
+                add(pango::AttrSize::new_size_absolute((full * ESCAPED_SIZE) as i32).into());
+                let rise = match v {
+                    VertAlign::Superscript => SUPERSCRIPT_RISE,
+                    VertAlign::Subscript => -SUBSCRIPT_DROP,
+                };
+                add(pango::AttrInt::new_rise((full * rise) as i32).into());
+            }
+            _ => {
+                if let Some(pt) = run.style.size_pt() {
+                    let pt = pt * scale;
+                    add(pango::AttrSize::new_size_absolute(
+                        (pt * 96.0 / 72.0 * pango::SCALE as f64) as i32,
+                    )
+                    .into());
+                }
+            }
         }
         // The run's own colour. The readers have always stored it (pptx
         // a:rPr solidFill, odp fo:color) and the writers write it back,
@@ -515,6 +560,25 @@ pub fn set_styled_text(
     hang_trailing_spaces(&attrs, &buf);
     layout.set_text(&buf);
     layout.set_attributes(Some(&attrs));
+}
+
+/// A superscript's or subscript's size, as a share of its run's
+/// (Impress's `DFLT_ESC_PROP`, which its pptx import gives every shifted
+/// run), and how far each is raised or lowered, as a share of the full
+/// size. Impress shifts a run as far as its `baseline` says; the model
+/// keeps only the direction, so these are the shifts PowerPoint's own
+/// superscript and subscript come close to (a third up; its subscript's
+/// `baseline="-25000"`, which the writer writes, down).
+const ESCAPED_SIZE: f64 = 0.58;
+const SUPERSCRIPT_RISE: f64 = 0.33;
+const SUBSCRIPT_DROP: f64 = 0.25;
+
+/// The layout's base font size in absolute Pango units (device pixels
+/// times `pango::SCALE`), for a run that has no size of its own.
+fn base_size(layout: &pango::Layout) -> Option<f64> {
+    let desc = layout.font_description()?;
+    let size = f64::from(desc.size());
+    (size > 0.0).then(|| if desc.is_size_absolute() { size } else { size * 96.0 / 72.0 })
 }
 
 /// Spaces that end a paragraph take no room: PowerPoint and Impress let
@@ -983,16 +1047,18 @@ pub fn draw_object(
                     reversed: chart.reversed,
                     percent: chart.percent,
                     text_color: chart.text_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
-                    // Hundredths of a point; the chart is drawn in the
-                    // slide's own units, which are points.
-                    text_px: chart.text_size.map(|v| v as f64 / 100.0),
+                    // Hundredths of a point on the model's slide (the
+                    // reader scaled the file's), in the model's units
+                    // of 96 to the inch.
+                    text_px: chart.text_size.map(|v| v as f64 / 100.0 * 96.0 / 72.0),
                     series_colors: &series_colors,
                     gap: chart.gap.map(f64::from),
                     hide_category_axis: chart.hide_category_axis,
                     title: chart.title.as_ref().map(|t| t.text.as_str()),
-                    title_px: chart.title.as_ref().and_then(|t| t.size).map(|v| v as f64 / 100.0),
+                    title_px: chart.title.as_ref().and_then(|t| t.size).map(|v| v as f64 / 100.0 * 96.0 / 72.0),
                     title_bold: chart.title.as_ref().is_some_and(|t| t.bold),
                     title_color: chart.title.as_ref().and_then(|t| t.color).map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
+                    label_texts: &chart.label_texts,
                 };
                 suite_common::charts::draw_chart_with(cr, &categories, &series, chart.kind, w, h, &opts);
             } else {
@@ -2093,6 +2159,33 @@ mod font_tests {
         assert_eq!((fam[0].start_index(), fam[0].end_index()), (6, 11));
     }
 
+    /// A superscript or subscript run is drawn as Impress draws one: at
+    /// 58% of its size, raised a third of its size or lowered a quarter,
+    /// whether it states its size or takes the layout's.
+    #[test]
+    fn a_shifted_run_is_drawn_smaller_and_raised_or_lowered() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let px = |pt: f64| pt * 96.0 / 72.0 * pango::SCALE as f64;
+        for (own, base) in [(Some(20), None), (None, Some(10.0))] {
+            let layout = pangocairo::functions::create_layout(&cr);
+            if let Some(pt) = base {
+                let mut desc = pango::FontDescription::from_string("Sans");
+                desc.set_size((pt * pango::SCALE as f64) as i32);
+                layout.set_font_description(Some(&desc));
+            }
+            let style = |v| RunStyle { font_size_hp: own, vert_align: Some(v), ..Default::default() };
+            let runs = vec![Run { text: "up".into(), style: style(VertAlign::Superscript) }, Run { text: "down".into(), style: style(VertAlign::Subscript) }];
+            set_styled_text(&layout, "updown", &runs, 1.0);
+            let attrs = layout.attributes().expect("attributes set").attributes();
+            let full = px(own.map_or(10.0, |hp| f64::from(hp) / 2.0));
+            let sizes: Vec<i32> = attrs.iter().filter(|a| a.type_() == pango::AttrType::AbsoluteSize).map(|a| a.downcast_ref::<pango::AttrSize>().unwrap().size()).collect();
+            assert_eq!(sizes, [(full * 0.58) as i32; 2], "{own:?} {base:?}");
+            let rises: Vec<i32> = attrs.iter().filter(|a| a.type_() == pango::AttrType::Rise).map(|a| a.downcast_ref::<pango::AttrInt>().unwrap().value()).collect();
+            assert_eq!(rises, [(full * 0.33) as i32, (full * -0.25) as i32], "{own:?} {base:?}");
+        }
+    }
+
     /// A run in capitals or small capitals is drawn so, whatever case it
     /// is typed in: "lower" under `cap="all"` takes the width of "LOWER",
     /// and under `cap="small"` more than the lower case and less than the
@@ -2225,6 +2318,16 @@ mod font_tests {
         let desc = document_font_description(Some(&m), 18.0);
         assert_eq!(desc.family().map(|f| f.to_string()).as_deref(), Some("Segoe UI Semilight"));
         assert_eq!(desc.weight(), pango::Weight::Normal);
+    }
+
+    /// A variable font's optical size stays at its text cut at every
+    /// size, as in Impress, rather than following the size it is drawn at.
+    #[test]
+    fn the_description_pins_the_text_optical_size() {
+        for pt in [12.0, 48.0] {
+            let desc = document_font_description(None, pt);
+            assert_eq!(desc.variations().map(|v| v.to_string()).as_deref(), Some(TEXT_OPTICAL_SIZE));
+        }
     }
 
     #[test]
@@ -2432,5 +2535,40 @@ mod handle_tests {
         let (tx, ty) = at(380.0, 150.0, cw, ch);
         assert_eq!(hit_test_handles(&obj, tx, ty + 7.5, cw, ch), Some(SelectionHandle::TopCenter));
         assert_eq!(hit_test_handles(&obj, tx, ty + 8.5, cw, ch), None);
+    }
+
+    /// A PNG of 60 KB can name 22,000 by 22,000 pixels. Its header is read
+    /// before any decoder allocates for it, and the picture is refused.
+    #[test]
+    fn a_picture_that_claims_too_many_pixels_is_not_decoded() {
+        use crate::canvas::{load_image, within_pixel_limit};
+        fn chunk(kind: &[u8], data: &[u8]) -> Vec<u8> {
+            let mut crc = 0xffff_ffffu32;
+            for b in kind.iter().chain(data) {
+                crc ^= u32::from(*b);
+                for _ in 0..8 {
+                    crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
+                }
+            }
+            let mut out = (data.len() as u32).to_be_bytes().to_vec();
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            out.extend_from_slice(&(!crc).to_be_bytes());
+            out
+        }
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&22_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&22_000u32.to_be_bytes());
+        ihdr.extend_from_slice(&[1, 0, 0, 0, 0]); // 1 bit, greyscale
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(chunk(b"IHDR", &ihdr));
+        png.extend(chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]));
+        png.extend(chunk(b"IEND", &[]));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("huge.png");
+        std::fs::write(&path, &png).unwrap();
+        let path = path.to_str().unwrap();
+        assert!(!within_pixel_limit(path));
+        assert!(load_image(path).is_none());
     }
 }

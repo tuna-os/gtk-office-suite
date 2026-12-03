@@ -114,6 +114,10 @@ const FIRST: &str = "first";
 const PAGE: &str = "page";
 const OBJ: &str = "obj";
 const PARA: &str = "p";
+/// How many updates may wait for ones they follow. Each is given to the dry
+/// run of every later update, so a peer must not be able to grow the list
+/// without end; one more is refused.
+const MAX_WAITING: usize = 256;
 
 /// What the encoding does not replicate (see the module docs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,11 +206,12 @@ enum Attr {
     Caps,
     Spacing,
     Position,
+    Scale,
 }
 
 /// Every attribute, in a fixed order.
 fn attrs() -> impl Iterator<Item = Attr> {
-    MarkKey::ALL.into_iter().map(Attr::Key).chain([Attr::Regular, Attr::Upright, Attr::Kerned, Attr::Caps, Attr::Spacing, Attr::Position])
+    MarkKey::ALL.into_iter().map(Attr::Key).chain([Attr::Regular, Attr::Upright, Attr::Kerned, Attr::Caps, Attr::Spacing, Attr::Position, Attr::Scale])
 }
 
 fn json<T: Serialize>(value: &T) -> Result<String, CollabError> {
@@ -241,6 +246,7 @@ impl Attr {
             Attr::Caps => "caps",
             Attr::Spacing => "spacing",
             Attr::Position => "position",
+            Attr::Scale => "scale",
         }
     }
 
@@ -291,6 +297,7 @@ impl Attr {
             Attr::Caps => flag(style.caps),
             Attr::Spacing => style.letter_spacing_tw.map(|tw| LoroValue::I64(i64::from(tw))),
             Attr::Position => style.position_hp.map(|hp| LoroValue::I64(i64::from(hp))),
+            Attr::Scale => style.text_scale_pct.map(|pct| LoroValue::I64(i64::from(pct))),
         })
     }
 
@@ -337,6 +344,7 @@ impl Attr {
             Attr::Caps => style.caps = flag()?,
             Attr::Spacing => style.letter_spacing_tw = Some(i32::try_from(int()?).map_err(|_| wrong("a spacing"))?),
             Attr::Position => style.position_hp = Some(i32::try_from(int()?).map_err(|_| wrong("a position"))?),
+            Attr::Scale => style.text_scale_pct = Some(u16::try_from(int()?).map_err(|_| wrong("a scale"))?),
         }
         Ok(())
     }
@@ -529,6 +537,11 @@ pub struct Replica {
     /// The picture paths this side put into the document itself (module
     /// docs, Pictures). A path a peer's update brings is not one of them.
     pictures: HashSet<String>,
+    /// The updates that wait inside `doc` for ones they follow, as they
+    /// came. A fork of `doc` does not carry what waits, so the dry run of
+    /// a later update gives them to its fork again
+    /// ([`Replica::import_updates`]). At most [`MAX_WAITING`].
+    waiting: Vec<Vec<u8>>,
 }
 
 impl Replica {
@@ -537,7 +550,7 @@ impl Replica {
         doc.config_text_style(style_config());
         let text = doc.get_text(BODY);
         let meta = doc.get_map(DOC);
-        Ok(Replica { doc, text, meta, pictures: HashSet::new() })
+        Ok(Replica { doc, text, meta, pictures: HashSet::new(), waiting: Vec::new() })
     }
 
     /// `paragraphs` as this side may hold them: a picture whose path this
@@ -665,6 +678,11 @@ impl Replica {
     /// object with its run, nothing the encoding refuses. On any error the
     /// replica is exactly as it was.
     ///
+    /// An update that waits is part of the dry run of the update that lets
+    /// it in: the fork is given every waiting update first, so it applies
+    /// what the live document would apply. When that is refused, the update
+    /// that would let it in is refused with it.
+    ///
     /// The paragraphs are not touched: the report says what text moved
     /// ([`ImportReport::edits`]), [`ImportReport::rebase`] moves the undo
     /// history over it, and [`Replica::rebuild`] builds the document the
@@ -674,13 +692,29 @@ impl Replica {
         LoroDoc::decode_import_blob_meta(updates, true).map_err(decode_error)?;
         self.doc.commit();
         let probe = self.doc.fork();
+        // What waits in the live document is not in its fork. Without it the
+        // fork would read only this update, and the live document would then
+        // apply the waiting ones unread.
+        for waiting in &self.waiting {
+            probe.import(waiting).map_err(decode_error)?;
+        }
         let (tape, _subscription) = watch(&probe);
         let status = probe.import(updates).map_err(decode_error)?;
         let mut report = std::mem::take(&mut *tape.lock().unwrap_or_else(PoisonError::into_inner));
         read_view(&probe.get_text(BODY), &probe.get_map(DOC))?;
+        let waits = |status: &loro::ImportStatus| status.pending.as_ref().is_some_and(|range| !range.is_empty());
+        report.pending = waits(&status);
+        if report.pending && self.waiting.len() >= MAX_WAITING {
+            return Err(CollabError::Invalid(format!("{MAX_WAITING} updates already wait for ones they follow")));
+        }
         self.doc.import(updates).map_err(decode_error)?;
+        // The fork now holds this update too: an update it takes in whole no
+        // longer waits.
+        self.waiting.retain(|waiting| probe.import(waiting).is_ok_and(|status| waits(&status)));
+        if report.pending {
+            self.waiting.push(updates.to_vec());
+        }
         report.ops = status.success.iter().map(|(_, &(from, to))| usize::try_from(to - from).unwrap_or(0)).sum();
-        report.pending = status.pending.is_some_and(|range| !range.is_empty());
         Ok(report)
     }
 

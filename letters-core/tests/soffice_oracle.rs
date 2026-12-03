@@ -1967,7 +1967,18 @@ fn floating_pictures_keep_their_placement_through_writer_both_ways() {
         for (r, w) in read.iter().zip(&want) {
             // Writer stores lengths in hundredths of a millimetre.
             assert!(r.x_emu.abs_diff(w.x_emu) <= 360 && r.y_emu.abs_diff(w.y_emu) <= 360, "{how}: {r:?} for {w:?}");
-            assert_eq!(ImageAnchor { x_emu: w.x_emu, y_emu: w.y_emu, ..*r }, *w, "{how}");
+            // The room beside a picture text wraps beside (the only wrap it
+            // matters to): Word's 9pt a side where the model has none, to
+            // the same hundredth of a millimetre; except that Writer zeroes
+            // the side facing the margin a picture is aligned against, where
+            // Word keeps no room either.
+            let (want_l, want_r) = w.gap_emu.unwrap_or((114_300, 114_300));
+            let (got_l, got_r) = r.gap_emu.unwrap_or((114_300, 114_300));
+            let side = |got: u32, want: u32, outer: bool| got.abs_diff(want) <= 360 || (outer && got == 0);
+            if w.wrap == Wrap::Parallel {
+                assert!(side(got_l, want_l, w.h_align == Some(AnchorAlign::Start)) && side(got_r, want_r, w.h_align == Some(AnchorAlign::End)), "{how}: room {:?} for {:?}", r.gap_emu, w.gap_emu);
+            }
+            assert_eq!(ImageAnchor { x_emu: w.x_emu, y_emu: w.y_emu, gap_emu: w.gap_emu, ..*r }, *w, "{how}");
         }
     };
 
@@ -2202,7 +2213,9 @@ fn floating_header_and_footer_lines_survive_writer_both_ways() {
     d.header_lines = vec![label(HfFloat::Top(15.0)), HfLine { alignment: Alignment::Center, ..Default::default() }];
     d.footer = Some("OFFICIAL\nOctober 2025".into());
     d.footer_lines = vec![label(HfFloat::Bottom(15.0)), HfLine::default()];
-    let close = |got: &Document, how: &str| {
+    // `shift`: how much further in the label's text stands than it was
+    // written, as LibreOffice draws the result.
+    let close = |got: &Document, how: &str, shift: f64| {
         for (name, text, lines, want_text, want_lines) in [
             ("header", &got.header, &got.header_lines, &d.header, &d.header_lines),
             ("footer", &got.footer, &got.footer_lines, &d.footer, &d.footer_lines),
@@ -2211,7 +2224,7 @@ fn floating_header_and_footer_lines_survive_writer_both_ways() {
             let floats: Vec<Option<HfFloat>> = lines.iter().map(|l| l.float).collect();
             assert_eq!(floats.len().min(2), 2, "{how}: {name} lines {lines:?}");
             match (floats[0], want_lines[0].float) {
-                (Some(HfFloat::Top(a)), Some(HfFloat::Top(b))) | (Some(HfFloat::Bottom(a)), Some(HfFloat::Bottom(b))) => assert!((a - b).abs() < 0.5, "{how}: {name} inset {a}"),
+                (Some(HfFloat::Top(a)), Some(HfFloat::Top(b))) | (Some(HfFloat::Bottom(a)), Some(HfFloat::Bottom(b))) => assert!((a - b - shift).abs() < 0.5, "{how}: {name} inset {a}"),
                 other => panic!("{how}: {name} label floats {other:?}"),
             }
             assert_eq!(lines[0].alignment, Alignment::Center, "{how}: {name} label across the page");
@@ -2221,13 +2234,18 @@ fn floating_header_and_footer_lines_survive_writer_both_ways() {
     let dir = tempfile::tempdir().unwrap();
     let docx_path = dir.path().join("float.docx");
     docx::write(&d, &docx_path).expect("write docx");
-    close(&docx::read(docx_path.to_str().unwrap()).expect("read our docx"), "our docx");
+    close(&docx::read(docx_path.to_str().unwrap()).expect("read our docx"), "our docx", 0.0);
     let _ = soffice_convert(bin, &docx_path, "odt").ok();
     let odt_path = dir.path().join("float.odt");
     assert!(odt_path.exists(), "soffice did not convert docx to odt");
-    close(&letters_core::odt::read(odt_path.to_str().unwrap()).expect("read converted odt"), "docx → Writer → odt");
+    close(&letters_core::odt::read(odt_path.to_str().unwrap()).expect("read converted odt"), "docx → Writer → odt", 0.0);
+    // Writer saves our odt's frame as a Word box aligned to the page with
+    // the frame's padding as its inset, and draws that box's text 2mm
+    // further in than the frame's (LibreOffice 24.2: the header label at
+    // 15.5pt from our odt, 21.2pt from the docx it saved), so the label
+    // comes back 2mm in: what Writer shows.
     let Some(rt) = through_lo_to_docx(&d, "float") else { return };
-    close(&rt, "odt → Writer → docx");
+    close(&rt, "odt → Writer → docx", 2.0 * 72.0 / 25.4);
 }
 
 /// Keep-lines and widow control across the format boundary, both ways:
