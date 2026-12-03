@@ -84,11 +84,15 @@ fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64, f64, 
 /// `place_inner`).
 const SINGLE_LINE: f64 = 1.2;
 
-/// The largest type a paragraph sets, in pixels at the drawing's scale:
-/// its runs' sizes, the run its break was written in when it is empty,
-/// and the box's own size where a run has none.
-fn paragraph_size_px(
+/// The largest type a paragraph's first line sets, in pixels at the
+/// drawing's scale: the sizes of the runs in `line` (byte offsets into the
+/// paragraph's text), the run its break was written in when it is empty,
+/// and the box's own size where a run has none. A title whose small first
+/// line breaks to a large second one is spaced from the small line, as
+/// Pango scales the lines after it by their own heights.
+fn first_line_size_px(
     para: &[Run],
+    line: std::ops::Range<usize>,
     end_run: Option<&decks_core::engine::RunStyle>,
     lead: Option<&decks_core::engine::RunStyle>,
     desc: &pango::FontDescription,
@@ -99,7 +103,15 @@ fn paragraph_size_px(
         if desc.is_size_absolute() { size } else { size * 96.0 / 72.0 }
     };
     let px = |s: &decks_core::engine::RunStyle| s.size_pt().map_or(base, |pt| pt * text_scale * 96.0 / 72.0);
-    let sizes: Vec<f64> = para.iter().filter(|r| !r.text.is_empty()).map(|r| px(&r.style)).collect();
+    let mut at = 0;
+    let mut sizes = Vec::new();
+    for r in para {
+        let span = at..at + r.text.len();
+        at = span.end;
+        if !r.text.is_empty() && span.start < line.end.max(line.start + 1) && span.end > line.start {
+            sizes.push(px(&r.style));
+        }
+    }
     if sizes.is_empty() {
         end_run.or(para.first().map(|r| &r.style)).or(lead).map_or(base, px)
     } else {
@@ -209,7 +221,11 @@ fn place_inner(
         // Pango's own pitch is the font's ascent and descent, 1.12 of the
         // size for Arial, and the pay-centre deck's 36 pt outline drew
         // 54 px apart where Impress draws 57.5 (#1584).
-        let size_px = paragraph_size_px(para, st.end_run.as_ref(), lead.get(i).and_then(|r| r.as_ref()), desc, text_scale);
+        let first_line = layout.line_readonly(0).map_or(0..usize::MAX, |l| {
+            let start = l.start_index().max(0) as usize;
+            start..start + l.length().max(0) as usize
+        });
+        let size_px = first_line_size_px(para, first_line, st.end_run.as_ref(), lead.get(i).and_then(|r| r.as_ref()), desc, text_scale);
         let ascent = layout.baseline() as f64 / pango::SCALE as f64;
         let exact = matches!(st.line_spacing, Some(decks_core::engine::Spacing::Units(_)));
         let (top, first_h) = if exact || line_h <= 0.0 || size_px <= 0.0 {
@@ -236,19 +252,18 @@ fn place_inner(
             let font_line = layout.line_readonly(0).map_or(0, |l| l.height()) as f64 / pango::SCALE as f64;
             let font_line = if font_line > 0.0 { font_line } else { line_h };
             layout.set_line_spacing((fraction * single / font_line) as f32);
-            // More than single goes above the first line, as PowerPoint
-            // and Impress give it the same pitch: a paragraph at 130%
-            // stands 30% of a line further from the one before it (the
-            // CNSC deck's outline). Less than single leaves the first
-            // line whole, as Impress measures it: a title at 90% on three
-            // lines is 2.8 lines tall, and taking a tenth off its first
-            // line made the pay-centre deck's title fit unshrunk. A
-            // shrunk box's reduction still comes off it.
-            let whole = single * fraction.max(1.0);
+            // The first line takes the same pitch: more than single goes
+            // above it, as a paragraph at 130% stands 30% of a line further
+            // from the one before it (the CNSC deck's outline), and less
+            // than single comes off above it. Impress lifts a 36 pt line at
+            // 90% by 4.9 pt and at 80% by 8.3 pt (a tenth and a fifth of
+            // its 43.2 pt line are 4.3 and 8.6); the ethical-review deck's
+            // title at 90% drew 6 px low when the first line was left whole.
+            // A shrunk box's reduction comes off it likewise.
+            let whole = single * fraction;
             let baseline = whole - (SINGLE_LINE - 1.0) * size_px;
-            (baseline - ascent, whole - reduction * single)
+            (baseline - ascent, whole)
         };
-        let top = top.max(0.0);
         // Space above the first paragraph is not drawn: the inset is the
         // box's top margin, as PowerPoint lays it out.
         if i > 0 {
@@ -572,6 +587,49 @@ mod tests {
             let third = baseline(&placed[1], 0);
             assert!((third - second - 48.0).abs() < 0.5, "{family}: so is the next paragraph's: {}", third - second);
         }
+    }
+
+    /// Below single spacing the first line is lifted too: at 80% a 40 px
+    /// line's baseline is 0.8 × 48 − 8 = 30.4 px down and the next 38.4 px
+    /// on, as Impress sets a pptx paragraph at 80%.
+    #[test]
+    fn less_than_single_spacing_lifts_the_first_line_too() {
+        use decks_core::engine::Spacing;
+        let mut d = pango::FontDescription::from_string("DejaVu Sans");
+        d.set_absolute_size(40.0 * pango::SCALE as f64);
+        let para = ParaStyle { line_spacing: Some(Spacing::Lines(0.8)), ..Default::default() };
+        let body = TextBody { paras: vec![para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let text = format!("One{}Two", decks_core::engine::LINE_BREAK);
+        let placed = place(&ctx(), &text, &runs(&text), &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d);
+        let mut iter = placed[0].layout.iter();
+        let first = placed[0].y + iter.baseline() as f64 / pango::SCALE as f64;
+        iter.next_line();
+        let second = placed[0].y + iter.baseline() as f64 / pango::SCALE as f64;
+        assert!((first - 30.4).abs() < 0.5, "{first}");
+        assert!((second - first - 38.4).abs() < 0.5, "{}", second - first);
+    }
+
+    /// A title whose small first line breaks to a large one is spaced by
+    /// each line's own size: 20 px then 40 px type stand 1.2 × 40 apart
+    /// (baseline to baseline, near enough), not stretched by the larger
+    /// size from the smaller line's height (the quarterly-update deck's
+    /// title, #1584).
+    #[test]
+    fn a_small_first_line_is_spaced_by_its_own_size() {
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let small = RunStyle { font_size_hp: Some(30), ..Default::default() };
+        let big = RunStyle { font_size_hp: Some(60), ..Default::default() };
+        let br = decks_core::engine::LINE_BREAK;
+        let runs = vec![Run { text: format!("Small{br}"), style: small }, Run { text: "Big".into(), style: big }];
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        // 15 pt and 30 pt at scale 1: 20 px and 40 px.
+        let placed = place(&ctx(), &text, &runs, &body, (0.0, 0.0, 380.0, 380.0), 1.0, &desc());
+        let mut iter = placed[0].layout.iter();
+        let first = placed[0].y + iter.baseline() as f64 / pango::SCALE as f64;
+        iter.next_line();
+        let second = placed[0].y + iter.baseline() as f64 / pango::SCALE as f64;
+        assert!((first - 20.0).abs() < 0.5, "the first baseline is its own size down: {first}");
+        assert!(second - first < 1.2 * 40.0 + 2.0 && second - first > 40.0, "{}", second - first);
     }
 
     /// A break that ends the paragraph opens an empty line as tall as the
