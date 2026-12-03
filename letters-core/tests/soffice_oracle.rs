@@ -1967,7 +1967,18 @@ fn floating_pictures_keep_their_placement_through_writer_both_ways() {
         for (r, w) in read.iter().zip(&want) {
             // Writer stores lengths in hundredths of a millimetre.
             assert!(r.x_emu.abs_diff(w.x_emu) <= 360 && r.y_emu.abs_diff(w.y_emu) <= 360, "{how}: {r:?} for {w:?}");
-            assert_eq!(ImageAnchor { x_emu: w.x_emu, y_emu: w.y_emu, ..*r }, *w, "{how}");
+            // The room beside a picture text wraps beside (the only wrap it
+            // matters to): Word's 9pt a side where the model has none, to
+            // the same hundredth of a millimetre; except that Writer zeroes
+            // the side facing the margin a picture is aligned against, where
+            // Word keeps no room either.
+            let (want_l, want_r) = w.gap_emu.unwrap_or((114_300, 114_300));
+            let (got_l, got_r) = r.gap_emu.unwrap_or((114_300, 114_300));
+            let side = |got: u32, want: u32, outer: bool| got.abs_diff(want) <= 360 || (outer && got == 0);
+            if w.wrap == Wrap::Parallel {
+                assert!(side(got_l, want_l, w.h_align == Some(AnchorAlign::Start)) && side(got_r, want_r, w.h_align == Some(AnchorAlign::End)), "{how}: room {:?} for {:?}", r.gap_emu, w.gap_emu);
+            }
+            assert_eq!(ImageAnchor { x_emu: w.x_emu, y_emu: w.y_emu, gap_emu: w.gap_emu, ..*r }, *w, "{how}");
         }
     };
 

@@ -1421,7 +1421,8 @@ fn shape_beside_floats(flow: &mut Flow, para: &Paragraph, col_w: f64, opts: &Lay
         .filter_map(|(run, x, y, w, h)| {
             run.style.image_anchor.filter(|a| a.wrap != Wrap::None && !a.behind).map(|a| {
                 let contour = run.style.image.as_deref().filter(|_| a.contour && run.style.text_box.is_none()).and_then(contour_of);
-                WrapBox { x0: x, y0: y, x1: x + w, y1: y + h, wrap: a.wrap, contour }
+                let (gap_l, gap_r) = a.gap_emu.map_or((WRAP_GAP_PT, WRAP_GAP_PT), |(l, r)| (f64::from(l) / EMU_PER_PT, f64::from(r) / EMU_PER_PT));
+                WrapBox { x0: x, y0: y, x1: x + w, y1: y + h, wrap: a.wrap, contour, gap_l, gap_r }
             })
         })
         .collect();
@@ -1433,7 +1434,13 @@ fn shape_beside_floats(flow: &mut Flow, para: &Paragraph, col_w: f64, opts: &Lay
     let cx = flow.column_x();
     let (mut l, mut r) = (cx, cx + col_w);
     let mut below: Option<f64> = None;
-    let beside: Vec<WrapBox> = flow.wraps.iter().filter(|b| b.y0 < top + first_h && b.y1 > top && b.x1 > cx && b.x0 < cx + col_w).cloned().collect();
+    // A line that starts where an object beside it ends still sits beside
+    // it, as Writer sets it: three 24pt lines beside a 72pt picture put the
+    // fourth, whose top meets the picture's foot, beside it too (render-lab
+    // `letters/floating-image-gap`). An object text may not sit beside
+    // holds only the lines it overlaps.
+    let reaches = |b: &WrapBox| if b.wrap == Wrap::Parallel { b.y1 >= top } else { b.y1 > top };
+    let beside: Vec<WrapBox> = flow.wraps.iter().filter(|b| b.y0 < top + first_h && reaches(b) && b.x1 > cx && b.x0 < cx + col_w).cloned().collect();
     for b in &beside {
         match b.wrap {
             Wrap::TopBottom => below = Some(below.map_or(b.y1, |y: f64| y.max(b.y1))),
@@ -1442,9 +1449,9 @@ fn shape_beside_floats(flow: &mut Flow, para: &Paragraph, col_w: f64, opts: &Lay
                 // over the first line's height (none there: no limit).
                 let Some((x0, x1)) = b.across(top, top + first_h) else { continue };
                 if x0 - l >= r - x1 {
-                    r = r.min(x0 - WRAP_GAP_PT);
+                    r = r.min(x0 - b.gap_l);
                 } else {
-                    l = l.max(x1 + WRAP_GAP_PT);
+                    l = l.max(x1 + b.gap_r);
                 }
             }
             Wrap::None => {}
@@ -2139,6 +2146,10 @@ struct WrapBox {
     wrap: crate::model::Wrap,
     /// Its picture's outline, when text wraps to that (`ImageAnchor::contour`).
     contour: Option<std::sync::Arc<Contour>>,
+    /// The room kept between it and the text on its left and on its right
+    /// (`ImageAnchor::gap_emu`), in points.
+    gap_l: f64,
+    gap_r: f64,
 }
 
 impl WrapBox {
@@ -2216,8 +2227,8 @@ fn contour_of(_path: &str) -> Option<std::sync::Arc<Contour>> {
     None
 }
 
-/// The room kept between a floating object and the text beside it:
-/// Word's own 0.125in.
+/// The room kept between a floating object and the text beside it where
+/// its file gives none: Word's own 0.125in.
 const WRAP_GAP_PT: f64 = 9.0;
 /// The narrowest a paragraph is set beside a floating object; one with
 /// less room than this goes below it, as Writer and Word move it.
