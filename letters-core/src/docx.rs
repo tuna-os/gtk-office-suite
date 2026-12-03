@@ -765,6 +765,20 @@ fn read_on_this_thread(path: &str) -> Result<Document, String> {
             *lines = extras.lines;
         }
     }
+    // A box as wide as the page is the page-wide box a line without its
+    // own width gets, not one that keeps a width.
+    if let Some(page_w) = read.page.map(|p| p.width_pt) {
+        let mut all: Vec<&mut Vec<crate::model::HfLine>> = vec![&mut read.header_lines, &mut read.footer_lines];
+        for story in [&mut read.first_header, &mut read.first_footer].into_iter().flatten() {
+            all.push(&mut story.lines);
+        }
+        for line in all.into_iter().flatten() {
+            if line.float_width_pt.is_some_and(|w| w >= page_w - 1.0) {
+                line.float_width_pt = None;
+                line.float_text_alignment = Default::default();
+            }
+        }
+    }
     Ok(read)
 }
 
@@ -2679,6 +2693,11 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
     // A header or footer with pictures, aligned, or with lines of its own
     // look is written whole, its pictures in its first paragraph
     // (docx_anchors::header_footer_part).
+    // The page a box set across it is sized by: the document's, or
+    // Letter where it sets none, the page rdocx writes (as the text
+    // width above assumes). A4 here put a 595 pt box on a 612 pt page,
+    // which read back as a box keeping its own width.
+    let page_w = doc.page.map_or(612.0, |g| g.width_pt);
     for (is_header, text, pictures, alignment, lines) in [
         (true, &doc.header, &doc.header_pictures, doc.header_alignment, &doc.header_lines),
         (false, &doc.footer, &doc.footer_pictures, doc.footer_alignment, &doc.footer_lines),
@@ -2694,7 +2713,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
         if text.is_none() && pictures.is_empty() {
             continue;
         }
-        let (xml, images) = crate::docx_anchors::header_footer_part(is_header, text.as_deref().unwrap_or(""), pictures, alignment, lines, doc.page.unwrap_or_default().width_pt);
+        let (xml, images) = crate::docx_anchors::header_footer_part(is_header, text.as_deref().unwrap_or(""), pictures, alignment, lines, page_w);
         let images: Vec<(&str, &[u8], &str)> = images.iter().map(|(r, b, n)| (r.as_str(), b.as_slice(), n.as_str())).collect();
         if is_header {
             out.set_raw_header_with_images(xml.into_bytes(), &images, rdocx::HdrFtrType::Default);
@@ -2708,7 +2727,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
     // properties apart (below), and its first page the others' parts.
     if (doc.first_header.is_some() || doc.first_footer.is_some()) && sections.is_empty() {
         out.set_different_first_page(true);
-        let page_w = doc.page.unwrap_or_default().width_pt;
+
         for (is_header, first, text, pictures, alignment, lines) in [
             (true, &doc.first_header, &doc.header, &doc.header_pictures, doc.header_alignment, &doc.header_lines),
             (false, &doc.first_footer, &doc.footer, &doc.footer_pictures, doc.footer_alignment, &doc.footer_lines),

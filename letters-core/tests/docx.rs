@@ -2243,6 +2243,42 @@ fn floating_header_and_footer_lines_survive() {
     assert_eq!((&rt.header_lines, &rt.footer_lines), (&d.header_lines, &d.footer_lines));
 }
 
+/// A floating box that keeps its width, and the alignment of its text
+/// inside it, survive a save and reopen; one without a width stays
+/// page-wide (#2514).
+#[test]
+fn a_floating_boxs_width_and_text_alignment_survive() {
+    use letters_core::{Alignment, HfFloat, HfLine};
+    let mut d = Document::from_plain_text("body");
+    d.footer = Some("OFFICIAL\n{page}".into());
+    d.footer_lines = vec![
+        HfLine { alignment: Alignment::Center, float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(36.0), float_text_alignment: Alignment::Right, ..Default::default() },
+        HfLine::default(),
+    ];
+    let rt = round_trip(&d);
+    assert_eq!(rt.footer_lines, d.footer_lines);
+}
+
+/// A header line set in a table cell is written as a table and read back
+/// in that cell (#2514).
+#[test]
+fn a_header_lines_table_cell_survives() {
+    use letters_core::{Alignment, HfCell, HfLine};
+    let mut d = Document::from_plain_text("body");
+    d.header = Some("FINANCE BILL\nplain".into());
+    d.header_lines = vec![
+        HfLine { alignment: Alignment::Right, cell: Some(HfCell { left_pt: 223.2, width_pt: 129.6 }), ..Default::default() },
+        HfLine::default(),
+    ];
+    let rt = round_trip(&d);
+    assert_eq!(rt.header.as_deref(), d.header.as_deref());
+    assert_eq!(rt.header_lines, d.header_lines);
+    // A table last in the part still leaves it ending in a paragraph.
+    d.header = Some("plain\nFINANCE BILL".into());
+    d.header_lines.reverse();
+    assert_eq!(round_trip(&d).header_lines, d.header_lines);
+}
+
 /// A footer paragraph's border gaps pad it above and below, an invisible
 /// (`none`) border's too, as Writer keeps them: the questionnaire's Normal
 /// style pads every side 31pt that way, and its one empty footer line

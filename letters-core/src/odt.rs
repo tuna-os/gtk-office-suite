@@ -1517,7 +1517,7 @@ fn styles_xml(doc: &Document) -> String {
     // its top or bottom by a graphic style of its own, its text inset by
     // the style's padding. The frame's opening markup goes with the line.
     let page_w = doc.page.unwrap_or_default().width_pt;
-    let line_styles = |prefix: &str, lines: &[crate::model::HfLine], shown: bool, styles: &mut String| -> Vec<(String, Option<String>)> {
+    let line_styles = |prefix: &str, lines: &[crate::model::HfLine], shown: bool, styles: &mut String| -> Vec<HfLineMarkup> {
         if !shown {
             return Vec::new();
         }
@@ -1570,7 +1570,30 @@ fn styles_xml(doc: &Document) -> String {
                         None => format!("<draw:frame draw:style-name=\"{name}Box\" draw:name=\"{name}Box\" text:anchor-type=\"paragraph\" svg:width=\"{page_w:.2}pt\" svg:height=\"{height:.2}pt\" draw:z-index=\"0\"><draw:text-box fo:min-width=\"{page_w:.2}pt\">"),
                     }
                 });
-                (format!(" text:style-name=\"{name}\""), frame)
+                // A line set in a table cell is written as a one-row table
+                // whose spacer column and cell put its text where it was.
+                let table = line.cell.filter(|c| line.float.is_none() && c.left_pt.is_finite() && c.width_pt.is_finite() && c.width_pt > 0.0 && c.left_pt >= 0.0).map(|c| {
+                    let total = c.left_pt + c.width_pt;
+                    styles.push_str(&format!(
+                        "<style:style style:name=\"{name}Tbl\" style:family=\"table\"><style:table-properties style:width=\"{total:.2}pt\" fo:margin-left=\"0pt\" table:align=\"left\"/></style:style>\
+                         <style:style style:name=\"{name}ColA\" style:family=\"table-column\"><style:table-column-properties style:column-width=\"{:.2}pt\"/></style:style>\
+                         <style:style style:name=\"{name}ColB\" style:family=\"table-column\"><style:table-column-properties style:column-width=\"{:.2}pt\"/></style:style>\
+                         <style:style style:name=\"{name}Cell\" style:family=\"table-cell\"><style:table-cell-properties fo:padding=\"0pt\" fo:border=\"none\"/></style:style>",
+                        c.left_pt, c.width_pt
+                    ));
+                    let spacer = c.left_pt > 0.005;
+                    let mut open = format!("<table:table table:name=\"{name}Tbl\" table:style-name=\"{name}Tbl\">");
+                    if spacer {
+                        open.push_str(&format!("<table:table-column table:style-name=\"{name}ColA\"/>"));
+                    }
+                    open.push_str(&format!("<table:table-column table:style-name=\"{name}ColB\"/><table:table-row>"));
+                    if spacer {
+                        open.push_str(&format!("<table:table-cell table:style-name=\"{name}Cell\" office:value-type=\"string\"><text:p/></table:table-cell>"));
+                    }
+                    open.push_str(&format!("<table:table-cell table:style-name=\"{name}Cell\" office:value-type=\"string\">"));
+                    (open, "</table:table-cell></table:table-row></table:table>".to_string())
+                });
+                HfLineMarkup { style: format!(" text:style-name=\"{name}\""), frame, table }
             })
             .collect()
     };
@@ -1628,6 +1651,7 @@ fn styles_xml(doc: &Document) -> String {
          xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" \
          xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" \
          xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" \
+         xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" \
          xmlns:xlink=\"http://www.w3.org/1999/xlink\" \
          office:version=\"1.2\">\
          {font_faces}<office:styles>{contents}</office:styles>\
@@ -2548,7 +2572,16 @@ fn continue_numbering(paragraphs: &mut [Paragraph], top_lists: &[(usize, usize, 
 /// "Standard", else the first one declared.
 /// A header's or footer's text as its paragraphs, one a line, each in
 /// `style`; the pictures' frames sit in the first.
-fn hf_paragraphs(text: &str, style: &str, lines: &[(String, Option<String>)], pics: &str) -> String {
+/// What a header or footer line is written with: its paragraph style, the
+/// frame it floats in, and the table it is set in (its opening and closing
+/// markup around the line's paragraph).
+struct HfLineMarkup {
+    style: String,
+    frame: Option<String>,
+    table: Option<(String, String)>,
+}
+
+fn hf_paragraphs(text: &str, style: &str, lines: &[HfLineMarkup], pics: &str) -> String {
     // A floating line's frame goes in the paragraph of the next line that
     // is not (or one of its own after the last), where a reader finds it
     // ahead of that line.
@@ -2556,8 +2589,14 @@ fn hf_paragraphs(text: &str, style: &str, lines: &[(String, Option<String>)], pi
     let mut frames = String::new();
     let mut first = true;
     for (k, line) in text.split('\n').enumerate() {
-        let (style, frame) = lines.get(k).map_or((style, None), |(s, f)| (s.as_str(), f.as_deref()));
+        let (style, frame, table) = lines.get(k).map_or((style, None, None), |l| (l.style.as_str(), l.frame.as_deref(), l.table.as_ref()));
         let content = page_fields(&odf_spaces(&esc(line)));
+        if let (Some((open, close)), None) = (table, frame) {
+            // The pictures' paragraph goes ahead of the table.
+            let pics = if std::mem::take(&mut first) && !pics.is_empty() { format!("<text:p>{pics}</text:p>") } else { String::new() };
+            out.push_str(&format!("{pics}{open}<text:p{style}>{content}</text:p>{close}"));
+            continue;
+        }
         if let Some(frame) = frame {
             frames.push_str(&format!("{frame}<text:p{style}>{content}</text:p></draw:text-box></draw:frame>"));
             continue;
@@ -5783,6 +5822,22 @@ mod tests {
         let two = read_package(content, &styles("<table:table-cell table:style-name=\"Cell\"><text:p>Left</text:p></table:table-cell><table:table-cell table:style-name=\"Cell\"><text:p text:style-name=\"R\">Right</text:p></table:table-cell>"));
         assert_eq!(two.header.as_deref(), Some("Left Right"));
         assert_eq!(two.header_lines[0].cell, None, "two cells with text read across the width");
+    }
+
+    /// A header line set in a table cell is written as a table, and reads
+    /// back in the same cell (#2514).
+    #[test]
+    fn a_header_lines_table_cell_round_trips() {
+        use crate::model::{HfCell, HfLine};
+        let mut d = Document::from_plain_text("body");
+        d.header = Some("FINANCE BILL\nplain".into());
+        d.header_lines = vec![
+            HfLine { alignment: Alignment::Right, cell: Some(HfCell { left_pt: 223.2, width_pt: 129.6 }), ..Default::default() },
+            HfLine::default(),
+        ];
+        let rt = round_trip(&d);
+        assert_eq!(rt.header.as_deref(), d.header.as_deref());
+        assert_eq!(rt.header_lines, d.header_lines);
     }
 
     /// A footer label in a text frame narrower than its text keeps the
