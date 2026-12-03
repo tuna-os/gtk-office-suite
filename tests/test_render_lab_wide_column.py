@@ -101,3 +101,40 @@ def test_align_preserves_unclipped_or_ruled_sheets(tmp_path):
     _, _, scale = compare.align("tables", str(ref_path), str(ours_path))
     expected_scale = (500 / 300 + 140 / 80) / 2
     assert abs(scale - expected_scale) < 1e-6
+
+
+def test_align_cuts_our_whole_column_where_the_page_cut_it(tmp_path):
+    """A column wider than the paper prints cut at the page's right edge;
+    our capture holds all of it (#1949). Ours is cut where the rows' height
+    puts that edge, not resampled whole onto the page."""
+    import numpy as np
+    from PIL import Image
+
+    compare = _load_module("render_compare", "tools/render-lab/compare.py")
+
+    # The page: a filled bar from the margin to the paper's edge, a word above
+    # it at the right and one below at the left. Ours, at 0.9 of its
+    # size: the same, the bar running on 300 px past where the page ends.
+    ref_img = np.full((1123, 794, 3), 255, dtype=np.uint8)
+    ref_img[100:120, 700:790] = 20
+    ref_img[160:190, 72:794] = (245, 208, 169)
+    ref_img[200:212, 90:200] = 20
+    k = 0.9
+    w = int(round((794 - 72) * k))
+    ours_img = np.full((260, 40 + w + 300, 3), 255, dtype=np.uint8)
+    ours_img[:20, :] = 242
+    ours_img[:, :40] = 242
+    x = lambda px: 40 + int(round((px - 72) * k))
+    y = lambda py: 20 + 10 + int(round((py - 100) * k))
+    ours_img[y(100) : y(120), x(700) : x(790)] = 20
+    ours_img[y(160) : y(190), 40 : 40 + w + 300] = (245, 208, 169)
+    ours_img[y(200) : y(212), x(90) : x(200)] = 20
+
+    ref_path = tmp_path / "lo-cut.png"
+    ours_path = tmp_path / "A-cut.png"
+    Image.fromarray(ref_img).save(ref_path)
+    Image.fromarray(ours_img).save(ours_path)
+
+    ref_aligned, ours_aligned, scale = compare.align("tables", str(ref_path), str(ours_path))
+    assert abs(scale - k) < 0.02, scale
+    assert compare.ssim(ref_aligned, ours_aligned) >= 0.9

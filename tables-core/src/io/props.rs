@@ -416,44 +416,56 @@ fn odf_annotation(cell: &str) -> Option<String> {
 }
 
 /// xlsx stores a column width in character units of the default font's
-/// maximum digit width (MDW), and the stored number already includes the
-/// cell margin padding: Excel draws `<col width="w">` as
-/// `trunc(((256·w + trunc(128/MDW)) / 256) · MDW)` pixels. With Calibri 11's
-/// 7 px MDW that is 7·w, so the default 9.140625 is 64 px and a width of 12
-/// is 84 px. (The user-facing "8.43 characters" is w minus the padding; the
-/// file holds w.) This used to subtract the padding again, drawing every
-/// column from a foreign file 5 px narrow. The round-trip and Excel-value
-/// tests pin real numbers rather than trusting this comment.
-const PIXELS_PER_CHAR: f64 = 7.0;
+/// digit width (the stored number includes the cell padding). LibreOffice
+/// draws `<col width="w">` as w times the width of the default font's "0",
+/// kept in whole twips: Calibri 11 (Carlito) is 111 twips, 7.4 px, so 60 is
+/// 444 px; Arial 12 is 133 twips, 60 is 532 px. Measured in LibreOffice
+/// 24.2 for widths 2 to 60 in Calibri 11 and 14, Arial 10 and 12 and Times
+/// 12 (#1949). Excel's own rule (whole-pixel digits plus padding) draws the
+/// same columns about 5% narrower, which is what this reader used to do: a
+/// 119-character column came out 833 px where LibreOffice prints 880.
+const TWIPS_PER_CHAR: f64 = 111.0;
+/// Twips in a 96 dpi pixel.
+const TWIPS_PER_PIXEL: f64 = 15.0;
 /// Row heights are stored in points; 96dpi pixels are 0.75pt each.
 const POINTS_PER_PIXEL: f64 = 0.75;
 
 #[cfg(test)]
 fn width_chars_to_pixels(chars: f64) -> f64 {
-    width_chars_to_pixels_with(chars, PIXELS_PER_CHAR)
+    width_chars_to_pixels_with(chars, TWIPS_PER_CHAR)
 }
 
-fn width_chars_to_pixels_with(chars: f64, mdw: f64) -> f64 {
-    let w = chars.max(0.0);
-    ((256.0 * w + (128.0 / mdw).trunc()) / 256.0 * mdw).trunc()
+fn width_chars_to_pixels_with(chars: f64, twips_per_char: f64) -> f64 {
+    (chars.max(0.0) * twips_per_char / TWIPS_PER_PIXEL).round()
 }
 
-/// The maximum digit width in pixels of the workbook's default font: the
-/// unit every `<col width>` is measured in. Calibri 11 and Arial 10 are 7 px,
-/// Arial 11 is 8, Arial 12 is 9. Fonts we have no advance for keep 7 px (#1325).
+/// The pixel width the xlsx writer must ask for so that a column it saves
+/// reads back (here and in LibreOffice) at `px`. The writer converts by
+/// Excel's 7 px digit, the default font it writes being Calibri 11.
+pub(crate) fn xlsx_writer_pixels(px: f64) -> f64 {
+    (px * 7.0 * TWIPS_PER_PIXEL / TWIPS_PER_CHAR).round()
+}
+
+/// The width of the workbook's default font's "0" in twips: the unit every
+/// `<col width>` is measured in. Fonts we have no advance for count as
+/// Calibri 11 (#1325). The advances are LibreOffice's metric-compatible
+/// fonts' (Carlito, Liberation Sans and Serif, DejaVu Sans for Verdana),
+/// to the nearest twip. Carlito's is its hinted advance, a little under
+/// the outline's 1038/2048 em: LibreOffice measures 111 twips at 11 pt
+/// (the outline says 111.5) and 142 at 14 pt.
 fn max_digit_width(font: Option<&(String, f64)>) -> f64 {
-    let Some((family, size)) = font else { return PIXELS_PER_CHAR };
+    let Some((family, size)) = font else { return TWIPS_PER_CHAR };
     if !size.is_finite() || *size <= 0.0 {
-        return PIXELS_PER_CHAR;
+        return TWIPS_PER_CHAR;
     }
     let digit_em = match family.to_ascii_lowercase().as_str() {
-        "calibri" => 0.507,
-        "arial" | "liberation sans" | "helvetica" => 0.556,
-        "verdana" => 0.636,
+        "calibri" | "carlito" => 1037.0 / 2048.0,
+        "arial" | "liberation sans" | "helvetica" => 1139.0 / 2048.0,
+        "verdana" => 1303.0 / 2048.0,
         "times new roman" | "liberation serif" => 0.5,
-        _ => return PIXELS_PER_CHAR,
+        _ => return TWIPS_PER_CHAR,
     };
-    (size * 96.0 / 72.0 * digit_em).round().clamp(5.0, 20.0)
+    (size * 20.0 * digit_em).round().clamp(60.0, 400.0)
 }
 
 fn height_points_to_pixels(points: f64) -> f64 {
@@ -889,28 +901,32 @@ mod sheet_props_tests {
         assert!(props["Sheet2"].hidden_cols.is_empty());
     }
 
-    /// The pixel widths Excel shows for `<col width>` values any producer
-    /// writes (openpyxl stores what the user typed): the default 9.140625 is
-    /// 64 px, 12 is 84 px, 40 is 280 px. The reader used to subtract the
-    /// cell padding a second time and drew each of these 5 px narrow.
+    /// The pixel widths LibreOffice draws for `<col width>` values any
+    /// producer writes (openpyxl stores what the user typed), measured in
+    /// LibreOffice 24.2 with Calibri 11 as the default font (#1949).
     #[test]
-    fn column_widths_read_as_excel_draws_them() {
-        assert_eq!(width_chars_to_pixels(9.140625), 64.0);
-        assert_eq!(width_chars_to_pixels(12.0), 84.0);
-        assert_eq!(width_chars_to_pixels(40.0), 280.0);
+    fn column_widths_read_as_libreoffice_draws_them() {
+        for (chars, px) in [(2.0, 15.0), (5.0, 37.0), (8.43, 62.0), (10.0, 74.0), (20.0, 148.0), (40.0, 296.0), (60.0, 444.0)] {
+            assert_eq!(width_chars_to_pixels(chars), px, "{chars}");
+        }
         assert_eq!(width_chars_to_pixels(0.0), 0.0);
     }
 
+    /// Measured likewise with other default fonts: Arial 10 is 111 twips
+    /// a digit, Arial 12 133, Calibri 14 142, Times New Roman 12 120.
     #[test]
     fn column_widths_scale_with_the_workbooks_default_font() {
-        let mdw = |f: &str, s: f64| max_digit_width(Some(&(f.to_string(), s)));
-        assert_eq!(mdw("Calibri", 11.0), 7.0);
-        assert_eq!(mdw("Arial", 10.0), 7.0);
-        assert_eq!(mdw("Arial", 11.0), 8.0);
-        assert_eq!(mdw("Arial", 12.0), 9.0);
-        assert_eq!(mdw("Unknown Font", 12.0), 7.0);
-        assert_eq!(max_digit_width(None), 7.0);
-        assert_eq!(width_chars_to_pixels_with(40.0, 9.0), 360.0);
+        let tw = |f: &str, s: f64| max_digit_width(Some(&(f.to_string(), s)));
+        assert_eq!(tw("Calibri", 11.0), 111.0);
+        assert_eq!(tw("Arial", 10.0), 111.0);
+        assert_eq!(tw("Arial", 12.0), 133.0);
+        assert_eq!(tw("Calibri", 14.0), 142.0);
+        assert_eq!(tw("Times New Roman", 12.0), 120.0);
+        assert_eq!(tw("Unknown Font", 12.0), 111.0);
+        assert_eq!(max_digit_width(None), 111.0);
+        assert_eq!(width_chars_to_pixels_with(60.0, tw("Arial", 12.0)), 532.0);
+        assert_eq!(width_chars_to_pixels_with(60.0, tw("Calibri", 14.0)), 568.0);
+        assert_eq!(width_chars_to_pixels_with(60.0, tw("Times New Roman", 12.0)), 480.0);
     }
 
     #[test]
