@@ -1059,6 +1059,8 @@ pub fn draw_object(
                     title_bold: chart.title.as_ref().is_some_and(|t| t.bold),
                     title_color: chart.title.as_ref().and_then(|t| t.color).map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
                     label_texts: &chart.label_texts,
+                    legend_color: chart.legend_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
+                    legend_below: chart.legend_below,
                 };
                 suite_common::charts::draw_chart_with(cr, &categories, &series, chart.kind, w, h, &opts);
             } else {

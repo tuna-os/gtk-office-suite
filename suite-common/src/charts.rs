@@ -136,6 +136,11 @@ pub struct Options<'a> {
     /// A data label's own text by category, for the first series' points,
     /// where the file writes one in place of the value.
     pub label_texts: &'a [Option<String>],
+    /// The legend's own text colour; the chart's text colour otherwise.
+    pub legend_color: Option<(f64, f64, f64)>,
+    /// A pie's legend sits below it, its entries in rows, and the pie
+    /// takes the full width.
+    pub legend_below: bool,
 }
 
 /// As [`draw_chart_series`], laid out as `opts` asks. Stacking and labels
@@ -152,6 +157,7 @@ pub fn draw_chart_with(cr: &Context, categories: &[String], series: &[Series], k
     cr.select_font_face("Calibri", gtk4::cairo::FontSlant::Normal, gtk4::cairo::FontWeight::Normal);
     cr.set_font_size(opts.text_px.unwrap_or(CHART_TEXT_PX));
     TEXT.with(|t| t.set(opts.text_color.unwrap_or(CHART_TEXT)));
+    LEGEND_TEXT.with(|t| t.set(opts.legend_color));
     let (w, mut h) = (width, height);
     // The title first, over the plot, which takes the room below it.
     if let Some(title) = opts.title.filter(|t| !t.trim().is_empty()) {
@@ -185,6 +191,7 @@ pub fn draw_chart_with(cr: &Context, categories: &[String], series: &[Series], k
         }
     }
     TEXT.with(|t| t.set(CHART_TEXT));
+    LEGEND_TEXT.with(|t| t.set(None));
     let _ = cr.restore();
 }
 
@@ -349,6 +356,8 @@ thread_local! {
     /// The text colour of the chart being drawn: the file's, or
     /// `CHART_TEXT`. Set by `draw_chart_with`, read by `show`.
     static TEXT: std::cell::Cell<(f64, f64, f64)> = const { std::cell::Cell::new(CHART_TEXT) };
+    /// The legend's text colour: the file's legend's own, else `TEXT`.
+    static LEGEND_TEXT: std::cell::Cell<Option<(f64, f64, f64)>> = const { std::cell::Cell::new(None) };
 }
 
 /// Office's default theme accents 1 to 6, which Excel and LibreOffice give
@@ -377,6 +386,12 @@ fn text_w(cr: &Context, t: &str) -> f64 {
 
 fn show(cr: &Context, x: f64, y: f64, t: &str) {
     show_in(cr, TEXT.with(|c| c.get()), x, y, t);
+}
+
+/// A legend entry's name at (x, y), in the legend's colour.
+fn show_legend_text(cr: &Context, x: f64, y: f64, t: &str) {
+    let color = LEGEND_TEXT.with(|c| c.get()).unwrap_or_else(|| TEXT.with(|c| c.get()));
+    show_in(cr, color, x, y, t);
 }
 
 /// `t` at (x, y) in `color`.
@@ -459,7 +474,7 @@ fn draw_legend(cr: &Context, x: f64, mid: f64, entries: &[(&str, (f64, f64, f64)
                 x + 34.0
             }
         };
-        show(cr, text_x, mid + 1.0, name);
+        show_legend_text(cr, text_x, mid + 1.0, name);
     }
 }
 
@@ -801,7 +816,30 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
         return;
     }
     let color = |i: usize| opts.point_colors.get(i).copied().flatten().unwrap_or_else(|| accent(i));
-    let legend_w = if opts.no_legend { 0.0 } else { data.iter().map(|(c, _)| text_w(cr, c)).fold(0.0, f64::max) + 30.0 };
+    // A legend below flows its entries into rows across the width, the
+    // pie above them; one at the right takes a column of the widest name.
+    let below = opts.legend_below && !opts.no_legend;
+    let entry_w = |c: &str| text_w(cr, c) + 12.0 + 18.0;
+    let rows: Vec<Vec<usize>> = if below {
+        let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
+        let mut used = 0.0;
+        for (i, (c, _)) in data.iter().enumerate() {
+            let ew = entry_w(c);
+            if used + ew > w - 10.0 && !rows.last().is_some_and(Vec::is_empty) {
+                rows.push(Vec::new());
+                used = 0.0;
+            }
+            rows.last_mut().expect("a row").push(i);
+            used += ew;
+        }
+        rows
+    } else {
+        Vec::new()
+    };
+    let legend_h = if below { (rows.len() as f64 * LEGEND_ROW + 6.0).min(h * 0.5) } else { 0.0 };
+    let h_full = h;
+    let h = h - legend_h;
+    let legend_w = if opts.no_legend || below { 0.0 } else { data.iter().map(|(c, _)| text_w(cr, c)).fold(0.0, f64::max) + 30.0 };
     let plot_w = (w - legend_w - 10.0).max(1.0);
     let r = ((plot_w.min(h) - 27.0) / 2.0).max(1.0);
     let (cx, cy) = (plot_w / 2.0 + 5.0, h / 2.0);
@@ -834,6 +872,22 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
     if opts.no_legend {
         return;
     }
+    if below {
+        // Each row centred under the pie.
+        for (k, row) in rows.iter().enumerate() {
+            let row_w: f64 = row.iter().map(|&i| entry_w(data[i].0)).sum::<f64>() - 18.0;
+            let mut x = ((w - row_w) / 2.0).max(4.0);
+            let y = h_full - legend_h + 4.0 + (k as f64 + 0.5) * LEGEND_ROW + 3.0;
+            for &i in row {
+                set(cr, color(i));
+                cr.rectangle(x, y - 7.0, 8.0, 8.0);
+                cr.fill().unwrap();
+                show_legend_text(cr, x + 12.0, y + 1.0, data[i].0);
+                x += entry_w(data[i].0);
+            }
+        }
+        return;
+    }
     // The legend: one row per category, centred on the pie.
     let row = LEGEND_ROW;
     let lx = w - legend_w + 8.0;
@@ -843,7 +897,7 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
         set(cr, color(i));
         cr.rectangle(lx, y - 7.0, 8.0, 8.0);
         cr.fill().unwrap();
-        show(cr, lx + 12.0, y + 1.0, cat);
+        show_legend_text(cr, lx + 12.0, y + 1.0, cat);
     }
 }
 
@@ -1067,6 +1121,28 @@ mod tests {
         // The pie's centre with no legend: (w - 10) / 2 + 5 across, h / 2 down.
         assert_eq!(alpha((w - 10) / 2 + 5, h / 2), 0, "the hole");
         assert_eq!(alpha(1, 1), 0, "no background");
+    }
+
+    /// The staffing deck's ring: labels white, the legend's own text black
+    /// and below the ring, which then takes the chart's full width.
+    #[test]
+    fn a_pies_legend_below_in_its_own_colour() {
+        let categories: Vec<String> = ["fewer than 100", "100 to 500"].iter().map(|s| s.to_string()).collect();
+        let a = [1.0, 3.0];
+        let one = [Series { name: None, values: &a }];
+        let white = Some((1.0, 1.0, 1.0));
+        let right = Options { hole: 0.5, text_color: white, ..Options::default() };
+        let below = Options { legend_below: true, legend_color: Some((1.0, 0.0, 0.0)), ..right };
+        let mut r = draw_with(&categories, &one, ChartKind::Pie, &right);
+        let mut b = draw_with(&categories, &one, ChartKind::Pie, &below);
+        assert_eq!(count(&mut r, (0xff, 0x00, 0x00)), 0, "no legend colour of its own: the chart's");
+        assert!(count(&mut b, (0xff, 0x00, 0x00)) > 0, "the legend's names in its own colour");
+        // The ring is centred across the width with the legend below.
+        let blue = columns_with(&mut b, (0x4f, 0x81, 0xbd));
+        let red = columns_with(&mut b, (0xc0, 0x50, 0x4d));
+        let (lo, hi) = (blue.iter().chain(&red).min().copied().unwrap(), blue.iter().chain(&red).max().copied().unwrap());
+        let mid = (lo + hi) as f64 / 2.0;
+        assert!((mid - 200.0).abs() < 12.0, "centred across the width: {mid}");
     }
 
     /// A hidden value axis draws no gridlines: no grid grey anywhere.
