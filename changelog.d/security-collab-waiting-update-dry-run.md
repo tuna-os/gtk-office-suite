@@ -1,0 +1,1 @@
+- Collaboration (the `collab` feature, in no released build): an update that arrives before the one it follows is now read by the dry run before it applies, in Letters and in Tables. Sent in that order, an update the reader refuses got into the live document unread, and every later read of that replica failed (#2575).

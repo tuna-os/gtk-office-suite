@@ -289,9 +289,11 @@ pub fn save_sheets_to_xlsx_bytes(
             let w = sh.col_width(c);
             if (w - tables_core_default_col_width()).abs() > 0.5 {
                 // In pixels: the writer applies Excel's own character-width
-                // conversion, which props.rs inverts on read.
+                // conversion; props.rs reads widths as LibreOffice draws
+                // them, so the writer is asked for the width that reads
+                // back as `w`.
                 sheet
-                    .set_column_width_pixels(c as u16, w.round().max(1.0) as u32)
+                    .set_column_width_pixels(c as u16, super::props::xlsx_writer_pixels(w).max(1.0) as u32)
                     .map_err(|e| format!("Width error: {}", e))?;
             }
         }
@@ -972,7 +974,7 @@ mod tests {
             TextRun { text: "Claim Form\n".into(), font: Some(RunFont { bold: true, size: Some(14.0), ..RunFont::default() }) },
             TextRun { text: "v2.5.1".into(), font: Some(RunFont { italic: true, size: Some(10.0), family: Some("Verdana".into()), ..RunFont::default() }) },
         ];
-        sheet.rich_text.insert((0, 1), runs);
+        sheet.rich_text.insert((0, 1), runs.into());
         save_sheets_to_xlsx(&path, &[sheet]).unwrap();
 
         let (_, sheets) = crate::io::load_workbook(&path).unwrap();

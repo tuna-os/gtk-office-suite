@@ -83,6 +83,8 @@ mod imp {
     use super::*;
 
     mod info_sync;
+    mod typing;
+    mod upgrade;
 
     #[derive(Default, glib::Properties)]
     #[properties(wrapper_type = super::Room)]
@@ -646,122 +648,6 @@ mod imp {
                     error!(room_id = %self.room_id(), "Could not load whether room is direct: {error}");
                 }
             }
-        }
-
-        /// Update the tombstone for this room.
-        fn update_tombstone(&self) {
-            let matrix_room = self.matrix_room();
-
-            if !matrix_room.is_tombstoned() || self.successor_id.get().is_some() {
-                return;
-            }
-            let obj = self.obj();
-
-            if let Some(successor_id) = matrix_room
-                .tombstone_content()
-                .and_then(|room_tombstone| room_tombstone.replacement_room)
-            {
-                self.successor_id
-                    .set(successor_id)
-                    .expect("successor ID should be uninitialized");
-                obj.notify_successor_id_string();
-            }
-
-            // Try to get the successor.
-            self.update_successor();
-
-            // If the successor was not found, watch for it in the room list.
-            if self.successor.upgrade().is_none()
-                && let Some(session) = self.session.upgrade()
-            {
-                session
-                    .room_list()
-                    .add_tombstoned_room(self.room_id().to_owned());
-            }
-
-            if !self.is_tombstoned.get() {
-                self.is_tombstoned.set(true);
-                obj.notify_is_tombstoned();
-            }
-        }
-
-        /// Update the successor of this room.
-        pub(super) fn update_successor(&self) {
-            if self.category.get() == RoomCategory::Outdated {
-                return;
-            }
-
-            let Some(session) = self.session.upgrade() else {
-                return;
-            };
-            let room_list = session.room_list();
-
-            if let Some(successor) = self
-                .successor_id
-                .get()
-                .and_then(|successor_id| room_list.get(successor_id))
-            {
-                // The Matrix spec says that we should use the "predecessor" field of the
-                // m.room.create event of the successor, not the "successor" field of the
-                // m.room.tombstone event, so check it just to be sure.
-                if successor
-                    .predecessor_id()
-                    .is_some_and(|predecessor_id| predecessor_id == self.room_id())
-                {
-                    self.set_successor(&successor);
-                    return;
-                }
-            }
-
-            // The tombstone event can be redacted and we lose the successor, so search in
-            // the room predecessors of other rooms.
-            for room in room_list.iter::<super::Room>() {
-                let Ok(room) = room else {
-                    break;
-                };
-
-                if room
-                    .predecessor_id()
-                    .is_some_and(|predecessor_id| predecessor_id == self.room_id())
-                {
-                    self.set_successor(&room);
-                    return;
-                }
-            }
-        }
-
-        /// The ID of the room that was upgraded and that this one replaces, as
-        /// a string.
-        fn predecessor_id_string(&self) -> Option<String> {
-            self.predecessor_id.get().map(ToString::to_string)
-        }
-
-        /// Load the predecessor of this room.
-        fn load_predecessor(&self) {
-            let Some(event) = self.matrix_room().create_content() else {
-                return;
-            };
-            let Some(predecessor) = event.predecessor else {
-                return;
-            };
-
-            self.predecessor_id
-                .set(predecessor.room_id)
-                .expect("predecessor ID is uninitialized");
-            self.obj().notify_predecessor_id_string();
-        }
-
-        /// The ID of the successor of this room, if this room was upgraded.
-        fn successor_id_string(&self) -> Option<String> {
-            self.successor_id.get().map(ToString::to_string)
-        }
-
-        /// Set the successor of this room.
-        fn set_successor(&self, successor: &super::Room) {
-            self.successor.set(Some(successor));
-            self.obj().notify_successor();
-
-            self.set_category(RoomCategory::Outdated);
         }
 
         /// Watch changes in the members list.
@@ -1360,70 +1246,6 @@ mod imp {
                 .is_some_and(|c| c.federate)
         }
 
-        /// Start listening to typing events.
-        fn set_up_typing(&self) {
-            if self.typing_drop_guard.get().is_some() {
-                // The event handler is already set up.
-                return;
-            }
-
-            let matrix_room = self.matrix_room();
-            if matrix_room.state() != RoomState::Joined {
-                return;
-            }
-
-            let (typing_drop_guard, receiver) = matrix_room.subscribe_to_typing_notifications();
-            let stream = BroadcastStream::new(receiver);
-
-            let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
-            let fut = stream.for_each(move |typing_user_ids| {
-                let obj_weak = obj_weak.clone();
-                async move {
-                    let Ok(typing_user_ids) = typing_user_ids else {
-                        return;
-                    };
-
-                    let ctx = glib::MainContext::default();
-                    ctx.spawn(async move {
-                        spawn!(async move {
-                            if let Some(obj) = obj_weak.upgrade() {
-                                obj.imp().update_typing_list(typing_user_ids);
-                            }
-                        });
-                    });
-                }
-            });
-            spawn_tokio!(fut);
-
-            self.typing_drop_guard
-                .set(typing_drop_guard)
-                .expect("typing drop guard is uninitialized");
-        }
-
-        /// Update the typing list with the given user IDs.
-        fn update_typing_list(&self, typing_user_ids: Vec<OwnedUserId>) {
-            let Some(session) = self.session.upgrade() else {
-                return;
-            };
-
-            let Some(members) = self.members.upgrade() else {
-                // If we don't have a members list, the room is not shown so we don't need to
-                // update the typing list.
-                self.typing_list.update(vec![]);
-                return;
-            };
-
-            let own_user_id = session.user_id();
-
-            let members = typing_user_ids
-                .into_iter()
-                .filter(|user_id| user_id != own_user_id)
-                .map(|user_id| members.get_or_create(user_id))
-                .collect();
-
-            self.typing_list.update(members);
-        }
-
         /// Set the notifications setting for this room.
         fn set_notifications_setting(&self, setting: NotificationsRoomSetting) {
             if self.notifications_setting.get() == setting {
@@ -1946,20 +1768,7 @@ impl Room {
 
     /// Send a typing notification for this room, with the given typing state.
     pub(crate) fn send_typing_notification(&self, is_typing: bool) {
-        let matrix_room = self.matrix_room();
-        if matrix_room.state() != RoomState::Joined {
-            return;
-        }
-
-        let matrix_room = matrix_room.clone();
-        let handle = spawn_tokio!(async move { matrix_room.typing_notice(is_typing).await });
-
-        spawn!(glib::Priority::DEFAULT_IDLE, async move {
-            match handle.await.expect("task was not aborted") {
-                Ok(()) => {}
-                Err(error) => error!("Could not send typing notification: {error}"),
-            }
-        });
+        self.imp().send_typing_notification(is_typing);
     }
 
     /// Redact the given events in this room because of the given reason.
