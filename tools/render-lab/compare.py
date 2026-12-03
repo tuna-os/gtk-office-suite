@@ -441,6 +441,14 @@ def page_bag(path):
     return Counter(text for text, *_ in ocr_pass(load(path).convert("L"), 2, "6"))
 
 
+def word_overlap(lo_path, ours_path):
+    """2 * shared / (ours + page) over the quick OCR bags, as
+    pick_sheet_page measures it; 0 when either side reads no words."""
+    ours, bag = page_bag(ours_path), page_bag(lo_path) or Counter()
+    total = sum(ours.values()) + sum(bag.values())
+    return 2 * sum((ours & bag).values()) / total if total else 0.0
+
+
 def pick_sheet_page(lo_pages, ours_path):
     """The printed page, among `lo_pages`, that starts our opening sheet:
     the first whose words are mostly (SHEET_CONTAINED) ours. A sheet too
@@ -547,7 +555,12 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
         lo_page = page_no(best)
         rest = continuation_pages(lo_pages[:SHEET_CANDIDATES], best, ours_pages[0])
         if rest:
-            best = stitch_pages([best, *rest], os.path.join(d, f"lo-stitched-{lo_page}.png"))
+            stitched = stitch_pages([best, *rest], os.path.join(d, f"lo-stitched-{lo_page}.png"))
+            # Only when the joined pages share more of our words than the
+            # page alone: our capture may hold just the sheet's first rows,
+            # and a reference many pages tall then scores worse.
+            if word_overlap(stitched, ours_pages[0]) > word_overlap(best, ours_pages[0]):
+                best = stitched
         lo_pages = [best]
     if partial:
         lo_pages = lo_pages[: len(ours_pages)]
