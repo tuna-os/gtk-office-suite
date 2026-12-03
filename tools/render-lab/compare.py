@@ -278,6 +278,21 @@ def align(app, lo_path, ours_path, page_window=False):
             ref = ref.crop((0, 0, shared_w, ref.height))
             ours = ours_ink.crop((0, 0, shared_w, ours_ink.height))
             scale = ours.height / ref.height
+        elif v_complete and not ruled and ref_h_clipped and not ours_h_clipped:
+            # A column wider than the paper is printed cut at the page's
+            # right edge, the rest of it not printed at all; our capture
+            # holds the whole column (#1949: a right-aligned heading in a
+            # 119-character column printed as "Forecast" alone). The rows
+            # are whole on both sides, so their height gives the scale, and
+            # ours is cut where that scale puts the page's edge.
+            # The same ink as the reference's box (fills included), so
+            # both start at the same cell.
+            ours_ink = cells.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+            k = ours_ink.height / ref.height
+            cut = int(round(ref.width * k))
+            if cut < ours_ink.width:
+                ours = ours_ink.crop((0, 0, cut, ours_ink.height))
+                scale = k
     if page_window:
         before = ours.size
         ref, ours, scale = window_to_page(ref, ours, scale)
