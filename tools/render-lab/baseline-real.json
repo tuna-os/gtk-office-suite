@@ -15,7 +15,7 @@
     "C": "amber"
   },
   "decks/real-2024-06-25-engagement-strategy": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -40,7 +40,7 @@
     "C": "green"
   },
   "decks/real-2024-11-presentation-pay-centre-innovation": {
-    "A": "green",
+    "A": "amber",
     "B": "green",
     "C": "amber"
   },
@@ -71,7 +71,7 @@
   },
   "decks/real-2025-02-03-dashboard-overpayment-project-2019": {
     "A": "amber",
-    "B": "green",
+    "B": "amber",
     "C": "amber"
   },
   "decks/real-2025-05-05-presentation-ccrm-dgpod": {
@@ -90,7 +90,7 @@
     "C": "amber"
   },
   "decks/real-2025-08-presentation-aiva-progress-dashboard": {
-    "A": "green",
+    "A": "amber",
     "B": "green",
     "C": "green"
   },
