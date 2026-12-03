@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use quick_xml::events::BytesStart;
+
 pub(super) fn parse_coords(
     e: &BytesStart,
     k1: &str,
@@ -12,11 +14,11 @@ pub(super) fn parse_coords(
     for attr in e.attributes().flatten() {
         if attr.key.as_ref() == k1 {
             if let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                v1 = val.parse::<f64>().ok();
+                v1 = crate::engine::file_number(&val);
             }
         } else if attr.key.as_ref() == k2 {
             if let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
-                v2 = val.parse::<f64>().ok();
+                v2 = crate::engine::file_number(&val);
             }
         }
     }
@@ -71,8 +73,7 @@ pub(super) fn parse_rotation(e: &BytesStart) -> Option<f64> {
             continue;
         }
         let val = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok()?;
-        let deg = val.trim().parse::<f64>().ok()? / 60_000.0;
-        return if deg.is_finite() { Some(deg) } else { None };
+        return crate::engine::file_number(val.trim()).map(|v| v / 60_000.0);
     }
     None
 }

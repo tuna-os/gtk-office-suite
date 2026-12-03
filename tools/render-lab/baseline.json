@@ -15,7 +15,9 @@
     "C": "green"
   },
   "decks/chart-horizontal-percent": {
-    "A": "green"
+    "A": "green",
+    "C": "green",
+    "B": "green"
   },
   "decks/delegated-authorities-reduced-dark-mode-window": {
     "A": "green",
@@ -37,13 +39,19 @@
     "C": "green"
   },
   "decks/layout-rules": {
-    "A": "green"
+    "A": "green",
+    "C": "green",
+    "B": "green"
   },
   "decks/line-spacing": {
-    "A": "green"
+    "A": "green",
+    "C": "green",
+    "B": "green"
   },
   "decks/master-slide-number": {
-    "A": "green"
+    "A": "green",
+    "C": "green",
+    "B": "green"
   },
   "decks/pay-centre-reduced-connector-rules": {
     "A": "green",
@@ -66,7 +74,9 @@
     "C": "green"
   },
   "decks/picture-flip": {
-    "A": "green"
+    "A": "green",
+    "C": "green",
+    "B": "green"
   },
   "decks/preset-shapes": {
     "A": "green",
@@ -83,13 +93,19 @@
     "C": "green"
   },
   "decks/section-colour-map-svg": {
-    "A": "green"
+    "A": "green",
+    "C": "green",
+    "B": "green"
   },
   "decks/shape-effects": {
-    "A": "amber"
+    "A": "amber",
+    "C": "amber",
+    "B": "amber"
   },
   "decks/shape-text": {
-    "A": "green"
+    "A": "green",
+    "C": "green",
+    "B": "green"
   },
   "decks/shapes": {
     "A": "green",
@@ -102,6 +118,11 @@
     "C": "green"
   },
   "decks/table-text-panel": {
+    "A": "green",
+    "C": "green",
+    "B": "green"
+  },
+  "decks/text-columns": {
     "A": "green"
   },
   "decks/text-styles": {
@@ -115,7 +136,9 @@
     "C": "green"
   },
   "decks/translucent-fill": {
-    "A": "green"
+    "A": "green",
+    "C": "green",
+    "B": "green"
   },
   "letters/alignment": {
     "A": "green",
@@ -133,8 +156,8 @@
     "C": "green"
   },
   "letters/bullet-symbol-font-line-height": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "letters/char-emphasis": {
@@ -167,8 +190,8 @@
     "C": "green"
   },
   "letters/floating-image-gap": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "letters/font-families": {
@@ -258,12 +281,13 @@
   },
   "letters/odt-list-hanging": {
     "A": "green",
-    "C": "green"
+    "C": "green",
+    "B": "green"
   },
   "letters/odt-page-break-spacing": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "letters/page-break": {
     "A": "green",
@@ -312,8 +336,8 @@
   },
   "letters/table": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "letters/table-cell-content-control": {
     "A": "green",
@@ -327,11 +351,11 @@
   },
   "letters/table-cell-numbered-list-indent": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "letters/table-row-min-height-page-break": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -430,9 +454,9 @@
     "C": "green"
   },
   "tables/filtered": {
-    "A": "amber",
-    "B": "amber",
-    "C": "amber"
+    "A": "green",
+    "B": "green",
+    "C": "green"
   },
   "tables/fit-to-width": {
     "A": "amber",
@@ -466,8 +490,8 @@
   },
   "tables/oversized-unheaded-instructions": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "tables/paginated-columns": {
     "A": "red",
@@ -485,24 +509,24 @@
     "C": "green"
   },
   "tables/print-scale": {
-    "A": "red",
-    "B": "red",
+    "A": "green",
+    "B": "green",
     "C": "red"
   },
   "tables/tall-unheaded-postcodes": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "tables/tall-unprinted-sheet": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/unheaded-bordered-musts": {
     "A": "amber",
-    "B": "red",
-    "C": "red"
+    "B": "amber",
+    "C": "amber"
   },
   "tables/unprinted-headings": {
     "A": "green",
@@ -515,8 +539,8 @@
   },
   "tables/wide-borderless-hyperlinks": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "tables/wide-column-no-headings": {
     "A": "amber",
@@ -524,39 +548,39 @@
     "C": "amber"
   },
   "tables/wide-column-right-align": {
-    "A": "red",
-    "B": "red",
+    "A": "amber",
+    "B": "amber",
     "C": "red"
   },
   "tables/wide-unheaded-complaint-log": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "tables/wide-unheaded-consumption-estimates": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/wide-unheaded-contact-list": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/wide-unheaded-deep-sea-stock": {
     "A": "green",
-    "B": "amber",
-    "C": "amber"
+    "B": "green",
+    "C": "green"
   },
   "tables/wide-unheaded-transactions": {
-    "A": "amber",
-    "B": "red",
-    "C": "red"
+    "A": "green",
+    "B": "green",
+    "C": "amber"
   },
   "tables/worksheet-image": {
     "A": "green",
-    "B": "red",
-    "C": "red"
+    "B": "green",
+    "C": "green"
   },
   "tables/wrap-merged": {
     "A": "amber",

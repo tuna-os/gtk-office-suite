@@ -1,0 +1,1 @@
+- Lifafa: GNOME Shell and Compass overview search now also finds mail by words in the body text, not only subject, sender and preview (#2536).
