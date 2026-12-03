@@ -80,6 +80,10 @@ impl TableCell {
     }
 }
 
+/// How far past its frame a table's rows, grown to their text, may reach and
+/// still be held to the frame's height (`TableData::laid_out_rows`).
+const FRAME_OVERSHOOT: f64 = 1.2;
+
 /// A table's grid and content. Geometry is in model units; column widths
 /// and row heights are as the file states them (the drawn table scales them
 /// to its box, as PowerPoint does when the two disagree).
@@ -351,6 +355,17 @@ impl TableData {
             for (row_h, s) in rows.iter_mut().zip(&self.row_heights) {
                 *row_h += (h - natural) * s / stated;
             }
+        } else if natural > h && natural <= h * FRAME_OVERSHOOT {
+            // Rows a little taller than the frame are our text measuring a
+            // little taller than PowerPoint's, which stored the frame at the
+            // height the rows grew to: they keep their shares and the
+            // frame's height, rather than push a dashboard's last rows off
+            // the slide (the 2018 overpayment deck). Text far past the frame
+            // is a frame that is out of date, and grows the table.
+            let k = h / natural;
+            for row_h in &mut rows {
+                *row_h *= k;
+            }
         }
         rows
     }
@@ -436,6 +451,12 @@ mod tests {
         t.rows = vec![vec![TableCell::default()], vec![TableCell::default()]];
         let rows = t.laid_out_rows(100.0, 40.0, |r, _, _| (r == 0).then_some(30.0));
         assert_eq!(rows, vec![30.0, 10.0]);
+        // Grown a little past the frame (44 in 40), they keep their shares
+        // and the frame's height; far past it (60 in 40), the table grows.
+        let rows = t.laid_out_rows(100.0, 40.0, |r, _, _| (r == 0).then_some(34.0));
+        assert!((rows[0] - 34.0 * 40.0 / 44.0).abs() < 1e-9 && (rows.iter().sum::<f64>() - 40.0).abs() < 1e-9, "{rows:?}");
+        let rows = t.laid_out_rows(100.0, 40.0, |r, _, _| (r == 0).then_some(50.0));
+        assert_eq!(rows, vec![50.0, 10.0]);
         // A frame taller than the rows need shares the rest out.
         let rows = t.laid_out_rows(100.0, 60.0, |r, _, _| (r == 0).then_some(30.0));
         assert_eq!(rows, vec![40.0, 20.0]);
