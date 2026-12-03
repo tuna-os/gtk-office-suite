@@ -17,13 +17,13 @@ pub(super) const MANAGER_IFACE: &str = "org.gnome.evolution.dataserver.SourceMan
 /// One session-bus connection for the process: EDS closes a book when the
 /// connection that opened it goes, so a connection per search would open
 /// and close the directory every time.
-pub(crate) fn bus() -> Result<zbus::blocking::Connection, String> {
-    static BUS: Mutex<Option<zbus::blocking::Connection>> = Mutex::new(None);
+pub(crate) fn bus() -> Result<crate::dbus::Connection, String> {
+    static BUS: Mutex<Option<crate::dbus::Connection>> = Mutex::new(None);
     let mut guard = BUS.lock().map_err(|e| e.to_string())?;
     if let Some(c) = guard.as_ref() {
         return Ok(c.clone());
     }
-    let c = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let c = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
     *guard = Some(c.clone());
     Ok(c)
 }
@@ -45,7 +45,7 @@ pub(crate) fn new_source_uid() -> String {
 
 /// Make the source `uid` from the key file `data`.
 pub(crate) fn create_source(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     dest: &str,
     uid: &str,
     data: String,
@@ -64,7 +64,7 @@ pub(crate) fn create_source(
 
 /// Replace the key file of the source at `path`.
 pub(crate) fn write_source(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     dest: &str,
     path: &str,
     data: String,
@@ -76,7 +76,7 @@ pub(crate) fn write_source(
 
 /// Remove the source at `path`, and what EDS keeps for it.
 pub(crate) fn remove_source(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     dest: &str,
     path: &str,
 ) -> Result<(), String> {
@@ -87,7 +87,7 @@ pub(crate) fn remove_source(
 
 /// Hand the source at `path` a user name and password to sign in with now.
 pub(crate) fn invoke_authenticate(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     dest: &str,
     path: &str,
     user: &str,

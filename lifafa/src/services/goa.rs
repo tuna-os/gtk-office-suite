@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue};
 
 use crate::config::{AccountConfig, Protocol};
 
@@ -226,7 +226,7 @@ pub(crate) fn list_mail_accounts() -> Vec<GoaMailAccount> {
 }
 
 fn try_list() -> Result<Vec<GoaMailAccount>, String> {
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
     let reply = conn
         .call_method(
             Some(GOA_DEST),
@@ -339,7 +339,7 @@ pub(crate) struct GoaFilesAccount {
 /// not around. Blocking.
 pub(crate) fn list_files_accounts() -> Vec<GoaFilesAccount> {
     let list = || -> Result<Vec<GoaFilesAccount>, String> {
-        let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+        let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
         let reply = conn
             .call_method(
                 Some(GOA_DEST),
@@ -412,7 +412,7 @@ pub(crate) struct GoaContactsAccount {
 /// around. Blocking.
 pub(crate) fn contacts_accounts() -> HashMap<String, GoaContactsAccount> {
     let list = || -> Result<HashMap<String, GoaContactsAccount>, String> {
-        let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+        let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
         let reply = conn
             .call_method(
                 Some(GOA_DEST),
@@ -466,7 +466,7 @@ pub(crate) struct GoaLiveState {
 /// as "unknown", not "no accounts", or they'd wrongly prune every imported GOA
 /// account whenever GOA is momentarily unavailable. Blocking.
 pub(crate) fn live_state() -> Option<GoaLiveState> {
-    let conn = zbus::blocking::Connection::session().ok()?;
+    let conn = crate::dbus::Connection::session().ok()?;
     let reply = conn
         .call_method(
             Some(GOA_DEST),
@@ -553,32 +553,40 @@ pub(crate) fn watch_changes<F: Fn(GoaLiveState) + Send + 'static>(on_change: F) 
 }
 
 fn watch_added_signals(tx: &std::sync::mpsc::Sender<()>) -> Result<(), Box<dyn std::error::Error>> {
-    let conn = zbus::blocking::Connection::session()?;
-    let om = zbus::blocking::fdo::ObjectManagerProxy::builder(&conn)
-        .destination(GOA_DEST)?
-        .path(GOA_PATH)?
-        .build()?;
-    let mut added = om.receive_interfaces_added()?;
-    for _ in added.by_ref() {
-        let _ = tx.send(());
-    }
-    Ok(())
+    use futures::StreamExt;
+    zbus::block_on(async {
+        let conn = zbus::Connection::session().await?;
+        let om = zbus::fdo::ObjectManagerProxy::builder(&conn)
+            .destination(GOA_DEST)
+            .path(GOA_PATH)
+            .build()
+            .await?;
+        let mut added = om.receive_interfaces_added().await?;
+        while added.next().await.is_some() {
+            let _ = tx.send(());
+        }
+        Ok(())
+    })
 }
 
 fn watch_removed_signals(
     tx: &std::sync::mpsc::Sender<()>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let conn = zbus::blocking::Connection::session()?;
-    let om = zbus::blocking::fdo::ObjectManagerProxy::builder(&conn)
-        .destination(GOA_DEST)?
-        .path(GOA_PATH)?
-        .build()?;
-    // Blocks until GOA emits an InterfacesRemoved signal; ends if the bus closes.
-    let mut removed = om.receive_interfaces_removed()?;
-    for _ in removed.by_ref() {
-        let _ = tx.send(());
-    }
-    Ok(())
+    use futures::StreamExt;
+    zbus::block_on(async {
+        let conn = zbus::Connection::session().await?;
+        let om = zbus::fdo::ObjectManagerProxy::builder(&conn)
+            .destination(GOA_DEST)
+            .path(GOA_PATH)
+            .build()
+            .await?;
+        // Waits until GOA emits an InterfacesRemoved signal; ends if the bus closes.
+        let mut removed = om.receive_interfaces_removed().await?;
+        while removed.next().await.is_some() {
+            let _ = tx.send(());
+        }
+        Ok(())
+    })
 }
 
 /// Property edits (MailDisabled among them) don't touch the ObjectManager; they
@@ -586,20 +594,25 @@ fn watch_removed_signals(
 fn watch_property_signals(
     tx: &std::sync::mpsc::Sender<()>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let conn = zbus::blocking::Connection::session()?;
+    use futures::StreamExt;
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender(GOA_DEST)?
-        .interface("org.freedesktop.DBus.Properties")?
-        .member("PropertiesChanged")?
-        .path_namespace("/org/gnome/OnlineAccounts/Accounts")?
-        .build();
-    let signals = zbus::blocking::MessageIterator::for_match_rule(rule, &conn, Some(32))?;
-    for signal in signals {
-        signal?;
-        let _ = tx.send(());
-    }
-    Ok(())
+        .sender(GOA_DEST)
+        .interface("org.freedesktop.DBus.Properties")
+        .member("PropertiesChanged")
+        .path_namespace("/org/gnome/OnlineAccounts/Accounts")
+        .build()?;
+    zbus::block_on(async {
+        let conn = zbus::Connection::session().await?;
+        let mut signals =
+            zbus::MessageStream::for_match_rule(rule, &conn, std::num::NonZeroUsize::new(32))
+                .await?;
+        while let Some(signal) = signals.next().await {
+            signal?;
+            let _ = tx.send(());
+        }
+        Ok(())
+    })
 }
 
 /// Fetch a fresh OAuth2 access token for a GOA account (by id). GOA refreshes the
@@ -617,7 +630,7 @@ pub(crate) fn oauth_token(goa_id: &str) -> Option<String> {
 }
 
 fn try_oauth_token(goa_id: &str) -> Result<String, String> {
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
     let path = format!("/org/gnome/OnlineAccounts/Accounts/{goa_id}");
     let reply = conn
         .call_method(
@@ -643,7 +656,7 @@ fn try_oauth_token(goa_id: &str) -> Result<String, String> {
 /// renew a token, and without it `GetPassword` can come back empty for an
 /// account that is perfectly usable. Failure is not fatal — GOA often still has
 /// a cached secret — so the caller carries on and lets the read decide.
-fn ensure_credentials(conn: &zbus::blocking::Connection, path: &str) {
+fn ensure_credentials(conn: &crate::dbus::Connection, path: &str) {
     if let Err(e) = conn.call_method(
         Some(GOA_DEST),
         path,
@@ -657,7 +670,7 @@ fn ensure_credentials(conn: &zbus::blocking::Connection, path: &str) {
 
 /// Read one credential by id, if GOA has it.
 fn password_by_id(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     path: &str,
     credential_id: &str,
 ) -> Option<String> {
@@ -684,7 +697,7 @@ fn password_by_id(
 /// (issue #17) — and since accounts imported from GOA no longer expose their
 /// password field, there is no longer a manual way out.
 pub(crate) fn mail_passwords(goa_id: &str) -> (Option<String>, Option<String>) {
-    let Ok(conn) = zbus::blocking::Connection::session() else {
+    let Ok(conn) = crate::dbus::Connection::session() else {
         tracing::warn!("GOA passwords unavailable: no session bus");
         return (None, None);
     };
@@ -715,7 +728,7 @@ mod tests {
         imap_tls: &str,
         accept: bool,
     ) -> super::HashMap<String, super::HashMap<String, super::OwnedValue>> {
-        use zbus::zvariant::{OwnedValue, Str};
+        use zbus::{OwnedVariant as OwnedValue, Str};
         let s = |v: &str| OwnedValue::from(Str::from(v.to_string()));
         let mut account = super::HashMap::new();
         account.insert("Id".to_string(), s("account_1"));

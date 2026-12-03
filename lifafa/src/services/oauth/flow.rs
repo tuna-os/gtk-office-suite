@@ -105,9 +105,9 @@ pub(crate) fn open_uri(uri: &str) {
 }
 
 fn open_uri_portal(uri: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let conn = zbus::blocking::Connection::session()?;
+    let conn = crate::dbus::Connection::session()?;
     // OpenURI(parent_window: s, uri: s, options: a{sv}) — fire and forget.
-    let options: std::collections::HashMap<&str, zbus::zvariant::Value> =
+    let options: std::collections::HashMap<&str, zbus::Variant> =
         std::collections::HashMap::new();
     conn.call_method(
         Some("org.freedesktop.portal.Desktop"),

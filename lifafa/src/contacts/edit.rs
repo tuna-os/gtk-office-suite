@@ -355,7 +355,7 @@ pub(crate) fn move_group(
 pub(super) enum BookCards {
     Local,
     Eds {
-        conn: zbus::blocking::Connection,
+        conn: crate::dbus::Connection,
         bus: String,
         path: String,
     },
@@ -367,7 +367,7 @@ impl BookCards {
             return Ok(Self::Local);
         }
         let dest = factory_dest().ok_or("Evolution Data Server is not available")?;
-        let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+        let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
         let (bus, path) = open_book(&conn, &dest, book_uid)?;
         Ok(Self::Eds { conn, bus, path })
     }
@@ -476,7 +476,7 @@ pub(crate) fn modify_contact(book_uid: &str, vcard: &str) -> Result<(), String> 
         return write_local(crate::contacts::local::modify(vcard));
     }
     let dest = factory_dest().ok_or("Evolution Data Server is not available")?;
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
     let (bus, path) = open_book(&conn, &dest, book_uid)?;
     book_call(
         &conn,
@@ -494,7 +494,7 @@ pub(crate) fn create_contact(book_uid: &str, vcard: &str) -> Result<(), String> 
         return write_local(crate::contacts::local::create(vcard));
     }
     let dest = factory_dest().ok_or("Evolution Data Server is not available")?;
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
     let (bus, path) = open_book(&conn, &dest, book_uid)?;
     book_call(
         &conn,
@@ -525,7 +525,7 @@ pub(crate) fn delete_contacts(book_uid: &str, uids: &[String]) -> Result<(), Str
         return write_local(Ok(()));
     }
     let dest = factory_dest().ok_or("Evolution Data Server is not available")?;
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
     let (bus, path) = open_book(&conn, &dest, book_uid)?;
     book_call(&conn, &bus, &path, "RemoveContacts", &(uids.to_vec(), 0u32))?;
     Ok(())
@@ -582,7 +582,7 @@ pub(super) fn delete_contact(book_uid: &str, uid: &str) -> Result<(), String> {
         return write_local(crate::contacts::local::delete(uid));
     }
     let dest = factory_dest().ok_or("Evolution Data Server is not available")?;
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
     let (bus, path) = open_book(&conn, &dest, book_uid)?;
     book_call(
         &conn,

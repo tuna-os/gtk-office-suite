@@ -365,7 +365,7 @@ mod tests {
             return;
         };
         let dest = super::super::factory_dest().unwrap();
-        let conn = zbus::blocking::Connection::session().unwrap();
+        let conn = crate::dbus::Connection::session().unwrap();
         let (bus, path) = super::super::open_book(&conn, &dest, &book).unwrap();
         book_call(&conn, &bus, &path, "Refresh", &()).unwrap();
         let all = || book_get_uids(&conn, &bus, &path, "").unwrap();
