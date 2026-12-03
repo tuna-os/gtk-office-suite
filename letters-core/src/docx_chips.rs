@@ -126,11 +126,18 @@ fn texts(xml: &str) -> String {
     out
 }
 
+/// Where the first `<w:t>` or `<w:t ` of `xml` starts. One search for both
+/// spellings: a search for each went to the end of the control whenever
+/// the control had only the other, once for every text in it.
 fn first_t(xml: &str) -> Option<usize> {
-    match (xml.find("<w:t>"), xml.find("<w:t ")) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
+    let mut from = 0;
+    while let Some(at) = xml[from..].find("<w:t").map(|a| from + a) {
+        if matches!(xml.as_bytes().get(at + "<w:t".len()), Some(b'>' | b' ')) {
+            return Some(at);
+        }
+        from = at + "<w:t".len();
     }
+    None
 }
 
 /// What an inline content control stands for, if it is a chip: one of
@@ -157,43 +164,45 @@ fn chip_of(control: &str) -> Option<(Chip, String)> {
 
 /// Turn every inline chip control in `document_xml` into a sentinel run.
 /// Block-level controls (around paragraphs) are left alone.
+///
+/// The controls come from one list of the part's tags (docx_controls), and
+/// only a control that holds no other is read for a chip, so the work
+/// grows with the length of the part (#2606).
 pub fn unwrap(document_xml: &str) -> (String, Vec<(Chip, String)>) {
-    let mut xml = document_xml.to_string();
+    use crate::docx_controls::{Kind, NONE};
     let mut chips = Vec::new();
-    let mut from = 0;
-    while let Some(start) = [xml[from..].find("<w:sdt>"), xml[from..].find("<w:sdt ")].into_iter().flatten().min().map(|a| from + a) {
-        // Its matching end, counting nested controls.
-        let mut depth = 0usize;
-        let mut at = start;
-        let end = loop {
-            let open = [xml[at + 1..].find("<w:sdt>"), xml[at + 1..].find("<w:sdt ")].into_iter().flatten().min().map(|a| at + 1 + a);
-            let Some(close) = xml[at + 1..].find("</w:sdt>").map(|a| at + 1 + a) else { break None };
-            match open {
-                Some(o) if o < close => {
-                    depth += 1;
-                    at = o;
-                }
-                _ if depth == 0 => break Some(close + "</w:sdt>".len()),
-                _ => {
-                    depth -= 1;
-                    at = close;
-                }
-            }
-        };
-        let Some(end) = end else { break };
-        let control = &xml[start..end];
-        let body = &control[6..];
-        let inline = !control.contains("<w:p>") && !control.contains("<w:p ") && !body.contains("<w:sdt>") && !body.contains("<w:sdt ");
-        match chip_of(control).filter(|_| inline) {
+    let Some(tags) = crate::docx_controls::tags(document_xml) else { return (document_xml.to_string(), chips) };
+    let (mate, _) = crate::docx_controls::ends(&tags);
+    let mut xml = String::with_capacity(document_xml.len());
+    // How much of the document `xml` has so far.
+    let mut copied = 0;
+    let mut t = 1;
+    while t < tags.len() {
+        if tags[t].kind != Kind::Open {
+            t += 1;
+            continue;
+        }
+        // A control with no end stops the pass.
+        if mate[t] == NONE {
+            break;
+        }
+        let end = mate[t] as usize;
+        let control = &document_xml[tags[t].at as usize..tags[end].end() as usize];
+        // A chip is inline: it holds no control and no paragraph.
+        let inline = tags[t + 1..end].iter().all(|tag| tag.kind != Kind::Open) && !control.contains("<w:p>") && !control.contains("<w:p ");
+        match inline.then(|| chip_of(control)).flatten() {
             Some(chip) => {
-                let run = format!("<w:r><w:t>{}</w:t></w:r>", sentinel(chips.len()));
+                xml.push_str(&document_xml[copied..tags[t].at as usize]);
+                xml.push_str(&format!("<w:r><w:t>{}</w:t></w:r>", sentinel(chips.len())));
                 chips.push(chip);
-                xml.replace_range(start..end, &run);
-                from = start + run.len();
+                copied = tags[end].end() as usize;
+                t = end + 1;
             }
-            None => from = start + "<w:sdt".len(),
+            // The controls inside it come next.
+            None => t += 1,
         }
     }
+    xml.push_str(&document_xml[copied..]);
     (xml, chips)
 }
 
@@ -264,6 +273,16 @@ mod tests {
         assert_eq!(found, [(Chip { kind: ChipKind::Date, value: "2025-01-31".into() }, "31/01/2025".to_string())]);
         assert!(read.contains("<w:t>plain</w:t>") && read.contains("<w:t>toc</w:t>"), "{read}");
         assert_eq!(read.matches("<w:sdt>").count(), 2, "the plain-text and block controls stay");
+    }
+
+    /// A control's label is the text of its `w:t` elements, whichever way
+    /// their start tags are written; a tab, a table or a cell only starts
+    /// like one.
+    #[test]
+    fn a_label_is_the_text_of_the_text_elements_only() {
+        let content = "<w:sdtContent><w:tbl/><w:r><w:tab/><w:t>a</w:t></w:r><w:tc/><w:r><w:t xml:space=\"preserve\"> &amp; b</w:t><w:t/></w:r></w:sdtContent>";
+        assert_eq!(texts(content), "a & b");
+        assert_eq!(texts("<w:tab/><w:tbl>"), "");
     }
 
     #[test]

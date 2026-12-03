@@ -158,6 +158,8 @@
      "reason": "New: checks that .github/workflows/actions.lock matches the workflows and that each locked commit verifies. Path-filtered to pull requests that touch a .github/ tree or an action.yml (the only inputs it reads), so it does not report on every pull request and cannot be required as it stands."},
     {"workflow": ".github/workflows/actions-security.yml", "job": "zizmor", "policy": "optional",
      "reason": "New: zizmor security lint of the workflows, failing on any finding. Path-filtered like `lockfile` (it reads only workflows and actions), so it does not report on every pull request and cannot be required as it stands."},
+    {"workflow": ".github/workflows/actions-security.yml", "job": "pinned-installs", "policy": "optional",
+     "reason": "Report-only (continue-on-error): lists run-time package installs with no hash pin (#2297). It cannot tell a read-only job (exact version is enough) from a credentialed one (hash needed), so it cannot be required until the shared org check replaces it. Path-filtered like `lockfile`."},
     {"workflow": ".github/workflows/ratchet.yml", "job": "ratchet", "policy": "optional",
      "reason": "New: count ratchet over .ratchet.toml (#[ignore] tests, #[allow] attributes, undated deny.toml ignores). It reports on every pull request; whether to require it is for the administrator."}
   ]

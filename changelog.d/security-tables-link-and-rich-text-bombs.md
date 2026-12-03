@@ -1,0 +1,1 @@
+- Tables: two `.xlsx` files that ran the app out of memory on open no longer do. A link over a wide range named many times, and one rich-text shared string named by many cells, were each copied into every cell. A sheet's link cells now have a size bound, and cells that name one shared string share its runs (#2603).

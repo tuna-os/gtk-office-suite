@@ -766,6 +766,94 @@ fn a_refused_update_leaves_the_live_document_untouched() {
     assert!(paragraphs.iter().flat_map(|p| &p.runs).any(|r| r.text.contains('Z') && r.style.bold), "{paragraphs:?}");
 }
 
+/// A foreign editor's changes one by one: each update holds one change and
+/// follows the one before it.
+fn foreign_steps(steps: &[&dyn Fn(&LoroDoc)]) -> Vec<Vec<u8>> {
+    let doc = LoroDoc::new();
+    doc.set_peer_id(77).unwrap();
+    doc.config_text_style(style_config());
+    doc.config_default_text_style(Some(StyleConfig { expand: ExpandType::After }));
+    steps
+        .iter()
+        .map(|step| {
+            let before = doc.oplog_vv();
+            step(&doc);
+            doc.commit();
+            doc.export(loro::ExportMode::updates(&before)).unwrap()
+        })
+        .collect()
+}
+
+/// A refused update that arrives before the one it follows waits, and the
+/// document has not read it yet. It is read when the update it follows
+/// arrives: that one is then refused, and the live document is exactly as it
+/// was. Before, the dry run read the second update alone, took it in, and the
+/// live document applied the waiting one with it: every later read failed.
+#[test]
+fn a_waiting_update_is_dry_run_when_the_update_it_follows_arrives() {
+    let base = sample();
+    let (mut a, mut b) = peers(&base);
+    let steps = foreign_steps(&[
+        &|d| d.get_text("body").insert(0, "abc").unwrap(),
+        &|d| d.get_text("body").mark(0..2, "sparkle", true).unwrap(),
+    ]);
+    let (fine, refused) = (&steps[0], &steps[1]);
+    let before = (a.replica.version_bytes(), a.replica.paragraphs().unwrap(), a.replica.export_snapshot().unwrap());
+
+    // The refused one first: nothing of it applies yet.
+    let report = a.replica.import_updates(refused).unwrap();
+    assert!(report.pending && !report.changed(), "{report:?}");
+    assert_eq!(a.replica.version_bytes(), before.0);
+
+    // The one it follows would let it in. Twice: a refusal changes nothing.
+    for attempt in 0..2 {
+        let error = a.replica.import_updates(fine).err().unwrap_or_else(|| panic!("attempt {attempt}: was taken in"));
+        assert!(matches!(error, CollabError::Invalid(_)), "attempt {attempt}: {error:?}");
+        assert_eq!(a.replica.version_bytes(), before.0, "attempt {attempt}: the version moved");
+        assert_eq!(a.replica.paragraphs().unwrap(), before.1, "attempt {attempt}: the document changed");
+        assert_eq!(a.replica.export_snapshot().unwrap(), before.2, "attempt {attempt}: the state changed");
+        a.assert_in_step("after the refusal");
+    }
+
+    // The replica still works: a peer's typing is taken in and read.
+    let typed = b.type_text(0, "b");
+    let report = a.receive(&typed);
+    assert!(matches!(report.edits.as_slice(), [TextEdit::Insert { len: 1, .. }]), "{report:?}");
+    assert_eq!(a.text(), b.text());
+}
+
+/// An update that waited and was let in no longer waits, and the list of
+/// waiting updates cannot grow without end.
+#[test]
+fn waiting_updates_are_let_go_and_are_bounded() {
+    let base = Document::from_plain_text("hello world");
+    let (mut a, mut b) = peers(&base);
+    let (first, second) = (b.type_text(5, "X"), b.type_text(6, "Y"));
+    assert!(a.replica.import_updates(&second).unwrap().pending);
+    assert_eq!(a.replica.waiting.len(), 1);
+    let report = a.replica.import_updates(&first).unwrap();
+    assert_eq!(report.edits, [TextEdit::Insert { at: 5, len: 1 }, TextEdit::Insert { at: 6, len: 1 }], "both keystrokes are reported");
+    assert!(a.replica.waiting.is_empty());
+    assert_eq!(sequence_text(&a.replica.rebuild(&base).unwrap()), "helloXY world");
+
+    // A peer that never sends its first change: each later one waits.
+    let typing: &dyn Fn(&LoroDoc) = &|d| d.get_text("body").insert(0, "x").unwrap();
+    let steps = foreign_steps(&vec![typing; MAX_WAITING + 2]);
+    for update in &steps[1..=MAX_WAITING] {
+        assert!(a.replica.import_updates(update).unwrap().pending);
+    }
+    let before = (a.replica.version_bytes(), a.replica.export_snapshot().unwrap());
+    let error = a.replica.import_updates(&steps[MAX_WAITING + 1]).unwrap_err();
+    assert!(matches!(error, CollabError::Invalid(_)), "{error:?}");
+    assert_eq!(a.replica.waiting.len(), MAX_WAITING);
+    assert_eq!((a.replica.version_bytes(), a.replica.export_snapshot().unwrap()), before, "a refusal changes nothing");
+    // The first change arrives: all of them apply, and none waits.
+    let report = a.replica.import_updates(&steps[0]).unwrap();
+    assert_eq!(report.edits.iter().map(|e| matches!(e, TextEdit::Insert { .. }) as usize).sum::<usize>(), report.edits.len());
+    assert!(a.replica.waiting.is_empty());
+    assert!(sequence_text(&a.replica.rebuild(&base).unwrap()).matches('x').count() == MAX_WAITING + 1);
+}
+
 // ------------------------------------------------------------------ offsets
 
 /// The model counts chars, and so do the edits a report carries: an emoji is

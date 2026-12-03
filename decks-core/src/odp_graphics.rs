@@ -36,7 +36,7 @@ fn hex(c: Color) -> String {
 
 fn color(v: &str) -> Option<Color> {
     let v = v.trim().trim_start_matches('#');
-    if v.len() != 6 {
+    if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let p = |i: usize| u8::from_str_radix(&v[i..i + 2], 16).ok();
@@ -226,13 +226,13 @@ impl GraphicDefs {
                         if let Some(o) = attr(&e, "draw:opacity").and_then(|v| v.trim().trim_end_matches('%').parse::<f64>().ok()) {
                             p.opacity = Some((o / 100.0).clamp(0.0, 1.0));
                         }
-                        if let Some(o) = attr(&e, "draw:shadow-opacity").and_then(|v| v.trim().trim_end_matches('%').parse::<f64>().ok()) {
+                        if let Some(o) = attr(&e, "draw:shadow-opacity").and_then(|v| crate::engine::file_number(v.trim().trim_end_matches('%'))) {
                             p.shadow_opacity = Some((o / 100.0).clamp(0.0, 1.0));
                         }
                         if let Some(v) = attr(&e, "loext:shadow-blur").and_then(|v| crate::odp::parse_length_pt(&v)) {
                             p.shadow_blur_pt = Some(v);
                         }
-                        if let Some(t) = attr(&e, "loext:glow-transparency").and_then(|v| v.trim().trim_end_matches('%').parse::<f64>().ok()) {
+                        if let Some(t) = attr(&e, "loext:glow-transparency").and_then(|v| crate::engine::file_number(v.trim().trim_end_matches('%'))) {
                             p.glow_transparency = Some((t / 100.0).clamp(0.0, 1.0));
                         }
                     }
@@ -345,15 +345,15 @@ impl GraphicDefs {
 fn parse_angle(v: &str) -> f64 {
     let v = v.trim();
     if let Some(d) = v.strip_suffix("deg") {
-        return d.trim().parse().unwrap_or(0.0);
+        return crate::engine::file_number(d.trim()).unwrap_or(0.0);
     }
     if let Some(r) = v.strip_suffix("rad") {
-        return r.trim().parse::<f64>().map(f64::to_degrees).unwrap_or(0.0);
+        return crate::engine::file_number(r.trim()).map_or(0.0, f64::to_degrees);
     }
     if let Some(g) = v.strip_suffix("grad") {
         return g.trim().parse::<f64>().map(|g| g * 0.9).unwrap_or(0.0);
     }
-    v.parse::<f64>().map(|t| t / 10.0).unwrap_or(0.0)
+    crate::engine::file_number(v).map_or(0.0, |t| t / 10.0)
 }
 
 /// The model's shape kind for an ODF shape: a `draw:rect` (rounded when it
@@ -393,6 +393,10 @@ mod tests {
         assert_eq!(odf_angle(90.0), 0.0, "top to bottom is ODF's 0");
         assert_eq!(parse_angle("900"), 90.0);
         assert_eq!(parse_angle("45deg"), 45.0);
+        // An angle that is not a number the model can hold is no turn.
+        for angle in ["NaN", "inf", "NaNdeg", "infrad", "1e300deg"] {
+            assert_eq!(parse_angle(angle), 0.0, "{angle}");
+        }
     }
 
     #[test]
