@@ -70,7 +70,7 @@ jobs:
   matrixrtc:
     needs: changes
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
-    name: Mandelbrot MatrixRTC engine and bridges crate (clippy, tests)
+    name: Mandelbrot MatrixRTC engine (clippy, tests)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1

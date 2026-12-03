@@ -207,7 +207,6 @@ impl FileFeatures {
 /// should treat `None` as "everything allowed" rather than using
 /// `RoomFeatures::default()`, which says "nothing supported".
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[allow(clippy::struct_excessive_bools, reason = "mirrors the wire format")]
 pub struct RoomFeatures {
     /// Deduplication ID set by the bridge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
