@@ -24,7 +24,7 @@ fn active_list(ctl: &Ctl) -> Option<(usize, usize, Vec<String>)> {
     let s = state.sheet();
     let (r, col) = (s.selected_row, s.selected_col);
     match s.validations.get(r)?.get(col)? {
-        Some(ValidationRule::List(items)) if !items.is_empty() => Some((r, col, items.clone())),
+        Some(ValidationRule::List(items)) if !items.is_empty() => Some((r, col, items.to_vec())),
         _ => None,
     }
 }

@@ -875,7 +875,7 @@ fn list_validation_survives_calc_both_ways() {
     let dir = tempfile::tempdir().unwrap();
     let ours = dir.path().join("lists.xlsx");
     let mut sheet = SheetModel::new("Sheet1", 5, 3, 0);
-    let colours = ValidationRule::List(vec!["Red".into(), "Green".into(), "Blue".into()]);
+    let colours = ValidationRule::List(vec![String::from("Red"), String::from("Green"), String::from("Blue")].into());
     #[allow(clippy::needless_range_loop)]
     for r in 1..4 {
         sheet.validations[r][1] = Some(colours.clone());
