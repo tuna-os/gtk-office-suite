@@ -177,6 +177,9 @@ fn run_style_props(st: &RunStyle, size_hp: Option<u16>) -> String {
     if st.kerned {
         props.push_str(" style:letter-kerning=\"true\"");
     }
+    if let Some(pct) = st.text_scale_pct {
+        props.push_str(&format!(" style:text-scale=\"{pct}%\""));
+    }
     if st.underline {
         props.push_str(" style:text-underline-style=\"solid\"");
     }
@@ -482,7 +485,7 @@ fn floating_style(name: &str, a: &crate::model::ImageAnchor) -> String {
     format!(
         "<style:style style:name=\"{name}\" style:family=\"graphic\"><style:graphic-properties style:wrap=\"{}\" \
          style:run-through=\"{}\" style:horizontal-pos=\"{}\" style:horizontal-rel=\"{}\" style:vertical-pos=\"{}\" \
-         style:vertical-rel=\"{}\"{}/></style:style>",
+         style:vertical-rel=\"{}\"{}{}/></style:style>",
         match a.wrap {
             crate::model::Wrap::None => "run-through",
             crate::model::Wrap::Parallel => "parallel",
@@ -494,6 +497,12 @@ fn floating_style(name: &str, a: &crate::model::ImageAnchor) -> String {
         pos(a.v_align, ["from-top", "top", "middle", "bottom"]),
         rel(a.v_from),
         if a.contour { " style:wrap-contour=\"true\" style:wrap-contour-mode=\"full\"" } else { "" },
+        // Word's 9pt a side where the model has none: Writer keeps no room
+        // for a frame that names none.
+        {
+            let (l, r) = a.gap_emu.unwrap_or((114_300, 114_300));
+            format!(" fo:margin-left=\"{}pt\" fo:margin-right=\"{}pt\"", f64::from(l) / 12700.0, f64::from(r) / 12700.0)
+        },
     )
 }
 
@@ -526,6 +535,16 @@ fn graphic_placement(e: &quick_xml::events::BytesStart<'_>) -> crate::model::Ima
             _ => crate::model::Wrap::None,
         },
         contour: attr_val(e, "style:wrap-contour").as_deref() == Some("true"),
+        gap_emu: {
+            let all = attr_val(e, "fo:margin").and_then(|v| parse_length_pt(&v));
+            let side = |name: &str| attr_val(e, name).and_then(|v| parse_length_pt(&v)).or(all);
+            let emu = |pt: f64| (pt.max(0.0) * 12700.0).round() as u32;
+            match (side("fo:margin-left"), side("fo:margin-right")) {
+                (None, None) => None,
+                // Word's 9pt on both sides is the model's None.
+                (l, r) => Some((emu(l.unwrap_or(9.0)), emu(r.unwrap_or(9.0)))).filter(|&g| g != (114_300, 114_300)),
+            }
+        },
         ..Default::default()
     }
 }
@@ -1758,6 +1777,10 @@ struct AutoStyles {
     /// and the default style alike: resolved by `para_kerned` and
     /// `text_kerning`, as an explicit "false" undoes a parent's "true".
     kerning: std::collections::HashMap<String, bool>,
+    /// Style → its own `style:text-scale`, a percentage of the glyphs'
+    /// width; resolved up the chain as `kerning` is, by `para_scale` and
+    /// `text_scale`.
+    scale: std::collections::HashMap<String, u16>,
     /// A paragraph style's own `fo:text-align`, where it sets one:
     /// resolved up the chain by `para_align`, so a paragraph takes its
     /// named style's alignment where its own style says none.
@@ -2073,7 +2096,7 @@ fn list_style_indents(xml: &str) -> ListIndentMap {
 const DEFAULT_PARA: &str = "\u{0}default-paragraph";
 
 fn parse_auto_styles(xml: &str) -> AutoStyles {
-    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), align: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
+    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), align: Default::default(), scale: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
     let mut reader = Reader::from_str(xml);
     let mut cur_name: Option<String> = None;
     let mut cur_family = String::new();
@@ -2205,6 +2228,11 @@ fn parse_auto_styles(xml: &str) -> AutoStyles {
                         if let Some(name) = cur_name.clone().filter(|_| cur_family == "text" || cur_family == "paragraph") {
                             if let Some(k) = attr_val(&e, "style:letter-kerning") {
                                 out.kerning.insert(name.clone(), k == "true");
+                            }
+                            if let Some(pct) = attr_val(&e, "style:text-scale").and_then(|v| v.trim().trim_end_matches('%').trim().parse::<f64>().ok()) {
+                                if pct.is_finite() && pct > 0.0 {
+                                    out.scale.insert(name.clone(), pct.round().clamp(1.0, 1000.0) as u16);
+                                }
                             }
                             let mut st = RunStyle::default();
                             match attr_val(&e, "fo:font-weight").as_deref() {
@@ -3083,6 +3111,22 @@ fn section_style_columns(xml: &str) -> std::collections::HashMap<String, (u8, Op
     }
 }
 
+/// A boolean `config:config-item` of settings.xml: true where the item is
+/// there and says "true".
+fn config_flag(settings: &str, name: &str) -> bool {
+    let mut reader = Reader::from_str(settings);
+    let mut found = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) if e.name().as_ref() == "config:config-item" => found = attr_val(&e, "config:name").as_deref() == Some(name),
+            Ok(Event::Text(t)) if found => return unescape_text(&t).trim() == "true",
+            Ok(Event::End(e)) if e.name().as_ref() == "config:config-item" => found = false,
+            Ok(Event::Eof) | Err(_) => return false,
+            _ => {}
+        }
+    }
+}
+
 /// Read an .odt into the model.
 pub fn read(path: &str) -> Result<Document, String> {
     read_parts(path).map(|(doc, _)| doc)
@@ -3447,6 +3491,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         if e.is_missing() { "no content.xml — not an ODT?".to_string() } else { e.to_string() }
     })?;
     let styles = zip.optional_part_to_string("styles.xml", &mut budget);
+    let settings = zip.optional_part_to_string("settings.xml", &mut budget);
 
     let auto = parse_auto_styles(&content);
     let mut list_styles = list_style_kinds(&styles);
@@ -3489,7 +3534,8 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         };
         kept_label_face(face_families.get(&face).cloned().unwrap_or(face))
     };
-    let mut doc = Document { paragraphs: Vec::new(), footnotes: Vec::new(), header: None, footer: None, header_pictures: Vec::new(), footer_pictures: Vec::new(), header_alignment: Default::default(), footer_alignment: Default::default(), header_lines: Vec::new(), footer_lines: Vec::new(), page: None, base_font: read_base_font(&styles), heading_styles: read_heading_styles(&styles), comments: Vec::new(), table_columns: Default::default(), table_rows: Default::default(), table_spans: Default::default(), table_fills: Default::default(), sections: Vec::new(), next_section_id: 0, table_padding: Default::default(), table_unruled: Default::default(), table_rule_colors: Default::default(), table_rule_widths: Default::default(), table_rule_double: Default::default(), table_relative: Default::default(), table_open_edges: Default::default(), table_valign: Default::default(), table_whole_rows: Default::default(), table_header_rows: Default::default(), table_indent: Default::default(), first_header: None, first_footer: None, space_adds: true };
+    let mut doc = Document { paragraphs: Vec::new(), footnotes: Vec::new(), header: None, footer: None, header_pictures: Vec::new(), footer_pictures: Vec::new(), header_alignment: Default::default(), footer_alignment: Default::default(), header_lines: Vec::new(), footer_lines: Vec::new(), page: None, base_font: read_base_font(&styles), heading_styles: read_heading_styles(&styles), comments: Vec::new(), table_columns: Default::default(), table_rows: Default::default(), table_spans: Default::default(), table_fills: Default::default(), sections: Vec::new(), next_section_id: 0, table_padding: Default::default(), table_unruled: Default::default(), table_rule_colors: Default::default(), table_rule_widths: Default::default(), table_rule_double: Default::default(), table_relative: Default::default(), table_open_edges: Default::default(), table_valign: Default::default(), table_whole_rows: Default::default(), table_header_rows: Default::default(), table_indent: Default::default(), first_header: None, first_footer: None, space_adds: true, justify_shrinks: false };
+    doc.justify_shrinks = config_flag(&settings, "JustifyLinesWithShrinking");
     let mut reader = Reader::from_str(&content);
     let mut in_body = false;
     let mut para: Option<Paragraph> = None;
@@ -4188,7 +4234,11 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         None => RunStyle::default(),
                     };
                     let name = attr_val(&e, "text:style-name");
-                    let text_base = RunStyle { kerned: para_kerned(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named), ..text_base };
+                    let text_base = RunStyle {
+                        kerned: para_kerned(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named),
+                        text_scale_pct: para_scale(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named),
+                        ..text_base
+                    };
                     let shift = para_shift(name.as_deref(), &auto, &named);
                     let size = effective_size_hp(text_base.font_size_hp, para.as_ref().and_then(|p| p.style.heading), &doc);
                     let text_base = RunStyle { position_hp: shift.and_then(|pct| shift_hp(pct, size)), ..text_base };
@@ -4201,6 +4251,10 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                     let own = name.as_deref().map(|n| text_style(n, &auto, &named)).unwrap_or_default();
                     let mut st = inherit(span_stack.last(), own);
                     st.kerned = name.as_deref().and_then(|n| text_kerning(n, &auto, &named)).unwrap_or_else(|| span_stack.last().is_some_and(|o| o.kerned));
+                    st.text_scale_pct = match name.as_deref().and_then(|n| text_scale(n, &auto, &named)) {
+                        Some(pct) => (pct != 100).then_some(pct),
+                        None => span_stack.last().and_then(|o| o.text_scale_pct),
+                    };
                     if let Some(Some(link)) = link_colors.last() {
                         let direct = name.as_deref().is_some_and(|n| auto.text.get(n).is_some_and(|t| t.color.is_some()));
                         // A colour from a named style gives way to the
@@ -5364,6 +5418,37 @@ fn para_kerned(name: &str, auto: &AutoStyles, named: &AutoStyles) -> bool {
     own(DEFAULT_PARA).unwrap_or(false)
 }
 
+/// A paragraph style's `style:text-scale`: the nearest up its chain, then
+/// the default style's. None is 100%.
+fn para_scale(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Option<u16> {
+    let own = |n: &str| auto.scale.get(n).or_else(|| named.scale.get(n)).copied();
+    let mut cur = Some(name.to_string());
+    let mut found = None;
+    for _ in 0..16 {
+        let Some(n) = cur else { break };
+        if let Some(pct) = own(&n) {
+            found = Some(pct);
+            break;
+        }
+        cur = auto.para_parent.get(&n).or_else(|| named.para_parent.get(&n)).cloned();
+    }
+    found.or_else(|| own(DEFAULT_PARA)).filter(|&pct| pct != 100)
+}
+
+/// A text style's own `style:text-scale`, the nearest up its chain; None
+/// leaves its paragraph's.
+fn text_scale(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Option<u16> {
+    let mut cur = Some(name.to_string());
+    for _ in 0..16 {
+        let n = cur?;
+        if let Some(&pct) = auto.scale.get(&n).or_else(|| named.scale.get(&n)) {
+            return Some(pct);
+        }
+        cur = auto.text_parent.get(&n).or_else(|| named.text_parent.get(&n)).cloned();
+    }
+    None
+}
+
 /// A paragraph style's alignment: the nearest `fo:text-align` up its
 /// chain, then the default style's; left where none sets one.
 fn para_align(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Alignment {
@@ -5746,6 +5831,8 @@ mod tests {
             ImageAnchor { h_from: AnchorFrame::Page, x_emu: 914_400, v_from: AnchorFrame::Page, v_align: Some(AnchorAlign::Center), behind: true, ..Default::default() },
             // Wrapped to its contour (`style:wrap-contour`).
             ImageAnchor { h_from: AnchorFrame::Margin, v_from: AnchorFrame::Text, wrap: crate::model::Wrap::Parallel, contour: true, ..Default::default() },
+            // With its own room beside the text (`fo:margin-left`/`-right`).
+            ImageAnchor { h_from: AnchorFrame::Margin, v_from: AnchorFrame::Text, wrap: crate::model::Wrap::Parallel, gap_emu: Some((0, 228_600)), ..Default::default() },
         ];
         let mut d = Document::from_plain_text("");
         d.paragraphs = placements
@@ -6917,6 +7004,30 @@ mod tests {
     /// that says "false" undoes its parent's "true": Writer kerns only what
     /// asks for it.
     #[test]
+    fn text_scale_follows_the_style_chain_and_is_written_back() {
+        // The vessel declaration's Heading 3 is set at 105% (#2530).
+        let styles = "<office:document-styles><office:styles>\
+             <style:style style:name=\"Wide\" style:family=\"paragraph\"><style:text-properties style:text-scale=\"105%\"/></style:style>\
+             </office:styles></office:document-styles>";
+        let content = "<office:document-content><office:automatic-styles>\
+             <style:style style:name=\"P1\" style:family=\"paragraph\" style:parent-style-name=\"Wide\"/>\
+             <style:style style:name=\"T1\" style:family=\"text\"><style:text-properties style:text-scale=\"100%\"/></style:style>\
+             <style:style style:name=\"T2\" style:family=\"text\"><style:text-properties style:text-scale=\"80%\"/></style:style>\
+             </office:automatic-styles><office:body><office:text>\
+             <text:p>plain</text:p><text:p text:style-name=\"P1\">wide <text:span text:style-name=\"T1\">normal</text:span> <text:span text:style-name=\"T2\">narrow</text:span></text:p>\
+             </office:text></office:body></office:document-content>";
+        let d = read_package(content, styles);
+        let scales: Vec<Vec<(String, Option<u16>)>> = d.paragraphs.iter().map(|p| p.runs.iter().map(|r| (r.text.clone(), r.style.text_scale_pct)).collect()).collect();
+        assert_eq!(
+            scales,
+            [vec![("plain".into(), None)], vec![("wide ".into(), Some(105)), ("normal".into(), None), (" ".into(), Some(105)), ("narrow".into(), Some(80))]]
+        );
+        let back = round_trip(&d);
+        let scales_back: Vec<Option<u16>> = back.paragraphs[1].runs.iter().map(|r| r.style.text_scale_pct).collect();
+        assert_eq!(scales_back, [Some(105), None, Some(105), Some(80)], "written back");
+    }
+
+    #[test]
     fn alignment_follows_the_style_chain() {
         // The vessel declaration's title is a text:h naming "Heading1",
         // a named style centred by its own paragraph properties (#2530).
@@ -6936,6 +7047,17 @@ mod tests {
         let d = read_package(content, styles);
         let aligned: Vec<Alignment> = d.paragraphs.iter().map(|p| p.style.alignment).collect();
         assert_eq!(aligned, [Alignment::Center, Alignment::Center, Alignment::Left, Alignment::Left]);
+    }
+
+    #[test]
+    fn a_settings_item_is_read_by_name() {
+        let settings = "<office:document-settings><office:settings><config:config-item-set config:name=\"ooo:configuration-settings\">\
+             <config:config-item config:name=\"AddParaTableSpacing\" config:type=\"boolean\">true</config:config-item>\
+             <config:config-item config:name=\"JustifyLinesWithShrinking\" config:type=\"boolean\">true</config:config-item>\
+             </config:config-item-set></office:settings></office:document-settings>";
+        assert!(config_flag(settings, "JustifyLinesWithShrinking"));
+        assert!(!config_flag(&settings.replace(">true</config:config-item></config:config-item-set>", ">false</config:config-item></config:config-item-set>"), "JustifyLinesWithShrinking"));
+        assert!(!config_flag("", "JustifyLinesWithShrinking"));
     }
 
     #[test]
