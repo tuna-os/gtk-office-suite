@@ -48,7 +48,7 @@ fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 fn layout(id: u64, background: Option<&str>) -> Layout {
-    Layout { id, name: format!("Layout {id}"), kind: LayoutKind::Custom, background: background.map(Into::into), shapes: vec![], placeholders: vec![] }
+    Layout { id, name: format!("Layout {id}"), kind: LayoutKind::Custom, background: background.map(Into::into), shapes: vec![], placeholders: vec![], show_master_shapes: true }
 }
 
 fn slide(master_id: u64, layout_id: Option<u64>, background: &str, objects: Vec<SlideObject>) -> Slide {

@@ -170,7 +170,7 @@ pub(super) fn read_layout(
                         .and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok().map(|v| v.to_string()));
                     kind = LayoutKind::from_pptx(ty.as_deref());
                     show_master_shapes = !e.attributes().flatten().any(|a| {
-                        a.key.as_ref() == "showMasterSp" && matches!(a.value.as_ref(), b"0" | b"false")
+                        a.key.as_ref() == "showMasterSp" && matches!(a.value.trim(), "0" | "false")
                     });
                     break;
                 }
