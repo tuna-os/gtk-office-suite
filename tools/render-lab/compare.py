@@ -105,6 +105,9 @@ SHEET_CANDIDATES = 10
 # The share of a printed page's words our opening sheet must hold for the
 # page to be the sheet's own.
 SHEET_CONTAINED = 0.5
+# How many times the page's word overlap with our capture the stitched
+# column strips must reach to stand in for it (compare.py, #1343).
+STRIPS_WORD_GAIN = 2.0
 
 
 def reference_words(lo_path, ref, app):
@@ -556,11 +559,14 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
         candidates = lo_pages[:SHEET_CANDIDATES]
         best = pick_sheet_page(candidates, ours_pages[0])
         lo_page = page_no(best)
-        # The stitched strips stand in only when they share more of our words
-        # than the page picked alone: a form printed over many pages can look
-        # like strips and stitch into a picture of nothing we draw.
+        # The stitched strips stand in only when they share at least
+        # STRIPS_WORD_GAIN times the words the page picked alone does: a
+        # sheet's first strip of one column holds a sliver of what we draw
+        # (BICS: 0.11 against 0.73 joined), while a form printed over many
+        # pages also stitches into strips that share a little more (0.33
+        # against 0.49) and picture nothing we draw (#1343).
         stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"))
-        if stitched and word_overlap(stitched, ours_pages[0]) > word_overlap(best, ours_pages[0]):
+        if stitched and word_overlap(stitched, ours_pages[0]) >= STRIPS_WORD_GAIN * word_overlap(best, ours_pages[0]):
             best, lo_page = stitched, None
         lo_pages = [best]
     if partial:
