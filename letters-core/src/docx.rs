@@ -1235,7 +1235,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
     // recoverable. Each table's paragraphs are gathered on their own and
     // put where the table sits, after the contextual pass above, which
     // counts body paragraphs only.
-    let mut table_paragraphs: Vec<Vec<Paragraph>> = Vec::with_capacity(tables.len());
+    let mut table_paragraphs: Vec<(Vec<Paragraph>, Vec<Option<u32>>)> = Vec::with_capacity(tables.len());
     // The cell half of the scan, trusted on the same terms as the body
     // half: only when it counted exactly the paragraphs rdocx walks here.
     let mut cell_paragraphs = 0usize;
@@ -1251,6 +1251,11 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
     let mut table_spans: std::collections::BTreeMap<u32, Vec<crate::model::CellSpan>> = Default::default();
     for (ti, table) in tables.iter().enumerate() {
         let mut paragraphs: Vec<Paragraph> = Vec::new();
+        // Word's number for each of `paragraphs` that is a numbered item
+        // (`WordCounter`): a list in a cell counts and is labelled as one
+        // in the body is. Counted with the body's numbering, a cell's list
+        // of "1)" items drew "1." on each (the Crime Supervisor form).
+        let mut numbers: Vec<(usize, u32)> = Vec::new();
         let spans = table_spans.entry(ti as u32).or_default();
         // Per grid column: the vertical merge open there (`w:vMerge`
         // restart), as an index into `spans`.
@@ -1294,11 +1299,14 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
                     });
                 }
                 let mut wrote_any = false;
-                let mut keep = |para: Paragraph| {
+                let mut keep = |para: Paragraph, number: Option<u32>| {
                     let mut para = para;
                     para.style.table_cell = Some(crate::model::TableCell {
                         table: ti as u32, row: ri as u32, col,
                     });
+                    if let Some(n) = number {
+                        numbers.push((paragraphs.len(), n));
+                    }
                     paragraphs.push(para);
                     wrote_any = true;
                 };
@@ -1318,7 +1326,8 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
                             // decision's numbers stood 24 px right of Word's.
                             list_indent_from_declared(&doc, &cp, &mut para.style);
                             drop_cell_page_breaks(&mut para, &cp);
-                            keep(para);
+                            let n = counter.number(&doc, &cp, &mut para.style);
+                            keep(para, n);
                         }
                         // A table nested in a cell belongs to its outer
                         // cell, as in the ODT reader: the model has no
@@ -1328,7 +1337,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
                         rdocx::CellItemRef::Table(nested) => {
                             for_each_nested_paragraph(&nested, &mut |cp| {
                                 if !cp.text().is_empty() {
-                                    keep(map_paragraph(&doc, cp, table.style_id(), None));
+                                    keep(map_paragraph(&doc, cp, table.style_id(), None), None);
                                 }
                             });
                         }
@@ -1349,17 +1358,24 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
                 }
             }
         }
-        // Row-major within each row, as every reader of the grid expects.
-        paragraphs.sort_by_key(|p| p.style.table_cell.map(|c| (c.row, c.col)));
+        // Row-major within each row, as every reader of the grid expects;
+        // each paragraph's Word number goes with it.
+        let mut word: Vec<Option<u32>> = vec![None; paragraphs.len()];
+        for (k, n) in numbers {
+            word[k] = Some(n);
+        }
+        let mut cells: Vec<(Paragraph, Option<u32>)> = paragraphs.into_iter().zip(word).collect();
+        cells.sort_by_key(|(p, _)| p.style.table_cell.map(|c| (c.row, c.col)));
+        let (paragraphs, word): (Vec<Paragraph>, Vec<Option<u32>>) = cells.into_iter().unzip();
         spans.retain(|s| s.rows > 1 || s.cols > 1);
-        table_paragraphs.push(paragraphs);
+        table_paragraphs.push((paragraphs, word));
     }
     table_spans.retain(|_, spans| !spans.is_empty());
     // Each table's paragraph count, for where the sections end.
-    let table_lens: Vec<usize> = table_paragraphs.iter().map(Vec::len).collect();
+    let table_lens: Vec<usize> = table_paragraphs.iter().map(|(cells, _)| cells.len()).collect();
     // In reverse, so each insertion leaves the earlier positions valid;
     // tables at one position keep their order.
-    for (ti, mut cells) in table_paragraphs.into_iter().enumerate().rev() {
+    for (ti, (mut cells, word)) in table_paragraphs.into_iter().enumerate().rev() {
         // The first of the tables a page break comes before starts the page.
         if tables_at.as_ref().is_some_and(|t| table_breaks.contains(&t[ti]) && (ti == 0 || t[ti - 1] != t[ti])) {
             if let Some(first) = cells.first_mut() {
@@ -1367,7 +1383,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
             }
         }
         let at = tables_at.as_ref().map_or(paragraphs.len(), |t| kept_before[t[ti].min(body.len())]);
-        word_numbers.splice(at..at, std::iter::repeat_n(None, cells.len()));
+        word_numbers.splice(at..at, word);
         paragraphs.splice(at..at, cells);
     }
     number_as_word_does(&mut paragraphs, &word_numbers);
