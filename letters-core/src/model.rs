@@ -805,6 +805,12 @@ pub struct Document {
     /// Word file.
     #[serde(default, skip_serializing_if = "is_false")]
     pub space_adds: bool,
+    /// Whether a justified line may shrink its spaces to fit one more word:
+    /// Word 2013's "smart justify" (a .docx in compatibility mode 15), which
+    /// Writer follows as `JustifyLinesWithShrinking`. Each space between
+    /// words may give up a quarter of its width (#2526).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub justify_shrinks: bool,
     /// The first page's own header, when it has one (Word's "different
     /// first page", ODF's `style:header-first`): a title page's letterhead
     /// over a running header. `None` is the first page with the header the
@@ -1135,6 +1141,8 @@ impl Document {
             header_lines: Vec::new(),
             footer_lines: Vec::new(),
             space_adds: false,
+            // A new document is a Word 2013 one, as its .docx says.
+            justify_shrinks: true,
             first_header: None,
             first_footer: None,
             page: None,
