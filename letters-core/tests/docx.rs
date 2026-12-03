@@ -3061,3 +3061,31 @@ fn a_list_in_a_cell_survives_a_docx_save() {
         .collect();
     assert_eq!(got, [("numbered".to_string(), ListKind::Numbered, 0, 0.0), ("bulleted".to_string(), ListKind::Bullet, 1, 6.0)]);
 }
+
+/// Word's horizontal text scale (`w:w`) is a run's `text_scale_pct`, read
+/// from the run's own properties and from its style, and written back
+/// (#2651): a heading condensed to 80% or stretched to 120% in Word drew
+/// at 100%.
+#[test]
+fn a_runs_horizontal_scale_is_read_and_written() {
+    let mut d = Document::from_plain_text("Narrow\nWide\nStyled\nPlain");
+    d.paragraphs[2].style.named_style = Some("Wide".into());
+    let rt = doctor_parts(&d, |parts| {
+        let doc = parts.get_mut("word/document.xml").unwrap();
+        for (text, pct) in [("Narrow", 80), ("Wide", 120)] {
+            let at = doc.find(&format!(">{text}</w:t>")).unwrap();
+            let run = doc[..at].rfind("<w:r>").unwrap();
+            doc.replace_range(run..run + "<w:r>".len(), &format!("<w:r><w:rPr><w:w w:val=\"{pct}\"/></w:rPr>"));
+        }
+        let st = parts.get_mut("word/styles.xml").unwrap();
+        *st = st.replace(
+            "</w:styles>",
+            "<w:style w:type=\"paragraph\" w:styleId=\"Wide\"><w:name w:val=\"Wide\"/><w:basedOn w:val=\"Normal\"/>\
+             <w:rPr><w:w w:val=\"150\"/></w:rPr></w:style></w:styles>",
+        );
+    });
+    let scales: Vec<Option<u16>> = rt.paragraphs.iter().map(|p| p.runs[0].style.text_scale_pct).collect();
+    assert_eq!(scales, [Some(80), Some(120), Some(150), None], "{scales:?}");
+    let back: Vec<Option<u16>> = round_trip(&rt).paragraphs.iter().map(|p| p.runs[0].style.text_scale_pct).collect();
+    assert_eq!(back, scales, "a save keeps each run's scale");
+}
