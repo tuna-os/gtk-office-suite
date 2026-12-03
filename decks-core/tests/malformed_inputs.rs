@@ -440,6 +440,26 @@ fn nested(open: &str, close: &str, inner: &str, depth: usize) -> String {
 
 /// A pptx Decks wrote, its first slide replaced by `slide`.
 fn pptx_with_slide(slide: &str) -> Vec<u8> {
+    pptx_with_chart(slide, None)
+}
+
+/// A slide of one graphic frame that holds `graphic`.
+fn frame_slide(graphic: &str) -> String {
+    format!(
+        "<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
+         xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" \
+         xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" \
+         xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:cSld><p:spTree>\
+         <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"4\" name=\"f\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>\
+         <p:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"3000000\" cy=\"2000000\"/></p:xfrm>\
+         <a:graphic><a:graphicData>{graphic}</a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"
+    )
+}
+
+/// The same, and the slide's relationship `rIdChart` is the chart part
+/// `chart` when there is one: `<c:chart r:id="rIdChart"/>` in a graphic
+/// frame of `slide` shows it.
+fn pptx_with_chart(slide: &str, chart: Option<&str>) -> Vec<u8> {
     use std::io::Read;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("deep.pptx");
@@ -456,8 +476,16 @@ fn pptx_with_slide(slide: &str) -> Vec<u8> {
             if name == "ppt/slides/slide1.xml" {
                 bytes = slide.as_bytes().to_vec();
             }
+            if name == "ppt/slides/_rels/slide1.xml.rels" && chart.is_some() {
+                let rel = "<Relationship Id=\"rIdChart\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"../charts/chart1.xml\"/></Relationships>";
+                bytes = String::from_utf8(bytes).unwrap().replace("</Relationships>", rel).into_bytes();
+            }
             writer.start_file(name, SimpleFileOptions::default()).unwrap();
             writer.write_all(&bytes).unwrap();
+        }
+        if let Some(chart) = chart {
+            writer.start_file("ppt/charts/chart1.xml", SimpleFileOptions::default()).unwrap();
+            writer.write_all(chart.as_bytes()).unwrap();
         }
         writer.finish().unwrap();
     }
@@ -491,13 +519,22 @@ fn deep_nesting_child() {
         group.repeat(depth),
         "</p:grpSp>".repeat(depth)
     );
-    eprintln!("reading pptx groups");
-    let bytes = pptx_with_slide(&slide);
-    let mut file = tempfile::Builder::new().suffix(".pptx").tempfile().unwrap();
-    file.write_all(&bytes).unwrap();
-    file.flush().unwrap();
-    let path = file.path().to_str().unwrap().to_string();
-    let _ = catch_unwind(AssertUnwindSafe(|| decks_core::read_deck(&path)));
+    // #2605: what a graphic frame holds is as deep as its author made it,
+    // and a chart part of theme colours with no end tags had each one
+    // searched for to the end of the part.
+    let colours = format!("<c:chartSpace xmlns:c=\"c\" xmlns:a=\"a\">{}</c:chartSpace>", "<a:schemeClr val=\"accent1\">".repeat(depth));
+    for (name, bytes) in [
+        ("groups", pptx_with_slide(&slide)),
+        ("graphic frame", pptx_with_slide(&frame_slide(&format!("{}{}", "<a:x>".repeat(depth), "</a:x>".repeat(depth))))),
+        ("chart of theme colours", pptx_with_chart(&frame_slide("<c:chart r:id=\"rIdChart\"/>"), Some(&colours))),
+    ] {
+        eprintln!("reading pptx {name}");
+        let mut file = tempfile::Builder::new().suffix(".pptx").tempfile().unwrap();
+        file.write_all(&bytes).unwrap();
+        file.flush().unwrap();
+        let path = file.path().to_str().unwrap().to_string();
+        let _ = catch_unwind(AssertUnwindSafe(|| decks_core::read_deck(&path)));
+    }
     eprintln!("deep nesting: all read");
 }
 
@@ -588,4 +625,51 @@ fn a_wide_table_grid_is_bounded() {
     let mut t = decks_core::engine::table::TableData { rows: vec![vec![Default::default()]; 2_000_000], ..Default::default() };
     t.rows[0] = vec![Default::default(); 4];
     assert!(t.owners().len() * 4 <= 1_000_000);
+}
+
+fn read_pptx_bytes(bytes: &[u8]) -> decks_core::Deck {
+    let mut file = tempfile::Builder::new().suffix(".pptx").tempfile().unwrap();
+    file.write_all(bytes).unwrap();
+    file.flush().unwrap();
+    decks_core::read_deck(file.path().to_str().unwrap()).expect("the deck reads")
+}
+
+/// #2605: the canvas draws a cell's own edge at its column's position, so
+/// a row the file gives more cells than its grid has columns must not
+/// reach it. The suite cannot draw; it holds the model to what the draw
+/// assumes.
+#[test]
+fn a_table_row_is_no_longer_than_its_grid() {
+    let cell = |pr: &str| format!("<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>x</a:t></a:r></a:p></a:txBody><a:tcPr>{pr}</a:tcPr></a:tc>");
+    let edge = "<a:lnL w=\"12700\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:lnL>";
+    for grid in ["", "<a:tblGrid><a:gridCol w=\"1000000\"/></a:tblGrid>"] {
+        let table = format!("<a:tbl><a:tblPr/>{grid}<a:tr h=\"370840\">{}{}{}</a:tr></a:tbl>", cell(""), cell(edge), cell(edge));
+        let deck = read_pptx_bytes(&pptx_with_slide(&frame_slide(&table)));
+        let tables: Vec<_> = deck.slides.iter().flat_map(|s| &s.objects).filter_map(|o| match o {
+            decks_core::SlideObject::Table { table, .. } => Some(table),
+            _ => None,
+        }).collect();
+        assert_eq!(tables.len(), 1, "the table is read");
+        for row in &tables[0].rows {
+            assert!(row.len() <= tables[0].col_widths.len(), "a row of {} cells in a grid of {}", row.len(), tables[0].col_widths.len());
+        }
+    }
+}
+
+/// #2605: cairo-rs makes a C string of chart text and panics on a NUL
+/// byte in it, on the first draw. No text read from a file has one.
+#[test]
+fn no_text_from_a_file_has_a_nul_byte() {
+    let chart = "<c:chartSpace xmlns:c=\"c\" xmlns:a=\"a\"><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>T\0itle</a:t></a:r></a:p></c:rich></c:tx></c:title>\
+                 <c:plotArea><c:barChart><c:ser><c:tx><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>S\0</c:v></c:pt></c:strCache></c:strRef></c:tx>\
+                 <c:cat><c:strRef><c:strCache><c:pt idx=\"0\"><c:v>\0A</c:v></c:pt></c:strCache></c:strRef></c:cat>\
+                 <c:val><c:numRef><c:numCache><c:pt idx=\"0\"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>";
+    let framed = frame_slide("<c:chart r:id=\"rIdChart\"/>");
+    let run = framed.replace("<p:graphicFrame>", "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"s\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>A\0B</a:t></a:r><a:r><a:t>C&#0;D</a:t></a:r><a:r><a:t>E&#x0;F</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame>");
+    let deck = read_pptx_bytes(&pptx_with_chart(&run, Some(chart)));
+    let model = format!("{deck:?}");
+    assert!(model.contains("Chart"), "the chart is read: {model}");
+    assert!(model.contains("itle"), "its title is read: {model}");
+    // `{:?}` writes a NUL byte as a backslash and a zero.
+    assert!(!model.contains("\\0"), "a NUL byte reached the model: {model}");
 }

@@ -2652,6 +2652,37 @@ fn a_tables_indent_reads_by_the_files_word_rules() {
     assert_eq!(with_mode("14"), [20.0], "the text 20pt in");
 }
 
+/// A file from Word 2013 or later (compatibility mode 15) justifies a line
+/// by shrinking its spaces where that fits one more word, as Writer lays
+/// it out (`JustifyLinesWithShrinking`); an older one does not (#2526).
+#[test]
+fn a_word_2013_file_justifies_by_shrinking_spaces() {
+    let d = Document::from_plain_text("body");
+    assert!(round_trip(&d).justify_shrinks, "Letters writes mode 15");
+    let older = doctor_parts(&d, |parts| {
+        let settings = parts.get_mut("word/settings.xml").unwrap();
+        assert!(settings.contains("w:val=\"15\""), "the writer's mode: {settings}");
+        *settings = settings.replace("w:val=\"15\"", "w:val=\"14\"");
+    });
+    assert!(!older.justify_shrinks);
+    // A document that does not shrink (one read from an older Word file,
+    // or an ODF one) is written as an older Word's, so it keeps its line
+    // breaks through a save, and its tables their place.
+    let mut plain = Document::from_plain_text("body");
+    plain.justify_shrinks = false;
+    assert!(!round_trip(&plain).justify_shrinks);
+    let mut d = Document::from_plain_text("after");
+    let table = d.insert_table_at(0, 1, 1);
+    d.table_indent.insert(table, 20.0);
+    d.table_padding.insert(table, letters_core::model::CellPadding { left_pt: 5.4, right_pt: 5.4, ..Default::default() });
+    for shrinks in [true, false] {
+        d.justify_shrinks = shrinks;
+        let back = round_trip(&d);
+        assert_eq!(back.justify_shrinks, shrinks);
+        assert_eq!(back.table_indent.values().copied().collect::<Vec<_>>(), [20.0], "shrinks {shrinks}");
+    }
+}
+
 /// A blank paragraph is a line of its mark's font (`w:pPr/w:rPr`), as Word
 /// and Writer size it: the screening checklist opens with two blank 22pt
 /// lines above its title, which drawn at the body size stood it 32px
@@ -2829,6 +2860,57 @@ fn text_aligned_to_the_top_is_read_and_kept() {
     let again = round_trip(&rt);
     let tops: Vec<bool> = again.paragraphs.iter().map(|p| p.style.text_align_top).collect();
     assert_eq!(tops, [true, true, false], "a save kept it");
+}
+
+/// A list in table cells is numbered and labelled as one in the body is:
+/// its level's text ("a)" for `%1)` in lower letters), and Word's count,
+/// which a plain paragraph between two items does not restart. The Crime
+/// Supervisor form's "a) b) c)" and "1) 2) 3) 4)" drew "1. 2. 3." and
+/// "1. 1. 1. 1.".
+#[test]
+fn a_list_in_table_cells_is_labelled_and_counted_as_words() {
+    let mut d = Document::from_plain_text("before");
+    let table = d.insert_table_at(1, 4, 1);
+    for (row, (text, item)) in [("one", true), ("between", false), ("two", true), ("three", true)].into_iter().enumerate() {
+        let p = d.paragraphs.iter_mut().find(|p| p.style.table_cell.is_some_and(|c| c.table == table && c.row == row as u32)).unwrap();
+        p.runs = vec![Run::plain(text)];
+        if item {
+            p.style.list = ListKind::Numbered;
+        }
+    }
+    let rt = doctor_parts(&d, |parts| {
+        let numbering = parts.get_mut("word/numbering.xml").unwrap();
+        let abs_at = numbering.find("<w:abstractNum ").expect("fixture shape changed");
+        numbering.insert_str(
+            abs_at,
+            "<w:abstractNum w:abstractNumId=\"92\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"lowerLetter\"/><w:lvlText w:val=\"%1)\"/></w:lvl></w:abstractNum>",
+        );
+        *numbering = numbering.replace("</w:numbering>", "<w:num w:numId=\"92\"><w:abstractNumId w:val=\"92\"/></w:num></w:numbering>");
+        let body = parts.get_mut("word/document.xml").unwrap();
+        let mut out = String::new();
+        let mut rest = body.as_str();
+        let mut n = 0;
+        while let Some(at) = rest.find("<w:numPr>") {
+            let end = at + rest[at..].find("</w:numPr>").unwrap() + "</w:numPr>".len();
+            out.push_str(&rest[..at]);
+            out.push_str("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"92\"/></w:numPr>");
+            rest = &rest[end..];
+            n += 1;
+        }
+        out.push_str(rest);
+        assert_eq!(n, 3, "fixture shape changed: {body}");
+        *body = out;
+    });
+    let ordinals = letters_core::lists::ordinals(rt.paragraphs.iter().map(|p| &p.style));
+    let items: Vec<(String, u32, Option<letters_core::model::ListLabel>)> = rt
+        .paragraphs
+        .iter()
+        .zip(&ordinals)
+        .filter(|(p, _)| p.style.list == ListKind::Numbered)
+        .map(|(p, &n)| (p.runs.iter().map(|r| r.text.as_str()).collect(), n, p.style.list_label.clone()))
+        .collect();
+    let label = Some(letters_core::model::ListLabel { prefix: String::new(), format: letters_core::model::NumberFormat::LowerLetter, suffix: ")".into() });
+    assert_eq!(items, [("one".into(), 1, label.clone()), ("two".into(), 2, label.clone()), ("three".into(), 3, label)]);
 }
 
 /// A list item numbered by its own `w:numPr` takes its level's indent
