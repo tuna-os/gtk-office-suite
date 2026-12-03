@@ -98,9 +98,9 @@
     "B": "green"
   },
   "decks/shape-effects": {
-    "A": "amber",
+    "A": "green",
     "C": "amber",
-    "B": "amber"
+    "B": "green"
   },
   "decks/shape-text": {
     "A": "green",
