@@ -120,7 +120,12 @@ pub fn persist(bytes: &[u8]) -> io::Result<PathBuf> {
     if guard.is_none() {
         // Retried on the next call if it fails: a temp dir that was
         // briefly unwritable must not disable pictures for the session.
-        *guard = Some(MediaCache::new_in(&std::env::temp_dir())?);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "only the base of a tempfile directory made with mode 0700, never a name under it"
+        )]
+        let base = std::env::temp_dir();
+        *guard = Some(MediaCache::new_in(&base)?);
     }
     guard.as_mut().expect("initialised above").persist(bytes)
 }
@@ -333,6 +338,8 @@ mod tests {
         assert_eq!(a, b);
         let dir = process_dir().expect("the cache exists once something was stored");
         assert!(a.starts_with(&dir));
-        assert!(dir.starts_with(std::env::temp_dir()));
+        #[expect(clippy::disallowed_methods, reason = "compares a path with the temp directory, creates nothing")]
+        let base = std::env::temp_dir();
+        assert!(dir.starts_with(base));
     }
 }

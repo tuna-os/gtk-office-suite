@@ -124,7 +124,12 @@ pub fn attachment_name(title: &str, extension: &str) -> String {
 /// removed, because the mail client may read the attachment long after the
 /// app that staged it has gone.
 pub fn staging_dir() -> std::io::Result<PathBuf> {
-    staging_dir_in(&std::env::temp_dir())
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "only the base of a tempfile directory made with mode 0700, never a name under it"
+    )]
+    let base = std::env::temp_dir();
+    staging_dir_in(&base)
 }
 
 fn staging_dir_in(base: &Path) -> std::io::Result<PathBuf> {
