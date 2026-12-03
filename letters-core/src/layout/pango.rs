@@ -130,17 +130,11 @@ impl PangoShaper {
         let mut base = pango::FontDescription::new();
         base.set_family(if req.code { "Liberation Mono" } else { &req.defaults.font_family });
         let mut size = req.defaults.font_size_pt;
-        // A blank paragraph is as tall as its own (empty) run's font.
-        if req.runs.iter().all(|r| r.text.is_empty() && !super::is_object(r)) {
-            if let Some(st) = req.runs.first().map(|r| &r.style) {
-                if let Some(hp) = st.font_size_hp {
-                    size = f64::from(hp) / 2.0;
-                }
-                if let Some(f) = &st.font_family {
-                    base.set_family(&with_fallback(f));
-                }
-            }
-        }
+        // A blank paragraph is as tall as its own (empty) run's font, set
+        // below over its look: a blank heading whose style sets 11pt is an
+        // 11pt line, not its level's 12pt (the vessel declaration's answer
+        // box, two blank Heading 3 lines, stood 2.1pt tall).
+        let blank = req.runs.iter().all(|r| r.text.is_empty() && !super::is_object(r)).then(|| req.runs.first().map(|r| &r.style)).flatten();
         // A heading's look: the document's own heading style if it has
         // one (family, size, weight, slant, colour), else bold and scaled.
         let mut heading_color = None;
@@ -172,11 +166,27 @@ impl PangoShaper {
                 Look::Body => {}
             }
         }
+        if let Some(st) = blank {
+            if let Some(hp) = st.font_size_hp {
+                size = f64::from(hp) / 2.0;
+            }
+            if let Some(f) = &st.font_family {
+                base.set_family(&with_fallback(f));
+            }
+        }
         base.set_size(to_units(size));
         layout.set_font_description(Some(&base));
 
         let mut text = String::new();
         let attrs = pango::AttrList::new();
+        // Word 2013's smart justify (`LayoutOptions::justify_shrinks`): a
+        // justified line may shrink each space between words by a quarter
+        // to fit one more word, as Writer does for such a file. Each space
+        // is shaped that much narrower, so lines break where Writer's do;
+        // justification then stretches every line but the last back to
+        // the margin. Byte range and how much narrower, in points.
+        let shrink = req.alignment == Alignment::Justify && req.defaults.justify_shrinks;
+        let mut shrunk: Vec<(u32, u32, f64)> = Vec::new();
         if let Some((r, g, b)) = heading_color {
             attrs.insert(pango::AttrColor::new_foreground(r, g, b));
         }
@@ -276,6 +286,25 @@ impl PangoShaper {
             }
             if let Some(tw) = st.letter_spacing_tw {
                 add(pango::AttrInt::new_letter_spacing(to_units(f64::from(tw) / 20.0)).into());
+            }
+            if shrink && run.text.contains(' ') {
+                let mut desc = base.clone();
+                if let Some(family) = &st.font_family {
+                    desc.set_family(&with_fallback(family));
+                }
+                if st.code {
+                    desc.set_family("Liberation Mono");
+                }
+                if st.bold {
+                    desc.set_weight(pango::Weight::Bold);
+                } else if st.regular {
+                    desc.set_weight(pango::Weight::Normal);
+                }
+                let space = to_pt(self.label(" ", &desc, run_size).extents().1.width());
+                for (at, _) in run.text.match_indices(' ') {
+                    let at = start + at as u32;
+                    shrunk.push((at, at + 1, space * JUSTIFY_SHRINK));
+                }
             }
             // Pango grows the line by the rise, as LibreOffice does.
             if let Some(hp) = st.position_hp {
@@ -383,8 +412,44 @@ impl PangoShaper {
             }
             layout.set_tabs(Some(&tabs));
         }
+        let attrs = if shrunk.is_empty() { attrs } else { shrink_spaces(&layout, &attrs, &shrunk) };
         carry_line_end_tabs(&layout, &attrs);
         layout
+    }
+}
+
+/// How much of its width a space between words may give up on a justified
+/// line, in Word 2013's smart justify: a quarter, as Writer 24.2 measures
+/// (`JustifyLinesWithShrinking`; #2526).
+const JUSTIFY_SHRINK: f64 = 0.25;
+
+/// `layout` with the spaces in `shrunk` narrower, so its lines break as a
+/// justified line that may shrink its spaces does. Its last line is not
+/// justified, so it keeps whole spaces where it still fits with them, as
+/// Writer draws it. Returns the attributes it settled on.
+fn shrink_spaces(layout: &pango::Layout, attrs: &pango::AttrList, shrunk: &[(u32, u32, f64)]) -> pango::AttrList {
+    let with = |upto: u32| {
+        let list = attrs.copy().unwrap_or_default();
+        for &(s, e, pt) in shrunk.iter().filter(|(s, _, _)| *s < upto) {
+            let mut a: pango::Attribute = pango::AttrInt::new_letter_spacing(-to_units(pt)).into();
+            a.set_start_index(s);
+            a.set_end_index(e);
+            list.insert(a);
+        }
+        list
+    };
+    let all = with(u32::MAX);
+    layout.set_attributes(Some(&all));
+    let starts = |l: &pango::Layout| l.lines_readonly().iter().map(|x| x.start_index()).collect::<Vec<_>>();
+    let breaks = starts(layout);
+    let Some(&last) = breaks.last() else { return all };
+    let relaxed = with(last as u32);
+    layout.set_attributes(Some(&relaxed));
+    if starts(layout) == breaks {
+        relaxed
+    } else {
+        layout.set_attributes(Some(&all));
+        all
     }
 }
 
@@ -2133,6 +2198,43 @@ mod tests {
     }
 
     #[test]
+    /// A justified line in a Word 2013 file may shrink its spaces by a
+    /// quarter to keep one more word, as Writer lays it out; its last line
+    /// keeps whole spaces (#2526).
+    fn a_justified_line_may_shrink_its_spaces_to_fit() {
+        let shaper = PangoShaper::new();
+        let text = "a b c d e f g h i j k";
+        let style = crate::model::RunStyle { font_family: Some("Liberation Sans".into()), ..Default::default() };
+        let runs = [Run { text: format!("{text} XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"), style: style.clone() }];
+        let natural = {
+            let opts = LayoutOptions { font_family: "Liberation Sans".into(), ..LayoutOptions::default() };
+            let one = [Run { text: text.into(), style: style.clone() }];
+            let req = ShapeRequest { runs: &one, heading: None, code: false, look: Look::Body, alignment: Alignment::Left, width_pt: 400.0, first_line_indent_pt: 0.0, tab_stops: Vec::new(), right_tab: false, defaults: &opts };
+            line_boxes(&shaper.layout(&req), 0.0, 1.0)[0].width_pt
+        };
+        let space = 569.0 / 2048.0 * 12.0;
+        // Narrower than the words with whole spaces, wider than with every
+        // space a quarter narrower.
+        let width = natural - 10.0 * space * 0.2;
+        let first_line = |shrinks: bool, alignment: Alignment| {
+            let opts = LayoutOptions { font_family: "Liberation Sans".into(), justify_shrinks: shrinks, ..LayoutOptions::default() };
+            let req = ShapeRequest { runs: &runs, heading: None, code: false, look: Look::Body, alignment, width_pt: width, first_line_indent_pt: 0.0, tab_stops: Vec::new(), right_tab: false, defaults: &opts };
+            let layout = shaper.layout(&req);
+            let line = layout.line_readonly(0).unwrap();
+            layout.text()[..(line.start_index() + line.length()) as usize].trim_end().to_string()
+        };
+        assert_eq!(first_line(true, Alignment::Justify), text, "kept on the line by shrinking");
+        assert_eq!(first_line(false, Alignment::Justify), "a b c d e f g h i j", "an older file wraps it");
+        assert_eq!(first_line(true, Alignment::Left), "a b c d e f g h i j", "only a justified line shrinks");
+        // A last line that fits with whole spaces has them.
+        let opts = LayoutOptions { font_family: "Liberation Sans".into(), justify_shrinks: true, ..LayoutOptions::default() };
+        let last = [Run { text: text.into(), style }];
+        let req = ShapeRequest { runs: &last, heading: None, code: false, look: Look::Body, alignment: Alignment::Justify, width_pt: 400.0, first_line_indent_pt: 0.0, tab_stops: Vec::new(), right_tab: false, defaults: &opts };
+        let w = line_boxes(&shaper.layout(&req), 0.0, 1.0)[0].width_pt;
+        assert!((w - natural).abs() < 0.01, "last line {w} natural {natural}");
+    }
+
+    #[test]
     fn only_a_kerned_run_is_kerned() {
         let opts = LayoutOptions::default();
         let shaper = PangoShaper::new();
@@ -2543,6 +2645,17 @@ mod tests {
             .filter_map(|i| match i { Item::Line { height_pt, .. } => Some(*height_pt), _ => None })
             .collect();
         assert!(h[1] > h[0] * 2.0, "a 28pt blank line under a 12pt one: {h:?}");
+        // A blank heading is its own run's size too, not its level's: the
+        // vessel declaration's answer box holds two blank 11pt Heading 3s.
+        let mut d = doc(2, "");
+        for p in &mut d.paragraphs {
+            p.style.heading = Some(3);
+            p.runs = vec![Run { text: String::new(), style: crate::model::RunStyle { font_size_hp: Some(22), ..Default::default() } }];
+        }
+        d.paragraphs[1].runs[0].style.font_size_hp = None;
+        let t = Typeset::new(d, LayoutOptions::default());
+        let h: Vec<f64> = t.tree().pages[0].items.iter().filter_map(|i| match i { Item::Line { height_pt, .. } => Some(*height_pt), _ => None }).collect();
+        assert!(h[0] < h[1], "an 11pt blank heading under its level's size: {h:?}");
     }
 
     /// Tab leaders and paragraph boxes draw without panic: leaders
