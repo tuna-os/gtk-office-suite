@@ -11,7 +11,7 @@ use matrix_sdk::{
     room::edit::EditedContent,
 };
 use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource};
-use ruma::events::room::message::RoomMessageEventContent;
+use ruma::events::room::message::RoomMessageEventContentWithoutRelation;
 use tracing::error;
 
 use super::composer_state::RelationInfo;
@@ -35,7 +35,7 @@ pub(super) enum SendFailure {
 /// caller pick the message to show to the user.
 pub(super) async fn send_message(
     timeline: &Timeline,
-    content: RoomMessageEventContent,
+    content: RoomMessageEventContentWithoutRelation,
     relation: Option<RelationInfo>,
 ) -> Result<(), SendFailure> {
     let matrix_timeline = timeline.matrix_timeline();
@@ -50,6 +50,7 @@ pub(super) async fn send_message(
             handle
                 .await
                 .expect("task was not aborted")
+                .map(|_| ())
                 .map_err(|error| {
                     error!("Could not send reply: {error}");
                     SendFailure::Reply
@@ -79,7 +80,7 @@ pub(super) async fn send_message(
                     .await
             });
 
-            handle.await.unwrap().map_err(|error| {
+            handle.await.unwrap().map(|_| ()).map_err(|error| {
                 error!("Could not send message: {error}");
                 SendFailure::Message
             })
