@@ -620,11 +620,6 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
             }
             if let Some(px) = props.default_row_height {
                 sheet.row_heights.fill(px);
-                // A row at the sheet's default has no height of its own:
-                // it still grows to fit wrapped text, as Excel and Calc
-                // fit a row without `customHeight` (schedule-of-musts'
-                // three-line requirement row, drawn one line tall).
-                sheet.grow_rows = (0..sheet.rows).filter(|r| !props.row_heights.contains_key(r)).collect();
             }
             for (&r, &px) in &props.row_heights {
                 if r < sheet.row_heights.len() {
@@ -1072,11 +1067,6 @@ mod tests {
         assert!(compact.is_row_hidden(3));
         assert_eq!(compact.row_height(compact.rows - 1), 19.33);
         assert_eq!(sheets[1].row_height(0), crate::sheet::ROW_HEIGHT);
-        // Rows at the sheet's default have no height of their own: the grid
-        // grows them to wrapped text on open. The sized row keeps its own.
-        assert!(compact.grow_rows.contains(&0) && compact.grow_rows.contains(&1));
-        assert!(!compact.grow_rows.contains(&2), "explicit height is its own");
-        assert!(sheets[1].grow_rows.is_empty(), "no sheet default: the built-in one already grows");
 
         // Invalid producer values must not put NaN/inf into grid geometry.
         for height in ["NaN", "inf", "-1", "garbage", "1e308"] {

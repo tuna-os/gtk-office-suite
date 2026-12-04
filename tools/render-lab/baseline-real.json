@@ -422,8 +422,8 @@
     "C": "green"
   },
   "tables/real-schedule-of-musts-2026": {
-    "A": "green",
-    "B": "green",
+    "A": "amber",
+    "B": "amber",
     "C": "amber"
   },
   "tables/real-service-reservoir-panel-engineers-contact-list": {
