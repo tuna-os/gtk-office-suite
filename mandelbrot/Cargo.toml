@@ -61,6 +61,8 @@ quick_cache = "0.7"
 rand = "0.10"
 regex = "1"
 rmp-serde = "1"
+# Only to install the TLS crypto provider at startup (see `main`).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 secular = { version = "1", features = ["bmp", "normalization"] }
 serde = "1"
 serde_bytes = "0.11"
