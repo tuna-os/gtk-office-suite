@@ -111,6 +111,11 @@ template $ContentRoomHistory: Adw.Bin {
         visible: false;
       }
 
+      // Older messages a bridge can still fetch from the network (#2631).
+      Adw.Banner network_history_banner {
+        button-clicked => $network_history_action() swapped;
+      }
+
       Adw.Banner pending_knocks_banner {
         // Translators: This is a verb, as in 'View Room'.
         button-label: _("View");

@@ -50,7 +50,7 @@ use super::{
 use crate::{
     Window,
     components::{DragOverlay, confirm_leave_room_dialog},
-    ngettext_f,
+    gettext_f, ngettext_f,
     prelude::*,
     session::{
         CallManager, Event, MemberList, Membership, MembershipListKind, ReceiptPosition, Room,
@@ -92,6 +92,10 @@ mod imp {
         room_menu: TemplateChild<gtk::MenuButton>,
         #[template_child]
         pending_knocks_banner: TemplateChild<adw::Banner>,
+        #[template_child]
+        network_history_banner: TemplateChild<adw::Banner>,
+        /// Whether older messages are being fetched from the bridged network.
+        network_history_loading: Cell<bool>,
         #[template_child]
         listview: TemplateChild<gtk::ListView>,
         #[template_child]
@@ -656,8 +660,23 @@ mod imp {
                     }
                 ));
 
-                self.timeline
-                    .set(timeline.clone(), vec![empty_handler, state_handler]);
+                let reached_start_handler = timeline.connect_has_reached_start_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |timeline| {
+                        // While showing network history, keep fetching as the
+                        // user scrolls back.
+                        if timeline.is_focused() && timeline.has_reached_start() {
+                            imp.load_network_history();
+                        }
+                        imp.update_network_history_banner();
+                    }
+                ));
+
+                self.timeline.set(
+                    timeline.clone(),
+                    vec![empty_handler, state_handler, reached_start_handler],
+                );
 
                 timeline.remove_empty_typing_row();
                 self.grouping_model().set_model(Some(timeline.items()));
@@ -670,6 +689,7 @@ mod imp {
 
             self.update_view();
             self.load_more_events_if_needed();
+            self.update_network_history_banner();
             self.update_room_menu();
             self.update_invite_action();
             self.update_pending_knocks();
@@ -946,6 +966,159 @@ mod imp {
                             }
                         ))
                         .await;
+                }
+            ));
+        }
+
+        /// Offer older messages the bridged network may still have (#2631).
+        ///
+        /// When the live timeline of a bridged chat on Beeper reached its
+        /// start, the bridge can fetch older messages from the network. They
+        /// are inserted before the start the SDK already reached, so they are
+        /// shown in a timeline focused on the oldest message, which gets fresh
+        /// tokens from the server; the banner then leads back to the latest
+        /// messages.
+        fn update_network_history_banner(&self) {
+            let banner = &self.network_history_banner;
+            let Some(timeline) = self.timeline.obj() else {
+                banner.set_revealed(false);
+                return;
+            };
+            let room = timeline.room();
+            let Some(bridge) = room.bridge() else {
+                banner.set_revealed(false);
+                return;
+            };
+            let network = bridge.network_name();
+
+            if self.network_history_loading.get() {
+                banner.set_title(&gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this
+                    // is a variable name.
+                    "Loading older messages from {network}…",
+                    &[("network", &network)],
+                ));
+                banner.set_button_label(None);
+                banner.set_revealed(true);
+            } else if timeline.is_focused() {
+                banner.set_title(&gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this
+                    // is a variable name.
+                    "Showing older messages from {network}",
+                    &[("network", &network)],
+                ));
+                banner.set_button_label(Some(&gettext("Back to Latest")));
+                banner.set_revealed(true);
+            } else {
+                // Only homeservers that can insert history support this, which
+                // in practice is Beeper's.
+                let is_beeper = room.session().is_some_and(|session| {
+                    session
+                        .client()
+                        .homeserver()
+                        .host_str()
+                        .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+                });
+                let offer =
+                    is_beeper && timeline.has_reached_start() && !room.network_history_done();
+                if offer {
+                    banner.set_title(&gettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}',
+                        // this is a variable name.
+                        "Older messages may still be on {network}",
+                        &[("network", &network)],
+                    ));
+                    // Translators: As in 'Load older messages'.
+                    banner.set_button_label(Some(&gettext("Load")));
+                }
+                banner.set_revealed(offer);
+            }
+        }
+
+        /// The network history banner's button: load, or go back to the
+        /// latest messages.
+        #[template_callback]
+        fn network_history_action(&self) {
+            let Some(timeline) = self.timeline.obj() else {
+                return;
+            };
+            if timeline.is_focused() {
+                self.obj()
+                    .set_timeline(Some(timeline.room().live_timeline()));
+            } else {
+                self.load_network_history();
+            }
+        }
+
+        /// Ask the bridge for older messages, then show them.
+        fn load_network_history(&self) {
+            if self.network_history_loading.get() {
+                return;
+            }
+            let Some(timeline) = self.timeline.obj() else {
+                return;
+            };
+            let room = timeline.room();
+            let Some(session) = room.session() else {
+                return;
+            };
+            if room.network_history_done() {
+                return;
+            }
+            self.network_history_loading.set(true);
+            self.update_network_history_banner();
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    use mandelbrot_bridges::provisioning::Backfill;
+
+                    let anchor = timeline.oldest_event_id();
+                    let result = session.bridges().backfill_room(&room).await;
+                    imp.network_history_loading.set(false);
+                    let network = room
+                        .bridge()
+                        .map(|bridge| bridge.network_name())
+                        .unwrap_or_default();
+                    match result {
+                        Ok(Backfill::Fetched) => {
+                            // Show the history before the oldest message we had,
+                            // unless the user went to another room meanwhile.
+                            if let Some(anchor) = anchor
+                                && imp.timeline.obj().as_ref() == Some(&timeline)
+                            {
+                                let focused = Timeline::focused_on(&room, &anchor);
+                                imp.obj().set_timeline(Some(focused));
+                            }
+                        }
+                        Ok(Backfill::NoMoreHistory) => {
+                            room.set_network_history_done();
+                            toast!(
+                                imp.obj(),
+                                gettext_f(
+                                    // Translators: Do NOT translate the content between '{' and
+                                    // '}', this is a variable name.
+                                    "There are no older messages on {network}",
+                                    &[("network", &network)],
+                                )
+                            );
+                        }
+                        Ok(Backfill::Unsupported) => {
+                            room.set_network_history_done();
+                            toast!(
+                                imp.obj(),
+                                gettext_f(
+                                    // Translators: Do NOT translate the content between '{' and
+                                    // '}', this is a variable name.
+                                    "Older messages can’t be loaded from {network} for this chat",
+                                    &[("network", &network)],
+                                )
+                            );
+                        }
+                        Err(message) => toast!(imp.obj(), message),
+                    }
+                    imp.update_network_history_banner();
                 }
             ));
         }
