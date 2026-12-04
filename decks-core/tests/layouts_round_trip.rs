@@ -112,3 +112,47 @@ fn a_layout_with_its_own_look_keeps_it_in_both_formats() {
         assert_eq!(layouts(&back), layouts(&d), "{ext}");
     }
 }
+
+#[test]
+fn a_layout_hiding_the_masters_shapes_keeps_that_in_pptx() {
+    // A lone blank layout with showMasterSp="0" is not "no layout": it must
+    // survive the round trip, and a normal layout must not gain the flag.
+    let mut d = deck();
+    d.masters[0].layouts[2].show_master_shapes = false;
+    let hidden = d.masters[0].layouts[2].name.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hide.pptx");
+    decks_core::write_deck(path.to_str().unwrap(), &d).unwrap();
+    // The written part carries the attribute for that layout only.
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    let mut flagged = 0;
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).unwrap();
+        if f.name().starts_with("ppt/slideLayouts/slideLayout") && f.name().ends_with(".xml") {
+            let mut s = String::new();
+            std::io::Read::read_to_string(&mut f, &mut s).unwrap();
+            if s.contains("showMasterSp=\"0\"") {
+                flagged += 1;
+            }
+        }
+    }
+    assert_eq!(flagged, 1, "exactly the hiding layout is written with showMasterSp=0");
+    let back = decks_core::read_deck(path.to_str().unwrap()).unwrap();
+    for l in &back.masters[0].layouts {
+        assert_eq!(l.show_master_shapes, l.name != hidden, "{}", l.name);
+    }
+
+    // A master whose only layout is an empty blank one that hides the
+    // master's shapes keeps it rather than reading as layout-less.
+    let mut one = Deck::new();
+    let layout = decks_core::layouts::standard().remove(5);
+    assert!(matches!(layout.kind, decks_core::layouts::LayoutKind::Blank));
+    let mut layout = layout;
+    layout.show_master_shapes = false;
+    one.masters[0].layouts = vec![layout];
+    let p2 = dir.path().join("lone.pptx");
+    decks_core::write_deck(p2.to_str().unwrap(), &one).unwrap();
+    let back = decks_core::read_deck(p2.to_str().unwrap()).unwrap();
+    assert_eq!(back.masters[0].layouts.len(), 1);
+    assert!(!back.masters[0].layouts[0].show_master_shapes);
+}
