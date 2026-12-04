@@ -17,6 +17,7 @@ use tracing::warn;
 use url::Url;
 
 mod advanced_dialog;
+mod beeper_page;
 mod greeter;
 mod homeserver_page;
 mod in_browser_page;
@@ -27,6 +28,7 @@ mod session_setup_view;
 
 use self::{
     advanced_dialog::LoginAdvancedDialog,
+    beeper_page::LoginBeeperPage,
     greeter::Greeter,
     homeserver_page::LoginHomeserverPage,
     in_browser_page::{LoginInBrowserData, LoginInBrowserPage},
@@ -54,6 +56,8 @@ enum LoginPage {
     InBrowser,
     /// The page to log in by scanning a QR code.
     QrCode,
+    /// The page to sign in with a Beeper account.
+    Beeper,
     /// The session setup stack.
     SessionSetup,
     /// The login is completed.
@@ -69,6 +73,7 @@ impl LoginPage {
             Self::Method => LoginMethodPage::TAG,
             Self::InBrowser => LoginInBrowserPage::TAG,
             Self::QrCode => LoginQrCodePage::TAG,
+            Self::Beeper => LoginBeeperPage::TAG,
             Self::SessionSetup => SessionSetupView::TAG,
             Self::Completed => "completed",
         }
@@ -84,6 +89,7 @@ impl LoginPage {
             LoginMethodPage::TAG => Self::Method,
             LoginInBrowserPage::TAG => Self::InBrowser,
             LoginQrCodePage::TAG => Self::QrCode,
+            LoginBeeperPage::TAG => Self::Beeper,
             SessionSetupView::TAG => Self::SessionSetup,
             "completed" => Self::Completed,
             _ => panic!("Unknown LoginPage: {tag}"),
@@ -170,6 +176,8 @@ mod imp {
             ));
             obj.action_set_enabled("login.sso", monitor.is_network_available());
 
+            self.navigation.add(&LoginBeeperPage::new(&obj));
+
             self.navigation.connect_visible_page_notify(clone!(
                 #[weak(rename_to = imp)]
                 self,
@@ -193,6 +201,10 @@ mod imp {
                 LoginPage::Method => self.method_page.grab_focus(),
                 LoginPage::InBrowser => self.in_browser_page.grab_focus(),
                 LoginPage::QrCode => self.qr_code_page.grab_focus(),
+                LoginPage::Beeper => self
+                    .navigation
+                    .visible_page()
+                    .is_some_and(|page| page.grab_focus()),
                 LoginPage::SessionSetup => {
                     if let Some(session_setup) = self.session_setup() {
                         session_setup.grab_focus()
@@ -256,8 +268,9 @@ mod imp {
                     // Drop the session because it is bound to the account.
                     self.drop_session();
                 }
-                LoginPage::QrCode => {
-                    // Drop the client because it is bound to the homeserver from the QR code.
+                LoginPage::QrCode | LoginPage::Beeper => {
+                    // Drop the client because it is bound to the homeserver from the QR code
+                    // or Beeper's homeserver.
                     self.drop_client();
                     // Drop the session because it is bound to the account.
                     self.drop_session();

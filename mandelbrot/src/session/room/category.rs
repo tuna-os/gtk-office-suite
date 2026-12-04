@@ -20,6 +20,9 @@ pub enum RoomCategory {
     Normal,
     /// The room is joined and has the `m.lowpriority` tag.
     LowPriority,
+    /// The room is joined and is the chat with a bridge's bot, where the
+    /// bridge is managed (#2580). Otherwise like `Normal`.
+    Bridges,
     /// The room was left by the user, or they were kicked or banned.
     Left,
     /// The room was upgraded and their successor was joined.
@@ -55,7 +58,7 @@ impl RoomCategory {
                         | TargetRoomCategory::Left
                 )
             }
-            Self::Normal => {
+            Self::Normal | Self::Bridges => {
                 matches!(
                     category,
                     TargetRoomCategory::Favorite
@@ -91,6 +94,7 @@ impl RoomCategory {
             RoomCategory::Favorite
             | RoomCategory::Normal
             | RoomCategory::LowPriority
+            | RoomCategory::Bridges
             | RoomCategory::Outdated
             | RoomCategory::Space => state == RoomState::Joined,
             RoomCategory::Left => state == RoomState::Left,
@@ -101,7 +105,7 @@ impl RoomCategory {
     pub(crate) fn to_target_room_category(self) -> Option<TargetRoomCategory> {
         let target = match self {
             RoomCategory::Favorite => TargetRoomCategory::Favorite,
-            RoomCategory::Normal => TargetRoomCategory::Normal,
+            RoomCategory::Normal | RoomCategory::Bridges => TargetRoomCategory::Normal,
             RoomCategory::LowPriority => TargetRoomCategory::LowPriority,
             RoomCategory::Left => TargetRoomCategory::Left,
             RoomCategory::Knocked

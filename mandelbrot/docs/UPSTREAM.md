@@ -36,7 +36,13 @@ Mandelbrot maintains full feature parity with Fractal while developing downstrea
    * MSC3245 voice message recording.
    * Spaces hierarchy browsing and spaces navigation (space switcher rail, per-space room list).
 
-5. **Packaging and Infrastructure**:
+5. **Bridges and Beeper (`bridges/` crate, `src/session/bridges/`, `src/account_settings/bridges_page/`, `src/login/beeper_page.rs`)**:
+   * Bridged-room awareness (`m.bridge`, `com.beeper.room_features`, delivery status).
+   * Bridge management over the mautrix bridgev2 provisioning API, with native and WebKitGTK cookie logins.
+   * Beeper account sign-in (unofficial email-code flow) and Beeper bridge discovery.
+   * See `docs/design/bridges-and-beeper.md`.
+
+6. **Packaging and Infrastructure**:
    * GHCR OCI Flatpak packaging (`org.tunaos.mandelbrot.json`).
    * Upstream sync automation script (`build-aux/sync-upstream.sh`).
 

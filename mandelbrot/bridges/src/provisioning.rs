@@ -1,0 +1,1581 @@
+//! The mautrix bridgev2 provisioning API (`/_matrix/provision/v3`).
+//!
+//! Authentication is always a Matrix OpenID token (`Bearer openid:<token>`),
+//! which the bridge verifies over federation; this client has no way to send
+//! an access token, by design. Get one with
+//! `POST /_matrix/client/v3/user/{userId}/openid/request_token` and make a new
+//! client when it expires.
+
+use std::{collections::BTreeMap, time::Duration};
+
+use reqwest::{Method, RequestBuilder};
+use ruma::{EventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use url::Url;
+
+use crate::{
+    LocalizedText, Result, endpoint,
+    error::decode,
+    message::{UnresolvedMedia, ViewLimited},
+    state::BridgeState,
+};
+
+/// How long to wait for a `display_and_wait` step (the user scanning a QR
+/// code). The bridge itself times out the login before this.
+pub const LONG_POLL_TIMEOUT: Duration = Duration::from_mins(10);
+
+/// Timeout for every other call.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Builds the HTTP client to use for bridge and Beeper calls: no redirects
+/// (an `Authorization` header must not follow one to another host), rustls.
+///
+/// # Panics
+///
+/// Never in practice: the configuration is static.
+pub fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("Mandelbrot/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .expect("static client configuration is valid")
+}
+
+/// The bridge network, as `whoami` describes it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct BridgeName {
+    /// Display name, e.g. `WhatsApp`.
+    #[serde(default, rename = "displayname")]
+    pub display_name: String,
+    /// Website of the network.
+    #[serde(default)]
+    pub network_url: String,
+    /// `mxc://` icon.
+    #[serde(default)]
+    pub network_icon: String,
+    /// Network identifier, e.g. `whatsapp`.
+    #[serde(default)]
+    pub network_id: String,
+    /// Bridge software identifier.
+    #[serde(default)]
+    pub beeper_bridge_type: String,
+}
+
+/// A way to log in.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct LoginFlow {
+    /// The flow ID to pass to `login/start`.
+    pub id: String,
+    /// Name to show.
+    #[serde(default)]
+    pub name: LocalizedText,
+    /// Longer description.
+    #[serde(default)]
+    pub description: LocalizedText,
+    /// Client capabilities the flow needs; skip flows that need any we lack.
+    #[serde(default)]
+    pub required_client_capabilities: Vec<String>,
+}
+
+impl LoginFlow {
+    /// Whether this client can complete the flow: it advertises no extra
+    /// capabilities, so only flows that need none qualify.
+    pub fn is_supported(&self) -> bool {
+        self.required_client_capabilities.is_empty()
+    }
+}
+
+/// One login of the user on the bridge.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct WhoamiLogin {
+    /// The login ID, for `logout` and re-login.
+    pub id: String,
+    /// Name to show.
+    #[serde(default)]
+    pub name: String,
+    /// Current state.
+    pub state: BridgeState,
+    /// The remote account.
+    #[serde(default)]
+    pub profile: crate::state::RemoteProfile,
+    /// The Matrix space holding this login's chats.
+    #[serde(default)]
+    pub space_room: Option<OwnedRoomId>,
+}
+
+/// `GET /v3/whoami`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Whoami {
+    /// The network.
+    pub network: BridgeName,
+    /// Available login flows.
+    #[serde(default)]
+    pub login_flows: Vec<LoginFlow>,
+    /// The homeserver domain the bridge serves.
+    #[serde(default)]
+    pub homeserver: String,
+    /// The bridge bot.
+    pub bridge_bot: OwnedUserId,
+    /// Prefix for bot commands outside the management room (`!wa`).
+    #[serde(default)]
+    pub command_prefix: String,
+    /// The user's management room with the bot.
+    #[serde(default)]
+    pub management_room: Option<OwnedRoomId>,
+    /// The user's logins.
+    #[serde(default)]
+    pub logins: Vec<WhoamiLogin>,
+}
+
+open_string_enum! {
+    /// The type of a login step.
+    pub enum LoginStepType {
+        /// Fill in a form.
+        UserInput => "user_input",
+        /// Sign in on a website and extract cookies.
+        Cookies => "cookies",
+        /// Show something (QR, emoji, code) and wait.
+        DisplayAndWait => "display_and_wait",
+        /// Proxied HTTP requests (needs a client capability).
+        ClientHttp => "client_http",
+        /// WebAuthn (needs a client capability).
+        WebAuthn => "webauthn",
+        /// Done.
+        Complete => "complete",
+    }
+}
+
+open_string_enum! {
+    /// What a `display_and_wait` step shows.
+    pub enum DisplayType {
+        /// A QR code of `data`.
+        Qr => "qr",
+        /// An emoji.
+        Emoji => "emoji",
+        /// A text code.
+        Code => "code",
+        /// Nothing; just wait.
+        Nothing => "nothing",
+    }
+}
+
+/// Parameters of a `display_and_wait` step.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct DisplayAndWait {
+    /// What to show.
+    #[serde(rename = "type")]
+    pub kind: DisplayType,
+    /// The QR payload, emoji or code.
+    #[serde(default)]
+    pub data: Option<String>,
+    /// An image of it, preferred over rendering `data` when present.
+    #[serde(default)]
+    pub image_url: Option<String>,
+    /// Whether the user can go back.
+    #[serde(default)]
+    pub can_cancel: bool,
+}
+
+open_string_enum! {
+    /// Input hint of a form field.
+    pub enum InputFieldType {
+        /// Username.
+        Username => "username",
+        /// Password.
+        Password => "password",
+        /// Phone number.
+        PhoneNumber => "phone_number",
+        /// Email.
+        Email => "email",
+        /// Two-factor code.
+        TwoFactorCode => "2fa_code",
+        /// Token.
+        Token => "token",
+        /// URL.
+        Url => "url",
+        /// Domain.
+        Domain => "domain",
+        /// One of `options`.
+        Select => "select",
+        /// Captcha answer.
+        CaptchaCode => "captcha_code",
+    }
+}
+
+/// An option of a select field. v3 sends bare strings.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct InputOption {
+    /// Submitted value.
+    pub value: String,
+    /// Shown label.
+    pub label: LocalizedText,
+}
+
+impl<'de> Deserialize<'de> for InputOption {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Plain(String),
+            Full { value: String, label: LocalizedText },
+        }
+        Ok(match Wire::deserialize(d)? {
+            Wire::Plain(value) => Self {
+                label: LocalizedText::plain(value.clone()),
+                value,
+            },
+            Wire::Full { value, label } => Self { value, label },
+        })
+    }
+}
+
+/// A form field of a `user_input` step.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct InputField {
+    /// Input hint.
+    #[serde(rename = "type")]
+    pub kind: InputFieldType,
+    /// Key in the submitted map.
+    pub id: String,
+    /// Label.
+    #[serde(default)]
+    pub name: LocalizedText,
+    /// Help text.
+    #[serde(default)]
+    pub description: LocalizedText,
+    /// Pre-filled value.
+    #[serde(default)]
+    pub default_value: Option<String>,
+    /// Placeholder.
+    #[serde(default)]
+    pub placeholder: Option<LocalizedText>,
+    /// Domain for password-manager autofill.
+    #[serde(default)]
+    pub autofill_domain: Option<String>,
+    /// Whether the field can be left empty.
+    #[serde(default)]
+    pub optional: bool,
+    /// Regex the value must match.
+    #[serde(default)]
+    pub pattern: Option<String>,
+    /// Minimum length.
+    #[serde(default)]
+    pub min_length: Option<u32>,
+    /// Maximum length.
+    #[serde(default)]
+    pub max_length: Option<u32>,
+    /// Options of a select field.
+    #[serde(default)]
+    pub options: Vec<InputOption>,
+}
+
+/// An attachment shown with a `user_input` step (e.g. a captcha image).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct InputAttachment {
+    /// Matrix msgtype (`m.image`, …).
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    /// File name.
+    #[serde(default)]
+    pub filename: Option<String>,
+    /// Everything else (content, info); shape depends on the type.
+    #[serde(flatten)]
+    pub other: BTreeMap<String, serde_json::Value>,
+}
+
+/// Parameters of a `user_input` step.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct UserInput {
+    /// The fields.
+    #[serde(default)]
+    pub fields: Vec<InputField>,
+    /// Attachments to show.
+    #[serde(default)]
+    pub attachments: Option<Vec<InputAttachment>>,
+    /// Whether the user can go back.
+    #[serde(default)]
+    pub can_cancel: bool,
+}
+
+open_string_enum! {
+    /// Where a cookie-login field's value comes from.
+    pub enum CookieSourceType {
+        /// A cookie.
+        Cookie => "cookie",
+        /// A local-storage key.
+        LocalStorage => "local_storage",
+        /// A request header.
+        RequestHeader => "request_header",
+        /// A field of a request body.
+        RequestBody => "request_body",
+        /// A redirect target URL.
+        RedirectUrl => "redirect_url",
+        /// Something a client handles specially.
+        Special => "special",
+    }
+}
+
+/// One possible source of a cookie-login field.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CookieSource {
+    /// Kind of source.
+    #[serde(rename = "type")]
+    pub kind: CookieSourceType,
+    /// Cookie name, storage key, header name or body field.
+    #[serde(default)]
+    pub name: String,
+    /// For request and redirect sources: which URLs to look at.
+    #[serde(default)]
+    pub request_url_regex: Option<String>,
+    /// For cookies: the cookie's domain.
+    #[serde(default)]
+    pub cookie_domain: Option<String>,
+}
+
+/// A value the cookie login needs.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CookieField {
+    /// Key in the submitted map.
+    pub id: String,
+    /// Whether the login fails without it.
+    #[serde(default)]
+    pub required: bool,
+    /// Where it can come from; any one is enough.
+    #[serde(default)]
+    pub sources: Vec<CookieSource>,
+    /// Regex the value must match.
+    #[serde(default)]
+    pub pattern: Option<String>,
+}
+
+/// A cookie to set before loading the sign-in page.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Cookie {
+    /// Name.
+    pub name: String,
+    /// Value.
+    pub value: String,
+    /// Domain.
+    #[serde(default)]
+    pub domain: String,
+    /// Path; `/` when empty.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// Parameters of a `cookies` step.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Cookies {
+    /// Sign-in page to open.
+    pub url: String,
+    /// User agent the web view should use.
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    /// Cookies to set before loading `url`.
+    #[serde(default)]
+    pub initial_cookies: Vec<Cookie>,
+    /// The values to extract.
+    #[serde(default)]
+    pub fields: Vec<CookieField>,
+    /// JavaScript evaluating to a promise of `{field id: value}`.
+    #[serde(default)]
+    pub extract_js: Option<String>,
+    /// Close the web view once the page URL matches this regex.
+    #[serde(default)]
+    pub wait_for_url_pattern: Option<String>,
+    /// Load the page without showing it, and only run `extract_js`.
+    #[serde(default)]
+    pub hidden: bool,
+    /// `extract_js` must run; fail the login if it can't.
+    #[serde(default)]
+    pub js_required: bool,
+}
+
+/// Parameters of the final step.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Complete {
+    /// The new (or refreshed) login.
+    #[serde(default)]
+    pub user_login_id: Option<String>,
+}
+
+/// A login step returned by `login/start` or `login/step`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct LoginStep {
+    /// The login process, for the next calls.
+    pub login_id: String,
+    /// Step type; also the `{stepType}` path segment when submitting.
+    #[serde(rename = "type")]
+    pub kind: LoginStepType,
+    /// Step ID; the `{stepID}` path segment when submitting.
+    pub step_id: String,
+    /// Transaction ID for safe retries of the submission.
+    #[serde(default)]
+    pub txn_id: Option<String>,
+    /// What to tell the user.
+    #[serde(default)]
+    pub instructions: LocalizedText,
+    /// Set for `display_and_wait`.
+    #[serde(default)]
+    pub display_and_wait: Option<DisplayAndWait>,
+    /// Set for `user_input`.
+    #[serde(default)]
+    pub user_input: Option<UserInput>,
+    /// Set for `cookies`.
+    #[serde(default)]
+    pub cookies: Option<Cookies>,
+    /// Set for `complete`.
+    #[serde(default)]
+    pub complete: Option<Complete>,
+}
+
+impl LoginStep {
+    /// Whether the user can go back from this step.
+    pub fn can_cancel(&self) -> bool {
+        self.display_and_wait.as_ref().is_some_and(|p| p.can_cancel)
+            || self.user_input.as_ref().is_some_and(|p| p.can_cancel)
+    }
+}
+
+/// A contact on the remote network.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Contact {
+    /// Remote user ID.
+    pub id: String,
+    /// Display name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// `mxc://` avatar.
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    /// Phone numbers, usernames, … (`tel:+1…`, `username:…`).
+    #[serde(default)]
+    pub identifiers: Vec<String>,
+    /// The ghost user on Matrix.
+    #[serde(default)]
+    pub mxid: Option<OwnedUserId>,
+    /// The existing DM room, if any.
+    #[serde(default, rename = "dm_room_mxid")]
+    pub dm_room_id: Option<OwnedRoomId>,
+}
+
+/// Parameters of `create_group`.
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct CreateGroup {
+    /// Participants: remote user IDs or ghost MXIDs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub participants: Vec<String>,
+    /// Group name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<NameContent>,
+    /// Group topic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub topic: Option<TopicContent>,
+    /// Username for networks with public group handles.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    /// Group avatar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<AvatarContent>,
+    /// Disappearing messages for the new group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disappear: Option<DisappearingTimer>,
+}
+
+/// `{"url": "mxc://…"}`.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct AvatarContent {
+    /// The `mxc://` URI of the image.
+    pub url: String,
+}
+
+/// A disappearing messages setting (`com.beeper.disappearing_timer`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DisappearingTimer {
+    /// `after_read` or `after_send`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The timer, in milliseconds.
+    pub timer: u64,
+}
+
+/// `{"name": …}`.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct NameContent {
+    /// The name.
+    pub name: String,
+}
+
+/// `{"topic": …}`.
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct TopicContent {
+    /// The topic.
+    pub topic: String,
+}
+
+/// Result of `create_group`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct CreatedGroup {
+    /// Remote group ID.
+    pub id: String,
+    /// The new room.
+    #[serde(default)]
+    pub mxid: Option<OwnedRoomId>,
+    /// Participants who couldn't be added, by remote ID.
+    #[serde(default)]
+    pub failed_participants: BTreeMap<String, serde_json::Value>,
+}
+
+/// What a bridge's provisioning API supports (`GET /v3/capabilities`, mautrix
+/// `bridgev2.ProvisioningCapabilities`).
+///
+/// Unknown fields are ignored and missing ones default to "not supported", so
+/// newer and older bridges both parse.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Capabilities {
+    /// How users can be found on the network.
+    #[serde(deserialize_with = "null_as_default")]
+    pub resolve_identifier: ResolveIdentifierCapabilities,
+    /// The kinds of groups that can be created, by type ID.
+    #[serde(deserialize_with = "null_as_default")]
+    pub group_creation: BTreeMap<String, GroupTypeCapabilities>,
+    /// Whether sticker packs can be imported.
+    pub image_pack_import: bool,
+    /// Whether the user's network profile can be changed.
+    pub profile_update: bool,
+}
+
+/// How users can be found on the network.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ResolveIdentifierCapabilities {
+    /// DMs can be created after resolving an identifier.
+    pub create_dm: bool,
+    /// Users can be looked up by phone number.
+    pub lookup_phone: bool,
+    /// Users can be looked up by email address.
+    pub lookup_email: bool,
+    /// Users can be looked up by network-specific username.
+    pub lookup_username: bool,
+    /// Any phone number can be contacted without looking it up first.
+    pub any_phone: bool,
+    /// The contact list can be retrieved.
+    pub contact_list: bool,
+    /// Users can be searched by name.
+    pub search: bool,
+}
+
+impl ResolveIdentifierCapabilities {
+    /// Whether the bridge said anything about looking users up. Bridges that
+    /// don't fill in their capabilities report everything as unsupported
+    /// even when resolving identifiers works.
+    pub fn is_unset(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// One kind of group (`bridgev2.GroupTypeCapabilities`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct GroupTypeCapabilities {
+    /// A human-readable name of the type, like "Group" or "Channel".
+    pub type_description: String,
+    /// The group name.
+    pub name: GroupFieldCapability,
+    /// A public username or handle.
+    pub username: GroupFieldCapability,
+    /// The group avatar.
+    pub avatar: GroupFieldCapability,
+    /// The group topic or description.
+    pub topic: GroupFieldCapability,
+    /// Disappearing messages.
+    pub disappear: GroupFieldCapability,
+    /// The other members; lengths count members besides the creator.
+    pub participants: GroupFieldCapability,
+    /// A parent group or community.
+    pub parent: GroupFieldCapability,
+}
+
+impl GroupTypeCapabilities {
+    /// The type's description as a title: bridges describe types as phrases
+    /// like "a normal group", which reads as "Normal Group". Empty when the
+    /// bridge gave none.
+    pub fn title(&self) -> String {
+        let text = self.type_description.trim();
+        let lower = text.to_lowercase();
+        let text = ["a ", "an ", "the "]
+            .iter()
+            .find(|article| lower.starts_with(**article))
+            .map_or(text, |article| text[article.len()..].trim_start());
+        text.split_whitespace()
+            .map(|word| {
+                let mut chars = word.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect()
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// One field of a group creation request (`bridgev2.GroupFieldCapability`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct GroupFieldCapability {
+    /// The field can be set when creating the group.
+    pub allowed: bool,
+    /// The field must be set.
+    pub required: bool,
+    /// Minimum length (or number of participants), 0 for none.
+    pub min_length: usize,
+    /// Maximum length (or number of participants), 0 for no limit.
+    pub max_length: usize,
+    /// For `disappear`: the allowed settings.
+    #[serde(rename = "settings")]
+    pub disappear_settings: Option<DisappearingTimerCapability>,
+}
+
+/// The disappearing message settings a group can use.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DisappearingTimerCapability {
+    /// `after_read`, `after_send`, …
+    #[serde(deserialize_with = "null_as_default")]
+    pub types: Vec<String>,
+    /// The allowed timers in milliseconds; empty for any.
+    #[serde(deserialize_with = "null_as_default")]
+    pub timers: Vec<u64>,
+    /// Whether "off" is sent by leaving the timer out.
+    pub omit_empty_timer: bool,
+}
+
+/// Deserialize `null` like a missing field. Go marshals empty maps and slices
+/// as `null`.
+fn null_as_default<'de, D, T>(deserializer: D) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// What a manual backfill request did (see [`ProvisioningClient::backfill`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backfill {
+    /// The bridge fetched a batch of older messages into the room.
+    Fetched,
+    /// The network has no older messages for this room.
+    NoMoreHistory,
+    /// The bridge can't backfill this room on request: the homeserver can't
+    /// batch-send history (only Beeper's can), manual backfill is off, or the
+    /// room isn't one of its portals.
+    Unsupported,
+}
+
+/// Well-known bridgev2 error codes.
+pub mod errcode {
+    /// The user has the maximum number of logins.
+    pub const TOO_MANY_LOGINS: &str = "FI.MAU.BRIDGE.TOO_MANY_LOGINS";
+    /// The bridge restarted during the login; start again.
+    pub const LOGIN_LOST: &str = "FI.MAU.BRIDGE.LOGIN_LOST";
+    /// The login already finished.
+    pub const LOGIN_ALREADY_FINISHED: &str = "FI.MAU.BRIDGE.LOGIN_ALREADY_FINISHED";
+    /// A manual backfill didn't finish within the bridge's 25 seconds; it
+    /// may still be running.
+    pub const BACKFILL_TIMEOUT: &str = "FI.MAU.BRIDGE_BACKFILL_TIMEOUT";
+}
+
+/// How requests to a bridge authenticate.
+#[derive(Clone)]
+enum Auth {
+    /// A Matrix OpenID token, verified by the bridge over federation. Used
+    /// for every bridge the user points Mandelbrot at.
+    OpenId(String),
+    /// The account's access token, sent only to the host of the account's
+    /// own homeserver: Beeper's bridge proxy, or a bridge reverse-proxied on
+    /// the homeserver's host.
+    AccessToken(String),
+}
+
+impl std::fmt::Debug for Auth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::OpenId(_) => "OpenId(<redacted>)",
+            Self::AccessToken(_) => "AccessToken(<redacted>)",
+        })
+    }
+}
+
+/// A client for one bridge's provisioning API, acting as one user.
+#[derive(Clone, Debug)]
+pub struct ProvisioningClient {
+    http: reqwest::Client,
+    base: Url,
+    user_id: OwnedUserId,
+    auth: Auth,
+}
+
+impl ProvisioningClient {
+    /// A client for the bridge at `endpoint`, which may be the bridge's base
+    /// URL or already end in `/_matrix/provision`.
+    ///
+    /// Use [`http_client`] for `http` (redirects must be off).
+    pub fn new(
+        http: reqwest::Client,
+        endpoint: &str,
+        user_id: &UserId,
+        openid_token: impl Into<String>,
+    ) -> Result<Self> {
+        let mut base = endpoint::validate(endpoint)?;
+        if !base.path().ends_with("/_matrix/provision") {
+            base = endpoint::join(&base, &["_matrix", "provision"]);
+        }
+        Ok(Self {
+            http,
+            base,
+            user_id: user_id.to_owned(),
+            auth: Auth::OpenId(openid_token.into()),
+        })
+    }
+
+    /// A client for a Beeper-hosted bridge, reached through the account's
+    /// own Beeper homeserver at
+    /// `{homeserver}/_matrix/client/unstable/com.beeper.bridge/{bridge}`
+    /// (the route Beeper's own clients use).
+    ///
+    /// The access token is only ever sent to `homeserver`, and only when it
+    /// is a Beeper homeserver.
+    pub fn beeper(
+        http: reqwest::Client,
+        homeserver: &Url,
+        bridge: &str,
+        user_id: &UserId,
+        access_token: impl Into<String>,
+    ) -> Result<Self> {
+        let homeserver = endpoint::validate(homeserver.as_str())?;
+        let is_beeper = homeserver
+            .host_str()
+            .is_some_and(|host| host == "beeper.com" || host.ends_with(".beeper.com"));
+        if !is_beeper || homeserver.scheme() != "https" {
+            return Err(crate::Error::InvalidEndpoint(
+                "not a Beeper homeserver".to_owned(),
+            ));
+        }
+        let base = endpoint::join(
+            &homeserver,
+            &[
+                "_matrix",
+                "client",
+                "unstable",
+                "com.beeper.bridge",
+                bridge,
+                "_matrix",
+                "provision",
+            ],
+        );
+        Ok(Self {
+            http,
+            base,
+            user_id: user_id.to_owned(),
+            auth: Auth::AccessToken(access_token.into()),
+        })
+    }
+
+    /// A client for a bridge served on the same host as the user's
+    /// homeserver (any port), authenticating with the access token. The
+    /// bridge checks it with the homeserver (`provisioning.allow_matrix_auth`).
+    ///
+    /// Use this when the homeserver isn't reachable over federation from the
+    /// bridge (a LAN-only server), where OpenID tokens can't be verified.
+    /// Fails unless `endpoint`'s host is `homeserver`'s host, so the token
+    /// never leaves the homeserver's machine.
+    pub fn same_host(
+        http: reqwest::Client,
+        endpoint: &str,
+        homeserver: &Url,
+        user_id: &UserId,
+        access_token: impl Into<String>,
+    ) -> Result<Self> {
+        let mut client = Self::new(http, endpoint, user_id, "")?;
+        let same = client
+            .base
+            .host_str()
+            .zip(homeserver.host_str())
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+        if !same {
+            return Err(crate::Error::InvalidEndpoint(
+                "the bridge is not on the homeserver's host".to_owned(),
+            ));
+        }
+        client.auth = Auth::AccessToken(access_token.into());
+        Ok(client)
+    }
+
+    /// Whether `endpoint` is on the same host as `homeserver`.
+    pub fn is_same_host(endpoint: &str, homeserver: &Url) -> bool {
+        endpoint::validate(endpoint)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+            .zip(homeserver.host_str())
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+    }
+
+    /// The resolved `…/_matrix/provision` base URL.
+    pub fn base_url(&self) -> &Url {
+        &self.base
+    }
+
+    fn request(&self, method: Method, path: &[&str]) -> RequestBuilder {
+        let mut segments = vec!["v3"];
+        segments.extend_from_slice(path);
+        let url = endpoint::join(&self.base, &segments);
+        self.http
+            .request(method, url)
+            .query(&[("user_id", self.user_id.as_str())])
+            .bearer_auth(match &self.auth {
+                Auth::OpenId(token) => format!("openid:{token}"),
+                Auth::AccessToken(token) => token.clone(),
+            })
+            .timeout(REQUEST_TIMEOUT)
+    }
+
+    async fn send<T: DeserializeOwned>(&self, req: RequestBuilder) -> Result<T> {
+        decode(req.send().await?).await
+    }
+
+    /// The bridge, its login flows and the user's logins.
+    pub async fn whoami(&self) -> Result<Whoami> {
+        self.send(self.request(Method::GET, &["whoami"])).await
+    }
+
+    /// The login flows.
+    pub async fn login_flows(&self) -> Result<Vec<LoginFlow>> {
+        #[derive(Deserialize)]
+        struct Resp {
+            flows: Vec<LoginFlow>,
+        }
+        let resp: Resp = self
+            .send(self.request(Method::GET, &["login", "flows"]))
+            .await?;
+        Ok(resp.flows)
+    }
+
+    /// Starts `flow_id`. With `relogin`, refreshes that existing login.
+    pub async fn start_login(&self, flow_id: &str, relogin: Option<&str>) -> Result<LoginStep> {
+        let mut req = self
+            .request(Method::POST, &["login", "start", flow_id])
+            .json(&serde_json::json!({}));
+        if let Some(login) = relogin {
+            req = req.query(&[("login_id", login)]);
+        }
+        self.send(req).await
+    }
+
+    /// Submits a `user_input` or `cookies` step with its field values.
+    pub async fn submit_step(
+        &self,
+        step: &LoginStep,
+        values: &BTreeMap<String, String>,
+    ) -> Result<LoginStep> {
+        let req = self.step_request(step).json(values);
+        self.send(req).await
+    }
+
+    /// Waits on a `display_and_wait` step until the bridge moves on (the user
+    /// scanned the code, or it timed out and sent a fresh one).
+    pub async fn wait_step(&self, step: &LoginStep) -> Result<LoginStep> {
+        let req = self
+            .step_request(step)
+            .json(&serde_json::json!({}))
+            .timeout(LONG_POLL_TIMEOUT);
+        self.send(req).await
+    }
+
+    fn step_request(&self, step: &LoginStep) -> RequestBuilder {
+        let mut req = self.request(
+            Method::POST,
+            &[
+                "login",
+                "step",
+                &step.login_id,
+                &step.step_id,
+                step.kind.as_str(),
+            ],
+        );
+        if let Some(txn) = &step.txn_id {
+            req = req.query(&[("txn_id", txn)]);
+        }
+        req
+    }
+
+    /// Goes back from a cancellable step.
+    pub async fn cancel_step(&self, step: &LoginStep) -> Result<LoginStep> {
+        let mut req = self.request(
+            Method::POST,
+            &["login", "step", &step.login_id, &step.step_id, "cancel"],
+        );
+        if let Some(txn) = &step.txn_id {
+            req = req.query(&[("txn_id", txn)]);
+        }
+        self.send(req.json(&serde_json::json!({}))).await
+    }
+
+    /// Abandons a login process.
+    pub async fn cancel_login(&self, login_id: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.request(Method::POST, &["login", "cancel", login_id])
+                    .json(&serde_json::json!({})),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Logs out `login_id`.
+    pub async fn logout(&self, login_id: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                self.request(Method::POST, &["logout", login_id])
+                    .json(&serde_json::json!({})),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// The user's login IDs.
+    pub async fn logins(&self) -> Result<Vec<String>> {
+        #[derive(Deserialize)]
+        struct Resp {
+            login_ids: Vec<String>,
+        }
+        let resp: Resp = self.send(self.request(Method::GET, &["logins"])).await?;
+        Ok(resp.login_ids)
+    }
+
+    /// The contact list of `login` (or the default login).
+    pub async fn contacts(&self, login: Option<&str>) -> Result<Vec<Contact>> {
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            contacts: Vec<Contact>,
+        }
+        let resp: Resp = self
+            .send(with_login(self.request(Method::GET, &["contacts"]), login))
+            .await?;
+        Ok(resp.contacts)
+    }
+
+    /// Searches the network's users.
+    pub async fn search_users(&self, query: &str, login: Option<&str>) -> Result<Vec<Contact>> {
+        #[derive(Deserialize)]
+        struct Resp {
+            #[serde(default)]
+            results: Vec<Contact>,
+        }
+        let req = with_login(self.request(Method::POST, &["search_users"]), login)
+            .json(&serde_json::json!({ "query": query }));
+        let resp: Resp = self.send(req).await?;
+        Ok(resp.results)
+    }
+
+    /// Looks up a phone number, username, … on the network.
+    pub async fn resolve_identifier(
+        &self,
+        identifier: &str,
+        login: Option<&str>,
+    ) -> Result<Contact> {
+        self.send(with_login(
+            self.request(Method::GET, &["resolve_identifier", identifier]),
+            login,
+        ))
+        .await
+    }
+
+    /// Resolves `identifier` and makes sure a DM room exists; the returned
+    /// contact's `dm_room_id` is the room to open.
+    pub async fn create_dm(&self, identifier: &str, login: Option<&str>) -> Result<Contact> {
+        self.send(
+            with_login(
+                self.request(Method::POST, &["create_dm", identifier]),
+                login,
+            )
+            .json(&serde_json::json!({})),
+        )
+        .await
+    }
+
+    /// Creates a group of `group_type` (see [`Self::capabilities`]).
+    pub async fn create_group(
+        &self,
+        group_type: &str,
+        params: &CreateGroup,
+        login: Option<&str>,
+    ) -> Result<CreatedGroup> {
+        self.send(
+            with_login(
+                self.request(Method::POST, &["create_group", group_type]),
+                login,
+            )
+            .json(params),
+        )
+        .await
+    }
+
+    /// Asks the bridge to fetch media it left on the network
+    /// (`com.beeper.unresolved_media`). On success the bridge edits the
+    /// message to carry the media.
+    ///
+    /// `event_id` is the placeholder message; `login` its receiver, if the
+    /// room says.
+    pub async fn resolve_media(
+        &self,
+        event_id: &EventId,
+        media: &UnresolvedMedia,
+        login: Option<&str>,
+    ) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                with_login(
+                    self.request(Method::POST, &["resolve_media", event_id.as_str()]),
+                    login,
+                )
+                .json(&serde_json::json!({ "com.beeper.unresolved_media": media })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Uses one view of view-once media (`com.beeper.view_limited`). The
+    /// bridge then lowers the count, or removes the message after the last
+    /// view.
+    pub async fn view_limited_media(
+        &self,
+        event_id: &EventId,
+        limit: &ViewLimited,
+        login: Option<&str>,
+    ) -> Result<()> {
+        let _: serde_json::Value = self
+            .send(
+                with_login(
+                    self.request(Method::POST, &["view_limited_media", event_id.as_str()]),
+                    login,
+                )
+                .json(&serde_json::json!({ "com.beeper.view_limited": limit })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Asks the bridge to fetch one more batch of older messages from the
+    /// network into `room_id` (`POST /v3/backfill/{roomID}`).
+    ///
+    /// Bridges only offer this where the homeserver can insert history
+    /// (Beeper's); everywhere else the answer is [`Backfill::Unsupported`]
+    /// rather than an error. A timeout ([`errcode::BACKFILL_TIMEOUT`]) and
+    /// other failures are errors: trying again later may work.
+    pub async fn backfill(&self, room_id: &RoomId) -> Result<Backfill> {
+        let resp = self
+            .request(Method::POST, &["backfill", room_id.as_str()])
+            .json(&serde_json::json!({}))
+            .send()
+            .await?;
+        if resp.status() == reqwest::StatusCode::NO_CONTENT {
+            return Ok(Backfill::NoMoreHistory);
+        }
+        match decode::<serde_json::Value>(resp).await {
+            Ok(_) => Ok(Backfill::Fetched),
+            Err(error) if backfill_unsupported(&error) => Ok(Backfill::Unsupported),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// What the provisioning API supports: how users can be found, and the
+    /// group types with their fields.
+    pub async fn capabilities(&self) -> Result<Capabilities> {
+        self.send(self.request(Method::GET, &["capabilities"]))
+            .await
+    }
+}
+
+/// Whether `error` says the bridge can't backfill on request at all, as
+/// opposed to failing this time.
+fn backfill_unsupported(error: &crate::Error) -> bool {
+    match error.errcode() {
+        // No batch sending, manual backfill off (`M_UNRECOGNIZED`), or not a
+        // portal of this bridge (`M_NOT_FOUND`).
+        Some(code) => code == "M_UNRECOGNIZED" || code == "M_NOT_FOUND",
+        // A bridge too old for the endpoint, behind a proxy that answers
+        // without a Matrix error body.
+        None => matches!(error.status(), Some(404 | 405 | 501)),
+    }
+}
+
+fn with_login(req: RequestBuilder, login: Option<&str>) -> RequestBuilder {
+    match login {
+        Some(login) => req.query(&[("login_id", login)]),
+        None => req,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn group_type_title_drops_the_article() {
+        let caps = |d: &str| GroupTypeCapabilities {
+            type_description: d.to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(caps("a normal group").title(), "Normal Group");
+        assert_eq!(
+            caps("An announcement channel").title(),
+            "Announcement Channel"
+        );
+        assert_eq!(caps("supergroup").title(), "Supergroup");
+        assert_eq!(caps("").title(), "");
+    }
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn parses_v3_user_input_step() {
+        let step: LoginStep = serde_json::from_value(json!({
+            "login_id": "abc",
+            "type": "user_input",
+            "step_id": "fi.mau.signal.phone",
+            "txn_id": "t1",
+            "instructions": "Enter your phone number",
+            "user_input": {
+                "fields": [
+                    {"type": "phone_number", "id": "phone", "name": "Phone number", "pattern": "^\\+[0-9]+$"},
+                    {"type": "select", "id": "method", "name": "Method", "options": ["sms", "call"]}
+                ]
+            }
+        }))
+        .unwrap();
+        assert_eq!(step.kind, LoginStepType::UserInput);
+        let fields = &step.user_input.as_ref().unwrap().fields;
+        assert_eq!(fields[0].kind, InputFieldType::PhoneNumber);
+        assert_eq!(fields[1].options[1].value, "call");
+        assert_eq!(fields[1].options[1].label.text, "call");
+        assert!(!step.can_cancel());
+    }
+
+    #[test]
+    fn parses_v4_qr_step() {
+        let step: LoginStep = serde_json::from_value(json!({
+            "login_id": "abc",
+            "type": "display_and_wait",
+            "step_id": "fi.mau.whatsapp.qr",
+            "instructions": {"key": "wa.qr", "text": "Scan with WhatsApp"},
+            "display_and_wait": {"type": "qr", "data": "2@abc,def", "can_cancel": true}
+        }))
+        .unwrap();
+        let params = step.display_and_wait.as_ref().unwrap();
+        assert_eq!(params.kind, DisplayType::Qr);
+        assert_eq!(step.instructions.key.as_deref(), Some("wa.qr"));
+        assert!(step.can_cancel());
+    }
+
+    #[test]
+    fn parses_cookie_step() {
+        let step: LoginStep = serde_json::from_value(json!({
+            "login_id": "abc",
+            "type": "cookies",
+            "step_id": "fi.mau.meta.cookies",
+            "instructions": "Log in to Instagram",
+            "cookies": {
+                "url": "https://www.instagram.com/accounts/login/",
+                "user_agent": "Mozilla/5.0",
+                "fields": [
+                    {"id": "sessionid", "required": true, "sources": [
+                        {"type": "cookie", "name": "sessionid", "cookie_domain": "instagram.com"}
+                    ]},
+                    {"id": "csrftoken", "required": true, "sources": [
+                        {"type": "cookie", "name": "csrftoken", "cookie_domain": "instagram.com"},
+                        {"type": "request_header", "name": "X-CSRFToken", "request_url_regex": "^https://www\\.instagram\\.com/"}
+                    ]}
+                ],
+                "wait_for_url_pattern": "^https://www\\.instagram\\.com/(?:$|direct)"
+            }
+        }))
+        .unwrap();
+        let cookies = step.cookies.unwrap();
+        assert_eq!(cookies.fields.len(), 2);
+        assert_eq!(
+            cookies.fields[1].sources[1].kind,
+            CookieSourceType::RequestHeader
+        );
+    }
+
+    #[test]
+    fn parses_whoami() {
+        let whoami: Whoami = serde_json::from_value(json!({
+            "network": {
+                "displayname": "WhatsApp",
+                "network_url": "https://whatsapp.com",
+                "network_icon": "mxc://maunium.net/NeXNQarUbrlYBiPCpprYsRqr",
+                "network_id": "whatsapp",
+                "beeper_bridge_type": "whatsapp"
+            },
+            "login_flows": [
+                {"id": "qr", "name": "QR", "description": "Scan a QR code"},
+                {"id": "webauthn", "name": "Passkey", "description": "", "required_client_capabilities": ["webauthn"]}
+            ],
+            "homeserver": "example.org",
+            "bridge_bot": "@whatsappbot:example.org",
+            "command_prefix": "!wa",
+            "management_room": "!mgmt:example.org",
+            "logins": [{
+                "state_event": "CONNECTED",
+                "state_ts": 1_764_000_000,
+                "state": {"state_event": "CONNECTED", "timestamp": 1_764_000_000, "ttl": 21600},
+                "id": "15550199",
+                "name": "+1 555 0199",
+                "profile": {"phone": "+15550199"},
+                "space_room": "!space:example.org"
+            }]
+        }))
+        .unwrap();
+        assert_eq!(whoami.network.display_name, "WhatsApp");
+        assert!(whoami.login_flows[0].is_supported());
+        assert!(!whoami.login_flows[1].is_supported());
+        assert_eq!(whoami.logins[0].state.state.as_str(), "CONNECTED");
+    }
+
+    #[test]
+    fn base_url_normalisation() {
+        crate::init_test_tls();
+        let user = ruma::user_id!("@alice:example.org");
+        let a =
+            ProvisioningClient::new(http_client(), "https://wa.example.org/", user, "t").unwrap();
+        assert_eq!(
+            a.base_url().as_str(),
+            "https://wa.example.org/_matrix/provision"
+        );
+        let b = ProvisioningClient::new(
+            http_client(),
+            "https://example.org/_matrix/provision",
+            user,
+            "t",
+        )
+        .unwrap();
+        assert_eq!(
+            b.base_url().as_str(),
+            "https://example.org/_matrix/provision"
+        );
+        assert!(
+            ProvisioningClient::new(http_client(), "http://wa.example.org", user, "t").is_err()
+        );
+    }
+
+    #[test]
+    fn beeper_client_only_for_beeper_homeservers() {
+        crate::init_test_tls();
+        let user = ruma::user_id!("@alice:beeper.com");
+        let hs = Url::parse("https://matrix.beeper.com/").unwrap();
+        let client =
+            ProvisioningClient::beeper(http_client(), &hs, "whatsapp", user, "secret").unwrap();
+        assert_eq!(
+            client.base_url().as_str(),
+            "https://matrix.beeper.com/_matrix/client/unstable/com.beeper.bridge/whatsapp/_matrix/provision"
+        );
+        let evil = Url::parse("https://matrix.beeper.com.evil.example/").unwrap();
+        assert!(ProvisioningClient::beeper(http_client(), &evil, "whatsapp", user, "t").is_err());
+        let other = Url::parse("https://matrix.example.org/").unwrap();
+        assert!(ProvisioningClient::beeper(http_client(), &other, "whatsapp", user, "t").is_err());
+        assert!(!format!("{client:?}").contains("secret"));
+    }
+
+    #[test]
+    fn same_host_client_requires_the_homeserver_host() {
+        crate::init_test_tls();
+        let user = ruma::user_id!("@alice:example.org");
+        let hs = Url::parse("https://matrix.example.org/").unwrap();
+        assert!(
+            ProvisioningClient::same_host(
+                http_client(),
+                "https://matrix.example.org/whatsapp",
+                &hs,
+                user,
+                "t"
+            )
+            .is_ok()
+        );
+        assert!(
+            ProvisioningClient::same_host(
+                http_client(),
+                "https://bridge.evil.example",
+                &hs,
+                user,
+                "t"
+            )
+            .is_err()
+        );
+        assert!(ProvisioningClient::is_same_host(
+            "https://MATRIX.example.org:29318",
+            &hs
+        ));
+        assert!(!ProvisioningClient::is_same_host(
+            "https://example.org",
+            &hs
+        ));
+    }
+
+    /// Serves one HTTP request with `status` and `body`, returning the request
+    /// line, headers and body it received.
+    async fn serve_once(
+        status: u16,
+        body: &'static str,
+    ) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut chunk).await.unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf).into_owned();
+                if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+                    let len = head
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length")
+                                .then(|| v.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if rest.len() >= len || n == 0 {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&buf).into_owned()
+        });
+        (addr, handle)
+    }
+
+    #[tokio::test]
+    async fn resolve_media_echoes_the_marker() {
+        crate::init_test_tls();
+        let (addr, server) = serve_once(200, "{}").await;
+        let client =
+            ProvisioningClient::new(http_client(), &addr, ruma::user_id!("@a:b.c"), "tok").unwrap();
+        let marker = json!({"kind": "permanent", "fi.mau.instagram.base_part": {"body": "x"}});
+        client
+            .resolve_media(
+                ruma::event_id!("$ev:b.c"),
+                &crate::message::UnresolvedMedia(marker.clone()),
+                Some("login1"),
+            )
+            .await
+            .unwrap();
+        let request = server.await.unwrap();
+        let first = request.lines().next().unwrap();
+        assert!(
+            first.starts_with("POST /_matrix/provision/v3/resolve_media/$ev:b.c?"),
+            "{first}"
+        );
+        assert!(first.contains("login_id=login1"), "{first}");
+        assert!(request.contains("openid:tok"));
+        let body: serde_json::Value =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body, json!({ "com.beeper.unresolved_media": marker }));
+    }
+
+    #[tokio::test]
+    async fn view_limited_media_sends_the_limit_and_reports_errors() {
+        crate::init_test_tls();
+        let limit =
+            crate::message::ViewLimited::from_value(&json!({"type": "count", "count": 1})).unwrap();
+        let (addr, server) = serve_once(200, "{}").await;
+        let client =
+            ProvisioningClient::new(http_client(), &addr, ruma::user_id!("@a:b.c"), "tok").unwrap();
+        client
+            .view_limited_media(ruma::event_id!("$ev:b.c"), &limit, None)
+            .await
+            .unwrap();
+        let request = server.await.unwrap();
+        assert!(
+            request
+                .lines()
+                .next()
+                .unwrap()
+                .starts_with("POST /_matrix/provision/v3/view_limited_media/$ev:b.c?user_id=")
+        );
+        let body: serde_json::Value =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(
+            body,
+            json!({ "com.beeper.view_limited": {"type": "count", "count": 1} })
+        );
+
+        let (addr, server) = serve_once(
+            404,
+            r#"{"errcode":"M_NOT_FOUND","error":"Message not found"}"#,
+        )
+        .await;
+        let client =
+            ProvisioningClient::new(http_client(), &addr, ruma::user_id!("@a:b.c"), "tok").unwrap();
+        let error = client
+            .view_limited_media(ruma::event_id!("$ev:b.c"), &limit, None)
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        assert!(matches!(error, crate::Error::Api(api) if api.status == 404));
+    }
+
+    /// A full response, as mautrix-go marshals `ProvisioningCapabilities`
+    /// for a network with contacts, search and two group types (fields with
+    /// `omitzero` left out when zero).
+    #[test]
+    fn parses_full_capabilities() {
+        let caps: Capabilities = serde_json::from_value(json!({
+            "resolve_identifier": {
+                "create_dm": true,
+                "lookup_phone": true,
+                "lookup_email": false,
+                "lookup_username": true,
+                "any_phone": true,
+                "contact_list": true,
+                "search": true
+            },
+            "group_creation": {
+                "group": {
+                    "type_description": "Group",
+                    "name": {"allowed": true, "required": true, "max_length": 100},
+                    "username": {"allowed": false},
+                    "avatar": {"allowed": true},
+                    "topic": {"allowed": true, "max_length": 2048},
+                    "disappear": {
+                        "allowed": true,
+                        "settings": {
+                            "types": ["after_send"],
+                            "timers": [86_400_000, 604_800_000, 7_776_000_000_u64],
+                            "omit_empty_timer": true
+                        }
+                    },
+                    "participants": {"allowed": true, "required": true, "min_length": 1, "max_length": 1023},
+                    "parent": {"allowed": false}
+                },
+                "channel": {
+                    "type_description": "Channel",
+                    "name": {"allowed": true, "required": true},
+                    "username": {"allowed": true, "min_length": 5, "max_length": 32},
+                    "avatar": {"allowed": false},
+                    "topic": {"allowed": true},
+                    "disappear": {"allowed": false},
+                    "participants": {"allowed": false},
+                    "parent": {"allowed": false}
+                }
+            },
+            "image_pack_import": true
+        }))
+        .unwrap();
+        let ri = &caps.resolve_identifier;
+        assert!(ri.create_dm && ri.lookup_phone && ri.lookup_username && ri.any_phone);
+        assert!(ri.contact_list && ri.search && !ri.lookup_email);
+        assert!(!ri.is_unset());
+        assert!(caps.image_pack_import && !caps.profile_update);
+
+        let group = &caps.group_creation["group"];
+        assert_eq!(group.type_description, "Group");
+        assert!(group.name.allowed && group.name.required);
+        assert_eq!(group.name.max_length, 100);
+        assert!(!group.username.allowed);
+        assert_eq!(group.participants.min_length, 1);
+        assert_eq!(group.participants.max_length, 1023);
+        let disappear = group.disappear.disappear_settings.as_ref().unwrap();
+        assert_eq!(disappear.types, ["after_send"]);
+        assert_eq!(disappear.timers, [86_400_000, 604_800_000, 7_776_000_000]);
+        assert!(disappear.omit_empty_timer);
+
+        let channel = &caps.group_creation["channel"];
+        assert_eq!(channel.username.min_length, 5);
+        assert!(!channel.participants.allowed);
+        assert!(channel.disappear.disappear_settings.is_none());
+    }
+
+    /// A connector that leaves `Provisioning` at its zero value (dummybridge
+    /// does): every flag false, and no group types — `null` from Go's v1
+    /// encoder, `{}` from v2.
+    #[test]
+    fn parses_zero_capabilities() {
+        for group_creation in [json!(null), json!({})] {
+            let caps: Capabilities = serde_json::from_value(json!({
+                "resolve_identifier": {
+                    "create_dm": false,
+                    "lookup_phone": false,
+                    "lookup_email": false,
+                    "lookup_username": false,
+                    "any_phone": false,
+                    "contact_list": false,
+                    "search": false
+                },
+                "group_creation": group_creation
+            }))
+            .unwrap();
+            assert!(caps.resolve_identifier.is_unset());
+            assert!(caps.group_creation.is_empty());
+        }
+    }
+
+    #[test]
+    fn capabilities_tolerate_unknown_and_missing_fields() {
+        let caps: Capabilities = serde_json::from_value(json!({
+            "resolve_identifier": {"search": true, "lookup_carrier_pigeon": true},
+            "group_creation": {
+                "space": {"name": {"allowed": true, "future": 1}, "emoji": {"allowed": true}}
+            },
+            "future_capability": {"x": 1}
+        }))
+        .unwrap();
+        assert!(caps.resolve_identifier.search);
+        assert!(!caps.resolve_identifier.create_dm);
+        let space = &caps.group_creation["space"];
+        assert!(space.name.allowed);
+        assert_eq!(space.type_description, "");
+        assert!(!space.participants.allowed);
+
+        let empty: Capabilities = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(empty, Capabilities::default());
+    }
+
+    #[test]
+    fn serializes_create_group() {
+        let params = CreateGroup {
+            participants: vec!["alice".into(), "@dummy_bob:example.org".into()],
+            name: Some(NameContent {
+                name: "Friends".into(),
+            }),
+            disappear: Some(DisappearingTimer {
+                kind: "after_send".into(),
+                timer: 86_400_000,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            json!({
+                "participants": ["alice", "@dummy_bob:example.org"],
+                "name": {"name": "Friends"},
+                "disappear": {"type": "after_send", "timer": 86_400_000}
+            })
+        );
+    }
+}

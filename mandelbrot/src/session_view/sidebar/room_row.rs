@@ -7,7 +7,7 @@ use crate::{
     components::Avatar,
     i18n::{gettext_f, ngettext_f},
     prelude::*,
-    session::{HighlightFlags, Room, RoomCategory},
+    session::{HighlightFlags, Room, RoomBridge, RoomCategory},
     utils::{BoundObject, TemplateCallbacks},
 };
 
@@ -42,6 +42,8 @@ mod imp {
         type ParentType = adw::Bin;
 
         fn class_init(klass: &mut Self::Class) {
+            RoomBridge::ensure_type();
+
             Self::bind_template(klass);
             TemplateCallbacks::bind_template_callbacks(klass);
 
@@ -130,6 +132,13 @@ mod imp {
                         imp.update_accessibility_label();
                     }
                 ));
+                let bridge_handler = room.connect_bridge_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_accessibility_label();
+                    }
+                ));
                 let category_handler = room.connect_category_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -146,6 +155,7 @@ mod imp {
                         name_handler,
                         notifications_count_handler,
                         category_handler,
+                        bridge_handler,
                     ],
                 );
 
@@ -299,6 +309,17 @@ mod imp {
                 )
             } else {
                 room.display_name()
+            };
+
+            let name = match room.bridge() {
+                Some(bridge) => gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', these are
+                    // variable names. Presented to screen readers for a room bridged to another
+                    // chat network, e.g. "Alice, on WhatsApp".
+                    "{name}, on {network}",
+                    &[("name", &name), ("network", &bridge.network_name())],
+                ),
+                None => name,
             };
 
             if room.notification_count() > 0 {

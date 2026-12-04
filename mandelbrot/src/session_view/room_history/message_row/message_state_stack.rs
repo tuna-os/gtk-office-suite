@@ -23,8 +23,16 @@ mod imp {
         /// The state that is currently displayed.
         #[property(get, set = Self::set_state, explicit_notify, builder(MessageState::default()))]
         state: Cell<MessageState>,
+        /// Why the message failed, shown on the error icons; empty for the
+        /// default tooltips.
+        #[property(get, set = Self::set_error_text, explicit_notify)]
+        error_text: std::cell::RefCell<String>,
         #[template_child]
         stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        warning_image: TemplateChild<gtk::Image>,
+        #[template_child]
+        error_image: TemplateChild<gtk::Image>,
     }
 
     #[glib::object_subclass]
@@ -49,6 +57,24 @@ mod imp {
     impl BinImpl for MessageStateStack {}
 
     impl MessageStateStack {
+        /// Set why the message failed.
+        fn set_error_text(&self, text: String) {
+            if *self.error_text.borrow() == text {
+                return;
+            }
+            if text.is_empty() {
+                self.warning_image
+                    .set_tooltip_text(Some(&gettextrs::gettext("Temporary Error Sending Message")));
+                self.error_image
+                    .set_tooltip_text(Some(&gettextrs::gettext("Message Cannot Be Sent")));
+            } else {
+                self.warning_image.set_tooltip_text(Some(&text));
+                self.error_image.set_tooltip_text(Some(&text));
+            }
+            self.error_text.replace(text);
+            self.obj().notify_error_text();
+        }
+
         /// Set the state to display.
         fn set_state(&self, state: MessageState) {
             let prev_state = self.state.get();

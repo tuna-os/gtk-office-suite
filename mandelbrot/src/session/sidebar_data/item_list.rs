@@ -9,7 +9,7 @@ use super::{
 use crate::session::{RoomCategory, RoomList, VerificationList};
 
 /// The number of top-level items in the sidebar.
-const TOP_LEVEL_ITEMS_COUNT: usize = 10;
+const TOP_LEVEL_ITEMS_COUNT: usize = 11;
 
 mod imp {
     use std::cell::OnceCell;
@@ -80,6 +80,7 @@ mod imp {
                         SidebarSectionName::LowPriority,
                         &room_list,
                     )),
+                    SidebarItem::new(SidebarSection::new(SidebarSectionName::Bridges, &room_list)),
                     SidebarItem::new(SidebarSection::new(SidebarSectionName::Left, &room_list)),
                     SidebarItem::new(SidebarIconItem::new(SidebarIconItemType::Forget)),
                 ]
@@ -214,7 +215,8 @@ impl SidebarItemList {
             RoomCategory::Favorite => FIRST_ROOM_SECTION_INDEX + 3,
             RoomCategory::Normal => FIRST_ROOM_SECTION_INDEX + 4,
             RoomCategory::LowPriority => FIRST_ROOM_SECTION_INDEX + 5,
-            RoomCategory::Left => FIRST_ROOM_SECTION_INDEX + 6,
+            RoomCategory::Bridges => FIRST_ROOM_SECTION_INDEX + 6,
+            RoomCategory::Left => FIRST_ROOM_SECTION_INDEX + 7,
             _ => return None,
         };
 
