@@ -52,7 +52,7 @@ futures-util = "0.3"
 geo-uri = "0.2"
 gettext-rs = { version = "0.8", features = ["gettext-system"] }
 indexmap = "2"
-linkify = "0.11"
+linkify = "0.12"
 mime = "0.3"
 mime_guess = "2"
 pulldown-cmark = "0.13"
