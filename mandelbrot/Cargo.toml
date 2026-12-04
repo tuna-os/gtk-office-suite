@@ -107,7 +107,7 @@ sourceview = { version = "0.11", package = "sourceview5" }
 path = "matrixrtc"
 
 [dependencies.matrix-sdk]
-version = "0.19"
+version = "0.20"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 default-features = false
@@ -124,17 +124,17 @@ features = [
 ]
 
 [dependencies.matrix-sdk-base]
-version = "0.19"
+version = "0.20"
 default-features = false
 features = ["e2e-encryption"]
 
 [dependencies.matrix-sdk-store-encryption]
-version = "0.19"
+version = "0.20"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 
 [dependencies.matrix-sdk-ui]
-version = "0.19"
+version = "0.20"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 default-features = false
