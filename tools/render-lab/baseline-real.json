@@ -46,7 +46,7 @@
   },
   "decks/real-2024-2025-annual-report-on-delegated-authorities": {
     "A": "amber",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "decks/real-2025-01-15-future-delivery-structure-of-the-tran": {
@@ -130,7 +130,7 @@
     "C": "amber"
   },
   "decks/real-results-of-the-inclusion-and-integration-committ": {
-    "A": "amber",
+    "A": "green",
     "B": "amber",
     "C": "amber"
   },
