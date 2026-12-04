@@ -398,7 +398,7 @@ pub fn master_for<'a>(
         Some(id) => masters.iter().find(|m| m.id == id)?,
         None => masters.first()?,
     };
-    let own_look = slide.layout_id.and_then(|lid| m.layouts.iter().find(|l| l.id == lid)).is_some_and(|l| l.background.is_some() || !l.shapes.is_empty());
+    let own_look = slide.layout_id.and_then(|lid| m.layouts.iter().find(|l| l.id == lid)).is_some_and(|l| l.background.is_some() || !l.shapes.is_empty() || !l.show_master_shapes);
     Some(if own_look {
         std::borrow::Cow::Owned(decks_core::layouts::effective_master(m, slide.layout_id))
     } else {

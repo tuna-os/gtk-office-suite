@@ -1,0 +1,49 @@
+name: Scheduled check report
+
+# Opens one issue when a scheduled security check fails on the default
+# branch, and closes it on the next green scheduled run. A new advisory
+# changes no file, so without this the red run is the only sign.
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] the job if: accepts only a scheduled run of this repository; nothing is checked out and no artifact is read
+    workflows: [lifafa, Mandelbrot, collab-apps]  # the names of this repository's scheduled security workflows
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.name }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Report a failed scheduled run
+    if: ${{ github.event.workflow_run.event == 'schedule' && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write  # opens and closes the one tracking issue
+    steps:
+      - name: Open or close the one tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+        run: |
+          case "$RESULT" in success|failure) ;; *) exit 0 ;; esac
+          export TITLE="[sec-check] Scheduled check is failing on the default branch: $WORKFLOW"
+          number=$(gh issue list --state open --author "app/github-actions" --limit 100 \
+            --json number,title --jq 'map(select(.title == env.TITLE))[0].number // empty')
+          if [ "$RESULT" = success ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "Green again: $RUN_URL"
+            fi
+            exit 0
+          fi
+          if [ -z "$number" ]; then
+            gh issue create --title "$TITLE" --body "The scheduled run failed: $RUN_URL
+
+          A new advisory changes no file here, so no pull request shows it. Read the failed job, then fix the lock or record a waiver. This issue closes itself on the next green scheduled run of the same workflow."
+          fi

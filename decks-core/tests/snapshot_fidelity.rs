@@ -1973,6 +1973,7 @@ fn recovery_rich_state_round_trip() {
                 kind: LayoutKind::Title,
                 background: None,
                 shapes: vec![],
+                show_master_shapes: true,
                 placeholders: vec![LayoutPlaceholder {
                     id: 0,
                     role: Placeholder::Title,
