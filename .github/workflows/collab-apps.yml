@@ -184,13 +184,13 @@ jobs:
         with:
           persist-credentials: false
       - name: cargo deny check advisories licenses (collab/Cargo.lock)
-        uses: EmbarkStudios/cargo-deny-action@v2.1.1
+        uses: EmbarkStudios/cargo-deny-action@v2.1.4
         with:
           manifest-path: collab/Cargo.toml
           command: check advisories licenses
           arguments: --all-features --config deny.toml
       - name: cargo deny check advisories licenses (collab/headless/Cargo.lock)
-        uses: EmbarkStudios/cargo-deny-action@v2.1.1
+        uses: EmbarkStudios/cargo-deny-action@v2.1.4
         with:
           manifest-path: collab/headless/Cargo.toml
           command: check advisories licenses
