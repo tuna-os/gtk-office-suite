@@ -1502,6 +1502,9 @@ fn layout_part_xml(master: &MasterSlide, layout: Option<&crate::layouts::Layout>
         }
         root.push_attribute(("type", layout.map_or("blank", |l| l.kind.to_pptx())));
         root.push_attribute(("preserve", "1"));
+        if layout.is_some_and(|l| !l.show_master_shapes) {
+            root.push_attribute(("showMasterSp", "0"));
+        }
         writer.write_event(Event::Start(root)).map_err(|e| e.to_string())?;
         let mut c_sld = BytesStart::new("p:cSld");
         c_sld.push_attribute(("name", layout.map_or(master.name.as_str(), |l| l.name.as_str())));

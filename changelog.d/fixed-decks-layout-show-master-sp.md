@@ -1,1 +1,2 @@
 - Decks: a layout that sets `showMasterSp="0"` no longer draws the master's artwork behind its own (#1393).
+- Decks: `showMasterSp="0"` is also honoured by the headless slide conversion and the missing-media check, and is written back to PPTX layouts. ODP does not carry it yet (follow-up).

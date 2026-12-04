@@ -201,3 +201,23 @@ pub(super) fn read_layout(
 pub(super) fn parse_layout_background(xml: &str, scale: SlideScale, theme: &Theme) -> Option<String> {
     master_shapes(xml, scale, theme, &mut |_| None).0
 }
+
+#[cfg(test)]
+mod show_master_sp_tests {
+    use super::*;
+
+    fn read(attr: &str) -> bool {
+        let xml = format!(
+            r#"<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="title"{attr}><p:cSld name="L"><p:spTree/></p:cSld></p:sldLayout>"#
+        );
+        read_layout(&xml, "ppt/slideLayouts/slideLayout1.xml", &[], None, SlideScale::default(), &Theme::default(), &mut |_| None).show_master_shapes
+    }
+
+    #[test]
+    fn show_master_sp_is_read_from_the_layout_root() {
+        assert!(read(""), "absent means the master's shapes show");
+        assert!(read(r#" showMasterSp="1""#));
+        assert!(!read(r#" showMasterSp="0""#));
+        assert!(!read(r#" showMasterSp="false""#));
+    }
+}
