@@ -67,7 +67,14 @@ fn place(
     let fit = match body.autofit {
         Some(_) => {
             let inner_h = content_box(body, (rect.2, rect.3), scale).1;
-            Some(fit_like_impress(inner_h, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, None, &mut |trial| {
+            // The box's type in the file's own points: Impress shrinks it in
+            // whole points of those, not of the model's scaled sizes.
+            let base_pt = runs
+                .iter()
+                .find(|r| !r.text.trim().is_empty())
+                .and_then(|r| r.style.size_pt())
+                .map(|pt| pt / body.text_factor.filter(|k| *k > 0.0).unwrap_or(1.0));
+            Some(fit_like_impress(inner_h, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, base_pt, &mut |trial| {
                 place_inner(cr, text, runs, body, rect, scale, desc, Some(trial)).1
             }))
         }

@@ -265,7 +265,9 @@ pub fn shrink_font_to_fit(inner_h: f64, measure: &mut dyn FnMut(f64) -> f64) -> 
 /// Shrink-to-fit for a `normAutofit` box as Impress computes it
 /// (LibreOffice 24.2, `SdrTextObj::autoFitTextForCompatibility`): ten
 /// halvings of the font scale between 0 and 100%, each candidate's font
-/// height floored to 0.1 pt (`base_pt`, the box's text size, when known),
+/// height floored to 0.1 pt and the answer the nearest whole point that fits (`base_pt`, the
+/// box's text size in the file's points, when known: a 44 pt title in a
+/// 140.9 pt box is drawn at 41 pt, where 41.8 fits),
 /// and at each one the line spacing tried at 100%, 90% and 80% until the
 /// text fits. The answer is the tightest combination that fits (the
 /// smallest box-to-text ratio of at least 1), else the closest. The text's
@@ -313,6 +315,19 @@ pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, meas
             }
         }
     }
+    // The size it settles on is drawn in whole points of the file's type:
+    // the nearest whole point that still fits, else the next one down.
+    if let Some(b) = base_pt.filter(|b| *b > 0.0) {
+        let mut pt = (b * best.font_scale).round().clamp(1.0, b);
+        loop {
+            let trial = Autofit { font_scale: pt / b, line_reduction: best.line_reduction };
+            if pt <= 1.0 || fit_of(measure(trial)) >= 1.0 {
+                best.font_scale = trial.font_scale;
+                break;
+            }
+            pt -= 1.0;
+        }
+    }
     best
 }
 
@@ -350,6 +365,12 @@ pub struct TextBody {
     /// and the space between them in model units. `None` is one column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub columns: Option<Columns>,
+    /// Model units per point of the file's own type, where the reader
+    /// scaled the slide onto the model's (`SlideScale::text_factor`): 0.75
+    /// on a 13.33-inch deck. Impress shrinks a box's type in whole points
+    /// of the file's sizes, so the fit needs them. `None` is 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_factor: Option<f64>,
 }
 
 /// A text body's columns.
@@ -632,6 +653,20 @@ mod tests {
         // Text that fits keeps its sizes and spacing.
         let fits = fit_like_impress(136.8, 1.417, Some(20.0), &mut |a| 5.0 * 20.0 * a.font_scale * 1.2);
         assert!(fits.is_identity());
+    }
+
+    /// Impress's fit in whole points, against LibreOffice 24.2's own: the
+    /// pay-centre deck's three-line 44 pt Arial title at 90% line spacing,
+    /// in boxes of 110 to 150 pt (insets 7.2 pt), draws at these sizes. A
+    /// tenth of a point finer, the 140 pt box took 41.8 pt where Impress
+    /// draws 41.
+    #[test]
+    fn the_fit_shrinks_type_in_whole_points() {
+        let measured = [(110.0, 32), (115.0, 33), (120.0, 35), (125.0, 36), (130.0, 38), (135.0, 39), (140.0, 41), (145.0, 42), (150.0, 44)];
+        for (box_h, size) in measured {
+            let got = fit_like_impress(box_h - 7.2, 1.417, Some(44.0), &mut |a| 3.0 * 1.2 * 44.0 * a.font_scale * (0.9 - a.line_reduction));
+            assert_eq!((44.0 * got.font_scale).round() as u32, size, "a {box_h} pt box: {got:?}");
+        }
     }
 
     #[test]

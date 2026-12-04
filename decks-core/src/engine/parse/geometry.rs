@@ -151,6 +151,7 @@ impl SlideScale {
             for end in body.paras.iter_mut().filter_map(|p| p.end_run.as_mut()) {
                 Self::scale_size(end, k);
             }
+            body.text_factor = Some(k);
         }
         body
     }

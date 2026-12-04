@@ -542,6 +542,7 @@ mod tests {
             autofit: None,
             placeholder: None,
             placeholder_key: None,
+            text_factor: None,
             frame: None,
             columns: None,
         };

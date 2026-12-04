@@ -401,6 +401,8 @@ impl SpText {
             // The caller (parse.rs) stamps the slide's own key after this.
             placeholder_key: None,
             frame: None,
+            // The slide's scale stamps this (SlideScale::text_body).
+            text_factor: None,
         }
     }
 }
