@@ -84,9 +84,22 @@ pub(crate) fn story(part_xml: &str, styles_xml: &str) -> (String, Vec<crate::mod
             // A text box's line sits across the page as the box does, and
             // floats where the box is on the page.
             if let Some(a) = box_alignment(part_xml, at) {
+                // The box keeps the width its extent gives, and sets the
+                // paragraph's own alignment inside it.
+                if let Some(w) = box_width(part_xml, at) {
+                    line.float_width_pt = Some(w);
+                    line.float_text_alignment = line.alignment;
+                }
                 line.alignment = a;
             }
             line.float = box_float(part_xml, at);
+            if line.float.is_none() {
+                line.float_width_pt = None;
+                line.float_text_alignment = Default::default();
+            }
+            if box_anchor(part_xml, at).is_none() {
+                line.cell = table_cell(part_xml, at);
+            }
             line
         })
         .collect();
@@ -143,6 +156,88 @@ fn box_float(part_xml: &str, at: usize) -> Option<crate::model::HfFloat> {
     }
 }
 
+/// The width in points of the text box whose paragraph starts at
+/// `part_xml[at..]` (its `wp:extent`); `None` for a paragraph not in a
+/// box, or a box with no usable width.
+fn box_width(part_xml: &str, at: usize) -> Option<f64> {
+    let anchor = box_anchor(part_xml, at)?;
+    let e = anchor.find("<wp:extent")?;
+    attr(anchor, e, "cx").and_then(|v| v.parse::<f64>().ok()).map(|emu| emu / 12_700.0).filter(|w| w.is_finite() && *w > 0.0)
+}
+
+/// The table cell the paragraph starting at `part_xml[at..]` is set in,
+/// when it is the one cell of its row with text in a table of fixed
+/// columns (`w:tblGrid`): from the text's left margin to the cell's
+/// text, and its width, in points. `None` for a paragraph outside a table,
+/// in a nested one, in a row with text in two cells, or in a table without
+/// a grid.
+fn table_cell(part_xml: &str, at: usize) -> Option<crate::model::HfCell> {
+    let before = &part_xml[..at];
+    let opens = |tag: &str, hay: &str| hay.match_indices(tag).filter(|(i, _)| matches!(hay.as_bytes().get(i + tag.len()), Some(b'>' | b' '))).count();
+    if opens("<w:tbl", before) != opens("</w:tbl", before) + 1 || before.rfind("<w:tc").is_none() {
+        return None;
+    }
+    let tbl_at = before.rfind("<w:tbl>").or_else(|| before.rfind("<w:tbl "))?;
+    let row_at = before.rfind("<w:tr>").into_iter().chain(before.rfind("<w:tr ")).max()?;
+    if row_at < tbl_at {
+        return None;
+    }
+    let row_end = part_xml[at..].find("</w:tr>").map(|e| at + e)?;
+    let tbl_end = part_xml[at..].find("</w:tbl>").map(|e| at + e)?;
+    let (table, row) = (&part_xml[tbl_at..tbl_end], &part_xml[row_at..row_end]);
+    // The cells of the row, each as its markup.
+    let mut cells: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while let Some(off) = row[i..].find("<w:tc>").into_iter().chain(row[i..].find("<w:tc ")).min() {
+        let start = i + off;
+        let end = row[start..].find("</w:tc>").map_or(row.len(), |e| start + e);
+        cells.push(&row[start..end]);
+        i = end;
+    }
+    let has_text = |c: &str| c.contains("<w:t>") || c.contains("<w:t ");
+    if cells.iter().filter(|c| has_text(c)).count() != 1 {
+        return None;
+    }
+    // The cell holding the paragraph: the one that spans `at`.
+    let mine = cells.iter().position(|c| {
+        let start = c.as_ptr() as usize - part_xml.as_ptr() as usize;
+        start < at && at < start + c.len()
+    })?;
+    let grid: Vec<f64> = table
+        .find("<w:tblGrid>")
+        .map(|g| {
+            let g = &table[g..table[g..].find("</w:tblGrid>").map_or(table.len(), |e| g + e)];
+            g.match_indices("<w:gridCol").filter_map(|(c, _)| attr(g, c, "w:w").and_then(|v| v.parse::<f64>().ok())).map(|w| w / 20.0).collect()
+        })
+        .unwrap_or_default();
+    if grid.is_empty() || grid.iter().any(|w| !w.is_finite() || *w <= 0.0) {
+        return None;
+    }
+    let span = |c: &str| {
+        c.find("<w:gridSpan").and_then(|g| attr(c, g, "w:val")).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1)
+    };
+    let col: usize = cells[..mine].iter().map(|c| span(c)).sum();
+    let width_cols = span(cells[mine]);
+    if col + width_cols > grid.len() {
+        return None;
+    }
+    let tbl_pr = table.find("<w:tblPr>").map_or("", |p| &table[p..table[p..].find("</w:tblPr>").map_or(table.len(), |e| p + e)]);
+    let indent = tbl_pr.find("<w:tblInd").and_then(|i| attr(tbl_pr, i, "w:w")).and_then(|v| v.parse::<f64>().ok()).map_or(0.0, |w| w / 20.0);
+    // The cell's margins: its own, else the table's, else Word's 0.075in.
+    let margin = |scope: &str, side: &str| {
+        let tag = format!("<w:{side} ");
+        let at = scope.find(&tag)?;
+        attr(scope, at, "w:w").and_then(|v| v.parse::<f64>().ok()).map(|w| w / 20.0)
+    };
+    let tc_pr = cells[mine].find("<w:tcMar>").map_or("", |p| &cells[mine][p..]);
+    let tbl_mar = tbl_pr.find("<w:tblCellMar>").map_or("", |p| &tbl_pr[p..]);
+    let side = |name: &str| margin(tc_pr, name).or_else(|| margin(tbl_mar, name)).unwrap_or(5.4);
+    let (left, right) = (side("left"), side("right"));
+    let x = indent + grid[..col].iter().sum::<f64>();
+    let w: f64 = grid[col..col + width_cols].iter().sum();
+    Some(crate::model::HfCell { left_pt: x + left, width_pt: (w - left - right).max(1.0) })
+}
+
 /// How the text box whose paragraph starts at `part_xml[at..]` is
 /// aligned across the page or margins (`wp:positionH`'s `wp:align`);
 /// `None` for a paragraph not in a box, or a box placed by offset.
@@ -164,6 +259,16 @@ fn box_alignment(part_xml: &str, at: usize) -> Option<crate::model::Alignment> {
 /// whether it held a PAGE or NUMPAGES field, and where in `part_xml` the
 /// paragraph each line of the text is starts.
 fn walk(part_xml: &str) -> (String, bool, Vec<usize>) {
+    // A part must end in a paragraph, so a table last in it is followed by
+    // an empty one (as the writer adds); that one is not a line.
+    let part_xml = match part_xml.rfind("</w:tbl>") {
+        Some(t) => {
+            let after = part_xml[t + "</w:tbl>".len()..].trim_start();
+            let tail = after.strip_prefix("<w:p/>").or_else(|| after.strip_prefix("<w:p></w:p>"));
+            if tail.is_some_and(|rest| rest.trim_start().starts_with("</")) { &part_xml[..t + "</w:tbl>".len()] } else { part_xml }
+        }
+        None => part_xml,
+    };
     let mut out = String::new();
     let mut found = false;
     let mut starts: Vec<usize> = Vec::new();
