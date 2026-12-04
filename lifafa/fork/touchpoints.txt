@@ -45,12 +45,14 @@ src/mcp/server.rs
 src/models/outbox.rs
 src/models/tests.rs
 src/services/goa.rs
+src/services/oauth.rs
 src/ui.rs
 src/ui/accounts.rs
 src/ui/accounts/editor.rs
 src/ui/accounts/fields.rs
 src/ui/accounts/form.rs
 src/ui/accounts/messages.rs
+src/ui/accounts/oauth.rs
 src/ui/accounts/pages/form.rs
 src/ui/accounts/providers.rs
 src/ui/accounts/save.rs

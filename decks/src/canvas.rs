@@ -398,7 +398,7 @@ pub fn master_for<'a>(
         Some(id) => masters.iter().find(|m| m.id == id)?,
         None => masters.first()?,
     };
-    let own_look = slide.layout_id.and_then(|lid| m.layouts.iter().find(|l| l.id == lid)).is_some_and(|l| l.background.is_some() || !l.shapes.is_empty());
+    let own_look = slide.layout_id.and_then(|lid| m.layouts.iter().find(|l| l.id == lid)).is_some_and(|l| l.background.is_some() || !l.shapes.is_empty() || !l.show_master_shapes);
     Some(if own_look {
         std::borrow::Cow::Owned(decks_core::layouts::effective_master(m, slide.layout_id))
     } else {
@@ -505,6 +505,12 @@ pub fn set_styled_text(
         if run.style.underline || run.style.link.is_some() {
             add(pango::AttrInt::new_underline(pango::Underline::Single).into());
         }
+        // Impress lays a linked run out as one field: it breaks nowhere
+        // inside, at a hyphen or a slash, and starts a line of its own
+        // when it doesn't fit after the text before it.
+        if run.style.link.is_some() {
+            add(pango::AttrInt::new_allow_breaks(false).into());
+        }
         // The run's own typeface (pptx a:latin, theme fonts resolved; odp
         // fo:font-family). Without it every run took the master's font.
         if let Some(family) = run.style.font_family.as_deref().filter(|f| !f.trim().is_empty()) {
@@ -567,6 +573,16 @@ pub fn set_styled_text(
     hang_trailing_spaces(&attrs, &buf);
     layout.set_text(&buf);
     layout.set_attributes(Some(&attrs));
+    // A link longer than a whole line can't be kept whole: Impress breaks
+    // it a character at a time, where Pango would run it past the box.
+    // Let such a paragraph's links break as its other text does.
+    if layout.width() > 0 && layout.extents().1.width() > layout.width() {
+        let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks);
+        // The layout holds this very list, now edited, and keeps its lines
+        // when handed a list equal to its own: clear it first.
+        layout.set_attributes(None);
+        layout.set_attributes(Some(&attrs));
+    }
 }
 
 /// A superscript's or subscript's size, as a share of its run's
