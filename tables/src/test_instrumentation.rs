@@ -74,6 +74,13 @@ pub fn attach(
             // the on-screen capture below.
             let tiles = tables_core::paginate::pages(&state.borrow().sheet());
             if tiles.len() > 1 {
+                // Tier B finds the page in the browser screenshot by the
+                // on-screen region; A-1 is now a print-scaled tile, so give
+                // it the region as the S-1 template (as Decks does).
+                let screen = suite_common::render_dump::screen_path(&dir, 0);
+                if let Err(e) = suite_common::render_dump::widget_to_png(&area, Some(rect), &screen) {
+                    eprintln!("render-dump: {e}");
+                }
                 let accent = suite_common::accent_rgb(&area);
                 for (i, tile) in tiles.iter().enumerate() {
                     let page = suite_common::render_dump::page_path(&dir, i);
