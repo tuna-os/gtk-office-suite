@@ -113,6 +113,7 @@ mod imp {
                 MessageState::Sending => "sending",
                 MessageState::RecoverableError => "warning",
                 MessageState::PermanentError => "error",
+                MessageState::Delivered => "delivered",
                 MessageState::Edited => {
                     if matches!(
                         prev_state,

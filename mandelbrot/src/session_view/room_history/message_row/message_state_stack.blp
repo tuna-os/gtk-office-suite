@@ -67,6 +67,21 @@ template $MessageStateStack: Adw.Bin {
     }
 
     Gtk.StackPage {
+      name: "delivered";
+
+      child: Gtk.Image {
+        valign: center;
+        icon-name: "checkmark-symbolic";
+        // Translators: As in 'Message delivered to the recipient'.
+        tooltip-text: _("Delivered");
+
+        styles [
+          "dimmed",
+        ]
+      };
+    }
+
+    Gtk.StackPage {
       name: "edited";
 
       child: Gtk.Image {
