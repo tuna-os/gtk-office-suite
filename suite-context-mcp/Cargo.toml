@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/tuna-os/gtk-office-suite"
 
 # No network stack, no async runtime, no document engine: serde_json only.
+[lints]
+workspace = true
+
 [dependencies]
 serde_json = "1"
 

@@ -76,7 +76,7 @@ pub fn seal(key: &[u8; KEY_LEN], aad: &[u8], plaintext: &[u8]) -> ([u8; NONCE_LE
     let nonce = random::<NONCE_LEN>();
     let ct = XChaCha20Poly1305::new(key.into())
         .encrypt(
-            XNonce::from_slice(&nonce),
+            &XNonce::from(nonce),
             Payload {
                 msg: plaintext,
                 aad,
@@ -95,9 +95,10 @@ pub fn open(
     if nonce.len() != NONCE_LEN {
         return Err(CryptoError::Decrypt);
     }
+    let nonce = XNonce::try_from(nonce).map_err(|_| CryptoError::Decrypt)?;
     XChaCha20Poly1305::new(key.into())
         .decrypt(
-            XNonce::from_slice(nonce),
+            &nonce,
             Payload {
                 msg: ciphertext,
                 aad,
