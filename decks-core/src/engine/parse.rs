@@ -1175,6 +1175,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                     && layouts[0].kind == crate::layouts::LayoutKind::Blank
                     && layouts[0].placeholders.is_empty()
                     && layouts[0].shapes.is_empty()
+                    && layouts[0].show_master_shapes
                     && layouts[0].background.is_none();
                 if none {
                     layouts.clear();
