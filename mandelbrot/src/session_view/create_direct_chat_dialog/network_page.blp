@@ -1,0 +1,96 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $BridgedChatPage: Adw.NavigationPage {
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {}
+
+    [top]
+    Adw.Clamp {
+      Gtk.SearchEntry search_entry {
+        margin-start: 12;
+        margin-end: 12;
+        margin-bottom: 6;
+        search-delay: 400;
+        search-changed => $search_changed() swapped;
+        activate => $search_activated() swapped;
+      }
+    }
+
+    content: Gtk.Stack stack {
+      Gtk.StackPage {
+        name: "loading";
+
+        child: Adw.Spinner {};
+      }
+
+      Gtk.StackPage {
+        name: "error";
+
+        child: Adw.StatusPage error_page {
+          icon-name: "error-symbolic";
+          title: _("Could Not Reach the Network");
+
+          child: Gtk.Button {
+            halign: center;
+            label: _("_Try Again");
+            use-underline: true;
+            clicked => $reload() swapped;
+
+            styles [
+              "pill",
+            ]
+          };
+        };
+      }
+
+      Gtk.StackPage {
+        name: "results";
+
+        child: Gtk.ScrolledWindow {
+          hscrollbar-policy: never;
+
+          child: Adw.Clamp {
+            child: Gtk.Box {
+              orientation: vertical;
+              spacing: 24;
+              margin-top: 12;
+              margin-bottom: 24;
+              margin-start: 12;
+              margin-end: 12;
+
+              Gtk.ListBox actions_list {
+                selection-mode: none;
+                visible: false;
+
+                styles [
+                  "boxed-list",
+                ]
+              }
+
+              Adw.PreferencesGroup results_group {
+                Gtk.ListBox results_list {
+                  selection-mode: none;
+
+                  styles [
+                    "boxed-list",
+                  ]
+                }
+              }
+
+              Adw.StatusPage empty_page {
+                vexpand: true;
+                icon-name: "system-search-symbolic";
+
+                styles [
+                  "compact",
+                ]
+              }
+            };
+          };
+        };
+      }
+    };
+  };
+}
