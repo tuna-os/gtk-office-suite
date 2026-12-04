@@ -1531,6 +1531,7 @@ fn paragraph_styles_survive_a_snapshot() {
         placeholder_key: None,
         frame: None,
         columns: None,
+        text_factor: Default::default(),
     };
     let deck = deck_of(vec![slide_of(
         vec![SlideObject::TextBox {
@@ -1972,6 +1973,7 @@ fn recovery_rich_state_round_trip() {
                 kind: LayoutKind::Title,
                 background: None,
                 shapes: vec![],
+                show_master_shapes: true,
                 placeholders: vec![LayoutPlaceholder {
                     id: 0,
                     role: Placeholder::Title,

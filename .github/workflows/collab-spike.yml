@@ -62,9 +62,19 @@ on:
       - 'tools/collab-spike/**'
       - 'docs/collab-spec/**'
       - '.github/workflows/collab-spike.yml'
+  # Not on a pull request that changes only the spike's lock files. In the
+  # week to 2026-12-04 that was every one of the ~30 pull-request runs here
+  # (Renovate lockfile bumps and RustSec fixes that re-resolve the shared
+  # crates), each 36 jobs and ~150 job-minutes, and every job of this
+  # workflow is optional, so none of them could block a merge
+  # (tuna-os/hive#248). The lock files are still checked after the merge:
+  # the push trigger above keeps them, so `check` runs `--locked` on main
+  # within the hour, and the weekly schedule runs everything.
   pull_request:
     paths:
       - 'tools/collab-spike/**'
+      - '!tools/collab-spike/Cargo.lock'
+      - '!tools/collab-spike/dcp-p2p/Cargo.lock'
       - 'docs/collab-spec/**'
       - '.github/workflows/collab-spike.yml'
   schedule:
@@ -447,6 +457,7 @@ jobs:
   changes:
     name: does this pull request touch dcp-wopi or dcp-interop?
     runs-on: ubuntu-24.04
+    timeout-minutes: 5  # a git diff: seconds
     outputs:
       collabora: ${{ steps.f.outputs.collabora }}
     steps:
@@ -1792,6 +1803,7 @@ jobs:
   wan-plan:
     name: wan plan - which of the WAN jobs run
     runs-on: ubuntu-24.04
+    timeout-minutes: 5  # reads the event: seconds
     outputs:
       matrix: ${{ steps.p.outputs.matrix }}
       wan: ${{ steps.p.outputs.wan }}
