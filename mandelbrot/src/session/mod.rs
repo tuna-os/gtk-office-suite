@@ -24,6 +24,10 @@ use tracing::{debug, error, info};
 pub(crate) mod bridges;
 #[allow(dead_code)]
 mod call;
+// TODO: Remove the allow when the sidebar and room actions use the Beeper
+// inbox state (#2626).
+#[allow(dead_code)]
+mod beeper_inbox;
 mod global_account_data;
 mod ignored_users;
 mod notifications;
