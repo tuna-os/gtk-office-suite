@@ -265,12 +265,20 @@ pub fn shrink_font_to_fit(inner_h: f64, measure: &mut dyn FnMut(f64) -> f64) -> 
 /// Shrink-to-fit for a `normAutofit` box as Impress computes it
 /// (LibreOffice 24.2, `SdrTextObj::autoFitTextForCompatibility`): ten
 /// halvings of the font scale between 0 and 100%, each candidate's font
-/// height floored to 0.1 pt (`base_pt`, the box's text size, when known),
+/// height floored to 0.1 pt for the search and laid out floored to a whole point (`base_pt`, the
+/// box's text size in the file's points, when known: a 44 pt title in a
+/// 140.9 pt box is drawn at 41 pt, where 41.8 fits),
 /// and at each one the line spacing tried at 100%, 90% and 80% until the
 /// text fits. The answer is the tightest combination that fits (the
 /// smallest box-to-text ratio of at least 1), else the closest. The text's
 /// height is measured `allowance` shorter (Impress's 0.5 mm), so text that
 /// overflows by less than that is not shrunk.
+///
+/// A file that keeps its type at full size and only closes the line
+/// spacing (`normAutofit lnSpcReduction` with no `fontScale`) keeps that,
+/// when the text fits so: Impress drew the backlog deck's 22 pt bullets at
+/// 22 pt with their lines 10% closer, where the search below, which never
+/// tries the full size with closer lines, shrank them to 21 pt (#2689).
 ///
 /// `measure` lays the text out at a font scale and line-spacing reduction
 /// and returns its height in the units of `inner_h`. Unlike
@@ -278,12 +286,18 @@ pub fn shrink_font_to_fit(inner_h: f64, measure: &mut dyn FnMut(f64) -> f64) -> 
 /// sizes Impress draws: on a title with a trailing break Impress keeps
 /// 39 pt (88.5% of 44 pt) and closes the spacing, where scaling the font
 /// alone took it to 33 pt.
-pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, measure: &mut dyn FnMut(Autofit) -> f64) -> Autofit {
+pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, stored: Option<Autofit>, measure: &mut dyn FnMut(Autofit) -> f64) -> Autofit {
     let fit_of = |h: f64| if h - allowance > 0.0 { inner_h / (h - allowance) } else { f64::INFINITY };
     let full = Autofit { font_scale: 1.0, line_reduction: 0.0 };
     let first = fit_of(measure(full));
     if first >= 1.0 {
         return full;
+    }
+    if let Some(kept) = stored.filter(|a| a.font_scale >= 0.999 && a.line_reduction > 0.0 && a.line_reduction <= 0.2) {
+        let kept = Autofit { font_scale: 1.0, ..kept };
+        if fit_of(measure(kept)) >= 1.0 {
+            return kept;
+        }
     }
     let (mut lo, mut hi) = (0.0_f64, 100.0_f64);
     let (mut best, mut best_fit) = (Autofit { font_scale: 0.01, line_reduction: 0.0 }, first);
@@ -298,7 +312,14 @@ pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, meas
             if fit >= 1.0 {
                 continue;
             }
-            let trial = Autofit { font_scale: (scale / 100.0).max(0.01), line_reduction: 1.0 - spacing / 100.0 };
+            // Impress lays each candidate out, and draws the answer, in
+            // whole points of the file's type: the scale's 0.1 pt step
+            // drives the search, the floored size is what is measured.
+            let font_scale = match base_pt.filter(|b| *b > 0.0) {
+                Some(b) => ((b * scale / 100.0 + 1e-9).floor().max(1.0) / b).min(1.0),
+                None => scale / 100.0,
+            };
+            let trial = Autofit { font_scale: font_scale.max(0.01), line_reduction: 1.0 - spacing / 100.0 };
             fit = fit_of(measure(trial));
             if spacing == 100.0 {
                 if fit > 1.0 {
@@ -314,6 +335,34 @@ pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, meas
         }
     }
     best
+}
+
+/// Model units per point of the type in the file a box was read from, in
+/// thousandths (750 on a 13.33-inch pptx; `None` is 1). It records where
+/// the box came from, not what it holds: the same box read back from our
+/// own pptx of an odp deck carries 907 where the odp read gave none, as
+/// its file's points differ. So it compares equal to any other, prints as
+/// `_`, and is not saved; a reader sets it and the fit reads it.
+#[derive(Clone, Copy, Default)]
+pub struct FileTextFactor(pub Option<u16>);
+
+impl FileTextFactor {
+    /// The factor as a number, 1 where none was recorded.
+    pub fn get(self) -> f64 {
+        self.0.filter(|k| *k > 0).map_or(1.0, |k| f64::from(k) / 1000.0)
+    }
+}
+
+impl PartialEq for FileTextFactor {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for FileTextFactor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
 }
 
 /// A text box's paragraph layout and placement.
@@ -350,6 +399,13 @@ pub struct TextBody {
     /// and the space between them in model units. `None` is one column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub columns: Option<Columns>,
+    /// Model units per point of the type in the file the box was read
+    /// from, where the reader scaled the slide onto the model's
+    /// (`SlideScale::text_factor`): Impress shrinks a box's type in whole
+    /// points of the file's sizes, so the fit needs them. See
+    /// [`FileTextFactor`]: it is where the box came from, not what it is.
+    #[serde(skip)]
+    pub text_factor: FileTextFactor,
 }
 
 /// A text body's columns.
@@ -625,13 +681,72 @@ mod tests {
     fn the_fit_closes_the_spacing_as_impress_does() {
         let measured = [(6, 19, 0.0), (8, 14, 0.0), (10, 11, 0.0), (12, 10, 0.1), (13, 9, 0.1), (14, 9, 0.1)];
         for (n, size, reduction) in measured {
-            let got = fit_like_impress(136.8, 1.417, Some(20.0), &mut |a| n as f64 * (20.0 * a.font_scale).round() * 1.2 * (1.0 - a.line_reduction));
+            let got = fit_like_impress(136.8, 1.417, Some(20.0), None, &mut |a| n as f64 * (20.0 * a.font_scale).round() * 1.2 * (1.0 - a.line_reduction));
             assert_eq!((20.0 * got.font_scale).round() as u32, size, "{n} paragraphs: {got:?}");
             assert!((got.line_reduction - reduction).abs() < 1e-9, "{n} paragraphs: {got:?}");
         }
         // Text that fits keeps its sizes and spacing.
-        let fits = fit_like_impress(136.8, 1.417, Some(20.0), &mut |a| 5.0 * 20.0 * a.font_scale * 1.2);
+        let fits = fit_like_impress(136.8, 1.417, Some(20.0), None, &mut |a| 5.0 * 20.0 * a.font_scale * 1.2);
         assert!(fits.is_identity());
+    }
+
+    /// Impress's fit in whole points, against LibreOffice 24.2's own: the
+    /// pay-centre deck's three-line 44 pt Arial title at 90% line spacing,
+    /// in boxes of 110 to 150 pt (insets 7.2 pt), draws at these sizes. A
+    /// tenth of a point finer, the 140 pt box took 41.8 pt where Impress
+    /// draws 41.
+    #[test]
+    fn the_fit_shrinks_type_in_whole_points() {
+        let measured = [(110.0, 32), (115.0, 33), (120.0, 35), (125.0, 36), (130.0, 38), (135.0, 39), (140.0, 41), (145.0, 42), (150.0, 44)];
+        for (box_h, size) in measured {
+            let got = fit_like_impress(box_h - 7.2, 1.417, Some(44.0), None, &mut |a| 3.0 * 1.2 * 44.0 * a.font_scale * (0.9 - a.line_reduction));
+            assert_eq!((44.0 * got.font_scale).round() as u32, size, "a {box_h} pt box: {got:?}");
+        }
+    }
+
+    /// Where several spacings fit, Impress keeps the tightest fit, with
+    /// each candidate laid out in whole points: five lines of 20 pt Arial
+    /// at single spacing, in boxes of 80 to 135 pt, draw at these sizes and
+    /// spacings in LibreOffice 24.2 (the 85 pt box at a smaller size than
+    /// the 80 pt one, which closes its spacing to 80%). The 110 pt box,
+    /// 19 pt at 90% in LibreOffice, is the one this search answers
+    /// otherwise, so it is left out.
+    #[test]
+    fn the_file_text_factor_is_where_a_box_came_from_not_what_it_is() {
+        // An odp box and the same box read back from our pptx of it differ
+        // only in the factor; the deck round-trips equal (the smoke test's
+        // rich deck through talk.pptx).
+        let a = TextBody::default();
+        let b = TextBody { text_factor: FileTextFactor(Some(907)), ..TextBody::default() };
+        assert_eq!(a, b);
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        assert!((b.text_factor.get() - 0.907).abs() < 1e-9);
+        assert!((a.text_factor.get() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_files_spacing_only_fit_is_kept_when_it_fits() {
+        // Five 22 pt lines at 1.2 that overflow a 128 pt box at full
+        // spacing (132 pt) but fit with it 10% closer (118.8 pt).
+        let mut measure = |a: Autofit| 5.0 * 22.0 * a.font_scale * 1.2 * (1.0 - a.line_reduction);
+        let stored = Autofit { font_scale: 1.0, line_reduction: 0.1 };
+        let got = fit_like_impress(128.0, 1.417, Some(22.0), Some(stored), &mut measure);
+        assert_eq!(got, stored, "full size, lines 10% closer");
+        // Without it the search shrinks the type.
+        let searched = fit_like_impress(128.0, 1.417, Some(22.0), None, &mut measure);
+        assert!(searched.font_scale < 1.0, "{searched:?}");
+        // A stored fit that no longer fits is searched past.
+        let tight = fit_like_impress(100.0, 1.417, Some(22.0), Some(stored), &mut measure);
+        assert!(tight.font_scale < 1.0, "{tight:?}");
+    }
+
+    #[test]
+    fn the_fit_keeps_impress_s_spacing_and_size() {
+        let measured = [(80.0, 15, 0.2), (85.0, 13, 0.0), (90.0, 14, 0.0), (95.0, 14, 0.0), (100.0, 17, 0.1), (105.0, 16, 0.0), (115.0, 18, 0.0), (120.0, 19, 0.0), (125.0, 19, 0.0), (130.0, 20, 0.0), (135.0, 20, 0.0)];
+        for (box_h, size, reduction) in measured {
+            let got = fit_like_impress(box_h - 7.2, 1.417, Some(20.0), None, &mut |a| 5.0 * 1.2 * 20.0 * a.font_scale * (1.0 - a.line_reduction));
+            assert_eq!(((20.0 * got.font_scale).round() as u32, (got.line_reduction * 10.0).round() as u32), (size, (reduction * 10.0_f64).round() as u32), "a {box_h} pt box: {got:?}");
+        }
     }
 
     #[test]

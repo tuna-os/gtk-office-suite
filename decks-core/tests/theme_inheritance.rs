@@ -209,6 +209,7 @@ fn placeholder_indices_survive_a_pptx_round_trip() {
         kind: LayoutKind::TwoContent,
         background: None,
         shapes: Vec::new(),
+        show_master_shapes: true,
         placeholders: vec![
             LayoutPlaceholder { id: 6, role: Placeholder::Body, x: 10.0, y: 10.0, w: 100.0, h: 100.0, source_ty: "obj".into(), source_idx: Some(1) },
             LayoutPlaceholder { id: 7, role: Placeholder::Body, x: 200.0, y: 10.0, w: 100.0, h: 100.0, source_ty: "obj".into(), source_idx: Some(2) },

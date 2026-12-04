@@ -510,6 +510,76 @@ fn deep_nesting_child() {
     eprintln!("deep nesting: all read");
 }
 
+/// #2696: a header part of many paragraphs. Each paragraph's box and
+/// table cell were found by searching the whole part before it, so the
+/// read took time as the square of the paragraphs: 64,000 one-letter
+/// paragraphs, a 20 KB file, took a minute. The three shapes are plain
+/// paragraphs, all of them in the one cell of a gridded table, and
+/// paragraphs after a comment that holds a box's tags (only a reader of
+/// raw text sees those).
+#[test]
+fn many_header_paragraphs_do_not_crawl() {
+    let n = 32_000;
+    let para = "<w:p><w:r><w:t>a</w:t></w:r></w:p>";
+    let header = |body: String| {
+        format!(
+            "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
+             xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\">{body}</w:hdr>"
+        )
+    };
+    for (name, part) in [
+        ("paragraphs", header(para.repeat(n))),
+        (
+            "paragraphs in one cell",
+            header(format!(
+                "<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w=\"9000\"/></w:tblGrid><w:tr><w:tc>{}</w:tc></w:tr></w:tbl><w:p/>",
+                para.repeat(n)
+            )),
+        ),
+        ("paragraphs after a comment with box tags", header(format!("<!--<wp:anchor><w:txbxContent>-->{}", para.repeat(n)))),
+    ] {
+        let docx = docx_with_header(&part);
+        let started = std::time::Instant::now();
+        read_docx_without_unwinding(&docx);
+        let took = started.elapsed();
+        eprintln!("{name}: {took:?}");
+        // Linear, this is well under a second even unoptimised; the
+        // quadratic reader took minutes.
+        assert!(took < std::time::Duration::from_secs(20), "{name}: {n} header paragraphs took {took:?}");
+    }
+}
+
+/// A docx Letters wrote with a header, its header part replaced by `part`.
+fn docx_with_header(part: &str) -> Vec<u8> {
+    use std::io::Read;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("header.docx");
+    let mut doc = letters_core::Document::from_plain_text("x");
+    doc.header = Some("h".into());
+    letters_core::docx::write(&doc, &path).unwrap();
+    let mut source = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    let mut buffer = Vec::new();
+    let mut replaced = false;
+    {
+        let mut writer = zip::ZipWriter::new(Cursor::new(&mut buffer));
+        for i in 0..source.len() {
+            let mut entry = source.by_index(i).unwrap();
+            let name = entry.name().unwrap().into_owned();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            if name.starts_with("word/header") && name.ends_with(".xml") {
+                bytes = part.as_bytes().to_vec();
+                replaced = true;
+            }
+            writer.start_file(name, SimpleFileOptions::default()).unwrap();
+            writer.write_all(&bytes).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    assert!(replaced, "the written docx has a header part");
+    buffer
+}
+
 /// A docx Letters wrote, its `word/document.xml` replaced by `document`.
 fn docx_with_document(document: &str) -> Vec<u8> {
     use std::io::Read;
