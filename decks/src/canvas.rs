@@ -945,6 +945,13 @@ pub fn draw_slide_multi(
     }
 }
 
+/// Chart colours as the 0..1 RGB triples the chart renderer takes.
+fn unit_rgb_list(list: &[Option<[u8; 3]>]) -> Vec<Option<(f64, f64, f64)>> {
+    list.iter()
+        .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
+        .collect()
+}
+
 /// Draw one slide object in the slide frame `(ox, oy, slide_w, slide_h)`
 /// (canvas pixels), text that names no colour contrasting with
 /// `slide_bg_rgb`. Returns the object's box on the canvas, for selection
@@ -1032,16 +1039,8 @@ pub fn draw_object(
                         values: values.as_slice(),
                     })
                     .collect();
-                let colors: Vec<Option<(f64, f64, f64)>> = chart
-                    .point_colors
-                    .iter()
-                    .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
-                    .collect();
-                let series_colors: Vec<Option<(f64, f64, f64)>> = chart
-                    .series_colors
-                    .iter()
-                    .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
-                    .collect();
+                let colors = unit_rgb_list(&chart.point_colors);
+                let series_colors = unit_rgb_list(&chart.series_colors);
                 let opts = suite_common::charts::Options {
                     stacked: chart.stacked,
                     labels: chart.labels,
