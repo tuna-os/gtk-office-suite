@@ -6,6 +6,23 @@ use super::messages::SignInResult;
 use super::providers::provider_at;
 use super::*;
 
+/// A sign-in whose token is scoped for IMAP/SMTP (a trusted-client sign-in,
+/// #329), not Graph. Graph's `/me` would be refused such a token, so the
+/// account keeps the name and address typed rather than asking Graph.
+fn is_imap_scoped(settings: &OAuthSettings) -> bool {
+    settings.scopes.contains("outlook.office.com")
+}
+
+/// The compat client the "Sign-in app" chooser has selected, if any
+/// (row 0 is Hylki's own Graph sign-in).
+pub(super) fn selected_compat(
+    widgets: &AccountsWindowWidgets,
+) -> Option<crate::services::oauth::CompatClient> {
+    let row = widgets.form.ms_signin_app.selected();
+    row.checked_sub(1)
+        .and_then(|i| crate::services::oauth::MICROSOFT_COMPAT.get(i as usize).copied())
+}
+
 /// The editor's sign-in: in a window of Hylki's own for a redirect Hylki
 /// cannot listen on (#329), otherwise in the browser. `user` is the address
 /// typed, which picks the identity broker's account and, with `hint`, the
@@ -33,6 +50,9 @@ fn sign_in(
                         let refresh =
                             crate::services::oauth::exchange_code(&settings, &request, &code)?
                                 .refresh_token;
+                        if is_imap_scoped(&settings) {
+                            return Ok((refresh, None));
+                        }
                         let (name, address, refresh) = crate::services::oauth::microsoft_whoami(
                             &settings,
                             &refresh,
@@ -53,12 +73,50 @@ fn sign_in(
             let hint = user.as_deref().filter(|_| hint);
             let refresh = crate::services::oauth::run_flow_as(&settings, hint)?.refresh_token;
             // Microsoft says who signed in, so the account is named
-            // for the mailbox reached (#329).
-            if settings.token_url.contains("microsoftonline") {
+            // for the mailbox reached (#329). An IMAP/SMTP-scoped token
+            // (a trusted-client sign-in) can't ask Graph, so keep what was
+            // typed.
+            if settings.token_url.contains("microsoftonline") && !is_imap_scoped(&settings) {
                 let (name, address, refresh) =
                     crate::services::oauth::microsoft_whoami(&settings, &refresh, None)?;
                 return Ok((refresh, Some((name, address))));
             }
+            Ok((refresh, None))
+        })
+        .await
+        .unwrap_or_else(|_| Err("sign-in task failed".into()));
+        wrap(r)
+    });
+}
+
+/// The device-code sign-in (#329): ask Microsoft for a short code, show it
+/// and open the verification page, then poll until the user enters it. No
+/// loopback redirect is caught, so it reaches a tenant that blocks the
+/// browser-redirect flow and works over SSH on a headless box. The token is
+/// IMAP/SMTP-scoped, so the account keeps the typed name and address.
+fn device_sign_in(
+    sender: &ComponentSender<AccountsWindow>,
+    settings: OAuthSettings,
+    wrap: fn(SignInResult) -> AccountsCmd,
+) {
+    let s = sender.clone();
+    sender.oneshot_command(async move {
+        let r = tokio::task::spawn_blocking(move || {
+            let start = crate::services::oauth::device_authorize(&settings)?;
+            // Show the code and open the page (the …_complete URL carries the
+            // code; otherwise the plain page, where the user types it).
+            s.input(AccountsInput::ShowDeviceCode {
+                user_code: start.user_code.clone(),
+                uri: start.verification_uri.clone(),
+            });
+            let open = if start.verification_uri_complete.is_empty() {
+                &start.verification_uri
+            } else {
+                &start.verification_uri_complete
+            };
+            crate::services::oauth::open_uri(open);
+            let refresh = crate::services::oauth::device_poll(&settings, &start, || false)?
+                .refresh_token;
             Ok((refresh, None))
         })
         .await
@@ -161,6 +219,18 @@ impl AccountsWindow {
                 redirect_uri: String::new(),
             };
             if name == "microsoft" {
+                // A trusted "Sign-in app" (the Outlook/Thunderbird compat
+                // clients) takes over the whole Microsoft config: its client
+                // ID, and IMAP/SMTP scopes instead of Graph. The tenant row
+                // still applies; the other Advanced rows do not.
+                if let Some(client) = selected_compat(widgets) {
+                    crate::services::oauth::microsoft_compat(
+                        &mut settings,
+                        &client,
+                        &trimmed(&widgets.form.ms_tenant_row),
+                    );
+                    return settings;
+                }
                 crate::services::oauth::microsoft_advanced(
                     &mut settings,
                     &trimmed(&widgets.form.ms_client_row),
@@ -217,6 +287,16 @@ impl AccountsWindow {
         widgets.form.oauth_signin_btn.set_sensitive(false);
         widgets.form.oauth_status.set_visible(true);
         widgets.form.oauth_status.set_css_classes(&["dim-label"]);
+        // A device-code compat client shows a code to type rather than
+        // opening a redirect; its own status comes from ShowDeviceCode.
+        if selected_compat(widgets).is_some_and(|c| c.device_code) {
+            widgets
+                .form
+                .oauth_status
+                .set_label(&i18n("Starting device sign-in…"));
+            device_sign_in(&sender, settings, AccountsCmd::OAuth);
+            return;
+        }
         let in_window = !settings.redirect_uri.trim().is_empty();
         widgets.form.oauth_status.set_label(&if in_window {
             i18n("Complete the sign-in in the window that opened.")
@@ -227,6 +307,22 @@ impl AccountsWindow {
         // account, where one is in charge of sign-ins.
         let user = Some(widgets.form.email_row.text().trim().to_string()).filter(|u| !u.is_empty());
         sign_in(root, &sender, settings, user, false, AccountsCmd::OAuth);
+    }
+
+    /// Show a device-code sign-in's code and where to enter it, while the
+    /// poll runs in the background.
+    pub(super) fn on_show_device_code(
+        &self,
+        user_code: &str,
+        uri: &str,
+        widgets: &AccountsWindowWidgets,
+    ) {
+        widgets.form.oauth_status.set_visible(true);
+        widgets.form.oauth_status.set_css_classes(&["dim-label"]);
+        widgets.form.oauth_status.set_label(&i18n_f(
+            "At {uri}, enter the code:  {code}",
+            &[("uri", uri), ("code", user_code)],
+        ));
     }
 
     pub(super) fn on_set_graph_directory(
