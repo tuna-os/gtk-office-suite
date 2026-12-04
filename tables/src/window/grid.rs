@@ -12,7 +12,6 @@ pub(super) struct Grid {
     pub(super) drawing_area: gtk4::DrawingArea,
     pub(super) h_adj: gtk4::Adjustment,
     pub(super) v_adj: gtk4::Adjustment,
-    pub(super) show_gridlines: Rc<Cell<bool>>,
     pub(super) formula_refs: FormulaRefs,
     pub(super) pending_autofit: Rc<Cell<Option<usize>>>,
 }
@@ -110,7 +109,6 @@ pub(super) fn build(core: &Core) -> Grid {
         drawing_area,
         h_adj,
         v_adj,
-        show_gridlines,
         formula_refs,
         pending_autofit,
     }

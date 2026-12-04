@@ -80,7 +80,7 @@ pub(super) fn cycle_number_format(core: &Core, grid: &Grid) -> Box<dyn Fn()> {
     let controller = core.controller.clone();
     let drawing_area = grid.drawing_area.clone();
 
-    let toggle_format = {
+    {
         let ctl = controller.clone();
         let da = drawing_area.clone();
         Box::new(move || {
@@ -103,15 +103,14 @@ pub(super) fn cycle_number_format(core: &Core, grid: &Grid) -> Box<dyn Fn()> {
             });
             da.queue_draw();
         })
-    };
-    toggle_format
+    }
 }
 
 pub(super) fn cycle_border(core: &Core, grid: &Grid) -> Box<dyn Fn()> {
     let controller = core.controller.clone();
     let drawing_area = grid.drawing_area.clone();
 
-    let toggle_border = {
+    {
         let ctl = controller.clone();
         let da = drawing_area.clone();
         Box::new(move || {
@@ -132,23 +131,21 @@ pub(super) fn cycle_border(core: &Core, grid: &Grid) -> Box<dyn Fn()> {
             });
             da.queue_draw();
         })
-    };
-    toggle_border
+    }
 }
 
 pub(super) fn merge_cells(core: &Core, grid: &Grid) -> Box<dyn Fn()> {
     let controller = core.controller.clone();
     let drawing_area = grid.drawing_area.clone();
 
-    let toggle_merge = {
+    {
         let ctl = controller.clone();
         let da = drawing_area.clone();
         Box::new(move || {
             crate::sheet_actions::apply(&ctl, &da, |c| c.toggle_merge());
             da.queue_draw();
         })
-    };
-    toggle_merge
+    }
 }
 
 /// Toolbar operations are named GioActions so they are keyboard-reachable and

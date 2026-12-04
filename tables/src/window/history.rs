@@ -12,9 +12,7 @@ pub(super) fn register(core: &Core, grid: &Grid, sheets: &SheetBar, refresh_sel:
     let refresh_sel = refresh_sel.clone();
     let controller = core.controller.clone();
     let state = core.state.clone();
-    let grid_area = grid.grid_area.clone();
     let drawing_area = grid.drawing_area.clone();
-    let sheet_bar = sheets.sheet_bar.clone();
     let sheet_model = sheets.sheet_model.clone();
     let sheet_switcher = sheets.sheet_switcher.clone();
 
