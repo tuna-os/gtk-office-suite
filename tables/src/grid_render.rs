@@ -379,7 +379,8 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     // px in Calc, and its empty rows keep their stored 12.75 pt.
     for r in 0..sheet.rows {
         let fit = sheet.fit_rows.contains(&r);
-        if !fit && (sheet.row_heights[r] - tables_core::sheet::ROW_HEIGHT).abs() > 0.5 {
+        let own_height = !sheet.grow_rows.contains(&r) && (sheet.row_heights[r] - tables_core::sheet::ROW_HEIGHT).abs() > 0.5;
+        if !fit && own_height {
             continue;
         }
         let mut need = if fit { 0.0 } else { sheet.row_heights[r] };
@@ -408,6 +409,7 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     // format change refits), and an inserted row doesn't refit the wrong
     // one (review on #2389).
     sheet.fit_rows.clear();
+    sheet.grow_rows.clear();
 }
 
 /// Size each column that holds text to its widest cell, as Calc's CSV
@@ -938,6 +940,25 @@ mod tests {
         sheet.row_heights[0] = 40.0;
         fit_rows_to_content(&mut sheet);
         assert_eq!(sheet.row_heights[0], 40.0, "a height set by hand stays");
+    }
+
+    /// A row at the sheet's own default height (xlsx `defaultRowHeight`, no
+    /// `customHeight`) grows to fit its wrapped cell, as one at the
+    /// built-in default does; a row the file sized itself keeps its height.
+    #[test]
+    fn a_row_at_the_sheets_default_grows_to_its_wrapped_text() {
+        let mut sheet = SheetModel::new("S", 2, 1, 0);
+        sheet.set_col_width(0, 60.0);
+        for r in 0..2 {
+            sheet.data[r][0] = "Ensure decisions about executive pay follow a robust evidence-based process".into();
+            sheet.styles[r][0].wrap = true;
+            sheet.row_heights[r] = 18.7;
+        }
+        sheet.grow_rows.insert(0);
+        fit_rows_to_content(&mut sheet);
+        assert!(sheet.row_heights[0] > 40.0, "grown to its lines: {}", sheet.row_heights[0]);
+        assert_eq!(sheet.row_heights[1], 18.7, "a height of its own stays");
+        assert!(sheet.grow_rows.is_empty(), "read once, on open");
     }
 
     /// A picture's size is read from its header, and a huge one is refused
