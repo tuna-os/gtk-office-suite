@@ -211,7 +211,7 @@ jobs:
           toolchain: stable
           components: clippy
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2.90.4
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: nextest
       - uses: Swatinem/rust-cache@v2.9.3
@@ -280,7 +280,7 @@ jobs:
           toolchain: stable
           components: clippy
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2.90.4
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: nextest
       - uses: Swatinem/rust-cache@v2.9.3
