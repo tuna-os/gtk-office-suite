@@ -1531,6 +1531,7 @@ fn paragraph_styles_survive_a_snapshot() {
         placeholder_key: None,
         frame: None,
         columns: None,
+        text_factor: None,
     };
     let deck = deck_of(vec![slide_of(
         vec![SlideObject::TextBox {

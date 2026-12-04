@@ -359,12 +359,14 @@ pub struct TextBody {
     /// and the space between them in model units. `None` is one column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub columns: Option<Columns>,
-    /// Model units per point of the file's own type, where the reader
-    /// scaled the slide onto the model's (`SlideScale::text_factor`): 0.75
-    /// on a 13.33-inch deck. Impress shrinks a box's type in whole points
-    /// of the file's sizes, so the fit needs them. `None` is 1.
+    /// Model units per point of the file's own type, in thousandths, where
+    /// the reader scaled the slide onto the model's
+    /// (`SlideScale::text_factor`): 750 on a 13.33-inch deck. Impress
+    /// shrinks a box's type in whole points of the file's sizes, so the fit
+    /// needs them. `None` is 1. Thousandths keep `SlideObject::TextBox`
+    /// within clippy's `large_enum_variant` margin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text_factor: Option<f64>,
+    pub text_factor: Option<u16>,
 }
 
 /// A text body's columns.

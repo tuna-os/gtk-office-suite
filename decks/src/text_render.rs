@@ -73,7 +73,12 @@ fn place(
                 .iter()
                 .find(|r| !r.text.trim().is_empty())
                 .and_then(|r| r.style.size_pt())
-                .map(|pt| pt / body.text_factor.filter(|k| *k > 0.0).unwrap_or(1.0));
+                .map(|pt| {
+                    let k = body.text_factor.filter(|k| *k > 0).map_or(1.0, |k| f64::from(k) / 1000.0);
+                    // To the hundredth of a point the file gave it, so the
+                    // fit's whole points are its own.
+                    (pt / k * 100.0).round() / 100.0
+                });
             Some(fit_like_impress(inner_h, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, base_pt, &mut |trial| {
                 place_inner(cr, text, runs, body, rect, scale, desc, Some(trial)).1
             }))
