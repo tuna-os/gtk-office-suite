@@ -44,22 +44,15 @@ mod tests {
     use super::{markdown_to_html, markdown_to_typst, save_typst, typst_to_pdf};
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    static TEMP_COUNTER: AtomicU32 = AtomicU32::new(0);
 
     /// Unique scratch directory for filesystem tests, cleaned up on drop.
     struct TempDir(PathBuf);
 
     impl TempDir {
         fn new(name: &str) -> Self {
-            let id = TEMP_COUNTER.fetch_add(1, Ordering::SeqCst);
-            let dir = std::env::temp_dir().join(format!(
-                "letters-export-test-{name}-{}-{id}",
-                std::process::id()
-            ));
-            fs::create_dir_all(&dir).expect("create temp dir");
-            TempDir(dir)
+            let _ = name;
+            let dir = tempfile::tempdir().expect("create temp dir");
+            TempDir(dir.keep())
         }
 
         fn path(&self, file: &str) -> PathBuf {
