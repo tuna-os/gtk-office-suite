@@ -94,6 +94,13 @@ pub struct ChartData {
     /// "7,984" on a ring whose cached value is 9561.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label_texts: Vec<Option<String>>,
+    /// The legend's own text colour as RGB (`c:legend/c:txPr`), where
+    /// set: a ring whose labels are white keeps a black key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legend_color: Option<[u8; 3]>,
+    /// The legend sits below the plot (`c:legendPos val="b"`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legend_below: bool,
 }
 
 /// A chart's title: its text and the look of its first run.
@@ -145,6 +152,8 @@ impl ChartData {
             hide_category_axis: false,
             title: None,
             label_texts: Vec::new(),
+            legend_color: None,
+            legend_below: false,
         }
     }
 
@@ -204,6 +213,8 @@ impl ChartData {
             || self.hide_category_axis
             || self.title.is_some()
             || self.label_texts.iter().any(Option::is_some)
+            || self.legend_color.is_some()
+            || self.legend_below
     }
 
     /// Whether a legend is drawn: a named series, a pie's categories or
@@ -570,18 +581,29 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
                 t.color.map(|[r, g, b]| format!("<a:solidFill><a:srgbClr val=\"{r:02X}{g:02X}{b:02X}\"/></a:solidFill>")).unwrap_or_default()
             );
             let run = rpr.replacen("<a:defRPr", "<a:rPr lang=\"en-US\"", 1).replace("</a:defRPr>", "</a:rPr>");
+            // A line a paragraph, as the reader reads them.
+            let paras: String =
+                t.text.split('\n').map(|line| format!("<a:p><a:pPr>{rpr}</a:pPr><a:r>{run}<a:t>{}</a:t></a:r></a:p>", esc(line))).collect();
             format!(
-                "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr>{rpr}</a:pPr><a:r>{run}<a:t>{}</a:t></a:r></a:p></c:rich></c:tx>\
-                 <c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>",
-                esc(&t.text)
+                "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>{paras}</c:rich></c:tx>\
+                 <c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/>"
             )
         }
         None => "<c:autoTitleDeleted val=\"1\"/>".to_string(),
     };
     let legend = if chart.shows_legend() {
-        "<c:legend><c:legendPos val=\"r\"/><c:overlay val=\"0\"/></c:legend>"
+        format!(
+            "<c:legend><c:legendPos val=\"{}\"/><c:overlay val=\"0\"/>{}</c:legend>",
+            if chart.legend_below { "b" } else { "r" },
+            chart
+                .legend_color
+                .map(|[r, g, b]| format!(
+                    "<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr><a:solidFill><a:srgbClr val=\"{r:02X}{g:02X}{b:02X}\"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang=\"en-US\"/></a:p></c:txPr>"
+                ))
+                .unwrap_or_default()
+        )
     } else {
-        ""
+        String::new()
     };
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
@@ -941,7 +963,19 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
         hide_category_axis: kind != ChartKind::Pie
             && plot.children.iter().filter(|c| c.local == "catAx").any(|ax| ax.child("delete").is_some_and(on)),
         title: None,
-        label_texts: if labels { own_label_texts(&[group.child("dLbls"), ser.child("dLbls")], n) } else { Vec::new() },
+        label_texts: if labels { own_label_texts(&[group.child("dLbls"), ser.child("dLbls")], n, ser.find("dlblRangeCache")) } else { Vec::new() },
+        legend_color: {
+            let legend = chart_el.and_then(|c| c.child("legend"));
+            legend
+                .and_then(|l| l.child("txPr"))
+                .and_then(|t| t.find("defRPr"))
+                .and_then(|d| d.child("solidFill").and_then(|f| f.child("srgbClr")).and_then(|c| c.attr("val")).and_then(hex_rgb))
+        },
+        legend_below: chart_el
+            .and_then(|c| c.child("legend"))
+            .and_then(|l| l.child("legendPos"))
+            .and_then(|p| p.attr("val"))
+            .is_some_and(|v| v == "b"),
     };
     c.no_legend = !has_legend && c.has_default_legend();
     c.title = chart_el.and_then(chart_title);
@@ -949,7 +983,7 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
 }
 
 /// A chart's title as its rich text gives it (`c:title/c:tx/c:rich`): the
-/// paragraphs' text a line each, sized, weighted and coloured as its first
+/// paragraphs' text a line each (and a line per `a:br`), sized, weighted and coloured as its first
 /// run is, else as the paragraph's defaults. A title with no text of its
 /// own (PowerPoint's automatic "Chart Title" or the series name) isn't
 /// read, nor one `c:autoTitleDeleted` removes.
@@ -959,7 +993,17 @@ fn chart_title(chart: &El) -> Option<ChartTitle> {
         .children
         .iter()
         .filter(|p| p.local == "p")
-        .map(|p| p.children.iter().filter(|r| r.local == "r" || r.local == "fld").filter_map(|r| r.child("t")).map(El::deep_text).collect())
+        .map(|p| {
+            p.children
+                .iter()
+                .filter_map(|r| match r.local.as_str() {
+                    "r" | "fld" => r.child("t").map(El::deep_text),
+                    // A line break inside the paragraph starts a line too.
+                    "br" => Some("\n".to_owned()),
+                    _ => None,
+                })
+                .collect()
+        })
         .collect();
     let text = lines.join("\n");
     if text.trim().is_empty() {
@@ -1035,7 +1079,11 @@ pub fn odf_chart_content_xml(chart: &ChartData, w_pt: f64, h_pt: f64) -> String 
     } else {
         String::new()
     };
-    let legend = if chart.shows_legend() { "<chart:legend chart:legend-position=\"end\"/>" } else { "" };
+    let legend = match (chart.shows_legend(), chart.legend_below) {
+        (false, _) => "",
+        (true, false) => "<chart:legend chart:legend-position=\"end\"/>",
+        (true, true) => "<chart:legend chart:legend-position=\"bottom\"/>",
+    };
     // A slice's colour: one data point each, styled with its fill.
     let point_colors: &[Option<[u8; 3]>] = if chart.kind == ChartKind::Pie { &chart.point_colors } else { &[] };
     let data_points: String = if point_colors.iter().any(Option::is_some) {
@@ -1308,6 +1356,8 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
         hide_category_axis: false,
         title: None,
         label_texts: Vec::new(),
+        legend_color: None,
+        legend_below: chart.child_q("chart:legend").and_then(|l| l.attr("chart:legend-position")).is_some_and(|p| p == "bottom"),
     };
     c.no_legend = !has_legend && c.has_default_legend();
     Some(c)
@@ -1316,14 +1366,38 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
 /// Each of `n` points' own data label text (`c:dLbl` by `c:idx`, its
 /// `c:tx/c:rich` paragraphs a line each), from the chart group's labels
 /// and then the series' own, which win; empty where no point has one.
-fn own_label_texts(dlbls: &[Option<&El>], n: usize) -> Vec<Option<String>> {
+///
+/// A `CELLRANGE` field takes the point's text from the series' label range
+/// (`c15:datalabelsRange/c15:dlblRangeCache`), as Excel and LibreOffice
+/// show it; the field's own "[CELLRANGE]" is only a placeholder.
+fn own_label_texts(dlbls: &[Option<&El>], n: usize, range: Option<&El>) -> Vec<Option<String>> {
     let mut out: Vec<Option<String>> = vec![None; n.min(10_000)];
+    let ranged = |i: usize| {
+        range?
+            .children
+            .iter()
+            .filter(|c| c.local == "pt")
+            .find(|pt| pt.attr("idx").and_then(|v| v.parse::<usize>().ok()) == Some(i))
+            .and_then(|pt| pt.child("v"))
+            .map(El::deep_text)
+    };
     for d in dlbls.iter().flatten() {
         for l in d.children.iter().filter(|c| c.local == "dLbl") {
             let idx = l.child("idx").and_then(|i| i.attr("val")).and_then(|v| v.parse::<usize>().ok());
             let rich = l.child("tx").and_then(|t| t.child("rich"));
             if let (Some(i), Some(rich)) = (idx, rich) {
-                let text = rich.children.iter().filter(|p| p.local == "p").map(|p| p.deep_text()).collect::<Vec<_>>().join("\n");
+                let para = |p: &El| -> String {
+                    p.children
+                        .iter()
+                        .map(|r| match r.local.as_str() {
+                            "fld" if r.attr("type") == Some("CELLRANGE") => ranged(i).unwrap_or_default(),
+                            "r" | "fld" => r.child("t").map(El::deep_text).unwrap_or_default(),
+                            "br" => "\n".to_owned(),
+                            _ => String::new(),
+                        })
+                        .collect()
+                };
+                let text = rich.children.iter().filter(|p| p.local == "p").map(para).collect::<Vec<_>>().join("\n");
                 if i < out.len() && !text.trim().is_empty() {
                     out[i] = Some(text);
                 }
@@ -1400,6 +1474,23 @@ mod tests {
         let auto = HORIZONTAL.replacen("<c:chart>", "<c:chart><c:title><c:overlay val=\"0\"/></c:title>", 1);
         assert_eq!(parse_chart_space(&auto).unwrap().title, None);
         assert!(!chart_space_xml(&parse_chart_space(HORIZONTAL).unwrap()).contains("<c:title>"));
+    }
+
+    /// The staffing deck's respondent charts: a title broken with `a:br`
+    /// ("response rate" / "by year") reads as two lines, as LibreOffice
+    /// draws it, and a save keeps both.
+    #[test]
+    fn a_line_break_in_a_charts_title_starts_a_line() {
+        let titled = HORIZONTAL.replacen(
+            "<c:chart>",
+            r#"<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="2400" b="1"/></a:pPr>
+<a:r><a:rPr lang="en-US" b="1"/><a:t>response rate</a:t></a:r><a:br><a:rPr lang="en-US" b="1"/></a:br><a:r><a:rPr lang="en-US" b="1"/><a:t>by year</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>"#,
+            1,
+        );
+        let c = parse_chart_space(&titled).expect("a bar chart");
+        assert_eq!(c.title.as_ref().map(|t| t.text.as_str()), Some("response rate\nby year"));
+        let back = parse_chart_space(&chart_space_xml(&c)).expect("its own part");
+        assert_eq!(back, c, "a save keeps both lines");
     }
 
     /// An area or line chart keeps a reversed, deleted category axis on
@@ -1546,6 +1637,29 @@ mod tests {
         assert_eq!(parse_chart_space(&xml), Some(c), "{xml}");
     }
 
+    /// The staffing deck's "size of organization" ring: white labels, a
+    /// legend below the ring with its own black text. Both read, and a
+    /// save keeps them.
+    #[test]
+    fn a_legends_own_colour_and_place_read_and_round_trip() {
+        let mut c = coloured_ring(60);
+        c.no_legend = false;
+        c.text_color = Some([255, 255, 255]);
+        c.legend_color = Some([0, 0, 0]);
+        c.legend_below = true;
+        let xml = chart_space_xml(&c);
+        assert!(xml.contains("<c:legendPos val=\"b\"/>"), "{xml}");
+        assert_eq!(parse_chart_space(&xml), Some(c.clone()), "{xml}");
+        let odf = parse_odf_chart(&odf_chart_content_xml(&c, 300.0, 200.0)).expect("its ODF chart");
+        assert!(odf.legend_below, "an ODF chart's legend at the bottom");
+        // With neither, the legend is as it was: at the right, in the chart's text.
+        let plain = xml.replace("<c:legendPos val=\"b\"/>", "<c:legendPos val=\"r\"/>");
+        let plain = plain.split("<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr><a:solidFill><a:srgbClr val=\"000000\"/>").next().unwrap().to_owned()
+            + "</c:legend>" + plain.split("</c:legend>").nth(1).unwrap();
+        let read = parse_chart_space(&plain).expect("a ring");
+        assert_eq!((read.legend_color, read.legend_below), (None, false), "{plain}");
+    }
+
     /// A data label whose text the file writes in place of the value
     /// (`c:dLbl/c:tx/c:rich`): the AIVA dashboard's ring labels its slices
     /// "7,984" and "152, 016" over cached values of 9561 and 150439. Its
@@ -1566,6 +1680,31 @@ mod tests {
         assert_eq!(parse_chart_space(&chart_space_xml(&read)), Some(read.clone()));
         // No label of its own, and none shown, keeps none.
         assert!(parse_chart_space(&chart_space_xml(&coloured_ring(55))).unwrap().label_texts.is_empty());
+    }
+
+    /// The staffing deck's contact-frequency chart labels its points from
+    /// a cell range: each label is a `CELLRANGE` field whose "[CELLRANGE]"
+    /// is a placeholder for the series' `c15:dlblRangeCache` value.
+    #[test]
+    fn a_cellrange_label_reads_its_ranges_text() {
+        let c = coloured_ring(55);
+        let fld = |i: u8| {
+            format!(
+                "<c:dLbl><c:idx val=\"{i}\"/><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:fld id=\"{{E3EC363D}}\" type=\"CELLRANGE\">\
+                 <a:rPr lang=\"en-US\"/><a:pPr/><a:t>[CELLRANGE]</a:t></a:fld></a:p></c:rich></c:tx><c:showVal val=\"0\"/></c:dLbl>"
+            )
+        };
+        let xml = chart_space_xml(&c)
+            .replacen("<c:cat>", &format!("<c:dLbls>{}{}<c:showVal val=\"1\"/></c:dLbls><c:cat>", fld(0), fld(1)), 1)
+            .replacen(
+                "</c:val>",
+                "</c:val><c:extLst><c:ext uri=\"{02D57815-91ED-43cb-92C2-25804820EDAC}\"><c15:datalabelsRange><c15:f>F!$F$5:$F$6</c15:f>\
+                 <c15:dlblRangeCache><c:ptCount val=\"2\"/><c:pt idx=\"0\"><c:v>25%</c:v></c:pt><c:pt idx=\"1\"><c:v>31%</c:v></c:pt>\
+                 </c15:dlblRangeCache></c15:datalabelsRange></c:ext></c:extLst>",
+                1,
+            );
+        let read = parse_chart_space(&xml).expect("reads");
+        assert_eq!(read.label_texts, vec![Some("25%".to_string()), Some("31%".to_string())], "{xml}");
     }
 
     #[test]
