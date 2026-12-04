@@ -188,6 +188,7 @@ oo7 = { version = "0.7", default-features = false, features = [
 
 [dev-dependencies]
 strass = "0.2.2"
+tokio = { version = "1", features = ["io-util", "net", "time"] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
