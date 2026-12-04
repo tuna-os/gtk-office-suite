@@ -10,6 +10,8 @@
 // reads a header's text with each field's cached result ("1"), which put
 // the same number on every page, and wrote "{page}" as literal text.
 
+use std::collections::HashMap;
+
 /// "{page}" / "{total}" for a field instruction, if it is one of those.
 fn placeholder(instr: &str) -> Option<&'static str> {
     match instr.split_whitespace().next()?.to_ascii_uppercase().as_str() {
@@ -77,28 +79,38 @@ pub(crate) fn story_text(part_xml: &str) -> String {
 /// paragraph styles give them).
 pub(crate) fn story(part_xml: &str, styles_xml: &str) -> (String, Vec<crate::model::HfLine>) {
     let (text, _, starts) = walk(part_xml);
+    // Each helper below once searched the whole part before a paragraph
+    // for each paragraph, so a part of many paragraphs took time as their
+    // square (#2696). The tags they look for are found once, and what a
+    // box, a row or a style gives is worked out once for each.
+    let marks = Marks::new(part_xml);
+    let mut styles = Styles::new(styles_xml);
+    let mut boxes: HashMap<usize, BoxPlace> = HashMap::new();
+    let mut rows = RowCells::default();
     let lines = starts
         .into_iter()
         .map(|at| {
-            let mut line = line_of(part_xml, at, styles_xml);
+            let mut line = line_of(part_xml, at, &mut styles);
+            let anchor = marks.box_anchor(at);
+            let place = anchor.map(|(a, end)| *boxes.entry(a).or_insert_with(|| BoxPlace::of(&part_xml[a..end])));
             // A text box's line sits across the page as the box does, and
             // floats where the box is on the page.
-            if let Some(a) = box_alignment(part_xml, at) {
+            if let Some(a) = place.and_then(|p| p.alignment) {
                 // The box keeps the width its extent gives, and sets the
                 // paragraph's own alignment inside it.
-                if let Some(w) = box_width(part_xml, at) {
+                if let Some(w) = place.and_then(|p| p.width) {
                     line.float_width_pt = Some(w);
                     line.float_text_alignment = line.alignment;
                 }
                 line.alignment = a;
             }
-            line.float = box_float(part_xml, at);
+            line.float = place.and_then(|p| p.float);
             if line.float.is_none() {
                 line.float_width_pt = None;
                 line.float_text_alignment = Default::default();
             }
-            if box_anchor(part_xml, at).is_none() {
-                line.cell = table_cell(part_xml, at);
+            if anchor.is_none() {
+                line.cell = rows.cell(part_xml, &marks, at);
             }
             line
         })
@@ -106,8 +118,208 @@ pub(crate) fn story(part_xml: &str, styles_xml: &str) -> (String, Vec<crate::mod
     (text, lines)
 }
 
+/// Where a part's tags that `story`'s helpers look for are, each list in
+/// order. Like those helpers it reads the part as text, so a tag inside a
+/// comment counts.
+struct Marks {
+    /// `<wp:anchor` followed by a space or `>`.
+    anchors: Vec<usize>,
+    anchor_closes: Vec<usize>,
+    boxes: Vec<usize>,
+    /// `<w:tbl` followed by `>` (`tables_bare`) or a space (`tables_attr`).
+    tables_bare: Vec<usize>,
+    tables_attr: Vec<usize>,
+    /// `</w:tbl` followed by `>` or a space; `</w:tbl>` alone.
+    table_closes: Vec<usize>,
+    table_ends: Vec<usize>,
+    /// Any tag that starts `<w:tc`.
+    cell_tags: Vec<usize>,
+    rows_bare: Vec<usize>,
+    rows_attr: Vec<usize>,
+    row_ends: Vec<usize>,
+    len: usize,
+}
+
+impl Marks {
+    fn new(xml: &str) -> Self {
+        let at = |tag: &str| xml.match_indices(tag).map(|(i, _)| i).collect::<Vec<_>>();
+        let followed = |tag: &str, next: &[u8]| {
+            xml.match_indices(tag).map(|(i, _)| i).filter(|i| xml.as_bytes().get(i + tag.len()).is_some_and(|b| next.contains(b))).collect::<Vec<_>>()
+        };
+        Self {
+            anchors: followed("<wp:anchor", b" >"),
+            anchor_closes: at("</wp:anchor>"),
+            boxes: at("<w:txbxContent>"),
+            tables_bare: at("<w:tbl>"),
+            tables_attr: at("<w:tbl "),
+            table_closes: followed("</w:tbl", b" >"),
+            table_ends: at("</w:tbl>"),
+            cell_tags: at("<w:tc"),
+            rows_bare: at("<w:tr>"),
+            rows_attr: at("<w:tr "),
+            row_ends: at("</w:tr>"),
+            len: xml.len(),
+        }
+    }
+
+    /// The start and end of the `wp:anchor` element the text box whose
+    /// paragraph starts at `at` is in (as `box_anchor` finds it).
+    fn box_anchor(&self, at: usize) -> Option<(usize, usize)> {
+        let a = last_before(&self.anchors, at)?;
+        if first_from(&self.anchor_closes, a).is_some_and(|c| c < at) || !first_from(&self.boxes, a).is_some_and(|b| b < at) {
+            return None;
+        }
+        Some((a, first_from(&self.anchor_closes, at).unwrap_or(self.len)))
+    }
+}
+
+/// The last of the ordered `marks` before `at`.
+fn last_before(marks: &[usize], at: usize) -> Option<usize> {
+    marks.partition_point(|&m| m < at).checked_sub(1).map(|i| marks[i])
+}
+
+/// The first of the ordered `marks` at or after `at`.
+fn first_from(marks: &[usize], at: usize) -> Option<usize> {
+    marks.get(marks.partition_point(|&m| m < at)).copied()
+}
+
+/// Where a text box puts its lines: across the page, how wide, and
+/// against the page's top or bottom.
+#[derive(Clone, Copy)]
+struct BoxPlace {
+    alignment: Option<crate::model::Alignment>,
+    width: Option<f64>,
+    float: Option<crate::model::HfFloat>,
+}
+
+impl BoxPlace {
+    fn of(anchor: &str) -> Self {
+        Self { alignment: box_alignment(anchor), width: box_width(anchor), float: box_float(anchor) }
+    }
+}
+
+/// The cells of the rows `story` has met, each worked out once.
+#[derive(Default)]
+struct RowCells {
+    /// By the table's start and end: its grid, indent and cell margins.
+    tables: HashMap<(usize, usize), Option<TableLook>>,
+    /// By the table's and the row's start and end: each cell's span in the
+    /// part and the cell it makes, or none where the row has text in more
+    /// or fewer than one cell.
+    rows: HashMap<(usize, usize, usize, usize), Option<Vec<CellSpan>>>,
+}
+
+/// A cell's start and end in the part, and the cell it makes.
+type CellSpan = (usize, usize, Option<crate::model::HfCell>);
+
+struct TableLook {
+    grid: Vec<f64>,
+    indent: f64,
+    /// The table's `w:tblCellMar` and what follows it in its `w:tblPr`.
+    margins: (usize, usize),
+}
+
+impl RowCells {
+    /// The table cell the paragraph starting at `part_xml[at..]` is set
+    /// in, as `table_cell` finds it.
+    fn cell(&mut self, part_xml: &str, marks: &Marks, at: usize) -> Option<crate::model::HfCell> {
+        let count = |m: &[usize]| m.partition_point(|&i| i < at);
+        if count(&marks.tables_bare) + count(&marks.tables_attr) != count(&marks.table_closes) + 1 || last_before(&marks.cell_tags, at).is_none() {
+            return None;
+        }
+        let tbl_at = last_before(&marks.tables_bare, at).or_else(|| last_before(&marks.tables_attr, at))?;
+        let row_at = last_before(&marks.rows_bare, at).into_iter().chain(last_before(&marks.rows_attr, at)).max()?;
+        if row_at < tbl_at {
+            return None;
+        }
+        let row_end = first_from(&marks.row_ends, at)?;
+        let tbl_end = first_from(&marks.table_ends, at)?;
+        let look = self.tables.entry((tbl_at, tbl_end)).or_insert_with(|| TableLook::of(part_xml, tbl_at, tbl_end));
+        let cells = self
+            .rows
+            .entry((tbl_at, tbl_end, row_at, row_end))
+            .or_insert_with(|| row_cells(part_xml, row_at, row_end, look.as_ref()))
+            .as_ref()?;
+        let mine = cells.partition_point(|&(start, _, _)| start < at).checked_sub(1)?;
+        let (start, end, cell) = cells[mine];
+        (start < at && at < end).then_some(cell).flatten()
+    }
+}
+
+impl TableLook {
+    fn of(part_xml: &str, tbl_at: usize, tbl_end: usize) -> Option<Self> {
+        let table = &part_xml[tbl_at..tbl_end];
+        let grid: Vec<f64> = table
+            .find("<w:tblGrid>")
+            .map(|g| {
+                let g = &table[g..table[g..].find("</w:tblGrid>").map_or(table.len(), |e| g + e)];
+                g.match_indices("<w:gridCol").filter_map(|(c, _)| attr(g, c, "w:w").and_then(|v| v.parse::<f64>().ok())).map(|w| w / 20.0).collect()
+            })
+            .unwrap_or_default();
+        if grid.is_empty() || grid.iter().any(|w| !w.is_finite() || *w <= 0.0) {
+            return None;
+        }
+        let pr_start = table.find("<w:tblPr>");
+        let tbl_pr = pr_start.map_or("", |p| &table[p..table[p..].find("</w:tblPr>").map_or(table.len(), |e| p + e)]);
+        let indent = tbl_pr.find("<w:tblInd").and_then(|i| attr(tbl_pr, i, "w:w")).and_then(|v| v.parse::<f64>().ok()).map_or(0.0, |w| w / 20.0);
+        let margins = match (pr_start, tbl_pr.find("<w:tblCellMar>")) {
+            (Some(p), Some(m)) => (tbl_at + p + m, tbl_at + p + tbl_pr.len()),
+            _ => (0, 0),
+        };
+        Some(Self { grid, indent, margins })
+    }
+}
+
+/// The cells of the row at `part_xml[row_at..row_end]`, each as its span
+/// and the cell it makes (`table_cell`'s reading).
+fn row_cells(part_xml: &str, row_at: usize, row_end: usize, look: Option<&TableLook>) -> Option<Vec<CellSpan>> {
+    let row = &part_xml[row_at..row_end];
+    let mut cells: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while let Some(off) = row[i..].find("<w:tc>").into_iter().chain(row[i..].find("<w:tc ")).min() {
+        let start = i + off;
+        let end = row[start..].find("</w:tc>").map_or(row.len(), |e| start + e);
+        cells.push(&row[start..end]);
+        i = end;
+    }
+    let has_text = |c: &str| c.contains("<w:t>") || c.contains("<w:t ");
+    if cells.iter().filter(|c| has_text(c)).count() != 1 {
+        return None;
+    }
+    let span = |c: &str| c.find("<w:gridSpan").and_then(|g| attr(c, g, "w:val")).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1);
+    let margin = |scope: &str, side: &str| {
+        let tag = format!("<w:{side} ");
+        let at = scope.find(&tag)?;
+        attr(scope, at, "w:w").and_then(|v| v.parse::<f64>().ok()).map(|w| w / 20.0)
+    };
+    let mut col = 0;
+    let mut out = Vec::with_capacity(cells.len());
+    for c in &cells {
+        let start = row_at + (c.as_ptr() as usize - row.as_ptr() as usize);
+        let width_cols = span(c);
+        let made = look.and_then(|look| {
+            if col + width_cols > look.grid.len() {
+                return None;
+            }
+            // The cell's margins: its own, else the table's, else Word's 0.075in.
+            let tc_pr = c.find("<w:tcMar>").map_or("", |p| &c[p..]);
+            let tbl_mar = &part_xml[look.margins.0..look.margins.1];
+            let side = |name: &str| margin(tc_pr, name).or_else(|| margin(tbl_mar, name)).unwrap_or(5.4);
+            let (left, right) = (side("left"), side("right"));
+            let x = look.indent + look.grid[..col].iter().sum::<f64>();
+            let w: f64 = look.grid[col..col + width_cols].iter().sum();
+            Some(crate::model::HfCell { left_pt: x + left, width_pt: (w - left - right).max(1.0) })
+        });
+        out.push((start, start + c.len(), made));
+        col += width_cols;
+    }
+    Some(out)
+}
+
 /// The `wp:anchor` element the text box whose paragraph starts at
-/// `part_xml[at..]` is in; `None` for a paragraph not in a box.
+/// `part_xml[at..]` is in; `None` for a paragraph not in a box. The
+/// reference `Marks::box_anchor` is checked against.
+#[cfg(test)]
 fn box_anchor(part_xml: &str, at: usize) -> Option<&str> {
     let before = &part_xml[..at];
     let anchor = before.match_indices("<wp:anchor").map(|(a, _)| a).filter(|&a| matches!(before.as_bytes().get(a + 10), Some(b' ' | b'>'))).last()?;
@@ -132,9 +344,8 @@ pub(crate) const ALIGNED_BOX_TEXT_PT: f64 = 2.0 * 72.0 / 25.4;
 /// set against the page's top or bottom edge (`wp:positionV` from the
 /// page, by alignment or offset), its text inset by the box's
 /// `tIns`/`bIns`. `None` for a box placed against anything else.
-fn box_float(part_xml: &str, at: usize) -> Option<crate::model::HfFloat> {
+fn box_float(anchor: &str) -> Option<crate::model::HfFloat> {
     use crate::model::HfFloat;
-    let anchor = box_anchor(part_xml, at)?;
     let v_at = anchor.find("<wp:positionV")?;
     let v = &anchor[v_at..v_at + anchor[v_at..].find("</wp:positionV>")?];
     if attr(v, 0, "relativeFrom").as_deref() != Some("page") {
@@ -159,8 +370,7 @@ fn box_float(part_xml: &str, at: usize) -> Option<crate::model::HfFloat> {
 /// The width in points of the text box whose paragraph starts at
 /// `part_xml[at..]` (its `wp:extent`); `None` for a paragraph not in a
 /// box, or a box with no usable width.
-fn box_width(part_xml: &str, at: usize) -> Option<f64> {
-    let anchor = box_anchor(part_xml, at)?;
+fn box_width(anchor: &str) -> Option<f64> {
     let e = anchor.find("<wp:extent")?;
     attr(anchor, e, "cx").and_then(|v| v.parse::<f64>().ok()).map(|emu| emu / 12_700.0).filter(|w| w.is_finite() && *w > 0.0)
 }
@@ -171,6 +381,7 @@ fn box_width(part_xml: &str, at: usize) -> Option<f64> {
 /// text, and its width, in points. `None` for a paragraph outside a table,
 /// in a nested one, in a row with text in two cells, or in a table without
 /// a grid.
+#[cfg(test)]
 fn table_cell(part_xml: &str, at: usize) -> Option<crate::model::HfCell> {
     let before = &part_xml[..at];
     let opens = |tag: &str, hay: &str| hay.match_indices(tag).filter(|(i, _)| matches!(hay.as_bytes().get(i + tag.len()), Some(b'>' | b' '))).count();
@@ -241,9 +452,9 @@ fn table_cell(part_xml: &str, at: usize) -> Option<crate::model::HfCell> {
 /// How the text box whose paragraph starts at `part_xml[at..]` is
 /// aligned across the page or margins (`wp:positionH`'s `wp:align`);
 /// `None` for a paragraph not in a box, or a box placed by offset.
-fn box_alignment(part_xml: &str, at: usize) -> Option<crate::model::Alignment> {
+fn box_alignment(anchor: &str) -> Option<crate::model::Alignment> {
     use crate::model::Alignment;
-    let h = box_anchor(part_xml, at)?;
+    let h = anchor;
     let h = &h[h.find("<wp:positionH")?..];
     let h = &h[..h.find("</wp:positionH>")?];
     let v = &h[h.find("<wp:align>")? + "<wp:align>".len()..];
@@ -543,6 +754,39 @@ fn without_boxes(part_xml: &str) -> String {
     xml
 }
 
+/// `styles.xml` with each style chain `line_of` asks for looked up once,
+/// not once for each paragraph that names it.
+struct Styles<'s> {
+    xml: &'s str,
+    chains: HashMap<Option<String>, Vec<&'s str>>,
+    default_chain: Option<Vec<&'s str>>,
+    defaults: Option<&'s str>,
+}
+
+impl<'s> Styles<'s> {
+    fn new(xml: &'s str) -> Self {
+        Self { xml, chains: HashMap::new(), default_chain: None, defaults: None }
+    }
+
+    /// `style_chain` for `id`.
+    fn chain(&mut self, id: Option<String>) -> Vec<&'s str> {
+        let xml = self.xml;
+        self.chains.entry(id).or_insert_with_key(|id| style_chain(xml, id.clone())).clone()
+    }
+
+    /// The default paragraph style's chain.
+    fn default_chain(&mut self) -> Vec<&'s str> {
+        let xml = self.xml;
+        self.default_chain.get_or_insert_with(|| style_chain(xml, default_paragraph_style(xml))).clone()
+    }
+
+    /// The document's paragraph defaults (`w:pPrDefault`).
+    fn defaults(&mut self) -> &'s str {
+        let xml = self.xml;
+        self.defaults.get_or_insert_with(|| xml.find("<w:pPrDefault>").map_or("", |d| &xml[d..d + xml[d..].find("</w:pPrDefault>").unwrap_or(0)]))
+    }
+}
+
 /// The definitions of paragraph style `id` and the styles it is based on,
 /// its own first.
 fn style_chain(styles_xml: &str, id: Option<String>) -> Vec<&str> {
@@ -609,13 +853,13 @@ fn paragraph_end(xml: &str, at: usize) -> usize {
 /// The line the paragraph starting at `part_xml[at..]` makes: its
 /// alignment and tab stops, by its own properties or its style's, and the
 /// look of its first text, by the run's own properties over its style's.
-fn line_of(part_xml: &str, at: usize, styles_xml: &str) -> crate::model::HfLine {
+fn line_of<'s>(part_xml: &str, at: usize, styles: &mut Styles<'s>) -> crate::model::HfLine {
     use crate::model::{Alignment, HfLine, RunStyle, TabAlign, TabLeader, TabStop};
     let para = without_boxes(&part_xml[at..paragraph_end(part_xml, at)]);
     let ppr = para.find("<w:pPr>").map_or("", |p| &para[p..p + para[p..].find("</w:pPr>").unwrap_or(0)]);
     // The paragraph mark's own run properties are not its text's.
     let ppr_own = ppr.find("<w:rPr>").map_or(ppr, |r| &ppr[..r]);
-    let chain = style_chain(styles_xml, ppr.find("<w:pStyle ").and_then(|p| attr(ppr, p, "w:val")));
+    let chain = styles.chain(ppr.find("<w:pStyle ").and_then(|p| attr(ppr, p, "w:val")));
     let alignment = std::iter::once(ppr_own)
         .chain(chain.iter().copied())
         .find_map(|x| {
@@ -671,9 +915,9 @@ fn line_of(part_xml: &str, at: usize, styles_xml: &str) -> crate::model::HfLine 
             apply_run_properties(&mut look, &run[p..p + run[p..].find("</w:rPr>").unwrap_or(0)]);
         }
     }
-    let chain = if ppr.contains("<w:pStyle ") { chain } else { style_chain(styles_xml, default_paragraph_style(styles_xml)) };
+    let chain = if ppr.contains("<w:pStyle ") { chain } else { styles.default_chain() };
     let (gap_above, gap_below) = (border_gap(ppr_own, &chain, "top"), border_gap(ppr_own, &chain, "bottom"));
-    let (space_before_pt, space_after_pt, line_height) = line_spacing(ppr_own, chain, styles_xml);
+    let (space_before_pt, space_after_pt, line_height) = line_spacing(ppr_own, chain, styles.defaults());
     HfLine { alignment, look, tab_stops, space_before_pt, space_after_pt, pad_above_pt: gap_above, pad_below_pt: gap_below, line_height, ..Default::default() }
 }
 
@@ -703,10 +947,9 @@ fn border_gap(ppr_own: &str, chain: &[&str], side: &str) -> f64 {
 /// its line height when it is exact or a minimum: each by the nearest of
 /// its own properties (`ppr_own`), its style's (`chain`, the default
 /// paragraph style's for a paragraph that names none) and the document's
-/// defaults that sets it, as Word resolves them.
-fn line_spacing(ppr_own: &str, chain: Vec<&str>, styles_xml: &str) -> (f64, f64, Option<crate::model::LineHeight>) {
+/// defaults (`defaults`, its `w:pPrDefault`) that sets it, as Word resolves them.
+fn line_spacing(ppr_own: &str, chain: Vec<&str>, defaults: &str) -> (f64, f64, Option<crate::model::LineHeight>) {
     use crate::model::LineHeight;
-    let defaults = styles_xml.find("<w:pPrDefault>").map_or("", |d| &styles_xml[d..d + styles_xml[d..].find("</w:pPrDefault>").unwrap_or(0)]);
     let sources: Vec<&str> = std::iter::once(ppr_own).chain(chain).chain(std::iter::once(defaults)).collect();
     let set = |name: &str| sources.iter().find_map(|x| x.find("<w:spacing ").and_then(|at| Some((attr(x, at, name)?, attr(x, at, "w:lineRule")))));
     let points = |name: &str| set(name).and_then(|(v, _)| v.parse::<f64>().ok()).map_or(0.0, |tw| tw / 20.0);
@@ -757,6 +1000,53 @@ fn apply_run_properties(look: &mut crate::model::RunStyle, rpr: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The indexed box and cell lookups answer as the searches they
+    /// replaced do (#2696), on random mixes of boxes, tables, rows, cells,
+    /// grids and comments that hold their tags.
+    #[test]
+    fn the_indexed_lookups_answer_as_the_searches_did() {
+        let pieces = [
+            "<w:p><w:r><w:t>a</w:t></w:r></w:p>",
+            "<w:p/>",
+            "<w:tbl>",
+            "<w:tbl ",
+            "</w:tbl>",
+            "<w:tblPr><w:tblInd w:w=\"144\"/><w:tblCellMar><w:left w:w=\"60\"/></w:tblCellMar></w:tblPr>",
+            "<w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid>",
+            "<w:tr>",
+            "<w:tr w:rsid=\"1\">",
+            "</w:tr>",
+            "<w:tc>",
+            "<w:tc><w:tcPr><w:gridSpan w:val=\"2\"/><w:tcMar><w:right w:w=\"40\"/></w:tcMar></w:tcPr>",
+            "</w:tc>",
+            "<wp:anchor>",
+            "<wp:anchor distT=\"0\">",
+            "</wp:anchor>",
+            "<w:txbxContent>",
+            "</w:txbxContent>",
+            "<!--<wp:anchor><w:txbxContent>-->",
+        ];
+        let mut seed: u64 = 0x2696;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % n
+        };
+        let (mut boxes, mut cells) = (0, 0);
+        for _ in 0..400 {
+            let part: String = (0..next(40) + 1).map(|_| pieces[next(pieces.len())]).collect();
+            let marks = Marks::new(&part);
+            let mut rows = RowCells::default();
+            for (at, _) in part.match_indices("<w:p") {
+                assert_eq!(marks.box_anchor(at).map(|(a, e)| &part[a..e]), box_anchor(&part, at), "box at {at} in {part}");
+                assert_eq!(rows.cell(&part, &marks, at), table_cell(&part, at), "cell at {at} in {part}");
+                boxes += usize::from(box_anchor(&part, at).is_some());
+                cells += usize::from(table_cell(&part, at).is_some());
+            }
+        }
+        // The mixes reach both kinds of answer, not only `None`.
+        assert!(boxes > 0 && cells > 0, "{boxes} boxes, {cells} cells");
+    }
 
     #[test]
     fn simple_and_complex_page_fields_read_as_placeholders() {
