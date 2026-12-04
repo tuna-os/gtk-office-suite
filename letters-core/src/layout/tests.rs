@@ -586,6 +586,50 @@ fn a_row_whose_minimum_height_does_not_fit_starts_the_next_page() {
     assert_eq!(page_of_row(0.1, 30), 0, "a long row with a small minimum splits from here");
 }
 
+/// A row that moves whole to the next page goes on below the table's top
+/// rule there, as Writer draws the rule again over it, and keeps its
+/// space before; a row none of whose lines fit what is left goes on
+/// without its space before, as text that flowed to a page's top. The
+/// Crime Supervisor form's rows continued 1.5pt (its double rule) high
+/// on pages 3, 4 and 6 and its "3. Legal" row 4.5pt low on page 2 (#2655).
+#[test]
+fn a_row_moved_to_the_next_page_sits_below_the_tables_rule() {
+    // The top of row 1's first line on the page it lands on.
+    let line_top = |min_pt: Option<f64>, space_before: f64| -> (usize, f64) {
+        let mut d = doc_of(1, "after");
+        let table = d.insert_table_at(0, 2, 1);
+        for p in d.paragraphs.iter_mut() {
+            if p.style.table_cell == Some(TableCell { table, row: 0, col: 0 }) {
+                p.runs = vec![Run::plain("first")];
+            }
+            if p.style.table_cell == Some(TableCell { table, row: 1, col: 0 }) {
+                p.runs = vec![Run::plain("moved")];
+                p.style.space_before_pt = space_before;
+            }
+        }
+        d.table_rule_widths.insert(table, 0.5);
+        d.table_rule_double.insert(table);
+        // The first row leaves 4pt of an A4 page with 72pt margins: too
+        // little for any line of row 1.
+        let room = 841.9 - 144.0;
+        d.table_rows.insert(table, vec![Some(crate::model::RowHeight { pt: room - 4.0, exact: false }), min_pt.map(|pt| crate::model::RowHeight { pt, exact: false })]);
+        let t = lay(&d);
+        t.pages
+            .iter()
+            .enumerate()
+            .find_map(|(n, p)| p.items.iter().find_map(|i| match i { Item::Line { text, top_pt, .. } if text == "moved" => Some((n, *top_pt)), _ => None }))
+            .unwrap()
+    };
+    // Moved by its minimum height: rule (three times 0.5pt), then its 3pt.
+    let (page, top) = line_top(Some(40.0), 3.0);
+    assert_eq!(page, 1);
+    assert!((top - (72.0 + 1.5 + 3.0)).abs() < 1e-6, "below the rule, with its space: {top}");
+    // No line fits: rule, and no space before.
+    let (page, top) = line_top(None, 3.0);
+    assert_eq!(page, 1);
+    assert!((top - (72.0 + 1.5)).abs() < 1e-6, "below the rule, without its space: {top}");
+}
+
 /// A cell continued on the next page starts with its next line, at the
 /// same depth below the cell's top as its first line: the space after the
 /// paragraph before the break stays on the page before, as Writer lays it
