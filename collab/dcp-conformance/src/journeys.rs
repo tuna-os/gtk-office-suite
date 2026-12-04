@@ -960,19 +960,18 @@ pub async fn revocation_hides_new_content(f: &dyn StoreFactory) -> Result<(), Fa
     let hidden = publish_child(&fx, &fx.editor, &[&first], secret).await?;
     wait_for_head(&fx, &fx.owner, &hidden.id).await?;
 
-    match fx.viewer.versions(&fx.doc).await {
-        Ok(listed) => ensure!(
+    // A refusal passes; a listing or a read must not show the new version.
+    if let Ok(listed) = fx.viewer.versions(&fx.doc).await {
+        ensure!(
             listed.iter().all(|v| v.id != hidden.id),
             "the removed member still lists the version published after removal"
-        ),
-        Err(_) => {}
+        );
     }
-    match fx.viewer.fetch_file(&fx.doc, &hidden).await {
-        Ok(bytes) => ensure!(
+    if let Ok(bytes) = fx.viewer.fetch_file(&fx.doc, &hidden).await {
+        ensure!(
             bytes != secret && dcp_core::integrity::verify(&hidden.body.file, &bytes).is_err(),
             "the removed member read the content published after removal"
-        ),
-        Err(_) => {}
+        );
     }
     forbidden(
         "a removed member publishing",
