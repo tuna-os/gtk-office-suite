@@ -420,6 +420,21 @@ impl AccountsWindow {
             .form
             .ms_advanced
             .set_visible(p.kind == ProviderKind::Microsoft && !needs_goa);
+        // A trusted "Sign-in app" supplies its own client ID and IMAP/SMTP
+        // scopes, so the manual client/scopes/redirect rows don't apply and
+        // the sign-in button names the method it uses.
+        let compat = super::oauth::selected_compat(widgets);
+        let manual_ms = p.kind == ProviderKind::Microsoft && compat.is_none();
+        widgets.form.ms_client_row.set_visible(manual_ms);
+        widgets.form.ms_scopes_row.set_visible(manual_ms);
+        widgets.form.ms_redirect_row.set_visible(manual_ms);
+        if p.kind == ProviderKind::Microsoft {
+            widgets.form.oauth_signin_btn.set_label(&match compat {
+                Some(c) if c.device_code => i18n("Sign In with a Code"),
+                Some(_) => i18n("Sign In with Browser"),
+                None => i18n("Sign In"),
+            });
+        }
         if !is_oauth || needs_goa {
             widgets.form.oauth_status.set_visible(false);
         }
