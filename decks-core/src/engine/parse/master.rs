@@ -112,6 +112,8 @@ pub(super) fn master_shapes(
         /// draw it (think-cell's data store on a master, drawn here as a
         /// broken picture at the slide's corner).
         hidden: bool,
+        /// A picture's `a:srcRect`: what it shows of its image.
+        crop: crate::engine::Crop,
     }
     let paints = sp_styles(xml, theme, scale.x);
     // Each p:sp's own paths (`a:custGeom`): a logo's mark drawn as itself,
@@ -201,6 +203,7 @@ pub(super) fn master_shapes(
                         rotation: 0.0,
                         raw: (0.0, 0.0),
                         hidden: false,
+                        crop: Default::default(),
                     });
                     sp_count += 1;
                 }
@@ -225,6 +228,7 @@ pub(super) fn master_shapes(
                         rotation: 0.0,
                         raw: (0.0, 0.0),
                         hidden: false,
+                        crop: Default::default(),
                     });
                     cxn_count += 1;
                 }
@@ -246,7 +250,13 @@ pub(super) fn master_shapes(
                         rotation: 0.0,
                         raw: (0.0, 0.0),
                         hidden: false,
+                        crop: Default::default(),
                     });
+                }
+                "a:srcRect" => {
+                    if let Some(p) = cur.as_mut().filter(|p| p.picture) {
+                        p.crop = super::pictures::parse_src_rect(e);
+                    }
                 }
                 "a:blip" => {
                     if let Some(p) = cur.as_mut().filter(|p| p.picture) {
@@ -363,7 +373,7 @@ pub(super) fn master_shapes(
                     // colour), where it stands among its shapes.
                     if let Some(p) = cur.take().filter(|p| !p.hidden).map(|p| placed(p, &groups, scale)) {
                         if let Some(path) = p.embed.as_deref().filter(|_| !p.has_ph && p.w > 0.0 && p.h > 0.0).and_then(&mut *pictures) {
-                            shapes.push(SlideObject::Image { path, x: p.x, y: p.y, w: p.w, h: p.h, rotation: p.rotation, crop: Default::default() });
+                            shapes.push(SlideObject::Image { path, x: p.x, y: p.y, w: p.w, h: p.h, rotation: p.rotation, crop: p.crop });
                         }
                     }
                 }

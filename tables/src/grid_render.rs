@@ -1091,7 +1091,8 @@ mod tests {
                 let far_h = tables_core::sheet::row_y(r, 0.0, &sheet) + sheet.row_height(r);
                 (far_w.min(5000.0), far_h.min(5000.0))
             };
-            let dir = std::env::temp_dir().join(format!("tables-export-pdf-{}", std::process::id()));
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().to_path_buf();
             std::fs::create_dir_all(&dir).unwrap();
             let path = dir.join("out.pdf");
             render_sheet_pdf(&state, 0.0, 0.0, 5000.0, 5000.0, (0.2, 0.4, 0.8), &path)
@@ -1146,7 +1147,8 @@ mod tests {
                 *sheet.cell_mut(0, 0) = "Scaled".into();
                 *sheet.cell_mut(2, 3) = "34".into();
             }
-            let dir = std::env::temp_dir().join(format!("tables-export-pdf-scale-{}", std::process::id()));
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().to_path_buf();
             std::fs::create_dir_all(&dir).unwrap();
             let full = dir.join("full.pdf");
             render_sheet_pdf(&state, 0.0, 0.0, 5000.0, 5000.0, (0.2, 0.4, 0.8), &full).expect("export at 100%");
@@ -1163,7 +1165,8 @@ mod tests {
     #[test]
     fn exporting_an_empty_sheet_is_an_error_not_an_empty_pdf() {
         let state = export_state();
-        let dir = std::env::temp_dir().join(format!("tables-export-pdf-empty-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let err = render_sheet_pdf(&state, 0.0, 0.0, 5000.0, 5000.0, (0.2, 0.4, 0.8), &dir.join("out.pdf"))
             .unwrap_err();

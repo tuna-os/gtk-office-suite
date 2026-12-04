@@ -108,7 +108,7 @@ fn list_source(formula: &str) -> Option<ValidationSource> {
     let f = formula.trim().trim_start_matches('=');
     if let Some(inner) = f.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
         let items: Vec<String> = inner.replace("\"\"", "\"").split(',').map(|i| i.trim().to_string()).filter(|i| !i.is_empty()).collect();
-        return Some(ValidationSource::Rule(crate::sheet::ValidationRule::List(items)));
+        return Some(ValidationSource::Rule(crate::sheet::ValidationRule::List(items.into())));
     }
     let (sheet, range) = match f.rsplit_once('!') {
         Some((s, r)) => (Some(s.trim_matches('\'').replace("''", "'")), r),
@@ -155,8 +155,8 @@ pub(super) fn odf_validation(condition: &str) -> Option<ValidationSource> {
                 return Some(ValidationSource::ListRange(sheet, parse_area(&format!("{a}:{b}"))?));
             }
         }
-        let items = items.into_iter().map(|i| i.trim_matches('"').replace("\"\"", "\"")).filter(|i| !i.is_empty()).collect();
-        return Some(ValidationSource::Rule(ValidationRule::List(items)));
+        let items: Vec<String> = items.into_iter().map(|i| i.trim_matches('"').replace("\"\"", "\"")).filter(|i| !i.is_empty()).collect();
+        return Some(ValidationSource::Rule(ValidationRule::List(items.into())));
     }
     let between = |name: &str| -> Option<(Option<String>, Option<String>)> {
         let a = args(name)?;
@@ -972,7 +972,7 @@ mod sheet_props_tests {
         let mut s = SheetModel::new("Sheet1", 6, 4, 0);
         #[allow(clippy::needless_range_loop)]
         for r in 0..3 {
-            s.validations[r][0] = Some(V::List(vec!["Red".into(), "Green, dark".into(), "Say \"hi\"".into()]));
+            s.validations[r][0] = Some(V::List(vec![String::from("Red"), String::from("Green, dark"), String::from("Say \"hi\"")].into()));
         }
         s.validations[4][1] = Some(V::WholeNumber { min: Some(1), max: Some(10) });
         s.validations[5][2] = Some(V::TextLength { min: None, max: Some(5) });
@@ -982,7 +982,7 @@ mod sheet_props_tests {
         let v = &sheets[0].validations;
         // Commas inside an item can't survive xlsx's inline list: Excel
         // splits on them too.
-        assert_eq!(v[2][0], Some(V::List(vec!["Red".into(), "Green".into(), "dark".into(), "Say \"hi\"".into()])));
+        assert_eq!(v[2][0], Some(V::List(vec![String::from("Red"), String::from("Green"), String::from("dark"), String::from("Say \"hi\"")].into())));
         assert_eq!(v[3][0], None);
         assert_eq!(v[4][1], Some(V::WholeNumber { min: Some(1), max: Some(10) }));
         assert_eq!(v[5][2], Some(V::TextLength { min: None, max: Some(5) }));
@@ -1003,7 +1003,7 @@ mod sheet_props_tests {
         use crate::sheet::ValidationRule as V;
         assert_eq!(
             odf_validation(r#"of:cell-content-is-in-list("Red";"Green";"Blue")"#),
-            Some(ValidationSource::Rule(V::List(vec!["Red".into(), "Green".into(), "Blue".into()])))
+            Some(ValidationSource::Rule(V::List(vec![String::from("Red"), String::from("Green"), String::from("Blue")].into())))
         );
         assert_eq!(
             odf_validation("of:cell-content-is-in-list([$Lists.$A$1:.$A$4])"),

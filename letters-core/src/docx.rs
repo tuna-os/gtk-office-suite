@@ -34,6 +34,10 @@ struct RawPara {
     /// (`w:ffData/w:checkBox`: `w:checked` over `w:default`). rdocx gives
     /// the FORMCHECKBOX field but not its state.
     checks: Vec<(Option<bool>, Option<bool>)>,
+    /// Each `w:r`'s own `w:w` (horizontal text scale, percent), in order:
+    /// rdocx reads it into the run's properties but gives no getter. Used
+    /// only where the count agrees with rdocx's runs (#2651).
+    run_scales: Vec<Option<u16>>,
 }
 
 /// A tab stop as the file spells it: its position in twips, its
@@ -184,6 +188,9 @@ fn raw_paragraph_props(path: &str) -> RawParas {
         let mut ppr_depth = 0u32;
         let mut rpr_depth = 0u32;
         let mut in_pbdr = false;
+        // Inside one of the paragraph's runs (`w:r`), whose `w:w` the scan
+        // records.
+        let mut in_run = false;
         // The paragraph list the current paragraph feeds, if any: what
         // the scanned properties below append to.
         let mut list: Option<usize> = None;
@@ -269,6 +276,12 @@ fn raw_paragraph_props(path: &str) -> RawParas {
                         ppr_depth += 1;
                     }
                     "w:rPr" => rpr_depth += 1,
+                    "w:r" if in_para && txbx_depth == 0 && ppr_depth == 0 => {
+                        if let Some(last) = last_mut(&mut out, list) {
+                            last.run_scales.push(None);
+                            in_run = true;
+                        }
+                    }
                     "w:pBdr" if in_para && ppr_depth == 1 => {
                         in_pbdr = true;
                     }
@@ -307,6 +320,7 @@ fn raw_paragraph_props(path: &str) -> RawParas {
                         }
                     }
                     "w:rPr" => rpr_depth = rpr_depth.saturating_sub(1),
+                    "w:r" => in_run = false,
                     "w:pBdr" => in_pbdr = false,
                     _ => {}
                 },
@@ -319,6 +333,18 @@ fn raw_paragraph_props(path: &str) -> RawParas {
                     "w:checkBox" if txbx_depth == 0 => {
                         if let Some(last) = last_mut(&mut out, list) {
                             last.checks.push((None, None));
+                        }
+                    }
+                    // A run's horizontal scale, in its own `w:rPr`.
+                    "w:w" if in_run && rpr_depth > 0 && ppr_depth == 0 => {
+                        let pct = e
+                            .try_get_attribute("w:val")
+                            .ok()
+                            .flatten()
+                            .and_then(|a| a.value.trim().parse::<u16>().ok())
+                            .filter(|p| (1..=600).contains(p));
+                        if let Some(slot) = last_mut(&mut out, list).and_then(|l| l.run_scales.last_mut()) {
+                            *slot = pct;
                         }
                     }
                     "w:default" | "w:checked" if in_checkbox => {
@@ -739,6 +765,20 @@ fn read_on_this_thread(path: &str) -> Result<Document, String> {
         }
         if text.as_deref().is_some_and(|t| t.split('\n').count() == extras.lines.len()) {
             *lines = extras.lines;
+        }
+    }
+    // A box as wide as the page is the page-wide box a line without its
+    // own width gets, not one that keeps a width.
+    if let Some(page_w) = read.page.map(|p| p.width_pt) {
+        let mut all: Vec<&mut Vec<crate::model::HfLine>> = vec![&mut read.header_lines, &mut read.footer_lines];
+        for story in [&mut read.first_header, &mut read.first_footer].into_iter().flatten() {
+            all.push(&mut story.lines);
+        }
+        for line in all.into_iter().flatten() {
+            if line.float_width_pt.is_some_and(|w| w >= page_w - 1.0) {
+                line.float_width_pt = None;
+                line.float_text_alignment = Default::default();
+            }
         }
     }
     Ok(read)
@@ -2632,6 +2672,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
             if let Some(hp) = run.style.font_size_hp { r = r.size(hp as f64 / 2.0); }
             if let Some(c) = &run.style.color { r = r.color(c); }
             if let Some(tw) = run.style.letter_spacing_tw { r = r.character_spacing(rdocx::Length::pt(f64::from(tw) / 20.0)); }
+            if let Some(pct) = run.style.text_scale_pct.filter(|&p| p != 100) { r = r.width_scale(u32::from(pct)); }
             if let Some(hp) = run.style.position_hp { r = r.position(hp); }
             match run.style.vert_align {
                 Some(crate::model::VertAlign::Superscript) => { r = r.superscript(); }
@@ -2656,6 +2697,11 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
     // A header or footer with pictures, aligned, or with lines of its own
     // look is written whole, its pictures in its first paragraph
     // (docx_anchors::header_footer_part).
+    // The page a box set across it is sized by: the document's, or
+    // Letter where it sets none, the page rdocx writes (as the text
+    // width above assumes). A4 here put a 595 pt box on a 612 pt page,
+    // which read back as a box keeping its own width.
+    let page_w = doc.page.map_or(612.0, |g| g.width_pt);
     for (is_header, text, pictures, alignment, lines) in [
         (true, &doc.header, &doc.header_pictures, doc.header_alignment, &doc.header_lines),
         (false, &doc.footer, &doc.footer_pictures, doc.footer_alignment, &doc.footer_lines),
@@ -2671,7 +2717,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
         if text.is_none() && pictures.is_empty() {
             continue;
         }
-        let (xml, images) = crate::docx_anchors::header_footer_part(is_header, text.as_deref().unwrap_or(""), pictures, alignment, lines, doc.page.unwrap_or_default().width_pt);
+        let (xml, images) = crate::docx_anchors::header_footer_part(is_header, text.as_deref().unwrap_or(""), pictures, alignment, lines, page_w);
         let images: Vec<(&str, &[u8], &str)> = images.iter().map(|(r, b, n)| (r.as_str(), b.as_slice(), n.as_str())).collect();
         if is_header {
             out.set_raw_header_with_images(xml.into_bytes(), &images, rdocx::HdrFtrType::Default);
@@ -2685,7 +2731,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
     // properties apart (below), and its first page the others' parts.
     if (doc.first_header.is_some() || doc.first_footer.is_some()) && sections.is_empty() {
         out.set_different_first_page(true);
-        let page_w = doc.page.unwrap_or_default().width_pt;
+
         for (is_header, first, text, pictures, alignment, lines) in [
             (true, &doc.first_header, &doc.header, &doc.header_pictures, doc.header_alignment, &doc.header_lines),
             (false, &doc.first_footer, &doc.footer, &doc.footer_pictures, doc.footer_alignment, &doc.footer_lines),
@@ -3478,6 +3524,8 @@ fn map_paragraph(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, table_style
         RESTARTED.with(|r| r.borrow_mut().insert((num_id, level))).then_some(start)
     });
 
+    // Each run's own `w:w`, where the raw scan saw the runs rdocx did.
+    let run_scales = raw.map(|r| &r.run_scales).filter(|s| s.len() == p.runs().count());
     // Per-run link URLs from hyperlink spans (indexes into the runs vec).
     let spans = p.hyperlink_spans();
     let link_for = |idx: usize| -> Option<String> {
@@ -3638,8 +3686,12 @@ fn map_paragraph(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, table_style
                 font_size_hp: size_hp,
                 color,
                 letter_spacing_tw: r.character_spacing().or(eff.spacing).map(|t| t.0).filter(|&t| t != 0),
-                // Word's `w:w` is not read yet (#2530).
-                text_scale_pct: None,
+                // Word's `w:w`: the run's own (from the raw scan, which
+                // rdocx has no getter for) over its styles'; 100 is none.
+                text_scale_pct: run_scales
+                    .and_then(|s| s.get(idx).copied().flatten())
+                    .or_else(|| eff.width_scale.and_then(|w| u16::try_from(w).ok()))
+                    .filter(|&p| p != 100),
                 // Raised or lowered at its own size: the business
                 // appointment rules' Normal lowers every run half a point,
                 // which LibreOffice makes room for on every line.

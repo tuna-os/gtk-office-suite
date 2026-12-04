@@ -2810,8 +2810,10 @@ mod tests {
             !unpacked.contains("distinctive-name") && !unpacked.contains("image1"),
             "the unpacked path is derived from the document: {unpacked}",
         );
+        #[expect(clippy::disallowed_methods, reason = "compares a path with the temp directory, creates nothing")]
+        let base = std::env::temp_dir();
         assert!(
-            std::path::Path::new(unpacked).starts_with(std::env::temp_dir()),
+            std::path::Path::new(unpacked).starts_with(base),
             "the picture was unpacked outside the temp dir: {unpacked}",
         );
         assert_eq!(std::fs::read(unpacked).unwrap(), a_png(), "wrong bytes unpacked");

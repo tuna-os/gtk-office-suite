@@ -1495,7 +1495,9 @@ mod tests {
 
         let dir = state_dir_from(Some("".into()), Some("".into()), || None, "decks");
         assert_eq!(dir, PathBuf::from(".local/state/decks"));
-        assert!(!dir.starts_with(std::env::temp_dir()));
+        #[expect(clippy::disallowed_methods, reason = "compares a path with the temp directory, creates nothing")]
+        let base = std::env::temp_dir();
+        assert!(!dir.starts_with(base));
         assert!(!dir.starts_with("/tmp"));
     }
 

@@ -2243,6 +2243,42 @@ fn floating_header_and_footer_lines_survive() {
     assert_eq!((&rt.header_lines, &rt.footer_lines), (&d.header_lines, &d.footer_lines));
 }
 
+/// A floating box that keeps its width, and the alignment of its text
+/// inside it, survive a save and reopen; one without a width stays
+/// page-wide (#2514).
+#[test]
+fn a_floating_boxs_width_and_text_alignment_survive() {
+    use letters_core::{Alignment, HfFloat, HfLine};
+    let mut d = Document::from_plain_text("body");
+    d.footer = Some("OFFICIAL\n{page}".into());
+    d.footer_lines = vec![
+        HfLine { alignment: Alignment::Center, float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(36.0), float_text_alignment: Alignment::Right, ..Default::default() },
+        HfLine::default(),
+    ];
+    let rt = round_trip(&d);
+    assert_eq!(rt.footer_lines, d.footer_lines);
+}
+
+/// A header line set in a table cell is written as a table and read back
+/// in that cell (#2514).
+#[test]
+fn a_header_lines_table_cell_survives() {
+    use letters_core::{Alignment, HfCell, HfLine};
+    let mut d = Document::from_plain_text("body");
+    d.header = Some("FINANCE BILL\nplain".into());
+    d.header_lines = vec![
+        HfLine { alignment: Alignment::Right, cell: Some(HfCell { left_pt: 223.2, width_pt: 129.6 }), ..Default::default() },
+        HfLine::default(),
+    ];
+    let rt = round_trip(&d);
+    assert_eq!(rt.header.as_deref(), d.header.as_deref());
+    assert_eq!(rt.header_lines, d.header_lines);
+    // A table last in the part still leaves it ending in a paragraph.
+    d.header = Some("plain\nFINANCE BILL".into());
+    d.header_lines.reverse();
+    assert_eq!(round_trip(&d).header_lines, d.header_lines);
+}
+
 /// A footer paragraph's border gaps pad it above and below, an invisible
 /// (`none`) border's too, as Writer keeps them: the questionnaire's Normal
 /// style pads every side 31pt that way, and its one empty footer line
@@ -3060,4 +3096,32 @@ fn a_list_in_a_cell_survives_a_docx_save() {
         .map(|p| (p.runs.iter().map(|r| r.text.as_str()).collect::<String>(), p.style.list, p.style.list_level, p.style.left_indent_pt))
         .collect();
     assert_eq!(got, [("numbered".to_string(), ListKind::Numbered, 0, 0.0), ("bulleted".to_string(), ListKind::Bullet, 1, 6.0)]);
+}
+
+/// Word's horizontal text scale (`w:w`) is a run's `text_scale_pct`, read
+/// from the run's own properties and from its style, and written back
+/// (#2651): a heading condensed to 80% or stretched to 120% in Word drew
+/// at 100%.
+#[test]
+fn a_runs_horizontal_scale_is_read_and_written() {
+    let mut d = Document::from_plain_text("Narrow\nWide\nStyled\nPlain");
+    d.paragraphs[2].style.named_style = Some("Wide".into());
+    let rt = doctor_parts(&d, |parts| {
+        let doc = parts.get_mut("word/document.xml").unwrap();
+        for (text, pct) in [("Narrow", 80), ("Wide", 120)] {
+            let at = doc.find(&format!(">{text}</w:t>")).unwrap();
+            let run = doc[..at].rfind("<w:r>").unwrap();
+            doc.replace_range(run..run + "<w:r>".len(), &format!("<w:r><w:rPr><w:w w:val=\"{pct}\"/></w:rPr>"));
+        }
+        let st = parts.get_mut("word/styles.xml").unwrap();
+        *st = st.replace(
+            "</w:styles>",
+            "<w:style w:type=\"paragraph\" w:styleId=\"Wide\"><w:name w:val=\"Wide\"/><w:basedOn w:val=\"Normal\"/>\
+             <w:rPr><w:w w:val=\"150\"/></w:rPr></w:style></w:styles>",
+        );
+    });
+    let scales: Vec<Option<u16>> = rt.paragraphs.iter().map(|p| p.runs[0].style.text_scale_pct).collect();
+    assert_eq!(scales, [Some(80), Some(120), Some(150), None], "{scales:?}");
+    let back: Vec<Option<u16>> = round_trip(&rt).paragraphs.iter().map(|p| p.runs[0].style.text_scale_pct).collect();
+    assert_eq!(back, scales, "a save keeps each run's scale");
 }
