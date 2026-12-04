@@ -69,6 +69,20 @@ pub fn attach(
             let (w, h) = used.unwrap_or((aw, ah));
             let rect = (0.0, 0.0, w.min(aw), h.min(ah));
             suite_common::render_dump::write_geometry(&area, &[rect]);
+            // A sheet that prints on several pages gets one image per
+            // page, as LibreOffice's reference has (#1619). One page keeps
+            // the on-screen capture below.
+            let tiles = tables_core::paginate::pages(&state.borrow().sheet());
+            if tiles.len() > 1 {
+                let accent = suite_common::accent_rgb(&area);
+                for (i, tile) in tiles.iter().enumerate() {
+                    let page = suite_common::render_dump::page_path(&dir, i);
+                    if let Err(e) = crate::grid_render::render_page_png(&state, *tile, accent, &page) {
+                        eprintln!("render-dump: page {}: {e}", i + 1);
+                    }
+                }
+                return;
+            }
             if let Err(e) = suite_common::render_dump::widget_to_png(&area, Some(rect), &path) {
                 eprintln!("render-dump: {e}");
             }

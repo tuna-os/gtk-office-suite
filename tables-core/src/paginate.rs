@@ -1,0 +1,142 @@
+// paginate.rs — split a sheet's printed range into pages, as Calc prints it.
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// GTK-free. The render lab's Tables dump uses it to write one image per
+// printed page (#1619), so it can be compared with the pages LibreOffice's
+// PDF has, instead of one used-range rectangle standing in for page 1.
+
+use crate::export::{print_scale, printed_range};
+use crate::sheet::SheetModel;
+
+/// Grid pixels (1/96 in) per millimetre.
+const PX_PER_MM: f64 = 96.0 / 25.4;
+
+/// One printed page: the inclusive row and column span it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageTile {
+    pub row_start: usize,
+    pub row_end: usize,
+    pub col_start: usize,
+    pub col_end: usize,
+}
+
+/// Cut a run of lines (index `first + i`, length `lens[i]`, a hidden line
+/// has length 0) into spans that each fit `limit`; a line longer than
+/// `limit` gets a span of its own.
+fn runs(first: usize, lens: &[f64], limit: f64) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = first;
+    let mut used = 0.0;
+    for (i, &len) in lens.iter().enumerate() {
+        let at = first + i;
+        if at > start && used + len > limit {
+            out.push((start, at - 1));
+            start = at;
+            used = 0.0;
+        }
+        used += len;
+    }
+    if !lens.is_empty() {
+        out.push((start, first + lens.len() - 1));
+    }
+    out
+}
+
+/// The pages `sheet` prints on: its printed range cut by the page's
+/// printable area at the print scale, in Calc's default order (down the
+/// first run of columns, then across). Empty for a sheet with nothing to
+/// print. A sheet that fits is one page.
+pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
+    let Some((top, left, bottom, right)) = printed_range(sheet) else {
+        return Vec::new();
+    };
+    let (bottom, right) = (bottom.max(top), right.max(left));
+    let scale = print_scale(sheet);
+    let (area_w_mm, area_h_mm) = sheet.page_setup.content_area_mm();
+    // The area in grid pixels at 100%: content is drawn `scale` times as big
+    // on paper, so `1/scale` as much of it fits.
+    let (area_w, area_h) = (area_w_mm * PX_PER_MM / scale, area_h_mm * PX_PER_MM / scale);
+    if !(area_w > 0.0 && area_h > 0.0) {
+        return vec![PageTile { row_start: top, row_end: bottom, col_start: left, col_end: right }];
+    }
+    let heights: Vec<f64> = (top..=bottom)
+        .map(|r| if sheet.is_row_hidden(r) { 0.0 } else { sheet.row_height(r) })
+        .collect();
+    let widths: Vec<f64> = (left..=right)
+        .map(|c| if sheet.is_col_hidden(c) { 0.0 } else { sheet.col_width(c) })
+        .collect();
+    let (row_runs, col_runs) = (runs(top, &heights, area_h), runs(left, &widths, area_w));
+    let mut out = Vec::with_capacity(row_runs.len() * col_runs.len());
+    for &(col_start, col_end) in &col_runs {
+        for &(row_start, row_end) in &row_runs {
+            out.push(PageTile { row_start, row_end, col_start, col_end });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use suite_common_core::print::PageSetup;
+
+    fn sheet(rows: usize, cols: usize, setup: PageSetup) -> SheetModel {
+        let mut s = SheetModel::new("S", rows, cols, 0);
+        for r in 0..rows {
+            for c in 0..cols {
+                s.data[r][c] = "x".into();
+            }
+        }
+        s.page_setup = setup;
+        s
+    }
+
+    #[test]
+    fn a_small_sheet_is_one_page() {
+        let p = pages(&sheet(5, 4, PageSetup::default()));
+        assert_eq!(p, vec![PageTile { row_start: 0, row_end: 4, col_start: 0, col_end: 3 }]);
+    }
+
+    #[test]
+    fn an_empty_sheet_has_no_pages() {
+        let s = SheetModel::new("S", 5, 4, 0);
+        assert!(pages(&s).is_empty());
+    }
+
+    #[test]
+    fn a_tall_sheet_runs_onto_more_pages_and_covers_every_row_once() {
+        let p = pages(&sheet(200, 3, PageSetup::default()));
+        assert!(p.len() > 1, "200 rows do not fit one A4 page: {p:?}");
+        assert_eq!(p[0].row_start, 0);
+        assert_eq!(p.last().unwrap().row_end, 199);
+        for w in p.windows(2) {
+            assert_eq!(w[1].row_start, w[0].row_end + 1, "no gap or overlap");
+        }
+    }
+
+    #[test]
+    fn a_smaller_print_scale_puts_more_rows_on_a_page() {
+        let full = pages(&sheet(200, 3, PageSetup::default()));
+        let small = pages(&sheet(200, 3, PageSetup { scale: 0.5, ..PageSetup::default() }));
+        assert!(small.len() < full.len(), "{} vs {}", small.len(), full.len());
+    }
+
+    #[test]
+    fn fit_to_one_page_is_one_page() {
+        let setup = PageSetup { fit_to_pages: Some((1, 1)), ..PageSetup::default() };
+        assert_eq!(pages(&sheet(200, 12, setup)).len(), 1);
+    }
+
+    #[test]
+    fn pages_go_down_before_across() {
+        let mut s = sheet(200, 12, PageSetup::default());
+        for c in 0..12 {
+            s.col_widths[c] = 200.0;
+        }
+        let p = pages(&s);
+        let down = p.iter().take_while(|t| t.col_start == 0).count();
+        assert!(down > 1 && p.len() > down, "{p:?}");
+        assert_eq!(p[down].row_start, 0, "the next column run starts at the top");
+        assert!(p[down].col_start > 0);
+    }
+}
