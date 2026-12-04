@@ -92,6 +92,11 @@
             "name": "fractal",
             "buildsystem": "meson",
             "run-tests": true,
+            "build-options": {
+                "env": {
+                    "CARGO_PROFILE_RELEASE_DEBUG": "line-tables-only"
+                }
+            },
             "config-opts": [
                 "-Dprofile=default",
                 "-Dcalls-media=true"
