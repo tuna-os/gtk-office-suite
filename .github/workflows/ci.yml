@@ -155,6 +155,7 @@ jobs:
             tests/test_keep_changed_screenshots.py \
             tests/test_required_checks.py \
             tests/test_publisher_pdfs.py \
+            tests/test_tables_window_split.py \
             tests/adaptive_editor_contract.py
 
       # E1-E3: green rows cite evidence, referenced paths exist, journey-gated
@@ -263,6 +264,7 @@ jobs:
             tests/test_keep_changed_screenshots.py \
             tests/test_required_checks.py \
             tests/test_publisher_pdfs.py \
+            tests/test_tables_window_split.py \
             tests/adaptive_editor_contract.py > python-collected.txt
           # The collection and the run's own report together: a test that
           # was collected and has no outcome did not run, and a lane whose
