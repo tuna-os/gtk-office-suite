@@ -1,0 +1,88 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $NewGroupPage: Adw.NavigationPage {
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {}
+
+    content: Gtk.ScrolledWindow {
+      hscrollbar-policy: never;
+
+      child: Adw.Clamp {
+        child: Gtk.Box {
+          orientation: vertical;
+          spacing: 24;
+          margin-top: 12;
+          margin-bottom: 24;
+          margin-start: 12;
+          margin-end: 12;
+
+          Adw.PreferencesGroup details_group {
+            Adw.EntryRow name_row {
+              title: _("Name");
+              changed => $update_create_button() swapped;
+            }
+
+            Adw.EntryRow username_row {
+              title: _("Username");
+              changed => $update_create_button() swapped;
+            }
+
+            Adw.EntryRow topic_row {
+              title: _("Description");
+              changed => $update_create_button() swapped;
+            }
+
+            Adw.ComboRow disappearing_row {
+              title: _("Disappearing Messages");
+            }
+          }
+
+          Adw.PreferencesGroup members_group {
+            title: _("Members");
+
+            Gtk.ListBox members_list {
+              selection-mode: none;
+
+              styles [
+                "boxed-list",
+              ]
+
+              Adw.ButtonRow {
+                title: _("_Add Member…");
+                use-underline: true;
+                start-icon-name: "add-symbolic";
+                activated => $add_member() swapped;
+              }
+            }
+          }
+
+          Gtk.Label unsupported_label {
+            visible: false;
+            wrap: true;
+            xalign: 0;
+            label: _("This kind of group needs settings Mandelbrot can’t set yet. Use the network’s own app to create it.");
+
+            styles [
+              "dimmed",
+            ]
+          }
+
+          $LoadingButton create_button {
+            content-label: _("_Create");
+            use-underline: true;
+            sensitive: false;
+            halign: center;
+            clicked => $create() swapped;
+
+            styles [
+              "suggested-action",
+              "pill",
+            ]
+          }
+        };
+      };
+    };
+  };
+}

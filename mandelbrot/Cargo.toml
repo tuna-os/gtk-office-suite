@@ -102,9 +102,17 @@ gst_video = { version = "0.25", package = "gstreamer-video" }
 gtk = { version = "0.11.5", features = ["gnome_49"], package = "gtk4" }
 shumate = { version = "0.8", features = ["v1_1"], package = "libshumate" }
 sourceview = { version = "0.11", package = "sourceview5" }
+# Cookie logins for bridges (#2588): the network's sign-in page in an
+# ephemeral web view. WebKitGTK 6 is part of the GNOME runtime.
+soup = { version = "0.9", package = "soup3" }
+webkit6 = { version = "0.6", features = ["v2_42"] }
 
 [dependencies.mandelbrot-matrixrtc]
 path = "matrixrtc"
+
+# Bridge (mautrix bridgev2) and Beeper protocol types and clients (epic #2577).
+[dependencies.mandelbrot-bridges]
+path = "bridges"
 
 [dependencies.matrix-sdk]
 version = "0.19"

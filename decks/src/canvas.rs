@@ -961,56 +961,76 @@ pub fn draw_slide_multi(
     }
 }
 
-/// Every series over the first's categories, stacked, labelled or
-/// axis-less as the file draws them (#2327).
-fn draw_rich_chart(cr: &cairo::Context, chart: &decks_core::engine::chart::ChartData, w: f64, h: f64) {
-    let categories: Vec<String> = chart.points.iter().map(|p| p.0.clone()).collect();
-    let all = chart.all_series();
-    let series: Vec<suite_common::charts::Series> = all
-        .iter()
-        .map(|(name, values)| suite_common::charts::Series {
-            name: (!name.trim().is_empty()).then_some(*name),
-            values: values.as_slice(),
-        })
-        .collect();
-    let colors: Vec<Option<(f64, f64, f64)>> = chart
-        .point_colors
-        .iter()
-        .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
-        .collect();
-    let series_colors: Vec<Option<(f64, f64, f64)>> = chart
-        .series_colors
-        .iter()
-        .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
-        .collect();
-    let opts = suite_common::charts::Options {
-        stacked: chart.stacked,
-        labels: chart.labels,
-        hide_value_axis: chart.hide_value_axis,
-        hole: chart.hole as f64 / 100.0,
-        point_colors: &colors,
-        no_legend: chart.no_legend,
-        transparent: chart.transparent,
-        horizontal: chart.horizontal,
-        reversed: chart.reversed,
-        percent: chart.percent,
-        text_color: chart.text_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
-        // Hundredths of a point on the model's slide (the
-        // reader scaled the file's), in the model's units
-        // of 96 to the inch.
-        text_px: chart.text_size.map(|v| v as f64 / 100.0 * 96.0 / 72.0),
-        series_colors: &series_colors,
-        gap: chart.gap.map(f64::from),
-        hide_category_axis: chart.hide_category_axis,
-        title: chart.title.as_ref().map(|t| t.text.as_str()),
-        title_px: chart.title.as_ref().and_then(|t| t.size).map(|v| v as f64 / 100.0 * 96.0 / 72.0),
-        title_bold: chart.title.as_ref().is_some_and(|t| t.bold),
-        title_color: chart.title.as_ref().and_then(|t| t.color).map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
-        label_texts: &chart.label_texts,
-        legend_color: chart.legend_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
-        legend_below: chart.legend_below,
-    };
-    suite_common::charts::draw_chart_with(cr, &categories, &series, chart.kind, w, h, &opts);
+/// Draw a chart in its box `(sx, sy, sw, sh)`, in the slide's own units
+/// scaled by `slide_w / 960`.
+fn draw_chart_object(
+    cr: &cairo::Context,
+    chart: &decks_core::engine::chart::ChartData,
+    frame: (f64, f64, f64, f64),
+    slide_w: f64,
+) {
+    let (sx, sy, sw, sh) = frame;
+    let k = (slide_w / 960.0).max(1e-6);
+    cr.save().unwrap();
+    cr.translate(sx, sy);
+    cr.scale(k, k);
+    let (w, h) = (sw / k, sh / k);
+    cr.rectangle(0.0, 0.0, w, h);
+    cr.clip();
+    if chart.is_rich() {
+        // Every series over the first's categories, stacked,
+        // labelled or axis-less as the file draws them (#2327).
+        let categories: Vec<String> = chart.points.iter().map(|p| p.0.clone()).collect();
+        let all = chart.all_series();
+        let series: Vec<suite_common::charts::Series> = all
+            .iter()
+            .map(|(name, values)| suite_common::charts::Series {
+                name: (!name.trim().is_empty()).then_some(*name),
+                values: values.as_slice(),
+            })
+            .collect();
+        let colors: Vec<Option<(f64, f64, f64)>> = chart
+            .point_colors
+            .iter()
+            .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
+            .collect();
+        let series_colors: Vec<Option<(f64, f64, f64)>> = chart
+            .series_colors
+            .iter()
+            .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
+            .collect();
+        let opts = suite_common::charts::Options {
+            stacked: chart.stacked,
+            labels: chart.labels,
+            hide_value_axis: chart.hide_value_axis,
+            hole: chart.hole as f64 / 100.0,
+            point_colors: &colors,
+            no_legend: chart.no_legend,
+            transparent: chart.transparent,
+            horizontal: chart.horizontal,
+            reversed: chart.reversed,
+            percent: chart.percent,
+            text_color: chart.text_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
+            // Hundredths of a point on the model's slide (the
+            // reader scaled the file's), in the model's units
+            // of 96 to the inch.
+            text_px: chart.text_size.map(|v| v as f64 / 100.0 * 96.0 / 72.0),
+            series_colors: &series_colors,
+            gap: chart.gap.map(f64::from),
+            hide_category_axis: chart.hide_category_axis,
+            title: chart.title.as_ref().map(|t| t.text.as_str()),
+            title_px: chart.title.as_ref().and_then(|t| t.size).map(|v| v as f64 / 100.0 * 96.0 / 72.0),
+            title_bold: chart.title.as_ref().is_some_and(|t| t.bold),
+            title_color: chart.title.as_ref().and_then(|t| t.color).map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
+            label_texts: &chart.label_texts,
+            legend_color: chart.legend_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
+            legend_below: chart.legend_below,
+        };
+        suite_common::charts::draw_chart_with(cr, &categories, &series, chart.kind, w, h, &opts);
+    } else {
+        suite_common::charts::draw_chart(cr, &chart.points, chart.kind, w, h, chart.legend());
+    }
+    cr.restore().unwrap();
 }
 
 /// Draw one slide object in the slide frame `(ox, oy, slide_w, slide_h)`
@@ -1080,21 +1100,7 @@ pub fn draw_object(
         // Drawn by Tables' renderer in the slide's own units (its text is
         // 10 pt of a 960-wide slide) and scaled with the slide, so it
         // stays vector in a PDF export.
-        SlideObject::Chart { chart, .. } => {
-            let k = (slide_w / 960.0).max(1e-6);
-            cr.save().unwrap();
-            cr.translate(sx, sy);
-            cr.scale(k, k);
-            let (w, h) = (sw / k, sh / k);
-            cr.rectangle(0.0, 0.0, w, h);
-            cr.clip();
-            if chart.is_rich() {
-                draw_rich_chart(cr, chart, w, h);
-            } else {
-                suite_common::charts::draw_chart(cr, &chart.points, chart.kind, w, h, chart.legend());
-            }
-            cr.restore().unwrap();
-        }
+        SlideObject::Chart { chart, .. } => draw_chart_object(cr, chart, (sx, sy, sw, sh), slide_w),
         SlideObject::Circle { x: cx_slide, y: cy_slide, r: r_slide, .. } => {
             let cx = ox + (cx_slide / 960.0) * slide_w;
             let cy = oy + (cy_slide / 540.0) * slide_h;
