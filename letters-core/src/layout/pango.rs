@@ -373,6 +373,13 @@ impl PangoShaper {
                 attrs.insert(a);
             }
         }
+        // A word broken because it is longer than its line breaks bare, as
+        // Writer breaks it: Pango otherwise draws a hyphen at the break
+        // (the Crime Supervisor form's "Supervisor-" over "s", #2655).
+        let mut a: pango::Attribute = pango::AttrInt::new_insert_hyphens(false).into();
+        a.set_start_index(0);
+        a.set_end_index(text.len() as u32);
+        attrs.insert(a);
         layout.set_text(&text);
         layout.set_attributes(Some(&attrs));
         // A negative first-line indent is a hanging one: the first line

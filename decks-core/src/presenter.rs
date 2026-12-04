@@ -232,9 +232,11 @@ pub fn missing_media(deck: &Deck) -> Vec<MissingMedia> {
     deck.slides.iter().enumerate().flat_map(|(slide_index, slide)| {
         let master = deck.master_of(slide);
         let layout = deck.layout_of(slide);
-        // Match effective_master's additive decorations without cloning a master.
+        // Match effective_master's additive decorations without cloning a master;
+        // a layout that hides the master's shapes (`showMasterSp="0"`) drops them.
+        let show_master = layout.is_none_or(|l| l.show_master_shapes);
         let pictures = slide.objects.iter()
-            .chain(master.into_iter().flat_map(|m| m.shapes.iter()))
+            .chain(master.filter(|_| show_master).into_iter().flat_map(|m| m.shapes.iter()))
             .chain(layout.into_iter().flat_map(|l| l.shapes.iter()))
             .filter_map(|object| match object {
                 SlideObject::Image { path, .. } => Some(path),

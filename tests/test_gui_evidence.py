@@ -403,6 +403,48 @@ class FinalOutcomeTests(unittest.TestCase):
         self.assertNotIn("✅", pr_comment.build(b).split("\n")[1])
 
 
+class JunitJoinTests(unittest.TestCase):
+    def run_with(self, cases, clips):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            for name, outcome in clips:
+                _write_clip(d, name, outcome)
+            xml = "".join(
+                f'<testcase classname="tests.gui.t.{c}" name="{n}">{body}</testcase>'
+                for c, n, body in cases)
+            path = os.path.join(d, "j.xml")
+            open(path, "w").write(f"<testsuites><testsuite>{xml}</testsuite></testsuites>")
+            return collect_evidence.collect(d, out, "t", gif=False, junit=path)
+
+    def test_agreeing_pass(self):
+        b = self.run_with([("A", "t1", "")], [("A.t1", "passed")])
+        self.assertTrue(b["all_passed"])
+
+    def test_junit_failure_overrides_clip_pass(self):
+        b = self.run_with([("A", "t1", "<failure/>")], [("A.t1", "passed")])
+        self.assertFalse(b["all_passed"])
+        self.assertEqual(b["entries"][0]["outcome"], "failed")
+
+    def test_junit_skip_vs_clip_pass_is_unverified(self):
+        b = self.run_with([("A", "t1", "<skipped/>")], [("A.t1", "passed")])
+        self.assertEqual(b["entries"][0]["outcome"], "invalid")
+        self.assertFalse(b["all_passed"])
+
+    def test_missing_junit_result_is_not_a_pass(self):
+        b = self.run_with([], [("A.t1", "passed")])
+        self.assertFalse(b["all_passed"])
+
+    def test_duplicate_junit_results_conflict(self):
+        b = self.run_with([("A", "t1", ""), ("A", "t1", "<failure/>")], [("A.t1", "passed")])
+        self.assertFalse(b["all_passed"])
+        self.assertTrue(any("conflicting" in p for p in b["bundle_problems"]))
+
+    def test_unreadable_junit_is_not_a_pass(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            _write_clip(d, "A.t1")
+            b = collect_evidence.collect(d, out, "t", gif=False, junit=os.path.join(d, "no.xml"))
+        self.assertFalse(b["all_passed"])
+
+
 class ProducerCollectorAgreementTests(unittest.TestCase):
     def test_schema_versions_match(self):
         src = open(os.path.join(GUI_DIR, "framework", "base.py")).read()

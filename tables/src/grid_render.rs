@@ -379,7 +379,14 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     // px in Calc, and its empty rows keep their stored 12.75 pt.
     for r in 0..sheet.rows {
         let fit = sheet.fit_rows.contains(&r);
-        if !fit && (sheet.row_heights[r] - tables_core::sheet::ROW_HEIGHT).abs() > 0.5 {
+        let grow = sheet.grow_rows.contains(&r);
+        let at_builtin = (sheet.row_heights[r] - tables_core::sheet::ROW_HEIGHT).abs() <= 0.5;
+        let own_height = !grow && !at_builtin;
+        // A sheet default equal to the built-in height changes nothing: such
+        // a row grows as it always did, to a larger font as well as to
+        // wrapped lines (cell-fonts' 20 pt rows, print-fit-page).
+        let grow = grow && !at_builtin;
+        if !fit && own_height {
             continue;
         }
         let mut need = if fit { 0.0 } else { sheet.row_heights[r] };
@@ -397,6 +404,13 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             };
             let text = sheet.formats[r][c].format(sheet.cell(r, c));
             let layout = cell_layout(&cr, sheet, r, c, &text, width);
+            // A row at the sheet's own default grows only for text that
+            // wraps onto more lines: one line already sits in it, and the
+            // grown row's padding would make every such row taller than
+            // Calc draws it (planning-inspectorate, ukhsa-gpc).
+            if grow && !fit && layout.line_count() <= 1 {
+                continue;
+            }
             need = need.max(layout.pixel_size().1 as f64 + if fit { FIT_ROW_PAD } else { GROW_ROW_PAD });
         }
         if need > 0.0 {
@@ -408,6 +422,7 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     // format change refits), and an inserted row doesn't refit the wrong
     // one (review on #2389).
     sheet.fit_rows.clear();
+    sheet.grow_rows.clear();
 }
 
 /// Size each column that holds text to its widest cell, as Calc's CSV
@@ -938,6 +953,45 @@ mod tests {
         sheet.row_heights[0] = 40.0;
         fit_rows_to_content(&mut sheet);
         assert_eq!(sheet.row_heights[0], 40.0, "a height set by hand stays");
+    }
+
+    /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a
+    /// row growing as it always did: a 20 pt line makes it taller, though it
+    /// is one line (the cell-fonts fixture went amber when it didn't).
+    #[test]
+    fn a_row_at_the_built_in_default_still_grows_to_a_larger_font() {
+        let mut sheet = SheetModel::new("S", 1, 1, 0);
+        sheet.data[0][0] = "Big".into();
+        sheet.styles[0][0].font_size = Some(20.0);
+        sheet.grow_rows.insert(0);
+        fit_rows_to_content(&mut sheet);
+        assert!(
+            sheet.row_heights[0] > tables_core::sheet::ROW_HEIGHT + 1.0,
+            "a 20 pt line grows the row: {}",
+            sheet.row_heights[0]
+        );
+    }
+
+    /// A row at the sheet's own default height (xlsx `defaultRowHeight`, no
+    /// `customHeight`) grows to fit its wrapped cell, as one at the
+    /// built-in default does; a row the file sized itself keeps its height.
+    #[test]
+    fn a_row_at_the_sheets_default_grows_to_its_wrapped_text() {
+        let mut sheet = SheetModel::new("S", 3, 1, 0);
+        sheet.set_col_width(0, 60.0);
+        for r in 0..3 {
+            sheet.data[r][0] = "Ensure decisions about executive pay follow a robust evidence-based process".into();
+            sheet.styles[r][0].wrap = true;
+            sheet.row_heights[r] = 18.7;
+        }
+        // A wrapped cell that fits on one line leaves its row as it is.
+        sheet.data[2][0] = "2.3".into();
+        sheet.grow_rows.extend([0, 2]);
+        fit_rows_to_content(&mut sheet);
+        assert!(sheet.row_heights[0] > 40.0, "grown to its lines: {}", sheet.row_heights[0]);
+        assert_eq!(sheet.row_heights[1], 18.7, "a height of its own stays");
+        assert_eq!(sheet.row_heights[2], 18.7, "one line already sits in the row");
+        assert!(sheet.grow_rows.is_empty(), "read once, on open");
     }
 
     /// A picture's size is read from its header, and a huge one is refused
