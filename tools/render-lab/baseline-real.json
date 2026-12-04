@@ -427,8 +427,8 @@
     "C": "amber"
   },
   "tables/real-service-reservoir-panel-engineers-contact-list": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green"
   },
   "tables/real-sfi26-window-two-applications": {
     "A": "green",
