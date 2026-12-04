@@ -1,0 +1,1 @@
+- Decks: a shape's glow is drawn denser, nearer LibreOffice's render of it (#2345).
