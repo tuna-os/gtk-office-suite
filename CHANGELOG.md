@@ -29,6 +29,7 @@
 - Sorting moves each cell's lock and hidden-formula setting with its row, as it already moved formats, styles, borders, validation and notes. They used to stay put, so a sort on a sheet with unlocked cells locked the wrong ones.
 
 ### Decks
+- A text box that opens on an empty line sized by its break (`a:br` with its own size) draws that line at the break's size, as Impress does. The cover title of the HR policies deck opens on a 40pt break over 54pt text and sat 15pt low.
 - Charts read more of a file's layout: a line break in a chart's title starts a new line, a legend keeps its own text colour and its place below a pie (which then fills the width), and a data label drawn from a cell range shows that range's text instead of "[CELLRANGE]". Each is saved back.
 - PowerPoint groups that are rotated or flipped open where PowerPoint draws them, instead of upright and unflipped. Decks has no group object yet, so saving a deck that had groups now warns that its shapes will be saved ungrouped.
 - Undo keeps the last 200 steps. A long editing session used to keep every step it ever made, whole slides included, so memory grew for as long as the window stayed open (#1993).
