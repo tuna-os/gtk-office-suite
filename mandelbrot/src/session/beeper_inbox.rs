@@ -136,4 +136,10 @@ mod tests {
             json!({"rooms": ["!a:x", "!b:x"], "done": {"at_ts": 9}})
         );
     }
+
+    #[test]
+    fn protocol_constants() {
+        assert_eq!(DONE_EVENT_TYPE, "com.beeper.inbox.done");
+        assert!(BATCH_ARCHIVE_PATH.ends_with("/batch_archive"));
+    }
 }
