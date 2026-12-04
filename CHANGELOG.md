@@ -19,6 +19,7 @@
 - Footnotes are saved to DOCX the way Word writes them, with the note's number mark and a space before its text, and read back without that space. Opening an ODT whose footnote starts with a space, as LibreOffice writes one converted from Word, no longer moves the space into the paragraph that references the note (#1868).
 
 ### Tables
+- A spreadsheet number style that shows positives and negatives its own way and has no rule for zero now leaves zero blank, as LibreOffice does, instead of showing the style's dash; text in such a cell shows as itself.
 - Insert Pivot Table… (cell menu and command palette) makes a pivot table from the selected table: rows by one field, optionally columns by another, and a value summarized by sum, count, average, min or max. It is written where Place At says, two columns to the right by default, as one undo step. Refresh Pivot Tables (cell menu and command palette) rewrites the sheet's pivot tables from their sources after the data changes, as one undo step. Results save as values; the pivot itself is not kept on save, and the save warning says so (#1657).
 - A cell reference past the last column (XFD) or row, or long enough to overflow, is now rejected instead of crashing or wrapping to a wrong cell, whether typed in the name box or read from a chart or conditional-format range in a file (#1988).
 - Print scale and fit-to-page are read from XLSX and kept on save. They used to be dropped, so a sheet set to print at 46% or one page wide saved back at 100%.

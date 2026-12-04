@@ -158,7 +158,7 @@ pub fn parse_data_styles(xml: &str) -> HashMap<String, NumberFormat> {
     }
     // A style that hands values on to others by sign (`style:map`) is one
     // Excel code with a section per sign. HM Treasury's tables show
-    // negatives as "(2)" and zero as "-" this way; read as the plain text
+    // negatives as "(2)" and zero as nothing this way; read as the plain text
     // style they drew "-2" and "0" (render-real
     // `hmt-annual-report-and-accounts-core-tables-2025`).
     let codes = excel_codes(xml, &KINDS);
@@ -174,8 +174,19 @@ pub fn parse_data_styles(xml: &str) -> HashMap<String, NumberFormat> {
         // The second section drops the sign, as Calc's remaining style
         // does: its currency formats write their own "-" there.
         let neg = neg.unwrap_or_else(|| base.clone());
-        let zero = zero.or(non_neg).unwrap_or_else(|| base.clone());
-        out.insert(name, NumberFormat::new(NumberFormatKind::Custom(format!("{pos};{neg};{zero}"))));
+        // A text style's own content formats text, not numbers: a number
+        // its maps don't take (HM Treasury's zero, under maps for above
+        // and below zero) has no section, and Calc draws it as nothing,
+        // where the file's cached text says "-". Text in such a cell
+        // ("Outturn", "2021-22") shows as itself in Calc, not as the
+        // style's "-".
+        let text_base = xml.contains(&format!("<number:text-style style:name=\"{name}\""));
+        let code = match zero.or(non_neg) {
+            Some(zero) => format!("{pos};{neg};{zero}"),
+            None if text_base => format!("{pos};{neg};"),
+            None => format!("{pos};{neg};{base}"),
+        };
+        out.insert(name, NumberFormat::new(NumberFormatKind::Custom(code)));
     }
     out
 }
@@ -310,10 +321,14 @@ mod tests {
           <number:number-style style:name="N36P1" style:volatile="true"><number:text>(</number:text><number:number number:decimal-places="0" number:min-decimal-places="0" number:min-integer-digits="1" number:grouping="true"><number:embedded-text number:position="0">)</number:embedded-text></number:number></number:number-style>
           <number:text-style style:name="N36"><number:text>-</number:text><style:map style:condition="value()&gt;0" style:apply-style-name="N36P0"/><style:map style:condition="value()&lt;0" style:apply-style-name="N36P1"/></number:text-style>"#;
         let s = parse_data_styles(xml);
-        assert_eq!(s["N36"].kind, NumberFormatKind::Custom("#,##0;\"(\"#,##0\")\";\"-\"".into()));
+        // Calc draws a zero, which neither map takes, as nothing (the
+        // treasury's tables show blanks where the file's cached text says
+        // "-"), and the column headings' text as itself.
+        assert_eq!(s["N36"].kind, NumberFormatKind::Custom("#,##0;\"(\"#,##0\")\";".into()));
         assert_eq!(s["N36"].format("1234"), "1,234");
         assert_eq!(s["N36"].format("-2"), "(2)");
-        assert_eq!(s["N36"].format("0"), "-");
+        assert_eq!(s["N36"].format("0"), "");
+        assert_eq!(s["N36"].format("Outturn"), "Outturn", "text shows as itself");
         // Calc's own currency style: the base is the negative, red, with
         // its own minus.
         let xml = r##"<number:currency-style style:name="N104P0" style:volatile="true"><number:currency-symbol>$</number:currency-symbol><number:number number:decimal-places="2" number:min-integer-digits="1" number:grouping="true"/></number:currency-style>
