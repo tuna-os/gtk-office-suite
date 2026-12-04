@@ -461,7 +461,12 @@ fn max_digit_width(font: Option<&(String, f64)>) -> f64 {
     let digit_em = match family.to_ascii_lowercase().as_str() {
         "calibri" | "carlito" => 1037.0 / 2048.0,
         "arial" | "liberation sans" | "helvetica" => 1139.0 / 2048.0,
-        "verdana" => 1303.0 / 2048.0,
+        // Families the GNOME runtime (and so the shipped app, and the
+        // render lab's LibreOffice) draws in DejaVu Sans: Microsoft 365's
+        // Aptos theme fonts among them. Counting them as Calibri drew an
+        // Aptos Narrow workbook's 60-character column 442 px wide where
+        // LibreOffice draws 557.
+        "verdana" | "dejavu sans" | "tahoma" | "aptos" | "aptos narrow" | "aptos display" => 1303.0 / 2048.0,
         "times new roman" | "liberation serif" => 0.5,
         _ => return TWIPS_PER_CHAR,
     };
@@ -924,6 +929,8 @@ mod sheet_props_tests {
         assert_eq!(tw("Calibri", 14.0), 142.0);
         assert_eq!(tw("Times New Roman", 12.0), 120.0);
         assert_eq!(tw("Unknown Font", 12.0), 111.0);
+        // Aptos Narrow, Microsoft 365's default, falls back to DejaVu Sans.
+        assert_eq!(tw("Aptos Narrow", 11.0), 140.0);
         assert_eq!(max_digit_width(None), 111.0);
         assert_eq!(width_chars_to_pixels_with(60.0, tw("Arial", 12.0)), 532.0);
         assert_eq!(width_chars_to_pixels_with(60.0, tw("Calibri", 14.0)), 568.0);

@@ -338,8 +338,8 @@
     "C": "amber"
   },
   "tables/real-draft-schedule-4-complaint-log": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-ewco-claim-form": {
