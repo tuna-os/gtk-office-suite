@@ -1544,7 +1544,7 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
     // a line LibreOffice moves to the next page.
     flow.y += rule_pt;
     // Whether the table opens a page or column on its own.
-    let opens_page = flow.column_is_empty() && !(flow.pages.len() == 1 && flow.column == 0);
+    let opens_page = flow.column_is_empty() && (flow.pages.len() != 1 || flow.column != 0);
 
     let mut tall: Vec<Tall> = Vec::new();
     // The heading rows Word and Writer repeat at the top of each page the
@@ -2000,8 +2000,6 @@ impl Slice {
     }
 }
 
-/// A cell's content as the steps it is laid down in, inside the cell's
-/// top and bottom padding.
 /// Take away the space before each cell's first paragraph (the gap after
 /// its top padding), for a row at the top of a page.
 fn drop_first_space(cells: &mut [Vec<Slice>]) {
@@ -2012,6 +2010,8 @@ fn drop_first_space(cells: &mut [Vec<Slice>]) {
     }
 }
 
+/// A cell's content as the steps it is laid down in, inside the cell's
+/// top and bottom padding.
 fn cell_slices(doc: &Document, paras: &[CellParagraph], pad: &crate::model::CellPadding) -> Vec<Slice> {
     let mut out = vec![Slice::Gap(pad.top_pt)];
     // Between two paragraphs of a cell the space is as in the body
