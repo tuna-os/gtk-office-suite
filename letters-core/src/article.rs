@@ -35,6 +35,12 @@ pub const MAX_TOTAL_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_DEPTH: usize = 256;
 /// Most paragraphs produced.
 pub const MAX_PARAGRAPHS: usize = 50_000;
+/// Most runs produced. Each change of style starts a run, so a small page
+/// can ask for millions of them.
+pub const MAX_RUNS: usize = 200_000;
+/// Most bytes of link addresses kept. Every run under a link holds its own
+/// copy of the address.
+pub const MAX_LINK_BYTES: usize = 8 * 1024 * 1024;
 
 /// What an import produced.
 #[derive(Debug, Clone)]
@@ -336,6 +342,7 @@ impl<'a> Iterator for Tokenizer<'a> {
         if let Some(n) = self.pending_end.take() {
             return Some(Tok::End(n));
         }
+        self.skip_declarations();
         let s = self.s;
         if self.pos >= s.len() {
             return None;
@@ -358,20 +365,13 @@ impl<'a> Iterator for Tokenizer<'a> {
                 }
             });
         }
-        if rest.starts_with("<![CDATA[") {
-            let end = rest.find("]]>").map(|i| i + 3).unwrap_or(rest.len());
-            self.pos += end;
-            return self.next();
-        }
         let b = rest.as_bytes();
-        if b.len() > 1 && (b[1] == b'!' || b[1] == b'?') {
-            let end = rest.find('>').map(|i| i + 1).unwrap_or(rest.len());
-            self.pos += end;
-            return self.next();
-        }
         if b.len() > 2 && b[1] == b'/' && b[2].is_ascii_alphabetic() {
-            let end = rest.find('>').map(|i| i + 1).unwrap_or(rest.len());
-            let inner = &rest[2..end.saturating_sub(1).max(2)];
+            // A tag cut off by the end of the file has no '>' to leave out.
+            let (end, inner) = match rest.find('>') {
+                Some(i) => (i + 1, &rest[2..i]),
+                None => (rest.len(), &rest[2..]),
+            };
             let name: String = inner.chars().take_while(|c| !c.is_whitespace() && *c != '/' && *c != '>').collect();
             self.pos += end;
             return Some(Tok::End(name.to_ascii_lowercase()));
@@ -386,6 +386,27 @@ impl<'a> Iterator for Tokenizer<'a> {
 }
 
 impl<'a> Tokenizer<'a> {
+    /// Move past CDATA sections and `<!…>` / `<?…>` declarations, which carry
+    /// nothing to import. Comments stay: the metadata scan reads them. This
+    /// is a loop because a page can hold millions of declarations in a row,
+    /// and a call of `next` for each one would use up the stack.
+    fn skip_declarations(&mut self) {
+        loop {
+            let rest = &self.s[self.pos..];
+            let b = rest.as_bytes();
+            let end = if rest.starts_with("<!--") {
+                return;
+            } else if rest.starts_with("<![CDATA[") {
+                rest.find("]]>").map(|i| i + 3)
+            } else if b.len() > 1 && b[0] == b'<' && (b[1] == b'!' || b[1] == b'?') {
+                rest.find('>').map(|i| i + 1)
+            } else {
+                return;
+            };
+            self.pos += end.unwrap_or(rest.len());
+        }
+    }
+
     fn start_tag(&mut self) -> Tok<'a> {
         let s = self.s;
         let b = s.as_bytes();
@@ -479,7 +500,10 @@ fn decode_entities(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let semi = rest[1..].find(';').filter(|&j| j <= 32);
+        // No entity name is longer than 32 bytes, so look no further: a
+        // search to the end of the text for every '&' costs the square of
+        // the text's length when it holds many of them.
+        let semi = rest.as_bytes()[1..].iter().take(33).position(|&c| c == b';');
         if let Some(j) = semi {
             let ent = &rest[1..1 + j];
             if let Some(c) = entity_char(ent) {
@@ -560,6 +584,8 @@ struct Counts {
     links_dropped: usize,
     tables: usize,
     image_cap: bool,
+    run_cap: bool,
+    link_cap: bool,
 }
 
 impl Counts {
@@ -582,13 +608,24 @@ impl Counts {
         if self.image_cap {
             notes.push(format!("Only the first {MAX_IMAGES} local images were kept."));
         }
+        if self.run_cap {
+            notes.push(format!("The article changes style more than {MAX_RUNS} times; the text after that was not imported."));
+        }
+        if self.link_cap {
+            notes.push("The page holds more link addresses than are kept; the later links were kept as plain text.".to_string());
+        }
     }
 }
 
 struct Frame {
     name: String,
     skip: bool,
-    href: Option<String>,
+    /// For an `<a href>`: `Some(Some(address))` when the address may be kept
+    /// (`safe_href`), `Some(None)` when it may not. It is checked once, where
+    /// the tag opens: the page chooses how long the address is and how many
+    /// pieces of text follow it, and a check for each piece costs the
+    /// product of the two.
+    link: Option<Option<String>>,
 }
 
 struct Walker<'m> {
@@ -606,6 +643,10 @@ struct Walker<'m> {
     image_bytes: u64,
     table_seen: bool,
     pre_depth: usize,
+    /// Runs added so far, held to `MAX_RUNS`.
+    run_count: usize,
+    /// Bytes of link addresses in those runs, held to `MAX_LINK_BYTES`.
+    link_bytes: usize,
 }
 
 impl<'m> Walker<'m> {
@@ -634,6 +675,8 @@ impl<'m> Walker<'m> {
             image_bytes: 0,
             table_seen: false,
             pre_depth: 0,
+            run_count: 0,
+            link_bytes: 0,
         }
     }
 
@@ -645,6 +688,10 @@ impl<'m> Walker<'m> {
         let _ = self.meta;
         for tok in Tokenizer::new(html) {
             if self.paras.len() >= MAX_PARAGRAPHS {
+                break;
+            }
+            if self.run_count >= MAX_RUNS {
+                self.counts.run_cap = true;
                 break;
             }
             match tok {
@@ -728,11 +775,11 @@ impl<'m> Walker<'m> {
         if skip {
             self.skip_depth += 1;
         }
-        let href = if name == "a" { attr(&attrs, "href").map(|h| h.to_string()) } else { None };
+        let link = if name == "a" { attr(&attrs, "href").map(safe_href) } else { None };
         if name == "pre" {
             self.pre_depth += 1;
         }
-        self.stack.push(Frame { name, skip, href });
+        self.stack.push(Frame { name, skip, link });
         Ok(())
     }
 
@@ -797,8 +844,8 @@ impl<'m> Walker<'m> {
                 "sup" => st.vert_align = Some(VertAlign::Superscript),
                 "sub" => st.vert_align = Some(VertAlign::Subscript),
                 "a" => {
-                    if let Some(h) = &f.href {
-                        st.link = safe_href(h);
+                    if let Some(link) = &f.link {
+                        st.link = link.clone();
                     }
                 }
                 _ => {}
@@ -817,14 +864,14 @@ impl<'m> Walker<'m> {
                 }
                 first = false;
                 if !line.is_empty() {
-                    self.runs.push(Run { text: line.to_string(), style: style.clone() });
+                    self.push_run(line.to_string(), style.clone());
                 }
             }
             return;
         }
         let style = self.style_now();
         // Count dropped links once per text node that would have been linked.
-        if self.stack.iter().any(|f| f.name == "a" && f.href.as_deref().is_some_and(|h| safe_href(h).is_none())) && !text.trim().is_empty() {
+        if self.stack.iter().any(|f| f.link == Some(None)) && !text.trim().is_empty() {
             self.counts.links_dropped += 1;
         }
         let mut buf = String::with_capacity(text.len());
@@ -847,8 +894,23 @@ impl<'m> Walker<'m> {
         }
         match self.runs.last_mut() {
             Some(last) if last.style == style && last.style.image.is_none() => last.text.push_str(&buf),
-            _ => self.runs.push(Run { text: buf, style }),
+            _ => self.push_run(buf, style),
         }
+    }
+
+    /// Add a run to the paragraph being built, within the limits on runs and
+    /// on link addresses. A link over the limit is kept as plain text.
+    fn push_run(&mut self, text: String, mut style: RunStyle) {
+        if let Some(link) = &style.link {
+            if self.link_bytes + link.len() > MAX_LINK_BYTES {
+                style.link = None;
+                self.counts.link_cap = true;
+            } else {
+                self.link_bytes += link.len();
+            }
+        }
+        self.run_count += 1;
+        self.runs.push(Run { text, style });
     }
 
     fn image(&mut self, attrs: &[(String, String)]) {
@@ -875,7 +937,7 @@ impl<'m> Walker<'m> {
             }
             None if !alt.is_empty() => {
                 let st = self.style_now();
-                self.runs.push(Run { text: alt, style: st });
+                self.push_run(alt, st);
             }
             None => {}
         }
@@ -1165,5 +1227,96 @@ let y = 2;</pre>
         ed.set_cursor(0);
         ed.insert_text("Edited: ");
         assert!(text_of(&ed.document().paragraphs[0]).starts_with("Edited: The Story"));
+    }
+
+    // ── Cost on a page built to be expensive ─────────────────────────────
+    // A page chooses its own shape. The size limit bounds the bytes read; these
+    // hold the time and the memory one page can ask for inside that limit.
+
+    /// The longest either timed page below may take. Each takes well under a
+    /// second; without its bound each takes several times this long.
+    const COST_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+
+    #[test]
+    fn end_tag_cut_off_after_a_wide_character_is_read() {
+        // "</a" then "é" then the end of the file: there is no '>' to leave out.
+        let imp = import_bytes("<p>text</p></a\u{e9}".as_bytes(), None, "m.html").unwrap();
+        assert_eq!(text_of(imp.document.paragraphs.last().unwrap()), "text");
+    }
+
+    #[test]
+    fn a_long_row_of_declarations_does_not_use_up_the_stack() {
+        // A stack overflow ends the process, so no caller can recover from it.
+        let page = "<p>text</p>".to_string() + &"<!>".repeat(100_000) + &"<![CDATA[a>b]]>".repeat(100_000) + "<?x?><p>end</p>";
+        let imp = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || import_bytes(page.as_bytes(), None, "m.html").unwrap())
+            .unwrap()
+            .join()
+            .unwrap();
+        // The source line, "text" and "end": no part of a declaration is text,
+        // and the '>' inside a CDATA section does not end it.
+        let body: Vec<String> = imp.document.paragraphs[1..].iter().map(text_of).collect();
+        assert_eq!(body, ["text", "end"]);
+    }
+
+    #[test]
+    fn text_full_of_ampersands_is_read_in_time() {
+        let page = "<p>".to_string() + &"&".repeat(1024 * 1024) + "</p>";
+        let started = std::time::Instant::now();
+        let imp = import_bytes(page.as_bytes(), None, "m.html").unwrap();
+        assert!(started.elapsed() < COST_BUDGET, "took {:?}", started.elapsed());
+        assert_eq!(text_of(imp.document.paragraphs.last().unwrap()).len(), 1024 * 1024);
+        // The longest reference still read has 32 bytes between '&' and ';'.
+        assert_eq!(decode_entities(&format!("&#x{}41;", "0".repeat(28))), "A");
+        let longer = format!("&#x{}41;", "0".repeat(29));
+        assert_eq!(decode_entities(&longer), longer);
+    }
+
+    #[test]
+    fn a_long_address_under_many_pieces_of_text_is_read_in_time() {
+        // A lone '<' is a piece of text of its own.
+        let page = format!("<p><a href=\"javascript:{}\">{}</a></p>", "a".repeat(250_000), "<".repeat(30_000));
+        let started = std::time::Instant::now();
+        let imp = import_bytes(page.as_bytes(), None, "m.html").unwrap();
+        assert!(started.elapsed() < COST_BUDGET, "took {:?}", started.elapsed());
+        let last = imp.document.paragraphs.last().unwrap();
+        assert_eq!(text_of(last).len(), 30_000);
+        assert!(last.runs.iter().all(|r| r.style.link.is_none()));
+        assert!(imp.notes.iter().any(|n| n.contains("plain text")));
+    }
+
+    #[test]
+    fn runs_stop_at_the_limit() {
+        // The three ways a run starts, each in one paragraph: a change of
+        // style, a piece of text in a code block (a lone '<' is one), and the
+        // description of an image that was not kept.
+        let over = MAX_RUNS + 1000;
+        let pages = [
+            ("style", "<p>".to_string() + &"<b>a</b>b".repeat(over / 2)),
+            ("code", "<pre>".to_string() + &"<".repeat(over)),
+            ("image", "<p>".to_string() + &"<img alt=x>".repeat(over)),
+        ];
+        for (name, page) in pages {
+            let imp = import_bytes((page + "<p>after</p>").as_bytes(), None, "m.html").unwrap();
+            let runs: usize = imp.document.paragraphs.iter().map(|p| p.runs.len()).sum();
+            assert!(runs > MAX_RUNS / 2 && runs <= MAX_RUNS + 8, "{name}: {runs} runs");
+            assert!(imp.notes.iter().any(|n| n.contains("changes style")), "{name}: {:?}", imp.notes);
+        }
+    }
+
+    #[test]
+    fn link_addresses_stop_at_the_limit() {
+        // One address, a copy in every run under it: 6,000 runs of 2,000 bytes.
+        let address = format!("https://example.org/{}", "a".repeat(1_980));
+        let page = format!("<p><a href=\"{address}\">{}</a></p>", "<b>a</b>b".repeat(3_000));
+        let imp = import_bytes(page.as_bytes(), None, "m.html").unwrap();
+        let runs = &imp.document.paragraphs.last().unwrap().runs;
+        let kept: usize = runs.iter().filter_map(|r| r.style.link.as_ref()).map(String::len).sum();
+        assert!(kept > MAX_LINK_BYTES / 2 && kept <= MAX_LINK_BYTES, "{kept} bytes");
+        assert_eq!(runs.first().unwrap().style.link.as_deref(), Some(address.as_str()));
+        assert!(runs.last().unwrap().style.link.is_none());
+        assert_eq!(text_of(imp.document.paragraphs.last().unwrap()).len(), 6_000);
+        assert!(imp.notes.iter().any(|n| n.contains("link addresses")), "{:?}", imp.notes);
     }
 }
