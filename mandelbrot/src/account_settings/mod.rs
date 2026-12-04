@@ -7,6 +7,7 @@ use matrix_sdk::authentication::oauth::error::OAuthDiscoveryError;
 use ruma::api::client::discovery::get_authorization_server_metadata::v1::AuthorizationServerMetadata;
 use tracing::{error, warn};
 
+mod bridges_page;
 mod encryption_page;
 mod general_page;
 mod notifications_page;
@@ -15,6 +16,7 @@ mod storage_page;
 mod user_session;
 
 use self::{
+    bridges_page::BridgesPage,
     encryption_page::{EncryptionPage, ImportExportKeysSubpage, ImportExportKeysSubpageMode},
     general_page::{ChangePasswordSubpage, DeactivateAccountSubpage, GeneralPage, LogOutSubpage},
     notifications_page::NotificationsPage,
@@ -84,6 +86,7 @@ mod imp {
             SafetyPage::ensure_type();
             StoragePage::ensure_type();
             EncryptionPage::ensure_type();
+            BridgesPage::ensure_type();
 
             Self::bind_template(klass);
 

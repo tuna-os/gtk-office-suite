@@ -1,0 +1,333 @@
+//! Deciding which actions to offer in a bridged room (spec R4).
+//!
+//! [`FeatureGate`] is implemented for `Option<&RoomFeatures>`: a room with
+//! no `com.beeper.room_features` event has no known limits, so every check
+//! passes. With the event, an action is offered when the network supports it
+//! at least partially (see
+//! [`SupportLevel::is_usable`](crate::room::SupportLevel::is_usable)).
+
+use std::time::Duration;
+
+use crate::room::RoomFeatures;
+
+/// The result of checking a file against the room's limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileCheck {
+    /// The file can be sent.
+    Ok,
+    /// The network accepts this type, but not this large.
+    TooLarge {
+        /// The limit in bytes.
+        max_size: u64,
+    },
+    /// The network doesn't accept this type of file.
+    Unsupported,
+}
+
+/// How a message's length compares to the network's limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextLength {
+    /// No limit, or far from it: nothing to show.
+    Fine,
+    /// Close to the limit: `remaining` more characters fit.
+    Near {
+        /// Characters left before the limit.
+        remaining: u32,
+    },
+    /// Over the limit by `excess` characters: the network won't take it.
+    Over {
+        /// Characters over the limit.
+        excess: u32,
+    },
+}
+
+impl TextLength {
+    /// Where a message of `len` characters stands against a limit of `max`.
+    ///
+    /// The count shows once the message is within a tenth of the limit (at
+    /// least the last 20 characters), so short limits warn early enough and
+    /// long ones don't distract.
+    pub fn of(len: usize, max: u32) -> Self {
+        let len = u32::try_from(len).unwrap_or(u32::MAX);
+        if len > max {
+            return Self::Over { excess: len - max };
+        }
+        let remaining = max - len;
+        if remaining <= (max / 10).max(20) {
+            Self::Near { remaining }
+        } else {
+            Self::Fine
+        }
+    }
+
+    /// Whether the message can be sent.
+    pub fn can_send(self) -> bool {
+        !matches!(self, Self::Over { .. })
+    }
+}
+
+/// Which of the user's reactions to remove before adding another, on a
+/// network that keeps at most `max` reactions per user on a message.
+///
+/// `own` holds the user's current reactions with their timestamps. The
+/// oldest go first, as the bridge itself replaces them; with `max` 1 the
+/// previous reaction is replaced.
+pub fn reactions_to_replace<K>(max: u32, mut own: Vec<(K, u64)>) -> Vec<K> {
+    let max = usize::try_from(max).unwrap_or(usize::MAX);
+    if max == 0 || own.len() < max {
+        return Vec::new();
+    }
+    own.sort_by_key(|(_, ts)| *ts);
+    let excess = own.len() + 1 - max;
+    own.into_iter().take(excess).map(|(key, _)| key).collect()
+}
+
+/// Which actions a room allows.
+pub trait FeatureGate {
+    /// Replying to a message.
+    fn can_reply(&self) -> bool;
+    /// Replying in a thread.
+    fn can_thread(&self) -> bool;
+    /// Editing a message that is `age` old and was edited `edit_count` times.
+    fn can_edit(&self, age: Duration, edit_count: u32) -> bool;
+    /// Deleting a message that is `age` old for everyone.
+    fn can_delete(&self, age: Duration) -> bool;
+    /// Reacting with `key`.
+    fn can_react(&self, key: &str) -> bool;
+    /// Restricts the reaction picker, if the network only accepts some.
+    fn allowed_reactions(&self) -> Option<&[String]>;
+    /// Sending a poll.
+    fn can_poll(&self) -> bool;
+    /// Sending a location.
+    fn can_send_location(&self) -> bool;
+    /// Sending a file of `msgtype` (`m.image`, `m.file`,
+    /// `org.matrix.msc3245.voice`, …) with `mime` and `size` bytes.
+    fn check_file(&self, msgtype: &str, mime: &str, size: u64) -> FileCheck;
+    /// Whether any file of `msgtype` can be sent; for showing buttons.
+    fn can_send_msgtype(&self, msgtype: &str) -> bool;
+    /// The longest text message the network accepts, if limited.
+    fn max_text_length(&self) -> Option<u32>;
+    /// How a text message of `len` characters fits the network's limit.
+    fn text_length(&self, len: usize) -> TextLength {
+        self.max_text_length()
+            .map_or(TextLength::Fine, |max| TextLength::of(len, max))
+    }
+    /// The most reactions one user can leave on a message, if limited.
+    fn max_reactions(&self) -> Option<u32>;
+}
+
+fn within(age: Duration, max_secs: Option<u64>) -> bool {
+    max_secs.is_none_or(|max| age.as_secs() <= max)
+}
+
+impl FeatureGate for Option<&RoomFeatures> {
+    fn can_reply(&self) -> bool {
+        self.is_none_or(|f| f.reply.is_usable())
+    }
+
+    fn can_thread(&self) -> bool {
+        self.is_none_or(|f| f.thread.is_usable())
+    }
+
+    fn can_edit(&self, age: Duration, edit_count: u32) -> bool {
+        self.is_none_or(|f| {
+            f.edit.is_usable()
+                && within(age, f.edit_max_age)
+                && f.edit_max_count
+                    .filter(|max| *max > 0)
+                    .is_none_or(|max| edit_count < max)
+        })
+    }
+
+    fn can_delete(&self, age: Duration) -> bool {
+        self.is_none_or(|f| f.delete.is_usable() && within(age, f.delete_max_age))
+    }
+
+    fn can_react(&self, key: &str) -> bool {
+        self.is_none_or(|f| f.allows_reaction(key))
+    }
+
+    fn allowed_reactions(&self) -> Option<&[String]> {
+        self.and_then(|f| f.allowed_reactions.as_deref())
+    }
+
+    fn can_poll(&self) -> bool {
+        self.is_none_or(|f| f.poll.is_usable())
+    }
+
+    fn can_send_location(&self) -> bool {
+        self.is_none_or(|f| f.location_message.is_usable())
+    }
+
+    fn check_file(&self, msgtype: &str, mime: &str, size: u64) -> FileCheck {
+        let Some(features) = self else {
+            return FileCheck::Ok;
+        };
+        match features.file_limit(msgtype, mime) {
+            None => FileCheck::Unsupported,
+            Some(Some(max_size)) if size > max_size => FileCheck::TooLarge { max_size },
+            Some(_) => FileCheck::Ok,
+        }
+    }
+
+    fn can_send_msgtype(&self, msgtype: &str) -> bool {
+        self.is_none_or(|f| {
+            f.file.get(msgtype).is_some_and(|file| {
+                file.mime_types.is_empty() || file.mime_types.values().any(|l| l.is_usable())
+            })
+        })
+    }
+
+    fn max_text_length(&self) -> Option<u32> {
+        // mautrix omits zero, meaning no limit.
+        self.and_then(|f| f.max_text_length).filter(|max| *max > 0)
+    }
+
+    fn max_reactions(&self) -> Option<u32> {
+        self.and_then(|f| f.reaction_count).filter(|max| *max > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn whatsapp() -> RoomFeatures {
+        serde_json::from_value(json!({
+            "file": {
+                "m.image": {"mime_types": {"image/jpeg": 2, "image/png": 1}, "max_size": 1000},
+                "org.matrix.msc3245.voice": {"mime_types": {"audio/ogg": 2}},
+                "m.sticker": {"mime_types": {"image/webp": -1}}
+            },
+            "reply": 2, "edit": 2, "edit_max_age": 900, "delete": 2, "delete_max_age": 172_800,
+            "reaction": 2, "allowed_reactions": ["👍", "❤️"], "thread": -2, "poll": 1,
+            "max_text_length": 65536
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn no_features_allows_everything() {
+        let none: Option<&RoomFeatures> = None;
+        assert!(none.can_reply());
+        assert!(none.can_thread());
+        assert!(none.can_edit(Duration::from_secs(10_000_000), 99));
+        assert!(none.can_react("🦀"));
+        assert_eq!(
+            none.check_file("m.video", "video/mp4", u64::MAX),
+            FileCheck::Ok
+        );
+        assert!(none.allowed_reactions().is_none());
+        assert!(none.max_text_length().is_none());
+        assert_eq!(none.text_length(1_000_000), TextLength::Fine);
+        assert!(none.max_reactions().is_none());
+    }
+
+    #[test]
+    fn whatsapp_limits() {
+        let f = whatsapp();
+        let g = Some(&f);
+        assert!(g.can_reply());
+        assert!(!g.can_thread());
+        assert!(g.can_poll());
+        assert!(!g.can_send_location());
+        assert!(g.can_edit(Duration::from_secs(60), 0));
+        assert!(!g.can_edit(Duration::from_secs(901), 0));
+        assert!(g.can_delete(Duration::from_secs(3600)));
+        assert!(!g.can_delete(Duration::from_secs(172_801)));
+        assert!(g.can_react("👍"));
+        assert!(!g.can_react("🦀"));
+        assert_eq!(g.allowed_reactions().map(<[String]>::len), Some(2));
+        assert_eq!(g.check_file("m.image", "image/jpeg", 10), FileCheck::Ok);
+        assert_eq!(
+            g.check_file("m.image", "image/jpeg", 1001),
+            FileCheck::TooLarge { max_size: 1000 }
+        );
+        assert_eq!(
+            g.check_file("m.image", "image/gif", 10),
+            FileCheck::Unsupported
+        );
+        assert_eq!(
+            g.check_file("m.video", "video/mp4", 10),
+            FileCheck::Unsupported
+        );
+        assert!(g.can_send_msgtype("org.matrix.msc3245.voice"));
+        assert!(!g.can_send_msgtype("m.sticker"));
+        assert!(!g.can_send_msgtype("m.video"));
+        assert_eq!(g.max_text_length(), Some(65536));
+    }
+
+    #[test]
+    fn edit_count_limit() {
+        let f: RoomFeatures =
+            serde_json::from_value(json!({"edit": 2, "edit_max_count": 2})).unwrap();
+        let g = Some(&f);
+        assert!(g.can_edit(Duration::ZERO, 1));
+        assert!(!g.can_edit(Duration::ZERO, 2));
+    }
+
+    #[test]
+    fn zero_limits_mean_unlimited() {
+        let f: RoomFeatures = serde_json::from_value(json!({
+            "edit": 2, "edit_max_count": 0, "max_text_length": 0, "reaction": 2, "reaction_count": 0
+        }))
+        .unwrap();
+        let g = Some(&f);
+        assert!(g.can_edit(Duration::ZERO, 50));
+        assert!(g.max_text_length().is_none());
+        assert!(g.max_reactions().is_none());
+    }
+
+    #[test]
+    fn text_length_thresholds() {
+        // A tenth of the limit…
+        assert_eq!(TextLength::of(0, 65536), TextLength::Fine);
+        assert_eq!(TextLength::of(58_982, 65536), TextLength::Fine);
+        assert_eq!(
+            TextLength::of(58_983, 65536),
+            TextLength::Near { remaining: 6553 }
+        );
+        assert_eq!(
+            TextLength::of(65536, 65536),
+            TextLength::Near { remaining: 0 }
+        );
+        assert_eq!(TextLength::of(65538, 65536), TextLength::Over { excess: 2 });
+        // …but at least the last 20 characters.
+        assert_eq!(TextLength::of(29, 50), TextLength::Fine);
+        assert_eq!(TextLength::of(30, 50), TextLength::Near { remaining: 20 });
+        assert!(TextLength::of(50, 50).can_send());
+        assert!(!TextLength::of(51, 50).can_send());
+
+        let f: RoomFeatures = serde_json::from_value(json!({"max_text_length": 100})).unwrap();
+        assert_eq!(Some(&f).text_length(101), TextLength::Over { excess: 1 });
+    }
+
+    #[test]
+    fn reaction_count_replaces_oldest() {
+        // One reaction per user: the previous one goes.
+        assert_eq!(reactions_to_replace(1, vec![("👍", 5)]), vec!["👍"]);
+        assert_eq!(
+            reactions_to_replace(1, Vec::<(&str, u64)>::new()),
+            [] as [&str; 0]
+        );
+        // Room for one more.
+        assert_eq!(
+            reactions_to_replace(3, vec![("a", 1), ("b", 2)]),
+            [] as [&str; 0]
+        );
+        // Full: the oldest goes.
+        assert_eq!(
+            reactions_to_replace(2, vec![("new", 9), ("old", 1)]),
+            vec!["old"]
+        );
+        // Over the limit already (the limit shrank): back down to max - 1.
+        assert_eq!(
+            reactions_to_replace(2, vec![("c", 3), ("a", 1), ("b", 2)]),
+            vec!["a", "b"]
+        );
+        // No limit.
+        assert_eq!(reactions_to_replace(0, vec![("a", 1)]), [] as [&str; 0]);
+    }
+}

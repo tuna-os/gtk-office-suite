@@ -20,6 +20,7 @@ mod membership_subpage_item;
 mod permissions;
 mod upgrade_dialog;
 
+pub(super) use self::general_page::disappearing_label;
 use self::{
     addresses_subpage::AddressesSubpage,
     edit_details_subpage::EditDetailsSubpage,

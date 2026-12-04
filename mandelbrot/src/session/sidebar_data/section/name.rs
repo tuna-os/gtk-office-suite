@@ -28,6 +28,8 @@ pub enum SidebarSectionName {
     Normal,
     /// The section for low-priority rooms.
     LowPriority,
+    /// The section for chats with bridge bots.
+    Bridges,
     /// The section for room that were left.
     Left,
 }
@@ -42,6 +44,7 @@ impl SidebarSectionName {
             RoomCategory::Favorite => Self::Favorite,
             RoomCategory::Normal => Self::Normal,
             RoomCategory::LowPriority => Self::LowPriority,
+            RoomCategory::Bridges => Self::Bridges,
             RoomCategory::Left => Self::Left,
             RoomCategory::Outdated | RoomCategory::Ignored => return None,
         };
@@ -59,6 +62,7 @@ impl SidebarSectionName {
             Self::Favorite => RoomCategory::Favorite,
             Self::Normal => RoomCategory::Normal,
             Self::LowPriority => RoomCategory::LowPriority,
+            Self::Bridges => RoomCategory::Bridges,
             Self::Left => RoomCategory::Left,
         };
 
@@ -69,7 +73,11 @@ impl SidebarSectionName {
     /// possible.
     pub(crate) fn into_target_room_category(self) -> Option<TargetRoomCategory> {
         let category = match self {
-            Self::VerificationRequest | Self::InviteRequest | Self::Invited | Self::Space => {
+            Self::VerificationRequest
+            | Self::InviteRequest
+            | Self::Invited
+            | Self::Space
+            | Self::Bridges => {
                 return None;
             }
             Self::Favorite => TargetRoomCategory::Favorite,
@@ -92,6 +100,7 @@ impl fmt::Display for SidebarSectionName {
             SidebarSectionName::Favorite => gettext("Favorites"),
             SidebarSectionName::Normal => gettext("Rooms"),
             SidebarSectionName::LowPriority => gettext("Low Priority"),
+            SidebarSectionName::Bridges => gettext("Bridges"),
             SidebarSectionName::Left => gettext("Historical"),
         };
         f.write_str(&label)

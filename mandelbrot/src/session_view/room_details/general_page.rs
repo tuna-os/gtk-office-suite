@@ -30,7 +30,7 @@ use crate::{
     prelude::*,
     session::{
         HistoryVisibilityValue, Member, MemberList, MembershipListKind, NotificationsRoomSetting,
-        Room, RoomCategory,
+        Room, RoomBridge, RoomCategory,
     },
     spawn, spawn_tokio, toast,
     utils::{BoundObjectWeakRef, TemplateCallbacks, expression, matrix::MatrixIdUri},
@@ -54,6 +54,26 @@ mod imp {
         avatar: TemplateChild<Avatar>,
         #[template_child]
         room_topic: TemplateChild<gtk::Label>,
+        #[template_child]
+        delete_bridged_chat_row: TemplateChild<adw::ButtonRow>,
+        #[template_child]
+        message_request_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        relay_row: TemplateChild<adw::ButtonRow>,
+        #[template_child]
+        block_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        accept_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        unblock_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        disappearing_row: TemplateChild<adw::ComboRow>,
+        /// The timers offered by `disappearing_row`, in milliseconds (0 is
+        /// off).
+        disappearing_choices: RefCell<Vec<u64>>,
+        /// Whether `disappearing_row` is being updated from the room.
+        updating_disappearing: Cell<bool>,
+
         #[template_child]
         edit_details_btn: TemplateChild<gtk::Button>,
         #[template_child]
@@ -133,6 +153,7 @@ mod imp {
 
         fn class_init(klass: &mut Self::Class) {
             CopyableRow::ensure_type();
+            RoomBridge::ensure_type();
 
             Self::bind_template(klass);
             Self::bind_template_callbacks(klass);
@@ -151,6 +172,18 @@ mod imp {
     impl ObjectImpl for GeneralPage {
         fn constructed(&self) {
             self.parent_constructed();
+
+            self.disappearing_row.connect_selected_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    if !imp.updating_disappearing.get() {
+                        spawn!(async move {
+                            imp.change_disappearing_timer().await;
+                        });
+                    }
+                }
+            ));
 
             let obj = self.obj();
             self.room_topic.connect_activate_link(clone!(
@@ -277,6 +310,20 @@ mod imp {
             self.join_rule_handler.replace(Some(join_rule_handler));
 
             let room_handler_ids = vec![
+                room.connect_disappearing_timer_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_bridge_actions();
+                    }
+                )),
+                room.connect_bridge_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_bridge_actions();
+                    }
+                )),
                 room.connect_joined_members_count_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -336,6 +383,7 @@ mod imp {
             ];
 
             self.room.set(room, room_handler_ids);
+            self.update_bridge_actions();
             obj.notify_room();
 
             if let Some(session) = room.session() {
@@ -775,6 +823,409 @@ mod imp {
             }
         }
 
+        /// Show the bridge actions the network supports.
+        fn update_bridge_actions(&self) {
+            // Network actions need us in the room.
+            let features = self
+                .room
+                .obj()
+                .filter(Room::is_joined)
+                .and_then(|room| room.bridge_features());
+            let can = |f: fn(&mandelbrot_bridges::room::RoomFeatures) -> bool| {
+                features.as_ref().is_some_and(f)
+            };
+            self.delete_bridged_chat_row
+                .set_visible(can(|f| f.delete_chat));
+            // Relaying is for groups: in a DM there is nobody to relay for.
+            // It is a self-hosting feature: Beeper's bridges don't relay.
+            let room = self.room.obj().filter(Room::is_joined);
+            let is_group = room
+                .as_ref()
+                .and_then(Room::bridge)
+                .and_then(|bridge| bridge.info())
+                .is_some_and(|info| info.room_type().is_none_or(|t| t != "dm"));
+            let is_beeper = room.and_then(|room| room.session()).is_some_and(|session| {
+                session
+                    .client()
+                    .homeserver()
+                    .host_str()
+                    .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+            });
+            self.relay_row.set_visible(is_group && !is_beeper);
+            self.block_button.set_visible(can(|f| f.block_user));
+            self.unblock_button
+                .set_visible(can(|f| f.block_user && !f.no_unblock));
+            // Without an explicit accept, replying accepts the request.
+            let accept_with_button = features.as_ref().is_some_and(|f| {
+                f.message_request
+                    .as_ref()
+                    .is_none_or(|r| r.accept_with_button.is_usable())
+            });
+            self.accept_button.set_visible(accept_with_button);
+            self.message_request_row
+                .set_subtitle(&if accept_with_button {
+                    gettext("You have not accepted this chat on the other network yet")
+                } else {
+                    gettext("Reply to accept this chat on the other network")
+                });
+            self.update_disappearing_row();
+        }
+
+        /// Show the disappearing-message timer and the ones the network
+        /// allows.
+        fn update_disappearing_row(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let capability = room
+                .bridge_features()
+                .and_then(|features| features.disappearing_timer);
+            let current = room.disappearing_timer();
+            self.disappearing_row
+                .set_visible(capability.is_some() || current > 0);
+            self.disappearing_row
+                .set_sensitive(capability.is_some() && room.is_joined());
+
+            let mut choices = vec![0];
+            match capability.as_ref().map(|c| c.timers.as_slice()) {
+                Some(timers) if !timers.is_empty() => choices.extend_from_slice(timers),
+                _ => choices.extend([3_600_000, 86_400_000, 604_800_000]),
+            }
+            if !choices.contains(&current) {
+                choices.push(current);
+            }
+            choices.sort_unstable();
+            choices.dedup();
+
+            let labels: Vec<String> = choices.iter().map(|ms| disappearing_label(*ms)).collect();
+            let model =
+                gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+            self.updating_disappearing.set(true);
+            self.disappearing_row.set_model(Some(&model));
+            let selected = choices.iter().position(|ms| *ms == current).unwrap_or(0);
+            self.disappearing_row.set_selected(selected as u32);
+            self.updating_disappearing.set(false);
+            self.disappearing_choices.replace(choices);
+        }
+
+        /// Apply the timer chosen in `disappearing_row`.
+        async fn change_disappearing_timer(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let Some(timer) = self
+                .disappearing_choices
+                .borrow()
+                .get(self.disappearing_row.selected() as usize)
+                .copied()
+            else {
+                return;
+            };
+            if timer == room.disappearing_timer() {
+                return;
+            }
+            let setting = (timer > 0).then(|| {
+                use mandelbrot_bridges::room::DisappearingType;
+                let types = room
+                    .bridge_features()
+                    .and_then(|features| features.disappearing_timer)
+                    .map(|c| c.types)
+                    .unwrap_or_default();
+                // Prefer a timer that starts once read, like most networks do.
+                let kind = if types.contains(&DisappearingType::AfterRead) {
+                    DisappearingType::AfterRead
+                } else {
+                    types
+                        .into_iter()
+                        .next()
+                        .unwrap_or(DisappearingType::AfterSend)
+                };
+                mandelbrot_bridges::room::DisappearingTimer { kind, timer }
+            });
+            if let Err(error) = room.set_disappearing_timer_setting(setting).await {
+                error!("Could not change the disappearing messages timer: {error}");
+                toast!(
+                    self.obj(),
+                    gettext("Could not change disappearing messages")
+                );
+                self.update_disappearing_row();
+            }
+        }
+
+        /// Delete the chat on the bridged network, after confirmation (#2594).
+        #[template_callback]
+        fn delete_bridged_chat(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let network = room
+                .bridge()
+                .map(|bridge| bridge.network_name())
+                .unwrap_or_default();
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Delete Chat?"))
+                .body(gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this is
+                    // a variable name.
+                    "The chat is also deleted from your account on {network}. This cannot be \
+                     undone.",
+                    &[("network", &network)],
+                ))
+                .default_response("cancel")
+                .close_response("cancel")
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("Cancel")),
+                ("delete", &gettext("_Delete")),
+            ]);
+            dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+            if room
+                .bridge_features()
+                .is_some_and(|features| features.delete_chat_for_everyone)
+            {
+                dialog.add_response("everyone", &gettext("Delete for _Everyone"));
+                dialog.set_response_appearance("everyone", adw::ResponseAppearance::Destructive);
+            }
+            dialog.connect_response(
+                None,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, response| {
+                        let delete_for_everyone = match response {
+                            "delete" => false,
+                            "everyone" => true,
+                            _ => return,
+                        };
+                        spawn!(async move {
+                            let sent = imp
+                                .send_bridge_action(
+                                    "com.beeper.delete_chat",
+                                    serde_json::json!({ "delete_for_everyone": delete_for_everyone }),
+                                )
+                                .await;
+                            // The bridge removes us from the room; nothing is
+                            // left to show here.
+                            if sent
+                                && let Some(window) = imp.obj().root().and_downcast::<gtk::Window>()
+                            {
+                                window.close();
+                            }
+                        });
+                    }
+                ),
+            );
+            dialog.present(Some(&*self.obj()));
+        }
+
+        /// Accept a message request on the bridged network (#2594).
+        #[template_callback]
+        async fn accept_message_request(&self) {
+            self.send_bridge_action("com.beeper.accept_message_request", serde_json::json!({}))
+                .await;
+        }
+
+        /// Block the other side on the bridged network (#2594), after
+        /// asking: some networks can't undo it from here.
+        #[template_callback]
+        fn block_bridged_contact(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let features = room.bridge_features().unwrap_or_default();
+            let network = room
+                .bridge()
+                .map(|bridge| bridge.network_name())
+                .unwrap_or_default();
+            let mut body = gettext_f(
+                // Translators: Do NOT translate the content between '{' and '}', this is
+                // a variable name.
+                "They can no longer message you on {network}.",
+                &[("network", &network)],
+            );
+            if features.no_unblock {
+                body.push(' ');
+                body.push_str(&gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this is
+                    // a variable name.
+                    "You can only unblock them in {network} itself.",
+                    &[("network", &network)],
+                ));
+            }
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Block Contact?"))
+                .body(body)
+                .default_response("cancel")
+                .close_response("cancel")
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("Cancel")),
+                ("block", &gettext("_Block")),
+            ]);
+            dialog.set_response_appearance("block", adw::ResponseAppearance::Destructive);
+            if features.report_spam {
+                dialog.add_response("report", &gettext("Block and _Report Spam"));
+                dialog.set_response_appearance("report", adw::ResponseAppearance::Destructive);
+            }
+            dialog.connect_response(
+                None,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, response| {
+                        let content = match response {
+                            "block" => serde_json::json!({ "block": true }),
+                            "report" => serde_json::json!({ "block": true, "report_spam": true }),
+                            _ => return,
+                        };
+                        spawn!(async move {
+                            imp.send_bridge_action("com.beeper.block_user", content)
+                                .await;
+                        });
+                    }
+                ),
+            );
+            dialog.present(Some(&*self.obj()));
+        }
+
+        /// Explain relay mode and turn it on or off with the bridge's
+        /// `set-relay` and `unset-relay` commands. The bot answers in the chat.
+        #[template_callback]
+        fn configure_relay(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let network = room
+                .bridge()
+                .map(|bridge| bridge.network_name())
+                .unwrap_or_default();
+            let dialog = adw::AlertDialog::builder()
+                .heading(gettext("Relay Mode"))
+                .body(gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this is
+                    // a variable name.
+                    "With relay mode, people in this chat who aren’t logged in to {network} \
+                     can still reach it: the bridge sends their messages through your \
+                     account, with their name in front. The bridge must allow relaying.",
+                    &[("network", &network)],
+                ))
+                .default_response("cancel")
+                .close_response("cancel")
+                .build();
+            dialog.add_responses(&[
+                ("cancel", &gettext("Cancel")),
+                ("off", &gettext("Turn _Off")),
+                ("on", &gettext("Turn _On")),
+            ]);
+            dialog.set_response_appearance("on", adw::ResponseAppearance::Suggested);
+            dialog.connect_response(
+                None,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, response| {
+                        let command = match response {
+                            "on" => "set-relay",
+                            "off" => "unset-relay",
+                            _ => return,
+                        };
+                        spawn!(async move {
+                            imp.send_bridge_command(command).await;
+                        });
+                    }
+                ),
+            );
+            dialog.present(Some(&*self.obj()));
+        }
+
+        /// Send a bot command in this bridged room, with the bridge's prefix.
+        async fn send_bridge_command(&self, command: &str) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let Some(session) = room.session() else {
+                return;
+            };
+            let prefix = room
+                .bridge()
+                .and_then(|bridge| ruma::UserId::parse(bridge.bot_id()).ok())
+                .and_then(|bot| session.bridges().bridge(&bot))
+                .map(|bridge| bridge.command_prefix())
+                .unwrap_or_default();
+            if prefix.is_empty() {
+                toast!(
+                    self.obj(),
+                    gettext("Open this bridge on the Bridges page first, then try again")
+                );
+                return;
+            }
+            let body = mandelbrot_bridges::commands::body(command, &[], &prefix, false);
+            let content = ruma::events::room::message::RoomMessageEventContent::text_plain(body);
+            let matrix_room = room.matrix_room().clone();
+            let handle = spawn_tokio!(async move { matrix_room.send(content).await });
+            if let Err(error) = handle.await.expect("task was not aborted") {
+                error!("Could not send the bridge command: {error}");
+                toast!(
+                    self.obj(),
+                    gettext("Could not send the command to the bridge")
+                );
+            }
+        }
+
+        /// Unblock the other side on the bridged network.
+        #[template_callback]
+        async fn unblock_bridged_contact(&self) {
+            self.send_bridge_action(
+                "com.beeper.block_user",
+                serde_json::json!({ "block": false }),
+            )
+            .await;
+        }
+
+        /// Send a Beeper room action event that the bridge forwards to the
+        /// network.
+        async fn send_bridge_action(
+            &self,
+            event_type: &'static str,
+            content: serde_json::Value,
+        ) -> bool {
+            let Some(room) = self.room.obj() else {
+                return false;
+            };
+            let matrix_room = room.matrix_room().clone();
+            let handle =
+                spawn_tokio!(async move { matrix_room.send_raw(event_type, content).await });
+            if let Err(error) = handle.await.expect("task was not aborted") {
+                error!("Could not send {event_type}: {error}");
+                toast!(
+                    self.obj(),
+                    gettext("Could not send the request to the bridge")
+                );
+                return false;
+            }
+            true
+        }
+
+        /// Open the bridged chat or network in the browser.
+        #[template_callback]
+        async fn open_bridge_external_url(&self) {
+            let Some(url) = self
+                .room
+                .obj()
+                .and_then(|room| room.bridge())
+                .and_then(|bridge| bridge.external_url())
+            else {
+                return;
+            };
+
+            if let Err(error) = gtk::UriLauncher::new(&url)
+                .launch_future(self.obj().root().and_downcast_ref::<gtk::Window>())
+                .await
+            {
+                error!("Could not open bridged chat URL: {error}");
+            }
+        }
+
         /// Copy the room's permalink to the clipboard.
         #[template_callback]
         async fn copy_permalink(&self) {
@@ -1161,5 +1612,43 @@ impl GeneralPage {
             .property("room", room)
             .property("members", members)
             .build()
+    }
+}
+
+/// A disappearing-message timer as shown in room details.
+pub(crate) fn disappearing_label(ms: u64) -> String {
+    const MINUTE: u64 = 60_000;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    const WEEK: u64 = 7 * DAY;
+
+    let count = |n: u64| (u32::try_from(n).unwrap_or(u32::MAX), n.to_string());
+    if ms == 0 {
+        gettext("Off")
+    } else if ms % WEEK == 0 {
+        let (n, text) = count(ms / WEEK);
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name. A disappearing messages timer.
+        crate::ngettext_f("1 week", "{n} weeks", n, &[("n", &text)])
+    } else if ms % DAY == 0 {
+        let (n, text) = count(ms / DAY);
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name. A disappearing messages timer.
+        crate::ngettext_f("1 day", "{n} days", n, &[("n", &text)])
+    } else if ms % HOUR == 0 {
+        let (n, text) = count(ms / HOUR);
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name. A disappearing messages timer.
+        crate::ngettext_f("1 hour", "{n} hours", n, &[("n", &text)])
+    } else if ms % MINUTE == 0 {
+        let (n, text) = count(ms / MINUTE);
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name. A disappearing messages timer.
+        crate::ngettext_f("1 minute", "{n} minutes", n, &[("n", &text)])
+    } else {
+        let (n, text) = count(ms / 1000);
+        // Translators: Do NOT translate the content between '{' and '}', this is a
+        // variable name. A disappearing messages timer.
+        crate::ngettext_f("1 second", "{n} seconds", n, &[("n", &text)])
     }
 }

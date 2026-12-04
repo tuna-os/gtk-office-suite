@@ -21,9 +21,9 @@ mod room_history;
 mod sidebar;
 mod space_overview;
 
+pub(crate) use self::create_direct_chat_dialog::CreateDirectChatDialog;
 use self::{
-    content::Content, create_direct_chat_dialog::CreateDirectChatDialog,
-    create_room_dialog::CreateRoomDialog, explore::Explore, invite::Invite,
+    content::Content, create_room_dialog::CreateRoomDialog, explore::Explore, invite::Invite,
     invite_request::InviteRequest, media_viewer::MediaViewer, room_details::RoomDetails,
     room_history::RoomHistory, sidebar::Sidebar, space_overview::SpaceOverview,
 };
@@ -529,7 +529,7 @@ mod imp {
             let category_score = match room.category() {
                 RoomCategory::Invited => 5,
                 RoomCategory::Favorite => 4,
-                RoomCategory::Normal => 3,
+                RoomCategory::Normal | RoomCategory::Bridges => 3,
                 RoomCategory::LowPriority => 2,
                 RoomCategory::Left => 1,
                 RoomCategory::Knocked
