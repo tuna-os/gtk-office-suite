@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/tuna-os/gtk-office-suite"
 
 # Links the GTK-free core crates only; tests/no_gtk.rs keeps GTK out of the tree.
+[lints]
+workspace = true
+
 [dependencies]
 letters-core = { path = "../letters-core", version = "0.1.0" }
 decks-core = { path = "../decks-core", version = "0.1.0" }

@@ -1,3 +1,7 @@
+# Function-length ratchet (#2269, tuna-os/hive#182). Read by clippy::too_many_lines,
+# which the workspace lints table in Cargo.toml turns on.
+too-many-lines-threshold = 150
+
 disallowed-methods = [
     { path = "std::env::temp_dir", reason = "a name under the shared temp directory can be created first by another user; use tempfile, suite_common_core::mail::staging_dir or MediaCache (tuna-os/quickcast#82)" },
 ]

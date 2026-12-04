@@ -13,6 +13,10 @@ resolver = "2"
 # lockfile, so matrix-sdk, rustls and tokio never reach this lockfile.
 exclude = ["tools/crdt-spike", "tools/collab-spike", "collab", "lifafa", "mandelbrot"]
 
+[workspace.lints.clippy]
+# Pedantic lint, off by default; threshold is in clippy.toml (#2269).
+too_many_lines = "warn"
+
 [workspace.dependencies]
 gettext-rs = { version = "0.8", features = ["gettext-system"] }
 

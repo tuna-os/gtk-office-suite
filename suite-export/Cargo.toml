@@ -11,6 +11,9 @@ keywords = ["pdf", "typst", "export"]
 # was never bundled in the Flatpaks, so CLI-based export was broken for
 # every Flatpak user). Heavy dependency, so it lives in its own crate
 # rather than in the core crates.
+[lints]
+workspace = true
+
 [dependencies]
 # typst-library (pulled in transitively) depends unconditionally on
 # hayagriva for #bibliography() support, which depends on citationberg

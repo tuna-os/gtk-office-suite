@@ -12,6 +12,9 @@ keywords = ["collaboration", "protocol"]
 # are already in the root Cargo.lock) and has no async runtime and no dcp-*
 # crate. The sidecar (collab/collabd, its own cargo workspace) depends on it by
 # path.
+[lints]
+workspace = true
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

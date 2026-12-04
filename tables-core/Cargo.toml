@@ -10,6 +10,9 @@ keywords = ["spreadsheet", "xlsx", "openformula"]
 # GTK-free spreadsheet core: engine (IronCalc), sheet model, undo commands,
 # file I/O, Typst export. Must never depend on gtk4/libadwaita/cairo — see
 # docs/DEVELOPMENT.md layering rule.
+[lints]
+workspace = true
+
 [dependencies]
 suite-common-core = { path = "../suite-common-core", version = "0.1.0" }
 suite-export = { path = "../suite-export", version = "0.1.0" }
