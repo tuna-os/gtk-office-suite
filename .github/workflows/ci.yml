@@ -559,6 +559,12 @@ jobs:
           rm -rf /var/lib/flatpak
           mv /var/lib/flatpak.rw /var/lib/flatpak
 
+      # The SDK and its extensions from Flathub, retried: the action below
+      # installs them once and fails on the first dl.flathub.org error (#2737).
+      - name: Install the Flatpak's SDK and extensions (retried)
+        if: contains(fromJSON(needs.test.outputs.flatpak), matrix.app)
+        run: tools/ci/flatpak-deps.sh flatpak/org.tunaos.${{ matrix.app }}.json
+
       - name: Build Flatpak — org.tunaos.${{ matrix.app }}
         if: contains(fromJSON(needs.test.outputs.flatpak), matrix.app)
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6.8
