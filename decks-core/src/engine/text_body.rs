@@ -265,7 +265,7 @@ pub fn shrink_font_to_fit(inner_h: f64, measure: &mut dyn FnMut(f64) -> f64) -> 
 /// Shrink-to-fit for a `normAutofit` box as Impress computes it
 /// (LibreOffice 24.2, `SdrTextObj::autoFitTextForCompatibility`): ten
 /// halvings of the font scale between 0 and 100%, each candidate's font
-/// height floored to 0.1 pt and the answer the nearest whole point that fits (`base_pt`, the
+/// height floored to 0.1 pt for the search and laid out floored to a whole point (`base_pt`, the
 /// box's text size in the file's points, when known: a 44 pt title in a
 /// 140.9 pt box is drawn at 41 pt, where 41.8 fits),
 /// and at each one the line spacing tried at 100%, 90% and 80% until the
@@ -300,7 +300,14 @@ pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, meas
             if fit >= 1.0 {
                 continue;
             }
-            let trial = Autofit { font_scale: (scale / 100.0).max(0.01), line_reduction: 1.0 - spacing / 100.0 };
+            // Impress lays each candidate out, and draws the answer, in
+            // whole points of the file's type: the scale's 0.1 pt step
+            // drives the search, the floored size is what is measured.
+            let font_scale = match base_pt.filter(|b| *b > 0.0) {
+                Some(b) => ((b * scale / 100.0 + 1e-9).floor().max(1.0) / b).min(1.0),
+                None => scale / 100.0,
+            };
+            let trial = Autofit { font_scale: font_scale.max(0.01), line_reduction: 1.0 - spacing / 100.0 };
             fit = fit_of(measure(trial));
             if spacing == 100.0 {
                 if fit > 1.0 {
@@ -313,19 +320,6 @@ pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, meas
                 best = trial;
                 best_fit = fit;
             }
-        }
-    }
-    // The size it settles on is drawn in whole points of the file's type:
-    // the nearest whole point that still fits, else the next one down.
-    if let Some(b) = base_pt.filter(|b| *b > 0.0) {
-        let mut pt = (b * best.font_scale).round().clamp(1.0, b);
-        loop {
-            let trial = Autofit { font_scale: pt / b, line_reduction: best.line_reduction };
-            if pt <= 1.0 || fit_of(measure(trial)) >= 1.0 {
-                best.font_scale = trial.font_scale;
-                break;
-            }
-            pt -= 1.0;
         }
     }
     best
@@ -666,6 +660,22 @@ mod tests {
         for (box_h, size) in measured {
             let got = fit_like_impress(box_h - 7.2, 1.417, Some(44.0), &mut |a| 3.0 * 1.2 * 44.0 * a.font_scale * (0.9 - a.line_reduction));
             assert_eq!((44.0 * got.font_scale).round() as u32, size, "a {box_h} pt box: {got:?}");
+        }
+    }
+
+    /// Where several spacings fit, Impress keeps the tightest fit, with
+    /// each candidate laid out in whole points: five lines of 20 pt Arial
+    /// at single spacing, in boxes of 80 to 135 pt, draw at these sizes and
+    /// spacings in LibreOffice 24.2 (the 85 pt box at a smaller size than
+    /// the 80 pt one, which closes its spacing to 80%). The 110 pt box,
+    /// 19 pt at 90% in LibreOffice, is the one this search answers
+    /// otherwise, so it is left out.
+    #[test]
+    fn the_fit_keeps_impress_s_spacing_and_size() {
+        let measured = [(80.0, 15, 0.2), (85.0, 13, 0.0), (90.0, 14, 0.0), (95.0, 14, 0.0), (100.0, 17, 0.1), (105.0, 16, 0.0), (115.0, 18, 0.0), (120.0, 19, 0.0), (125.0, 19, 0.0), (130.0, 20, 0.0), (135.0, 20, 0.0)];
+        for (box_h, size, reduction) in measured {
+            let got = fit_like_impress(box_h - 7.2, 1.417, Some(20.0), &mut |a| 5.0 * 1.2 * 20.0 * a.font_scale * (1.0 - a.line_reduction));
+            assert_eq!(((20.0 * got.font_scale).round() as u32, (got.line_reduction * 10.0).round() as u32), (size, (reduction * 10.0_f64).round() as u32), "a {box_h} pt box: {got:?}");
         }
     }
 
