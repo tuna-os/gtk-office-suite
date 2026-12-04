@@ -945,6 +945,11 @@ pub fn draw_slide_multi(
     }
 }
 
+/// A stored 0-255 colour as the 0-1 triple Cairo draws with.
+fn rgb_unit([r, g, b]: [u8; 3]) -> (f64, f64, f64) {
+    (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)
+}
+
 /// Draw a chart in its box `(sx, sy, sw, sh)`, in the slide's own units
 /// scaled by `slide_w / 960`.
 fn draw_chart_object(
@@ -976,12 +981,12 @@ fn draw_chart_object(
         let colors: Vec<Option<(f64, f64, f64)>> = chart
             .point_colors
             .iter()
-            .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
+            .map(|c| c.map(rgb_unit))
             .collect();
         let series_colors: Vec<Option<(f64, f64, f64)>> = chart
             .series_colors
             .iter()
-            .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
+            .map(|c| c.map(rgb_unit))
             .collect();
         let opts = suite_common::charts::Options {
             stacked: chart.stacked,
@@ -994,7 +999,7 @@ fn draw_chart_object(
             horizontal: chart.horizontal,
             reversed: chart.reversed,
             percent: chart.percent,
-            text_color: chart.text_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
+            text_color: chart.text_color.map(rgb_unit),
             // Hundredths of a point on the model's slide (the
             // reader scaled the file's), in the model's units
             // of 96 to the inch.
@@ -1005,9 +1010,9 @@ fn draw_chart_object(
             title: chart.title.as_ref().map(|t| t.text.as_str()),
             title_px: chart.title.as_ref().and_then(|t| t.size).map(|v| v as f64 / 100.0 * 96.0 / 72.0),
             title_bold: chart.title.as_ref().is_some_and(|t| t.bold),
-            title_color: chart.title.as_ref().and_then(|t| t.color).map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
+            title_color: chart.title.as_ref().and_then(|t| t.color).map(rgb_unit),
             label_texts: &chart.label_texts,
-            legend_color: chart.legend_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
+            legend_color: chart.legend_color.map(rgb_unit),
             legend_below: chart.legend_below,
         };
         suite_common::charts::draw_chart_with(cr, &categories, &series, chart.kind, w, h, &opts);
