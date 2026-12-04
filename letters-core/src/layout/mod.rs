@@ -1535,12 +1535,6 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
     } else {
         0.0
     };
-    // A cell's text stands in from each side by half its rule, as Writer
-    // sets it: in the Crime Supervisor form a double-ruled cell's text
-    // (1.5pt rules) stood 0.75pt right of ours and a single-ruled one's
-    // 0.25pt, and Writer broke "Supervisors" in a 68.9pt column of its
-    // single-ruled table where ours kept it whole (#2655).
-    let inset = rule_pt / 2.0;
     let opts = flow.opts.clone();
     flow.y += std::mem::take(&mut flow.pending_after);
     // A row's height holds the rule under it; the table's top rule stands
@@ -1574,7 +1568,7 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
         for col in 0..cols {
             let Some((ncols, nrows)) = cell_at(row, col) else { continue };
             let width = span_w(col, ncols);
-            let inner_w = (width - pad.left_pt - pad.right_pt - 2.0 * inset).max(1.0);
+            let inner_w = (width - pad.left_pt - pad.right_pt).max(1.0);
             let mut paras = Vec::new();
             for &(i, _) in cells.iter().filter(|(_, c)| c.row == row && c.col == col) {
                 let p = &doc.paragraphs[i];
@@ -1612,7 +1606,7 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 }
                 let spills = slices[fit..].iter().any(|s| matches!(s, Slice::Line(..)));
                 let fit = if spills && fit > 0 { fit } else { slices.len() };
-                place_slices(flow, doc, &paras, &slices[..fit], cx + pad.left_pt + inset, top);
+                place_slices(flow, doc, &paras, &slices[..fit], cx + pad.left_pt, top);
                 let bottom = top + slices[..fit].iter().map(Slice::height).sum::<f64>() + rule_pt;
                 let carry = (fit < slices.len()).then(|| (paras, slices[fit..].to_vec()));
                 // Its box down to the foot here; the next page draws the rest.
@@ -1645,7 +1639,7 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 let slices = cell_slices(doc, paras, &pad);
                 let content: f64 = slices.iter().map(Slice::height).sum();
                 let drop = valign(*col).map_or(0.0, |v| (h.pt - rule_pt - content).max(0.0) * v.share());
-                place_slices(flow, doc, paras, &slices, cx + pad.left_pt + inset, top + drop);
+                place_slices(flow, doc, paras, &slices, cx + pad.left_pt, top + drop);
             }
             flow.y = top + h.pt;
             close_tall(flow, doc, &mut tall, first.table, row, &col_x, pad.left_pt);
@@ -1798,7 +1792,7 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 // A row placed in one piece sets each cell's content where
                 // the cell says; a row split across pages fills from the top.
                 let drop = valign(*col).filter(|_| whole && done).map_or(0.0, |v| (height - rule_pt - used).max(0.0) * v.share());
-                place_slices(flow, doc, paras, &cell[from..to], cx + pad.left_pt + inset, top + lead + drop);
+                place_slices(flow, doc, paras, &cell[from..to], cx + pad.left_pt, top + lead + drop);
             }
             for (n, (to, _)) in next.iter_mut().zip(&takes) {
                 *n = *to;
@@ -1936,7 +1930,7 @@ fn resume_tall(flow: &mut Flow, doc: &Document, tall: &mut [Tall], pad: &crate::
         let Some((paras, rest)) = t.carry.take() else { continue };
         let cx = flow.column_x() - pad.left_pt + col_x[t.col as usize];
         let lead = pad.top_pt.max(0.0);
-        place_slices(flow, doc, &paras, &rest, cx + pad.left_pt + rule_pt / 2.0, top + lead);
+        place_slices(flow, doc, &paras, &rest, cx + pad.left_pt, top + lead);
         t.top = top;
         t.page = page;
         t.column = column;
