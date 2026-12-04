@@ -30,6 +30,7 @@
 
 ### Decks
 - Charts read more of a file's layout: a line break in a chart's title starts a new line, a legend keeps its own text colour and its place below a pie (which then fills the width), and a data label drawn from a cell range shows that range's text instead of "[CELLRANGE]". Each is saved back.
+- A hyperlink in slide text wraps as Impress wraps it: as one piece, starting a new line when it doesn't fit after the text before it, instead of breaking at its first hyphen or slash. A link longer than a whole line still breaks.
 - PowerPoint groups that are rotated or flipped open where PowerPoint draws them, instead of upright and unflipped. Decks has no group object yet, so saving a deck that had groups now warns that its shapes will be saved ungrouped.
 - Undo keeps the last 200 steps. A long editing session used to keep every step it ever made, whole slides included, so memory grew for as long as the window stayed open (#1993).
 - Links on slide text to a web or mail address survive opening and saving, in PowerPoint and ODF files and in table cells. They used to be dropped on save, with a warning. Jumps to another slide, click actions and links on a whole shape still warn before a save drops them (#1998).
