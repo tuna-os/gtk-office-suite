@@ -1,0 +1,1 @@
+- Decks: character spacing (pptx `spc`) is read, drawn and saved, so letter-spaced titles take the width they do in PowerPoint and Impress (#1404).

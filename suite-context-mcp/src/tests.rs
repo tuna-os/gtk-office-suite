@@ -9,10 +9,9 @@ impl ContextSource for Fake {
 }
 
 fn dir(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("ctxmcp-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+    // A fresh 0700 directory per call; `tag` only names the scenario.
+    let _ = tag;
+    tempfile::tempdir().unwrap().keep()
 }
 
 fn setup(tag: &str) -> (Config, Grant, Fake, PathBuf) {
