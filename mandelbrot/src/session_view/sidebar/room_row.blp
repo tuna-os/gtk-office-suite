@@ -6,12 +6,30 @@ template $SidebarRoomRow: Adw.Bin {
     tooltip-text: bind template.room as <$Room>.display-name;
     spacing: 12;
 
-    $Avatar avatar {
-      size: 24;
-      data: bind template.room as <$Room>.avatar-data;
-      watched-room: bind template.room;
-      watched-safety-setting: invite-avatars;
-      accessible-role: presentation;
+    Gtk.Overlay {
+      $Avatar avatar {
+        size: 24;
+        data: bind template.room as <$Room>.avatar-data;
+        watched-room: bind template.room;
+        watched-safety-setting: invite-avatars;
+        accessible-role: presentation;
+      }
+
+      // The network a bridged room is bridged to (#2579).
+      [overlay]
+      $Avatar network_badge {
+        size: 12;
+        halign: end;
+        valign: end;
+        visible: bind template.room as <$Room>.is-bridged;
+        data: bind template.room as <$Room>.bridge as <$RoomBridge>.network-avatar;
+        tooltip-text: bind template.room as <$Room>.bridge as <$RoomBridge>.network-name;
+        accessible-role: presentation;
+
+        styles [
+          "network-badge",
+        ]
+      }
     }
 
     Gtk.Box display_name_box {

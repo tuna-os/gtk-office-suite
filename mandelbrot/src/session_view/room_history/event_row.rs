@@ -1,5 +1,6 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gtk::{gdk, gio, glib, glib::clone};
+use mandelbrot_bridges::gate::FeatureGate;
 use matrix_sdk_ui::timeline::TimelineEventItemId;
 
 use super::{CallRow, EventActionsGroup, MessageRow, RoomHistory, StateRow};
@@ -110,8 +111,14 @@ mod imp {
             ));
             closed_handler_cell.replace(Some(closed_handler));
 
-            if event.can_be_reacted_to() {
-                menu.add_quick_reaction_chooser(event.reactions());
+            // In a bridged room, only offer reactions the network accepts.
+            let features = event.room().bridge_features();
+            let features = features.as_ref();
+            if event.can_be_reacted_to() && features.is_none_or(|f| f.reaction.is_usable()) {
+                menu.add_quick_reaction_chooser(
+                    event.reactions(),
+                    features.allowed_reactions().map(<[String]>::to_vec),
+                );
             } else {
                 menu.remove_quick_reaction_chooser();
             }
@@ -286,7 +293,8 @@ mod imp {
         fn build_event_widget(&self, event: Event) {
             let obj = self.obj();
 
-            if event.is_call_event() {
+            // Bridges send calls on the network as call notices.
+            if event.is_call_event() || event.bridged_call().is_some() {
                 let child = obj.child_or_default::<CallRow>();
                 child.set_event(event);
             } else if event.is_state_event() {

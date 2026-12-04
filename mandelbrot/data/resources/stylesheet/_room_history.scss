@@ -427,6 +427,20 @@ message-reactions {
   color: var(--accent-color);
 }
 
+// What bridges add to messages: view-once and unresolved media, link previews.
+.bridge-card {
+  padding: 9px 12px;
+
+  &.link-preview {
+    padding: 9px;
+    font-weight: normal;
+  }
+
+  .link-preview-image {
+    border-radius: 6px;
+  }
+}
+
 .reaction-chooser {
   margin: 6px;
 

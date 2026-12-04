@@ -33,6 +33,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use tracing::{debug, error, warn};
 
 mod aliases;
+mod bridge;
 mod category;
 mod highlight_flags;
 mod join_rule;
@@ -45,6 +46,7 @@ mod typing_list;
 
 pub(crate) use self::{
     aliases::{AddAltAliasError, RegisterLocalAliasError, RoomAliases},
+    bridge::{BridgeMediaRequest, RoomBridge},
     category::{RoomCategory, TargetRoomCategory},
     highlight_flags::HighlightFlags,
     join_rule::{JoinRule, JoinRuleValue},
@@ -82,6 +84,8 @@ mod imp {
 
     use super::*;
 
+    mod bridge_content;
+    mod bridge_sync;
     mod info_sync;
     mod typing;
     mod upgrade;
@@ -238,6 +242,58 @@ mod imp {
         /// Whether this is a call room as defined by [MSC3417](https://github.com/matrix-org/matrix-spec-proposals/pull/3417)
         #[property(get = Self::is_call)]
         is_call: PhantomData<bool>,
+        /// What this room is bridged to, if it is bridged to another network
+        /// (`m.bridge` / `uk.half-shot.bridge` state).
+        #[property(get, nullable)]
+        bridge: RefCell<Option<RoomBridge>>,
+        /// Whether this room is bridged to another network.
+        #[property(get = Self::is_bridged)]
+        is_bridged: PhantomData<bool>,
+        /// The handler for bridge state events.
+        bridge_drop_guard: OnceCell<EventHandlerDropGuard>,
+        /// The handler for bridge delivery statuses.
+        bridge_status_drop_guard: OnceCell<EventHandlerDropGuard>,
+        /// The setting from the user's push rules for this room, before the
+        /// network mute is applied.
+        rule_notifications_setting: Cell<NotificationsRoomSetting>,
+        /// Whether the chat is muted through `com.beeper.mute`, e.g. on the
+        /// bridged network or from another Beeper client.
+        #[property(get)]
+        network_muted: Cell<bool>,
+        /// The handler for `com.beeper.mute` changes.
+        network_mute_drop_guard: OnceCell<EventHandlerDropGuard>,
+        /// When a timed network mute ends.
+        network_mute_expiry: RefCell<Option<glib::SourceId>>,
+        /// When the chat was marked done (archived) in Beeper's inbox, in
+        /// milliseconds, or 0 (`com.beeper.inbox.done`).
+        inbox_done_at: Cell<i64>,
+        /// Whether the bridged network has no older messages to give for
+        /// this chat, or can't give them on request.
+        pub(super) network_history_done: Cell<bool>,
+        /// The disappearing-message timer of this room in milliseconds, or 0
+        /// when messages don't disappear (`com.beeper.disappearing_timer`).
+        #[property(get)]
+        disappearing_timer: Cell<u64>,
+        /// When the disappearing-message timer starts, if it is set.
+        disappearing_timer_kind: RefCell<Option<mandelbrot_bridges::room::DisappearingType>>,
+        /// What the bridged network supports in this room
+        /// (`com.beeper.room_features`), if the bridge says.
+        bridge_features: RefCell<Option<mandelbrot_bridges::room::RoomFeatures>>,
+        /// The latest bridge delivery status of our events, by event ID.
+        bridge_statuses: RefCell<
+            std::collections::HashMap<OwnedEventId, mandelbrot_bridges::room::MessageSendStatus>,
+        >,
+        /// The avatars of bridges' per-message profiles, by name and image.
+        per_message_avatars:
+            RefCell<std::collections::HashMap<String, crate::components::AvatarData>>,
+        /// Transcripts of voice messages that bridges sent, by event ID.
+        transcripts: RefCell<std::collections::HashMap<OwnedEventId, String>>,
+        /// The views left of view-once media, by event ID.
+        view_once_remaining: RefCell<std::collections::HashMap<OwnedEventId, u32>>,
+        /// The view-once media opened in this session.
+        open_view_once: RefCell<HashSet<OwnedEventId>>,
+        /// The messages with a request to the bridge in flight.
+        pending_bridge_requests: RefCell<HashSet<OwnedEventId>>,
     }
 
     #[glib::object_subclass]
@@ -280,6 +336,8 @@ mod imp {
             self.join_rule.init(&obj);
             self.set_up_typing();
             self.watch_send_queue();
+            self.watch_bridge_state();
+            self.watch_network_mute();
 
             spawn!(
                 glib::Priority::DEFAULT_IDLE,
@@ -289,6 +347,9 @@ mod imp {
                     async move {
                         imp.update_with_room_info(imp.matrix_room().clone_info())
                             .await;
+                        imp.load_bridge_info().await;
+                        imp.load_network_mute().await;
+                        imp.load_inbox_done().await;
                         imp.watch_room_info();
 
                         imp.is_room_info_initialized.set(true);
@@ -583,8 +644,12 @@ mod imp {
                         RoomCategory::Space
                     } else if matrix_room.is_favourite() {
                         RoomCategory::Favorite
-                    } else if matrix_room.is_low_priority() {
+                    } else if matrix_room.is_low_priority() || self.is_inbox_done() {
+                        // Beeper's archive works like low priority: out of
+                        // the way until a new message arrives.
                         RoomCategory::LowPriority
+                    } else if self.is_bridge_bot_chat() {
+                        RoomCategory::Bridges
                     } else {
                         RoomCategory::Normal
                     }
@@ -924,6 +989,10 @@ mod imp {
             self.direct_member.replace(member);
             self.obj().notify_direct_member();
             self.update_avatar();
+
+            // A chat with a bridge bot has its own section.
+            let imp = self.ref_counted();
+            spawn!(async move { imp.update_category().await });
         }
 
         /// The ID of the other user, if this is a direct chat and there is only
@@ -1065,6 +1134,42 @@ mod imp {
 
             self.latest_activity.set(latest_activity);
             self.obj().notify_latest_activity();
+
+            // A new message brings a chat back from Beeper's archive.
+            if self.inbox_done_at.get() > 0 {
+                let imp = self.ref_counted();
+                spawn!(async move { imp.update_category().await });
+            }
+        }
+
+        /// Whether this is the direct chat with the bot of a bridge the
+        /// session knows (#2580).
+        fn is_bridge_bot_chat(&self) -> bool {
+            let Some(session) = self.session.upgrade() else {
+                return false;
+            };
+            let bridges = session.bridges();
+            bridges.is_management_room(self.matrix_room().room_id())
+                || self
+                    .direct_member
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|member| bridges.bridge(member.user_id()).is_some())
+        }
+
+        /// Whether Beeper's inbox has this chat as done since its latest
+        /// message.
+        pub(super) fn is_inbox_done(&self) -> bool {
+            let done_at = self.inbox_done_at.get();
+            done_at > 0 && u64::try_from(done_at).is_ok_and(|ts| ts >= self.latest_activity.get())
+        }
+
+        /// Set when the chat was marked done in Beeper's inbox.
+        pub(super) fn set_inbox_done_at(&self, done_at: i64) {
+            if self.inbox_done_at.replace(done_at) != done_at {
+                let imp = self.ref_counted();
+                spawn!(async move { imp.update_category().await });
+            }
         }
 
         /// Update whether this room is marked as unread.
@@ -1248,6 +1353,18 @@ mod imp {
 
         /// Set the notifications setting for this room.
         fn set_notifications_setting(&self, setting: NotificationsRoomSetting) {
+            self.rule_notifications_setting.set(setting);
+            self.update_notifications_setting();
+        }
+
+        /// Apply the network mute on top of the push-rule setting: a chat
+        /// muted on the network shows as muted unless the user set this
+        /// room's notifications themselves.
+        pub(super) fn update_notifications_setting(&self) {
+            let mut setting = self.rule_notifications_setting.get();
+            if setting == NotificationsRoomSetting::Global && self.network_muted.get() {
+                setting = NotificationsRoomSetting::Mute;
+            }
             if self.notifications_setting.get() == setting {
                 return;
             }
@@ -1432,6 +1549,9 @@ mod imp {
 
                 match category {
                     TargetRoomCategory::Favorite => {
+                        if previous_category == RoomCategory::LowPriority {
+                            set_beeper_inbox_done(&matrix_room, false).await;
+                        }
                         if !matrix_room.is_favourite() {
                             // This method handles removing the low priority tag.
                             matrix_room.set_is_favourite(true, None).await?;
@@ -1444,6 +1564,9 @@ mod imp {
                         }
                     }
                     TargetRoomCategory::Normal => {
+                        if previous_category == RoomCategory::LowPriority {
+                            set_beeper_inbox_done(&matrix_room, false).await;
+                        }
                         if matrix_room.is_favourite() {
                             matrix_room.set_is_favourite(false, None).await?;
                         }
@@ -1456,6 +1579,7 @@ mod imp {
                         }
                     }
                     TargetRoomCategory::LowPriority => {
+                        set_beeper_inbox_done(&matrix_room, true).await;
                         if !matrix_room.is_low_priority() {
                             // This method handles removing the favourite tag.
                             matrix_room.set_is_low_priority(true, None).await?;
@@ -1973,6 +2097,112 @@ impl Room {
         self.imp().set_latest_activity(latest_activity);
     }
 
+    /// Change the disappearing-message timer (`None` turns it off).
+    pub(crate) async fn set_disappearing_timer_setting(
+        &self,
+        timer: Option<mandelbrot_bridges::room::DisappearingTimer>,
+    ) -> Result<(), matrix_sdk::Error> {
+        let content = mandelbrot_bridges::room::DisappearingTimer::state_content(timer.as_ref());
+        let matrix_room = self.matrix_room().clone();
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .send_state_event_raw(
+                    mandelbrot_bridges::room::DISAPPEARING_TIMER_EVENT_TYPE,
+                    "",
+                    content,
+                )
+                .await
+        });
+        handle.await.expect("task was not aborted")?;
+        self.imp().set_disappearing_timer(timer);
+        Ok(())
+    }
+
+    /// Reload what this room is bridged to from the room state.
+    pub(crate) fn reload_bridge_info(&self) {
+        let obj = self.clone();
+        spawn!(async move {
+            obj.imp().load_bridge_info().await;
+        });
+    }
+
+    /// What the bridged network supports in this room, if this is a bridged
+    /// room whose bridge says. `None` means no known limits.
+    pub(crate) fn bridge_features(&self) -> Option<mandelbrot_bridges::room::RoomFeatures> {
+        self.imp().bridge_features()
+    }
+
+    /// The latest bridge delivery status of `event_id`, if any.
+    pub(crate) fn bridge_status(
+        &self,
+        event_id: &EventId,
+    ) -> Option<mandelbrot_bridges::room::MessageSendStatus> {
+        self.imp().bridge_status(event_id)
+    }
+
+    /// The avatar of a bridge's per-message profile named `name`.
+    pub(crate) fn per_message_avatar(
+        &self,
+        name: &str,
+        image: Option<mandelbrot_bridges::message::BridgedImage>,
+    ) -> crate::components::AvatarData {
+        self.imp().per_message_avatar(name, image)
+    }
+
+    /// Remember what a bridge's event says about another event.
+    pub(crate) fn add_bridge_annotation(&self, annotation: BridgeAnnotation) {
+        self.imp().add_bridge_annotation(annotation);
+    }
+
+    /// The transcript a bridge sent for the voice message `event_id`.
+    pub(crate) fn transcript(&self, event_id: &EventId) -> Option<String> {
+        self.imp().transcript(event_id)
+    }
+
+    /// The views left of the view-once media `event_id`, if known.
+    pub(crate) fn view_once_remaining(&self, event_id: &EventId) -> Option<u32> {
+        self.imp().view_once_remaining(event_id)
+    }
+
+    /// Whether the view-once media `event_id` was opened in this session.
+    pub(crate) fn is_view_once_open(&self, event_id: &EventId) -> bool {
+        self.imp().is_view_once_open(event_id)
+    }
+
+    /// Whether a request about `event_id` is waiting for the bridge.
+    pub(crate) fn is_bridge_request_pending(&self, event_id: &EventId) -> bool {
+        self.imp().is_bridge_request_pending(event_id)
+    }
+
+    /// Ask this room's bridge to act on the message `event_id`. Returns a
+    /// message for the user on failure.
+    pub(crate) async fn send_bridge_media_request(
+        &self,
+        event_id: OwnedEventId,
+        request: BridgeMediaRequest,
+    ) -> Result<(), String> {
+        self.imp()
+            .send_bridge_media_request(event_id, request)
+            .await
+    }
+
+    /// Whether the bridged network has no older messages to give for this
+    /// chat, or can't give them on request.
+    pub(crate) fn network_history_done(&self) -> bool {
+        self.imp().network_history_done.get()
+    }
+
+    /// Remember that the bridged network has no more history to give.
+    pub(crate) fn set_network_history_done(&self) {
+        self.imp().network_history_done.set(true);
+    }
+
+    /// Recompute the category, e.g. once the session's bridges are known.
+    pub(crate) fn refresh_category(&self) {
+        let obj = self.clone();
+        spawn!(async move { obj.imp().update_category().await });
+    }
+
     /// Update the successor of this room.
     pub(crate) fn update_successor(&self) {
         self.imp().update_successor();
@@ -2064,4 +2294,35 @@ struct RoomMemberMembershipUnsigned {
 #[derive(Deserialize)]
 struct RoomMemberMembershipContent {
     membership: MembershipState,
+}
+
+/// On Beeper's homeserver, mark the chat done (archived) or not in Beeper's
+/// inbox too, so Beeper's apps agree. Failures only get logged: the room
+/// tag, which bridges also follow, is still set.
+async fn set_beeper_inbox_done(matrix_room: &MatrixRoom, done: bool) {
+    let client = matrix_room.client();
+    let homeserver = client.homeserver();
+    if !homeserver
+        .host_str()
+        .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+    {
+        return;
+    }
+    let (Some(access_token), Some(user_id)) = (client.access_token(), client.user_id()) else {
+        return;
+    };
+    let now_ms = i64::try_from(glib::real_time() / 1000).unwrap_or(i64::MAX);
+    if let Err(error) = mandelbrot_bridges::beeper::set_inbox_done(
+        &mandelbrot_bridges::provisioning::http_client(),
+        &homeserver,
+        user_id.as_str(),
+        matrix_room.room_id().as_str(),
+        &access_token,
+        done,
+        now_ms,
+    )
+    .await
+    {
+        warn!("Could not update the Beeper inbox state: {error}");
+    }
 }
