@@ -296,12 +296,8 @@ fn place_inner(
         };
         // Space above the first paragraph is not drawn: the inset is the
         // box's top margin, as PowerPoint lays it out.
-        // A shrunk box's spacing scale closes the space between
-        // paragraphs too, as Impress scales a paragraph's upper and lower
-        // spacing with its lines.
-        let para_k = 1.0 - fit.map_or(0.0, |a| a.line_reduction);
         if i > 0 {
-            y += st.space_before.resolve(line_h / scale) * scale * para_k;
+            y += st.space_before.resolve(line_h / scale) * scale;
         }
         // The marker takes the first run's font, size and colour unless it
         // has its own, and sits on the first line's baseline.
@@ -352,7 +348,7 @@ fn place_inner(
             m
         });
         placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
-        y += h + st.space_after.resolve(line_h / scale) * scale * para_k;
+        y += h + st.space_after.resolve(line_h / scale) * scale;
     }
     let content_h = y.max(tallest);
     let dy = body.anchor.offset(inner_h, content_h);
@@ -781,27 +777,6 @@ mod tests {
         assert!((m.dy + base(&m.layout) - base(&placed[0].layout)).abs() < 1e-9, "baselines line up");
         let attrs = m.layout.attributes().expect("styled");
         assert!(attrs.attributes().iter().any(|a| a.type_() == pango::AttrType::Family), "its own font");
-    }
-
-    /// A shrunk box closes the space between its paragraphs by its
-    /// spacing scale, as Impress scales a paragraph's upper and lower
-    /// spacing with its lines: 30 units before a paragraph at 80% stand
-    /// 24 apart (#2689).
-    #[test]
-    fn a_shrunk_box_closes_the_space_between_paragraphs() {
-        use decks_core::engine::Spacing;
-        let body = |before: f64| TextBody {
-            paras: vec![ParaStyle::default(), ParaStyle { space_before: Spacing::Units(before), ..Default::default() }],
-            insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
-            ..Default::default()
-        };
-        let fit = Some(Autofit { font_scale: 1.0, line_reduction: 0.2 });
-        let gap = |before: f64| {
-            let (p, _) = place_inner(&ctx(), "One\nTwo", &runs("One\nTwo"), &body(before), (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), fit);
-            p[1].y - p[0].y
-        };
-        let closed = gap(30.0) - gap(0.0);
-        assert!((closed - 24.0).abs() < 0.01, "30 units at 80%: {closed}");
     }
 
     #[test]
