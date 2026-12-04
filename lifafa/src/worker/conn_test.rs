@@ -18,6 +18,32 @@ pub(crate) struct ConnTest {
     pub(crate) smtp: Result<(), String>,
 }
 
+/// Advice for a Microsoft 365 IMAP/SMTP test that failed because the tenant
+/// has turned Basic authentication off — the common posture, which answers a
+/// password sign-in with "basic authentication is disabled" (SMTP code
+/// 5.7.139) though IMAP and SMTP themselves are on. The way in is a trusted
+/// OAuth sign-in, not a password; the Microsoft 365 provider's Advanced
+/// "Sign-in app" does exactly that (#329).
+pub(crate) fn basic_auth_disabled(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    e.contains("basic authentication is disabled") || e.contains("5.7.139")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::basic_auth_disabled;
+
+    #[test]
+    fn it_recognises_the_tenant_basic_auth_refusal() {
+        assert!(basic_auth_disabled("Basic authentication is disabled."));
+        assert!(basic_auth_disabled(
+            "permanent error (535): 5.7.139 Authentication unsuccessful, basic authentication is disabled."
+        ));
+        assert!(!basic_auth_disabled("invalid credentials"));
+        assert!(!basic_auth_disabled("connection refused"));
+    }
+}
+
 /// Test that the account's servers accept the given credentials (no mail sent).
 async fn test_connection(account: &AccountConfig) -> ConnTest {
     let incoming = match account.protocol {
