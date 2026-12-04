@@ -170,8 +170,8 @@ pub(crate) fn launch_gnome_contacts() {
 /// Activate the host `org.gnome.Contacts` service over the session bus (the
 /// standard `org.freedesktop.Application.Activate` a GApplication exposes).
 fn activate_host_contacts() -> Result<(), Box<dyn std::error::Error>> {
-    let conn = zbus::blocking::Connection::session()?;
-    let platform_data: std::collections::HashMap<String, zbus::zvariant::Value> =
+    let conn = crate::dbus::Connection::session()?;
+    let platform_data: std::collections::HashMap<String, zbus::Variant> =
         std::collections::HashMap::new();
     conn.call_method(
         Some("org.gnome.Contacts"),

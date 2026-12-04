@@ -302,11 +302,18 @@ pub(crate) fn status(account: &Account) -> Status {
                 .deserialize::<(String, String, String, String, String)>()
                 .ok()
         });
-    let connection =
-        zbus::blocking::Proxy::new(&conn, dest.as_str(), account.path.as_str(), SOURCE_IFACE)
-            .ok()
-            .and_then(|p| p.get_property::<String>("ConnectionStatus").ok())
-            .unwrap_or_default();
+    let connection = zbus::block_on(async {
+        zbus::Proxy::new(
+            conn.inner(),
+            dest.as_str(),
+            account.path.as_str(),
+            SOURCE_IFACE,
+        )
+        .await?
+        .get_property::<String>("ConnectionStatus")
+        .await
+    })
+    .unwrap_or_default();
     let (reason, message) = last.map(|(r, _, _, _, m)| (r, m)).unwrap_or_default();
     match reason.as_str() {
         "rejected" => Status::Rejected,

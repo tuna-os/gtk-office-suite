@@ -342,7 +342,7 @@ fn forget_book(uid: &str) {
     }
 }
 
-fn open(conn: &zbus::blocking::Connection, uid: &str) -> Result<(String, String), String> {
+fn open(conn: &crate::dbus::Connection, uid: &str) -> Result<(String, String), String> {
     if let Some(b) = books().lock().ok().and_then(|b| b.get(uid).cloned()) {
         return Ok(b);
     }
@@ -356,7 +356,7 @@ fn open(conn: &zbus::blocking::Connection, uid: &str) -> Result<(String, String)
 }
 
 fn contact_list(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     book: &(String, String),
     query: &str,
 ) -> Result<Vec<String>, String> {
@@ -383,7 +383,7 @@ struct LastCredentials {
     message: String,
 }
 
-fn last_credentials(conn: &zbus::blocking::Connection, dir: &Directory) -> LastCredentials {
+fn last_credentials(conn: &crate::dbus::Connection, dir: &Directory) -> LastCredentials {
     let Ok(dest) = registry() else {
         return LastCredentials::default();
     };
@@ -441,7 +441,7 @@ fn connect_error(dir: &Directory, last: &LastCredentials, fallback: String) -> S
 }
 
 fn authenticate(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     dir: &Directory,
     password: &str,
 ) -> Result<(), String> {
@@ -518,7 +518,7 @@ const EDS_SIGN_IN: Duration = Duration::from_secs(4);
 /// the last reason it recorded, so only a new one ends the wait early; a
 /// "required" that stays is a password nobody gave.
 fn wait_for_answer(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     dir: &Directory,
     book: &(String, String),
     query: &str,
