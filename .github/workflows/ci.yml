@@ -15,11 +15,18 @@ on:
 
 # Rapid alpha pushes: newer commits supersede queued/running CI for the
 # same pull request instead of stacking up and starving the runner pool.
-# Only pull requests cancel: a run on main, a tag or a dispatch always
-# finishes (a newer main push still replaces a *queued* one).
+#
+# A push to main cancels the main run it supersedes too (tuna-os/hive#248):
+# Renovate's automerges and the hive land several commits an hour, and each
+# full main run is ~13 min of `test` plus three Flatpak builds. Nothing needs
+# a result for every main commit: each change was already judged on its pull
+# request, a release re-runs the release-critical tests at the tagged
+# revision (release-revision.yml), and the cargo and Flatpak caches main
+# saves are written by whichever run finishes last. A tag or a dispatch
+# never cancels (each tag has its own group).
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -39,6 +46,7 @@ permissions:
 jobs:
   interop-corpus:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10  # ~2x the slowest recent success (30 runs: median 0.2 min, max 3.5)
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -53,6 +61,7 @@ jobs:
   python-checks:
     name: Python validators and their tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20  # ~2x the slowest recent success (30 runs: median 1.3 min, max 9.1)
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -316,6 +325,7 @@ jobs:
   advisories:
     name: RustSec advisory gate
     runs-on: ubuntu-24.04
+    timeout-minutes: 15  # ~2x the slowest recent success (30 runs: median 0.7 min, max 5.8)
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -327,6 +337,7 @@ jobs:
   # Unit tests + clippy on Ubuntu 24.04 (has GTK 4.14 + libadwaita 1.5)
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45  # ~2x the slowest recent success (30 runs: median 13 min, p90 18, max 27)
     # What the heavy lanes have to do for this change (scripts/ci_scope.py).
     # Decided per step below, never by a job-level `if:`, so `test` and the
     # three `flatpak` checks report on every pull request.
@@ -519,6 +530,7 @@ jobs:
   # Flatpak builds — uses Flatpak SDK container (no Rust needed)
   flatpak:
     runs-on: ubuntu-24.04
+    timeout-minutes: 40  # ~2x the slowest recent success (90 builds: median 6.4 min, p90 16, max 21)
     needs: [test]
     strategy:
       matrix:
