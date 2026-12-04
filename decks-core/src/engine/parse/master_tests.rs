@@ -371,3 +371,27 @@ fn a_layouts_picture_keeps_its_src_rect_crop() {
         other => panic!("expected one cropped image, got {other:?}"),
     }
 }
+
+/// A master's text takes the slide's size onto the model as a slide's own
+/// text does: on a 13.33-inch deck a 16 pt slide number becomes 12 pt on
+/// the model's 10-inch slide, the size the slide's own 16 pt footer gets.
+/// Left at 16 it was drawn a third larger than the footer beside it
+/// (monthly-status-report deck).
+#[test]
+fn a_masters_text_is_sized_onto_the_models_slide() {
+    let xml = r##"<p:sldMaster xmlns:p="x" xmlns:a="y"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="9" name="TextBox 8"/><p:cNvSpPr txBox="1"/><p:nvPr userDrawn="1"/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="11748977" y="6521820"/><a:ext cx="436338" cy="338554"/></a:xfrm></p:spPr>
+        <p:txBody><a:bodyPr wrap="none"/><a:lstStyle/><a:p><a:fld id="{C0}" type="slidenum"><a:rPr lang="fr-CA" sz="1600"/><a:t>‹#›</a:t></a:fld>
+        <a:endParaRPr lang="fr-CA" sz="1600"/></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sldMaster>"##;
+    let size = |scale: SlideScale| {
+        let (_, shapes) = master_shapes(xml, scale, &Theme::default(), &mut |_| None);
+        match &shapes[..] {
+            [SlideObject::TextBox { runs, .. }] => runs[0].style.size_pt().unwrap(),
+            other => panic!("expected one text box, got {other:?}"),
+        }
+    };
+    assert!((size(SlideScale::default()) - 16.0).abs() < 1e-9, "our own slide size keeps the file's");
+    assert!((size(SlideScale::from_emu(12_192_000.0, 6_858_000.0)) - 12.0).abs() < 1e-9, "a 13.33-inch deck's 16 pt is 12 pt on the model");
+}
