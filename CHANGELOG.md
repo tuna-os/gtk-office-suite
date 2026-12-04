@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Letters
+- Table cell text stands in from the cell's rules by half their width, as Writer sets it, so a cell is that much narrower for its text; and a word too long for its line breaks without a hyphen, as in Writer. The Crime Supervisor form's "All Supervisors" heading now breaks as "Supervisor" over "s", where Letters kept the word whole (#2655).
 - An .odt keeps text set to its lines' top: a list item whose taller label lays its extra height below the text, as Writer draws it, is written as `style:vertical-align="top"` and read back, so it no longer sits a few pixels low after a save as ODT (#2424).
 - Spell check follows your language: it loads the hunspell dictionary for your locale (from LANGUAGE, LC_ALL, LC_MESSAGES or LANG) and falls back to US English only when none is installed. Words with accented or non-Latin letters, such as "café" and "naïve", are checked whole instead of being split at the accent, and a curly apostrophe counts as one.
 - Live collaboration over Durable Streams, behind the off-by-default `collab` feature (RFC-0005 P5): Share This Document… and Join a Shared Document… in the main menu, a status button, and a banner with Keep Mine, Keep Theirs and Open Both when two versions exist. Tables, footnotes, headers and footers, sections and comments are refused with a message, not shared in part. A peer's edit moves your caret over it instead of to the end of the change, and Undo takes back only your own steps.

@@ -927,13 +927,14 @@ fn a_tables_cell_padding_sizes_its_rows_and_insets_its_text() {
     let table = d.insert_table_at(0, 1, 1);
     d.paragraphs[0].runs = vec![Run::plain("cell")];
     let plain = cells(&d)[0];
-    assert_eq!(text_x(&d).0, 72.0);
+    // In from the margin by half the cell's 0.5pt rule, as Writer sets it (#2655).
+    assert_eq!(text_x(&d).0, 72.25);
     d.table_padding.insert(table, CellPadding { top_pt: 6.0, bottom_pt: 4.0, left_pt: 9.0, right_pt: 9.0 });
     let padded = cells(&d)[0];
     assert_eq!(padded.0, 72.0 - 9.0, "the table sits out by its left padding");
     assert!((padded.2 - (plain.2 + 10.0)).abs() < 1e-9, "6pt above and 4pt below: {padded:?} vs {plain:?}");
     let (x, top) = text_x(&d);
-    assert_eq!((x, top), (72.0, padded.1 + 6.0), "text inside the padding, at the margin");
+    assert_eq!((x, top), (72.25, padded.1 + 6.0), "text inside the padding, at the margin and half the rule");
 }
 
 /// A table's indent moves the whole table right: its text that far from
@@ -948,7 +949,7 @@ fn a_tables_indent_moves_it_right() {
     let page = &lay(&d).pages[0];
     let cell = page.items.iter().find_map(|i| match i { Item::Cell { x_pt, .. } => Some(*x_pt), _ => None });
     let text = page.lines().find_map(|l| match l { Item::Line { text, x_pt, .. } if text == "cell" => Some(*x_pt), _ => None });
-    assert_eq!((cell, text), (Some(72.0 + 20.0 - 9.0), Some(72.0 + 20.0)));
+    assert_eq!((cell, text), (Some(72.0 + 20.0 - 9.0), Some(72.0 + 20.0 + 0.25)));
 }
 
 #[test]
