@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Letters
+- Opening a .docx whose header or footer holds many paragraphs no longer freezes the window: a 20 KB file with 64,000 header paragraphs took a minute to read, and twice the paragraphs took four times as long. Each paragraph's text box, table cell and style are now found from one pass over the part (#2696).
 - An .odt keeps text set to its lines' top: a list item whose taller label lays its extra height below the text, as Writer draws it, is written as `style:vertical-align="top"` and read back, so it no longer sits a few pixels low after a save as ODT (#2424).
 - Spell check follows your language: it loads the hunspell dictionary for your locale (from LANGUAGE, LC_ALL, LC_MESSAGES or LANG) and falls back to US English only when none is installed. Words with accented or non-Latin letters, such as "café" and "naïve", are checked whole instead of being split at the accent, and a curly apostrophe counts as one.
 - Live collaboration over Durable Streams, behind the off-by-default `collab` feature (RFC-0005 P5): Share This Document… and Join a Shared Document… in the main menu, a status button, and a banner with Keep Mine, Keep Theirs and Open Both when two versions exist. Tables, footnotes, headers and footers, sections and comments are refused with a message, not shared in part. A peer's edit moves your caret over it instead of to the end of the change, and Undo takes back only your own steps.
