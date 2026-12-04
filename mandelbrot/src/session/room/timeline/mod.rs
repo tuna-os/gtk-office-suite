@@ -7,15 +7,16 @@ use gtk::{
     prelude::*,
     subclass::prelude::*,
 };
+use mandelbrot_bridges::message::{TRANSCRIPTION_EVENT_TYPE, VIEW_LIMITED_EVENT_TYPE};
 use matrix_sdk_ui::{
     eyeball_im::VectorDiff,
     timeline::{
-        RoomExt, Timeline as SdkTimeline, TimelineEventItemId, TimelineFocus,
-        TimelineItem as SdkTimelineItem, default_event_filter,
+        RoomExt, Timeline as SdkTimeline, TimelineEventFocusThreadMode, TimelineEventItemId,
+        TimelineFocus, TimelineItem as SdkTimelineItem, default_event_filter,
     },
 };
 use ruma::{
-    EventId, OwnedEventId, UserId,
+    EventId, OwnedEventId, OwnedUserId, UserId,
     events::{
         AnySyncMessageLikeEvent, AnySyncStateEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
         SyncStateEvent, room::message::MessageType,
@@ -45,11 +46,25 @@ use crate::{
 
 /// The number of events to request when loading more history.
 const MAX_BATCH_SIZE: u16 = 20;
+
+/// Background preloads of room timelines, one at a time for the whole app.
+///
+/// Every room the user is likely to open preloads its timeline. With classic
+/// sync (Beeper, say, with hundreds of bridged chats), most need a `/messages`
+/// request, and sending them all at once gets the account rate-limited and
+/// the timelines not loaded. Timelines the user opens don't wait for this.
+static PRELOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+/// The pause between two background preloads.
+const PRELOAD_GAP: std::time::Duration = std::time::Duration::from_millis(400);
 /// The maximum time between contiguous events before we show their header, in
 /// milliseconds.
 ///
 /// This matches 20 minutes.
 const MAX_TIME_BETWEEN_HEADERS: u64 = 20 * 60 * 1000;
+
+/// How many events around the focused event a focused timeline loads first.
+const FOCUSED_CONTEXT_EVENTS: u16 = 20;
 
 mod imp {
     use std::{
@@ -73,6 +88,10 @@ mod imp {
         /// thread, as a string.
         #[property(get = Self::thread_root_id_string, set = Self::set_thread_root_id_string, construct_only, nullable, type = Option<String>)]
         thread_root_id_string: OnceCell<Option<OwnedEventId>>,
+        /// The event this timeline is focused on, if it shows older history
+        /// around one event instead of the live end of the room, as a string.
+        #[property(get = Self::focus_event_id_string, set = Self::set_focus_event_id_string, construct_only, nullable, type = Option<String>)]
+        focus_event_id_string: OnceCell<Option<OwnedEventId>>,
         /// The underlying SDK timeline.
         matrix_timeline: OnceCell<Arc<SdkTimeline>>,
         /// Items added at the start of the timeline.
@@ -135,7 +154,7 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
 
-            if self.thread_root_id().is_none() {
+            if self.thread_root_id().is_none() && self.focus_event_id().is_none() {
                 self.room().typing_list().connect_is_empty_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -153,6 +172,15 @@ mod imp {
                 #[upgrade_or]
                 true,
                 move |obj| {
+                    // Bridges mark events nobody needs to see, like the implicit
+                    // name of a new chat, and annotate others with events of
+                    // their own, like transcripts, shown on the annotated event.
+                    if obj
+                        .downcast_ref::<Event>()
+                        .is_some_and(Event::is_hidden_in_timeline)
+                    {
+                        return false;
+                    }
                     // Hide the timeline start item if we have the `m.room.create` event too.
                     obj.downcast_ref::<VirtualItem>().is_none_or(|item| {
                         !(imp.has_room_create.get()
@@ -203,6 +231,25 @@ mod imp {
             self.thread_root_id_string.get().and_then(Option::as_deref)
         }
 
+        /// Set the ID of the event this timeline is focused on, as a string.
+        fn set_focus_event_id_string(&self, event_id: Option<String>) {
+            let event_id = event_id
+                .map(|id| EventId::parse(id).expect("focused event ID should be a valid event ID"));
+            self.focus_event_id_string
+                .set(event_id)
+                .expect("focused event ID is uninitialized");
+        }
+
+        /// The ID of the event this timeline is focused on, as a string.
+        fn focus_event_id_string(&self) -> Option<String> {
+            self.focus_event_id().map(ToString::to_string)
+        }
+
+        /// The ID of the event this timeline is focused on, if any.
+        pub(super) fn focus_event_id(&self) -> Option<&EventId> {
+            self.focus_event_id_string.get().and_then(Option::as_deref)
+        }
+
         /// The room containing this timeline.
         fn room(&self) -> &Room {
             self.room.get().expect("room should be initialized")
@@ -221,11 +268,22 @@ mod imp {
             };
             let matrix_room = room.matrix_room().clone();
             let utd_hook = crate::utils::matrix::utd::hook_manager(matrix_room.client());
-            let focus = match self.thread_root_id() {
-                Some(root_event_id) => TimelineFocus::Thread {
+            let focus = match (self.thread_root_id(), self.focus_event_id()) {
+                (Some(root_event_id), _) => TimelineFocus::Thread {
                     root_event_id: root_event_id.to_owned(),
                 },
-                None => TimelineFocus::Live {
+                // History around one event. Its pagination starts from the
+                // server's tokens for that event, so it sees history inserted
+                // before it after the live timeline reached its start, e.g.
+                // what a bridge just fetched from the network.
+                (None, Some(event_id)) => TimelineFocus::Event {
+                    target: event_id.to_owned(),
+                    num_context_events: FOCUSED_CONTEXT_EVENTS,
+                    thread_mode: TimelineEventFocusThreadMode::Automatic {
+                        hide_threaded_events: true,
+                    },
+                },
+                (None, None) => TimelineFocus::Live {
                     // We support opening thread timelines from the thread
                     // roots, so we can hide in-thread replies.
                     hide_threaded_events: true,
@@ -457,8 +515,18 @@ mod imp {
 
         /// Preload the timeline, if there are not enough items.
         async fn preload(&self) {
-            if self.filtered_sdk_items.n_items() < u32::from(MAX_BATCH_SIZE) {
+            if self.filtered_sdk_items.n_items() >= u32::from(MAX_BATCH_SIZE) {
+                return;
+            }
+            let Ok(_permit) = PRELOADS.acquire().await else {
+                return;
+            };
+            // The timeline may have loaded while waiting, if the room was opened.
+            if self.filtered_sdk_items.n_items() < u32::from(MAX_BATCH_SIZE)
+                && self.can_paginate_backwards()
+            {
                 self.paginate_backwards(|| ControlFlow::Break(())).await;
+                glib::timeout_future(PRELOAD_GAP).await;
             }
         }
 
@@ -618,16 +686,15 @@ mod imp {
         fn update_items_headers(&self, pos: u32, nb: u32) {
             let sdk_items = self.sdk_items();
 
-            let (mut previous_sender, mut previous_timestamp) = if pos > 0 {
-                sdk_items
-                    .item(pos - 1)
-                    .and_downcast::<Event>()
-                    .filter(Event::can_show_header)
-                    .map(|event| (event.sender_id(), event.origin_server_ts()))
-            } else {
-                None
-            }
-            .unzip();
+            // Look back past the events that are hidden from the timeline.
+            let (mut previous_sender, mut previous_timestamp) = (0..pos)
+                .rev()
+                .map(|i| sdk_items.item(i).and_downcast::<Event>())
+                .find(|event| event.as_ref().is_none_or(|e| !e.is_hidden_in_timeline()))
+                .flatten()
+                .filter(Event::can_show_header)
+                .map(|event| (header_sender(&event), event.origin_server_ts()))
+                .unzip();
 
             // Update the headers of changed events plus the first event after them.
             for i in pos..=pos + nb {
@@ -639,7 +706,13 @@ mod imp {
                     continue;
                 };
 
-                let current_sender = current.sender_id();
+                // Hidden events don't separate the events around them.
+                if current.is_hidden_in_timeline() {
+                    current.set_header_state(EventHeaderState::Hidden);
+                    continue;
+                }
+
+                let current_sender = header_sender(&current);
 
                 if !current.can_show_header() {
                     current.set_header_state(EventHeaderState::Hidden);
@@ -846,6 +919,17 @@ mod imp {
                 if event.is_room_create() {
                     self.set_has_room_create(true);
                 }
+
+                // A bridge's transcript or view-once update: show it on the
+                // event it is about.
+                if let Some(annotation) = event.bridge_annotation() {
+                    let target = TimelineEventItemId::EventId(annotation.event_id().to_owned());
+                    self.room().add_bridge_annotation(annotation);
+                    let target = self.event_map.borrow().get(&target).cloned();
+                    if let Some(target) = target {
+                        target.emit_bridge_content_changed();
+                    }
+                }
             }
 
             item
@@ -1004,6 +1088,40 @@ impl Timeline {
         ));
 
         obj
+    }
+
+    /// Construct a `Timeline` showing the history of `room` around
+    /// `event_id`, instead of its live end.
+    pub(crate) fn focused_on(room: &Room, event_id: &EventId) -> Self {
+        let obj = glib::Object::builder::<Self>()
+            .property("room", room)
+            .property("focus-event-id-string", event_id.as_str())
+            .build();
+
+        let imp = obj.imp();
+        spawn!(clone!(
+            #[weak]
+            imp,
+            async move {
+                imp.init_matrix_timeline().await;
+            }
+        ));
+
+        obj
+    }
+
+    /// Whether this timeline shows the history around one event instead of
+    /// the live end of the room.
+    pub(crate) fn is_focused(&self) -> bool {
+        self.imp().focus_event_id().is_some()
+    }
+
+    /// The ID of the oldest event loaded in this timeline, if any.
+    pub(crate) fn oldest_event_id(&self) -> Option<OwnedEventId> {
+        let items = self.items();
+        (0..items.n_items())
+            .filter_map(|i| items.item(i).and_downcast::<Event>())
+            .find_map(|event| event.event_id())
     }
 
     /// Construct a new `Timeline` for the given room, focused on the thread
@@ -1188,6 +1306,14 @@ fn show_in_timeline(
     rules: &RoomVersionRules,
     own_user_id: &UserId,
 ) -> bool {
+    // Bridges' annotations of other events. They are hidden, but go through
+    // the timeline so the ones in loaded history are seen too. The SDK's
+    // default filter drops every custom event type, so check them first.
+    if let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::_Custom(_)) = any {
+        let event_type = any.event_type().to_string();
+        return event_type == TRANSCRIPTION_EVENT_TYPE || event_type == VIEW_LIMITED_EVENT_TYPE;
+    }
+
     // Make sure we do not show events that cannot be shown.
     if !default_event_filter(any, rules) {
         return false;
@@ -1244,4 +1370,11 @@ fn show_in_timeline(
                 | AnySyncStateEvent::RoomThirdPartyInvite(_)
         ),
     }
+}
+
+/// Who a message's header is about: its sender, and the per-message name a
+/// bridge relayed it under, if any. Messages a bridge relays for different
+/// people, from one bridge user, each get their own header.
+fn header_sender(event: &Event) -> (OwnedUserId, Option<String>) {
+    (event.sender_id(), event.per_message_name())
 }

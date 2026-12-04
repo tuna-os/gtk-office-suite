@@ -102,7 +102,10 @@ fn joined_rooms(app: &Application) -> Vec<Room> {
             if let Some(room) = list.item(j).and_downcast::<Room>()
                 && matches!(
                     room.category(),
-                    RoomCategory::Favorite | RoomCategory::Normal | RoomCategory::LowPriority
+                    RoomCategory::Favorite
+                        | RoomCategory::Normal
+                        | RoomCategory::Bridges
+                        | RoomCategory::LowPriority
                 )
             {
                 rooms.push(room);

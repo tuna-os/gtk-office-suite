@@ -5,6 +5,7 @@ use std::{sync::Arc, time::Duration};
 use futures_util::{StreamExt, pin_mut};
 use gtk::{
     glib::{self, clone},
+    prelude::{ListModelExt, ListModelExtManual},
     subclass::prelude::*,
 };
 use matrix_sdk::{config::SyncSettings, sync::SyncResponse};
@@ -23,7 +24,7 @@ use ruma::{
 };
 use tokio::time::sleep;
 use tokio_stream::wrappers::BroadcastStream;
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, warn};
 
 use super::{
     MISSED_SYNC_DELAYS, MISSED_SYNC_OFFLINE_COUNT, SessionState, SyncMode, SyncServiceWrapper,
@@ -160,6 +161,18 @@ impl Session {
                         spawn_tokio!(async move {
                             sync_service.start().await;
                         });
+                        imp.refresh_bridge_state();
+                        // New rooms (e.g. a chat a bridge just created) don't
+                        // carry their bridge state in their timeline.
+                        imp.obj().room_list().connect_items_changed(clone!(
+                            #[weak]
+                            imp,
+                            move |_, _, _, added| {
+                                if added > 0 {
+                                    imp.schedule_bridge_state_refresh();
+                                }
+                            }
+                        ));
                     }
                     Err(error) => {
                         error!(
@@ -238,6 +251,85 @@ impl Session {
     /// `RoomList` when sliding sync is used. It also watches the loading
     /// state of the SDK's room list to detect the end of the first
     /// synchronization.
+    /// Fetch the bridge state of every room, then let the rooms reload
+    /// their bridge info (#2579).
+    ///
+    /// The SDK's room list asks for a fixed set of state events that doesn't
+    /// include `m.bridge`, `uk.half-shot.bridge` or
+    /// `com.beeper.room_features`, so with sliding sync a room would never
+    /// know it is bridged. A separate, short-lived sliding sync connection
+    /// with one list over all rooms, without timeline events, fetches only
+    /// that state and stops once every room is loaded. Classic sync gets the
+    /// full state already.
+    /// Keep the bridge state of every room up to date once it is loaded:
+    /// accepting a message request, joining an invited bridged chat or a
+    /// bridge changing what it supports all change that state, and the SDK's
+    /// room list doesn't sync it. Runs once per session.
+    fn follow_bridge_state(&self, client: matrix_sdk::Client) {
+        if self.bridge_state_follower.borrow().is_some() {
+            return;
+        }
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let handle = spawn_tokio!(async move { follow_bridge_state(client, sender).await });
+        self.bridge_state_follower
+            .replace(Some(AbortOnDrop(handle.abort_handle())));
+        let obj_weak = self.obj().downgrade();
+        spawn!(async move {
+            while let Some(room_ids) = receiver.recv().await {
+                let Some(obj) = obj_weak.upgrade() else {
+                    break;
+                };
+                let room_list = obj.room_list();
+                for room_id in room_ids {
+                    if let Some(room) = room_list.get(&room_id) {
+                        room.reload_bridge_info();
+                    }
+                }
+            }
+        });
+    }
+
+    /// Refresh the bridge state a few seconds from now, once.
+    fn schedule_bridge_state_refresh(&self) {
+        if self.bridge_state_refresh.borrow().is_some() {
+            return;
+        }
+        let source = glib::timeout_add_seconds_local_once(
+            5,
+            clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move || {
+                    imp.bridge_state_refresh.take();
+                    imp.refresh_bridge_state();
+                }
+            ),
+        );
+        self.bridge_state_refresh.replace(Some(source));
+    }
+
+    pub(super) fn refresh_bridge_state(&self) {
+        let obj = self.obj();
+        let client = obj.client();
+        spawn!(clone!(
+            #[weak]
+            obj,
+            async move {
+                let fetch_client = client.clone();
+                let handle = spawn_tokio!(async move { fetch_bridge_state(fetch_client).await });
+                if handle.await.expect("task was not aborted") {
+                    for room in obj.room_list().iter::<crate::session::Room>().flatten() {
+                        room.reload_bridge_info();
+                    }
+                    obj.imp().follow_bridge_state(client);
+                }
+                // Know the account's bridges (and so their bot chats) without
+                // waiting for the Bridges page.
+                obj.bridges().refresh().await;
+            }
+        ));
+    }
+
     fn watch_room_list_entries(&self, sync_service: &SyncService) {
         let room_list_service = sync_service.room_list_service();
         let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
@@ -374,6 +466,22 @@ impl Session {
 
     /// Start syncing the Matrix client with the classic `/sync` endpoint.
     fn classic_sync(&self) {
+        // Classic sync brings the rooms' full state, bridge state included;
+        // load the account's bridges once the first responses are in.
+        glib::timeout_add_seconds_local_once(
+            10,
+            clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move || {
+                    let obj = imp.obj().clone();
+                    spawn!(async move {
+                        obj.bridges().refresh().await;
+                    });
+                }
+            ),
+        );
+
         let client = self.client().clone();
         let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
 
@@ -470,6 +578,139 @@ impl Session {
                 let delay = MISSED_SYNC_DELAYS[missed_sync_count];
                 Some(Duration::from_secs(delay))
             }
+        }
+    }
+}
+
+/// Stops a tokio task when dropped, e.g. with the session.
+#[derive(Debug)]
+pub(super) struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Follow the bridge state of every room on a long-polling sliding sync
+/// connection, sending the IDs of the rooms whose state changed.
+async fn follow_bridge_state(
+    client: matrix_sdk::Client,
+    sender: tokio::sync::mpsc::UnboundedSender<Vec<ruma::OwnedRoomId>>,
+) {
+    let Some(sliding_sync) = bridge_state_sync(&client, "bridge-live", None).await else {
+        return;
+    };
+    let stream = sliding_sync.sync();
+    pin_mut!(stream);
+    let mut delay = Duration::from_secs(1);
+    loop {
+        match stream.next().await {
+            Some(Ok(summary)) => {
+                delay = Duration::from_secs(1);
+                if !summary.rooms.is_empty() && sender.send(summary.rooms).is_err() {
+                    return;
+                }
+            }
+            Some(Err(error)) => {
+                warn!("Bridge state sync failed, retrying: {error}");
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(60));
+            }
+            // The stream ends after an error; start it again.
+            None => {
+                stream.set(sliding_sync.sync());
+            }
+        }
+    }
+}
+
+/// A sliding sync connection with one list over all rooms that only asks for
+/// bridge state. `poll_timeout` `None` keeps the default long poll.
+///
+/// `id` must be shorter than 16 characters.
+async fn bridge_state_sync(
+    client: &matrix_sdk::Client,
+    id: &str,
+    poll_timeout: Option<Duration>,
+) -> Option<matrix_sdk::sliding_sync::SlidingSync> {
+    use mandelbrot_bridges::room::{
+        BRIDGE_EVENT_TYPE, DISAPPEARING_TIMER_EVENT_TYPE, HALF_SHOT_BRIDGE_EVENT_TYPE,
+        ROOM_FEATURES_EVENT_TYPE,
+    };
+    use matrix_sdk::sliding_sync::{SlidingSyncList, SlidingSyncMode};
+    use ruma::events::StateEventType;
+
+    let list = SlidingSyncList::builder(BRIDGE_STATE_LIST)
+        .sync_mode(SlidingSyncMode::new_growing(200))
+        .timeline_limit(0)
+        .required_state(
+            [
+                BRIDGE_EVENT_TYPE,
+                HALF_SHOT_BRIDGE_EVENT_TYPE,
+                ROOM_FEATURES_EVENT_TYPE,
+                DISAPPEARING_TIMER_EVENT_TYPE,
+            ]
+            .into_iter()
+            .map(|event_type| (StateEventType::from(event_type), "*".to_owned()))
+            .collect(),
+        );
+    let builder = match client.sliding_sync(id) {
+        Ok(builder) => builder.add_list(list),
+        Err(error) => {
+            error!("Could not set up the bridge state sync: {error}");
+            return None;
+        }
+    };
+    let builder = match poll_timeout {
+        Some(timeout) => builder.poll_timeout(timeout),
+        None => builder,
+    };
+    builder
+        .build()
+        .await
+        .inspect_err(|error| error!("Could not set up the bridge state sync: {error}"))
+        .ok()
+}
+
+/// The list of the bridge state connections.
+const BRIDGE_STATE_LIST: &str = "bridge-state";
+
+/// Run a sliding sync connection that only fetches bridge state, until every
+/// room is loaded. Returns whether it got that far.
+async fn fetch_bridge_state(client: matrix_sdk::Client) -> bool {
+    use matrix_sdk::sliding_sync::SlidingSyncListLoadingState;
+
+    let Some(sliding_sync) = bridge_state_sync(&client, "bridge-state", Some(Duration::ZERO)).await
+    else {
+        return false;
+    };
+
+    let stream = sliding_sync.sync();
+    pin_mut!(stream);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        let next = tokio::time::timeout_at(deadline, stream.next()).await;
+        match next {
+            Ok(Some(Ok(_))) => {
+                let loaded = sliding_sync
+                    .on_list(BRIDGE_STATE_LIST, |list| {
+                        std::future::ready(list.state() == SlidingSyncListLoadingState::FullyLoaded)
+                    })
+                    .await
+                    .unwrap_or(true);
+                if loaded {
+                    debug!("Fetched the bridge state of every room");
+                    return true;
+                }
+            }
+            Ok(Some(Err(error))) => {
+                // Servers without sliding sync never get here: this only runs
+                // alongside the sync service.
+                error!("Could not fetch bridge state: {error}");
+                return false;
+            }
+            Ok(None) | Err(_) => return false,
         }
     }
 }

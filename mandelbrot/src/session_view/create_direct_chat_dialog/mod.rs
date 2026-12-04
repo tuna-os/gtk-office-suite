@@ -1,15 +1,19 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gtk::{glib, glib::clone};
 
+mod group_page;
+mod network_page;
 mod user;
 mod user_list;
 
-use self::{user::DirectChatUser, user_list::DirectChatUserList};
+use self::{network_page::BridgedChatPage, user::DirectChatUser, user_list::DirectChatUserList};
 use crate::{
     Window,
-    components::{PillSource, PillSourceRow},
+    components::{Avatar, PillSource, PillSourceRow, ToastableDialog},
     gettext,
-    session::{Session, User},
+    prelude::*,
+    session::{Bridge, BridgeLogin, Room, Session, User},
+    toast,
 };
 
 /// A page of the [`CreateDirectChatDialog`].
@@ -41,7 +45,9 @@ impl CreateDirectChatDialogPage {
 }
 
 mod imp {
-    use glib::subclass::InitializingObject;
+    use std::sync::LazyLock;
+
+    use glib::subclass::{InitializingObject, Signal};
 
     use super::*;
     use crate::utils::LoadingState;
@@ -52,6 +58,12 @@ mod imp {
     )]
     #[properties(wrapper_type = super::CreateDirectChatDialog)]
     pub struct CreateDirectChatDialog {
+        #[template_child]
+        pub(super) navigation_view: TemplateChild<adw::NavigationView>,
+        #[template_child]
+        networks_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        networks_list: TemplateChild<gtk::ListBox>,
         #[template_child]
         list_box: TemplateChild<gtk::ListBox>,
         #[template_child]
@@ -69,7 +81,7 @@ mod imp {
     impl ObjectSubclass for CreateDirectChatDialog {
         const NAME: &'static str = "CreateDirectChatDialog";
         type Type = super::CreateDirectChatDialog;
-        type ParentType = adw::Dialog;
+        type ParentType = ToastableDialog;
 
         fn class_init(klass: &mut Self::Class) {
             PillSourceRow::ensure_type();
@@ -84,10 +96,17 @@ mod imp {
     }
 
     #[glib::derived_properties]
-    impl ObjectImpl for CreateDirectChatDialog {}
+    impl ObjectImpl for CreateDirectChatDialog {
+        fn signals() -> &'static [Signal] {
+            static SIGNALS: LazyLock<Vec<Signal>> =
+                LazyLock::new(|| vec![Signal::builder("room-opened").build()]);
+            SIGNALS.as_ref()
+        }
+    }
 
     impl WidgetImpl for CreateDirectChatDialog {}
     impl AdwDialogImpl for CreateDirectChatDialog {}
+    impl ToastableDialogImpl for CreateDirectChatDialog {}
 
     #[gtk::template_callbacks]
     impl CreateDirectChatDialog {
@@ -133,12 +152,51 @@ mod imp {
                 });
 
                 self.update_view(&user_list);
+                self.bind_networks(session);
             } else {
                 self.list_box.unbind_model();
+                self.networks_list.unbind_model();
             }
 
             self.session.set(session);
             self.obj().notify_session();
+        }
+
+        /// List the accounts on bridged networks to start chats on.
+        fn bind_networks(&self, session: &Session) {
+            let bridges = session.bridges();
+            let logins =
+                gtk::FlattenListModel::new(Some(gtk::MapListModel::new(Some(bridges), |item| {
+                    item.downcast_ref::<Bridge>()
+                        .expect("items are bridges")
+                        .logins()
+                        .upcast()
+                })));
+            logins.connect_items_changed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |model, _, _, _| imp.networks_group.set_visible(model.n_items() > 0)
+            ));
+            self.networks_group.set_visible(logins.n_items() > 0);
+
+            let obj = self.obj();
+            self.networks_list.bind_model(
+                Some(&logins),
+                clone!(
+                    #[weak]
+                    obj,
+                    #[weak]
+                    session,
+                    #[upgrade_or_else]
+                    || adw::Bin::new().upcast(),
+                    move |item| {
+                        let login = item
+                            .downcast_ref::<BridgeLogin>()
+                            .expect("items are bridge logins");
+                        network_row(&obj, &session, login).upcast()
+                    }
+                ),
+            );
         }
 
         /// Set the visible page of the dialog.
@@ -188,18 +246,7 @@ mod imp {
             self.search_entry.set_sensitive(false);
 
             if let Ok(room) = user.get_or_create_direct_chat().await {
-                let obj = self.obj();
-
-                let Some(window) = obj
-                    .parent()
-                    .and_then(|widget| widget.root())
-                    .and_downcast::<Window>()
-                else {
-                    return;
-                };
-
-                window.session_view().select_room(room);
-                obj.close();
+                self.obj().open_room(room, None);
             } else {
                 self.show_error(&gettext("Could not create a new Direct Chat"));
                 self.search_entry.set_sensitive(true);
@@ -211,7 +258,7 @@ mod imp {
 glib::wrapper! {
     /// Dialog to create a new direct chat.
     pub struct CreateDirectChatDialog(ObjectSubclass<imp::CreateDirectChatDialog>)
-        @extends gtk::Widget, adw::Dialog,
+        @extends gtk::Widget, adw::Dialog, ToastableDialog,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::ShortcutManager;
 }
 
@@ -219,4 +266,93 @@ impl CreateDirectChatDialog {
     pub fn new(session: &Session) -> Self {
         glib::Object::builder().property("session", session).build()
     }
+
+    /// Go straight to starting a chat on the network of `bridge`, as
+    /// `login`.
+    pub(crate) fn show_network(&self, bridge: &Bridge, login: &BridgeLogin) {
+        let Some(session) = self.session() else {
+            return;
+        };
+        let page = BridgedChatPage::new(&session, bridge, login);
+        self.imp().navigation_view.push(&page);
+    }
+
+    /// Show `room` in the window and close the dialog, with an optional
+    /// toast in the window.
+    pub(crate) fn open_room(&self, room: Room, notice: Option<String>) {
+        let Some(window) = self
+            .parent()
+            .and_then(|widget| widget.root())
+            .and_downcast::<Window>()
+        else {
+            return;
+        };
+
+        window.session_view().select_room(room);
+        self.close();
+        if let Some(notice) = notice {
+            toast!(window, notice);
+        }
+        self.emit_by_name::<()>("room-opened", &[]);
+    }
+
+    /// Connect to the signal emitted when a room was opened from this dialog.
+    pub(crate) fn connect_room_opened<F: Fn(&Self) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "room-opened",
+            true,
+            glib::closure_local!(move |obj: Self| {
+                f(&obj);
+            }),
+        )
+    }
+}
+
+/// The row of one account on a bridged network.
+fn network_row(
+    dialog: &CreateDirectChatDialog,
+    session: &Session,
+    login: &BridgeLogin,
+) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .activatable(true)
+        .use_markup(false)
+        .build();
+    login
+        .bind_property("name", &row, "subtitle")
+        .sync_create()
+        .build();
+    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    let Some(bridge) = login.bridge() else {
+        return row;
+    };
+    bridge
+        .bind_property("network-name", &row, "title")
+        .sync_create()
+        .build();
+    let avatar = Avatar::new();
+    avatar.set_size(32);
+    avatar.set_data(Some(bridge.network_avatar()));
+    avatar.set_valign(gtk::Align::Center);
+    row.add_prefix(&avatar);
+
+    row.connect_activated(clone!(
+        #[weak]
+        dialog,
+        #[weak]
+        session,
+        #[weak]
+        login,
+        move |_| {
+            let Some(bridge) = login.bridge() else {
+                return;
+            };
+            let page = BridgedChatPage::new(&session, &bridge, &login);
+            dialog.imp().navigation_view.push(&page);
+        }
+    ));
+    row
 }

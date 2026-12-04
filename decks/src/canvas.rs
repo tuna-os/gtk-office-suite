@@ -945,9 +945,23 @@ pub fn draw_slide_multi(
     }
 }
 
-/// A rich chart: every series over the first's categories, stacked,
-/// labelled or axis-less as the file draws them (#2327).
-fn draw_rich_chart(cr: &cairo::Context, chart: &decks_core::engine::chart::ChartData, w: f64, h: f64) {
+/// Draw a chart in its box `(sx, sy, sw, sh)`, in the slide's own units
+/// scaled by `slide_w / 960`.
+fn draw_chart_object(
+    cr: &cairo::Context,
+    chart: &decks_core::engine::chart::ChartData,
+    frame: (f64, f64, f64, f64),
+    slide_w: f64,
+) {
+    let (sx, sy, sw, sh) = frame;
+    let k = (slide_w / 960.0).max(1e-6);
+    cr.save().unwrap();
+    cr.translate(sx, sy);
+    cr.scale(k, k);
+    let (w, h) = (sw / k, sh / k);
+    cr.rectangle(0.0, 0.0, w, h);
+    cr.clip();
+    if chart.is_rich() {
         // Every series over the first's categories, stacked,
         // labelled or axis-less as the file draws them (#2327).
         let categories: Vec<String> = chart.points.iter().map(|p| p.0.clone()).collect();
@@ -997,6 +1011,10 @@ fn draw_rich_chart(cr: &cairo::Context, chart: &decks_core::engine::chart::Chart
             legend_below: chart.legend_below,
         };
         suite_common::charts::draw_chart_with(cr, &categories, &series, chart.kind, w, h, &opts);
+    } else {
+        suite_common::charts::draw_chart(cr, &chart.points, chart.kind, w, h, chart.legend());
+    }
+    cr.restore().unwrap();
 }
 
 /// Draw one slide object in the slide frame `(ox, oy, slide_w, slide_h)`
@@ -1066,21 +1084,7 @@ pub fn draw_object(
         // Drawn by Tables' renderer in the slide's own units (its text is
         // 10 pt of a 960-wide slide) and scaled with the slide, so it
         // stays vector in a PDF export.
-        SlideObject::Chart { chart, .. } => {
-            let k = (slide_w / 960.0).max(1e-6);
-            cr.save().unwrap();
-            cr.translate(sx, sy);
-            cr.scale(k, k);
-            let (w, h) = (sw / k, sh / k);
-            cr.rectangle(0.0, 0.0, w, h);
-            cr.clip();
-            if chart.is_rich() {
-                draw_rich_chart(cr, chart, w, h);
-            } else {
-                suite_common::charts::draw_chart(cr, &chart.points, chart.kind, w, h, chart.legend());
-            }
-            cr.restore().unwrap();
-        }
+        SlideObject::Chart { chart, .. } => draw_chart_object(cr, chart, (sx, sy, sw, sh), slide_w),
         SlideObject::Circle { x: cx_slide, y: cy_slide, r: r_slide, .. } => {
             let cx = ox + (cx_slide / 960.0) * slide_w;
             let cy = oy + (cy_slide / 540.0) * slide_h;

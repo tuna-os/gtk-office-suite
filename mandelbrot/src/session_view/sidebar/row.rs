@@ -275,6 +275,7 @@ mod imp {
                     RoomCategory::Invited
                         | RoomCategory::Favorite
                         | RoomCategory::Normal
+                        | RoomCategory::Bridges
                         | RoomCategory::LowPriority
                         | RoomCategory::Left
                 )
@@ -356,7 +357,10 @@ mod imp {
                             .build(),
                     ]);
                 }
-                RoomCategory::Favorite | RoomCategory::Normal | RoomCategory::LowPriority => {
+                RoomCategory::Favorite
+                | RoomCategory::Normal
+                | RoomCategory::Bridges
+                | RoomCategory::LowPriority => {
                     if matches!(category, RoomCategory::Favorite | RoomCategory::LowPriority) {
                         action_group.add_action_entries([gio::ActionEntry::builder("set-normal")
                             .activate(clone!(
@@ -377,7 +381,10 @@ mod imp {
                             .build()]);
                     }
 
-                    if matches!(category, RoomCategory::Normal | RoomCategory::LowPriority) {
+                    if matches!(
+                        category,
+                        RoomCategory::Normal | RoomCategory::Bridges | RoomCategory::LowPriority
+                    ) {
                         action_group.add_action_entries([gio::ActionEntry::builder(
                             "set-favorite",
                         )
@@ -396,7 +403,10 @@ mod imp {
                         .build()]);
                     }
 
-                    if matches!(category, RoomCategory::Favorite | RoomCategory::Normal) {
+                    if matches!(
+                        category,
+                        RoomCategory::Favorite | RoomCategory::Normal | RoomCategory::Bridges
+                    ) {
                         action_group.add_action_entries([gio::ActionEntry::builder(
                             "set-lowpriority",
                         )
@@ -506,6 +516,7 @@ mod imp {
                 category,
                 RoomCategory::Favorite
                     | RoomCategory::Normal
+                    | RoomCategory::Bridges
                     | RoomCategory::LowPriority
                     | RoomCategory::Left
             ) {

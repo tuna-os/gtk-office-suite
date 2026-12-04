@@ -25,7 +25,7 @@ template $MessageStateStack: Adw.Bin {
     Gtk.StackPage {
       name: "warning";
 
-      child: Gtk.Image {
+      child: Gtk.Image warning_image {
         valign: center;
         icon-name: "warning-symbolic";
         tooltip-text: _("Temporary Error Sending Message");
@@ -39,7 +39,7 @@ template $MessageStateStack: Adw.Bin {
     Gtk.StackPage {
       name: "error";
 
-      child: Gtk.Image {
+      child: Gtk.Image error_image {
         valign: center;
         icon-name: "error-symbolic";
         tooltip-text: _("Message Cannot Be Sent");
