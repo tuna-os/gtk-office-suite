@@ -87,7 +87,6 @@ impl SuiteApp {
     /// Create a new SuiteApp with the given application id.
     /// Registers standard actions: new, open, save, save-as, preferences,
     /// about, keyboard-shortcuts, toggle-dark-mode, quit.
-    #[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
     pub fn new(app_id: &str) -> Self {
         crash_report::install();
         init_i18n();
@@ -115,182 +114,8 @@ impl SuiteApp {
             }
         });
 
-        // ---- Register actions (using closure captures) ----
-        let act_new = gio::SimpleAction::new("new", None);
-        let app_weak = app.downgrade();
-        act_new.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                app.activate_action("new-document", None);
-            }
-        });
-        app.add_action(&act_new);
-
-        let act_open = gio::SimpleAction::new("open", None);
-        let app_weak = app.downgrade();
-        act_open.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                app.activate_action("open-file", None);
-            }
-        });
-        app.add_action(&act_open);
-
-        let act_save = gio::SimpleAction::new("save", None);
-        let app_weak = app.downgrade();
-        act_save.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                app.activate_action("save-file", None);
-            }
-        });
-        app.add_action(&act_save);
-
-        let act_save_as = gio::SimpleAction::new("save-as", None);
-        let app_weak = app.downgrade();
-        act_save_as.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                app.activate_action("save-file-as", None);
-            }
-        });
-        app.add_action(&act_save_as);
-
-        let act_prefs = gio::SimpleAction::new("preferences", None);
-        let app_weak = app.downgrade();
-        act_prefs.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                app.activate_action("show-preferences", None);
-            }
-        });
-        app.add_action(&act_prefs);
-
-        let act_about = gio::SimpleAction::new("about", None);
-        let app_weak = app.downgrade();
-        act_about.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                about::show(&app);
-            }
-        });
-        app.add_action(&act_about);
-
-        about::add_report_problem_action(&app);
-
-        let act_shortcuts = gio::SimpleAction::new("shortcuts", None);
-        let app_weak = app.downgrade();
-        act_shortcuts.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                show_shortcuts_from_registry(&app);
-            }
-        });
-        app.add_action(&act_shortcuts);
-
-        // The choice is the app's `style` setting: saved when toggled,
-        // restored at startup (#1305). It used to be neither, so the style
-        // lasted only until the app was restarted. Light is a choice too:
-        // the old boolean `dark-mode` saved it as "not dark", which at the
-        // next start meant "follow the system", so on a dark system the
-        // window came back dark.
-        let act_dark = gio::SimpleAction::new("toggle-dark-mode", None);
-        let id = app_id.to_string();
-        act_dark.connect_activate(move |_, _| {
-            let sm = adw::StyleManager::default();
-            let dark = !sm.is_dark();
-            sm.set_color_scheme(if dark { adw::ColorScheme::ForceDark } else { adw::ColorScheme::ForceLight });
-            if let Some(settings) = app_settings(&id) {
-                let _ = settings.set_string("style", if dark { "dark" } else { "light" });
-                let _ = settings.set_boolean("dark-mode", dark);
-            }
-        });
-        app.add_action(&act_dark);
-        let id = app_id.to_string();
-        app.connect_startup(move |_| {
-            if let Some(scheme) = app_settings(&id).and_then(|s| saved_scheme(&s.string("style"), s.boolean("dark-mode"))) {
-                adw::StyleManager::default().set_color_scheme(scheme);
-            }
-        });
-
-        let act_palette = gio::SimpleAction::new("command-palette", None);
-        let app_weak = app.downgrade();
-        act_palette.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                show_command_palette(&app);
-            }
-        });
-        app.add_action(&act_palette);
-
-        let act_help = gio::SimpleAction::new("help", None);
-        let app_weak = app.downgrade();
-        act_help.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                let active = app.active_window();
-                let win = active.as_ref().and_then(|w| w.downcast_ref::<adw::ApplicationWindow>());
-                show_help_dialog(win);
-            }
-        });
-        app.add_action(&act_help);
-
-        let act_new_template = gio::SimpleAction::new("new-from-template", None);
-        let app_weak = app.downgrade();
-        act_new_template.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                let app_id = app.application_id().unwrap_or_default();
-                let app_name = app_id.split('.').next_back().unwrap_or("letters").to_string();
-                let app_for_tmpl = app.clone();
-                let active = app.active_window();
-                let win = active.as_ref().and_then(|w| w.downcast_ref::<adw::ApplicationWindow>());
-                show_templates_dialog(win, &app_name, move |_name, _content| {
-                    app_for_tmpl.activate_action("new-document", None);
-                });
-            }
-        });
-        app.add_action(&act_new_template);
-
-        let act_clear_recent = gio::SimpleAction::new("clear-recent-files", None);
-        let app_weak = app.downgrade();
-        act_clear_recent.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                if let Some(app_id) = app.application_id() {
-                    let settings = gio::Settings::new(&app_id);
-                    clear_recent_files(&settings);
-                }
-            }
-        });
-        app.add_action(&act_clear_recent);
-
-        let act_quit = gio::SimpleAction::new("quit", None);
-        let app_weak = app.downgrade();
-        act_quit.connect_activate(move |_, _| {
-            if let Some(app) = app_weak.upgrade() {
-                app.quit();
-            }
-        });
-        app.add_action(&act_quit);
-
-        // ---- Keyboard accelerators ----
-        app.set_accels_for_action("app.new",        &["<Control>n"]);
-        app.set_accels_for_action("app.new-from-template", &["<Control><Shift>n"]);
-        app.set_accels_for_action("app.open",        &["<Control>o"]);
-        app.set_accels_for_action("app.save",        &["<Control>s"]);
-        app.set_accels_for_action("app.save-as",     &["<Control><Shift>s"]);
-        app.set_accels_for_action("app.preferences", &["<Control>comma"]);
-        app.set_accels_for_action("app.shortcuts",   &["<Control>question"]);
-        app.set_accels_for_action("app.help",        &["F1"]);
-        app.set_accels_for_action("app.quit",        &["<Control>q"]);
-        app.set_accels_for_action("app.command-palette", &["<Control>k"]);
-
-        actions::register_labels(&[
-            ("app.command-palette", "Command Palette"),
-            ("app.new", "New Document"),
-            ("app.new-from-template", "New From Template…"),
-            ("app.open", "Open…"),
-            ("app.save", "Save"),
-            ("app.save-as", "Save As…"),
-            ("app.preferences", "Preferences"),
-            ("app.about", "About"),
-            ("app.report-problem", "Report a Problem…"),
-            ("app.help", "Help"),
-            ("app.shortcuts", "Keyboard Shortcuts"),
-            ("app.clear-recent-files", "Clear Recent Files"),
-            ("app.toggle-dark-mode", "Toggle Dark Mode"),
-            ("app.quit", "Quit"),
-        ]);
+        register_app_actions(&app, app_id);
+        register_accels_and_labels(&app);
 
         SuiteApp { app }
     }
@@ -308,6 +133,118 @@ impl SuiteApp {
         gio::Settings::new(&schema_id)
     }
 
+}
+
+/// Add the app action `name`, which runs `f` with the application while it
+/// is still alive (the action holds it weakly).
+fn add_app_action(app: &adw::Application, name: &str, f: impl Fn(&adw::Application) + 'static) {
+    let action = gio::SimpleAction::new(name, None);
+    let app_weak = app.downgrade();
+    action.connect_activate(move |_, _| {
+        if let Some(app) = app_weak.upgrade() {
+            f(&app);
+        }
+    });
+    app.add_action(&action);
+}
+
+/// The suite's app actions: the File commands, preferences, about, help,
+/// the style toggle and quit.
+fn register_app_actions(app: &adw::Application, app_id: &str) {
+    add_app_action(app, "new", |app| app.activate_action("new-document", None));
+    add_app_action(app, "open", |app| app.activate_action("open-file", None));
+    add_app_action(app, "save", |app| app.activate_action("save-file", None));
+    add_app_action(app, "save-as", |app| app.activate_action("save-file-as", None));
+    add_app_action(app, "preferences", |app| app.activate_action("show-preferences", None));
+    add_app_action(app, "about", about::show);
+    about::add_report_problem_action(app);
+    add_app_action(app, "shortcuts", show_shortcuts_from_registry);
+    install_style_action(app, app_id);
+    add_app_action(app, "command-palette", show_command_palette);
+    add_app_action(app, "help", |app| {
+        let active = app.active_window();
+        let win = active.as_ref().and_then(|w| w.downcast_ref::<adw::ApplicationWindow>());
+        show_help_dialog(win);
+    });
+    add_app_action(app, "new-from-template", |app| {
+        let app_id = app.application_id().unwrap_or_default();
+        let app_name = app_id.split('.').next_back().unwrap_or("letters").to_string();
+        let app_for_tmpl = app.clone();
+        let active = app.active_window();
+        let win = active.as_ref().and_then(|w| w.downcast_ref::<adw::ApplicationWindow>());
+        show_templates_dialog(win, &app_name, move |_name, _content| {
+            app_for_tmpl.activate_action("new-document", None);
+        });
+    });
+    add_app_action(app, "clear-recent-files", |app| {
+        if let Some(app_id) = app.application_id() {
+            let settings = gio::Settings::new(&app_id);
+            clear_recent_files(&settings);
+        }
+    });
+    add_app_action(app, "quit", adw::Application::quit);
+}
+
+/// The light/dark toggle, and the style it chose restored at startup.
+///
+/// The choice is the app's `style` setting: saved when toggled,
+/// restored at startup (#1305). It used to be neither, so the style
+/// lasted only until the app was restarted. Light is a choice too:
+/// the old boolean `dark-mode` saved it as "not dark", which at the
+/// next start meant "follow the system", so on a dark system the
+/// window came back dark.
+fn install_style_action(app: &adw::Application, app_id: &str) {
+    let act_dark = gio::SimpleAction::new("toggle-dark-mode", None);
+    let id = app_id.to_string();
+    act_dark.connect_activate(move |_, _| {
+        let sm = adw::StyleManager::default();
+        let dark = !sm.is_dark();
+        sm.set_color_scheme(if dark { adw::ColorScheme::ForceDark } else { adw::ColorScheme::ForceLight });
+        if let Some(settings) = app_settings(&id) {
+            let _ = settings.set_string("style", if dark { "dark" } else { "light" });
+            let _ = settings.set_boolean("dark-mode", dark);
+        }
+    });
+    app.add_action(&act_dark);
+    let id = app_id.to_string();
+    app.connect_startup(move |_| {
+        if let Some(scheme) = app_settings(&id).and_then(|s| saved_scheme(&s.string("style"), s.boolean("dark-mode"))) {
+            adw::StyleManager::default().set_color_scheme(scheme);
+        }
+    });
+}
+
+/// The app actions' keyboard accelerators, and their labels for the
+/// command palette and shortcuts window.
+fn register_accels_and_labels(app: &adw::Application) {
+    // ---- Keyboard accelerators ----
+    app.set_accels_for_action("app.new",        &["<Control>n"]);
+    app.set_accels_for_action("app.new-from-template", &["<Control><Shift>n"]);
+    app.set_accels_for_action("app.open",        &["<Control>o"]);
+    app.set_accels_for_action("app.save",        &["<Control>s"]);
+    app.set_accels_for_action("app.save-as",     &["<Control><Shift>s"]);
+    app.set_accels_for_action("app.preferences", &["<Control>comma"]);
+    app.set_accels_for_action("app.shortcuts",   &["<Control>question"]);
+    app.set_accels_for_action("app.help",        &["F1"]);
+    app.set_accels_for_action("app.quit",        &["<Control>q"]);
+    app.set_accels_for_action("app.command-palette", &["<Control>k"]);
+
+    actions::register_labels(&[
+        ("app.command-palette", "Command Palette"),
+        ("app.new", "New Document"),
+        ("app.new-from-template", "New From Template…"),
+        ("app.open", "Open…"),
+        ("app.save", "Save"),
+        ("app.save-as", "Save As…"),
+        ("app.preferences", "Preferences"),
+        ("app.about", "About"),
+        ("app.report-problem", "Report a Problem…"),
+        ("app.help", "Help"),
+        ("app.shortcuts", "Keyboard Shortcuts"),
+        ("app.clear-recent-files", "Clear Recent Files"),
+        ("app.toggle-dark-mode", "Toggle Dark Mode"),
+        ("app.quit", "Quit"),
+    ]);
 }
 
 /// The app's settings, if its schema (with `style` and `dark-mode` keys)
