@@ -57,12 +57,14 @@ pub(crate) struct RunProps {
     /// `baseline`: the run's shift in thousandths of a percent of its
     /// size, raised above 0 (superscript) and lowered below (subscript).
     baseline: Option<i32>,
+    /// `spc`: extra room after each character, hundredths of a point.
+    spc: Option<i32>,
 }
 
 impl RunProps {
     fn over(&mut self, top: &RunProps) {
         macro_rules! take { ($($f:ident),*) => { $( if top.$f.is_some() { self.$f = top.$f.clone(); } )* } }
-        take!(sz, b, i, u, strike, color, latin, cap, baseline);
+        take!(sz, b, i, u, strike, color, latin, cap, baseline, spc);
     }
 
     fn of(rpr: &Node, theme: &Theme) -> RunProps {
@@ -80,6 +82,7 @@ impl RunProps {
             latin: rpr.child("a:latin").and_then(|l| l.attr("typeface")).and_then(|t| theme.typeface(t)),
             cap: rpr.attr("cap").map(str::to_string),
             baseline: rpr.attr("baseline").and_then(|v| v.parse().ok()),
+            spc: rpr.attr("spc").and_then(|v| v.parse().ok()),
         }
     }
 
@@ -107,6 +110,7 @@ impl RunProps {
                 Some(b) if b < 0 => Some(VertAlign::Subscript),
                 _ => None,
             },
+            letter_spacing_cpt: self.spc.filter(|s| *s != 0),
             ..RunStyle::default()
         }
     }

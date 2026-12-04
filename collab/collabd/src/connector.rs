@@ -198,7 +198,8 @@ mod tests {
 
     #[tokio::test]
     async fn matrix_is_an_unsupported_binding_in_this_build() {
-        let c = DefaultConnector::new(std::env::temp_dir().join("collabd-unused"));
+        let t = tempfile::tempdir().unwrap();
+        let c = DefaultConnector::new(t.path().join("collabd-unused"));
         assert_eq!(c.bindings(), vec![Binding::Streams]);
         let cfg = ConnectConfig {
             server: "https://matrix.example".into(),

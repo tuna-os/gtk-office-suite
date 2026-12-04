@@ -36,6 +36,7 @@ use crate::worker::index_queue::index_pause;
 use crate::worker::lane::{related_from_cache, thread_summaries_with_members};
 use crate::worker::offline::Offline;
 use crate::worker::outbox::{delete_queued, emit_outbox};
+use crate::worker::preempt::{reorder_reader_loads, superseded};
 use crate::worker::strip::strip_refused;
 use crate::worker::{MailRequest, WorkerEvent};
 
@@ -74,6 +75,9 @@ struct TutaWorker<E> {
     account_id: u32,
     account: AccountConfig,
     rx: mpsc::UnboundedReceiver<MailRequest>,
+    /// Requests already queued when one was taken, reordered so the reader's
+    /// loads come before list syncs (see `reorder_reader_loads`).
+    backlog: std::collections::VecDeque<MailRequest>,
     emit: E,
     cache: Option<Cache>,
     state: TutaState,
@@ -189,6 +193,7 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
             state: TutaState::new(&account),
             account,
             rx,
+            backlog: std::collections::VecDeque::new(),
             emit,
             cache,
             offline: Offline::default(),
@@ -268,7 +273,10 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
             let keeping = self.state.backfill.is_empty() && net && Offline::wanted(&self.account);
             let offline_wait = self.offline.wait();
             let account_id = self.account_id;
-            let req = tokio::select! {
+            let req = if let Some(queued) = self.backlog.pop_front() {
+                queued
+            } else {
+                tokio::select! {
                 biased;
                 req = self.rx.recv() => match req {
                     Some(req) => req,
@@ -297,8 +305,20 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
                     tuta_offline_step(&self.account, account_id, self.cache.as_ref(), &self.state, &mut self.offline).await;
                     continue;
                 }
+                }
             };
+            // A clicked message goes ahead of the list syncs queued before
+            // it: each of those costs a helper sign-in too.
+            let req = reorder_reader_loads(req, &mut self.rx, &mut self.backlog);
+            if superseded(&req, &self.backlog) {
+                continue;
+            }
+            let started = Instant::now();
             self.handle(req).await;
+            tracing::debug!(
+                "[account {account_id}] request served in {:?}",
+                started.elapsed()
+            );
         }
     }
 

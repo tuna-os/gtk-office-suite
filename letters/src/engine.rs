@@ -25,16 +25,14 @@ mod tests {
     use super::*;
     use letters_core::Document;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("letters-typst-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
     }
 
     #[test]
     fn export_writes_a_pdf_with_no_typst_binary_and_leaves_no_source_behind() {
-        let dir = scratch("ok");
+        let tmp = scratch();
+        let dir = tmp.path().to_path_buf();
         let out = dir.join("letter.pdf");
         export_pdf(&typst_source(&Document::from_plain_text("Hello #1")), out.to_str().unwrap()).unwrap();
         assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF-"));
@@ -44,7 +42,8 @@ mod tests {
 
     #[test]
     fn a_compile_error_is_reported_and_writes_nothing() {
-        let out = scratch("bad").join("bad.pdf");
+        let tmp = scratch();
+        let out = tmp.path().join("bad.pdf");
         let err = export_pdf("#nonexistent_function()", out.to_str().unwrap()).unwrap_err();
         assert!(err.contains("typst compile failed"), "{err}");
         assert!(!out.exists());

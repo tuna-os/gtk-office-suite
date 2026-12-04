@@ -355,3 +355,19 @@ fn a_masters_hidden_shape_is_not_drawn() {
     assert_eq!(shapes.len(), 1, "{shapes:?}");
     assert!(matches!(&shapes[0], SlideObject::Shape { w, .. } if (w - 20.0).abs() < 0.01), "{shapes:?}");
 }
+
+#[test]
+fn a_layouts_picture_keeps_its_src_rect_crop() {
+    let xml = r##"<p:sldLayout xmlns:p="x" xmlns:a="y" xmlns:r="z"><p:cSld><p:spTree>
+        <p:pic><p:blipFill><a:blip r:embed="rId2"/><a:srcRect l="42175" t="4033" r="133" b="18825"/></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="95250" cy="95250"/></a:xfrm></p:spPr></p:pic>
+        </p:spTree></p:cSld></p:sldLayout>"##;
+    let (_, shapes) = master_shapes(xml, SlideScale::default(), &Theme::default(), &mut |_| Some("img.png".into()));
+    match &shapes[..] {
+        [SlideObject::Image { crop, .. }] => {
+            assert!((crop.left - 0.42175).abs() < 1e-9 && (crop.top - 0.04033).abs() < 1e-9);
+            assert!((crop.right - 0.00133).abs() < 1e-9 && (crop.bottom - 0.18825).abs() < 1e-9);
+        }
+        other => panic!("expected one cropped image, got {other:?}"),
+    }
+}

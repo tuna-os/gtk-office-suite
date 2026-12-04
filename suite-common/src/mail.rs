@@ -98,7 +98,8 @@ mod tests {
 
     #[test]
     fn spooling_copies_the_attachment_and_writes_the_fields() {
-        let dir = std::env::temp_dir().join(format!("mail-spool-test-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         let src = dir.join("src");
         std::fs::create_dir_all(&src).unwrap();
         std::fs::write(src.join("Report.docx"), b"PK").unwrap();

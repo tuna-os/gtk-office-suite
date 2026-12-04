@@ -254,7 +254,7 @@ mod tests {
 
     fn slot() -> Rc<AutosaveSlot> {
         Rc::new(AutosaveSlot::new(
-            std::env::temp_dir(),
+            tempfile::tempdir().unwrap().keep(),
             "test-doc".to_string(),
         ))
     }

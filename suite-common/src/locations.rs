@@ -153,7 +153,8 @@ mod tests {
 
     #[test]
     fn a_local_location_keeps_its_own_path() {
-        let dir = std::env::temp_dir().join(format!("locations-test-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("book.xlsx");
         std::fs::write(&path, b"local").unwrap();
@@ -172,7 +173,8 @@ mod tests {
         let bytes = glib::Bytes::from_static(b"not a local file");
         let resource_bytes = {
             // A one-file resource bundle, built in memory.
-            let dir = std::env::temp_dir().join(format!("locations-res-{}", std::process::id()));
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().to_path_buf();
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("sheet.csv"), bytes.as_ref()).unwrap();
             std::fs::write(
