@@ -1,0 +1,1 @@
+- Letters: a floating header or footer box in a .docx keeps its width and its text's alignment, a table in a .docx header or footer sets each line in its cell, and a saved .odt writes a header table back as a table instead of full-width paragraphs (#2514).

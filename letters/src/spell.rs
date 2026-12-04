@@ -470,7 +470,8 @@ mod tests {
 
     #[test]
     fn dictionaries_are_found_by_locale_and_by_language() {
-        let dir = std::env::temp_dir().join(format!("letters-spell-dicts-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for name in ["fr_FR", "pt_BR", "en_US"] {

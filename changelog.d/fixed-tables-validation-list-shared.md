@@ -1,0 +1,1 @@
+- Tables: a list validation over a range is held once, not copied into each cell, so a small workbook no longer takes gigabytes of memory on open (#2399).
