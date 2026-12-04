@@ -1433,6 +1433,9 @@ fn box_blur(data: &mut [u8], step: usize, radius: usize, line: &mut Vec<u32>) {
     }
 }
 
+/// How much denser than its stated opacity LibreOffice draws a glow (#2345).
+const GLOW_DENSITY: f64 = 1.5;
+
 /// A shape's effects, under it: its shadow, then its glow, from the
 /// current path (left as it was). Painted once per shape, before any of its
 /// layers, as PowerPoint and LibreOffice cast one shadow for the whole shape
@@ -1489,10 +1492,14 @@ fn paint_effects(cr: &cairo::Context, style: &decks_core::engine::shape::ShapeSt
         let reach = glow.radius * scale;
         let filled = area && (style.fill.is_some() || style.gradient.is_some());
         let outline = style.stroke.map_or(0.0, |s| s.width * scale);
-        if reach > 0.0 && !blurred(cr, reach / 2.0, filled, Some(reach + outline), (r, g, b, glow.alpha)) {
+        // LibreOffice paints a glow denser than its stated opacity: against
+        // its render of a 60% glow the edge reads about 0.9 opaque, so the
+        // colour it shows (a fuller cyan) was missing from ours.
+        let alpha = (glow.alpha * GLOW_DENSITY).min(1.0);
+        if reach > 0.0 && !blurred(cr, reach / 2.0, filled, Some(reach + outline), (r, g, b, alpha)) {
             const PASSES: u32 = 8;
             for i in (1..=PASSES).rev() {
-                cr.set_source_rgba(r, g, b, glow.alpha / PASSES as f64);
+                cr.set_source_rgba(r, g, b, alpha / PASSES as f64);
                 cr.set_line_width(2.0 * reach * i as f64 / PASSES as f64);
                 cr.stroke_preserve().unwrap();
             }
