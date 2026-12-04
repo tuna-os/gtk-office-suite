@@ -108,6 +108,7 @@ src/login/session_setup_view.blp
 src/secret/linux.rs
 src/session/mod.rs
 src/session/notifications/mod.rs
+src/session/room/imp/bridge_content.rs
 src/session/room/join_rule.rs
 src/session/room/mod.rs
 src/session/room/permissions.rs
@@ -125,8 +126,12 @@ src/session_view/call/mod.rs
 src/session_view/call/participant_tile.blp
 src/session_view/call/prescreen.blp
 src/session_view/content.blp
+src/session_view/create_direct_chat_dialog/group_page.blp
+src/session_view/create_direct_chat_dialog/group_page.rs
 src/session_view/create_direct_chat_dialog/mod.blp
 src/session_view/create_direct_chat_dialog/mod.rs
+src/session_view/create_direct_chat_dialog/network_page.blp
+src/session_view/create_direct_chat_dialog/network_page.rs
 src/session_view/create_room_dialog.blp
 src/session_view/create_room_dialog.rs
 src/session_view/explore/mod.blp
@@ -182,6 +187,8 @@ src/session_view/room_history/event_actions/quick_reaction_chooser.blp
 src/session_view/room_history/event_timestamp.rs
 src/session_view/room_history/member_timestamp/row.rs
 src/session_view/room_history/message_row/audio.rs
+src/session_view/room_history/message_row/bridge_extras.blp
+src/session_view/room_history/message_row/bridge_extras.rs
 src/session_view/room_history/message_row/content.rs
 src/session_view/room_history/message_row/file.blp
 src/session_view/room_history/message_row/file.rs

@@ -27,6 +27,10 @@ mod imp {
         /// The displayed member.
         #[property(get, set = Self::set_sender, explicit_notify, nullable)]
         sender: BoundObject<Member>,
+        /// The name the message was sent under, for messages a bridge
+        /// relays for someone else (`com.beeper.per_message_profile`).
+        #[property(get, set = Self::set_override_name, explicit_notify, nullable)]
+        override_name: RefCell<Option<String>>,
         permissions_handler: RefCell<Option<glib::SignalHandlerId>>,
         gesture_click: RefCell<Option<gtk::GestureClick>>,
     }
@@ -120,6 +124,40 @@ mod imp {
 
             self.update_activatable();
             self.obj().notify_sender();
+        }
+
+        /// Set the name the message was sent under.
+        fn set_override_name(&self, name: Option<String>) {
+            if *self.override_name.borrow() == name {
+                return;
+            }
+            let obj = self.obj();
+            // Say who really sent it.
+            obj.set_tooltip_text(
+                name.as_ref()
+                    .and(self.sender.obj())
+                    .map(|sender| {
+                        crate::gettext_f(
+                            // Translators: Do NOT translate the content between '{' and '}',
+                            // this is a variable name. On a message a bridge relayed for
+                            // someone on another network.
+                            "Relayed by {user}",
+                            &[("user", &sender.disambiguated_name())],
+                        )
+                    })
+                    .as_deref(),
+            );
+            self.override_name.replace(name);
+            obj.notify_override_name();
+        }
+
+        /// The label: the per-message name if there is one, else the sender's.
+        #[template_callback(function)]
+        fn sender_label(override_name: Option<String>, sender_name: Option<String>) -> String {
+            override_name
+                .filter(|name| !name.is_empty())
+                .or(sender_name)
+                .unwrap_or_default()
         }
 
         /// Disconnect all the signals.

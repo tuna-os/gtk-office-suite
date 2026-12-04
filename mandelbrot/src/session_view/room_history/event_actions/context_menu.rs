@@ -35,8 +35,13 @@ impl EventActionsContextMenu {
     }
 
     /// Add the quick reaction chooser to this menu, if it is not already
-    /// present, and set the reaction list.
-    pub(crate) fn add_quick_reaction_chooser(&self, reactions: ReactionList) {
+    /// present, and set the reaction list and the only reactions to offer,
+    /// if the room restricts them.
+    pub(crate) fn add_quick_reaction_chooser(
+        &self,
+        reactions: ReactionList,
+        allowed_reactions: Option<Vec<String>>,
+    ) {
         if !self.has_quick_reaction_chooser() {
             let section_menu = gio::Menu::new();
             let item = gio::MenuItem::new(None, None);
@@ -53,6 +58,8 @@ impl EventActionsContextMenu {
             );
         }
 
+        self.quick_reaction_chooser
+            .set_allowed_reactions(allowed_reactions);
         self.quick_reaction_chooser.set_reactions(Some(reactions));
     }
 

@@ -114,6 +114,13 @@ mod imp {
                 return;
             };
 
+            if let Some(event) = self.event.obj()
+                && let Some(call) = event.bridged_call()
+            {
+                self.show_bridged_call(&event, &sender, call.is_video_call());
+                return;
+            }
+
             let call_intent = self.event.obj().and_then(|event| {
                 as_variant!(event.content(), TimelineItemContent::RtcNotification { call_intent, .. } => call_intent)?
             });
@@ -147,11 +154,46 @@ mod imp {
                 self.icon.set_icon_name(Some("phone-right-facing-symbolic"));
             }
         }
+
+        /// Show a call on a bridged network, from the bridge's call notice
+        /// (`com.beeper.action_message`). The bridge's text says what happened
+        /// (“Missed voice call”, …).
+        fn show_bridged_call(&self, event: &Event, sender: &Member, is_video: bool) {
+            let notice = event
+                .message()
+                .map(|message| message.body().trim().to_owned())
+                .filter(|body| !body.is_empty())
+                .unwrap_or_else(|| {
+                    if is_video {
+                        gettext("Video call")
+                    } else {
+                        gettext("Voice call")
+                    }
+                });
+            let text = if sender.is_own_user() {
+                notice
+            } else {
+                gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', these
+                    // are variable names. A call on a network bridged to Matrix, as the
+                    // bridge describes it, e.g. “Alice: Missed voice call”.
+                    "{user}: {call}",
+                    &[("user", &sender.disambiguated_name()), ("call", &notice)],
+                )
+            };
+            self.inner_label.set_text(&text);
+            self.icon.set_icon_name(Some(if is_video {
+                "video-symbolic"
+            } else {
+                "phone-right-facing-symbolic"
+            }));
+        }
     }
 }
 
 glib::wrapper! {
-    /// A row showing an `m.rtc.notification` event ([MSC4075]) in the timeline.
+    /// A row showing an `m.rtc.notification` event ([MSC4075]) in the timeline,
+    /// or a bridge's notice of a call on another network.
     ///
     /// [MSC4075]: https://github.com/matrix-org/matrix-spec-proposals/pull/4075
     pub struct CallRow(ObjectSubclass<imp::CallRow>)
