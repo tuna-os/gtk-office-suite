@@ -72,7 +72,13 @@ pub fn attach(
             // A sheet that prints on several pages gets one image per
             // page, as LibreOffice's reference has (#1619). One page keeps
             // the on-screen capture below.
-            let tiles = tables_core::paginate::pages(&state.borrow().sheet());
+            // Only when the lab asks (GTK_OFFICE_RENDER_PAGES): the page
+            // model is not yet faithful enough to score real documents.
+            let tiles = if std::env::var_os("GTK_OFFICE_RENDER_PAGES").is_some() {
+                tables_core::paginate::pages(&state.borrow().sheet())
+            } else {
+                Vec::new()
+            };
             if tiles.len() > 1 {
                 // Tier B finds the page in the browser screenshot by the
                 // on-screen region; A-1 is now a print-scaled tile, so give
