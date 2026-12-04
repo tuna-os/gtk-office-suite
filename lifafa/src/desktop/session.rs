@@ -12,10 +12,10 @@
 
 /// The string value of `key` in `namespace`, if the desktop has one.
 pub(crate) fn setting(namespace: &str, key: &str) -> Option<String> {
-    fn from_value(v: zbus::zvariant::Value<'_>) -> Option<String> {
+    fn from_value(v: zbus::Variant<'_>) -> Option<String> {
         match v {
-            zbus::zvariant::Value::Value(inner) => from_value(*inner),
-            zbus::zvariant::Value::Str(s) => Some(s.as_str().to_string()),
+            zbus::Variant::Variant(inner) => from_value(*inner),
+            zbus::Variant::Str(s) => Some(s.as_str().to_string()),
             _ => None,
         }
     }
@@ -30,10 +30,10 @@ pub(crate) fn setting(namespace: &str, key: &str) -> Option<String> {
 
 /// The boolean value of `key` in `namespace`, if the desktop has one.
 fn flag(namespace: &str, key: &str) -> Option<bool> {
-    fn from_value(v: zbus::zvariant::Value<'_>) -> Option<bool> {
+    fn from_value(v: zbus::Variant<'_>) -> Option<bool> {
         match v {
-            zbus::zvariant::Value::Value(inner) => from_value(*inner),
-            zbus::zvariant::Value::Bool(b) => Some(b),
+            zbus::Variant::Variant(inner) => from_value(*inner),
+            zbus::Variant::Bool(b) => Some(b),
             _ => None,
         }
     }
@@ -46,8 +46,8 @@ fn flag(namespace: &str, key: &str) -> Option<bool> {
     Some(settings.boolean(key))
 }
 
-fn portal_setting(namespace: &str, key: &str) -> Option<zbus::zvariant::OwnedValue> {
-    let conn = zbus::blocking::Connection::session().ok()?;
+fn portal_setting(namespace: &str, key: &str) -> Option<zbus::OwnedVariant> {
+    let conn = crate::dbus::Connection::session().ok()?;
     let reply = conn
         .call_method(
             Some("org.freedesktop.portal.Desktop"),

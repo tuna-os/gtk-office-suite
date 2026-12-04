@@ -147,15 +147,19 @@ pub fn load_or_create(dir: &Path) -> Result<Identity, IdentityError> {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("collabd-id-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        d
+    /// A private temporary directory and a not-yet-created path inside it,
+    /// so `load_or_create` makes the directory itself. The directory goes
+    /// when the guard drops.
+    fn scratch(name: &str) -> (tempfile::TempDir, PathBuf) {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path().join(name);
+        (t, d)
     }
 
     #[test]
     fn the_first_call_makes_a_key_and_the_second_finds_it() {
-        let dir = scratch("make").join("nested");
+        let (_t, root) = scratch("make");
+        let dir = root.join("nested");
         let a = load_or_create(&dir).unwrap();
         let b = load_or_create(&dir).unwrap();
         assert_eq!(a.principal(), b.principal());
@@ -166,26 +170,24 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, [IDENTITY_FILE], "no temporary file is left behind");
-        let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[cfg(unix)]
     #[test]
     fn the_directory_and_the_file_are_private() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = scratch("modes");
+        let (_t, dir) = scratch("modes");
         load_or_create(&dir).unwrap();
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert_eq!(mode(&dir.join(IDENTITY_FILE)), 0o600);
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_key_file_others_can_read_is_refused_not_repaired() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = scratch("loose");
+        let (_t, dir) = scratch("loose");
         load_or_create(&dir).unwrap();
         let file = dir.join(IDENTITY_FILE);
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
@@ -198,12 +200,11 @@ mod tests {
             0o644,
             "and the mode is not changed behind the user's back"
         );
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
     fn a_file_that_is_not_a_seed_is_refused_and_kept() {
-        let dir = scratch("junk");
+        let (_t, dir) = scratch("junk");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join(IDENTITY_FILE);
         let mut o = fs::OpenOptions::new();
@@ -217,17 +218,14 @@ mod tests {
         let err = load_or_create(&dir).unwrap_err();
         assert!(matches!(err, IdentityError::Refused(..)), "{err}");
         assert_eq!(fs::read(&file).unwrap(), b"my notes, not a key\n");
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
     fn two_directories_are_two_identities() {
-        let (a, b) = (scratch("two-a"), scratch("two-b"));
+        let ((_ta, a), (_tb, b)) = (scratch("two-a"), scratch("two-b"));
         assert_ne!(
             load_or_create(&a).unwrap().principal(),
             load_or_create(&b).unwrap().principal()
         );
-        let _ = fs::remove_dir_all(a);
-        let _ = fs::remove_dir_all(b);
     }
 }

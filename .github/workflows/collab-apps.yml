@@ -59,6 +59,11 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/collab-apps.yml'
+  # A new advisory against the collab locks lands with no change in this
+  # repository, so the `advisories` job runs on a schedule. The other jobs do
+  # not: nothing they read changes overnight.
+  schedule:
+    - cron: '57 5 * * *'
   workflow_dispatch:
 
 # A newer push to the same pull request supersedes the queued or running one. Main,
@@ -79,6 +84,7 @@ permissions:
 jobs:
   product:
     name: suite-collab and the default build graph
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -109,6 +115,7 @@ jobs:
 
   sidecar:
     name: collab/ workspace (check, tests, advisories)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -165,8 +172,33 @@ jobs:
           command: check advisories licenses
           arguments: --all-features --config deny.toml
 
+  # The two `cargo deny` steps of `sidecar`, alone and on the schedule: that job
+  # runs only when a collab path changes, and a new advisory changes no path.
+  advisories:
+    name: collab/ RustSec advisory gate (scheduled)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: cargo deny check advisories licenses (collab/Cargo.lock)
+        uses: EmbarkStudios/cargo-deny-action@v2.1.1
+        with:
+          manifest-path: collab/Cargo.toml
+          command: check advisories licenses
+          arguments: --all-features --config deny.toml
+      - name: cargo deny check advisories licenses (collab/headless/Cargo.lock)
+        uses: EmbarkStudios/cargo-deny-action@v2.1.1
+        with:
+          manifest-path: collab/headless/Cargo.toml
+          command: check advisories licenses
+          arguments: --all-features --config deny.toml
+
   letters-core:
     name: letters-core with the collab feature (clippy, nextest)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -231,6 +263,7 @@ jobs:
   # existing live-model tests with the feature on, since the feature changes apply_ops, undo and project.
   letters-ui:
     name: letters with the collab feature (clippy, buffer tests under a display)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -277,6 +310,7 @@ jobs:
   # rule (two live editors saving is not a conflict), at the protocol.
   letters-headless:
     name: two Letters replicas and two collabd processes through a real server
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -344,6 +378,7 @@ jobs:
 
   headless:
     name: two collabd processes and two Replicas through a real server
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
