@@ -1,0 +1,62 @@
+# Mandelbrot bridges e2e stack: Synapse + a mautrix-go bridgev2 dummy bridge.
+# Host ports: 8018 (Synapse, plain http), 29319 (bridge provisioning API).
+# Works with docker compose and podman-compose. See ../README.md.
+
+networks:
+  bridges:
+
+services:
+  homeserver:
+    image: ghcr.io/element-hq/synapse:latest
+    environment:
+      - SYNAPSE_CONFIG_PATH=/data/cfg/homeserver.yaml
+      - UID=0
+      - GID=0
+    volumes:
+      - ./synapse_tmp:/data:Z
+      - ./synapse/homeserver.yaml:/data/cfg/homeserver.yaml:Z
+      - ./synapse/dummybridge-registration.yaml:/data/cfg/dummybridge-registration.yaml:Z
+    networks:
+      - bridges
+
+  nginx:
+    image: docker.io/library/nginx:latest
+    security_opt:
+      - label=disable
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:Z
+      - ../tls/dev_tls_m.localhost.key:/root/ssl/key.pem:Z
+      - ../tls/dev_tls_m.localhost.crt:/root/ssl/cert.pem:Z
+    ports:
+      - "8018:80"
+    depends_on:
+      - homeserver
+    networks:
+      bridges:
+        aliases:
+          - synapse.m.localhost
+
+  daw-stub:
+    image: docker.io/library/python:3-alpine
+    command: ["python", "/stub.py"]
+    volumes:
+      - ./daw-stub/stub.py:/stub.py:ro,Z
+    networks:
+      - bridges
+
+  dummybridge:
+    build: ./bridge
+    environment:
+      # Trust the dev CA that signed the *.m.localhost certificate.
+      - SSL_CERT_FILE=/ca.crt
+    volumes:
+      - ../tls/dev_tls_local-ca.crt:/ca.crt:ro,Z
+      - ./bridge_tmp:/data:Z
+    depends_on:
+      - homeserver
+      - nginx
+      - daw-stub
+    ports:
+      - "29319:29319"
+    networks:
+      - bridges

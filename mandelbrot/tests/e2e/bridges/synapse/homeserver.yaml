@@ -1,0 +1,49 @@
+# Synapse for the bridges e2e stack. FOR TESTING ONLY.
+# server_name is reachable over https inside the compose network (nginx), as
+# the bridge validates OpenID tokens through the federation API.
+server_name: "synapse.m.localhost"
+public_baseurl: https://synapse.m.localhost/
+pid_file: /data/homeserver.pid
+
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    x_forwarded: true
+    resources:
+      - names: [client, federation, openid]
+        compress: false
+
+database:
+  name: sqlite3
+  args:
+    database: /data/homeserver.db
+
+media_store_path: /data/media_store
+signing_key_path: "/data/SERVERNAME.signing.key"
+
+trusted_key_servers: []
+suppress_key_server_warning: true
+ip_range_blacklist: []
+
+app_service_config_files:
+  - /data/cfg/dummybridge-registration.yaml
+
+enable_registration: true
+enable_registration_without_verification: true
+report_stats: false
+serve_server_wellknown: true
+
+rc_message:
+  per_second: 10
+  burst_count: 100
+rc_registration:
+  per_second: 10
+  burst_count: 50
+rc_login:
+  address:
+    per_second: 10
+    burst_count: 50
+  account:
+    per_second: 10
+    burst_count: 50
