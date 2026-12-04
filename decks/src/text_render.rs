@@ -568,6 +568,53 @@ mod tests {
         vec![Run { text: text.into(), style: RunStyle::default() }]
     }
 
+    fn lines_of(p: &Placed) -> Vec<String> {
+        let t = p.layout.text();
+        (0..p.layout.line_count())
+            .filter_map(|i| p.layout.line_readonly(i))
+            .map(|l| t[l.start_index() as usize..(l.start_index() + l.length()) as usize].to_string())
+            .collect()
+    }
+
+    /// A linked run breaks nowhere inside, as Impress lays out its link
+    /// field: a URL that doesn't fit after "See" starts the next line
+    /// whole, rather than breaking at its first hyphen or slash.
+    #[test]
+    fn a_linked_run_moves_to_the_next_line_whole() {
+        let link = RunStyle { link: Some("https://example.org/x".into()), ..Default::default() };
+        let url = "example.org/pupil-and-voice";
+        let runs = vec![
+            Run { text: "See ".into(), style: RunStyle::default() },
+            Run { text: url.into(), style: link },
+            Run { text: " end.".into(), style: RunStyle::default() },
+        ];
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let placed = place(&ctx(), &text, &runs, &body, (0.0, 0.0, 175.0, 200.0), 1.0, &desc());
+        let lines = lines_of(&placed[0]);
+        assert!(lines.iter().any(|l| l.contains(url)), "the link whole on one line: {lines:?}");
+        // Unlinked, the same text breaks inside it.
+        let plain = place(&ctx(), &text, &super::tests::runs(&text), &body, (0.0, 0.0, 175.0, 200.0), 1.0, &desc());
+        let plain_lines = lines_of(&plain[0]);
+        assert!(!plain_lines.iter().any(|l| l.contains(url)), "plain text breaks at its hyphens: {plain_lines:?}");
+    }
+
+    /// A link longer than its line still breaks, a character at a time,
+    /// as Impress breaks a field it can't fit: it never runs past the box.
+    #[test]
+    fn a_link_longer_than_its_line_still_breaks() {
+        let link = RunStyle { link: Some("https://example.org/x".into()), ..Default::default() };
+        let url = "https://www.gov.uk/government/publications/parent-pupil-and-learner-voice-omnibus-surveys";
+        let runs = vec![Run { text: "See ".into(), style: RunStyle::default() }, Run { text: url.into(), style: link }];
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let placed = place(&ctx(), &text, &runs, &body, (0.0, 0.0, 240.0, 300.0), 1.0, &desc());
+        let lines = lines_of(&placed[0]);
+        let (w, _) = placed[0].layout.pixel_size();
+        assert!(lines.len() > 2, "broken over lines: {lines:?}");
+        assert!(w <= 241, "within the box: {w}");
+    }
+
     /// A paragraph at 150% stands half a line further from the one before
     /// it, its first line included, as PowerPoint and Impress set it.
     #[test]
