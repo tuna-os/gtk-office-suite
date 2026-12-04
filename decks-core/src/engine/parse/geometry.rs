@@ -165,6 +165,8 @@ impl SlideScale {
         // half points alone, as a run a writer gave that size is.
         let cpt = (pt * 100.0).round().clamp(1.0, u32::MAX as f64) as u32;
         style.font_size_cpt = (!cpt.is_multiple_of(50)).then_some(cpt);
+        // Character spacing is a length beside the type: it scales with it.
+        style.letter_spacing_cpt = style.letter_spacing_cpt.map(|s| (f64::from(s) * k).round() as i32);
     }
 }
 

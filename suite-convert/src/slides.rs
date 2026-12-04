@@ -788,7 +788,8 @@ mod tests {
 
     #[test]
     fn a_readable_picture_is_drawn_and_compiles_into_the_pdf() {
-        let dir = std::env::temp_dir().join(format!("slides-pic-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.png");
         std::fs::write(&path, PNG).unwrap();
@@ -804,7 +805,8 @@ mod tests {
 
     #[test]
     fn the_same_picture_twice_is_served_once() {
-        let dir = std::env::temp_dir().join(format!("slides-pic2-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.png");
         std::fs::write(&path, PNG).unwrap();
@@ -817,7 +819,8 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_an_image_typst_reads_is_left_out_by_name() {
-        let dir = std::env::temp_dir().join(format!("slides-pic3-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("clip.mp4");
         std::fs::write(&path, b"\0\0\0\x18ftypmp42").unwrap();
@@ -834,7 +837,8 @@ mod tests {
         let plain = picture("p.png", 200.0, 100.0, &decks_core::engine::Crop::default());
         assert!(plain.starts_with("#box("), "{plain}");
         // And Typst takes it: a mirrored picture compiles into the PDF.
-        let dir = std::env::temp_dir().join(format!("slides-flip-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.png");
         std::fs::write(&path, PNG).unwrap();

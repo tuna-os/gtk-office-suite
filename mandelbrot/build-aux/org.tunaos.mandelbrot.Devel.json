@@ -23,7 +23,8 @@
         "append-path": "/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin",
         "prepend-ld-library-path": "/usr/lib/sdk/llvm22/lib",
         "env": {
-            "RUSTFLAGS": "-C link-arg=-fuse-ld=mold --cfg=ruma_identifiers_storage=\"Arc\""
+            "RUSTFLAGS": "-C link-arg=-fuse-ld=mold",
+            "CARGO_ENCODED_RUSTFLAGS": "-C\u001flink-arg=-fuse-ld=mold\u001f--cfg\u001fruma_identifiers_storage=\"Arc\""
         },
         "build-args": [
             "--share=network"

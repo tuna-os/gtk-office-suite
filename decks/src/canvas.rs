@@ -529,6 +529,13 @@ pub fn set_styled_text(
         // third of that size or lowered a quarter of it. Drawn full size, a data table's
         // superscript labels were too big for their boxes and wrapped
         // (dashboard-overpayment-project-2019's "CIRN / AC").
+        // Character spacing (pptx `spc`, hundredths of a point), at the
+        // drawing's scale as the size is: a title set 0.75 pt apart in
+        // PowerPoint was drawn tight and narrow (#1404).
+        if let Some(cpt) = run.style.letter_spacing_cpt.filter(|c| *c != 0) {
+            let px = f64::from(cpt) / 100.0 * scale * 96.0 / 72.0;
+            add(pango::AttrInt::new_letter_spacing((px * pango::SCALE as f64).round() as i32).into());
+        }
         let full = run.style.size_pt().map(|pt| pt * scale * 96.0 / 72.0 * pango::SCALE as f64).or_else(|| base_size(layout));
         match (run.style.vert_align, full) {
             (Some(v), Some(full)) => {
@@ -1970,7 +1977,8 @@ mod font_tests {
         });
         let slides = [slide(Some(7)), two];
         let masters = [master(7, "Sans")];
-        let dir = std::env::temp_dir().join(format!("decks-export-pdf-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("out.pdf");
         render_slides_pdf(&slides, &masters, &path).expect("export two slides");
@@ -1991,7 +1999,8 @@ mod font_tests {
         let mut hidden = slide(Some(7));
         hidden.hidden = true;
         let slides = [slide(Some(7)), hidden, slide(Some(7))];
-        let dir = std::env::temp_dir().join(format!("decks-export-pdf-hidden-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("out.pdf");
         render_slides_pdf(&slides, &[master(7, "Sans")], &path).expect("export");
@@ -2002,7 +2011,8 @@ mod font_tests {
 
     #[test]
     fn exporting_no_slides_is_an_error_not_an_empty_pdf() {
-        let dir = std::env::temp_dir().join(format!("decks-export-pdf-empty-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let err = render_slides_pdf(&[], &[master(7, "Sans")], &dir.join("out.pdf")).unwrap_err();
         assert!(err.contains("no slides"), "{err}");
@@ -2108,7 +2118,8 @@ mod font_tests {
     /// Half-transparent red must come out premultiplied, as Cairo expects.
     #[test]
     fn an_image_without_an_extension_still_loads() {
-        let dir = std::env::temp_dir().join(format!("decks-load-image-{}", std::process::id()));
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("picture"); // no extension
         let img = image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 128]));

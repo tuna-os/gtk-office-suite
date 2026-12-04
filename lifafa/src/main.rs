@@ -12,6 +12,7 @@ mod color;
 mod config;
 mod contacts;
 mod datefmt;
+mod dbus;
 mod desktop;
 mod encoding;
 mod http;

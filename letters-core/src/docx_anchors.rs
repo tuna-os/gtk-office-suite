@@ -168,8 +168,9 @@ pub(crate) fn placement(anchor: &str) -> ImageAnchor {
         } else {
             Wrap::None
         },
-        // Word's tight wrap follows its own wrap polygon, not read yet.
-        contour: false,
+        // Tight and through wrap follow the picture's outline. Word's own
+        // polygon is not kept: the page view traces the drawn pixels.
+        contour: ["<wp:wrapTight", "<wp:wrapThrough"].iter().any(|w| anchor.contains(w)),
         gap_emu: match (attr(anchor, "<wp:anchor", "distL"), attr(anchor, "<wp:anchor", "distR")) {
             (None, None) => None,
             (l, r) => {
@@ -186,9 +187,19 @@ pub(crate) fn placement(anchor: &str) -> ImageAnchor {
 pub(crate) const WORD_GAP_EMU: u32 = 114_300;
 
 /// An anchor's `wp:wrap*` element: how text flows around it.
-pub(crate) fn wrap_element(wrap: Wrap) -> &'static str {
+///
+/// A contour wrap is written as `wp:wrapTight` with a polygon around the
+/// picture's box, which Word requires; Word then wraps to the box until the
+/// user edits the points.
+pub(crate) fn wrap_element(wrap: Wrap, contour: bool) -> &'static str {
     match wrap {
         Wrap::None => "<wp:wrapNone/>",
+        Wrap::Parallel if contour => concat!(
+            "<wp:wrapTight wrapText=\"bothSides\"><wp:wrapPolygon edited=\"0\">",
+            "<wp:start x=\"0\" y=\"0\"/><wp:lineTo x=\"0\" y=\"21600\"/>",
+            "<wp:lineTo x=\"21600\" y=\"21600\"/><wp:lineTo x=\"21600\" y=\"0\"/>",
+            "<wp:lineTo x=\"0\" y=\"0\"/></wp:wrapPolygon></wp:wrapTight>"
+        ),
         Wrap::Parallel => "<wp:wrapSquare wrapText=\"bothSides\"/>",
         Wrap::TopBottom => "<wp:wrapTopAndBottom/>",
     }
@@ -270,7 +281,7 @@ pub fn float(document_xml: &str, floating: &[(String, String, ImageAnchor)], fir
             position(anchor.x_emu, anchor.h_align, ["left", "center", "right"]),
             frame(anchor.v_from, "paragraph"),
             position(anchor.y_emu, anchor.v_align, ["top", "center", "bottom"]),
-            wrap_element(anchor.wrap),
+            wrap_element(anchor.wrap, anchor.contour),
             xml_attr(alt),
         ));
     }
@@ -316,11 +327,25 @@ pub fn header_footer_part(is_header: bool, text: &str, pictures: &[crate::model:
     // it ahead of that line.
     let mut boxes = String::new();
     let mut first = true;
+    let mut ends_in_table = false;
     for (k, text) in text.split('\n').enumerate() {
         let own = lines.get(k);
         if let Some((line, float)) = own.and_then(|l| l.float.map(|f| (l, f))) {
             boxes.push_str(&text_box(text, line, float, page_w_pt, 9900 + k));
             continue;
+        }
+        // A line set in a table cell is a one-row table of one column:
+        // its indent and width put the text where it was.
+        let cell = own.and_then(|l| l.cell).filter(|c| c.left_pt.is_finite() && c.width_pt.is_finite() && c.left_pt >= 0.0 && c.width_pt > 0.0);
+        if let Some(c) = cell {
+            let tw = |pt: f64| (pt * 20.0).round() as i64;
+            body.push_str(&format!(
+                "<w:tbl><w:tblPr><w:tblW w:w=\"{w}\" w:type=\"dxa\"/><w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/><w:tblLayout w:type=\"fixed\"/>\
+                 <w:tblCellMar><w:left w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"0\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr>\
+                 <w:tblGrid><w:gridCol w:w=\"{w}\"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/></w:tcPr>",
+                w = tw(c.width_pt),
+                ind = tw(c.left_pt),
+            ));
         }
         body.push_str("<w:p>");
         body.push_str(&line_properties(own.map_or(alignment, |l| l.alignment), own.map_or(&[], |l| l.tab_stops.as_slice()), own));
@@ -330,9 +355,18 @@ pub fn header_footer_part(is_header: bool, text: &str, pictures: &[crate::model:
         body.push_str(&std::mem::take(&mut boxes));
         body.push_str(&line_runs(text, own.map(|l| &l.look)));
         body.push_str("</w:p>");
+        if cell.is_some() {
+            body.push_str("</w:tc></w:tr></w:tbl>");
+            ends_in_table = true;
+        } else {
+            ends_in_table = false;
+        }
     }
     if !boxes.is_empty() || first {
         body.push_str(&format!("<w:p>{}{boxes}</w:p>", if first { drawings.as_str() } else { "" }));
+    } else if ends_in_table {
+        // A part ends in a paragraph, which reading does not take as a line.
+        body.push_str("<w:p/>");
     }
     let tag = if is_header { "w:hdr" } else { "w:ftr" };
     let xml = format!(
@@ -368,7 +402,11 @@ fn text_box(text: &str, line: &crate::model::HfLine, float: crate::model::HfFloa
         _ => "left",
     };
     let size_pt = line.look.font_size_hp.map_or(12.0, |hp| f64::from(hp) / 2.0);
-    let (cx, cy) = (emu(page_w_pt), emu(size_pt * 1.25) + t_ins + b_ins);
+    // A box that keeps its width is that wide, its text set in it by its
+    // own alignment; any other spans the page.
+    let boxed = line.float_width_pt.filter(|w| w.is_finite() && *w > 0.0);
+    let (cx, cy) = (emu(boxed.unwrap_or(page_w_pt)), emu(size_pt * 1.25) + t_ins + b_ins);
+    let text_align = if boxed.is_some() { line.float_text_alignment } else { line.alignment };
     format!(
         "<w:r><mc:AlternateContent><mc:Choice Requires=\"wps\"><w:drawing>\
          <wp:anchor distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" simplePos=\"0\" relativeHeight=\"{id}\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\">\
@@ -381,7 +419,7 @@ fn text_box(text: &str, line: &crate::model::HfLine, float: crate::model::HfFloa
          <wps:txbx><w:txbxContent><w:p>{props}{runs}</w:p></w:txbxContent></wps:txbx>\
          <wps:bodyPr rot=\"0\" vert=\"horz\" wrap=\"square\" lIns=\"0\" tIns=\"{t_ins}\" rIns=\"0\" bIns=\"{b_ins}\" anchor=\"{anchor}\"><a:noAutofit/></wps:bodyPr>\
          </wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice></mc:AlternateContent></w:r>",
-        props = line_properties(line.alignment, &line.tab_stops, Some(line)),
+        props = line_properties(text_align, &line.tab_stops, Some(line)),
         runs = line_runs(text, Some(&line.look)),
     )
 }
@@ -578,5 +616,17 @@ mod tests {
         assert!(out.contains(r#"<wp:extent cx="100" cy="50"/><wp:wrapNone/><wp:docPr id="9001" name="Picture 9001" descr="Ofsted &quot;logo&quot;"/>"#), "{out}");
         assert_eq!(out.matches("<wp:inline").count(), 1, "the other picture stays inline: {out}");
         assert_eq!(placements(&out).get_mut("rId9").and_then(|q| q.pop_front()), Some(anchor));
+    }
+
+    /// Word's tight wrap reads as contour wrap and writes back as one.
+    #[test]
+    fn tight_wrap_is_contour_wrap() {
+        let tight = r#"<wp:anchor><wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/></wp:wrapPolygon></wp:wrapTight></wp:anchor>"#;
+        let a = placement(tight);
+        assert_eq!((a.wrap, a.contour), (Wrap::Parallel, true));
+        assert!(!placement(r#"<wp:anchor><wp:wrapSquare wrapText="bothSides"/></wp:anchor>"#).contour);
+        let written = format!("<wp:anchor>{}</wp:anchor>", wrap_element(Wrap::Parallel, true));
+        assert!(placement(&written).contour, "written back as contour");
+        assert!(wrap_element(Wrap::Parallel, false).starts_with("<wp:wrapSquare"));
     }
 }

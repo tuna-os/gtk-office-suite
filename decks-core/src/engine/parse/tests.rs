@@ -63,8 +63,8 @@ fn test_pptx_roundtrip() {
         rotation: 0.0,
     });
 
-    let temp_dir = std::env::temp_dir();
-    let path = temp_dir.join("test_deck.pptx");
+    let temp_dir = tempfile::tempdir().unwrap();
+    let path = temp_dir.path().join("test_deck.pptx");
     let path_str = path.to_string_lossy();
 
     // Write
