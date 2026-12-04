@@ -1543,6 +1543,8 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
     // rule higher than Writer's, and a page of tables gained the room for
     // a line LibreOffice moves to the next page.
     flow.y += rule_pt;
+    // Whether the table opens a page or column on its own.
+    let opens_page = flow.column_is_empty() && !(flow.pages.len() == 1 && flow.column == 0);
 
     let mut tall: Vec<Tall> = Vec::new();
     // The heading rows Word and Writer repeat at the top of each page the
@@ -1560,7 +1562,7 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
         // A row a merged cell runs on into, when that cell ran past the
         // foot of this page, goes on with it on the next page.
         if tall.iter().any(|t| t.carry.is_some() && t.last_row >= row && (t.page, t.column) == (flow.pages.len(), flow.column)) && !flow.column_is_empty() {
-            break_table(flow, header);
+            break_table(flow, header, 0.0);
         }
         // Shape each cell of the row (a cell may hold several paragraphs).
         let mut row_cells: Vec<(u32, f64, Vec<CellParagraph>)> = Vec::new();
@@ -1628,7 +1630,7 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
         // content runs past it, as Word clips it), and moves whole.
         if let Some(h) = file_h.filter(|h| h.exact) {
             if flow.y + h.pt > flow.bottom() && !flow.column_is_empty() {
-                break_table(flow, header);
+                break_table(flow, header, rule_pt);
             }
             let top = flow.y;
             let x0 = flow.column_x();
@@ -1651,13 +1653,13 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
         // the next. A minimum height (an answer box) is made up by the
         // last piece. Moved whole, a tall row left a page of blank space
         // before it and a row taller than a page ran off its foot.
-        let slices: Vec<Vec<Slice>> = row_cells.iter().map(|(_, _, paras)| cell_slices(doc, paras, &pad)).collect();
+        let mut slices: Vec<Vec<Slice>> = row_cells.iter().map(|(_, _, paras)| cell_slices(doc, paras, &pad)).collect();
         // A row kept on one page that does not fit what is left of this
         // one starts the next, unless it is taller than a page.
         if doc.table_whole_rows.get(&first.table).is_some_and(|w| w.contains(&row)) && !flow.column_is_empty() {
             let need = slices.iter().map(|c| c.iter().map(Slice::height).sum::<f64>()).fold(0.0, f64::max).max(file_h.map_or(0.0, |h| h.pt)) + rule_pt;
             if flow.y + need > flow.bottom() + 1e-6 && need <= flow.bottom() - flow.top() {
-                break_table(flow, header);
+                break_table(flow, header, rule_pt);
             }
         }
         // A row whose minimum height does not fit what is left of the page
@@ -1666,7 +1668,12 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
         // where 90pt was left on page 2 (#1930). One that fits splits as
         // usual, and one taller than a page splits from where it is.
         if file_h.is_some_and(|h| flow.y + h.pt + rule_pt > flow.bottom() + 1e-6 && h.pt + rule_pt <= flow.bottom() - flow.top()) && !flow.column_is_empty() {
-            break_table(flow, header);
+            break_table(flow, header, rule_pt);
+        }
+        // A table that opens a page or column drops its first row's space
+        // before there, as a paragraph does at the top of a page.
+        if row == 0 && opens_page {
+            drop_first_space(&mut slices);
         }
         let mut next = vec![0usize; slices.len()];
         // A merged cell that ends here needs the row to reach the end of
@@ -1746,7 +1753,16 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 takes.iter().zip(&next).any(|((n, _), from)| n > from)
             };
             if !done && !placed_any && !flow.column_is_empty() {
-                break_table(flow, header);
+                break_table(flow, header, rule_pt);
+                // A row none of whose lines fit goes on at the top of the
+                // next page as text that flowed there, without its space
+                // before, as a paragraph does: Writer set the form's
+                // "3. Legal" row at its rule on page 2, not 4.5pt lower
+                // (#2655). A row moved whole by its height or because it
+                // may not split keeps its space (pages 3 and 6 there).
+                if first_piece {
+                    drop_first_space(&mut slices);
+                }
                 continue;
             }
             // A line taller than a whole page goes where it is anyway.
@@ -1802,7 +1818,9 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
             if done && min_left <= 0.5 {
                 break;
             }
-            break_table(flow, header);
+            // A row split here goes on at the page's top as it was (no rule
+            // measured for a continued cell yet: `a_tall_row_splits_across_pages`).
+            break_table(flow, header, 0.0);
         }
         close_tall(flow, doc, &mut tall, first.table, row, &col_x, pad.left_pt);
     }
@@ -1855,9 +1873,16 @@ fn capture_header(flow: &Flow, cells: &[(usize, crate::model::TableCell)], table
 /// rows at the top there. The column still counts as empty after them, so
 /// a row that does not fit under the heading is placed anyway rather than
 /// moved on again.
-fn break_table(flow: &mut Flow, header: Option<&Header>) {
+fn break_table(flow: &mut Flow, header: Option<&Header>, rule_pt: f64) {
     flow.next_column();
-    let Some(h) = header else { return };
+    // The rows go on below the table's top rule, as Writer draws it again
+    // over the first row on each page the table runs onto: without it the
+    // Crime Supervisor form's rows continued 1.5pt (its double rule) high
+    // on every page after the first (#2655).
+    let Some(h) = header else {
+        flow.y += rule_pt;
+        return;
+    };
     let top = flow.y + h.rule_pt;
     let (dx, dy) = (flow.column_x() - h.x, top - h.top);
     for item in &h.items {
@@ -1977,6 +2002,16 @@ impl Slice {
 
 /// A cell's content as the steps it is laid down in, inside the cell's
 /// top and bottom padding.
+/// Take away the space before each cell's first paragraph (the gap after
+/// its top padding), for a row at the top of a page.
+fn drop_first_space(cells: &mut [Vec<Slice>]) {
+    for cell in cells {
+        if let Some(Slice::Gap(g)) = cell.get_mut(1) {
+            *g = 0.0;
+        }
+    }
+}
+
 fn cell_slices(doc: &Document, paras: &[CellParagraph], pad: &crate::model::CellPadding) -> Vec<Slice> {
     let mut out = vec![Slice::Gap(pad.top_pt)];
     // Between two paragraphs of a cell the space is as in the body
