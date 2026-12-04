@@ -410,6 +410,11 @@ pub(super) fn master_shapes(
                                 // One line of the text per `a:p`, in order.
                                 let lines: Vec<usize> = (0..text.split('\n').count()).collect();
                                 let body = texts.get(p.sp_index).map(|t| t.body_for(&lines)).unwrap_or_default();
+                                // Sizes onto the model's slide, as a slide's
+                                // text box takes them: a 13.33-inch deck's
+                                // master slide number at 16 pt was drawn a
+                                // third larger than the slide's own 16 pt
+                                // footer beside it.
                                 shapes.push(SlideObject::TextBox {
                                     text,
                                     x: p.x,
@@ -417,8 +422,8 @@ pub(super) fn master_shapes(
                                     w: p.w,
                                     h: p.h,
                                     rotation: p.rotation,
-                                    runs: p.runs,
-                                    body,
+                                    runs: scale.text_runs(&p.runs),
+                                    body: scale.text_body(body),
                                 });
                             } else {
                                 let paint = paints.get(p.sp_index).cloned().unwrap_or_default();

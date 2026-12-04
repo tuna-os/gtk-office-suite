@@ -19,6 +19,7 @@
 
 ### Tables
 - A spreadsheet number style that shows positives and negatives its own way and has no rule for zero now leaves zero blank, as LibreOffice does, instead of showing the style's dash; text in such a cell shows as itself.
+- Rows in an Excel sheet that sets its own default row height grow to show wrapped text on open, as in Excel and LibreOffice, instead of cutting a multi-line cell to one line.
 - Insert Pivot Table… (cell menu and command palette) makes a pivot table from the selected table: rows by one field, optionally columns by another, and a value summarized by sum, count, average, min or max. It is written where Place At says, two columns to the right by default, as one undo step. Refresh Pivot Tables (cell menu and command palette) rewrites the sheet's pivot tables from their sources after the data changes, as one undo step. Results save as values; the pivot itself is not kept on save, and the save warning says so (#1657).
 - A cell reference past the last column (XFD) or row, or long enough to overflow, is now rejected instead of crashing or wrapping to a wrong cell, whether typed in the name box or read from a chart or conditional-format range in a file (#1988).
 - Print scale and fit-to-page are read from XLSX and kept on save. They used to be dropped, so a sheet set to print at 46% or one page wide saved back at 100%.
@@ -31,6 +32,7 @@
 ### Decks
 - A text box that opens on an empty line sized by its break (`a:br` with its own size) draws that line at the break's size, as Impress does. The cover title of the HR policies deck opens on a 40pt break over 54pt text and sat 15pt low.
 - Charts read more of a file's layout: a line break in a chart's title starts a new line, a legend keeps its own text colour and its place below a pie (which then fills the width), and a data label drawn from a cell range shows that range's text instead of "[CELLRANGE]". Each is saved back.
+- Text on a slide master or layout (a slide number, a footer label) is drawn at its own size on widescreen decks, instead of a third too large, and no longer grows each time such a deck is saved.
 - PowerPoint groups that are rotated or flipped open where PowerPoint draws them, instead of upright and unflipped. Decks has no group object yet, so saving a deck that had groups now warns that its shapes will be saved ungrouped.
 - Undo keeps the last 200 steps. A long editing session used to keep every step it ever made, whole slides included, so memory grew for as long as the window stayed open (#1993).
 - Links on slide text to a web or mail address survive opening and saving, in PowerPoint and ODF files and in table cells. They used to be dropped on save, with a warning. Jumps to another slide, click actions and links on a whole shape still warn before a save drops them (#1998).
