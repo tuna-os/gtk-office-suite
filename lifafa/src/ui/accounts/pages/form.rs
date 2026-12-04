@@ -40,6 +40,10 @@ pub(in crate::ui::accounts) struct EditorForm {
     pub(in crate::ui::accounts) oauth_token_url_row: adw::EntryRow,
     pub(in crate::ui::accounts) oauth_scope_row: adw::EntryRow,
     pub(in crate::ui::accounts) ms_advanced: adw::ExpanderRow,
+    /// Which app registration the Microsoft sign-in borrows: row 0 is Hylki's
+    /// own (Graph); the rest are [`crate::services::oauth::MICROSOFT_COMPAT`],
+    /// trusted clients for a tenant that blocks Hylki (IMAP/SMTP, #329).
+    pub(in crate::ui::accounts) ms_signin_app: adw::ComboRow,
     pub(in crate::ui::accounts) ms_client_row: adw::EntryRow,
     pub(in crate::ui::accounts) ms_tenant_row: adw::EntryRow,
     pub(in crate::ui::accounts) ms_scopes_row: adw::EntryRow,
@@ -314,6 +318,26 @@ impl EditorForm {
         ms_advanced.set_title(&i18n("Advanced"));
         ms_advanced.set_subtitle(&i18n("Sign in with another app registration"));
         ms_advanced.set_visible(false);
+        // The sign-in app chooser (#329): Hylki's own registration, or a
+        // trusted client the tenant allows when it refuses Hylki. Picking a
+        // trusted client switches the account to IMAP/SMTP over XOAUTH2.
+        let ms_signin_app = adw::ComboRow::default();
+        ms_signin_app.set_title(&i18n("Sign-in app"));
+        ms_signin_app.set_subtitle(&i18n("Use a client your organization allows"));
+        let mut signin_apps = vec![i18n("Hylki (Microsoft 365, Graph)")];
+        signin_apps.extend(
+            crate::services::oauth::MICROSOFT_COMPAT
+                .iter()
+                .map(|c| i18n(c.label)),
+        );
+        let signin_refs: Vec<&str> = signin_apps.iter().map(String::as_str).collect();
+        ms_signin_app.set_model(Some(&gtk::StringList::new(&signin_refs)));
+        {
+            let sender = sender.clone();
+            ms_signin_app
+                .connect_selected_notify(move |_| sender.input(AccountsInput::SignInAppChanged));
+        }
+        ms_advanced.add_row(&ms_signin_app);
         let ms_client_row = adw::EntryRow::default();
         ms_client_row.set_title(&i18n("Client ID"));
         ms_advanced.add_row(&ms_client_row);
@@ -1005,6 +1029,7 @@ impl EditorForm {
             oauth_token_url_row,
             oauth_scope_row,
             ms_advanced,
+            ms_signin_app,
             ms_client_row,
             ms_tenant_row,
             ms_scopes_row,

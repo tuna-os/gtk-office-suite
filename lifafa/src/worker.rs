@@ -63,7 +63,7 @@ pub(crate) use compose::editable::editable_from_raw;
 pub(crate) use compose::recipients::{
     clean_recipient_field, format_recipient, invalid_recipient, parse_recipients,
 };
-pub(crate) use conn_test::{test_alias_smtp_blocking, test_connection_blocking, ConnTest};
+pub(crate) use conn_test::{basic_auth_disabled, test_alias_smtp_blocking, test_connection_blocking, ConnTest};
 pub(crate) use folders::folder_order;
 pub(crate) use folders::{chip_counts_all, snoozed_counts};
 use graph::run_graph;

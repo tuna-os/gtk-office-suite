@@ -13,10 +13,13 @@
 use serde::Deserialize;
 
 use crate::config::OAuthSettings;
+use crate::i18n::i18n_noop;
 
+mod device;
 mod flow;
 mod tokens;
 
+pub(crate) use device::{device_authorize, device_poll};
 pub(crate) use flow::{microsoft_prompt, open_uri, run_flow, run_flow_as, Authorization};
 pub(crate) use tokens::{
     exchange_code, microsoft_whoami, refresh_access_token, refresh_access_token_as,
@@ -132,6 +135,100 @@ pub(crate) const MICROSOFT_LABEL_SCOPES: [&str; 1] =
 
 /// Every scope Hylki adds to its own sign-in on request.
 const MICROSOFT_EXTRA_SCOPES: [&[&str]; 2] = [&MICROSOFT_DIRECTORY_SCOPES, &MICROSOFT_LABEL_SCOPES];
+
+/// The OAuth scopes for reaching a Microsoft 365 mailbox over IMAP and SMTP
+/// with XOAUTH2, as against the Graph scopes Hylki's own sign-in asks for
+/// (see the "microsoft" preset). A tenant that has switched Basic
+/// authentication off — the usual Microsoft 365 posture, which answers an
+/// IMAP/SMTP password sign-in with "Basic authentication is disabled" — but
+/// has left the IMAP and SMTP protocols themselves on still accepts a token
+/// carrying these over XOAUTH2. `offline_access` is what yields a refresh
+/// token.
+pub(crate) const MICROSOFT_IMAP_SCOPES: &str = "https://outlook.office.com/IMAP.AccessAsUser.All \
+     https://outlook.office.com/SMTP.Send offline_access";
+
+/// A Microsoft client a tenant may trust when it refuses Hylki's own app
+/// registration (#329 covers the refusal; this is the way through it).
+/// Signing in as one of these is how DavMail, aerc and Thunderbird reach a
+/// locked-down tenant — the client is one the organization already allows,
+/// and the token it returns is scoped for IMAP/SMTP, not Graph, so the
+/// account runs as a plain IMAP account against `outlook.office365.com`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CompatClient {
+    /// Stable key, stored in nothing (the client ID identifies it) but used
+    /// by the chooser.
+    pub(crate) key: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) client_id: &'static str,
+    /// Sign in with the device-code flow (RFC 8628: a short code typed at a
+    /// Microsoft URL) rather than the browser redirect. A first-party client
+    /// registers no loopback redirect for Hylki's listener to catch, and a
+    /// tenant that blocks the redirect flow may still allow device code.
+    pub(crate) device_code: bool,
+}
+
+/// The trusted clients the Microsoft sign-in can borrow, in the order the
+/// chooser shows them: the first-party Microsoft one first, as it is the one
+/// a tenant that "allows the Outlook app" allows.
+pub(crate) const MICROSOFT_COMPAT: [CompatClient; 2] = [
+    CompatClient {
+        key: "outlook",
+        label: i18n_noop("Microsoft Outlook (device code)"),
+        // Microsoft's own first-party Office/Outlook public client. DavMail
+        // uses it as the last resort for tenants that block every other app;
+        // paired here with device code, since it registers no loopback
+        // redirect.
+        client_id: "d3590ed6-52b3-4102-aeff-aad2292ab01c",
+        device_code: true,
+    },
+    CompatClient {
+        key: "thunderbird",
+        label: i18n_noop("Thunderbird (browser)"),
+        // Thunderbird's public Azure app, widely allow-listed and registered
+        // for the `http://localhost` loopback Hylki's redirect flow uses.
+        client_id: "9e5f94bc-e8a4-4e73-b8be-63364c29d753",
+        device_code: false,
+    },
+];
+
+/// The compat client with this key, if any.
+pub(crate) fn compat_client(key: &str) -> Option<CompatClient> {
+    MICROSOFT_COMPAT.iter().copied().find(|c| c.key == key)
+}
+
+/// The compat client an account's settings were built with, recognised by
+/// its client ID — so re-opening the account shows the right chooser row.
+pub(crate) fn compat_of(settings: &OAuthSettings) -> Option<CompatClient> {
+    if !settings.token_url.contains("microsoftonline") {
+        return None;
+    }
+    MICROSOFT_COMPAT
+        .iter()
+        .copied()
+        .find(|c| c.client_id == settings.client_id)
+}
+
+/// Build a Microsoft IMAP/SMTP sign-in with a trusted `client`. Keeps the
+/// `common` tenant unless `tenant` names another (as the Advanced row does),
+/// and asks for the IMAP/SMTP scopes rather than Graph.
+pub(crate) fn microsoft_compat(settings: &mut OAuthSettings, client: &CompatClient, tenant: &str) {
+    let p = preset("microsoft").expect("the microsoft preset is built in");
+    settings.auth_url = p.auth_url.to_string();
+    settings.token_url = p.token_url.to_string();
+    settings.client_id = client.client_id.to_string();
+    settings.client_secret = String::new();
+    settings.scopes = MICROSOFT_IMAP_SCOPES.to_string();
+    settings.redirect_uri = String::new();
+    let tenant = tenant.trim().trim_matches('/');
+    if !tenant.is_empty() && !tenant.contains(['/', '?', '#', ' ']) {
+        settings.auth_url = settings
+            .auth_url
+            .replacen("/common/", &format!("/{tenant}/"), 1);
+        settings.token_url = settings
+            .token_url
+            .replacen("/common/", &format!("/{tenant}/"), 1);
+    }
+}
 
 /// Whether `scope` is the scope `full`, written out or as Graph's short
 /// name, the way the Advanced row takes them.
@@ -348,6 +445,37 @@ fn creds_from_file(provider: &str) -> Option<(String, String)> {
 mod tests {
 
     use super::*;
+
+    #[test]
+    fn a_compat_client_signs_in_for_imap_not_graph() {
+        let outlook = compat_client("outlook").expect("the outlook compat client");
+        assert!(outlook.device_code);
+        let mut s = OAuthSettings {
+            client_id: MICROSOFT_CLIENT_ID.into(),
+            ..Default::default()
+        };
+        microsoft_compat(&mut s, &outlook, "contoso.onmicrosoft.com");
+        assert_eq!(s.client_id, "d3590ed6-52b3-4102-aeff-aad2292ab01c");
+        assert!(s.client_secret.is_empty());
+        // IMAP/SMTP scopes, not Graph.
+        assert!(s.scopes.contains("IMAP.AccessAsUser.All"));
+        assert!(s.scopes.contains("SMTP.Send"));
+        assert!(s.scopes.contains("offline_access"));
+        assert!(!s.scopes.contains("graph.microsoft.com"));
+        // The tenant is threaded into both endpoints.
+        assert!(s.auth_url.contains("/contoso.onmicrosoft.com/"), "{}", s.auth_url);
+        assert!(s.token_url.contains("/contoso.onmicrosoft.com/"), "{}", s.token_url);
+        // It reads back as the same compat client from its settings.
+        assert_eq!(compat_of(&s), Some(outlook));
+        // Thunderbird goes through the browser redirect, not device code.
+        let tb = compat_client("thunderbird").expect("the thunderbird compat client");
+        assert!(!tb.device_code);
+        let mut s2 = OAuthSettings::default();
+        microsoft_compat(&mut s2, &tb, "");
+        assert!(s2.auth_url.contains("/common/"));
+        assert_eq!(compat_of(&s2), Some(tb));
+        assert_eq!(compat_client("nope"), None);
+    }
 
     /// #329: Evolution's app registration, typed into the Advanced rows.
     #[test]
