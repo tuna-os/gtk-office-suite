@@ -128,7 +128,8 @@ fn a_layout_hiding_the_masters_shapes_keeps_that_in_pptx() {
     let mut flagged = 0;
     for i in 0..zip.len() {
         let mut f = zip.by_index(i).unwrap();
-        if f.name().starts_with("ppt/slideLayouts/slideLayout") && f.name().ends_with(".xml") {
+        let name = f.name().unwrap().into_owned();
+        if name.starts_with("ppt/slideLayouts/slideLayout") && name.ends_with(".xml") {
             let mut s = String::new();
             std::io::Read::read_to_string(&mut f, &mut s).unwrap();
             if s.contains("showMasterSp=\"0\"") {
