@@ -274,18 +274,30 @@ pub fn shrink_font_to_fit(inner_h: f64, measure: &mut dyn FnMut(f64) -> f64) -> 
 /// height is measured `allowance` shorter (Impress's 0.5 mm), so text that
 /// overflows by less than that is not shrunk.
 ///
+/// A file that keeps its type at full size and only closes the line
+/// spacing (`normAutofit lnSpcReduction` with no `fontScale`) keeps that,
+/// when the text fits so: Impress drew the backlog deck's 22 pt bullets at
+/// 22 pt with their lines 10% closer, where the search below, which never
+/// tries the full size with closer lines, shrank them to 21 pt (#2689).
+///
 /// `measure` lays the text out at a font scale and line-spacing reduction
 /// and returns its height in the units of `inner_h`. Unlike
 /// [`shrink_font_to_fit`], which scales the font alone, this settles on the
 /// sizes Impress draws: on a title with a trailing break Impress keeps
 /// 39 pt (88.5% of 44 pt) and closes the spacing, where scaling the font
 /// alone took it to 33 pt.
-pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, measure: &mut dyn FnMut(Autofit) -> f64) -> Autofit {
+pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, stored: Option<Autofit>, measure: &mut dyn FnMut(Autofit) -> f64) -> Autofit {
     let fit_of = |h: f64| if h - allowance > 0.0 { inner_h / (h - allowance) } else { f64::INFINITY };
     let full = Autofit { font_scale: 1.0, line_reduction: 0.0 };
     let first = fit_of(measure(full));
     if first >= 1.0 {
         return full;
+    }
+    if let Some(kept) = stored.filter(|a| a.font_scale >= 0.999 && a.line_reduction > 0.0 && a.line_reduction <= 0.2) {
+        let kept = Autofit { font_scale: 1.0, ..kept };
+        if fit_of(measure(kept)) >= 1.0 {
+            return kept;
+        }
     }
     let (mut lo, mut hi) = (0.0_f64, 100.0_f64);
     let (mut best, mut best_fit) = (Autofit { font_scale: 0.01, line_reduction: 0.0 }, first);
@@ -642,12 +654,12 @@ mod tests {
     fn the_fit_closes_the_spacing_as_impress_does() {
         let measured = [(6, 19, 0.0), (8, 14, 0.0), (10, 11, 0.0), (12, 10, 0.1), (13, 9, 0.1), (14, 9, 0.1)];
         for (n, size, reduction) in measured {
-            let got = fit_like_impress(136.8, 1.417, Some(20.0), &mut |a| n as f64 * (20.0 * a.font_scale).round() * 1.2 * (1.0 - a.line_reduction));
+            let got = fit_like_impress(136.8, 1.417, Some(20.0), None, &mut |a| n as f64 * (20.0 * a.font_scale).round() * 1.2 * (1.0 - a.line_reduction));
             assert_eq!((20.0 * got.font_scale).round() as u32, size, "{n} paragraphs: {got:?}");
             assert!((got.line_reduction - reduction).abs() < 1e-9, "{n} paragraphs: {got:?}");
         }
         // Text that fits keeps its sizes and spacing.
-        let fits = fit_like_impress(136.8, 1.417, Some(20.0), &mut |a| 5.0 * 20.0 * a.font_scale * 1.2);
+        let fits = fit_like_impress(136.8, 1.417, Some(20.0), None, &mut |a| 5.0 * 20.0 * a.font_scale * 1.2);
         assert!(fits.is_identity());
     }
 
@@ -660,7 +672,7 @@ mod tests {
     fn the_fit_shrinks_type_in_whole_points() {
         let measured = [(110.0, 32), (115.0, 33), (120.0, 35), (125.0, 36), (130.0, 38), (135.0, 39), (140.0, 41), (145.0, 42), (150.0, 44)];
         for (box_h, size) in measured {
-            let got = fit_like_impress(box_h - 7.2, 1.417, Some(44.0), &mut |a| 3.0 * 1.2 * 44.0 * a.font_scale * (0.9 - a.line_reduction));
+            let got = fit_like_impress(box_h - 7.2, 1.417, Some(44.0), None, &mut |a| 3.0 * 1.2 * 44.0 * a.font_scale * (0.9 - a.line_reduction));
             assert_eq!((44.0 * got.font_scale).round() as u32, size, "a {box_h} pt box: {got:?}");
         }
     }
@@ -673,10 +685,26 @@ mod tests {
     /// 19 pt at 90% in LibreOffice, is the one this search answers
     /// otherwise, so it is left out.
     #[test]
+    fn a_files_spacing_only_fit_is_kept_when_it_fits() {
+        // Five 22 pt lines at 1.2 that overflow a 128 pt box at full
+        // spacing (132 pt) but fit with it 10% closer (118.8 pt).
+        let mut measure = |a: Autofit| 5.0 * 22.0 * a.font_scale * 1.2 * (1.0 - a.line_reduction);
+        let stored = Autofit { font_scale: 1.0, line_reduction: 0.1 };
+        let got = fit_like_impress(128.0, 1.417, Some(22.0), Some(stored), &mut measure);
+        assert_eq!(got, stored, "full size, lines 10% closer");
+        // Without it the search shrinks the type.
+        let searched = fit_like_impress(128.0, 1.417, Some(22.0), None, &mut measure);
+        assert!(searched.font_scale < 1.0, "{searched:?}");
+        // A stored fit that no longer fits is searched past.
+        let tight = fit_like_impress(100.0, 1.417, Some(22.0), Some(stored), &mut measure);
+        assert!(tight.font_scale < 1.0, "{tight:?}");
+    }
+
+    #[test]
     fn the_fit_keeps_impress_s_spacing_and_size() {
         let measured = [(80.0, 15, 0.2), (85.0, 13, 0.0), (90.0, 14, 0.0), (95.0, 14, 0.0), (100.0, 17, 0.1), (105.0, 16, 0.0), (115.0, 18, 0.0), (120.0, 19, 0.0), (125.0, 19, 0.0), (130.0, 20, 0.0), (135.0, 20, 0.0)];
         for (box_h, size, reduction) in measured {
-            let got = fit_like_impress(box_h - 7.2, 1.417, Some(20.0), &mut |a| 5.0 * 1.2 * 20.0 * a.font_scale * (1.0 - a.line_reduction));
+            let got = fit_like_impress(box_h - 7.2, 1.417, Some(20.0), None, &mut |a| 5.0 * 1.2 * 20.0 * a.font_scale * (1.0 - a.line_reduction));
             assert_eq!(((20.0 * got.font_scale).round() as u32, (got.line_reduction * 10.0).round() as u32), (size, (reduction * 10.0_f64).round() as u32), "a {box_h} pt box: {got:?}");
         }
     }
