@@ -388,7 +388,7 @@ fn live_group() {
     };
     super::save_group(&book, super::GroupFormat::Apple, None, edit).unwrap();
     let dest = super::factory_dest().unwrap();
-    let conn = zbus::blocking::Connection::session().unwrap();
+    let conn = crate::dbus::Connection::session().unwrap();
     let (bus, path) = super::open_book(&conn, &dest, &book).unwrap();
     let find = |q: String| super::book_get_uids(&conn, &bus, &path, &q).unwrap();
     let group_uid = find(format!("(is \"full_name\" \"{name}\")"))
@@ -460,7 +460,7 @@ fn live_move() {
     );
     super::create_contact(from, &card).unwrap();
     let dest = super::factory_dest().unwrap();
-    let conn = zbus::blocking::Connection::session().unwrap();
+    let conn = crate::dbus::Connection::session().unwrap();
     let find = |book: &str| {
         let (bus, path) = super::open_book(&conn, &dest, book).unwrap();
         let uids = super::book_get_uids(
@@ -509,7 +509,7 @@ fn live_copy_into_group() {
     let card = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Hylki Phone Only\r\nN:Only;Hylki Phone;;;\r\n\
                 TEL;TYPE=CELL:+1 555 0199\r\nNOTE:copied whole\r\nEND:VCARD\r\n";
     let dest = super::factory_dest().unwrap();
-    let conn = zbus::blocking::Connection::session().unwrap();
+    let conn = crate::dbus::Connection::session().unwrap();
     let find = |book: &str, q: &str| {
         let (bus, path) = super::open_book(&conn, &dest, book).unwrap();
         super::book_get_uids(&conn, &bus, &path, q)
@@ -600,7 +600,7 @@ fn live_move_group() {
         .collect();
     let (from, to) = (&books[0], &books[1]);
     let dest = super::factory_dest().unwrap();
-    let conn = zbus::blocking::Connection::session().unwrap();
+    let conn = crate::dbus::Connection::session().unwrap();
     let find = |book: &str, q: &str| {
         let (bus, path) = super::open_book(&conn, &dest, book).unwrap();
         super::book_get_uids(&conn, &bus, &path, q)

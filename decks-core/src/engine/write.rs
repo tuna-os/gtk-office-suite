@@ -381,6 +381,10 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
     if style.underline { r_pr.push_attribute(("u", "sng")); }
     if style.strikethrough { r_pr.push_attribute(("strike", "sngStrike")); }
     if style.caps { r_pr.push_attribute(("cap", "all")); } else if style.small_caps { r_pr.push_attribute(("cap", "small")); }
+    // Character spacing, back onto the file's slide as the size is.
+    if let Some(spc) = style.letter_spacing_cpt.filter(|s| *s != 0) {
+        r_pr.push_attribute(("spc", (file_size(f64::from(spc))).round().to_string().as_str()));
+    }
     // PowerPoint's own superscript and subscript shifts.
     match style.vert_align {
         Some(suite_common_core::document::VertAlign::Superscript) => r_pr.push_attribute(("baseline", "30000")),
