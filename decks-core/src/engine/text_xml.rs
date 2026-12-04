@@ -402,7 +402,7 @@ impl SpText {
             placeholder_key: None,
             frame: None,
             // The slide's scale stamps this (SlideScale::text_body).
-            text_factor: None,
+            text_factor: Default::default(),
         }
     }
 }

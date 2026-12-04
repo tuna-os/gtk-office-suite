@@ -74,7 +74,7 @@ fn place(
                 .find(|r| !r.text.trim().is_empty())
                 .and_then(|r| r.style.size_pt())
                 .map(|pt| {
-                    let k = body.text_factor.filter(|k| *k > 0).map_or(1.0, |k| f64::from(k) / 1000.0);
+                    let k = body.text_factor.get();
                     // To the hundredth of a point the file gave it, so the
                     // fit's whole points are its own.
                     (pt / k * 100.0).round() / 100.0

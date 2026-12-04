@@ -337,6 +337,34 @@ pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, stor
     best
 }
 
+/// Model units per point of the type in the file a box was read from, in
+/// thousandths (750 on a 13.33-inch pptx; `None` is 1). It records where
+/// the box came from, not what it holds: the same box read back from our
+/// own pptx of an odp deck carries 907 where the odp read gave none, as
+/// its file's points differ. So it compares equal to any other, prints as
+/// `_`, and is not saved; a reader sets it and the fit reads it.
+#[derive(Clone, Copy, Default)]
+pub struct FileTextFactor(pub Option<u16>);
+
+impl FileTextFactor {
+    /// The factor as a number, 1 where none was recorded.
+    pub fn get(self) -> f64 {
+        self.0.filter(|k| *k > 0).map_or(1.0, |k| f64::from(k) / 1000.0)
+    }
+}
+
+impl PartialEq for FileTextFactor {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for FileTextFactor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
+}
+
 /// A text box's paragraph layout and placement.
 ///
 /// `paras` runs parallel to the box's paragraphs (its text split on
@@ -371,14 +399,13 @@ pub struct TextBody {
     /// and the space between them in model units. `None` is one column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub columns: Option<Columns>,
-    /// Model units per point of the file's own type, in thousandths, where
-    /// the reader scaled the slide onto the model's
-    /// (`SlideScale::text_factor`): 750 on a 13.33-inch deck. Impress
-    /// shrinks a box's type in whole points of the file's sizes, so the fit
-    /// needs them. `None` is 1. Thousandths keep `SlideObject::TextBox`
-    /// within clippy's `large_enum_variant` margin.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text_factor: Option<u16>,
+    /// Model units per point of the type in the file the box was read
+    /// from, where the reader scaled the slide onto the model's
+    /// (`SlideScale::text_factor`): Impress shrinks a box's type in whole
+    /// points of the file's sizes, so the fit needs them. See
+    /// [`FileTextFactor`]: it is where the box came from, not what it is.
+    #[serde(skip)]
+    pub text_factor: FileTextFactor,
 }
 
 /// A text body's columns.
@@ -684,6 +711,19 @@ mod tests {
     /// the 80 pt one, which closes its spacing to 80%). The 110 pt box,
     /// 19 pt at 90% in LibreOffice, is the one this search answers
     /// otherwise, so it is left out.
+    #[test]
+    fn the_file_text_factor_is_where_a_box_came_from_not_what_it_is() {
+        // An odp box and the same box read back from our pptx of it differ
+        // only in the factor; the deck round-trips equal (the smoke test's
+        // rich deck through talk.pptx).
+        let a = TextBody::default();
+        let b = TextBody { text_factor: FileTextFactor(Some(907)), ..TextBody::default() };
+        assert_eq!(a, b);
+        assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        assert!((b.text_factor.get() - 0.907).abs() < 1e-9);
+        assert!((a.text_factor.get() - 1.0).abs() < 1e-9);
+    }
+
     #[test]
     fn a_files_spacing_only_fit_is_kept_when_it_fits() {
         // Five 22 pt lines at 1.2 that overflow a 128 pt box at full
