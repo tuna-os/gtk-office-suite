@@ -1,0 +1,1 @@
+- Mandelbrot: a test now covers RTC transport discovery for a homeserver whose base URL differs from its server name (#2446).

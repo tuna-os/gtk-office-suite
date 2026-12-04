@@ -32,6 +32,7 @@ jobs:
   # If they fail, an app does not launch or basic input is broken.
   smoke:
     runs-on: ubuntu-24.04
+    timeout-minutes: 90  # 30 runs: median 13 min, p90 36, max 61 (full journeys on main and the schedule)
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -276,6 +277,7 @@ jobs:
   # rather than block. Failures are still visible in the job UI.
   vlm-audit:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30  # ~2x the slowest recent success (weekly: 4-13 min per app)
     needs: smoke
     # The VLM audit runs weekly (Gemini quota, #1688), not on the daily cron.
     if: (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 1') || github.event_name == 'workflow_dispatch'

@@ -5,7 +5,77 @@
     "local>tuna-os/.github",
     "docker:pinDigests"
   ],
+  "description": "Runner budget (tuna-os/hive#248): each Renovate pull request starts about 20 workflows here, and on 2026-12-04 the org's jobs waited 40-90 minutes for a runner. So updates are proposed once a week, Cargo minor and patch bumps arrive as one pull request per workspace, the lock files are refreshed by one weekly maintenance pull request, and at most five Renovate pull requests are open at once. Security updates (vulnerabilityAlerts) ignore the schedule.",
+  "timezone": "UTC",
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "prConcurrentLimit": 5,
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "before 6am on monday"
+    ]
+  },
   "packageRules": [
+    {
+      "description": "One weekly pull request for the root workspace's Cargo minor and patch bumps instead of one per crate. The workspaces with their own lock file and their own lanes get a group each below, so a red Mandelbrot or Lifafa bump cannot hold the suite's group back. The narrower groups further down (rdocx, hmac/sha1, p2panda, Mandelbrot's) come later and so take precedence for their crates.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "cargo minor and patch",
+      "groupSlug": "cargo-minor-patch"
+    },
+    {
+      "description": "Mandelbrot's own workspace (mandelbrot/, mandelbrot.yml).",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchFileNames": [
+        "mandelbrot/**"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "mandelbrot cargo minor and patch",
+      "groupSlug": "mandelbrot-cargo-minor-patch"
+    },
+    {
+      "description": "Lifafa's own workspace (lifafa/, lifafa.yml).",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchFileNames": [
+        "lifafa/**"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "lifafa cargo minor and patch",
+      "groupSlug": "lifafa-cargo-minor-patch"
+    },
+    {
+      "description": "The collaboration workspaces (collab/, collab-apps.yml) and the spikes (tools/collab-spike, tools/crdt-spike).",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchFileNames": [
+        "collab/**",
+        "tools/**"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "collab and spikes cargo minor and patch",
+      "groupSlug": "collab-cargo-minor-patch"
+    },
     {
       "description": "third_party/ holds unpacked crates.io releases patched for collaboration (#1043; third_party/README.md). Their manifests mirror the upstream release, and their dev-dependencies are never built by the workspace, so a bump there proves nothing and drifts the vendored copy from the release it names. Update them by re-vendoring.",
       "matchFileNames": [
