@@ -11,7 +11,7 @@ use super::*;
 /// the next launch can offer recovery. `autosave-now` runs one tick at once.
 pub(super) fn autosave_now_action(
     core: &Core,
-    autosave_notices: &suite_common::autosave_notice::AutosaveNotifier,
+    autosave_notices: &std::rc::Rc<suite_common::autosave_notice::AutosaveNotifier>,
 ) {
     let app = &core.app;
     let autosave_notices = autosave_notices.clone();
@@ -44,7 +44,7 @@ pub(super) fn autosave_now_action(
 /// Periodic crash-recovery snapshot, when auto-save is enabled.
 pub(super) fn periodic_snapshot(
     core: &Core,
-    autosave_notices: &suite_common::autosave_notice::AutosaveNotifier,
+    autosave_notices: &std::rc::Rc<suite_common::autosave_notice::AutosaveNotifier>,
 ) {
     let autosave_notices = autosave_notices.clone();
     let controller = core.controller.clone();
@@ -79,7 +79,7 @@ pub(super) fn periodic_snapshot(
 /// Registers the autosave action and the periodic snapshot.
 pub(super) fn register(
     core: &Core,
-    autosave_notices: &suite_common::autosave_notice::AutosaveNotifier,
+    autosave_notices: &std::rc::Rc<suite_common::autosave_notice::AutosaveNotifier>,
 ) {
     autosave_now_action(core, autosave_notices);
     periodic_snapshot(core, autosave_notices);

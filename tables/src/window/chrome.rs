@@ -9,7 +9,7 @@ use super::*;
 /// The assembled window and what hangs off it.
 pub(super) struct Chrome {
     pub(super) suite_win: suite_common::SuiteWindow,
-    pub(super) autosave_notices: suite_common::autosave_notice::AutosaveNotifier,
+    pub(super) autosave_notices: std::rc::Rc<suite_common::autosave_notice::AutosaveNotifier>,
 }
 
 /// Window chrome: toolbar, menus, format inspector, content and bars.

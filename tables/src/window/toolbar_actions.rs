@@ -316,7 +316,7 @@ pub(super) fn register_sheet_commands(core: &Core, grid: &Grid, win_ref: &WinRef
 pub(super) fn register_export_pdf(core: &Core, win_ref: &WinRef) {
     let win_ref = win_ref.clone();
 
-    add_action(&core.app, "export-pdf", export_pdf(core, win_ref));
+    add_action(&core.app, "export-pdf", export_pdf(core, &win_ref));
 }
 
 /// Labels the command palette shows for the actions above.
