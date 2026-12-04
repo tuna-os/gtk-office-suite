@@ -1,0 +1,172 @@
+using Gtk 4.0;
+using Adw 1;
+
+// What a bridge adds to a message (mandelbrot_bridges::message): view-once and
+// unresolved media cards, a voice message transcript, bundled link previews.
+template $ContentMessageBridgeExtras: Adw.Bin {
+  visible: false;
+
+  child: Gtk.Box {
+    orientation: vertical;
+    spacing: 6;
+
+    // View-once media (com.beeper.view_limited), instead of the media.
+    Gtk.Box view_once {
+      visible: false;
+      spacing: 12;
+
+      styles [
+        "card",
+        "bridge-card",
+      ]
+
+      Gtk.Image view_once_icon {
+        icon-name: "view-reveal-symbolic";
+        valign: center;
+        accessible-role: presentation;
+
+        styles [
+          "dimmed",
+        ]
+      }
+
+      Gtk.Box {
+        orientation: vertical;
+        hexpand: true;
+        valign: center;
+
+        Gtk.Label view_once_title {
+          xalign: 0;
+          wrap: true;
+          wrap-mode: word_char;
+
+          styles [
+            "heading",
+          ]
+        }
+
+        Gtk.Label view_once_subtitle {
+          xalign: 0;
+          wrap: true;
+          wrap-mode: word_char;
+          visible: false;
+
+          styles [
+            "dimmed",
+            "caption",
+          ]
+        }
+      }
+
+      Gtk.Stack view_once_stack {
+        valign: center;
+
+        Gtk.StackPage {
+          name: "button";
+
+          child: Gtk.Button view_once_button {
+            label: _("Open");
+            clicked => $open_view_once() swapped;
+
+            styles [
+              "pill",
+            ]
+          };
+        }
+
+        Gtk.StackPage {
+          name: "spinner";
+
+          child: Adw.Spinner {
+            tooltip-text: _("Opening…");
+          };
+        }
+      }
+    }
+
+    // Media the bridge left on the network (com.beeper.unresolved_media).
+    Gtk.Box unresolved {
+      visible: false;
+      spacing: 12;
+
+      styles [
+        "card",
+        "bridge-card",
+      ]
+
+      Gtk.Image {
+        icon-name: "folder-download-symbolic";
+        valign: center;
+        accessible-role: presentation;
+
+        styles [
+          "dimmed",
+        ]
+      }
+
+      Gtk.Label unresolved_label {
+        hexpand: true;
+        xalign: 0;
+        wrap: true;
+        wrap-mode: word_char;
+      }
+
+      Gtk.Stack unresolved_stack {
+        valign: center;
+
+        Gtk.StackPage {
+          name: "button";
+
+          child: Gtk.Button {
+            label: _("Load");
+            tooltip-text: _("Ask the Bridge to Download the Media");
+            clicked => $resolve_media() swapped;
+
+            styles [
+              "pill",
+            ]
+          };
+        }
+
+        Gtk.StackPage {
+          name: "spinner";
+
+          child: Adw.Spinner {
+            tooltip-text: _("Loading…");
+          };
+        }
+      }
+    }
+
+    // The transcript of a voice message (com.beeper.transcription).
+    Gtk.Box transcript {
+      visible: false;
+      orientation: vertical;
+      spacing: 2;
+
+      Gtk.Label {
+        label: _("Transcript");
+        xalign: 0;
+
+        styles [
+          "caption-heading",
+          "dimmed",
+        ]
+      }
+
+      Gtk.Label transcript_label {
+        xalign: 0;
+        wrap: true;
+        wrap-mode: word_char;
+        selectable: true;
+      }
+    }
+
+    // Link previews the bridge bundled (com.beeper.linkpreviews, MSC4095).
+    Gtk.Box link_previews {
+      visible: false;
+      orientation: vertical;
+      spacing: 6;
+    }
+  };
+}

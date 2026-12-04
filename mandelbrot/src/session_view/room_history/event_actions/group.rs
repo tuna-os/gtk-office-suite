@@ -3,6 +3,7 @@ use std::ops::Deref;
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
+use mandelbrot_bridges::gate::FeatureGate;
 use matrix_sdk_ui::timeline::MembershipChange;
 use ruma::events::{
     AnyMessageLikeEventContent,
@@ -161,10 +162,15 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         let is_from_own_user = event.sender_id() == *own_user_id;
         let permissions = room.permissions();
         let has_event_id = event.event_id().is_some();
+        // What the bridged network supports, if this is a bridged room (#2581).
+        let features = room.bridge_features();
+        let features = features.as_ref();
+        let age = event.age();
 
-        // Redact/remove the event.
+        // Redact/remove the event. Our own messages can only be removed for
+        // everyone when the bridged network supports it.
         if has_event_id
-            && ((is_from_own_user && permissions.can_redact_own())
+            && ((is_from_own_user && permissions.can_redact_own() && features.can_delete(age))
                 || permissions.can_redact_other())
         {
             action_group.add_action_entries([gio::ActionEntry::builder("remove")
@@ -181,7 +187,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         }
 
         // Send/redact a reaction.
-        if event.can_be_reacted_to() {
+        if event.can_be_reacted_to() && features.is_none_or(|f| f.reaction.is_usable()) {
             action_group.add_action_entries([
                 gio::ActionEntry::builder("toggle-reaction")
                     .parameter_type(Some(&String::static_variant_type()))
@@ -216,7 +222,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         }
 
         // Reply.
-        if event.can_be_replied_to() {
+        if event.can_be_replied_to() && features.can_reply() {
             action_group.add_action_entries([gio::ActionEntry::builder("reply")
                 .activate(clone!(
                     #[weak(rename_to = imp)]
@@ -250,7 +256,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         //
         // Only offered in the main timeline, the thread panel always replies
         // in its thread.
-        if event.can_be_replied_to() && !event.timeline().is_thread() {
+        if event.can_be_replied_to() && !event.timeline().is_thread() && features.can_thread() {
             action_group.add_action_entries([gio::ActionEntry::builder("reply-in-thread")
                 .activate(clone!(
                     #[weak(rename_to = imp)]
@@ -328,8 +334,16 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         let is_from_own_user = event.sender_id() == *own_user_id;
         let permissions = room.permissions();
         let has_event_id = event.event_id().is_some();
+        // View-once media from someone else is never saved or copied, like on
+        // its network.
+        let is_view_once = !is_from_own_user && event.bridge_extras().view_limited.is_some();
 
         match message.msgtype() {
+            MessageType::Image(_)
+            | MessageType::Video(_)
+            | MessageType::Audio(_)
+            | MessageType::File(_)
+                if is_view_once => {}
             MessageType::Text(_) | MessageType::Emote(_) => {
                 // Copy text.
                 action_group.add_action_entries([gio::ActionEntry::builder("copy-text")
@@ -342,8 +356,16 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                     ))
                     .build()]);
 
-                // Edit message.
-                if has_event_id && is_from_own_user && permissions.can_send_message() {
+                // Edit message, if the bridged network allows editing it: not
+                // too old, and not edited too many times already.
+                let features = room.bridge_features();
+                let features = features.as_ref();
+                let is_edited = message.is_edited();
+                if has_event_id
+                    && is_from_own_user
+                    && permissions.can_send_message()
+                    && features.can_edit(event.age(), u32::from(is_edited))
+                {
                     action_group.add_action_entries([gio::ActionEntry::builder("edit")
                         .activate(clone!(
                             #[weak(rename_to = imp)]
@@ -353,6 +375,22 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                             }
                         ))
                         .build()]);
+
+                    // Counting the edits takes a lookup; drop the action if
+                    // they are used up.
+                    let max_edits = features.and_then(|f| f.edit_max_count).unwrap_or_default();
+                    if is_edited && max_edits > 1 {
+                        let event = event.clone();
+                        spawn!(clone!(
+                            #[weak]
+                            action_group,
+                            async move {
+                                if !event.bridge_allows_edit().await {
+                                    action_group.remove_action("edit");
+                                }
+                            }
+                        ));
+                    }
                 }
             }
             MessageType::File(_) => {
@@ -512,6 +550,25 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
 
         let obj = self.obj();
         let (_, rectangle) = popover.pointing_to();
+
+        // A bridged network that only accepts some reactions gets a chooser
+        // with just those.
+        let allowed_reactions = self
+            .event()
+            .and_then(|event| event.room().bridge_features())
+            .and_then(|features| features.allowed_reactions);
+        if let Some(allowed_reactions) = allowed_reactions {
+            let chooser = allowed_reactions_popover(&allowed_reactions);
+            chooser.set_pointing_to(Some(&rectangle));
+            chooser.connect_closed(|chooser| {
+                chooser.unparent();
+            });
+            chooser.set_parent(&*obj);
+
+            popover.popdown();
+            chooser.popup();
+            return;
+        }
 
         let emoji_chooser = gtk::EmojiChooser::builder()
             .has_arrow(false)
@@ -714,7 +771,57 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             return;
         };
 
-        if event.room().toggle_reaction(key, &event).await.is_err() {
+        let room = event.room();
+        // Removing our own reaction is always allowed; adding one has to be
+        // something the bridged network accepts (#2581).
+        let already_reacted = event
+            .reactions()
+            .reaction_group_by_key(&key)
+            .is_some_and(|group| group.has_own_user());
+        if !already_reacted && !room.bridge_features().as_ref().can_react(&key) {
+            let network = room
+                .bridge()
+                .map(|bridge| bridge.network_name())
+                .unwrap_or_default();
+            toast!(
+                self.obj(),
+                crate::gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}', this
+                    // is a variable name.
+                    "This reaction is not supported on {network}",
+                    &[("network", &network)],
+                )
+            );
+            return;
+        }
+
+        // A network that keeps few reactions per user replaces the oldest
+        // ones (#2629); remove them here too so the timeline matches.
+        if !already_reacted && let Some(max) = room.bridge_features().as_ref().max_reactions() {
+            let own_user_id = room.own_member().user_id().clone();
+            let own_reactions = event
+                .item()
+                .content()
+                .reactions()
+                .map(|by_key| {
+                    by_key
+                        .iter()
+                        .filter_map(|(key, by_sender)| {
+                            let info = by_sender.get(&own_user_id)?;
+                            Some((key.clone(), u64::from(info.timestamp.get())))
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            for old_key in mandelbrot_bridges::gate::reactions_to_replace(max, own_reactions) {
+                if room.toggle_reaction(old_key, &event).await.is_err() {
+                    toast!(self.obj(), gettext("Could not toggle reaction"));
+                    return;
+                }
+            }
+        }
+
+        if room.toggle_reaction(key, &event).await.is_err() {
             toast!(self.obj(), gettext("Could not toggle reaction"));
         }
     }
@@ -831,4 +938,55 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             toast!(obj, gettext("Could not revoke invite of user"));
         }
     }
+}
+
+/// How long ago `event` was sent.
+
+/// A popover offering only the reactions in `allowed`, for a bridged network
+/// that accepts no others.
+fn allowed_reactions_popover(allowed: &[String]) -> gtk::Popover {
+    let flow_box = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(true)
+        .min_children_per_line(4)
+        .max_children_per_line(8)
+        .column_spacing(4)
+        .row_spacing(4)
+        .build();
+    flow_box.update_property(&[gtk::accessible::Property::Label(&gettext(
+        "Send a Reaction",
+    ))]);
+
+    let popover = gtk::Popover::builder()
+        .has_arrow(false)
+        .child(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .propagate_natural_height(true)
+                .propagate_natural_width(true)
+                .max_content_height(300)
+                .child(&flow_box)
+                .build(),
+        )
+        .build();
+
+    for key in allowed {
+        let button = gtk::Button::builder()
+            .label(key)
+            .action_name("event.toggle-reaction")
+            .action_target(&key.to_variant())
+            .css_classes(["flat", "circular"])
+            .build();
+        // The action runs first, while the popover is still in the tree.
+        button.connect_clicked(clone!(
+            #[weak]
+            popover,
+            move |_| {
+                popover.popdown();
+            }
+        ));
+        flow_box.append(&button);
+    }
+
+    popover
 }

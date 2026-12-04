@@ -96,6 +96,8 @@
     {"workflow": ".github/workflows/mandelbrot.yml", "job": "gate", "policy": "required"},
     {"workflow": ".github/workflows/mandelbrot.yml", "job": "matrixrtc", "policy": "optional",
      "reason": "Path-filtered to mandelbrot/ (docs/SUITE-INTEGRATION.md); it reports nothing on other pull requests, so requiring it would block them forever; `Mandelbrot gate` is the required verdict for it. Lints and tests the MatrixRTC engine crate, which has no GTK dependency."},
+    {"workflow": ".github/workflows/mandelbrot.yml", "job": "bridges-e2e", "policy": "optional",
+     "reason": "Path-filtered to mandelbrot/ (docs/SUITE-INTEGRATION.md); it reports nothing on other pull requests, so requiring it would block them forever. Builds beeper/dummybridge from source and runs the bridges crate against it and Synapse (mandelbrot/tests/e2e/bridges/), which is slower; not one of `Mandelbrot gate`'s needs yet (#2591)."},
     {"workflow": ".github/workflows/mandelbrot.yml", "job": "flatpak", "policy": "optional",
      "reason": "Path-filtered to mandelbrot/ (docs/SUITE-INTEGRATION.md); it reports nothing on other pull requests, so requiring it would block them forever; `Mandelbrot gate` is the required verdict for it. Builds the Matrix client with its own Flatpak manifest against the GNOME 51 runtime."},
     {"workflow": ".github/workflows/mandelbrot.yml", "job": "advisories", "policy": "optional",

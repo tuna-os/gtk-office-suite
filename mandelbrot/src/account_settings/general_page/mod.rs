@@ -256,8 +256,16 @@ mod imp {
                 .set_editable(capabilities_data.can_change_avatar);
             self.display_name
                 .set_editable(capabilities_data.can_change_displayname);
-            self.change_password_row
-                .set_visible(!has_account_management_url && capabilities_data.can_change_password);
+            // Beeper accounts sign in with an email code and have no Matrix
+            // password, even though the server says it can change one.
+            let is_beeper = session
+                .client()
+                .homeserver()
+                .host_str()
+                .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host);
+            self.change_password_row.set_visible(
+                !has_account_management_url && !is_beeper && capabilities_data.can_change_password,
+            );
             self.manage_account_row
                 .set_visible(has_account_management_url);
             self.deactivate_account_button
