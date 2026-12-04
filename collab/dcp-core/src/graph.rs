@@ -144,7 +144,7 @@ fn check_one(
             return Some(ParentError::DuplicateParent(p.clone()));
         }
     }
-    if parents.iter().any(|p| *p == v.id) {
+    if parents.contains(&v.id) {
         return Some(ParentError::SelfParent);
     }
     if let Some(descendant) = cyclic.get(v.id.as_str()) {
