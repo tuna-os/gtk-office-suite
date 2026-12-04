@@ -417,6 +417,10 @@ impl Component for AccountsWindow {
             AccountsInput::ProtocolChanged => self.on_protocol_changed(widgets),
             AccountsInput::ProviderChanged => self.on_provider_changed(widgets),
             AccountsInput::OAuthSignIn => self.on_oauth_sign_in(widgets, sender, root),
+            AccountsInput::SignInAppChanged => self.apply_provider(widgets),
+            AccountsInput::ShowDeviceCode { user_code, uri } => {
+                self.on_show_device_code(&user_code, &uri, widgets)
+            }
             AccountsInput::SetGraphDirectory(on) => {
                 self.on_set_graph_directory(on, widgets, sender, root)
             }
