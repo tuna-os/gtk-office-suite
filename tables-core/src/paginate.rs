@@ -82,9 +82,9 @@ mod tests {
 
     fn sheet(rows: usize, cols: usize, setup: PageSetup) -> SheetModel {
         let mut s = SheetModel::new("S", rows, cols, 0);
-        for r in 0..rows {
-            for c in 0..cols {
-                s.data[r][c] = "x".into();
+        for row in s.data.iter_mut().take(rows) {
+            for cell in row.iter_mut().take(cols) {
+                *cell = "x".into();
             }
         }
         s.page_setup = setup;
