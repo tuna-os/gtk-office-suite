@@ -284,8 +284,12 @@ fn place_inner(
         };
         // Space above the first paragraph is not drawn: the inset is the
         // box's top margin, as PowerPoint lays it out.
+        // A shrunk box's spacing scale closes the space between
+        // paragraphs too, as Impress scales a paragraph's upper and lower
+        // spacing with its lines.
+        let para_k = 1.0 - fit.map_or(0.0, |a| a.line_reduction);
         if i > 0 {
-            y += st.space_before.resolve(line_h / scale) * scale;
+            y += st.space_before.resolve(line_h / scale) * scale * para_k;
         }
         // The marker takes the first run's font, size and colour unless it
         // has its own, and sits on the first line's baseline.
@@ -336,7 +340,7 @@ fn place_inner(
             m
         });
         placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
-        y += h + st.space_after.resolve(line_h / scale) * scale;
+        y += h + st.space_after.resolve(line_h / scale) * scale * para_k;
     }
     let content_h = y.max(tallest);
     let dy = body.anchor.offset(inner_h, content_h);
