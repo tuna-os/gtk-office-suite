@@ -23,6 +23,7 @@ import json
 import os
 import shutil
 import sys
+import xml.etree.ElementTree as ET
 
 # Import the recorder module directly rather than through the `framework`
 # package: framework/__init__.py pulls in the AT-SPI harness (dogtail,
@@ -111,7 +112,56 @@ def bundle_problems(entries: list) -> list:
     return problems
 
 
-def collect(video_dir: str, out_dir: str, title: str, gif: bool = True) -> dict:
+def load_junit(path: str):
+    """Final per-test results from a JUnit file: ({id: outcome}, problems).
+
+    The id is `<Class>.<test>` (last classname segment), the same shape the
+    producer writes. A repeated id is a conflict, not a last-one-wins.
+    """
+    results, problems, dupes = {}, [], set()
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError) as e:
+        return {}, [f"junit {path!r} unreadable: {e}"]
+    for case in root.iter("testcase"):
+        key = f"{(case.get('classname') or '').rsplit('.', 1)[-1]}.{case.get('name', '')}"
+        if case.find("failure") is not None or case.find("error") is not None:
+            outcome = "failed"
+        elif case.find("skipped") is not None:
+            outcome = "skipped"
+        else:
+            outcome = "passed"
+        if key in results:
+            dupes.add(key)
+        results[key] = outcome
+    for key in sorted(dupes):
+        results.pop(key)
+        problems.append(f"junit has conflicting duplicate results for {key!r}")
+    return results, problems
+
+
+def apply_junit(entries: list, results: dict) -> None:
+    """JUnit is the authoritative final verdict; a clip may not contradict it.
+
+    A failure on either side stays a failure. Any other disagreement, or a
+    clip with no JUnit result at all, is unverified and never a pass.
+    """
+    for e in entries:
+        final = results.get(e["test"])
+        e["junit_outcome"] = final or "missing"
+        if final is None:
+            problem = "no final JUnit result for this journey"
+        elif final == e["outcome"]:
+            continue
+        else:
+            problem = (f"clip says {e['outcome']!r} but final JUnit result is {final!r}")
+        e["problems"].append(problem)
+        e["outcome"] = "failed" if "failed" in (final, e["outcome"]) else "invalid"
+        e["ledger_result"] = LEDGER_RESULT[e["outcome"]]
+
+
+def collect(video_dir: str, out_dir: str, title: str, gif: bool = True,
+            junit: str = "") -> dict:
     os.makedirs(out_dir, exist_ok=True)
     videos = sorted(
         os.path.join(video_dir, f)
@@ -160,6 +210,10 @@ def collect(video_dir: str, out_dir: str, title: str, gif: bool = True) -> dict:
         entries.append(entry)
 
     problems = bundle_problems(entries)
+    if junit:
+        results, junit_problems = load_junit(junit)
+        problems += junit_problems
+        apply_junit(entries, results)
     # The revision is what the clips themselves say, never the collector's
     # environment. Mixed revisions leave it empty and are listed as a problem.
     revisions = {e["revision"] for e in entries if e["revision"]}
@@ -245,11 +299,13 @@ def main(argv=None) -> int:
     parser.add_argument("--title", default="Feature verification", help="report heading")
     parser.add_argument("--no-gif", action="store_true",
                         help="skip GIF rendering (faster; no inline preview)")
+    parser.add_argument("--junit", default="",
+                        help="final JUnit XML; clips must agree with it")
     args = parser.parse_args(argv)
 
     if not recorder.available():
         print("Warning: ffmpeg not found; GIFs and poster frames will be skipped")
-    bundle = collect(args.video_dir, args.out, args.title, gif=not args.no_gif)
+    bundle = collect(args.video_dir, args.out, args.title, gif=not args.no_gif, junit=args.junit)
     print(f"{bundle['recorded']} recording(s) collected into {args.out}")
     if not shutil.which("ffprobe"):
         print("Note: ffprobe not found; durations omitted")

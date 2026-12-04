@@ -67,7 +67,19 @@ fn place(
     let fit = match body.autofit {
         Some(_) => {
             let inner_h = content_box(body, (rect.2, rect.3), scale).1;
-            Some(fit_like_impress(inner_h, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, None, &mut |trial| {
+            // The box's type in the file's own points: Impress shrinks it in
+            // whole points of those, not of the model's scaled sizes.
+            let base_pt = runs
+                .iter()
+                .find(|r| !r.text.trim().is_empty())
+                .and_then(|r| r.style.size_pt())
+                .map(|pt| {
+                    let k = body.text_factor.get();
+                    // To the hundredth of a point the file gave it, so the
+                    // fit's whole points are its own.
+                    (pt / k * 100.0).round() / 100.0
+                });
+            Some(fit_like_impress(inner_h, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, base_pt, body.autofit, &mut |trial| {
                 place_inner(cr, text, runs, body, rect, scale, desc, Some(trial)).1
             }))
         }
@@ -284,8 +296,12 @@ fn place_inner(
         };
         // Space above the first paragraph is not drawn: the inset is the
         // box's top margin, as PowerPoint lays it out.
+        // A shrunk box's spacing scale closes the space between
+        // paragraphs too, as Impress scales a paragraph's upper and lower
+        // spacing with its lines.
+        let para_k = 1.0 - fit.map_or(0.0, |a| a.line_reduction);
         if i > 0 {
-            y += st.space_before.resolve(line_h / scale) * scale;
+            y += st.space_before.resolve(line_h / scale) * scale * para_k;
         }
         // The marker takes the first run's font, size and colour unless it
         // has its own, and sits on the first line's baseline.
@@ -336,7 +352,7 @@ fn place_inner(
             m
         });
         placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
-        y += h + st.space_after.resolve(line_h / scale) * scale;
+        y += h + st.space_after.resolve(line_h / scale) * scale * para_k;
     }
     let content_h = y.max(tallest);
     let dy = body.anchor.offset(inner_h, content_h);
@@ -556,6 +572,53 @@ mod tests {
         vec![Run { text: text.into(), style: RunStyle::default() }]
     }
 
+    fn lines_of(p: &Placed) -> Vec<String> {
+        let t = p.layout.text();
+        (0..p.layout.line_count())
+            .filter_map(|i| p.layout.line_readonly(i))
+            .map(|l| t[l.start_index() as usize..(l.start_index() + l.length()) as usize].to_string())
+            .collect()
+    }
+
+    /// A linked run breaks nowhere inside, as Impress lays out its link
+    /// field: a URL that doesn't fit after "See" starts the next line
+    /// whole, rather than breaking at its first hyphen or slash.
+    #[test]
+    fn a_linked_run_moves_to_the_next_line_whole() {
+        let link = RunStyle { link: Some("https://example.org/x".into()), ..Default::default() };
+        let url = "example.org/pupil-and-voice";
+        let runs = vec![
+            Run { text: "See ".into(), style: RunStyle::default() },
+            Run { text: url.into(), style: link },
+            Run { text: " end.".into(), style: RunStyle::default() },
+        ];
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let placed = place(&ctx(), &text, &runs, &body, (0.0, 0.0, 175.0, 200.0), 1.0, &desc());
+        let lines = lines_of(&placed[0]);
+        assert!(lines.iter().any(|l| l.contains(url)), "the link whole on one line: {lines:?}");
+        // Unlinked, the same text breaks inside it.
+        let plain = place(&ctx(), &text, &super::tests::runs(&text), &body, (0.0, 0.0, 175.0, 200.0), 1.0, &desc());
+        let plain_lines = lines_of(&plain[0]);
+        assert!(!plain_lines.iter().any(|l| l.contains(url)), "plain text breaks at its hyphens: {plain_lines:?}");
+    }
+
+    /// A link longer than its line still breaks, a character at a time,
+    /// as Impress breaks a field it can't fit: it never runs past the box.
+    #[test]
+    fn a_link_longer_than_its_line_still_breaks() {
+        let link = RunStyle { link: Some("https://example.org/x".into()), ..Default::default() };
+        let url = "https://www.gov.uk/government/publications/parent-pupil-and-learner-voice-omnibus-surveys";
+        let runs = vec![Run { text: "See ".into(), style: RunStyle::default() }, Run { text: url.into(), style: link }];
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let placed = place(&ctx(), &text, &runs, &body, (0.0, 0.0, 240.0, 300.0), 1.0, &desc());
+        let lines = lines_of(&placed[0]);
+        let (w, _) = placed[0].layout.pixel_size();
+        assert!(lines.len() > 2, "broken over lines: {lines:?}");
+        assert!(w <= 241, "within the box: {w}");
+    }
+
     /// A paragraph at 150% stands half a line further from the one before
     /// it, its first line included, as PowerPoint and Impress set it.
     #[test]
@@ -718,6 +781,27 @@ mod tests {
         assert!((m.dy + base(&m.layout) - base(&placed[0].layout)).abs() < 1e-9, "baselines line up");
         let attrs = m.layout.attributes().expect("styled");
         assert!(attrs.attributes().iter().any(|a| a.type_() == pango::AttrType::Family), "its own font");
+    }
+
+    /// A shrunk box closes the space between its paragraphs by its
+    /// spacing scale, as Impress scales a paragraph's upper and lower
+    /// spacing with its lines: 30 units before a paragraph at 80% stand
+    /// 24 apart (#2689).
+    #[test]
+    fn a_shrunk_box_closes_the_space_between_paragraphs() {
+        use decks_core::engine::Spacing;
+        let body = |before: f64| TextBody {
+            paras: vec![ParaStyle::default(), ParaStyle { space_before: Spacing::Units(before), ..Default::default() }],
+            insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+            ..Default::default()
+        };
+        let fit = Some(Autofit { font_scale: 1.0, line_reduction: 0.2 });
+        let gap = |before: f64| {
+            let (p, _) = place_inner(&ctx(), "One\nTwo", &runs("One\nTwo"), &body(before), (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), fit);
+            p[1].y - p[0].y
+        };
+        let closed = gap(30.0) - gap(0.0);
+        assert!((closed - 24.0).abs() < 0.01, "30 units at 80%: {closed}");
     }
 
     #[test]
