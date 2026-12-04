@@ -399,15 +399,7 @@ impl CallManager {
     fn fetch_preferred_foci(&self, session: &Session) {
         let client = session.client();
 
-        let handle = spawn_tokio!(async move {
-            match client.discover_rtc_transports().await {
-                Ok(transports) => transports.map(|t| transports_from_sdk(&t)),
-                Err(error) => {
-                    warn!("Could not discover RTC transports: {error}");
-                    None
-                }
-            }
-        });
+        let handle = spawn_tokio!(async move { discover_foci(&client).await });
 
         spawn!(clone!(
             #[weak(rename_to = obj)]
@@ -1089,6 +1081,21 @@ async fn room_call_member_snapshot(
     Some((events, joined))
 }
 
+/// Discover the preferred RTC transports of the homeserver of `client`.
+///
+/// Uses the SDK's `discover_rtc_transports`, which asks the homeserver base URL
+/// the client was built with (not `https://<server name>`) and falls back to
+/// the `.well-known` foci.
+async fn discover_foci(client: &Client) -> Option<Vec<Transport>> {
+    match client.discover_rtc_transports().await {
+        Ok(transports) => transports.map(|t| transports_from_sdk(&t)),
+        Err(error) => {
+            warn!("Could not discover RTC transports: {error}");
+            None
+        }
+    }
+}
+
 /// Convert the SDK's RTC transports to our [`Transport`] type.
 ///
 /// Transports that cannot be represented are skipped.
@@ -1165,5 +1172,93 @@ mod rtc_transport_tests {
         let focus = foci[0].as_livekit().expect("usable livekit focus");
         assert_eq!(focus.alias, "!room:example.org");
         assert_eq!(focus.service_url, "https://matrix-rtc.example.org/livekit/jwt");
+    }
+
+    /// A homeserver whose base URL (where the client talks to it) differs from
+    /// the server name in the user ID: the transports are fetched from the
+    /// base URL, never from `https://<server name>`.
+    #[test]
+    fn discovers_transports_from_base_url_not_server_name() {
+        use matrix_sdk::{
+            Client, SessionMeta, SessionTokens,
+            authentication::matrix::MatrixSession,
+            store::RoomLoadSettings,
+        };
+        use matrix_sdk::ruma::{device_id, user_id};
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+
+        use super::discover_foci;
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        runtime.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+
+            // Minimal homeserver: only serves the RTC transports endpoint.
+            tokio::spawn(async move {
+                loop {
+                    let Ok((mut stream, _)) = listener.accept().await else {
+                        return;
+                    };
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let request = String::from_utf8_lossy(&buf[..n]).into_owned();
+                    let (status, body) = if request.contains("/rtc/transports") {
+                        (
+                            "200 OK",
+                            r#"{"rtc_transports":[{"type":"livekit","livekit_service_url":"https://rtc.base.example/livekit/jwt"}]}"#,
+                        )
+                    } else {
+                        ("404 Not Found", r#"{"errcode":"M_NOT_FOUND","error":"no"}"#)
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                }
+            });
+
+            // The server name of the user (`server-name.invalid`) is not
+            // reachable at all: only the base URL answers.
+            let client = Client::builder()
+                .homeserver_url(format!("http://127.0.0.1:{port}"))
+                .build()
+                .await
+                .unwrap();
+            client
+                .matrix_auth()
+                .restore_session(
+                    MatrixSession {
+                        meta: SessionMeta {
+                            user_id: user_id!("@alice:server-name.invalid").to_owned(),
+                            device_id: device_id!("DEVICE").to_owned(),
+                        },
+                        tokens: SessionTokens {
+                            access_token: "token".to_owned(),
+                            refresh_token: None,
+                        },
+                    },
+                    RoomLoadSettings::default(),
+                )
+                .await
+                .unwrap();
+
+            let foci = discover_foci(&client).await.expect("transports discovered");
+            assert_eq!(foci.len(), 1);
+            assert_eq!(foci[0].transport_type, "livekit");
+            assert_eq!(
+                foci[0].extra["livekit_service_url"],
+                "https://rtc.base.example/livekit/jwt"
+            );
+        });
     }
 }
