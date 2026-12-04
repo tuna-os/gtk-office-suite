@@ -380,7 +380,12 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     for r in 0..sheet.rows {
         let fit = sheet.fit_rows.contains(&r);
         let grow = sheet.grow_rows.contains(&r);
-        let own_height = !grow && (sheet.row_heights[r] - tables_core::sheet::ROW_HEIGHT).abs() > 0.5;
+        let at_builtin = (sheet.row_heights[r] - tables_core::sheet::ROW_HEIGHT).abs() <= 0.5;
+        let own_height = !grow && !at_builtin;
+        // A sheet default equal to the built-in height changes nothing: such
+        // a row grows as it always did, to a larger font as well as to
+        // wrapped lines (cell-fonts' 20 pt rows, print-fit-page).
+        let grow = grow && !at_builtin;
         if !fit && own_height {
             continue;
         }
@@ -948,6 +953,23 @@ mod tests {
         sheet.row_heights[0] = 40.0;
         fit_rows_to_content(&mut sheet);
         assert_eq!(sheet.row_heights[0], 40.0, "a height set by hand stays");
+    }
+
+    /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a
+    /// row growing as it always did: a 20 pt line makes it taller, though it
+    /// is one line (the cell-fonts fixture went amber when it didn't).
+    #[test]
+    fn a_row_at_the_built_in_default_still_grows_to_a_larger_font() {
+        let mut sheet = SheetModel::new("S", 1, 1, 0);
+        sheet.data[0][0] = "Big".into();
+        sheet.styles[0][0].font_size = Some(20.0);
+        sheet.grow_rows.insert(0);
+        fit_rows_to_content(&mut sheet);
+        assert!(
+            sheet.row_heights[0] > tables_core::sheet::ROW_HEIGHT + 1.0,
+            "a 20 pt line grows the row: {}",
+            sheet.row_heights[0]
+        );
     }
 
     /// A row at the sheet's own default height (xlsx `defaultRowHeight`, no
