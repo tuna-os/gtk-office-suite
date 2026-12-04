@@ -1,0 +1,351 @@
+//! HTTP-level tests of the provisioning and Beeper clients against an
+//! in-process mock server.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+use mandelbrot_bridges::{
+    Error,
+    beeper::BeeperClient,
+    provisioning::{Backfill, LoginStepType, ProvisioningClient, http_client},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+};
+
+#[derive(Clone, Debug)]
+struct Recorded {
+    method: String,
+    target: String,
+    headers: BTreeMap<String, String>,
+    body: String,
+}
+
+type Route = (u16, String);
+
+/// Serves `routes` (matched by `METHOD path-without-query`) and records every
+/// request. Unknown routes get a Matrix-style 404.
+async fn serve(routes: Vec<(&'static str, Route)>) -> (String, Arc<Mutex<Vec<Recorded>>>) {
+    init_tls();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let routes: Arc<BTreeMap<String, Route>> =
+        Arc::new(routes.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+    let log2 = log.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let routes = routes.clone();
+            let log = log2.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    let n = sock.read(&mut chunk).await.unwrap();
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                let mut lines = head.split("\r\n");
+                let mut first = lines.next().unwrap().split(' ');
+                let method = first.next().unwrap().to_owned();
+                let target = first.next().unwrap().to_owned();
+                let headers: BTreeMap<String, String> = lines
+                    .filter_map(|l| l.split_once(": "))
+                    .map(|(k, v)| (k.to_ascii_lowercase(), v.to_owned()))
+                    .collect();
+                let len: usize = headers
+                    .get("content-length")
+                    .map_or(0, |v| v.parse().unwrap());
+                while buf.len() < header_end + len {
+                    let n = sock.read(&mut chunk).await.unwrap();
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let body = String::from_utf8_lossy(&buf[header_end..header_end + len]).to_string();
+                let path = target.split('?').next().unwrap();
+                let (status, resp) = routes.get(&format!("{method} {path}")).cloned().unwrap_or((
+                    404,
+                    r#"{"errcode":"M_UNRECOGNIZED","error":"Unrecognized endpoint"}"#.to_owned(),
+                ));
+                log.lock().unwrap().push(Recorded {
+                    method,
+                    target,
+                    headers,
+                    body,
+                });
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{resp}",
+                    resp.len()
+                );
+                sock.write_all(reply.as_bytes()).await.unwrap();
+            });
+        }
+    });
+    (format!("http://127.0.0.1:{}", addr.port()), log)
+}
+
+/// Installs a rustls crypto provider; the app installs its own at startup.
+fn init_tls() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+fn alice() -> &'static ruma::UserId {
+    ruma::user_id!("@alice:example.org")
+}
+
+#[tokio::test]
+async fn whoami_uses_openid_auth_and_user_id() {
+    let (base, log) = serve(vec![(
+        "GET /_matrix/provision/v3/whoami",
+        (
+            200,
+            r#"{"network":{"displayname":"Signal","network_id":"signal"},
+                "login_flows":[{"id":"qr","name":"QR code","description":"Link as a device"}],
+                "homeserver":"example.org","bridge_bot":"@signalbot:example.org",
+                "command_prefix":"!signal","logins":[]}"#
+                .to_owned(),
+        ),
+    )])
+    .await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "OPENID123").unwrap();
+    let whoami = client.whoami().await.unwrap();
+    assert_eq!(whoami.network.display_name, "Signal");
+
+    let req = log.lock().unwrap()[0].clone();
+    assert_eq!(req.method, "GET");
+    assert_eq!(
+        req.target,
+        "/_matrix/provision/v3/whoami?user_id=%40alice%3Aexample.org"
+    );
+    assert_eq!(req.headers["authorization"], "Bearer openid:OPENID123");
+}
+
+#[tokio::test]
+async fn login_flow_user_input_then_qr_then_complete() {
+    let (base, log) = serve(vec![
+        (
+            "POST /_matrix/provision/v3/login/start/phone",
+            (
+                200,
+                r#"{"login_id":"L1","type":"user_input","step_id":"s.phone","txn_id":"T1",
+                    "instructions":"Phone","user_input":{"fields":[{"type":"phone_number","id":"phone","name":"Phone"}]}}"#
+                    .to_owned(),
+            ),
+        ),
+        (
+            "POST /_matrix/provision/v3/login/step/L1/s.phone/user_input",
+            (
+                200,
+                r#"{"login_id":"L1","type":"display_and_wait","step_id":"s.qr","txn_id":"T2",
+                    "instructions":"Scan","display_and_wait":{"type":"qr","data":"qrdata"}}"#
+                    .to_owned(),
+            ),
+        ),
+        (
+            "POST /_matrix/provision/v3/login/step/L1/s.qr/display_and_wait",
+            (
+                200,
+                r#"{"login_id":"L1","type":"complete","step_id":"s.done",
+                    "instructions":"Logged in","complete":{"user_login_id":"15550199"}}"#
+                    .to_owned(),
+            ),
+        ),
+    ])
+    .await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "tok").unwrap();
+
+    let step = client.start_login("phone", None).await.unwrap();
+    assert_eq!(step.kind, LoginStepType::UserInput);
+
+    let mut values = BTreeMap::new();
+    values.insert("phone".to_owned(), "+15550199".to_owned());
+    let step = client.submit_step(&step, &values).await.unwrap();
+    assert_eq!(step.kind, LoginStepType::DisplayAndWait);
+
+    let step = client.wait_step(&step).await.unwrap();
+    assert_eq!(step.kind, LoginStepType::Complete);
+    assert_eq!(
+        step.complete.unwrap().user_login_id.as_deref(),
+        Some("15550199")
+    );
+
+    let log = log.lock().unwrap();
+    assert!(log[1].target.contains("txn_id=T1"));
+    assert_eq!(log[1].body, r#"{"phone":"+15550199"}"#);
+    assert!(log[2].target.contains("txn_id=T2"));
+}
+
+#[tokio::test]
+async fn bridge_errors_keep_errcode() {
+    let (base, _) = serve(vec![(
+        "POST /_matrix/provision/v3/login/start/qr",
+        (
+            403,
+            r#"{"errcode":"FI.MAU.BRIDGE.TOO_MANY_LOGINS","error":"Maximum number of logins exceeded (1)"}"#
+                .to_owned(),
+        ),
+    )])
+    .await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "tok").unwrap();
+    let err = client.start_login("qr", None).await.unwrap_err();
+    assert_eq!(err.status(), Some(403));
+    assert_eq!(err.errcode(), Some("FI.MAU.BRIDGE.TOO_MANY_LOGINS"));
+}
+
+#[tokio::test]
+async fn create_dm_escapes_identifier_and_passes_login() {
+    let (base, log) = serve(vec![(
+        "POST /_matrix/provision/v3/create_dm/+1%20555%200100",
+        (
+            200,
+            r#"{"id":"15550100","name":"Bob","mxid":"@whatsapp_15550100:example.org","dm_room_mxid":"!dm:example.org"}"#
+                .to_owned(),
+        ),
+    )])
+    .await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "tok").unwrap();
+    let contact = client
+        .create_dm("+1 555 0100", Some("15550199"))
+        .await
+        .unwrap();
+    assert_eq!(contact.dm_room_id.unwrap().as_str(), "!dm:example.org");
+    assert!(log.lock().unwrap()[0].target.contains("login_id=15550199"));
+}
+
+#[tokio::test]
+async fn redirects_are_not_followed() {
+    let (base, log) = serve(vec![(
+        "GET /_matrix/provision/v3/whoami",
+        (307, String::new()),
+    )])
+    .await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "tok").unwrap();
+    let err = client.whoami().await.unwrap_err();
+    assert!(matches!(err, Error::Api(_)), "{err:?}");
+    assert_eq!(log.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn backfill_outcomes() {
+    let room = ruma::room_id!("!portal:example.org");
+    let path = "POST /_matrix/provision/v3/backfill/!portal:example.org";
+    let client = |base: &str| ProvisioningClient::new(http_client(), base, alice(), "tok").unwrap();
+
+    // A batch was fetched.
+    let (base, log) = serve(vec![(path, (200, "{}".to_owned()))]).await;
+    assert_eq!(
+        client(&base).backfill(room).await.unwrap(),
+        Backfill::Fetched
+    );
+    let req = log.lock().unwrap()[0].clone();
+    assert_eq!(req.method, "POST");
+    assert!(req.target.contains("user_id=%40alice%3Aexample.org"));
+
+    // Nothing older on the network.
+    let (base, _) = serve(vec![(path, (204, String::new()))]).await;
+    assert_eq!(
+        client(&base).backfill(room).await.unwrap(),
+        Backfill::NoMoreHistory
+    );
+
+    // No batch sending on this homeserver, or manual backfill off.
+    let (base, _) = serve(vec![(
+        path,
+        (
+            404,
+            r#"{"errcode":"M_UNRECOGNIZED","error":"Homeserver does not support batch sending historical messages"}"#
+                .to_owned(),
+        ),
+    )])
+    .await;
+    assert_eq!(
+        client(&base).backfill(room).await.unwrap(),
+        Backfill::Unsupported
+    );
+
+    // Not a portal of this bridge.
+    let (base, _) = serve(vec![(
+        path,
+        (
+            404,
+            r#"{"errcode":"M_NOT_FOUND","error":"Portal not found"}"#.to_owned(),
+        ),
+    )])
+    .await;
+    assert_eq!(
+        client(&base).backfill(room).await.unwrap(),
+        Backfill::Unsupported
+    );
+
+    // An endpoint the bridge doesn't have (the mock's default 404).
+    let (base, _) = serve(vec![]).await;
+    assert_eq!(
+        client(&base).backfill(room).await.unwrap(),
+        Backfill::Unsupported
+    );
+
+    // Too slow this time: an error, so it can be retried.
+    let (base, _) = serve(vec![(
+        path,
+        (
+            504,
+            r#"{"errcode":"FI.MAU.BRIDGE_BACKFILL_TIMEOUT","error":"Backfill did not complete within 25 seconds"}"#
+                .to_owned(),
+        ),
+    )])
+    .await;
+    let err = client(&base).backfill(room).await.unwrap_err();
+    assert_eq!(err.errcode(), Some("FI.MAU.BRIDGE_BACKFILL_TIMEOUT"));
+}
+
+#[tokio::test]
+async fn beeper_email_code_login() {
+    let (base, log) = serve(vec![
+        (
+            "POST /user/login",
+            (
+                200,
+                r#"{"request":"R1","type":["email"],"expires":"2026-12-01T12:00:00Z"}"#.to_owned(),
+            ),
+        ),
+        ("POST /user/login/email", (200, String::new())),
+        (
+            "POST /user/login/response",
+            (403, r#"{"error":"invalid code","retries":2}"#.to_owned()),
+        ),
+    ])
+    .await;
+    let client = BeeperClient::with_base_url(http_client(), &base).unwrap();
+    let request = client.start_login().await.unwrap();
+    assert_eq!(request.id, "R1");
+    client
+        .send_login_email(&request, "alice@example.org")
+        .await
+        .unwrap();
+    let err = client
+        .send_login_code(&request, " 123456 ")
+        .await
+        .unwrap_err();
+    match err {
+        Error::Api(api) => {
+            assert_eq!(api.status, 403);
+            assert_eq!(api.retries, Some(2));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
+    let log = log.lock().unwrap();
+    assert!(log[0].headers["authorization"].starts_with("Bearer BEEPER-PRIVATE-API"));
+    let sent: serde_json::Value = serde_json::from_str(&log[2].body).unwrap();
+    assert_eq!(sent["response"], "123456");
+    assert_eq!(sent["onlyExistingAccounts"], true);
+}

@@ -1,8 +1,10 @@
 use adw::{prelude::*, subclass::prelude::*};
+use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
 use tracing::error;
 
 mod audio;
+mod bridge_extras;
 mod caption;
 mod content;
 mod file;
@@ -19,12 +21,12 @@ mod visual_media;
 
 pub use self::content::{ContentFormat, MessageContent};
 use self::{
-    message_state_stack::MessageStateStack, reaction_list::MessageReactionList,
-    sender_name::MessageSenderName,
+    bridge_extras::MessageBridgeExtras, message_state_stack::MessageStateStack,
+    reaction_list::MessageReactionList, sender_name::MessageSenderName,
 };
 use super::{EventTimestamp, ReadReceiptsList};
 use crate::{
-    components::UserProfileDialog,
+    components::{AvatarData, UserProfileDialog},
     ngettext_f,
     prelude::*,
     session::{Event, EventHeaderState, Member},
@@ -51,6 +53,8 @@ mod imp {
         #[template_child]
         content: TemplateChild<MessageContent>,
         #[template_child]
+        bridge_extras: TemplateChild<MessageBridgeExtras>,
+        #[template_child]
         message_state: TemplateChild<MessageStateStack>,
         #[template_child]
         reactions: TemplateChild<MessageReactionList>,
@@ -59,12 +63,18 @@ mod imp {
         #[template_child]
         thread_indicator_label: TemplateChild<gtk::Label>,
         binding: RefCell<Option<glib::Binding>>,
+        /// The binding of the bridge delivery failure (#2582).
+        bridge_failure_binding: RefCell<Option<glib::Binding>>,
         /// The event that is presented.
         #[property(get, set = Self::set_event, explicit_notify)]
         event: BoundObject<Event>,
         /// The sender of the event that is presented.
         #[property(get = Self::sender)]
         sender: PhantomData<Option<Member>>,
+        /// The avatar to show: the sender's, or the per-message profile's when
+        /// a bridge relayed the message for someone else.
+        #[property(get, nullable)]
+        avatar_data: RefCell<Option<AvatarData>>,
         /// The texture of the image preview displayed by the descendant of this
         /// widget, if any.
         #[property(get = Self::texture)]
@@ -137,9 +147,15 @@ mod imp {
             if let Some(binding) = self.binding.take() {
                 binding.unbind();
             }
+            if let Some(binding) = self.bridge_failure_binding.take() {
+                binding.unbind();
+            }
 
             let sender = event.sender();
+            self.update_avatar(&event, &sender);
             self.display_name.set_sender(Some(sender));
+            self.display_name
+                .set_override_name(event.per_message_name());
 
             let state_binding = event
                 .bind_property("state", &*self.message_state, "state")
@@ -147,6 +163,12 @@ mod imp {
                 .build();
 
             self.binding.replace(Some(state_binding));
+            self.bridge_failure_binding.replace(Some(
+                event
+                    .bind_property("bridge-failure", &*self.message_state, "error-text")
+                    .sync_create()
+                    .build(),
+            ));
 
             let header_state_handler = event.connect_header_state_notify(clone!(
                 #[weak(rename_to = imp)]
@@ -167,10 +189,26 @@ mod imp {
                 }
             ));
 
+            // A transcript or a bridge's answer arrived: refresh only what the
+            // bridge added, so a playing voice message isn't reset.
+            let bridge_content_handler = event.connect_bridge_content_changed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.update_bridge_extras();
+                }
+            ));
+
             self.reactions
                 .set_reaction_list(&event.room().get_or_create_members(), &event.reactions());
-            self.event
-                .set(event, vec![header_state_handler, item_changed_handler]);
+            self.event.set(
+                event,
+                vec![
+                    header_state_handler,
+                    item_changed_handler,
+                    bridge_content_handler,
+                ],
+            );
 
             obj.notify_event();
             obj.notify_sender();
@@ -178,6 +216,41 @@ mod imp {
             self.update_content();
             self.update_header();
             self.update_thread_indicator();
+        }
+
+        /// Show the per-message profile's avatar when a bridge relayed the
+        /// message for someone else (`com.beeper.per_message_profile`), else
+        /// the sender's. The avatar still opens the real sender's profile.
+        fn update_avatar(&self, event: &Event, sender: &Member) {
+            let profile = event.bridge_extras().per_message_profile;
+            let avatar = profile.and_then(|profile| {
+                let image = profile.avatar();
+                let name = profile.display_name.or_else(|| {
+                    // An avatar without a name: keep the sender's name for the
+                    // initials.
+                    image.is_some().then(|| sender.disambiguated_name())
+                })?;
+                Some(event.room().per_message_avatar(&name, image))
+            });
+
+            let tooltip = if avatar.is_some() {
+                crate::gettext_f(
+                    // Translators: Do NOT translate the content between '{' and '}',
+                    // this is a variable name. On a message a bridge relayed for
+                    // someone on another network.
+                    "Relayed by {user}",
+                    &[("user", &sender.disambiguated_name())],
+                )
+            } else {
+                gettext("Show Sender Profile")
+            };
+            self.avatar_button.set_tooltip_text(Some(&tooltip));
+
+            let data = avatar.unwrap_or_else(|| sender.avatar_data());
+            if self.avatar_data.borrow().as_ref() != Some(&data) {
+                self.avatar_data.replace(Some(data));
+                self.obj().notify_avatar_data();
+            }
         }
 
         /// The sender of the event that is presented.
@@ -214,7 +287,42 @@ mod imp {
                 return;
             };
 
-            self.content.update_for_event(&event);
+            self.bridge_extras.update_for_event(&event);
+            if self.bridge_extras.hides_content() {
+                self.hide_content();
+            } else {
+                self.content.set_visible(true);
+                self.content.update_for_event(&event);
+            }
+        }
+
+        /// Update what a bridge added to the current event, and the content
+        /// if view-once media was just opened.
+        fn update_bridge_extras(&self) {
+            let Some(event) = self.event.obj() else {
+                return;
+            };
+
+            self.bridge_extras.update_for_event(&event);
+            let hides_content = self.bridge_extras.hides_content();
+            if hides_content == self.content.get_visible() {
+                if hides_content {
+                    self.hide_content();
+                } else {
+                    self.content.set_visible(true);
+                    self.content.update_for_event(&event);
+                }
+            }
+        }
+
+        /// Hide the content, for view-once media that wasn't opened. The
+        /// media isn't loaded until it is.
+        fn hide_content(&self) {
+            self.content.set_visible(false);
+            if self.content.child().is_some() {
+                self.content.set_child(None::<&gtk::Widget>);
+                self.obj().notify_texture();
+            }
         }
 
         /// Get the texture displayed by this widget, if any.
