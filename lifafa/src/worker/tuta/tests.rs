@@ -1666,6 +1666,7 @@ fn live_start() -> Option<LiveStart> {
         account_id: 1,
         account,
         rx,
+        backlog: std::collections::VecDeque::new(),
         emit: Box::new(move |e| sink.borrow_mut().push(e)),
         cache: Some(Cache::in_memory().unwrap()),
         state,

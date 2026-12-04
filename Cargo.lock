@@ -2861,6 +2861,7 @@ dependencies = [
  "suite-collab",
  "suite-common",
  "suite-export",
+ "tempfile",
  "zspell",
 ]
 
@@ -4527,9 +4528,9 @@ dependencies = [
 
 [[package]]
 name = "rust_xlsxwriter"
-version = "0.102.0"
+version = "0.105.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ca3d0e879a578c1313c2800ab0c6c029d38eed18098675e50341a30d32372ed"
+checksum = "2eedbb371a442ed16337a70bcbe143a1a4a2ecea6b0339dd0a62aa763a10604a"
 dependencies = [
  "zip",
 ]
@@ -5046,6 +5047,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "suite-common-core",
+ "tempfile",
 ]
 
 [[package]]
@@ -5068,6 +5070,7 @@ name = "suite-context-mcp"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -5642,15 +5645,15 @@ dependencies = [
 
 [[package]]
 name = "typst-as-lib"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83771d795ff59eb1f198153120beb55cd0acf6200077b31c6aad928e954b5c53"
+checksum = "b940e3a50c952ef1b35de6f4d529a9fac6a252eb6519f9354ea58c731b8ecc7a"
 dependencies = [
- "chrono",
  "comemo",
  "dirs 6.0.0",
  "ecow",
  "thiserror 2.0.18",
+ "time",
  "typst",
  "typst-kit",
 ]

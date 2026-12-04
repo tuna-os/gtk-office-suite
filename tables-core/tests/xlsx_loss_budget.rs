@@ -112,7 +112,7 @@ fn workbook() -> (TablesEngine, Vec<SheetModel>) {
     s.validations[1][2] = Some(ValidationRule::WholeNumber { min: Some(0), max: Some(100) });
     s.validations[2][2] = Some(ValidationRule::Regex("^N.*".into()));
     s.validations[3][2] = Some(ValidationRule::WholeNumber { min: None, max: None });
-    s.validations[4][2] = Some(ValidationRule::List(Vec::new()));
+    s.validations[4][2] = Some(ValidationRule::List(Vec::<String>::new().into()));
     s.notes[1][0] = Some("Largest region".into());
     s.hidden_rows_manual.insert(8);
     s.hidden_cols.insert(4);

@@ -251,7 +251,12 @@ fn place_inner(
                 f if f > 0.0 => f as f64,
                 _ => 1.0,
             };
-            let extra = ((pitch - 1.0) * line_h).max(0.0);
+            // An exact pitch under single comes off the first line too, from
+            // above its text, as Impress takes it off the line's ascent: the
+            // ethical-review deck's 16.57 pt lines of 20 pt type gave every
+            // paragraph's first line a whole 24 pt, overflowed the box, and
+            // shrank type that Impress draws at full size.
+            let extra = (pitch - 1.0) * line_h;
             (extra, extra + line_h - fit.map_or(0.0, |a| a.line_reduction) * line_h)
         } else {
             // The paragraph's own spacing (a:lnSpc 90% is 0.9 of single),
@@ -620,6 +625,24 @@ mod tests {
         let second = placed[0].y + iter.baseline() as f64 / pango::SCALE as f64;
         assert!((first - 30.4).abs() < 0.5, "{first}");
         assert!((second - first - 38.4).abs() < 0.5, "{}", second - first);
+    }
+
+    /// An exact pitch under single spaces paragraphs by that pitch too, not
+    /// by the type's single line: 40 px type at an exact 30 px stands 30
+    /// px from the paragraph before it, where the first line used to keep
+    /// its whole single height and the box overflowed (the ethical-review
+    /// deck's 16.57 pt lines of 20 pt type).
+    #[test]
+    fn an_exact_pitch_under_single_spaces_each_paragraphs_first_line() {
+        use decks_core::engine::Spacing;
+        let mut d = pango::FontDescription::from_string("DejaVu Sans");
+        d.set_absolute_size(40.0 * pango::SCALE as f64);
+        let para = ParaStyle { line_spacing: Some(Spacing::Units(30.0)), ..Default::default() };
+        let body = TextBody { paras: vec![para.clone(), para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let placed = place(&ctx(), "One\nTwo", &runs("One\nTwo"), &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d);
+        let baseline = |p: &Placed| p.y + p.layout.iter().baseline() as f64 / pango::SCALE as f64;
+        let step = baseline(&placed[1]) - baseline(&placed[0]);
+        assert!((step - 30.0).abs() < 0.5, "{step}");
     }
 
     /// A title whose small first line breaks to a large one is spaced by
