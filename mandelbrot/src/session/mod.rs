@@ -169,16 +169,16 @@ mod imp {
         pub(super) is_homeserver_reachable: Cell<bool>,
         /// Whether this session is synchronized with the homeserver.
         #[property(get)]
-        is_offline: Cell<bool>,
+        pub(super) is_offline: Cell<bool>,
         /// The current settings for this session.
         #[property(get, construct_only)]
-        settings: OnceCell<SessionSettings>,
+        pub(super) settings: OnceCell<SessionSettings>,
         /// The settings in the global account data for this session.
         #[property(get = Self::global_account_data_owned)]
         global_account_data: OnceCell<GlobalAccountData>,
         /// The notifications API for this session.
         #[property(get)]
-        notifications: Notifications,
+        pub(super) notifications: Notifications,
         /// The native calls API for this session.
         #[property(get)]
         call_manager: CallManager,
@@ -190,7 +190,7 @@ mod imp {
         user_sessions: UserSessionsList,
         /// Information about security for this session.
         #[property(get)]
-        security: SessionSecurity,
+        pub(super) security: SessionSecurity,
         /// The bridges of this session, created on first use.
         pub(super) bridges: OnceCell<BridgeManager>,
         /// A pending refresh of the rooms' bridge state, after rooms were
@@ -200,7 +200,7 @@ mod imp {
         pub(super) bridge_state_follower: RefCell<Option<super::sync::AbortOnDrop>>,
         /// The cache for remote data.
         remote_cache: OnceCell<RemoteCache>,
-        session_changes_handle: RefCell<Option<AbortHandle>>,
+        pub(super) session_changes_handle: RefCell<Option<AbortHandle>>,
         pub(super) sync_handle: RefCell<Option<AbortHandle>>,
         /// The method used to synchronize this session with the homeserver.
         pub(super) sync_mode: Cell<SyncMode>,
@@ -210,8 +210,8 @@ mod imp {
         pub(super) room_list_entries_handle: RefCell<Option<AbortHandle>>,
         pub(super) room_updates_handle: RefCell<Option<AbortHandle>>,
         network_monitor_handler_id: RefCell<Option<glib::SignalHandlerId>>,
-        homeserver_reachable_lock: Mutex<()>,
-        homeserver_reachable_source: RefCell<Option<glib::SourceId>>,
+        pub(super) homeserver_reachable_lock: Mutex<()>,
+        pub(super) homeserver_reachable_source: RefCell<Option<glib::SourceId>>,
         /// The number of missed synchronizations in a row.
         ///
         /// Capped at `MISSED_SYNC_DELAYS.len() - 1`.
