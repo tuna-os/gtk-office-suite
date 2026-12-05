@@ -136,6 +136,17 @@ pub struct ParaStyle {
     /// the text before it. `None` follows the run its break was written in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_run: Option<suite_common_core::document::RunStyle>,
+    /// The distance between default tab stops (`a:pPr defTabSz`), where
+    /// the file states one; `None` is one inch of the model slide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_size: Option<f64>,
+}
+
+impl ParaStyle {
+    /// The default tab stops' interval when the file states none: one inch,
+    /// as PowerPoint and Impress use (`defTabSz` 914400 EMU), on the
+    /// model's ten-inch slide.
+    pub const DEFAULT_TAB: f64 = 96.0;
 }
 
 /// A bullet's own font, size and colour (`a:buFont`, `a:buSzPct` or
