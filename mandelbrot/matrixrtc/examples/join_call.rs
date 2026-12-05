@@ -524,7 +524,7 @@ async fn main() {
         .focus
         .iter()
         .map(|service_url| {
-            Transport::from_livekit(&ruma::events::call::member::LivekitFocus::new(
+            Transport::from_livekit(&mandelbrot_matrixrtc::LivekitFocus::new(
                 room_id.clone(),
                 service_url.clone(),
             ))

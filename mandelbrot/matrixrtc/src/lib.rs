@@ -49,8 +49,8 @@ pub use key_transport::{
     encryption_key_map_key,
 };
 pub use membership_data::{
-    DEFAULT_EXPIRE_DURATION_MS, FocusActive, MembershipParseError, SessionMembershipData,
-    Transport, parse_session_membership_data,
+    DEFAULT_EXPIRE_DURATION_MS, FocusActive, LivekitFocus, MembershipParseError,
+    SessionMembershipData, Transport, parse_session_membership_data,
 };
 pub use membership_manager::{
     MembershipConfig, MembershipManager, MembershipManagerEvent, RtcRoom, Status,

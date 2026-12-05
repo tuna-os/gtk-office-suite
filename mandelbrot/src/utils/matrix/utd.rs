@@ -86,6 +86,10 @@ impl UtdAdvice {
                 gettext("The sender did not share the key for this message with this session."),
                 UtdAction::None,
             ),
+            UtdCause::Malformed => (
+                gettext("This message is malformed, so it cannot be decrypted."),
+                UtdAction::None,
+            ),
             UtdCause::Unknown => (
                 gettext("Could not decrypt this message. Other sessions of yours will be asked for the key automatically, and decryption is retried once it arrives. If it does not, check that key backup is on."),
                 UtdAction::OpenEncryptionSettings,
@@ -100,6 +104,7 @@ impl UtdAdvice {
 pub(crate) fn cause_name(cause: UtdCause) -> &'static str {
     match cause {
         UtdCause::Unknown => "unknown",
+        UtdCause::Malformed => "malformed",
         UtdCause::SentBeforeWeJoined => "sent-before-we-joined",
         UtdCause::VerificationViolation => "verification-violation",
         UtdCause::UnsignedDevice => "unsigned-device",
@@ -142,7 +147,7 @@ pub(crate) fn hook_manager(client: Client) -> Arc<UtdHookManager> {
 mod tests {
     use super::*;
 
-    const ALL: [UtdCause; 9] = [
+    const ALL: [UtdCause; 10] = [
         UtdCause::Unknown,
         UtdCause::SentBeforeWeJoined,
         UtdCause::VerificationViolation,
@@ -152,6 +157,7 @@ mod tests {
         UtdCause::WithheldForUnverifiedOrInsecureDevice,
         UtdCause::WithheldBySender,
         UtdCause::HistoricalMessageAndDeviceIsUnverified,
+        UtdCause::Malformed,
     ];
 
     #[test]

@@ -486,11 +486,8 @@ impl Session {
         let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
 
         let handle = spawn_tokio!(async move {
-            // Make sure that the event cache is subscribed to sync responses to benefit
-            // from it.
-            if let Err(error) = client.event_cache().subscribe() {
-                error!("Could not subscribe event cache to sync responses: {error}");
-            }
+            // The event cache follows sync responses on its own (matrix-sdk 0.20
+            // enables it always; there is nothing to subscribe).
 
             // TODO: only create the filter once and reuse it in the future
             let filter = assign!(FilterDefinition::default(), {

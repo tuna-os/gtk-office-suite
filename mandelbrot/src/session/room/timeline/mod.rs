@@ -270,7 +270,7 @@ mod imp {
             let utd_hook = crate::utils::matrix::utd::hook_manager(matrix_room.client());
             let focus = match (self.thread_root_id(), self.focus_event_id()) {
                 (Some(root_event_id), _) => TimelineFocus::Thread {
-                    root_event_id: root_event_id.to_owned(),
+                    thread_id: root_event_id.to_owned(),
                 },
                 // History around one event. Its pagination starts from the
                 // server's tokens for that event, so it sees history inserted
