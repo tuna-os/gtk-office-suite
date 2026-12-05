@@ -257,7 +257,14 @@ def erase_keys(out, ink, rgb):
     one beside a word as letters ("mqqi" for a key and "Q1", "oo" for a
     marker), which scores where keys sit, not what the text says. Only a
     coloured (saturated), square or round, solid blob counts: text is
-    black or grey, or thin-stroked if coloured, and never that solid."""
+    black or grey, or thin-stroked if coloured, and never that solid.
+
+    Solid means a body, not only a dense box: a small letter in saturated
+    colour can fill 70% of its box at 96 dpi. LibreOffice's blue hyperlink
+    "e" did (6x7 px, 71%), was painted out, and "Hyperlink" read as "hyp
+    rlink" (tables/hyperlink-theme-colors, #1874). A letter is all edge:
+    10% of its pixels have all four neighbours in it, against 56% or more
+    for every legend key and marker the charts draw (KEY_INTERIOR)."""
     rgbf = rgb.astype(np.float32)
     # HSV saturation measures chroma relative to brightness. Dividing by
     # 255 instead misses dark colours such as the purple Q4 legend key
@@ -292,9 +299,17 @@ def erase_keys(out, ink, rgb):
             and square
             and coloured
             and len(pixels) >= 0.7 * bh * bw
+            and interior(pixels) >= KEY_INTERIOR * len(pixels)
         ):
             for py, px in pixels:
                 out[py, px] = 255
+
+
+def interior(pixels):
+    """How many of `pixels` have all four neighbours among them."""
+    blob = set(pixels)
+    return sum(1 for y, x in pixels
+               if {(y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)} <= blob)
 
 
 # Legend keys are 8 px squares; markers 7-10 px circles (a circle fills
@@ -302,3 +317,6 @@ def erase_keys(out, ink, rgb):
 KEY_MIN = 5
 
 KEY_MAX = 14
+# The share of a key's pixels inside its body (see erase_keys): 56-71% for
+# LibreOffice's and our keys and markers, 10% for a coloured letter.
+KEY_INTERIOR = 0.4
