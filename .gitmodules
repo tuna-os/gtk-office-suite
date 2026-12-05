@@ -1,7 +1,7 @@
 [submodule "lifafa/native/tuta-unofficial-sdk"]
 	path = lifafa/native/tuta-unofficial-sdk
 	url = https://github.com/tuna-os/tuta-unofficial-sdk.git
-	branch = v0.2.1
+	branch = v0.3.0
 [submodule "lifafa/native/proton-unofficial-sdk"]
 	path = lifafa/native/proton-unofficial-sdk
 	url = https://github.com/tuna-os/proton-unofficial-sdk.git
