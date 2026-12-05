@@ -72,6 +72,10 @@ use crate::{
 /// sending requests.
 const DEFAULT_RETRY_AFTER: u32 = 30;
 
+/// The most members a room can have and still be a chat with one person: us,
+/// them, and the bots of the bridges the chat goes through.
+const MAX_DIRECT_MEMBERS: u64 = 5;
+
 mod imp {
     use std::{
         cell::{Cell, OnceCell},
@@ -449,6 +453,9 @@ mod imp {
                     error!("Could not compute display name: {error}");
                 })
                 .ok();
+            // Only a name made of the members' names is replaced below: one
+            // somebody gave the room is theirs.
+            let calculated = matches!(sdk_display_name, Some(RoomDisplayName::Calculated(_)));
 
             let mut display_name = if let Some(sdk_display_name) = sdk_display_name {
                 match sdk_display_name {
@@ -467,6 +474,21 @@ mod imp {
             } else {
                 Default::default()
             };
+
+            // A direct chat is named after the other person. The SDK's name
+            // lists everyone the server counts, and in a bridged chat that
+            // includes the bridge's bot.
+            if calculated {
+                let direct_name = self
+                    .direct_member
+                    .borrow()
+                    .as_ref()
+                    .map(|member| member.display_name())
+                    .filter(|name| !name.is_empty());
+                if let Some(direct_name) = direct_name {
+                    display_name = direct_name;
+                }
+            }
 
             display_name.clean_string();
 
@@ -706,17 +728,30 @@ mod imp {
             self.update_direct_member().await;
         }
 
-        /// Update whether the room is direct or not.
+        /// Update whether the room is direct or not: `m.direct` says so, or
+        /// the bridge does when it bridged the room as a DM.
         pub(super) async fn update_is_direct(&self) {
             let matrix_room = self.matrix_room().clone();
             let handle = spawn_tokio!(async move { matrix_room.is_direct().await });
 
             match handle.await.expect("task was not aborted") {
-                Ok(is_direct) => self.set_is_direct(is_direct).await,
+                Ok(is_direct) => {
+                    self.set_is_direct(is_direct || self.is_bridge_dm()).await;
+                }
                 Err(error) => {
                     error!(room_id = %self.room_id(), "Could not load whether room is direct: {error}");
                 }
             }
+        }
+
+        /// Whether the room's bridge says it is bridged as a one-to-one
+        /// chat.
+        pub(super) fn is_bridge_dm(&self) -> bool {
+            self.bridge
+                .borrow()
+                .as_ref()
+                .and_then(RoomBridge::info)
+                .is_some_and(|info| info.is_dm())
         }
 
         /// Watch changes in the members list.
@@ -759,12 +794,14 @@ mod imp {
                 member.update();
             }
 
-            // It might change the direct member if the number of members changed.
+            // It might change the direct member if the number of members changed,
+            // and the direct member's name is the room's.
             spawn!(clone!(
                 #[weak(rename_to = imp)]
                 self,
                 async move {
                     imp.update_direct_member().await;
+                    imp.update_display_name().await;
                 }
             ));
         }
@@ -994,43 +1031,46 @@ mod imp {
             self.obj().notify_direct_member();
             self.update_avatar();
 
-            // A chat with a bridge bot has its own section.
+            // A chat with a bridge bot has its own section, and a direct
+            // chat is named after the other person.
             let imp = self.ref_counted();
-            spawn!(async move { imp.update_category().await });
+            spawn!(async move {
+                imp.update_category().await;
+                imp.update_display_name().await;
+            });
         }
 
         /// The ID of the other user, if this is a direct chat and there is only
-        /// one other user.
+        /// one other user. The bots of bridges are not counted: a bridged chat
+        /// with one person has the bridge's bot in it too, and is still a
+        /// direct chat.
         async fn direct_user_id(&self) -> Option<OwnedUserId> {
             let matrix_room = self.matrix_room();
 
-            // Check if the room is direct and if there is only one target.
-            let mut direct_targets = matrix_room
+            // The users `m.direct` lists for the room, if any.
+            let direct_targets = matrix_room
                 .direct_targets()
                 .into_iter()
-                .filter_map(|id| OwnedUserId::try_from(id).ok());
+                .filter_map(|id| OwnedUserId::try_from(id).ok())
+                .collect::<Vec<_>>();
+            let bridge_dm = self.is_bridge_dm();
 
-            let Some(direct_target_user_id) = direct_targets.next() else {
+            if direct_targets.is_empty() && !bridge_dm {
                 // It is not a direct chat.
                 return None;
-            };
-
-            if direct_targets.next().is_some() {
-                // It is a direct chat with several users.
-                return None;
             }
 
-            // Check that there are still at most 2 members.
+            // Check that there are still few members: the other person, us,
+            // and bots. The count might be 1 if the other user left, but we
+            // can reinvite them.
             let members_count = matrix_room.active_members_count();
 
-            if members_count > 2 {
-                // We only want a 1-to-1 room. The count might be 1 if the other user left, but
-                // we can reinvite them.
+            if members_count > MAX_DIRECT_MEMBERS {
                 return None;
             }
 
-            // Check that the members count is correct. It might not be correct if the room
-            // was just joined, or if it is in an invited state.
+            // Check the members themselves. The count might not be correct if
+            // the room was just joined, or if it is in an invited state.
             let matrix_room_clone = matrix_room.clone();
             let handle =
                 spawn_tokio!(
@@ -1044,25 +1084,35 @@ mod imp {
                     vec![]
                 }
             };
-
-            let members_count = members_count.max(members.len() as u64);
-            if members_count > 2 {
-                // Same as before.
+            if members.len() as u64 > MAX_DIRECT_MEMBERS {
                 return None;
             }
 
-            let own_user_id = matrix_room.own_user_id();
-            // Get the other member from the list.
-            for member in members {
-                let user_id = member.user_id();
+            let members = members
+                .iter()
+                .map(|member| member.user_id().to_owned())
+                .collect::<Vec<_>>();
+            let room_bot = self
+                .bridge
+                .borrow()
+                .as_ref()
+                .and_then(RoomBridge::info)
+                .map(|info| info.bridge_bot);
+            let bridges = self.session.upgrade().map(|session| session.bridges());
+            let is_bot = |user: &UserId| {
+                room_bot.as_deref() == Some(user)
+                    || bridges
+                        .as_ref()
+                        .is_some_and(|bridges| bridges.bridge(user).is_some())
+            };
 
-                if user_id != direct_target_user_id && user_id != own_user_id {
-                    // There is a non-direct member.
-                    return None;
-                }
-            }
-
-            Some(direct_target_user_id)
+            mandelbrot_bridges::room::dm_counterpart(
+                matrix_room.own_user_id(),
+                &direct_targets,
+                &members,
+                bridge_dm,
+                is_bot,
+            )
         }
 
         /// Update the other member of the room, if this room is a direct chat

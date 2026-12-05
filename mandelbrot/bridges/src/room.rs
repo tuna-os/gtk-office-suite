@@ -172,6 +172,42 @@ impl BridgeInfo {
     }
 }
 
+/// The other person of a chat that is meant to be one to one, the bridges'
+/// bots not counted.
+///
+/// A bridge keeps its bot in every room it bridges, so a chat with one
+/// person has three members, and a client that counts members (or names the
+/// room after them) takes it for a group. `members` are the room's active
+/// members, `direct_targets` the users `m.direct` lists for it, and
+/// `bridge_dm` whether the bridge says the chat is a DM
+/// ([`BridgeInfo::is_dm`]), which stands in for `m.direct` when no bridge
+/// wrote it. `is_bot` says whether a user is a bridge's bot.
+///
+/// `None` when the room is not a DM, or has more than one other person. The
+/// target is kept when it is itself a bot: a chat with the bridge's bot is
+/// a DM with it.
+pub fn dm_counterpart(
+    own: &UserId,
+    direct_targets: &[OwnedUserId],
+    members: &[OwnedUserId],
+    bridge_dm: bool,
+    is_bot: impl Fn(&UserId) -> bool,
+) -> Option<OwnedUserId> {
+    let mut others = members.iter().filter(|member| **member != own);
+    match direct_targets {
+        [] if !bridge_dm => None,
+        [] => {
+            let mut people = others.filter(|member| !is_bot(member));
+            let person = people.next()?;
+            people.next().is_none().then(|| person.clone())
+        }
+        [target] => others
+            .all(|member| member == target || is_bot(member))
+            .then(|| target.clone()),
+        _ => None,
+    }
+}
+
 /// How well the remote network supports a feature.
 ///
 /// Mirrors mautrix `CapabilitySupportLevel`: `-2` rejected, `-1` dropped
@@ -872,5 +908,90 @@ mod tests {
         let on = DisappearingTimer::from_state(&json!({"type": "after_read", "timer": 86_400_000}))
             .unwrap();
         assert_eq!(on.kind, DisappearingType::AfterRead);
+    }
+
+    fn ids(ids: &[&str]) -> Vec<OwnedUserId> {
+        ids.iter().map(|id| UserId::parse(id).unwrap()).collect()
+    }
+
+    fn counterpart(targets: &[&str], members: &[&str], bridge_dm: bool) -> Option<OwnedUserId> {
+        let own = UserId::parse("@me:example.org").unwrap();
+        dm_counterpart(&own, &ids(targets), &ids(members), bridge_dm, |user| {
+            user.localpart().ends_with("bot")
+        })
+    }
+
+    #[test]
+    fn a_bridged_dm_is_a_chat_with_the_ghost_not_the_bot() {
+        let members = [
+            "@me:example.org",
+            "@whatsapp_1:example.org",
+            "@whatsappbot:example.org",
+        ];
+        let ghost = UserId::parse("@whatsapp_1:example.org").unwrap();
+        // m.direct names the ghost.
+        assert_eq!(
+            counterpart(&["@whatsapp_1:example.org"], &members, false),
+            Some(ghost.clone())
+        );
+        // m.direct names nobody, but the bridge says DM.
+        assert_eq!(counterpart(&[], &members, true), Some(ghost));
+        // Neither says so: a room of three.
+        assert_eq!(counterpart(&[], &members, false), None);
+    }
+
+    #[test]
+    fn a_group_stays_a_group() {
+        let members = [
+            "@me:example.org",
+            "@whatsapp_1:example.org",
+            "@whatsapp_2:example.org",
+            "@whatsappbot:example.org",
+        ];
+        assert_eq!(counterpart(&[], &members, true), None);
+        assert_eq!(
+            counterpart(&["@whatsapp_1:example.org"], &members, false),
+            None
+        );
+        // Two targets are a group chat with two people.
+        assert_eq!(
+            counterpart(
+                &["@whatsapp_1:example.org", "@whatsapp_2:example.org"],
+                &members[..3],
+                true
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_management_room_is_a_dm_with_the_bot() {
+        let bot = UserId::parse("@whatsappbot:example.org").unwrap();
+        assert_eq!(
+            counterpart(
+                &["@whatsappbot:example.org"],
+                &["@me:example.org", "@whatsappbot:example.org"],
+                false
+            ),
+            Some(bot)
+        );
+    }
+
+    #[test]
+    fn a_dm_whose_other_person_left_is_still_a_dm() {
+        let ghost = UserId::parse("@whatsapp_1:example.org").unwrap();
+        assert_eq!(
+            counterpart(
+                &["@whatsapp_1:example.org"],
+                &["@me:example.org", "@whatsappbot:example.org"],
+                true
+            ),
+            Some(ghost)
+        );
+        // With no target and nobody else, there is nobody to name.
+        assert_eq!(
+            counterpart(&[], &["@me:example.org", "@whatsappbot:example.org"], true),
+            None
+        );
     }
 }
