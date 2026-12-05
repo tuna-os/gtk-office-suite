@@ -7,6 +7,14 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Fixed: Proton mail went to a key other than the one you pinned.** When
+  a Proton contact pins a key and Proton's key server offers only another
+  key for that address, the helper encrypted to the server's key and
+  reported the mail as sent. It did the same with a pinned key its owner
+  had retired. Both sends are now refused and shown as failed, until the
+  contact pins a key that is in use. A message whose HTML has a `head`
+  start tag and no end tag also no longer reaches a plain-text recipient
+  empty. The helper is proton-unofficial-sdk 0.1.4, built with Go 1.26.11.
 - **Changed: D-Bus through zbus 6** (#2027). zbus 6 drops its blocking
   API; the calls Lifafa makes from plain threads (GNOME Online Accounts,
   Evolution Data Server contacts, the settings portal, logind, the
