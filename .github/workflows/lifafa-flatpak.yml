@@ -19,7 +19,8 @@ name: Lifafa Flatpak
 # to grant this repository write access (the cutover's step 3), as Mandelbrot
 # does. The `pages` job below also publishes the signed Pages OSTree
 # repository that existing installs follow (LIFAFA_GPG_PRIVATE_KEY and
-# LIFAFA_PAGES_DEPLOY_KEY); a manual run only assembles it.
+# LIFAFA_PAGES_DEPLOY_KEY, secrets of the lifafa-release environment); a
+# manual run only assembles it, signed with a key made for that run.
 
 on:
   push:
@@ -257,10 +258,19 @@ jobs:
   # A manual run signs the repository and keeps it as an artifact, pushing
   # nothing, whatever `publish` says: that is the dry run. Only a lifafa-v*
   # tag pushes gh-pages and writes the GitHub Release with the signed bundles.
+  #
+  # Only a tag's run sees the two secrets. They are secrets of the
+  # lifafa-release environment, which asks for a maintainer's approval and
+  # accepts main and lifafa-v* tags only; a branch that names that environment
+  # in its own copy of this file is refused by it. A manual run is in
+  # lifafa-dry-run, an environment with no secrets and no rules, and signs
+  # with a key it makes and throws away, so the same steps are exercised
+  # and what it keeps as an artifact is signed by nothing an install trusts.
   pages:
     name: Lifafa Pages repository
     needs: build
     if: startsWith(github.ref, 'refs/tags/lifafa-v') || github.event_name == 'workflow_dispatch'
+    environment: ${{ startsWith(github.ref, 'refs/tags/lifafa-v') && 'lifafa-release' || 'lifafa-dry-run' }}
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50@sha256:1de59efef01a946d9f28f1ec3458bf6f61dcee3507d7fecdd473f8134da4ec77
@@ -316,17 +326,28 @@ jobs:
 
       - name: Sign into the Flatpak repository
         env:
-          GPG_PRIVATE_KEY: ${{ secrets.LIFAFA_GPG_PRIVATE_KEY }}
+          GPG_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/lifafa-v') && secrets.LIFAFA_GPG_PRIVATE_KEY || '' }}
+          TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          if [ -z "$GPG_PRIVATE_KEY" ]; then
-            echo "::error::LIFAFA_GPG_PRIVATE_KEY is not set in this repository"
-            exit 1
-          fi
           export GPG_HOMEDIR="$RUNNER_TEMP/gnupg"
           install -d -m 700 "$GPG_HOMEDIR"
-          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --quiet --homedir "$GPG_HOMEDIR" --import
+          if [ -n "$TAG" ]; then
+            if [ -z "$GPG_PRIVATE_KEY" ]; then
+              echo "::error::LIFAFA_GPG_PRIVATE_KEY is not set in the lifafa-release environment"
+              exit 1
+            fi
+            printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --quiet --homedir "$GPG_HOMEDIR" --import
+          else
+            # The dry run: a key for this run only, which flatpak-repo.sh is
+            # told to sign for in place of fork/flatpak-repo.asc.
+            gpg --batch --quiet --homedir "$GPG_HOMEDIR" --pinentry-mode loopback --passphrase '' \
+              --quick-generate-key "Lifafa dry run $GITHUB_RUN_ID (not a release key)" default default 1d
+            export REPO_KEY_ASC="$RUNNER_TEMP/dry-run.asc"
+            gpg --batch --homedir "$GPG_HOMEDIR" --armor --export > "$REPO_KEY_ASC"
+            test -s "$REPO_KEY_ASC"
+          fi
           # The published site, or an empty one before the first release, and
           # the release's bundles, under publish/ in the workspace.
           publish="$GITHUB_WORKSPACE/publish"
@@ -381,9 +402,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$DEPLOY_KEY" ]; then
-            echo "::error::LIFAFA_PAGES_DEPLOY_KEY is not set in this repository"
+            echo "::error::LIFAFA_PAGES_DEPLOY_KEY is not set in the lifafa-release environment"
             exit 1
           fi
+          # What installs are told to trust is the committed key and no other.
+          cmp "$APP_ID.asc" "$GITHUB_WORKSPACE/lifafa/fork/flatpak-repo.asc"
           command -v ssh >/dev/null || dnf install -y --quiet openssh-clients
           ssh_dir="$RUNNER_TEMP/ssh"
           install -d -m 700 "$ssh_dir"

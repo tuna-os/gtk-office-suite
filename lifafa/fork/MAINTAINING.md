@@ -188,11 +188,13 @@ diff since then to `lifafa/`.
   publishes it as OCI images to the TunaOS remote, commits it signed into
   the Pages Flatpak repository, and attaches bundles of the same commits to
   the GitHub release (fork/README.md, "Building" and "Updates"). Before
-  tagging, a manual run on the branch builds, signs and assembles everything
-  without publishing it.
+  tagging, a manual run on the branch builds and assembles everything
+  without publishing it, signed with a key made for that run.
 - **Keys:** the repository's signing key is the `LIFAFA_GPG_PRIVATE_KEY`
-  Actions secret of the suite's repository, with an offline copy kept by the
-  maintainers; only its
+  secret of the suite repository's `lifafa-release` environment, with an
+  offline copy kept by the maintainers. The environment asks for a
+  maintainer's approval and accepts `main` and `lifafa-v*` tags only, so
+  only a tag's run sees the key. Only its
   public half, `fork/flatpak-repo.asc`, is in the tree, and the workflow
   refuses a secret that does not match it.
 - **Release notes** list the upstream version merged, plus the fork-only

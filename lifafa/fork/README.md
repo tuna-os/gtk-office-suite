@@ -156,8 +156,9 @@ publishes it three ways:
   tag. The bundles are made from the signed commits and name the Pages
   repository, so they update from it.
 
-A manual run builds both architectures and keeps the bundles and the signed
-Pages repository as workflow artifacts; it publishes the OCI images only with
+A manual run builds both architectures and keeps the bundles and the Pages
+repository as workflow artifacts, signed with a key made for that run and not
+with the release key; it publishes the OCI images only with
 `publish` ticked, and never pushes the Pages site. The workflow also runs every
 week, so that a change elsewhere in the suite (to `suite-common`, say) that
 breaks Lifafa's Flatpak build is found before a release needs it.
