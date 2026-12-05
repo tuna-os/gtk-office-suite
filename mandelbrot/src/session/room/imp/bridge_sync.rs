@@ -11,7 +11,7 @@ use mandelbrot_bridges::room::{
 };
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use ruma::{
-    OwnedEventId,
+    OwnedEventId, OwnedUserId,
     events::{
         AnyRoomAccountDataEvent, AnySyncMessageLikeEvent, AnySyncStateEvent,
         RoomAccountDataEventType, StateEventType,
@@ -90,9 +90,15 @@ impl Room {
                 else {
                     return;
                 };
+                let Some(sender) = event.get_field::<OwnedUserId>("sender").ok().flatten() else {
+                    return;
+                };
                 let ctx = glib::MainContext::default();
                 ctx.spawn(async move {
-                    if let Some(obj) = obj_weak.upgrade() {
+                    // Only the room's bridge reports delivery (#2741).
+                    if let Some(obj) = obj_weak.upgrade()
+                        && obj.is_bridge_sender(&sender)
+                    {
                         obj.imp().set_bridge_status(status);
                     }
                 });

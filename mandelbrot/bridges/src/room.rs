@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ruma::{OwnedEventId, OwnedUserId};
+use ruma::{OwnedEventId, OwnedUserId, UserId};
 use serde::{Deserialize, Serialize};
 
 /// State event type of MSC2346 bridge info.
@@ -579,6 +579,19 @@ impl DisappearingTimer {
     }
 }
 
+/// Whether the Beeper and mautrix extensions of an event from `sender` may
+/// be believed (#2741).
+///
+/// They are things a bridge says: a relayed sender's name and avatar,
+/// transcripts, delivery statuses, hidden events, view-once media and call
+/// notices. So they count only from the room's bridge: in a bridged room,
+/// from a sender on the bridge bot's server (the bot and its ghosts; a
+/// client can't see the appservice's namespace, so the server is the
+/// line). The user's own events count too, since nobody else can send them.
+pub fn is_bridge_sender(sender: &UserId, own_user: &UserId, bridge_bot: Option<&UserId>) -> bool {
+    sender == own_user || bridge_bot.is_some_and(|bot| bot.server_name() == sender.server_name())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -596,6 +609,22 @@ mod tests {
         let request = features.message_request.unwrap();
         assert!(request.accept_with_button.is_usable());
         assert!(!request.accept_with_message.is_usable());
+    }
+
+    #[test]
+    fn bridge_fields_count_only_from_the_bridge_or_the_user() {
+        let own = ruma::user_id!("@me:home.example");
+        let bot = ruma::user_id!("@whatsappbot:bridge.example");
+        let ghost = ruma::user_id!("@whatsapp_123:bridge.example");
+        let mallory = ruma::user_id!("@mallory:elsewhere.example");
+        assert!(is_bridge_sender(bot, own, Some(bot)));
+        assert!(is_bridge_sender(ghost, own, Some(bot)));
+        assert!(is_bridge_sender(own, own, Some(bot)));
+        assert!(is_bridge_sender(own, own, None));
+        assert!(!is_bridge_sender(mallory, own, Some(bot)));
+        // A room that is not bridged has no bridge to speak for.
+        assert!(!is_bridge_sender(ghost, own, None));
+        assert!(!is_bridge_sender(mallory, own, None));
     }
 
     #[test]

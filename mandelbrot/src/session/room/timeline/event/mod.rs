@@ -709,6 +709,9 @@ impl Event {
         if event_type != TRANSCRIPTION_EVENT_TYPE && event_type != VIEW_LIMITED_EVENT_TYPE {
             return None;
         }
+        if !self.is_from_bridge() {
+            return None;
+        }
         let content = self
             .raw()?
             .get_field::<serde_json::Value>("content")
@@ -767,6 +770,13 @@ impl Event {
         self.raw()
             .and_then(|raw| raw.get_field::<Flag>("content").ok().flatten())
             .is_some_and(|flag| flag.exclude)
+            && self.is_from_bridge()
+    }
+
+    /// Whether this event's Beeper and mautrix extensions may be believed:
+    /// it comes from the room's bridge, or from the user (#2741).
+    pub(crate) fn is_from_bridge(&self) -> bool {
+        self.room().is_bridge_sender(&self.sender_id())
     }
 
     /// The per-message name, if the bridge also put it in front of the text
@@ -793,7 +803,8 @@ impl Event {
         let profile: Profile =
             serde_json::from_value(content.get("com.beeper.per_message_profile")?.clone()).ok()?;
         let name = profile.displayname.filter(|name| !name.is_empty())?;
-        Some((name, profile.has_fallback))
+        self.is_from_bridge()
+            .then_some((name, profile.has_fallback))
     }
 
     /// The Beeper extensions of this message as it is displayed, that is
@@ -809,7 +820,21 @@ impl Event {
             return MessageExtras::default();
         };
         let edit = item.latest_edit_raw().as_ref().and_then(content);
-        MessageExtras::from_content(displayed_content(&original, edit.as_ref()))
+        let extras = MessageExtras::from_content(displayed_content(&original, edit.as_ref()));
+        let says_bridge_things = extras.per_message_profile.is_some()
+            || extras.action_message.is_some()
+            || extras.unresolved_media.is_some()
+            || extras.view_limited.is_some();
+        if !says_bridge_things || self.is_from_bridge() {
+            extras
+        } else {
+            // Any client may bundle link previews with its own message
+            // (MSC4095); the rest only a bridge says.
+            MessageExtras {
+                link_previews: extras.link_previews,
+                ..MessageExtras::default()
+            }
+        }
     }
 
     /// The call this message stands for, when a bridge sent it as a call
@@ -831,7 +856,7 @@ impl Event {
             .action?;
         ActionMessage::deserialize(action)
             .ok()
-            .filter(ActionMessage::is_call)
+            .filter(|action| action.is_call() && self.is_from_bridge())
     }
 
     /// The raw JSON source for this event, if it has been echoed back

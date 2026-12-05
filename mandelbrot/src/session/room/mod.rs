@@ -2132,6 +2132,19 @@ impl Room {
         self.imp().bridge_features()
     }
 
+    /// Whether what an event from `sender` says as a bridge may be believed:
+    /// it comes from this room's bridge, or from the user (#2741).
+    pub(crate) fn is_bridge_sender(&self, sender: &UserId) -> bool {
+        let Some(session) = self.session() else {
+            return false;
+        };
+        let bot = self
+            .bridge()
+            .and_then(|bridge| bridge.info())
+            .map(|info| info.bridge_bot);
+        mandelbrot_bridges::room::is_bridge_sender(sender, session.user_id(), bot.as_deref())
+    }
+
     /// The latest bridge delivery status of `event_id`, if any.
     pub(crate) fn bridge_status(
         &self,
