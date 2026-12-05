@@ -391,6 +391,34 @@ pub struct Cookies {
     pub js_required: bool,
 }
 
+impl Cookies {
+    /// The sign-in page to open, if it is an `https` web page.
+    ///
+    /// The web view must not open anything else for a bridge. The step's
+    /// `extract_js` and its local-storage fields are read from the page that
+    /// opens, and what they return goes to the bridge. With a `file:` URL
+    /// that page is a file on the user's computer, so the bridge could read
+    /// it; with plain `http` on a loopback host it is a service that only
+    /// listens locally. `data:`, `javascript:` and the web view's own schemes
+    /// are no sign-in pages either.
+    pub fn sign_in_url(&self) -> Result<Url> {
+        let url = Url::parse(self.url.trim())
+            .map_err(|e| crate::Error::InvalidEndpoint(e.to_string()))?;
+        if url.scheme() != "https" {
+            return Err(crate::Error::InvalidEndpoint(format!(
+                "the sign-in page must be https, not {}",
+                url.scheme()
+            )));
+        }
+        if url.host().is_none() {
+            return Err(crate::Error::InvalidEndpoint(
+                "the sign-in page has no host".to_owned(),
+            ));
+        }
+        Ok(url)
+    }
+}
+
 /// Parameters of the final step.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Complete {
@@ -1209,6 +1237,39 @@ mod tests {
             cookies.fields[1].sources[1].kind,
             CookieSourceType::RequestHeader
         );
+    }
+
+    #[test]
+    fn cookie_sign_in_page_must_be_https() {
+        let cookies =
+            |url: &str| -> Cookies { serde_json::from_value(json!({ "url": url })).unwrap() };
+
+        // A real sign-in page, kept whole: query and fragment matter to sites.
+        let page = "https://www.instagram.com/accounts/login/?next=%2Fdirect%2F#top";
+        assert_eq!(cookies(page).sign_in_url().unwrap().as_str(), page);
+        assert!(cookies(" https://example.org/login ").sign_in_url().is_ok());
+
+        // Local files and services: `extract_js` would read them for the bridge.
+        for url in [
+            "file:///etc/passwd",
+            "file:///home/user/.ssh/id_ed25519",
+            "FILE:///etc/passwd",
+            "http://localhost:8384/",
+            "http://127.0.0.1:631/printers",
+            "http://example.org/login",
+            "javascript:alert(1)",
+            "data:text/html,<p>hi</p>",
+            "about:blank",
+            "resource:///org/gnome/x",
+            "webkit://gpu",
+            "//example.org/login",
+            "",
+        ] {
+            assert!(
+                cookies(url).sign_in_url().is_err(),
+                "{url:?} must not open in the sign-in web view"
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,1 @@
+- Mandelbrot (bridges support, in no released build): a bridge's cookie login opens only an `https` sign-in page. A `file:` address made the page a file on your computer, and the bridge's own script could read it back (#2743).
