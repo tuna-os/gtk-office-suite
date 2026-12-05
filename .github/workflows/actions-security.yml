@@ -57,17 +57,16 @@ jobs:
           advanced-security: false
           annotations: true
 
-  # Reports a package a workflow installs at run time without a hash pin (pip,
-  # npm, go install, or a script downloaded and run). Report-only for now
-  # (continue-on-error): the org policy (tuna-os/tunaos-packages#1037) wants a
-  # hashed requirements file where the job holds a write token, a secret or
-  # builds a release, and an exact version where it is read-only. This check
-  # does not tell the two apart, so it cannot be required yet; it becomes
-  # required once the credentialed and release sites are the only hits left
-  # or the shared check replaces it (#2297).
+  # Fails when a workflow installs a package at run time without a hash pin
+  # (pip, npm, go install, or a script downloaded and run). The org policy
+  # (tuna-os/tunaos-packages#1037) wants a hashed requirements file where the
+  # job holds a write token, a secret or builds a release, and an exact
+  # version where it is read-only. Every workflow install here now goes
+  # through a --require-hashes requirements file and the check reports none,
+  # so it no longer runs report-only: a new unpinned install fails the PR
+  # that adds it (#2297).
   pinned-installs:
     runs-on: ubuntu-latest
-    continue-on-error: true
     permissions:
       contents: read
     env:
