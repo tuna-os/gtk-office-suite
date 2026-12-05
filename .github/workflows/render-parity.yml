@@ -705,6 +705,7 @@ jobs:
     name: Flatpak bundle (${{ matrix.app }})
     if: github.event_name == 'schedule' || inputs.vm
     runs-on: ubuntu-24.04
+    timeout-minutes: 40  # ~2x the slowest recent success (nightly: 4-19 min per app)
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50@sha256:1de59efef01a946d9f28f1ec3458bf6f61dcee3507d7fecdd473f8134da4ec77
       options: --privileged
@@ -747,6 +748,7 @@ jobs:
     name: Prior-release bundle (${{ matrix.app }})
     if: github.event_name == 'schedule' || inputs.vm
     runs-on: ubuntu-24.04
+    timeout-minutes: 40  # ~2x the slowest recent success (nightly: 4-19 min per app)
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50@sha256:1de59efef01a946d9f28f1ec3458bf6f61dcee3507d7fecdd473f8134da4ec77
       options: --privileged

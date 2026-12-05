@@ -37,14 +37,14 @@ Building the trace found one path writing around the boundary: **the Decks close
 | letters | The same, after Save Anyway | `letters/src/window/saving.rs` | `save_page_to_path` | 2 | asks | `tests/gui/test_smoke.py::LettersLossWarningCancelSmoke` |
 | letters | The writer, inside the save transaction | `letters/src/window/saving.rs` | `save_buffer_to_file` | 1 | helper | `tests/gui/test_smoke.py::LettersSaveFormatSmoke` |
 | tables | The writer, behind every save | `tables/src/persistence.rs` | `save_sheets_to_xlsx_with_engine` | 1 | helper | `tests/gui/test_smoke.py::TablesLossQuestionSmoke` |
-| tables | Export as PDF | `tables/src/window.rs` | `to_pdf_for_sheet` | 1 | export | `tables-core/src/export.rs::to_pdf_for_sheet` |
+| tables | Export as PDF | `tables/src/window/toolbar_actions.rs` | `to_pdf_for_sheet` | 1 | export | `tables-core/src/export.rs::to_pdf_for_sheet` |
 | tables | Save (Ctrl+S) through the shared save contract (`request_save`: one loss question, one writer call) | `tables/src/persistence.rs` | `save_engine_to_xlsx` | 1 | asks | `tests/gui/test_smoke.py::TablesLossQuestionSmoke` |
 | tables | Save As through the shared save contract | `tables/src/persistence.rs` | `save_engine_to_xlsx` | 1 | asks | `tests/gui/test_smoke.py::TablesXlsSaveSmoke` |
 | tables | Close guard's Save through the shared save contract | `tables/src/persistence.rs` | `save_engine_to_xlsx` | 1 | asks | `tests/gui/test_smoke.py::TablesCloseGuardSmoke` |
-| tables | Open… dialog | `tables/src/window.rs` | `load_workbook` | 1 | read | `tests/gui/test_smoke.py::TablesOpenDialogSmoke` |
-| tables | Autosave now (the action) | `tables/src/window.rs` | `slot.write` | 1 | snapshot | `tests/gui/test_smoke.py::TablesAutosaveSmoke` |
-| tables | Autosave timer | `tables/src/window.rs` | `slot.write` | 2 | snapshot | `tests/gui/test_smoke.py::TablesUnattendedAutosaveSmoke` |
-| tables | Open from the command line, a file manager or a drop (`GApplication::open`), and recovery | `tables/src/window.rs` | `load_workbook` | 2 | read | `tests/gui/test_smoke.py::TablesDropGuardSmoke` |
+| tables | Open… dialog | `tables/src/window/file_actions.rs` | `load_workbook` | 1 | read | `tests/gui/test_smoke.py::TablesOpenDialogSmoke` |
+| tables | Autosave now (the action) | `tables/src/window/autosave.rs` | `slot.write` | 1 | snapshot | `tests/gui/test_smoke.py::TablesAutosaveSmoke` |
+| tables | Autosave timer | `tables/src/window/autosave.rs` | `slot.write` | 2 | snapshot | `tests/gui/test_smoke.py::TablesUnattendedAutosaveSmoke` |
+| tables | Open from the command line, a file manager or a drop (`GApplication::open`), and recovery | `tables/src/window.rs` | `load_workbook` | 1 | read | `tests/gui/test_smoke.py::TablesDropGuardSmoke` |
 | decks | Export as PDF | `decks/src/export_ui.rs` | `export_pdf` | 1 | export | `tests/gui/test_smoke.py::DecksExportSmoke` |
 | decks | Export Handouts | `decks/src/export_ui.rs` | `export_pdf` | 2 | export | `tests/gui/test_smoke.py::DecksExportSmoke` |
 | decks | Export Slide as PNG | `decks/src/export_ui.rs` | `export_png` | 1 | export | `tests/gui/test_smoke.py::DecksExportSmoke` |

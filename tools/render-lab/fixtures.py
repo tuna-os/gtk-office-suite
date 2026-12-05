@@ -832,6 +832,17 @@ def tables(img=None):
     )
 
     wb, ws = book()
+    # #1619: a sheet longer than a page prints on several. Tables used to
+    # dump one used-range rectangle as page 0 while LibreOffice's PDF had
+    # one page per printed page; the dump now paginates the way Calc prints.
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = "portrait"
+    for r in range(1, 121):
+        for c in range(1, 4):
+            ws.cell(r, c, f"R{r}C{c}")
+    save(wb, "paginated", "A 120-row, 3-column sheet at 100% on A4 portrait: printed on several pages, one image per page")
+
+    wb, ws = book()
     # Reduced from the Contents sheet of the DPA return (#1330): Calc's
     # printed page is smaller than the editor's unscaled grid. Keep this
     # independent of hyperlinks, hidden rows, merges and workbook selection.

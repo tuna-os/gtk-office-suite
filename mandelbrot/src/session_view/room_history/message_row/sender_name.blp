@@ -6,7 +6,8 @@ template $ContentMessageSenderName: Adw.Bin {
 
   Gtk.Label label {
     ellipsize: end;
-    label: bind template.sender as <$Member>.disambiguated-name;
+    // The per-message name of a relayed message wins over the sender's (#2583).
+    label: bind $sender_label(template.override-name, template.sender as <$Member>.disambiguated-name) as <string>;
 
     styles [
       "heading",

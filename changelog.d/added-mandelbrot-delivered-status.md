@@ -1,0 +1,1 @@
+- Mandelbrot: a bridged message shows "Delivered" once the network confirms it with a `com.beeper.message_send_status` of `SUCCESS` (#2630).

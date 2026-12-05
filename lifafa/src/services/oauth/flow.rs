@@ -400,7 +400,7 @@ fn redirect_error(request_line: &str) -> Option<(String, String)> {
 /// organisation's administrator approves Hylki for all its users. Users of
 /// work and school accounts elsewhere cannot approve an app from a publisher
 /// Microsoft has not verified themselves (#329).
-fn explain_microsoft_refusal(settings: &OAuthSettings, reason: String) -> String {
+pub(super) fn explain_microsoft_refusal(settings: &OAuthSettings, reason: String) -> String {
     let consent = [
         "AADSTS65001",
         "AADSTS65004",

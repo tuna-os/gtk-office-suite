@@ -591,8 +591,21 @@ pub(super) fn fill_editor(widgets: &AccountsWindowWidgets, acc: &AccountConfig) 
     widgets.form.ms_tenant_row.set_text(&adv.1);
     widgets.form.ms_scopes_row.set_text(&adv.2);
     widgets.form.ms_redirect_row.set_text(&adv.3);
+    // Which trusted "Sign-in app" the account was set up with, if any (row 0
+    // is Hylki's own Graph sign-in, #329).
+    let compat = s.and_then(crate::services::oauth::compat_of);
+    let compat_row = compat
+        .and_then(|c| {
+            crate::services::oauth::MICROSOFT_COMPAT
+                .iter()
+                .position(|x| x.key == c.key)
+        })
+        .map(|i| i as u32 + 1)
+        .unwrap_or(0);
+    widgets.form.ms_signin_app.set_selected(compat_row);
     widgets.form.ms_advanced.set_expanded(
-        !(adv.0.is_empty() && adv.1.is_empty() && adv.2.is_empty() && adv.3.is_empty()),
+        compat.is_some()
+            || !(adv.0.is_empty() && adv.1.is_empty() && adv.2.is_empty() && adv.3.is_empty()),
     );
     widgets.form.oauth_status.set_visible(false);
     widgets.form.oauth_signin_btn.set_sensitive(true);
@@ -710,8 +723,15 @@ pub(super) fn form_protocol(widgets: &AccountsWindowWidgets) -> Protocol {
         ProviderKind::Jmap => Protocol::Jmap,
         ProviderKind::Tuta => Protocol::Tuta,
         ProviderKind::Proton => Protocol::Proton,
-        // Hylki's own Microsoft sign-in asks for Graph, not IMAP (#329).
-        ProviderKind::Microsoft => Protocol::Graph,
+        // Hylki's own Microsoft sign-in asks for Graph (#329); a trusted
+        // "Sign-in app" chosen in Advanced runs as IMAP/SMTP instead.
+        ProviderKind::Microsoft => {
+            if super::oauth::selected_compat(widgets).is_some() {
+                Protocol::Imap
+            } else {
+                Protocol::Graph
+            }
+        }
         _ => protocol_at(widgets.form.protocol_row.selected()),
     }
 }

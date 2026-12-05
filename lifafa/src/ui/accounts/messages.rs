@@ -80,6 +80,15 @@ pub(crate) enum AccountsInput {
     ProtocolChanged,
     /// Start the OAuth browser sign-in flow.
     OAuthSignIn,
+    /// The Microsoft "Sign-in app" chooser changed (#329): re-adapt the form,
+    /// since a trusted client runs as IMAP, not Graph.
+    SignInAppChanged,
+    /// A device-code sign-in is waiting: show the user the code and the URL
+    /// to type it at.
+    ShowDeviceCode {
+        user_code: String,
+        uri: String,
+    },
     /// The "Search the organization directory" switch moved (#410).
     SetGraphDirectory(bool),
     /// The "Show sensitivity label names" switch moved (#411).

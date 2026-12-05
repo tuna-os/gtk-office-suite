@@ -3,7 +3,10 @@ use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::timeline::{EncryptedMessage, MsgLikeKind, TimelineDetails, TimelineItemContent};
-use ruma::{OwnedEventId, OwnedTransactionId, events::room::message::MessageType};
+use ruma::{
+    OwnedEventId, OwnedTransactionId,
+    events::room::message::{FormattedBody, MessageType},
+};
 use tracing::{error, warn};
 
 use super::{
@@ -155,6 +158,13 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+thread_local! {
+    /// While building the content of an event, the per-message name a bridge
+    /// put in front of its text (`has_fallback`), to remove.
+    static PROFILE_FALLBACK: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl MessageContent {
     pub fn new() -> Self {
         glib::Object::new()
@@ -232,6 +242,7 @@ impl MessageContent {
             }
         }
 
+        PROFILE_FALLBACK.replace(event.per_message_fallback_name());
         self.build_content(
             event.content(),
             format,
@@ -240,6 +251,7 @@ impl MessageContent {
             event.transaction_id(),
             event.event_id(),
         );
+        PROFILE_FALLBACK.take();
 
         self.imp().update_visual_media_widget();
     }
@@ -346,6 +358,30 @@ trait MessageContentContainer: ChildPropertyExt {
     }
 
     /// Build the content widget of the given message as a child of this widget.
+    /// The text without the per-message name a bridge put in front of it,
+    /// since that name is shown as the sender.
+    fn without_profile_fallback(
+        &self,
+        formatted: &Option<FormattedBody>,
+        body: &str,
+    ) -> (Option<FormattedBody>, String) {
+        let Some(name) = PROFILE_FALLBACK.with_borrow(Clone::clone) else {
+            return (formatted.clone(), body.to_owned());
+        };
+        let (body, html) = mandelbrot_bridges::room::strip_profile_fallback(
+            &name,
+            body,
+            formatted.as_ref().map(|f| f.body.as_str()),
+        );
+        let formatted = formatted.clone().map(|mut f| {
+            if let Some(html) = html {
+                f.body = html;
+            }
+            f
+        });
+        (formatted, body)
+    }
+
     fn build_message_content(
         &self,
         msgtype: &MessageType,
@@ -385,9 +421,11 @@ trait MessageContentContainer: ChildPropertyExt {
             }
             MessageType::Notice(message) => {
                 let child = self.child_or_default::<MessageText>();
+                let (formatted, body) =
+                    self.without_profile_fallback(&message.formatted, &message.body);
                 child.with_markup(
-                    message.formatted.clone(),
-                    message.body.clone(),
+                    formatted,
+                    body,
                     &room,
                     format,
                     detect_at_room,
@@ -399,9 +437,11 @@ trait MessageContentContainer: ChildPropertyExt {
             }
             MessageType::Text(message) => {
                 let child = self.child_or_default::<MessageText>();
+                let (formatted, body) =
+                    self.without_profile_fallback(&message.formatted, &message.body);
                 child.with_markup(
-                    message.formatted.clone(),
-                    message.body.clone(),
+                    formatted,
+                    body,
                     &room,
                     format,
                     detect_at_room,
