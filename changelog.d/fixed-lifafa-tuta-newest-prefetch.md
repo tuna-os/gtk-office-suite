@@ -1,0 +1,1 @@
+- Lifafa: a Tuta account keeps its last week of mail on disk even under "Newest messages", since Tuta's message list brings no bodies; recent mail now opens from the cache instead of costing a helper sign-in per message (#2535).
