@@ -98,6 +98,7 @@ impl WorkbookController {
         mutation(&mut after);
         if after.data != before.data
             || after.formulas != before.formulas
+            || after.text != before.text
             || (after.rows, after.cols) != (before.rows, before.cols)
         {
             return false;

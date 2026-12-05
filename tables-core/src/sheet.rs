@@ -1436,6 +1436,10 @@ pub struct SheetModel {
     /// resized uses ROW_HEIGHT (see row_height()).
     pub row_heights: Tracked<Vec<f64>>,
     pub formulas: Vec<Vec<bool>>,
+    /// Cells whose value is text, typed or computed, even where it reads
+    /// as a number: a file's text cell "1041" sits at the left like any
+    /// other text, as Calc and Excel show it.
+    pub text: Vec<Vec<bool>>,
     pub formats: Vec<Vec<NumberFormat>>,
     /// Font, fill, alignment and wrap per cell (crate::style).
     pub styles: Vec<Vec<crate::style::CellStyle>>,
@@ -1559,6 +1563,7 @@ impl SheetModel {
             col_widths: vec![COL_WIDTH; cols].into(),
             row_heights: vec![ROW_HEIGHT; rows].into(),
             formulas: vec![vec![false; cols]; rows],
+            text: vec![vec![false; cols]; rows],
             formats: vec![vec![NumberFormat::default(); cols]; rows],
             styles: vec![vec![crate::style::CellStyle::default(); cols]; rows],
             sorted_col: None,
@@ -1616,6 +1621,7 @@ impl SheetModel {
         self.shift_rich_text(true, at, count as isize);
         insert_matrix_rows(&mut self.data, at, count, self.cols);
         insert_matrix_rows(&mut self.formulas, at, count, self.cols);
+        insert_matrix_rows(&mut self.text, at, count, self.cols);
         insert_matrix_rows(&mut self.formats, at, count, self.cols);
         insert_matrix_rows(&mut self.styles, at, count, self.cols);
         insert_matrix_rows(&mut self.borders, at, count, self.cols);
@@ -1634,6 +1640,7 @@ impl SheetModel {
         self.shift_rich_text(true, at, -(count as isize));
         delete_matrix_rows(&mut self.data, at, end);
         delete_matrix_rows(&mut self.formulas, at, end);
+        delete_matrix_rows(&mut self.text, at, end);
         delete_matrix_rows(&mut self.formats, at, end);
         delete_matrix_rows(&mut self.styles, at, end);
         delete_matrix_rows(&mut self.borders, at, end);
@@ -1653,6 +1660,7 @@ impl SheetModel {
         self.shift_rich_text(false, at, count as isize);
         insert_matrix_cols(&mut self.data, at, count);
         insert_matrix_cols(&mut self.formulas, at, count);
+        insert_matrix_cols(&mut self.text, at, count);
         insert_matrix_cols(&mut self.formats, at, count);
         insert_matrix_cols(&mut self.styles, at, count);
         insert_matrix_cols(&mut self.borders, at, count);
@@ -1671,6 +1679,7 @@ impl SheetModel {
         self.shift_rich_text(false, at, -(count as isize));
         delete_matrix_cols(&mut self.data, at, end);
         delete_matrix_cols(&mut self.formulas, at, end);
+        delete_matrix_cols(&mut self.text, at, end);
         delete_matrix_cols(&mut self.formats, at, end);
         delete_matrix_cols(&mut self.styles, at, end);
         delete_matrix_cols(&mut self.borders, at, end);
@@ -1998,10 +2007,10 @@ impl SheetModel {
     /// (numbers right, text left).
     pub fn aligns_right(&self, r: usize, c: usize) -> bool {
         let raw = self.cell(r, c).trim();
-        let text_format = r < self.rows
+        let text = r < self.rows
             && c < self.cols
-            && self.formats[r][c].kind == suite_common_core::format::NumberFormatKind::Text;
-        !text_format && !raw.is_empty() && raw.parse::<f64>().is_ok_and(f64::is_finite)
+            && (self.text[r][c] || self.formats[r][c].kind == suite_common_core::format::NumberFormatKind::Text);
+        !text && !raw.is_empty() && raw.parse::<f64>().is_ok_and(f64::is_finite)
     }
 
     pub fn cell_mut(&mut self, r: usize, c: usize) -> &mut String {
@@ -2051,6 +2060,9 @@ impl SheetModel {
         });
         let old = std::mem::take(&mut self.data);
         self.data = indices.iter().map(|&old_r| old[old_r].clone()).collect();
+        // A value's text flag goes with it.
+        let old = std::mem::take(&mut self.text);
+        self.text = indices.iter().map(|&old_r| old[old_r].clone()).collect();
     }
 
     pub fn toggle_merge(&mut self) {
@@ -2066,6 +2078,7 @@ impl SheetModel {
             for c in 0..self.cols {
                 self.data[r][c] = engine.cell_at(sheet, r, c);
                 self.formulas[r][c] = engine.has_formula_at(sheet, r, c);
+                self.text[r][c] = engine.is_text_at(sheet, r, c);
             }
         }
     }
