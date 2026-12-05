@@ -7,9 +7,11 @@ name: Visual matrix
 # and rendering to GSK's cairo renderer, so an image changes when the UI
 # does, not when the machine does.
 #
-# Non-gating while it beds in: the job's result is the evidence, and the
-# artifact keeps expected/actual/diff and the app's state snapshot for
-# every cell. A dispatch with update=true records new expected images from
+# The matrix job never blocks a caller (a release's evidence keeps its
+# result as evidence), but a nightly whose cells fail ends red: the
+# `verdict` job fails it, so a drift is seen the next morning rather than
+# months later (#2768). The artifact keeps expected/actual/diff and the
+# app's state snapshot for every cell. A dispatch with update=true records new expected images from
 # this environment instead; download the `visual-matrix-expected` artifact
 # and commit it over tests/gui/visual/expected to accept them.
 
@@ -74,8 +76,12 @@ jobs:
     needs: image
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    # Non-gating at first (#1284): a red run is reported, not blocking.
+    # Never blocks a caller; `verdict` reports a failure where it is seen.
+    # A job that continues on error reads as a success to `needs`, so the
+    # comparison's own outcome is passed on as an output.
     continue-on-error: true
+    outputs:
+      outcome: ${{ steps.compare.outcome }}
     container:
       image: ${{ needs.image.outputs.ref }}  # zizmor: ignore[unpinned-images] the image job resolves this to the gui-test:main image that gui-container.yml publishes from main; pinning would change which image runs
       options: --shm-size=1g
@@ -92,6 +98,7 @@ jobs:
       # Inputs reach the script through the environment, never through
       # `${{ }}` inside it (#492).
       - name: Run the visual matrix
+        id: compare
         env:
           UPDATE: ${{ github.event.inputs.update || 'false' }}
           ONLY: ${{ github.event.inputs.only }}
@@ -122,3 +129,20 @@ jobs:
           name: visual-matrix-expected
           path: tests/gui/visual/expected
           retention-days: 30
+
+  # A nightly or a dispatch whose cells do not match ends red. Called from
+  # a release's evidence workflow it does not run: there the report is the
+  # evidence, and the release is not held on it.
+  verdict:
+    needs: matrix
+    if: always() && github.workflow == 'Visual matrix'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fail when the matrix did not match
+        env:
+          OUTCOME: ${{ needs.matrix.outputs.outcome }}
+        run: |
+          if [ "$OUTCOME" != "success" ]; then
+            echo "::error::The visual matrix did not match its expected images (outcome: ${OUTCOME:-none}). See the run's summary and the visual-matrix artifact."
+            exit 1
+          fi
