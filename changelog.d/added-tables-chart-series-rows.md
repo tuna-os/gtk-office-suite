@@ -1,0 +1,1 @@
+- Tables: the chart dialog's Series rows name each series and set its values and the shared categories as cell ranges ("B2:B10"), and add or remove a series, so a chart's series no longer come only from the selection it was made from (#1658).

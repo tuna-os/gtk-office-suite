@@ -85,9 +85,13 @@ Work in this order; unchecked gates remain requirements, not claims:
      claiming visible parity. In progress (#1658): the dialog builds a
      multi-series chart from a selected table with a title, axis titles and a
      legend position, Edit Chart changes them in place as one undo step, and
-     XLSX keeps them (ledger claim `tables.chart.multi-series-edit`). Still
-     open: choosing series and ranges by hand, placement, and a Calc rewrite
-     of a generated multi-series chart.
+     XLSX keeps them (ledger claim `tables.chart.multi-series-edit`). The
+     Series rows name a series and set its values and the shared categories
+     as typed ranges, adding or removing one; Placement moves the chart; and
+     the scheduled oracle lane has Calc rewrite a generated two-series chart
+     (`chart_fields_survive_calc_rewrite`).
+     Still open: a checked-in foreign-chart workbook whose save warning's
+     Cancel is shown to write nothing.
    - [x] Expose pivots only with clear refresh/source/output semantics and
      undo. Until pivot definitions persist, label output as a static summary
      and warn about definition loss; do not market it as Excel pivot fidelity.
