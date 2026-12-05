@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS folders (
     unread     INTEGER NOT NULL,
     ord        INTEGER NOT NULL,
     childless  INTEGER NOT NULL DEFAULT 0,
+    id         INTEGER NOT NULL DEFAULT 0,
+    total      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (account_id, path)
 );
 -- How an IMAP account's folders nest (#554), as its server said at the
@@ -67,6 +69,7 @@ CREATE TABLE IF NOT EXISTS messages (
     answered       INTEGER NOT NULL DEFAULT 0,
     forwarded      INTEGER NOT NULL DEFAULT 0,
     bcc            TEXT    NOT NULL DEFAULT '',
+    reply_to_name  TEXT    NOT NULL DEFAULT '',
     PRIMARY KEY (account_id, folder_path, uid)
 );
 CREATE INDEX IF NOT EXISTS messages_by_message_id ON messages (message_id);
@@ -136,6 +139,19 @@ CREATE TABLE IF NOT EXISTS outbox (
     forwards    TEXT    NOT NULL DEFAULT '',
     delivery    TEXT    NOT NULL DEFAULT ''
 );
+-- A message that went out but whose copy the server would not take into
+-- Sent (#678). Kept until an APPEND succeeds: by then it is the only copy
+-- left, the draft it was written in having been deleted on send.
+CREATE TABLE IF NOT EXISTS sent_copies (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id  INTEGER NOT NULL,
+    raw         BLOB    NOT NULL,
+    reply_path  TEXT,
+    sent_path   TEXT,
+    queued_at   INTEGER NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 1,
+    last_error  TEXT    NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS attachments_checked (
     account_id  INTEGER NOT NULL,
     folder_path TEXT NOT NULL,
@@ -198,12 +214,29 @@ CREATE TABLE IF NOT EXISTS draft_copies (
     raw         BLOB    NOT NULL,
     PRIMARY KEY (account_id, folder_path, uid)
 );
+-- OpenPGP correspondents (Autocrypt Level 1 peer state, plus what a WKD or
+-- keyserver lookup found), by lowercased address. Keys are fingerprints in
+-- Hylki's own keyring of discovered keys, never the keys themselves.
+CREATE TABLE IF NOT EXISTS pgp_peers (
+    addr                TEXT    PRIMARY KEY,
+    last_seen           INTEGER NOT NULL DEFAULT 0,
+    autocrypt_timestamp INTEGER NOT NULL DEFAULT 0,
+    autocrypt_key       TEXT    NOT NULL DEFAULT '',
+    autocrypt_digest    TEXT    NOT NULL DEFAULT '',
+    prefer_encrypt      INTEGER NOT NULL DEFAULT 0,
+    gossip_timestamp    INTEGER NOT NULL DEFAULT 0,
+    gossip_key          TEXT    NOT NULL DEFAULT '',
+    gossip_digest       TEXT    NOT NULL DEFAULT '',
+    found_key           TEXT    NOT NULL DEFAULT '',
+    found_by            TEXT    NOT NULL DEFAULT '',
+    found_checked       INTEGER NOT NULL DEFAULT 0
+);
 ";
 
 /// Every table whose rows belong to one account, by `account_id`. An account's
 /// id is its place in the account list, so `Cache::claim_accounts` moves
 /// these rows when the places change.
-pub(super) const ACCOUNT_TABLES: [&str; 14] = [
+pub(super) const ACCOUNT_TABLES: [&str; 15] = [
     "folders",
     "imap_hierarchy",
     "refs_repair",
@@ -213,6 +246,7 @@ pub(super) const ACCOUNT_TABLES: [&str; 14] = [
     "sender_checks",
     "attachments",
     "outbox",
+    "sent_copies",
     "attachments_checked",
     "attachment_meta",
     "attachment_scan",

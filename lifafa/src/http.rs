@@ -465,6 +465,12 @@ impl AgentBuilder {
         self
     }
 
+    /// Refuse any URL that is not HTTPS, a redirect included.
+    pub fn https_only(mut self, yes: bool) -> Self {
+        self.config = self.config.https_only(yes);
+        self
+    }
+
     pub fn build(self) -> Agent {
         Agent {
             inner: ureq::Agent::new_with_config(self.config.build()),

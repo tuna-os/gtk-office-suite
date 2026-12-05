@@ -76,7 +76,7 @@ pub(crate) fn extract_body(raw: &[u8]) -> String {
         match &part.body {
             PartType::Text(text) if !text.trim().is_empty() => {
                 inner.push_str("<div class=\"hylki-plain\">");
-                inner.push_str(&linkify(&display_text(part, text)));
+                inner.push_str(&linkify(&crate::mail::flowed::readable(part, text)));
                 inner.push_str("</div>");
             }
             PartType::Binary(bytes) | PartType::InlineBinary(bytes) => {
@@ -111,7 +111,7 @@ pub(crate) fn extract_body(raw: &[u8]) -> String {
                     body: PartType::Text(text),
                     ..
                 },
-            ) => Some(display_text(part, text)),
+            ) => Some(crate::mail::flowed::readable(part, text)),
             _ => parsed.body_text(0),
         };
         return match text {
@@ -122,16 +122,64 @@ pub(crate) fn extract_body(raw: &[u8]) -> String {
     wrap_fragment(&inner)
 }
 
-/// The text of a plain part as the reader shows it: a `format=flowed` part
-/// with its soft line breaks joined (#606), any other as it is.
-fn display_text<'a>(
-    part: &mail_parser::MessagePart<'_>,
-    text: &'a str,
-) -> std::borrow::Cow<'a, str> {
-    match crate::mail::flowed::flowed_params(part) {
-        Some(delsp) => crate::mail::flowed::unflow(text, delsp).into(),
-        None => text.into(),
+/// What marks a body as the plain-text version of a formatted message
+/// (#747): the reader offers the formatted one back, and switching off
+/// Always display in plain text drops the cached bodies carrying it.
+pub(crate) const PLAIN_VERSION_MARK: &str = "data-hylki-alt=\"1\"";
+
+/// Whether `body` is the plain-text version of a formatted message.
+pub(crate) fn is_plain_version(body: &str) -> bool {
+    body.contains(PLAIN_VERSION_MARK)
+}
+
+/// The plain-text version a sender wrote beside a formatted message, as the
+/// reader shows plain mail (#747). `None` for a message with no HTML part,
+/// or one sent without a text part. Each text part is a `.hylki-plain`
+/// block, so the monospace preference (#181) reaches it.
+pub(crate) fn extract_plain(raw: &[u8]) -> Option<String> {
+    use mail_parser::{MessageParser, PartType};
+
+    let parsed = MessageParser::default().parse(raw)?;
+    let legacy = crate::mail::pgp::legacy_display_part(&parsed);
+    let formatted = parsed
+        .html_body
+        .iter()
+        .filter(|&&id| Some(id) != legacy)
+        .filter_map(|&id| parsed.part(id))
+        .any(|p| matches!(p.body, PartType::Html(_)));
+    if !formatted {
+        return None;
     }
+    let mut texts = Vec::new();
+    // An HTML part in `text_body` is mail_parser standing in for a text
+    // part the sender left out: converting it is not the sender's text.
+    for part in parsed
+        .text_body
+        .iter()
+        .filter(|&&id| Some(id) != legacy)
+        .filter_map(|&id| parsed.part(id))
+    {
+        if let PartType::Text(text) = &part.body {
+            if !text.trim().is_empty() {
+                texts.push(crate::mail::flowed::readable(part, text));
+            }
+        }
+    }
+    (!texts.is_empty()).then(|| {
+        wrap_fragment(&format!(
+            "<div class=\"hylki-plain\" {PLAIN_VERSION_MARK}>{}</div>",
+            linkify(&texts.join("\n"))
+        ))
+    })
+}
+
+/// Text as the reader shows a plain-text part: escaped, linked, and in a
+/// `.hylki-plain` block.
+pub(crate) fn plain_document(text: &str) -> String {
+    wrap_fragment(&format!(
+        "<div class=\"hylki-plain\">{}</div>",
+        linkify(text)
+    ))
 }
 
 /// Rewrite `cid:` resource references in `html` to `data:` URIs built from the
@@ -313,9 +361,11 @@ fn next_url(text: &str, from: usize) -> Option<(usize, usize, String)> {
         };
         // Only match at a boundary — the start, after whitespace, or after an
         // opening bracket/quote — so "shttp://", "awww." and "hi@www.x" (an email)
-        // aren't linked.
+        // aren't linked. Japanese and the like run straight up to a link.
         let boundary = text[..i].chars().next_back().is_none_or(|c| {
-            c.is_whitespace() || matches!(c, '(' | '<' | '[' | '{' | '"' | '\'' | '|')
+            c.is_whitespace()
+                || matches!(c, '(' | '<' | '[' | '{' | '"' | '\'' | '|')
+                || crate::mail::unspaced::is_unspaced(c)
         });
         let end = consume_url(text, i);
         // `www.name@host` is an email address, found at its `@`.
@@ -341,10 +391,14 @@ fn next_url(text: &str, from: usize) -> Option<(usize, usize, String)> {
 
 /// The end index of the URL that begins at `start`: consume non-terminator chars,
 /// then trim trailing sentence punctuation (keeping a `)` that balances a `(`).
+/// Text written without spaces ends it: `https://example.jp/も` (#684).
 fn consume_url(text: &str, start: usize) -> usize {
     let mut end = start;
     for (off, ch) in text[start..].char_indices() {
-        if ch.is_whitespace() || matches!(ch, '<' | '>' | '"' | '`' | '\'' | '\\') {
+        if ch.is_whitespace()
+            || matches!(ch, '<' | '>' | '"' | '`' | '\'' | '\\')
+            || crate::mail::unspaced::is_unspaced(ch)
+        {
             break;
         }
         end = start + off + ch.len_utf8();

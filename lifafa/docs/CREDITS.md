@@ -106,9 +106,10 @@ shows. Want to join them? See [CONTRIBUTING.md](CONTRIBUTING.md).
   a command is dropped and reconnected instead of holding up the account's
   syncing; and background syncing that steps aside for a message being
   opened, with a probe that measures how long its body takes to arrive.
-- [**Yo'av Moshe**](https://github.com/bjesus) ([#389](https://github.com/hyprlab/hylki/pull/389)):
+- [**Yo'av Moshe**](https://github.com/bjesus) ([#389](https://github.com/hyprlab/hylki/pull/389),
+  [#751](https://github.com/hyprlab/hylki/pull/751)):
   a test suite that no longer depends on the list-preview setting of the
-  person running it.
+  person running it, and calendar subscriptions behind a password.
 - [**Fabio Rotondo**](https://github.com/fsoft72) ([#379](https://github.com/hyprlab/hylki/pull/379),
   [#380](https://github.com/hyprlab/hylki/pull/380), [#383](https://github.com/hyprlab/hylki/pull/383),
   [#384](https://github.com/hyprlab/hylki/pull/384), [#386](https://github.com/hyprlab/hylki/pull/386),
@@ -147,10 +148,12 @@ shows. Want to join them? See [CONTRIBUTING.md](CONTRIBUTING.md).
 - [**Valentin Morice**](https://github.com/valentin-morice) ([#545](https://github.com/hyprlab/hylki/pull/545),
   [#546](https://github.com/hyprlab/hylki/pull/546),
   [#570](https://github.com/hyprlab/hylki/pull/570),
-  [#571](https://github.com/hyprlab/hylki/pull/571)): the count centered in
+  [#571](https://github.com/hyprlab/hylki/pull/571),
+  [#608](https://github.com/hyprlab/hylki/pull/608)): the count centered in
   the sidebar's unread chip, a setting to hide the account chip in the
-  message header, a message opening as one change on screen, sooner, and
-  folder counts that start from the last ones the server gave.
+  message header, a message opening as one change on screen, sooner, folder
+  counts that start from the last ones the server gave, and messages with
+  large attachments or pictures opening faster.
 - [**James Reilly**](https://github.com/hanthor) ([#588](https://github.com/hyprlab/hylki/pull/588),
   [#591](https://github.com/hyprlab/hylki/pull/591),
   [#595](https://github.com/hyprlab/hylki/pull/595),
@@ -158,13 +161,15 @@ shows. Want to join them? See [CONTRIBUTING.md](CONTRIBUTING.md).
   [#598](https://github.com/hyprlab/hylki/pull/598),
   [#599](https://github.com/hyprlab/hylki/pull/599),
   [#600](https://github.com/hyprlab/hylki/pull/600),
-  [#601](https://github.com/hyprlab/hylki/pull/601)): the gap above a message
+  [#601](https://github.com/hyprlab/hylki/pull/601),
+  [#602](https://github.com/hyprlab/hylki/pull/602),
+  [#603](https://github.com/hyprlab/hylki/pull/603)): the gap above a message
   card reached with `w` or `b`, Drafts shown from the cache after a send from a
   Microsoft account, OpenPGP checks of the Bcc keys, the signer and unchecked
   keys, a warning before opening a program or a script, trackers taken off
   links, owner-only exports and local mail files with the Flatpak attachment
-  purge, a settings export without OAuth client secrets, and the encrypted
-  mail cache.
+  purge, a settings export without OAuth client secrets, the encrypted
+  mail cache, Autocrypt with recipient key lookups, and encrypted drafts.
 - [**Alp Sahin**](https://github.com/AlpSha) ([#593](https://github.com/hyprlab/hylki/issues/593)):
   text in the accent's foreground color on the accent, and a theme picked in
   Settings shown over the colors of a user's `gtk.css`.
@@ -173,6 +178,38 @@ shows. Want to join them? See [CONTRIBUTING.md](CONTRIBUTING.md).
   composer menu entries left in the system's language, the Russian
   translation completed, Insert Template in the composer, several names on
   one send-as address, and a sender name for each signature.
+- [**reqhald**](https://github.com/reqhald) ([#665](https://github.com/hyprlab/hylki/pull/665)):
+  the composer drawn without flicker or garbled text on the NVIDIA driver.
+- [**Peter Hagen**](https://github.com/PeterHagen) ([#664](https://github.com/hyprlab/hylki/pull/664),
+  [#663](https://github.com/hyprlab/hylki/pull/663)): shared mailboxes nested
+  under their Shared and user rows in the Folders tree, and address book names
+  shown whole in their dropdowns.
+- [**José Miguel Sarasola**](https://github.com/alosarjos) ([#694](https://github.com/hyprlab/hylki/issues/694),
+  [#695](https://github.com/hyprlab/hylki/pull/695), [#696](https://github.com/hyprlab/hylki/issues/696),
+  [#697](https://github.com/hyprlab/hylki/pull/697), [#698](https://github.com/hyprlab/hylki/pull/698)):
+  Start at login and the Background Apps status, after the portal calls behind
+  them went out with the wrong argument types, and the calendars of the date
+  filter and the Snooze and Send Later picker drawn like the rest of their
+  popover or dialog.
+- [**BastianC**](https://github.com/bastiancolpaert) ([#702](https://github.com/hyprlab/hylki/pull/702),
+  [#704](https://github.com/hyprlab/hylki/pull/704)): the buttons a message
+  row shows on hover, and the Dutch translation.
+- [**Adrià**](https://github.com/adriadam10) ([#705](https://github.com/hyprlab/hylki/pull/705),
+  [#711](https://github.com/hyprlab/hylki/pull/711),
+  [#712](https://github.com/hyprlab/hylki/pull/712),
+  [#713](https://github.com/hyprlab/hylki/pull/713)): signing outgoing mail
+  with S/MIME through gpgsm, keeping a folded composer inside a narrow
+  reader, fitting wide mail to the reader, and showing a picture in a
+  message in the preview on a click.
+- [**Slomo**](https://github.com/Slomo17) ([#723](https://github.com/hyprlab/hylki/issues/723),
+  [#733](https://github.com/hyprlab/hylki/pull/733)): verification codes in
+  new mail, offered for copying from the notification and above the message.
+- [**Jeremy Langer**](https://github.com/jeremylanger) ([#737](https://github.com/hyprlab/hylki/pull/737)):
+  an idle cache that no longer writes to disk, after finding where the writes
+  went.
+- [**lancelee25**](https://github.com/lancelee25) ([#735](https://github.com/hyprlab/hylki/pull/735), [#736](https://github.com/hyprlab/hylki/pull/736)):
+  NetEase accounts that open their folders, Trash, Archive, Junk and folders
+  of your own on a POP3 account, and the Simplified Chinese translation.
 
 ## Reports, design and ideas
 
@@ -223,6 +260,8 @@ report, all in 1.38; and to everyone who files issues and ideas.
 Every language Hylki speaks was given to it by somebody:
 
 - **Catalan:** [jolupa](https://github.com/jolupa)
+- **Danish:** [Anders](https://github.com/aoedk)
+- **Dutch:** [BastianC](https://github.com/bastiancolpaert)
 - **French:** [frenchy82](https://github.com/frenchy82)
 - **German:** [Christian Lauinger](https://github.com/ChrisLauinger77) and
   [Samuel Edlmeier](https://github.com/samuel-edlmeier)
@@ -234,7 +273,9 @@ Every language Hylki speaks was given to it by somebody:
 - **Portuguese (Portugal and Brazil):** [Paulo Fino](https://github.com/somepaulo)
 - **Russian:** [Ilya Semenkovich](https://github.com/iliasen) and
   [FLASH911](https://github.com/FLASH911)
+- **Simplified Chinese:** [lancelee25](https://github.com/lancelee25)
 - **Spanish:** [Daniel Miguel](https://github.com/danielmigueltejedor)
+- **Turkish:** [f4646](https://github.com/f4646)
 
 Adding or updating one is the easiest way in: see [po/README.md](../po/README.md).
 
@@ -248,5 +289,6 @@ Adding or updating one is the easiest way in: see [po/README.md](../po/README.md
 ## Third-party work
 
 The brand marks, sender logos, new-mail sounds and appearance themes Hylki
-bundles are listed with their sources and licences in
-[LICENSE.md](LICENSE.md).
+bundles, and the verification code detection adapted from shiquda's
+[Vericode](https://github.com/shiquda/thunderbird-vericode), are listed with
+their sources and licences in [LICENSE.md](LICENSE.md).

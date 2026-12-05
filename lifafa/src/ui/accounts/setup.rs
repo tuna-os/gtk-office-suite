@@ -16,7 +16,7 @@ impl AccountsWindow {
         let sig_source_btn = gtk::Button::with_label(&i18n("Edit HTML"));
         sig_source_btn.add_css_class("flat");
         sig_source_btn.set_valign(gtk::Align::Center);
-        sig_source_btn.set_tooltip_text(Some(&i18n("Edit the signature's HTML source")));
+        sig_source_btn.set_tooltip_text(Some(&i18n("Edit the signature’s HTML source")));
         {
             let s = sender.input_sender().clone();
             sig_source_btn.connect_clicked(move |_| {
@@ -81,6 +81,7 @@ impl AccountsWindow {
             filter_rules: init.filters,
             filters_list: None,
             local_group: None,
+            shared_group: None,
             filters_query: Default::default(),
             form_save: Default::default(),
             senders_query: Default::default(),
@@ -144,6 +145,7 @@ impl AccountsWindow {
         self.smart_list = Some(widgets.smart.smart_list.clone());
         self.rebuild_smart_rows(sender);
         self.local_group = Some(widgets.accounts.local_group.clone());
+        self.shared_group = Some(widgets.accounts.shared_group.clone());
         let t_list = std::time::Instant::now();
         self.rebuild_account_list(&widgets.accounts.accounts_list, sender);
         tracing::debug!(
@@ -370,6 +372,14 @@ pub(super) fn connect_editor_open(
         let s = sender.output_sender().clone();
         widgets.nav.connect_visible_page_notify(move |nav| {
             let tag = nav.visible_page().and_then(|p| p.tag());
+            // The Contacts and Calendars accounts' pages are pushed here
+            // too, and tell the window about themselves.
+            if tag
+                .as_deref()
+                .is_some_and(|t| crate::ui::preferences::HOSTED_EDITORS.contains(&t))
+            {
+                return;
+            }
             let editor = match tag.as_deref() {
                 Some("editor") => Some("accounts"),
                 Some("filter") => Some("filters"),

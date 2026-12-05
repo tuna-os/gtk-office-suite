@@ -415,7 +415,11 @@ pub(super) fn emit_folder(
         folder_id,
         messages,
     });
-    emit(WorkerEvent::FolderUnread { folder_id, unread });
+    emit(WorkerEvent::FolderUnread {
+        folder_id,
+        unread,
+        total: None,
+    });
 }
 
 /// A folder's first page into the cache: the rows it lists and, when it

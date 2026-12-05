@@ -99,6 +99,11 @@ fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
             findings,
         },
         WorkerEvent::Quota(quota) => AppMsg::QuotaFound { account_id, quota },
+        WorkerEvent::FolderCounted { path, count } => AppMsg::FolderCounted {
+            account_id,
+            path,
+            count,
+        },
         WorkerEvent::KeywordsSynced { paths } => AppMsg::KeywordsSynced { account_id, paths },
         WorkerEvent::FlagsSynced { paths } => AppMsg::FlagsSynced { account_id, paths },
         WorkerEvent::Restored {
@@ -122,25 +127,47 @@ fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
             account_id,
             folder_id,
         },
-        WorkerEvent::FolderUnread { folder_id, unread } => AppMsg::FolderUnread {
+        WorkerEvent::FolderUnread {
+            folder_id,
+            unread,
+            total,
+        } => AppMsg::FolderUnread {
             account_id,
             folder_id,
             unread,
+            total,
         },
         WorkerEvent::SnoozedCount { path, count } => AppMsg::SnoozedCount {
             account_id,
             path,
             count,
         },
-        WorkerEvent::FolderUnreadByPath { path, unread } => AppMsg::FolderUnreadByPath {
+        WorkerEvent::FolderUnreadByPath {
+            path,
+            unread,
+            total,
+        } => AppMsg::FolderUnreadByPath {
             account_id,
             path,
             unread,
+            total,
         },
         WorkerEvent::SeenSettled { path, uid } => AppMsg::SeenSettled {
             account_id,
             path,
             uid,
+        },
+        WorkerEvent::FlagsSettled {
+            path,
+            uids,
+            flag,
+            ok,
+        } => AppMsg::FlagsSettled {
+            account_id,
+            path,
+            uids,
+            flag,
+            ok,
         },
         WorkerEvent::Answered {
             path,
@@ -228,7 +255,11 @@ fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
             message_id,
             check: Box::new(check),
         },
-        WorkerEvent::Source { text, .. } => AppMsg::Source { text },
+        WorkerEvent::Source { message_id, text } => AppMsg::Source {
+            account_id,
+            message_id,
+            text,
+        },
         WorkerEvent::Attachments {
             path,
             message_id,
@@ -256,6 +287,7 @@ fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
         },
         WorkerEvent::Sent => AppMsg::Sent { account_id },
         WorkerEvent::SendDone { ticket, sent } => AppMsg::SendDone { ticket, sent },
+        WorkerEvent::Stopped => AppMsg::WorkerStopped { account_id },
         WorkerEvent::Unsent(message) => AppMsg::Unsent {
             account_id,
             message,
@@ -275,6 +307,7 @@ fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
         },
         WorkerEvent::Status(text) => AppMsg::Status { account_id, text },
         WorkerEvent::CopyProgress { left } => AppMsg::CopyProgress { left },
+        WorkerEvent::SentFiledHere => AppMsg::SentFiledHere,
         WorkerEvent::Keyring(read) => AppMsg::KeyringRead { account_id, read },
         WorkerEvent::HelperSession { email } => AppMsg::HelperSessionRotated { email },
         WorkerEvent::Error { text, connectivity } => AppMsg::Error {
@@ -384,26 +417,35 @@ impl AppModel {
     /// A request that takes mail out of a folder is recorded in
     /// `pending_moves` and followed by a [`MailRequest::Settle`], so the
     /// mail stays off that folder's list until the worker has run it,
-    /// whichever of the many move paths sent it.
+    /// whichever of the many move paths sent it. Where the mail goes is kept
+    /// in `pending_into`, so the destination's total counts it at once.
     pub(super) fn send_to(&self, account_id: u32, req: MailRequest) {
         let Some(worker) = self.workers.get(&account_id) else {
             return;
         };
         let taken = match &req {
-            MailRequest::MoveMessage { path, uid, .. }
-            | MailRequest::MarkSpam { path, uid, .. }
-            | MailRequest::MarkHam { path, uid, .. } => Some((path.clone(), vec![*uid])),
-            MailRequest::MoveMessages { path, uids, .. }
-            | MailRequest::MarkHamMany { path, uids, .. }
-            | MailRequest::PurgeMessages { path, uids } => Some((path.clone(), uids.clone())),
+            MailRequest::MoveMessage { path, uid, dest }
+            | MailRequest::MarkSpam { path, uid, dest }
+            | MailRequest::MarkHam { path, uid, dest } => {
+                Some((path.clone(), vec![*uid], Some(dest.clone())))
+            }
+            MailRequest::MoveMessages { path, uids, dest }
+            | MailRequest::MarkHamMany { path, uids, dest } => {
+                Some((path.clone(), uids.clone(), Some(dest.clone())))
+            }
+            MailRequest::PurgeMessages { path, uids } => Some((path.clone(), uids.clone(), None)),
             _ => None,
         };
         let _ = worker.send(req);
-        if let Some((path, uids)) = taken {
+        if let Some((path, uids, dest)) = taken {
             let now = std::time::Instant::now();
             let mut pending = self.pending_moves.borrow_mut();
+            let mut into = self.pending_into.borrow_mut();
             for uid in &uids {
                 pending.insert((account_id, path.clone(), *uid), now);
+                if let Some(dest) = &dest {
+                    into.insert((account_id, path.clone(), *uid), dest.clone());
+                }
             }
             let _ = worker.send(MailRequest::Settle { path, uids });
         }
@@ -529,6 +571,9 @@ impl AppModel {
     /// account is configured).
     fn spawn_workers(&mut self, sender: &ComponentSender<Self>) {
         self.workers.clear();
+        // Account ids can shift with the accounts changed: what is left of a
+        // sweeping change is not sent on to whoever holds its id now.
+        self.drop_sweeps();
         self.message_list
             .emit(MessageListInput::SetOwnAddresses(self.own_addresses()));
         // account_id is the config index + 1 (a load-bearing invariant), so we keep
@@ -546,15 +591,10 @@ impl AppModel {
             }
         } else {
             self.claim_cached_accounts();
-            // Copying to On This Computer (#552) needs it there, and on.
-            let local = self.config.iter().any(|c| c.is_local() && c.enabled);
-            for (i, account) in self.config.iter().enumerate() {
-                if !account.enabled {
+            for account_id in 1..=self.config.len() as u32 {
+                let Some(account) = self.worker_account(account_id) else {
                     continue;
-                }
-                let account_id = i as u32 + 1;
-                let mut account = account.clone();
-                account.copy_to_local &= local;
+                };
                 let worker = Self::spawn_worker(account_id, Some(account), sender);
                 self.workers.insert(account_id, worker);
                 // Anything left queued by a previous run has to show up now, not
@@ -564,7 +604,19 @@ impl AppModel {
         }
     }
 
-    fn spawn_worker(
+    /// The account as its worker is given it; `None` when it is off.
+    pub(super) fn worker_account(&self, account_id: u32) -> Option<AccountConfig> {
+        let mut account = self
+            .config
+            .get(account_id.checked_sub(1)? as usize)
+            .filter(|a| a.enabled)?
+            .clone();
+        // Copying to On This Computer (#552) needs it there, and on.
+        account.copy_to_local &= self.config.iter().any(|c| c.is_local() && c.enabled);
+        Some(account)
+    }
+
+    pub(super) fn spawn_worker(
         account_id: u32,
         account: Option<AccountConfig>,
         sender: &ComponentSender<Self>,
@@ -783,14 +835,26 @@ impl AppModel {
             widgets
                 .sidebar_split
                 .set_max_sidebar_width(SIDEBAR_RAIL_WIDTH);
+        } else {
+            let width = self.sidebar_width();
+            widgets.sidebar_split.set_min_sidebar_width(width);
+            widgets.sidebar_split.set_max_sidebar_width(width);
+        }
+        if self.rail_active || self.account_rail_now() {
             set_sidebar_header_compact(
                 &widgets.sidebar_header,
-                &widgets.app_title,
+                &self.sidebar_title,
                 &widgets.sidebar_menu,
                 &self.sidebar_refresh,
-                true,
+                &self.sidebar_rail_head,
+                self.rail_active,
+                self.account_rail_now(),
             );
         }
+        // The floating sidebar is the expanded one, the account rail and all.
+        let width = self.sidebar_width();
+        widgets.peek_split.set_min_sidebar_width(width);
+        widgets.peek_split.set_max_sidebar_width(width);
     }
 
     pub(super) fn prime_and_connect(&mut self, sender: &ComponentSender<Self>) {

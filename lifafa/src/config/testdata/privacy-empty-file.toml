@@ -18,10 +18,14 @@ threading = true
 threads_expanded = false
 thread_expansion = false
 thread_row_newest = false
+thread_senders = true
 thread_newest_first = false
 fold_messages = "never"
 always_show_recipients = false
+fit_wide_mail = true
 pgp_labels = false
+key_lookup = false
+keyserver_lookup = false
 reader_find_bottom = false
 single_message_card = true
 reader_mode = false
@@ -33,12 +37,14 @@ reader_default = "remember"
 reader_zoom = 100
 card_attachments = true
 attachment_drawer = true
+previewer_pictures = false
 confirm_thread_delete = true
 message_theme = "system"
 override_fonts = false
 reader_font = ""
 override_colors = false
 plain_monospace = false
+prefer_plain = false
 plain_font = ""
 notifications = true
 notification_content = true
@@ -48,11 +54,19 @@ notification_buttons = [
     "delete",
 ]
 show_attachments = true
+show_calendar = true
 settings_open_accounts = false
 swipe_enabled = true
 swipe_reversed = false
+hover_actions = false
+hover_action_buttons = [
+    "star",
+    "archive",
+    "delete",
+]
 swipe_sensitivity = 3.5
 compose_inline = true
+compose_window_above = true
 reply_inline = true
 reply_fields = false
 compose_default_from = ""
@@ -60,6 +74,7 @@ single_card_default_applied = false
 paste_plain = true
 return_paragraph = false
 toolbar_expanded = false
+composer_theme = "system"
 compose_plain = false
 follow_plain = false
 ask_plain_switch = true
@@ -69,6 +84,8 @@ signature_dashes = false
 fold_quote = true
 reply_header = ""
 undo_send_secs = 5
+discard_notice = false
+ask_empty_subject = true
 spellcheck = true
 spellcheck_langs = ""
 sidebar_hover_expand = false
@@ -76,6 +93,8 @@ remember_sidebar = true
 remember_rail = true
 rail_dots = true
 seen_counts = false
+message_totals = false
+compose_button = true
 app_theme = "system"
 text_scale = 100
 theme = ""
@@ -101,8 +120,11 @@ date_groups_default_applied = false
 list_search_open = false
 contacts_search_open = false
 contact_names = false
+reply_to_sender = false
+duck_addresses = false
 list_search_bottom = false
 list_bulk_bar_bottom = false
+list_search_start = "everywhere"
 toolbar_fold_right = false
 single_key_shortcuts = false
 gmail_keys = false
@@ -118,13 +140,21 @@ launcher_count = true
 show_remote_banner = true
 show_spoof_banner = true
 show_unified = true
+unified_enabled = true
 unified_chip = true
 show_accounts = true
+account_rail = false
+account_rail_default_applied = false
+hover_button_default_applied = false
 section_style = "unified"
 filtered_placement = "all_inboxes"
 tags_placement = "all_inboxes"
 favorites_placement = "all_inboxes"
+favorites_enabled = true
+filters_enabled = true
+tags_enabled = true
 contacts_placement = "all_inboxes"
+contacts_enabled = true
 contacts_footer_default_applied = false
 chevrons_left = false
 account_click_folds = false
@@ -142,6 +172,12 @@ link_browser = ""
 start_view = "all_inboxes"
 folder_sort = "custom"
 
+[verification_codes]
+enabled = true
+always_notify = true
+after_copy = "keep"
+ignored_senders = []
+
 [rail_fold]
 enabled = true
 accounts = true
@@ -157,6 +193,10 @@ filtered = true
 tags = true
 
 [list_sorts]
+
+[list_recipients]
+
+[list_folded_days]
 
 [list_column_widths]
 

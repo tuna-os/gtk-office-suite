@@ -36,6 +36,7 @@ impl AppModel {
         probes::probe_inbox(sender);
         self.probe_list_search();
         probes::probe_notify(sender);
+        probes::probe_emoji();
     }
 
     /// Screenshot showcase (HYLKI_DEMO + HYLKI_SHOWCASE=/path.png): stage
@@ -69,6 +70,7 @@ impl AppModel {
                 self.stage_unsubscribe();
                 self.stage_invite();
                 self.stage_unified();
+                self.stage_account_rail(sender);
                 self.stage_row_menu();
                 list::stage_apply_filters(sender);
                 list::stage_toolbar_gap(sender);
@@ -108,6 +110,7 @@ impl AppModel {
                 settings::stage_add_contact(sender);
                 settings::stage_dialog();
                 self.stage_contacts(sender);
+                self.stage_calendar(sender);
                 // HYLKI_SHOWCASE_SETTINGS names a Settings panel to open
                 // and to capture instead of the main window.
                 let settings = std::env::var("HYLKI_SHOWCASE_SETTINGS").ok();

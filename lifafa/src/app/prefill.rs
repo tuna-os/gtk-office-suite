@@ -18,19 +18,26 @@ pub(super) fn reply_subject(subject: &str) -> String {
 }
 
 /// `header` is the line above the quote as Settings has it, "" for the
-/// default (#528).
-pub(super) fn reply_prefill(m: &Message, header: &str) -> ComposePrefill {
+/// default (#528). `own` is the account's addresses: a reply to a message the
+/// account sent goes to whom that message went to, as Reply All's does, since
+/// answering yourself is never what Reply means (#749).
+pub(super) fn reply_prefill(m: &Message, own: &[String], header: &str) -> ComposePrefill {
     let subject = reply_subject(&m.subject);
     let attribution = attribution(header, &m.from_name, &m.from_addr, m.timestamp, &m.date);
-    ComposePrefill {
-        // A Reply-To header is the sender saying "answer me here instead" —
+    // Only the To line: the Cc stays Reply All's to bring along, unless the
+    // message went to nobody else.
+    let to = match own_message_recipients(m, own) {
+        Some((to, _)) if !to.is_empty() => to.join(", "),
+        Some((_, cc)) if !cc.is_empty() => cc[0].clone(),
+        // A Reply-To header is the sender saying "answer me here instead":
         // a mailing list, a no-reply address with a monitored counterpart. It
-        // wins over the From address whenever it is present.
-        to: if m.reply_to.is_empty() {
-            m.from_addr.clone()
-        } else {
-            m.reply_to.clone()
-        },
+        // wins over the From address whenever it is present. A note to self
+        // lands here too, and goes back to self.
+        _ if !m.reply_to.is_empty() => m.reply_to.clone(),
+        _ => m.from_addr.clone(),
+    };
+    ComposePrefill {
+        to,
         cc: String::new(),
         subject,
         // Who the original went to, so a mail addressed to one of the
@@ -56,56 +63,70 @@ pub(super) fn reply_prefill(m: &Message, header: &str) -> ComposePrefill {
 /// account sent goes to that message's recipients instead, as other mail
 /// programs do: answering yourself is never what Reply All means.
 pub(super) fn reply_all_prefill(m: &Message, own: &[String], header: &str) -> ComposePrefill {
-    let mut prefill = reply_prefill(m, header);
-    let split = |list: &str| -> Vec<String> {
-        list.split(',')
-            .map(str::trim)
-            .filter(|a| !a.is_empty())
-            .map(str::to_string)
-            .collect()
-    };
-    let mut to: Vec<String> = Vec::new();
-    let mut cc: Vec<String> = Vec::new();
-    let push = |list: &mut Vec<String>, a: &str, taken: &[String]| {
-        let b = bare_address(a);
-        if !taken
-            .iter()
-            .chain(list.iter())
-            .any(|x| bare_address(x) == b)
-        {
-            list.push(a.to_string());
-        }
-    };
-    if is_own_address(&m.from_addr, own) {
-        for a in split(&m.to) {
-            if !is_own_address(&a, own) {
-                push(&mut to, &a, &[]);
-            }
-        }
-        for a in split(&m.cc) {
-            if !is_own_address(&a, own) {
-                push(&mut cc, &a, &to);
-            }
-        }
-        if !to.is_empty() {
-            prefill.to = to.join(", ");
-        } else if !cc.is_empty() {
-            prefill.to = cc.remove(0);
+    let mut prefill = reply_prefill(m, own, header);
+    if let Some((to, mut cc)) = own_message_recipients(m, own) {
+        if to.is_empty() && !cc.is_empty() {
+            cc.remove(0);
         }
         prefill.cc = cc.join(", ");
         return prefill;
     }
     // Whoever is already in To (the Reply-To address when one exists) must not
     // be repeated in Cc.
-    let to_now = split(&prefill.to);
-    for a in split(&m.to).into_iter().chain(split(&m.cc)) {
+    let to_now = split_recipients(&prefill.to);
+    let mut cc: Vec<String> = Vec::new();
+    for a in split_recipients(&m.to)
+        .into_iter()
+        .chain(split_recipients(&m.cc))
+    {
         if is_own_address(&a, own) || bare_address(&a) == bare_address(&m.from_addr) {
             continue;
         }
-        push(&mut cc, &a, &to_now);
+        push_unique(&mut cc, &a, &to_now);
     }
     prefill.cc = cc.join(", ");
     prefill
+}
+
+/// For a message the account sent, its To and Cc without the account's own
+/// addresses and without repeats; `None` for anyone else's message.
+fn own_message_recipients(m: &Message, own: &[String]) -> Option<(Vec<String>, Vec<String>)> {
+    if !is_own_address(&m.from_addr, own) {
+        return None;
+    }
+    let mut to: Vec<String> = Vec::new();
+    let mut cc: Vec<String> = Vec::new();
+    for a in split_recipients(&m.to) {
+        if !is_own_address(&a, own) {
+            push_unique(&mut to, &a, &[]);
+        }
+    }
+    for a in split_recipients(&m.cc) {
+        if !is_own_address(&a, own) {
+            push_unique(&mut cc, &a, &to);
+        }
+    }
+    Some((to, cc))
+}
+
+fn split_recipients(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Adds `a` to `list` unless it, or `taken`, already has that address.
+fn push_unique(list: &mut Vec<String>, a: &str, taken: &[String]) {
+    let b = bare_address(a);
+    if !taken
+        .iter()
+        .chain(list.iter())
+        .any(|x| bare_address(x) == b)
+    {
+        list.push(a.to_string());
+    }
 }
 
 /// The References chain for a reply to `m`: whatever `m` already referenced,
@@ -202,6 +223,8 @@ pub(super) fn forward_prefill(m: &Message) -> ComposePrefill {
         body_html,
         original: Original::of(&m.body),
         forwards: m.message_id.clone(),
+        // Mail to an alias goes on from that alias, as a reply does (#157).
+        reply_addressed_to: format!("{}, {}", m.to, m.cc),
         ..Default::default()
     }
 }
@@ -209,8 +232,13 @@ pub(super) fn forward_prefill(m: &Message) -> ComposePrefill {
 /// A message handed back from Send, as a composer's prefill: by the worker
 /// when nothing could keep it (#340), or by Undo Send (#434). A file that can
 /// no longer be read, the usual reason for the first, is left out: the error
-/// just shown names it.
-pub(super) fn unsent_prefill(m: crate::worker::OutgoingMessage) -> ComposePrefill {
+/// just shown names it. `account_email` is the address it was written from
+/// when it was not an alias, so it reopens on that and not on the
+/// account's default alias (#157).
+pub(super) fn unsent_prefill(
+    m: crate::worker::OutgoingMessage,
+    account_email: &str,
+) -> ComposePrefill {
     // Written in plain text, it went with no HTML part (#634).
     let written_plain = m.html.trim().is_empty();
     // Its lines go back in one block, indents kept, as a plain-text
@@ -248,11 +276,10 @@ pub(super) fn unsent_prefill(m: crate::worker::OutgoingMessage) -> ComposePrefil
         importance: m.importance,
         outbox_origin: m.outbox_origin,
         reply_addressed_to: String::new(),
-        from_address: m
-            .from_alias
-            .as_deref()
-            .map(|f| crate::config::split_identity(f).1)
-            .unwrap_or_default(),
+        from_address: m.from_alias.as_deref().map_or_else(
+            || account_email.to_string(),
+            |f| crate::config::split_identity(f).1,
+        ),
         custom_from: m.from_alias.clone().unwrap_or_default(),
         send_at: m.send_at,
         cloud_uploads: Vec::new(),
@@ -343,7 +370,7 @@ mod tests {
         m.reply_to = "editor@example.com".into();
         m.to = "me@example.com, other@example.com".into();
 
-        let r = reply_prefill(&m, "");
+        let r = reply_prefill(&m, &[], "");
         assert_eq!(r.to, "editor@example.com");
 
         let ra = reply_all_prefill(&m, &["me@example.com".to_string()], "");
@@ -393,12 +420,48 @@ mod tests {
         );
     }
 
+    /// Reply to a message the account sent goes to its To line, not back to
+    /// the account (#749); its Cc is left to Reply All.
+    #[test]
+    fn reply_to_your_own_message_answers_its_recipients() {
+        let own = vec!["me@example.com".to_string()];
+        let mut m = msg(1, 1, 10);
+        m.from_addr = "Me@Example.com".into();
+        m.reply_to = "me@example.com".into();
+        m.to = "Ada <ada@example.com>, me@example.com".into();
+        m.cc = "bob@example.com".into();
+        let r = reply_prefill(&m, &own, "");
+        assert_eq!(
+            (r.to.as_str(), r.cc.as_str()),
+            ("Ada <ada@example.com>", "")
+        );
+        // Sent only to Cc: the first of them takes To.
+        m.to = String::new();
+        m.cc = "bob@example.com, carol@example.com".into();
+        assert_eq!(reply_prefill(&m, &own, "").to, "bob@example.com");
+        // A note to self still goes back to self.
+        m.to = "me@example.com".into();
+        m.cc = String::new();
+        assert_eq!(reply_prefill(&m, &own, "").to, "me@example.com");
+    }
+
     /// Without a Reply-To the sender's own address is still the reply target.
+    #[test]
+    fn a_forward_goes_from_the_address_it_came_to() {
+        let mut m = msg(1, 1, 10);
+        m.to = "Me <alias@example.com>".into();
+        m.cc = "team@example.com".into();
+        let prefill = forward_prefill(&m);
+        assert!(prefill.reply_addressed_to.contains("alias@example.com"));
+        assert!(prefill.reply_addressed_to.contains("team@example.com"));
+        assert!(prefill.to.is_empty() && prefill.in_reply_to.is_empty());
+    }
+
     #[test]
     fn reply_falls_back_to_the_sender() {
         let mut m = msg(1, 1, 10);
         m.from_addr = "ada@example.com".into();
-        assert_eq!(reply_prefill(&m, "").to, "ada@example.com");
+        assert_eq!(reply_prefill(&m, &[], "").to, "ada@example.com");
     }
 
     #[test]
@@ -407,15 +470,24 @@ mod tests {
         m.subject = "Hi".into();
         m.body = crate::worker::extract_body(b"Content-Type: text/plain\r\n\r\nHello\r\n");
         let own = ["me@example.com".to_string()];
-        assert_eq!(super::reply_prefill(&m, "").original, Original::Plain);
-        assert_eq!(super::reply_all_prefill(&m, &own, "").original, Original::Plain);
+        assert_eq!(super::reply_prefill(&m, &[], "").original, Original::Plain);
+        assert_eq!(
+            super::reply_all_prefill(&m, &own, "").original,
+            Original::Plain
+        );
         assert_eq!(super::forward_prefill(&m).original, Original::Plain);
         m.body = "<html><body><p>Hello</p></body></html>".into();
-        assert_eq!(super::reply_prefill(&m, "").original, Original::Formatted);
+        assert_eq!(
+            super::reply_prefill(&m, &[], "").original,
+            Original::Formatted
+        );
         assert_eq!(super::forward_prefill(&m).original, Original::Formatted);
         // A body not loaded yet says nothing either way.
         m.body = String::new();
-        assert_eq!(super::reply_prefill(&m, "").original, Original::Unknown);
+        assert_eq!(
+            super::reply_prefill(&m, &[], "").original,
+            Original::Unknown
+        );
     }
 
     #[test]
@@ -477,6 +549,7 @@ mod tests {
             outbox_origin: Some(7),
             sign: false,
             encrypt: true,
+            smime_sign: false,
             send_at: Some(5),
             calendar: None,
             request_receipt: true,
@@ -492,15 +565,19 @@ mod tests {
                     p
                 },
             },
+            peer_keys: Vec::new(),
         };
         let tuta = m.tuta.clone();
-        let rich = unsent_prefill(crate::worker::OutgoingMessage {
-            html: "<p>rich</p>".into(),
-            ..m.clone()
-        });
+        let rich = unsent_prefill(
+            crate::worker::OutgoingMessage {
+                html: "<p>rich</p>".into(),
+                ..m.clone()
+            },
+            "me@x.org",
+        );
         assert!(!rich.written_plain);
         assert_eq!(rich.body_html, "<p>rich</p>");
-        let p = unsent_prefill(m);
+        let p = unsent_prefill(m, "me@x.org");
         // Sent with no HTML part: it was plain text, and opens as such
         // (#634), its lines in one block.
         assert!(p.written_plain);

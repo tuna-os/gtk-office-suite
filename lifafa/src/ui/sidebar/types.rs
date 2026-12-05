@@ -94,7 +94,7 @@ pub(super) fn row_icon(row: UnifiedRow) -> &'static str {
     match row {
         UnifiedRow::Kind(kind) => kind.icon(),
         UnifiedRow::Favorites => "user-bookmarks-symbolic",
-        UnifiedRow::Filtered => "filter-folder-symbolic",
+        UnifiedRow::Filtered => "filter-symbolic",
         UnifiedRow::Tags => "tag-outline-symbolic",
         UnifiedRow::Smart => "folder-saved-search-symbolic",
         UnifiedRow::Contacts => "x-office-address-book-symbolic",
@@ -168,6 +168,11 @@ pub(crate) struct SectionData {
     pub(crate) avatar: Option<std::path::PathBuf>,
     /// Custom-folder paths whose tree node is collapsed (#51).
     pub(crate) tree_collapsed: Vec<String>,
+    /// The paths of rows this section's tree added for ancestors the server
+    /// keeps as non-mailbox containers (Dovecot's shared mailboxes): they
+    /// draw and fold like folders, but are not selectable and take no
+    /// folder work (see `tree::container_ancestors`).
+    pub(crate) containers: Vec<String>,
     /// The user's own folder order (paths): a folder sorts among its
     /// siblings by where it stands here, unlisted ones after, as the server
     /// sorted them. Empty keeps the default order.
@@ -223,6 +228,8 @@ pub(crate) struct SidebarInit {
     pub(crate) contacts_folded: Vec<String>,
     /// Whether the "Attachments" row is shown.
     pub(crate) show_attachments: bool,
+    /// Whether the "Calendar" row is shown (#715).
+    pub(crate) show_calendar: bool,
     /// Where the first pick lands instead of All Inboxes (#256).
     pub(crate) start: Option<StartTarget>,
 }
@@ -242,6 +249,8 @@ pub(crate) enum Sel {
     Unified,
     /// The attachments gallery (all inboxes).
     Attachments,
+    /// The calendar (#715).
+    Calendar,
     /// The in-app contacts view, every contact.
     Contacts,
     /// An address book or group picked under the Contacts row.

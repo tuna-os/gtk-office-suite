@@ -1,5 +1,5 @@
-//! Settings → Sidebar: the unified rows, the sections and the icon
-//! rail.
+//! Settings → Sidebar: its layout, the folders, the unified rows, the
+//! sections, the footer and the icon rail.
 
 use adw::prelude::*;
 
@@ -12,14 +12,22 @@ pub(in crate::ui::preferences) struct SidebarPage {
     pub(in crate::ui::preferences) page: adw::PreferencesPage,
     pub(in crate::ui::preferences) start_view_row: adw::ComboRow,
     pub(in crate::ui::preferences) show_accounts_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) compose_button_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) account_rail_row: adw::SwitchRow,
+    /// Its placements are the old layout's: greyed, and saying so, while
+    /// the account rail is on.
     pub(in crate::ui::preferences) folder_sort_row: adw::ComboRow,
     pub(in crate::ui::preferences) chevron_side_row: adw::ComboRow,
     pub(in crate::ui::preferences) account_click_row: adw::SwitchRow,
     pub(in crate::ui::preferences) show_attachments_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) show_calendar_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) show_contacts_row: adw::SwitchRow,
     pub(in crate::ui::preferences) sidebar_hover_expand_row: adw::SwitchRow,
     pub(in crate::ui::preferences) remember_sidebar_row: adw::SwitchRow,
     pub(in crate::ui::preferences) remember_rail_row: adw::SwitchRow,
     pub(in crate::ui::preferences) seen_counts_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) message_totals_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) unified_enabled_row: adw::SwitchRow,
     pub(in crate::ui::preferences) show_unified_row: adw::SwitchRow,
     pub(in crate::ui::preferences) unified_starred_row: adw::SwitchRow,
     pub(in crate::ui::preferences) unified_sent_row: adw::SwitchRow,
@@ -28,6 +36,9 @@ pub(in crate::ui::preferences) struct SidebarPage {
     pub(in crate::ui::preferences) unified_junk_row: adw::SwitchRow,
     pub(in crate::ui::preferences) unified_trash_row: adw::SwitchRow,
     pub(in crate::ui::preferences) unified_snoozed_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) favorites_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) filters_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) tags_row: adw::SwitchRow,
     pub(in crate::ui::preferences) unified_chips_row: adw::ExpanderRow,
     pub(in crate::ui::preferences) unified_chip_all_inboxes_row: adw::SwitchRow,
     pub(in crate::ui::preferences) unified_chip_starred_row: adw::SwitchRow,
@@ -36,12 +47,8 @@ pub(in crate::ui::preferences) struct SidebarPage {
     pub(in crate::ui::preferences) unified_chip_junk_row: adw::SwitchRow,
     pub(in crate::ui::preferences) unified_chip_trash_row: adw::SwitchRow,
     pub(in crate::ui::preferences) unified_chip_snoozed_row: adw::SwitchRow,
-    pub(in crate::ui::preferences) section_style_row: adw::ComboRow,
-    pub(in crate::ui::preferences) filtered_placement_row: adw::ComboRow,
-    pub(in crate::ui::preferences) tags_placement_row: adw::ComboRow,
-    pub(in crate::ui::preferences) favorites_placement_row: adw::ComboRow,
-    pub(in crate::ui::preferences) contacts_placement_row: adw::ComboRow,
     pub(in crate::ui::preferences) rail_dots_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) icon_rail_group: adw::PreferencesGroup,
     pub(in crate::ui::preferences) rail_fold_row: adw::ExpanderRow,
     pub(in crate::ui::preferences) rail_fold_accounts_row: adw::SwitchRow,
     pub(in crate::ui::preferences) rail_fold_all_inboxes_row: adw::SwitchRow,
@@ -60,20 +67,26 @@ impl SidebarPage {
     pub(in crate::ui::preferences) fn build(model: &Preferences, sender: &ViewSender) -> Self {
         let page = adw::PreferencesPage::default();
         let preferences_group_1 = adw::PreferencesGroup::default();
-        preferences_group_1.set_title(&i18n("Sidebar"));
-        let start_view_row = adw::ComboRow::default();
-        start_view_row.set_title(&i18n("Open at startup"));
+        preferences_group_1.set_title(&i18n("Layout"));
+        // The account rail is the layout; this switch is the
+        // way back to the sidebar from before it.
+        let account_rail_row = adw::SwitchRow::default();
+        // Kept current by update_view.
+        account_rail_row.set_active(!model.account_rail);
+        account_rail_row.set_title(&i18n("Classic layout"));
         {
             let sender = sender.clone();
-            start_view_row.connect_selected_notify(move |row| {
-                sender.input(PrefInput::ChangeStartView(row.selected()));
+            account_rail_row.connect_active_notify(move |row| {
+                sender.input(PrefInput::ToggleAccountRail(!row.is_active()));
             });
         }
-        preferences_group_1.add(&start_view_row);
+        preferences_group_1.add(&account_rail_row);
         let show_accounts_row = adw::SwitchRow::default();
-        // Kept current by update_view.
+        // Kept current by update_view. Without a unified
+        // section to work from, the accounts stay.
         show_accounts_row.set_active(model.show_accounts);
-        show_accounts_row.set_title(&i18n("Accounts in the sidebar"));
+        show_accounts_row.set_sensitive(model.show_accounts_allowed);
+        show_accounts_row.set_title(&i18n("Show accounts"));
         show_accounts_row.set_subtitle(&i18n(
             "Off leaves only the unified section. Toggle with Ctrl+Shift+A or the main menu.",
         ));
@@ -84,59 +97,26 @@ impl SidebarPage {
             });
         }
         preferences_group_1.add(&show_accounts_row);
-        let folder_sort_row = adw::ComboRow::default();
-        folder_sort_row.set_title(&i18n("Folder order"));
-        folder_sort_row.set_subtitle(&i18n("Dragging a folder switches to Custom Order."));
+        let compose_button_row = adw::SwitchRow::default();
+        // Kept current by update_view.
+        compose_button_row.set_active(model.compose_button);
+        compose_button_row.set_title(&i18n("Show New Message button"));
         {
             let sender = sender.clone();
-            folder_sort_row.connect_selected_notify(move |row| {
-                sender.input(PrefInput::ChangeFolderSort(row.selected()));
+            compose_button_row.connect_active_notify(move |row| {
+                sender.input(PrefInput::ToggleComposeButton(row.is_active()));
             });
         }
-        preferences_group_1.add(&folder_sort_row);
-        let chevron_side_row = adw::ComboRow::default();
-        chevron_side_row.set_title(&i18n("Chevron placement"));
+        preferences_group_1.add(&compose_button_row);
+        let start_view_row = adw::ComboRow::default();
+        start_view_row.set_title(&i18n("Open at startup"));
         {
             let sender = sender.clone();
-            chevron_side_row.connect_selected_notify(move |row| {
-                sender.input(PrefInput::ChangeChevronSide(row.selected()));
+            start_view_row.connect_selected_notify(move |row| {
+                sender.input(PrefInput::ChangeStartView(row.selected()));
             });
         }
-        preferences_group_1.add(&chevron_side_row);
-        let account_click_row = adw::SwitchRow::default();
-        account_click_row.set_title(&i18n("Fold accounts with one click"));
-        account_click_row.set_subtitle(&i18n(
-            "When off, only its chevron or a double click activates the fold.",
-        ));
-        {
-            let sender = sender.clone();
-            account_click_row.connect_active_notify(move |row| {
-                let _ = sender.output(PrefOutput::SetAccountClickFolds(row.is_active()));
-            });
-        }
-        preferences_group_1.add(&account_click_row);
-        let show_attachments_row = adw::SwitchRow::default();
-        show_attachments_row.set_title(&i18n("Show Attachments Browser"));
-        show_attachments_row
-            .set_subtitle(&i18n("Browse every account's attachments in one place."));
-        {
-            let sender = sender.clone();
-            show_attachments_row.connect_active_notify(move |row| {
-                let _ = sender.output(PrefOutput::SetAttachmentsRow(row.is_active()));
-            });
-        }
-        preferences_group_1.add(&show_attachments_row);
-        let sidebar_hover_expand_row = adw::SwitchRow::default();
-        sidebar_hover_expand_row.set_title(&i18n("Expand the sidebar on hover"));
-        sidebar_hover_expand_row
-            .set_subtitle(&i18n("Hovering the icon rail floats the full sidebar out."));
-        {
-            let sender = sender.clone();
-            sidebar_hover_expand_row.connect_active_notify(move |row| {
-                let _ = sender.output(PrefOutput::SetSidebarHoverExpand(row.is_active()));
-            });
-        }
-        preferences_group_1.add(&sidebar_hover_expand_row);
+        preferences_group_1.add(&start_view_row);
         let remember_sidebar_row = adw::SwitchRow::default();
         remember_sidebar_row.set_title(&i18n("Remember the sidebar layout"));
         remember_sidebar_row.set_subtitle(&i18n("Off starts every launch folded up."));
@@ -147,19 +127,74 @@ impl SidebarPage {
             });
         }
         preferences_group_1.add(&remember_sidebar_row);
-        let remember_rail_row = adw::SwitchRow::default();
-        remember_rail_row.set_title(&i18n("Remember icon rail state"));
+        let sidebar_hover_expand_row = adw::SwitchRow::default();
+        sidebar_hover_expand_row.set_title(&i18n("Show the sidebar when hovering its button"));
         {
             let sender = sender.clone();
-            remember_rail_row.connect_active_notify(move |row| {
-                let _ = sender.output(PrefOutput::SetRememberRail(row.is_active()));
+            sidebar_hover_expand_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetSidebarHoverExpand(row.is_active()));
             });
         }
-        preferences_group_1.add(&remember_rail_row);
+        preferences_group_1.add(&sidebar_hover_expand_row);
+        let rail_dots_row = adw::SwitchRow::default();
+        rail_dots_row.set_title(&i18n("Unread dots instead of counts on rail"));
+        {
+            let sender = sender.clone();
+            rail_dots_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetRailDots(row.is_active()));
+            });
+        }
+        preferences_group_1.add(&rail_dots_row);
+        page.add(&preferences_group_1);
+        let folders_group = adw::PreferencesGroup::default();
+        folders_group.set_title(&i18n("Folders"));
+        let folder_sort_row = adw::ComboRow::default();
+        folder_sort_row.set_title(&i18n("Folder order"));
+        folder_sort_row.set_subtitle(&i18n("Dragging a folder switches to Custom Order."));
+        {
+            let sender = sender.clone();
+            folder_sort_row.connect_selected_notify(move |row| {
+                sender.input(PrefInput::ChangeFolderSort(row.selected()));
+            });
+        }
+        folders_group.add(&folder_sort_row);
+        let chevron_side_row = adw::ComboRow::default();
+        chevron_side_row.set_title(&i18n("Chevron placement"));
+        {
+            let sender = sender.clone();
+            chevron_side_row.connect_selected_notify(move |row| {
+                sender.input(PrefInput::ChangeChevronSide(row.selected()));
+            });
+        }
+        folders_group.add(&chevron_side_row);
+        let account_click_row = adw::SwitchRow::default();
+        // The account rail's accounts never fold.
+        account_click_row.set_sensitive(!model.account_rail);
+        account_click_row.set_title(&i18n("Fold accounts with one click"));
+        account_click_row.set_subtitle(&i18n(
+            "Off, only the chevron or a double click folds an account.",
+        ));
+        {
+            let sender = sender.clone();
+            account_click_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetAccountClickFolds(row.is_active()));
+            });
+        }
+        folders_group.add(&account_click_row);
+        let message_totals_row = adw::SwitchRow::default();
+        message_totals_row.set_title(&i18n("Show message totals"));
+        message_totals_row.set_subtitle(&i18n("Beside each folder's unread count."));
+        {
+            let sender = sender.clone();
+            message_totals_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetMessageTotals(row.is_active()));
+            });
+        }
+        folders_group.add(&message_totals_row);
         let seen_counts_row = adw::SwitchRow::default();
         seen_counts_row.set_title(&i18n("Highlight only new unread mail"));
         seen_counts_row.set_subtitle(&i18n(
-            "A count turns grey once you have looked at the folder.",
+            "A count turns gray once you have looked at the folder.",
         ));
         {
             let sender = sender.clone();
@@ -167,11 +202,20 @@ impl SidebarPage {
                 let _ = sender.output(PrefOutput::SetSeenCounts(row.is_active()));
             });
         }
-        preferences_group_1.add(&seen_counts_row);
-        page.add(&preferences_group_1);
+        folders_group.add(&seen_counts_row);
+        page.add(&folders_group);
         let preferences_group_2 = adw::PreferencesGroup::default();
         preferences_group_2.set_title(&i18n("Unified"));
         preferences_group_2.set_description(Some(&i18n("Shown only with more than one account.")));
+        let unified_enabled_row = adw::SwitchRow::default();
+        unified_enabled_row.set_title(&i18n("Show unified section"));
+        {
+            let sender = sender.clone();
+            unified_enabled_row.connect_active_notify(move |row| {
+                sender.input(PrefInput::ToggleUnifiedEnabled(row.is_active()));
+            });
+        }
+        preferences_group_2.add(&unified_enabled_row);
         let show_unified_row = adw::SwitchRow::default();
         show_unified_row.set_title(&i18n("Inboxes"));
         {
@@ -245,6 +289,33 @@ impl SidebarPage {
             });
         }
         preferences_group_2.add(&unified_snoozed_row);
+        let favorites_row = adw::SwitchRow::default();
+        favorites_row.set_title(&i18n("Favorites"));
+        {
+            let sender = sender.clone();
+            favorites_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetFavoritesEnabled(row.is_active()));
+            });
+        }
+        preferences_group_2.add(&favorites_row);
+        let filters_row = adw::SwitchRow::default();
+        filters_row.set_title(&i18n("Filters"));
+        {
+            let sender = sender.clone();
+            filters_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetFiltersEnabled(row.is_active()));
+            });
+        }
+        preferences_group_2.add(&filters_row);
+        let tags_row = adw::SwitchRow::default();
+        tags_row.set_title(&i18n("Tags"));
+        {
+            let sender = sender.clone();
+            tags_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetTagsEnabled(row.is_active()));
+            });
+        }
+        preferences_group_2.add(&tags_row);
         let unified_chips_row = adw::ExpanderRow::default();
         unified_chips_row.set_title(&i18n("Unread counts"));
         unified_chips_row
@@ -315,67 +386,43 @@ impl SidebarPage {
         unified_chips_row.add_row(&unified_chip_snoozed_row);
         preferences_group_2.add(&unified_chips_row);
         page.add(&preferences_group_2);
-        let preferences_group_3 = adw::PreferencesGroup::default();
-        preferences_group_3.set_title(&i18n("Sections"));
-        let section_style_row = adw::ComboRow::default();
-        section_style_row.set_title(&i18n("Section style"));
+        let footer_group = adw::PreferencesGroup::default();
+        footer_group.set_title(&i18n("Footer"));
+        let show_attachments_row = adw::SwitchRow::default();
+        show_attachments_row.set_title(&i18n("Attachments"));
+        show_attachments_row.set_subtitle(&i18n("Every account’s attachments in one place."));
         {
             let sender = sender.clone();
-            section_style_row.connect_selected_notify(move |row| {
-                sender.input(PrefInput::ChangeSectionStyle(row.selected()));
+            show_attachments_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetAttachmentsRow(row.is_active()));
             });
         }
-        preferences_group_3.add(&section_style_row);
-        let filtered_placement_row = adw::ComboRow::default();
-        filtered_placement_row.set_title(&i18n("Filters placement"));
+        footer_group.add(&show_attachments_row);
+        // The same switch as Settings → Calendars' first,
+        // bound to it when that page is built.
+        let show_calendar_row = adw::SwitchRow::default();
+        show_calendar_row.set_title(&i18n("Calendars"));
+        footer_group.add(&show_calendar_row);
+        // The same switch as Settings → Contacts' first,
+        // bound to it when that page is built.
+        let show_contacts_row = adw::SwitchRow::default();
+        show_contacts_row.set_title(&i18n("Contacts"));
+        footer_group.add(&show_contacts_row);
+        page.add(&footer_group);
+        let icon_rail_group = adw::PreferencesGroup::default();
+        icon_rail_group.set_title(&i18n("Icon rail"));
+        icon_rail_group.set_description(Some(&i18n("Only used when Classic Layout is enabled.")));
+        // The account rail takes the icon rail's place.
+        icon_rail_group.set_sensitive(!model.account_rail);
+        let remember_rail_row = adw::SwitchRow::default();
+        remember_rail_row.set_title(&i18n("Remember icon rail state"));
         {
             let sender = sender.clone();
-            filtered_placement_row.connect_selected_notify(move |row| {
-                sender.input(PrefInput::ChangeFilteredPlacement(row.selected()));
+            remember_rail_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetRememberRail(row.is_active()));
             });
         }
-        preferences_group_3.add(&filtered_placement_row);
-        let tags_placement_row = adw::ComboRow::default();
-        tags_placement_row.set_title(&i18n("Tags placement"));
-        {
-            let sender = sender.clone();
-            tags_placement_row.connect_selected_notify(move |row| {
-                sender.input(PrefInput::ChangeTagsPlacement(row.selected()));
-            });
-        }
-        preferences_group_3.add(&tags_placement_row);
-        let favorites_placement_row = adw::ComboRow::default();
-        favorites_placement_row.set_title(&i18n("Favorites placement"));
-        {
-            let sender = sender.clone();
-            favorites_placement_row.connect_selected_notify(move |row| {
-                sender.input(PrefInput::ChangeFavoritesPlacement(row.selected()));
-            });
-        }
-        preferences_group_3.add(&favorites_placement_row);
-        let contacts_placement_row = adw::ComboRow::default();
-        contacts_placement_row.set_title(&i18n("Contacts placement"));
-        contacts_placement_row.set_subtitle(&i18n("'In the footer' disables expand/collapse."));
-        {
-            let sender = sender.clone();
-            contacts_placement_row.connect_selected_notify(move |row| {
-                sender.input(PrefInput::ChangeContactsPlacement(row.selected()));
-            });
-        }
-        preferences_group_3.add(&contacts_placement_row);
-        page.add(&preferences_group_3);
-        let preferences_group_4 = adw::PreferencesGroup::default();
-        preferences_group_4.set_title(&i18n("Icon rail"));
-        let rail_dots_row = adw::SwitchRow::default();
-        rail_dots_row.set_title(&i18n("Unread dots instead of counts"));
-        rail_dots_row.set_subtitle(&i18n("The count stays in the tooltip."));
-        {
-            let sender = sender.clone();
-            rail_dots_row.connect_active_notify(move |row| {
-                let _ = sender.output(PrefOutput::SetRailDots(row.is_active()));
-            });
-        }
-        preferences_group_4.add(&rail_dots_row);
+        icon_rail_group.add(&remember_rail_row);
         let rail_fold_row = adw::ExpanderRow::default();
         rail_fold_row.set_title(&i18n("Fold up expanded items"));
         rail_fold_row.set_subtitle(&i18n(
@@ -488,20 +535,26 @@ impl SidebarPage {
             });
         }
         rail_fold_row.add_row(&rail_fold_tags_row);
-        preferences_group_4.add(&rail_fold_row);
-        page.add(&preferences_group_4);
+        icon_rail_group.add(&rail_fold_row);
+        page.add(&icon_rail_group);
         Self {
             page,
             start_view_row,
             show_accounts_row,
+            compose_button_row,
+            account_rail_row,
             folder_sort_row,
             chevron_side_row,
             account_click_row,
             show_attachments_row,
+            show_calendar_row,
+            show_contacts_row,
             sidebar_hover_expand_row,
             remember_sidebar_row,
             remember_rail_row,
             seen_counts_row,
+            message_totals_row,
+            unified_enabled_row,
             show_unified_row,
             unified_starred_row,
             unified_sent_row,
@@ -510,6 +563,9 @@ impl SidebarPage {
             unified_junk_row,
             unified_trash_row,
             unified_snoozed_row,
+            favorites_row,
+            filters_row,
+            tags_row,
             unified_chips_row,
             unified_chip_all_inboxes_row,
             unified_chip_starred_row,
@@ -518,12 +574,8 @@ impl SidebarPage {
             unified_chip_junk_row,
             unified_chip_trash_row,
             unified_chip_snoozed_row,
-            section_style_row,
-            filtered_placement_row,
-            tags_placement_row,
-            favorites_placement_row,
-            contacts_placement_row,
             rail_dots_row,
+            icon_rail_group,
             rail_fold_row,
             rail_fold_accounts_row,
             rail_fold_all_inboxes_row,
@@ -543,5 +595,35 @@ impl SidebarPage {
     /// view had them (see the module comment of `pages`).
     pub(in crate::ui::preferences) fn update_view(&self, model: &Preferences) {
         self.show_accounts_row.set_active(model.show_accounts);
+        self.show_accounts_row
+            .set_sensitive(model.show_accounts_allowed);
+        self.compose_button_row.set_active(model.compose_button);
+        self.account_rail_row.set_active(!model.account_rail);
+        self.account_click_row.set_sensitive(!model.account_rail);
+        self.icon_rail_group.set_sensitive(!model.account_rail);
+        // The unified section's switch: off, or with one account, it greys
+        // out the unified rows and where Favorites, Filters and Tags go.
+        let rows_on = model.unified_available && model.unified_enabled;
+        // The Unified group: its switch greyed out with one account, and
+        // its rows with it, or while it is off.
+        self.unified_enabled_row.set_active(model.unified_enabled);
+        self.unified_enabled_row
+            .set_sensitive(model.unified_available);
+        for row in [
+            self.show_unified_row.upcast_ref::<gtk::Widget>(),
+            self.unified_starred_row.upcast_ref(),
+            self.unified_sent_row.upcast_ref(),
+            self.unified_drafts_row.upcast_ref(),
+            self.unified_archive_row.upcast_ref(),
+            self.unified_junk_row.upcast_ref(),
+            self.unified_trash_row.upcast_ref(),
+            self.unified_snoozed_row.upcast_ref(),
+            self.favorites_row.upcast_ref(),
+            self.filters_row.upcast_ref(),
+            self.tags_row.upcast_ref(),
+            self.unified_chips_row.upcast_ref(),
+        ] {
+            row.set_sensitive(rows_on);
+        }
     }
 }

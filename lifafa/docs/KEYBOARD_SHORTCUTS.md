@@ -22,8 +22,8 @@ tags in a Tags menu shows its number.
 | <kbd>h</kbd> <kbd>←</kbd> <kbd>u</kbd> | Back to the message list | <kbd>a</kbd> | Archive |
 | <kbd>w</kbd> | Next message in the conversation | <kbd>d</kbd> <kbd>Delete</kbd> | Delete |
 | <kbd>b</kbd> | Previous message in the conversation | <kbd>!</kbd> | Mark as spam |
-| <kbd>/</kbd> | Search | <kbd>s</kbd> | Star or unstar |
-| <kbd>c</kbd> | Compose | <kbd>m</kbd> | Mark read or unread |
+| <kbd>/</kbd> | Search | <kbd>s</kbd> | Star or remove star |
+| <kbd>c</kbd> | Compose | <kbd>m</kbd> | Mark as read or unread |
 | <kbd>?</kbd> | This list | <kbd>x</kbd> | Select the row (for a bulk action) |
 | | | <kbd>1</kbd> … <kbd>9</kbd> | Add or remove a tag (the first nine, in Settings order) |
 | | | <kbd>0</kbd> | Remove every tag |
@@ -52,7 +52,7 @@ followed by another goes somewhere.
 | <kbd>g</kbd> <kbd>i</kbd> | Inbox | <kbd>[</kbd> <kbd>{</kbd> | Archive the conversation and open the newer one |
 | <kbd>g</kbd> <kbd>s</kbd> | Starred | <kbd>#</kbd> | Delete |
 | <kbd>g</kbd> <kbd>t</kbd> | Sent | <kbd>!</kbd> | Mark as spam |
-| <kbd>g</kbd> <kbd>d</kbd> | Drafts | <kbd>s</kbd> | Star or unstar |
+| <kbd>g</kbd> <kbd>d</kbd> | Drafts | <kbd>s</kbd> | Star or remove star |
 | <kbd>g</kbd> <kbd>a</kbd> | Archive | <kbd>Shift+I</kbd> | Mark the conversation as read |
 | <kbd>g</kbd> <kbd>c</kbd> | Contacts | <kbd>Shift+U</kbd> | Mark the conversation as unread and close it |
 | <kbd>/</kbd> | Search | <kbd>_</kbd> | Mark as unread from this message on and close it |
@@ -142,8 +142,12 @@ when several wait.
 <kbd>Ctrl+N</kbd> starts a new message, <kbd>Ctrl+Shift+N</kbd> starts one
 from a [template](DOCUMENTATION.md#templates), <kbd>Ctrl+R</kbd> replies,
 <kbd>Ctrl+Shift+R</kbd> replies to all and <kbd>Ctrl+U</kbd> shows the
-message's source, with or without single-key shortcuts. While you are
-writing, the composer keeps them: there <kbd>Ctrl+U</kbd> underlines.
+message's source in the reader, with or without single-key shortcuts.
+<kbd>Ctrl+U</kbd> again, <kbd>Esc</kbd> or **Show Message** goes back to the
+message. <kbd>Ctrl+Shift+T</kbd> switches the message between its
+[plain text](DOCUMENTATION.md#plain-text) and its formatted text, in the main
+window or a message's own. While you are writing, the composer keeps them:
+there <kbd>Ctrl+U</kbd> underlines and <kbd>Ctrl+Shift+T</kbd> goes to To.
 
 <kbd>Ctrl+Enter</kbd> sends the message you are writing, from the body or
 any of its address rows. It does what the Send button does, so a message with
@@ -155,8 +159,8 @@ and Bcc, showing the row if it is hidden, as in Thunderbird.
 <kbd>Ctrl+Shift+M</kbd> opens the list of
 [mail merge](DOCUMENTATION.md#mail-merge) fields at the cursor, in To, the
 Subject or the body. Outside the
-composer, <kbd>Ctrl+Shift+A</kbd> and <kbd>Ctrl+Shift+C</kbd> keep the
-meanings below.
+composer, <kbd>Ctrl+Shift+A</kbd>, <kbd>Ctrl+Shift+B</kbd> and
+<kbd>Ctrl+Shift+C</kbd> keep the meanings below.
 
 In To, Cc and Bcc, a space after an address, <kbd>Return</kbd> or a comma
 makes it a pill, and <kbd>Backspace</kbd> on an empty field turns the last
@@ -188,17 +192,24 @@ These work with or without single-key shortcuts too:
 | <kbd>Delete</kbd> | Delete the selected messages, or the message you are reading, in the main window or its own |
 | <kbd>Backspace</kbd> | Delete the selected messages, with the list focused |
 | <kbd>→</kbd> <kbd>←</kbd> | Open a conversation out in the list, or fold it back up, with the list focused; <kbd>←</kbd> works from any of its replies |
+| <kbd>←</kbd> <kbd>→</kbd> | Fold the date section of a message whose conversation is folded or that stands alone, and open a folded section from its heading, with the list grouped by date |
 | <kbd>Shift+Delete</kbd> | Delete the selected messages permanently, without going to Trash, after asking |
-| <kbd>Ctrl+F</kbd> | Search the message list, or find in the message when it has the focus |
+| <kbd>Ctrl+F</kbd> | Search the message list, or find in the message when it has the focus; in the message source, find in the source |
 | <kbd>Ctrl+P</kbd> | Print the message you are reading |
-| <kbd>Ctrl+Shift+P</kbd> | Preview it as a PDF first |
+| <kbd>Ctrl+Shift+P</kbd> | Preview before printing |
 | <kbd>Ctrl+Z</kbd> | Undo the last action (a move, a delete, a star) |
 | <kbd>Ctrl+Shift+Z</kbd> <kbd>Ctrl+Y</kbd> | Redo it |
+| <kbd>F5</kbd> | Check for new mail, as Refresh does |
 | <kbd>Ctrl+Shift+S</kbd> | Reveal the status bar (also: long-press Refresh) |
+| <kbd>F9</kbd> | Collapse or expand the sidebar, as the sidebar button does (in Focus Mode, slide it out over the panes) |
+| <kbd>Ctrl+Shift+L</kbd> | Turn the classic layout (no account rail) on or off |
 | <kbd>Ctrl+Shift+A</kbd> | Show or hide the accounts in the sidebar |
+| <kbd>Ctrl+Shift+B</kbd> | Show or hide the sidebar's New Message button; off, the **+** in the message list's header starts a new message |
 | <kbd>Ctrl+Shift+C</kbd> | Console mode, when it is enabled in Settings |
-| <kbd>F11</kbd> | Fullscreen on or off |
+| <kbd>F11</kbd> | Turn fullscreen on or off |
 | <kbd>Ctrl+Alt+1</kbd> <kbd>Ctrl+Alt+2</kbd> <kbd>Ctrl+Alt+3</kbd> | Reading pane right of the list, below it, or off |
+| <kbd>Alt+←</kbd> | In the [phone layout](DOCUMENTATION.md#on-a-phone), back from a message to the list, as <kbd>Esc</kbd> and the mouse's back button do |
+| <kbd>Ctrl+O</kbd> | Open a message file: a `.eml`, an Outlook `.msg` or an mbox file |
 | <kbd>Ctrl+,</kbd> | Open Settings |
 | <kbd>Ctrl+W</kbd> | Close the window; mail keeps syncing in the background. In Settings, a message window or a composer window, closes that window |
 | <kbd>Ctrl+Q</kbd> | Quit Hylki |
@@ -209,14 +220,20 @@ your typing instead, and <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd> and
 
 In the attachment drawer, <kbd>Space</kbd> previews the highlighted
 attachment, in the GNOME file previewer when it is installed and the file is
-not a picture or a PDF, and <kbd>Enter</kbd> opens it as a double click does
+not a picture or a PDF (pictures and PDFs too, if Settings says so), and
+<kbd>Enter</kbd> opens it as a double click does
 ([Previewing an attachment](DOCUMENTATION.md#previewing-an-attachment)).
+The same two keys work on an attachment beneath a message in the reader,
+reached with <kbd>Tab</kbd>.
 In Hylki's preview of a picture or a PDF, <kbd>Ctrl+P</kbd> prints that
 file rather than the message. In the attachments gallery's preview, <kbd>←</kbd> and
 <kbd>→</kbd> step to the previous and next one, and <kbd>Esc</kbd> closes it.
+In the attachments gallery itself, <kbd>Ctrl+F</kbd> puts the cursor in
+its search.
 
 In the Contacts view, <kbd>Ctrl+F</kbd> and <kbd>/</kbd> open its search
-and <kbd>Esc</kbd> closes it, as in the message list. <kbd>Ctrl</kbd> or
+and <kbd>Esc</kbd> closes it, as in the message list; beside the account
+rail the search is always shown, and <kbd>Esc</kbd> empties it. <kbd>Ctrl</kbd> or
 <kbd>Shift</kbd> and a click select several contacts, and <kbd>Ctrl+A</kbd>
 all of them. <kbd>Delete</kbd> asks to delete the contact shown, or those
 selected, while the contact list has the focus. Contacts dragged onto an
@@ -252,3 +269,22 @@ was left at until Hylki is next started or the setting is changed.
 
 Keys never fire while you are typing: whatever has focus gets first refusal, so
 "archive" typed into the search box searches for it.
+
+## Calendar
+
+These work while the calendar is showing, with or without single-key
+shortcuts.
+
+| Keys | |
+| --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>5</kbd>, or <kbd>d</kbd> <kbd>w</kbd> <kbd>m</kbd> <kbd>y</kbd> <kbd>l</kbd> | Day, Week, Month, Year, List |
+| <kbd>t</kbd> | Today |
+| <kbd>←</kbd> <kbd>→</kbd>, <kbd>Page Up</kbd> <kbd>Page Down</kbd> | Previous and next day, week, month or year |
+| <kbd>Ctrl</kbd>+<kbd>N</kbd> | New event |
+| <kbd>Enter</kbd> | Open the selected event |
+| <kbd>Delete</kbd> | Delete the selected event |
+| <kbd>Esc</kbd> | Clear the selection |
+| <kbd>Ctrl</kbd>+<kbd>F</kbd> | Search events |
+| <kbd>Ctrl</kbd>+<kbd>R</kbd> | Read every calendar again, and ask the servers for changes |
+| <kbd>Ctrl</kbd>+wheel | Taller or shorter hours (Day and Week) |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | Show or hide the day panel, anywhere but the calendar |

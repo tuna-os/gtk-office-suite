@@ -7,6 +7,9 @@ use crate::ui::column_bin::ColumnBin;
 use adw::prelude::*;
 use relm4::prelude::*;
 
+/// How long the hover actions take to slide open or shut.
+pub(super) const HOVER_REVEAL_MS: u32 = 120;
+
 /// The row's widget tree. The host is what the view wraps in its item
 /// widget; everything else hangs off it.
 pub(super) fn build_widgets() -> RowWidgets {
@@ -20,6 +23,11 @@ pub(super) fn build_widgets() -> RowWidgets {
     revealer.set_transition_duration(200);
     revealer.set_reveal_child(true);
     host.append(&revealer);
+
+    // A folded date section's heading, shown in place of the rest (#659).
+    let fold = super::fold::FoldHeading::new();
+    fold.bx.set_visible(false);
+    host.append(&fold.bx);
 
     // The swipe surface: the fixed action strip underneath, the row's real
     // content on top, slid away from it under a drag (#swipe).
@@ -43,13 +51,18 @@ pub(super) fn build_widgets() -> RowWidgets {
     let overlay = gtk::Overlay::new();
     surface.set_foreground(&overlay);
 
-    // The content: avatar, unread dot and the three lines of text.
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    // The pill: the row's content, and under it the actions a hover
+    // reveals. They have a line of their own so they never cover the text,
+    // and the content keeps its own box so the circle stays centred on the
+    // text while the row grows.
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.add_css_class("message-row");
     // Anything wider than the row is clipped here rather than painted
     // across the divider into the reader.
     content.set_overflow(gtk::Overflow::Hidden);
     overlay.set_child(Some(&content));
+    let main = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    content.append(&main);
 
     // The circle sits in a revealer so Focus Mode can slide it away (and
     // back). SlideRight: folding, the circle moves off past the left edge.
@@ -58,28 +71,40 @@ pub(super) fn build_widgets() -> RowWidgets {
     avatar_revealer.set_transition_duration(crate::ui::FOCUS_ANIM_MS);
     avatar_revealer.add_css_class("focus-fade");
     avatar_revealer.set_reveal_child(true);
+    // Before GTK 4.22 a revealer always clips its child to its own width,
+    // which cut the sides off the account ring All Inboxes draws outside
+    // the circle (#706). It only needs the clip while it slides.
+    let clip_while_sliding = |r: &gtk::Revealer| {
+        r.set_overflow(if r.reveals_child() && r.is_child_revealed() {
+            gtk::Overflow::Visible
+        } else {
+            gtk::Overflow::Hidden
+        });
+    };
+    clip_while_sliding(&avatar_revealer);
+    avatar_revealer.connect_reveal_child_notify(clip_while_sliding);
+    avatar_revealer.connect_child_revealed_notify(clip_while_sliding);
     let avatar = adw::Avatar::new(38, None, true);
     avatar.set_valign(gtk::Align::Center);
     avatar_revealer.set_child(Some(&avatar));
-    content.append(&avatar_revealer);
+    main.append(&avatar_revealer);
 
     let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     dot.add_css_class("unread-dot");
-    content.append(&dot);
+    main.append(&dot);
 
     let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
     text.set_hexpand(true);
-    content.append(&text);
+    main.append(&text);
 
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let name = gtk::Label::new(None);
+    let name = super::name_fit::NameFit::new();
     // All the room it is given, not just its measured width: that can be out
     // of date once a row goes from one line back to a card, and it cut short
     // names that had space to spare.
     name.set_xalign(0.0);
     name.set_hexpand(true);
-    name.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    name.add_css_class("message-sender");
+    name.set_line_classes(&["message-sender"]);
     top.append(&name);
     let answer = gtk::Box::new(gtk::Orientation::Horizontal, 2);
     let replied = gtk::Image::from_icon_name("mail-reply-sender-symbolic");
@@ -140,6 +165,7 @@ pub(super) fn build_widgets() -> RowWidgets {
     subject.set_hexpand(true);
     subject.set_ellipsize(gtk::pango::EllipsizeMode::End);
     subject.add_css_class("message-subject");
+    tip_when_cut(&subject);
     subject_line.append(&subject);
     let tags_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     tags_box.set_valign(gtk::Align::Center);
@@ -164,6 +190,7 @@ pub(super) fn build_widgets() -> RowWidgets {
     preview.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     preview.set_ellipsize(gtk::pango::EllipsizeMode::End);
     preview.add_css_class("message-preview");
+    tip_when_cut(&preview);
     preview_line.append(&preview);
     text.append(&preview_line);
 
@@ -178,7 +205,7 @@ pub(super) fn build_widgets() -> RowWidgets {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     line.set_hexpand(true);
     line.set_visible(false);
-    content.append(&line);
+    main.append(&line);
     // The columns a card has no place for, which live on that line, each in
     // a bin that keeps it the same width on every row.
     let column_label = |px: i32| {
@@ -230,15 +257,29 @@ pub(super) fn build_widgets() -> RowWidgets {
     node.set_valign(gtk::Align::Center);
     overlay.add_overlay(&node);
 
+    let hover_reveal = gtk::Revealer::new();
+    hover_reveal.set_transition_type(gtk::RevealerTransitionType::SlideDown);
+    hover_reveal.set_transition_duration(HOVER_REVEAL_MS);
+    let hover_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    hover_box.add_css_class("row-hover-actions");
+    hover_box.set_halign(gtk::Align::End);
+    hover_reveal.set_child(Some(&hover_box));
+    content.append(&hover_reveal);
+
     RowWidgets {
         host,
         revealer,
+        fold,
         surface,
         swipe_bg,
         swipe_inner,
         swipe_icon,
         swipe_label,
         overlay,
+        hover_reveal,
+        hover_box,
+        hover_buttons: Default::default(),
+        hover_motion: gtk::EventControllerMotion::new(),
         rail_stub,
         node,
         content,
@@ -280,4 +321,23 @@ pub(super) fn build_widgets() -> RowWidgets {
         lock,
         preview,
     }
+}
+
+/// The label's whole text as its tooltip, offered only while the row cuts
+/// it short: a subject or preview that fits has nothing more to show (#673).
+/// It is read from the label when asked, so a recycled row never shows the
+/// text of the message it held before.
+fn tip_when_cut(label: &gtk::Label) {
+    label.set_has_tooltip(true);
+    label.connect_query_tooltip(|label, _, _, _, tooltip| {
+        if !label.layout().is_ellipsized() {
+            return false;
+        }
+        if label.uses_markup() {
+            tooltip.set_markup(Some(&label.label()));
+        } else {
+            tooltip.set_text(Some(&label.text()));
+        }
+        true
+    });
 }

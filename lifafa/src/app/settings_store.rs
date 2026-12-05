@@ -6,13 +6,14 @@ use crate::config;
 use crate::ui::contacts_page::ContactsPageInput;
 use crate::ui::message_list::MessageListInput;
 use crate::ui::message_view::MessageViewInput;
-use crate::ui::sidebar::SidebarInput;
 
 use super::model::AppModel;
 
 impl AppModel {
     /// Persist all app settings together.
     pub(super) fn save_settings(&self) {
+        // Kept from disk: Settings, OpenPGP writes these itself.
+        let on_disk = config::load_privacy();
         config::save_privacy(config::PrivacyFile {
             allowed_senders: self.allowed_senders.clone(),
             auto_remote_content: self.auto_remote_content,
@@ -34,10 +35,14 @@ impl AppModel {
             threads_expanded: self.threads_expanded,
             thread_expansion: self.thread_expansion,
             thread_row_newest: self.thread_row_newest,
+            thread_senders: self.thread_senders,
             thread_newest_first: self.thread_newest_first,
             fold_messages: self.fold_messages,
             always_show_recipients: self.always_show_recipients,
+            fit_wide_mail: self.fit_wide_mail,
             pgp_labels: self.pgp_labels,
+            key_lookup: on_disk.key_lookup,
+            keyserver_lookup: on_disk.keyserver_lookup,
             reader_find_bottom: self.reader_find_bottom,
             single_message_card: self.single_message_card,
             reader_mode: self.reader_mode,
@@ -49,22 +54,29 @@ impl AppModel {
             reader_zoom: self.zoom_default,
             card_attachments: self.card_attachments,
             attachment_drawer: self.drawer_enabled,
+            previewer_pictures: self.previewer_pictures,
             confirm_thread_delete: self.confirm_thread_delete,
             message_theme: self.message_theme,
             override_fonts: self.override_fonts,
             reader_font: self.reader_font.clone(),
             override_colors: self.override_colors,
             plain_monospace: self.plain_monospace,
+            prefer_plain: self.prefer_plain,
             plain_font: self.plain_font.clone(),
             notifications: self.notifications_enabled,
             notification_content: self.notification_content,
             notification_buttons: self.notification_buttons.to_list(),
+            verification_codes: self.verification_codes.clone(),
             show_attachments: self.show_attachments,
+            show_calendar: self.show_calendar,
             settings_open_accounts: self.settings_open_accounts,
             swipe_enabled: self.swipe_enabled,
+            hover_actions: self.hover_actions,
+            hover_action_buttons: config::HoverAction::to_keys(&self.hover_action_buttons),
             swipe_reversed: self.swipe_reversed,
             swipe_sensitivity: self.swipe_sensitivity,
             compose_inline: self.compose_inline,
+            compose_window_above: self.compose_window_above,
             reply_inline: self.reply_inline,
             reply_fields: self.reply_fields,
             compose_default_from: self.compose_default_from.clone(),
@@ -74,6 +86,7 @@ impl AppModel {
             compose_font: self.compose_font.clone(),
             compose_font_size: self.compose_font_size,
             compose_zoom: self.compose_zoom,
+            composer_theme: self.composer_theme,
             print: self.print_options,
             // Both are written: the boolean is what an older version reads.
             compose_plain: self.compose_format == config::ComposeFormat::Plain,
@@ -86,6 +99,8 @@ impl AppModel {
             fold_quote: self.fold_quote,
             reply_header: self.reply_header.clone(),
             undo_send_secs: self.undo_send_secs,
+            discard_notice: self.discard_notice,
+            ask_empty_subject: self.ask_empty_subject,
             attachment_keywords: self.attachment_keywords.clone(),
             spellcheck: self.spellcheck,
             // Every save is after the first load, which applied it.
@@ -102,12 +117,17 @@ impl AppModel {
             list_sort: self.list_sort.0.to_string(),
             list_sort_reversed: self.list_sort.1,
             list_sorts: self.list_sorts.clone(),
+            list_recipients: self.list_recipients.clone(),
+            list_folded_days: self.list_folded_days.clone(),
             date_groups_default_applied: true,
             list_search_open: self.list_search_open,
             contacts_search_open: self.contacts_search_open,
             contact_names: self.contact_names,
+            reply_to_sender: self.reply_to_sender,
+            duck_addresses: self.duck_addresses,
             list_search_bottom: self.list_search_bottom,
             list_bulk_bar_bottom: self.list_bulk_bar_bottom,
+            list_search_start: self.list_search_start,
             toolbar_fold_right: self.toolbar_fold_right,
             list_column_widths: config::list_column_widths_to(&self.list_column_widths),
             single_key_shortcuts: self.single_key.get(),
@@ -133,20 +153,34 @@ impl AppModel {
             remember_rail: self.remember_rail,
             rail_dots: self.rail_dots,
             seen_counts: self.seen_counts,
+            message_totals: self.message_totals,
+            compose_button: self.compose_button,
             rail_fold: self.rail_fold,
             app_theme: self.app_theme,
             text_scale: self.text_scale,
             theme: self.theme.clone(),
             show_unified: self.show_unified_pref,
+            unified_enabled: self.unified_enabled,
             unified_chip: self.unified_chips.all_inboxes,
             unified_chips: self.unified_chips,
             unified_kinds: self.unified_kinds,
             show_accounts: self.show_accounts,
-            section_style: self.section_style,
-            filtered_placement: self.filtered_placement,
-            tags_placement: self.tags_placement,
-            favorites_placement: self.favorites_placement,
-            contacts_placement: self.contacts_placement,
+            account_rail: self.account_rail,
+            account_rail_default_applied: true,
+            hover_button_default_applied: true,
+            // Favorites, Filters and Tags are not given a style or a place
+            // any more: above the accounts, drawn like the unified rows.
+            section_style: config::SectionStyle::Unified,
+            filtered_placement: config::SectionPlacement::AboveAccounts,
+            tags_placement: config::SectionPlacement::AboveAccounts,
+            favorites_placement: config::SectionPlacement::AboveAccounts,
+            favorites_enabled: self.favorites_enabled,
+            filters_enabled: self.filters_enabled,
+            tags_enabled: self.tags_enabled,
+            // Contacts is not chosen a place any more: a button of the
+            // sidebar's foot, or the rail's.
+            contacts_placement: config::SectionPlacement::Footer,
+            contacts_enabled: self.contacts_enabled,
             contacts_footer_default_applied: true,
             chevrons_left: self.chevrons_left,
             account_click_folds: self.account_click_folds,
@@ -176,6 +210,8 @@ impl AppModel {
             .emit(MessageListInput::SetSenderLogos(self.sender_logos));
         crate::ui::message_view::set_face_tiers(self.gravatar, self.sender_logos);
         crate::ui::message_view::set_clean_links(self.clean_links);
+        crate::mail::verification_code::set_settings(&self.verification_codes);
+        crate::desktop::previewer::set_pictures(self.previewer_pictures);
         crate::datefmt::set_style(self.date_style, self.clock_style);
         crate::ui::print_preview::set_options(self.print_options);
         self.message_list.emit(MessageListInput::SetLook {
@@ -203,24 +239,18 @@ impl AppModel {
         self.contacts_page.emit(ContactsPageInput::SetSearchPinned(
             self.contacts_search_open,
         ));
-        self.contacts_page.emit(ContactsPageInput::SetBookPicker(
-            !self.contacts_placement_now().shown(),
-        ));
         self.message_list.emit(MessageListInput::SetColumnWidths(
             self.list_column_widths.clone(),
         ));
         self.apply_view_sort();
-        self.sidebars_emit(SidebarInput::SetFocus {
-            hide_accounts: self.focus.active(config::FocusPart::HideAccounts),
-            fold_unified: self.focus.active(config::FocusPart::FoldUnified),
-            animate: false,
-        });
         self.message_list
             .emit(MessageListInput::SetThreading(self.threading));
         self.message_list
             .emit(MessageListInput::SetThreadExpansion(self.thread_expansion));
         self.message_list
             .emit(MessageListInput::SetThreadRowNewest(self.thread_row_newest));
+        self.message_list
+            .emit(MessageListInput::SetThreadSenders(self.thread_senders));
         self.message_list
             .emit(MessageListInput::SetThreadsExpanded(self.threads_expanded));
         self.message_view.emit(MessageViewInput::SetContentTheme(
@@ -234,6 +264,8 @@ impl AppModel {
             ));
         self.message_view
             .emit(MessageViewInput::SetPgpLabels(self.pgp_labels));
+        self.message_view
+            .emit(MessageViewInput::SetFitWide(self.fit_wide_mail));
         self.message_view
             .emit(MessageViewInput::SetFindBottom(self.reader_find_bottom));
         self.message_view

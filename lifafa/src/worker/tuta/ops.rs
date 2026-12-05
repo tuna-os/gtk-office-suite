@@ -378,7 +378,11 @@ pub(super) fn emit_folder(
         folder_id,
         messages,
     });
-    emit(WorkerEvent::FolderUnread { folder_id, unread });
+    emit(WorkerEvent::FolderUnread {
+        folder_id,
+        unread,
+        total: None,
+    });
     if let Some(count) = snoozed {
         emit(count);
     }

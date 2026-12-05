@@ -87,6 +87,8 @@ fn account_identities(
     let sign_default = cfg.is_some_and(|c| c.sign_by_default);
     let tuta = cfg.is_some_and(|c| c.protocol == config::Protocol::Tuta);
     let confidential_default = cfg.is_some_and(|c| !c.unconfidential_by_default);
+    let smime_sign = cfg.is_some_and(|c| c.smime_sign);
+    let autocrypt_mutual = cfg.is_some_and(|c| c.autocrypt && c.autocrypt_mutual);
     let mut identities = vec![ComposeAccount {
         id,
         label,
@@ -95,10 +97,13 @@ fn account_identities(
         email: email.to_string(),
         pgp_key: pgp_key.clone(),
         sign_default,
+        smime_sign,
+        autocrypt_mutual,
         alias_from: None,
         tuta,
         confidential_default,
         signed_as,
+        default_from: false,
     }];
     for alias in cfg.map(|c| c.aliases.as_slice()).unwrap_or_default() {
         let (name, addr) = split_identity(&alias.identity);
@@ -118,10 +123,13 @@ fn account_identities(
             email: addr,
             pgp_key: pgp_key.clone(),
             sign_default,
+            smime_sign,
+            autocrypt_mutual,
             alias_from: Some(display),
             tuta,
             confidential_default,
             signed_as: None,
+            default_from: alias.default_from,
         });
     }
     // A JMAP server's own identities (#346), unless the account
@@ -152,20 +160,25 @@ fn account_identities(
             email: addr.clone(),
             pgp_key: pgp_key.clone(),
             sign_default,
+            smime_sign,
+            autocrypt_mutual,
             alias_from: Some(display),
             tuta,
             confidential_default,
             signed_as: None,
+            default_from: false,
         });
     }
     identities
 }
 
-/// Default identity: for a reply, whichever of the account's addresses
-/// the original was sent to — mail to an alias is answered as the alias.
+/// Default identity: for a reply or a forward (#157), whichever of the
+/// account's addresses the original was sent to — mail to an alias is
+/// answered or sent on as the alias.
 /// For a new message, the default sender chosen in Settings (#157), if
 /// it is one of this account's addresses. Otherwise (and when nothing
-/// matches) the account's own address.
+/// matches) the alias the account marks as its default, else the
+/// account's own address.
 /// A reply to a `+tag` address of one of the account's identities
 /// (#347) answers from that address, as typed, through the identity.
 ///
@@ -242,6 +255,11 @@ fn choose_identity(
         .or_else(|| {
             accounts
                 .iter()
+                .position(|c| c.id == account_id && c.default_from)
+        })
+        .or_else(|| {
+            accounts
+                .iter()
                 .position(|c| c.id == account_id && c.alias_from.is_none())
         })
         .unwrap_or(0)
@@ -263,14 +281,21 @@ impl AppModel {
         if want.is_empty() {
             return (fallback, prefill);
         }
-        let owner = self.config.iter().enumerate().find(|(_, c)| {
+        // A JMAP server's own identity can be the default too (#742).
+        let on_server = |idx: usize| {
+            self.server_identities
+                .get(&(idx as u32 + 1))
+                .is_some_and(|ids| ids.iter().any(|(_, a)| a.eq_ignore_ascii_case(want)))
+        };
+        let owner = self.config.iter().enumerate().find(|(idx, c)| {
             c.enabled
                 && (c.email.eq_ignore_ascii_case(want)
                     || c.aliases.iter().any(|al| {
                         crate::config::split_identity(&al.identity)
                             .1
                             .eq_ignore_ascii_case(want)
-                    }))
+                    })
+                    || on_server(*idx))
         });
         match owner {
             Some((idx, _)) => {
@@ -305,11 +330,18 @@ impl AppModel {
             prefill.written_plain,
             prefill.original,
         );
-        // The user's own addresses go last in the recipient suggestions.
+        // The user's own addresses, aliases included, go last in the
+        // recipient suggestions, and mail from them counts as sent.
         let own: Vec<(String, String)> = self
             .config
             .iter()
-            .map(|c| (c.name.clone(), c.email.clone()))
+            .flat_map(|c| {
+                std::iter::once((c.name.clone(), c.email.clone())).chain(
+                    c.aliases
+                        .iter()
+                        .map(|alias| crate::config::split_identity(&alias.identity)),
+                )
+            })
             .collect();
         let id = self.next_compose_id;
         self.next_compose_id += 1;
@@ -354,6 +386,7 @@ impl AppModel {
                     AppMsg::DiscardAutosave { id, origin }
                 }
                 ComposeOutput::DeleteDraft { id, origin } => AppMsg::DeleteDraft { id, origin },
+                ComposeOutput::Discarded(message) => AppMsg::ComposeDiscarded(message),
                 ComposeOutput::ToggleWindow(id) => AppMsg::ComposeToggleWindow(id),
                 ComposeOutput::Close(id) => AppMsg::ComposeClosed(id),
                 ComposeOutput::History { id, undo, redo } => {
@@ -367,7 +400,7 @@ impl AppModel {
             })
     }
 
-    /// Host a compose pane in a fresh standalone window, transient for the app.
+    /// Host a compose pane in a fresh standalone window.
     pub(super) fn compose_window_host(
         &self,
         content: &impl IsA<gtk::Widget>,
@@ -394,8 +427,8 @@ impl AppModel {
             .default_width(720)
             .default_height(760)
             .title(i18n("New Message"))
-            .transient_for(&self.window)
             .build();
+        self.stack_compose_window(&win);
         win.set_content(Some(content));
         win.add_controller(palette_key(sender));
         win.add_controller(crate::ui::close_key());
@@ -410,6 +443,23 @@ impl AppModel {
             }
         });
         win
+    }
+
+    /// The desktop keeps a transient window above its parent, so a compose
+    /// window has the main window as parent only when that is asked for
+    /// (#729). Without it, the main window can come in front while writing.
+    fn stack_compose_window(&self, win: &adw::Window) {
+        let parent = self.compose_window_above.then_some(&self.window);
+        win.set_transient_for(parent);
+    }
+
+    /// Every open compose window follows the setting at once.
+    pub(super) fn restack_compose_windows(&self) {
+        let windows = self.composers.iter().map(|h| &h.window);
+        let reader = self.reader_compose.iter().filter_map(|r| r.window.as_ref());
+        for win in windows.chain(reader) {
+            self.stack_compose_window(win);
+        }
     }
 }
 
@@ -568,6 +618,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_default_alias_opens_new_messages_but_not_replies_to_the_account() {
+        let mut config = demo_account_configs();
+        config.truncate(1);
+        config[0].email = "me@x.com".into();
+        config[0].aliases = vec![
+            toml::from_str("identity = \"Info <info@x.com>\"").unwrap(),
+            toml::from_str("identity = \"Sales <sales@x.com>\"\ndefault_from = true").unwrap(),
+        ];
+        let ids = compose_identities(&[], &config, &HashMap::new());
+        let id = ids[0].id;
+        assert_eq!(choose_identity(&ids, id, &mut ComposePrefill::default()), 2);
+        // Mail to one of the account's addresses is answered from it.
+        let mut reply = ComposePrefill {
+            reply_addressed_to: "me@x.com".into(),
+            ..Default::default()
+        };
+        assert_eq!(choose_identity(&ids, id, &mut reply), 0);
+        // A list's mail, sent to none of them, gets the default.
+        let mut list = ComposePrefill {
+            reply_addressed_to: "list@lists.example".into(),
+            ..Default::default()
+        };
+        assert_eq!(choose_identity(&ids, id, &mut list), 2);
+        // An address chosen elsewhere (Settings, a draft) still wins.
+        let mut chosen = ComposePrefill {
+            from_address: "me@x.com".into(),
+            ..Default::default()
+        };
+        assert_eq!(choose_identity(&ids, id, &mut chosen), 0);
+    }
+
     /// B5 in the map: the reply identity is found by substring, so mail to
     /// the alias ba@x.com is answered from the account a@x.com, which comes
     /// first and is contained in it.
@@ -646,10 +728,19 @@ mod tests {
         }
         // On: plain-text mail is answered in plain text (#436)...
         assert_eq!(opening_format(Rich, true, false, Original::Plain), Plain);
-        assert_eq!(opening_format(Markdown, true, false, Original::Plain), Plain);
+        assert_eq!(
+            opening_format(Markdown, true, false, Original::Plain),
+            Plain
+        );
         // ...and formatted mail in rich text when the default is plain (#646).
-        assert_eq!(opening_format(Plain, true, false, Original::Formatted), Rich);
-        assert_eq!(opening_format(Markdown, true, false, Original::Formatted), Markdown);
+        assert_eq!(
+            opening_format(Plain, true, false, Original::Formatted),
+            Rich
+        );
+        assert_eq!(
+            opening_format(Markdown, true, false, Original::Formatted),
+            Markdown
+        );
         assert_eq!(opening_format(Html, true, false, Original::Formatted), Html);
         // A new message, or one whose original was not loaded.
         assert_eq!(opening_format(Plain, true, false, Original::Unknown), Plain);

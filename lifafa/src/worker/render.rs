@@ -1,13 +1,35 @@
 //! Rendering a fetched message for the reader: the body HTML, the sender
 //! check with any OpenPGP verdict, and the attachment list.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use crate::worker::render::attachments::extract_attachments;
+use crate::worker::render::body::extract_plain;
 use crate::worker::{extract_body, wrap_plain};
 
 pub(super) mod attachments;
 pub(super) mod body;
 #[cfg(test)]
 mod tests;
+
+/// Settings → Reading → Always display in plain text (#747): mail sent with a
+/// plain-text version renders as that. Off, nothing else is parsed.
+static PREFER_PLAIN: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_prefer_plain(on: bool) {
+    PREFER_PLAIN.store(on, Ordering::Relaxed);
+}
+
+/// The body the reader shows for `raw`: its plain-text version when
+/// `prefer_plain` and it has one.
+fn reader_body(raw: &[u8], prefer_plain: bool) -> String {
+    if prefer_plain {
+        if let Some(plain) = extract_plain(raw) {
+            return plain;
+        }
+    }
+    extract_body(raw)
+}
 
 /// What a raw message renders to: body HTML, the sender check (carrying the
 /// OpenPGP verdict, #133, when the message had any), and whether it has
@@ -16,10 +38,23 @@ mod tests;
 /// for an explicit open, never for the background prefetch.
 pub(crate) fn render_raw(raw: &[u8]) -> (String, crate::models::SenderCheck, bool) {
     let mut check = crate::mail::verify::check_sender(raw);
+    let prefer_plain = PREFER_PLAIN.load(Ordering::Relaxed);
+    // Autocrypt (Level 1) takes keys only from mail whose From the
+    // receiving server authenticated: anyone can type a From, and a key
+    // taken from a forged one would be encrypted to without asking.
+    let authentic = check.trust == crate::models::SenderTrust::Pass;
     match crate::mail::pgp::unwrap_message(raw, &crate::mail::pgp::Gpg::system()) {
-        Some(u) => {
+        Some(mut u) => {
+            // Gossip only comes from inside a decrypted message.
+            let decrypted = u.inner.as_deref().filter(|_| u.status.decrypted);
+            if authentic {
+                crate::mail::pgp::discovery::observe(raw, decrypted);
+            } else {
+                // Nor does the reader offer to import it.
+                u.status.autocrypt = None;
+            }
             let body = match &u.inner {
-                Some(inner) => extract_body(inner),
+                Some(inner) => reader_body(inner, prefer_plain),
                 None => wrap_plain(&pgp_notice(&u.status)),
             };
             let has = u
@@ -29,11 +64,16 @@ pub(crate) fn render_raw(raw: &[u8]) -> (String, crate::models::SenderCheck, boo
             check.pgp = Some(u.status);
             (body, check, has)
         }
-        None => (
-            extract_body(raw),
-            check,
-            !extract_attachments(raw).is_empty(),
-        ),
+        None => {
+            if authentic {
+                crate::mail::pgp::discovery::observe(raw, None);
+            }
+            (
+                reader_body(raw, prefer_plain),
+                check,
+                !extract_attachments(raw).is_empty(),
+            )
+        }
     }
 }
 

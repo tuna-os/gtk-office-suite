@@ -55,6 +55,12 @@ pub(crate) struct ComposeAccount {
     pub(crate) pgp_key: Option<String>,
     /// The account signs its mail by default (#267): Sign starts on.
     pub(crate) sign_default: bool,
+    /// The account signs its mail with S/MIME (#478): the Send menu offers
+    /// it, ticked.
+    pub(crate) smime_sign: bool,
+    /// The account's Autocrypt preference is `mutual` (and Autocrypt is
+    /// on): encryption turns on by itself when every recipient agrees.
+    pub(crate) autocrypt_mutual: bool,
     /// Set for a send-as alias (#34): the full From to put on the wire
     /// ("Name <alias@host>"). `None` sends as the account itself.
     pub(crate) alias_from: Option<String>,
@@ -67,6 +73,8 @@ pub(crate) struct ComposeAccount {
     /// the message ("Name <address>"), sent in place of the account's name.
     /// Aliases keep their own names, so this stays `None` for them.
     pub(crate) signed_as: Option<String>,
+    /// The alias the account marks as its default From (#157).
+    pub(crate) default_from: bool,
 }
 
 /// Initial field contents (empty for a new message; populated for reply/forward).
@@ -101,8 +109,9 @@ pub(crate) struct ComposePrefill {
     pub(crate) importance: crate::models::Importance,
     /// When editing a queued Outbox message, the row this replaces.
     pub(crate) outbox_origin: Option<u32>,
-    /// For a reply: the original's To+Cc, so the composer can answer from the
-    /// alias the mail was addressed to (#34). Empty otherwise.
+    /// For a reply or a forward: the original's To+Cc, so the composer
+    /// writes from the alias the mail was addressed to (#34, #157). Empty
+    /// otherwise.
     pub(crate) reply_addressed_to: String,
     /// A From of the user's own making (#347): a draft saved from an address
     /// that is no identity, or a reply to a `+tag` address. "Name <addr>"

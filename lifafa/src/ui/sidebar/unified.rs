@@ -9,8 +9,8 @@ use super::types::{
     SectionWidgets, UnifiedRow,
 };
 use super::widgets::{
-    build_unified_inbox_row, filtered_folder_icon, heading_chevron, section_heading, style_badge,
-    tree_indent, with_unread_overlay, ROW_LEFT_INSET,
+    build_unified_inbox_row, filtered_folder_icon, heading_chevron, section_heading, show_total,
+    style_badge, total_label, tree_indent, with_unread_overlay, ROW_LEFT_INSET,
 };
 use super::*;
 
@@ -58,6 +58,7 @@ impl Sidebar {
         let img = gtk::Image::from_icon_name(row_icon(row_kind));
         img.add_css_class("folder-icon");
         let mut chevron_img: Option<gtk::Image> = None;
+        let mut header_total: Option<gtk::Label> = None;
         let badge: gtk::Label;
         if self.collapsed {
             hbox.set_halign(gtk::Align::Center);
@@ -94,14 +95,12 @@ impl Sidebar {
             chev_btn.connect_clicked(move |_| {
                 let _ = cs.send(toggle_msg(row_kind));
             });
-            // The tree style (Settings → Sidebar → Sections): the caret
-            // takes the icon's place, centred on the icon column above,
-            // and the row has no chevron at its end.
-            let tree = self.as_heading(row_kind);
-            row.add_css_class(match (self.chevrons_left, tree) {
-                (true, _) => "chev-left",
-                (false, false) => "chev-right",
-                (false, true) => "tree-head",
+            // A row always open has no chevron to show.
+            let fixed = self.row_fixed_open(row_kind);
+            row.add_css_class(if self.chevrons_left {
+                "chev-left"
+            } else {
+                "chev-right"
             });
             pin_icon_size(&img);
             // Centers this 16px icon on the avatar circles below it (rather
@@ -113,16 +112,8 @@ impl Sidebar {
             } else {
                 0
             };
-            if tree {
-                // The 24px button around the 16px glyph overhangs it 4px a
-                // side, taken back in styles.css (`.tree-caret`).
-                chev_btn.add_css_class("tree-caret");
-                chev_btn.set_margin_start(icon_inset);
-                hbox.append(&chev_btn);
-            } else {
-                img.set_margin_start(icon_inset);
-                hbox.append(&img);
-            }
+            img.set_margin_start(icon_inset);
+            hbox.append(&img);
             let label = gtk::Label::new(Some(&title));
             label.set_halign(gtk::Align::Start);
             label.set_hexpand(true);
@@ -139,13 +130,25 @@ impl Sidebar {
             // one shared column down the sidebar. While the list is
             // expanded its rows carry the counts, so the total is
             // redundant and hidden.
+            // The total of the folders listed beneath (#720), before the
+            // chip and filled in once the list is built; blank on a row
+            // that lists no folders, keeping the column so the chips line up.
+            if self.message_totals {
+                let t = total_label(0);
+                hbox.append(&t);
+                header_total = Some(t);
+            }
             let b = gtk::Label::new(Some(&unread.to_string()));
             style_badge(&b, 5);
             b.set_visible(show_chip);
             hbox.append(&b);
             badge = b;
-            if tree {
-                // The caret leads already.
+            if fixed {
+                // Unseen, it still gives the row its usual height.
+                chev_btn.set_opacity(0.0);
+                chev_btn.set_can_target(false);
+                chev_btn.set_can_focus(false);
+                hbox.append(&chev_btn);
             } else if self.chevrons_left {
                 // Overlaid on the row's left edge rather than packed into
                 // the layout — the same trick as the rail's unread badges
@@ -166,12 +169,20 @@ impl Sidebar {
         if row.child().is_none() {
             row.set_child(Some(&hbox));
         }
+        // Contacts over its own sidebar is a heading, lit while every
+        // contact shows, but not for the pointer: the rail's Contacts
+        // button is every contact.
+        if self.row_fixed_open(row_kind) {
+            row.set_activatable(false);
+            row.set_can_target(false);
+            row.set_can_focus(false);
+        }
         list.append(&row);
 
         let s = sender.input_sender().clone();
         let quiet = self.quiet.clone();
-        list.connect_row_selected(move |_, row| {
-            if quiet.get() {
+        list.connect_row_selected(move |list, row| {
+            if quiet.get() || super::picks::stray_focus(list, row) {
                 return;
             }
             if row.is_some() {
@@ -196,6 +207,10 @@ impl Sidebar {
                     &cs,
                 );
             });
+            // Collapsed, a hold folds the list instead (below).
+            if !self.collapsed {
+                crate::ui::context_menu::hold_for_menu(&list, &click);
+            }
             list.add_controller(click);
         } else if let UnifiedRow::Kind(kind @ (FolderKind::Trash | FolderKind::Junk)) = row_kind {
             // Right-click the merged Trash or Junk: empty every account's
@@ -212,6 +227,10 @@ impl Sidebar {
             click.connect_pressed(move |_, _, x, y| {
                 show_sidebar_menu(&list_w, x, y, vec![(label, CtxAction::EmptyAll(kind))], &cs);
             });
+            // Collapsed, a hold folds the list instead (below).
+            if !self.collapsed {
+                crate::ui::context_menu::hold_for_menu(&list, &click);
+            }
             list.add_controller(click);
         } else if row_kind == UnifiedRow::Smart {
             let click = gtk::GestureClick::new();
@@ -227,6 +246,10 @@ impl Sidebar {
                     &cs,
                 );
             });
+            // Collapsed, a hold folds the list instead (below).
+            if !self.collapsed {
+                crate::ui::context_menu::hold_for_menu(&list, &click);
+            }
             list.add_controller(click);
         }
         parent.append(&list);
@@ -279,6 +302,11 @@ impl Sidebar {
             UnifiedRow::Contacts => self.fill_contacts(&sub, sender),
             UnifiedRow::Filtered => self.fill_filtered(&sub, sections, &mut row_badges, sender),
             UnifiedRow::Tags => self.fill_tags(&sub, sender),
+        }
+        if let Some(label) = header_total {
+            let keys = self.header_total_keys(row_kind, &rows);
+            show_total(&label, self.total_of(&keys));
+            self.header_totals.push((label, keys));
         }
 
         let revealer = gtk::Revealer::new();
@@ -393,10 +421,14 @@ impl Sidebar {
             let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 12);
             hbox.add_css_class("folder-row");
             let disc = crate::ui::context_menu::swatch_widget(&t.color, true);
+            let key = (slot.account(), t.keyword.clone());
+            let unread = self.tag_unread.get(&key).copied().unwrap_or(0);
             if self.collapsed {
                 hbox.set_halign(gtk::Align::Center);
-                hbox.append(&disc);
+                let (overlay, badge) = with_unread_overlay(&disc, unread);
+                hbox.append(&overlay);
                 row.set_tooltip_text(Some(&t.name));
+                self.tag_badges.insert(key, badge);
             } else {
                 // Laid out like the Filtered Folders rows: the same leaf
                 // expander slot, then the disc exactly where their glyph
@@ -415,14 +447,19 @@ impl Sidebar {
                 label.set_halign(gtk::Align::Start);
                 label.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 hbox.append(&label);
+                let badge = gtk::Label::new(Some(&unread.to_string()));
+                style_badge(&badge, 5);
+                badge.set_visible(unread > 0);
+                hbox.append(&badge);
+                self.tag_badges.insert(key, badge);
             }
             row.set_child(Some(&hbox));
             list.append(&row);
         }
         let ss = sender.input_sender().clone();
         let quiet = self.quiet.clone();
-        list.connect_row_selected(move |_, row| {
-            if quiet.get() {
+        list.connect_row_selected(move |list, row| {
+            if quiet.get() || super::picks::stray_focus(list, row) {
                 return;
             }
             if let Some(row) = row {
@@ -485,6 +522,7 @@ impl Sidebar {
                         path: String::new(),
                         kind,
                         unread: 0,
+                        total: 0,
                         childless: false,
                     };
                     &flagged
@@ -500,6 +538,7 @@ impl Sidebar {
                 row.add_controller(folder_drop_target(aid, folder.path.clone(), sender));
             }
             sub.append(&row);
+            self.add_row_total(&row, aid, folder);
             if counted && !folder.path.is_empty() {
                 row_badges.insert((aid, folder.id), badge);
             } else {
@@ -515,8 +554,8 @@ impl Sidebar {
         }
         let ss = sender.input_sender().clone();
         let quiet = self.quiet.clone();
-        sub.connect_row_selected(move |_, row| {
-            if quiet.get() {
+        sub.connect_row_selected(move |sub, row| {
+            if quiet.get() || super::picks::stray_focus(sub, row) {
                 return;
             }
             if let Some(row) = row {
@@ -590,6 +629,7 @@ impl Sidebar {
                 show_sidebar_menu(&sub_w, x, y, items, &cs);
             }
         });
+        crate::ui::context_menu::hold_for_menu(sub, &click);
         sub.add_controller(click);
     }
 
@@ -629,6 +669,7 @@ impl Sidebar {
                 sender,
             ));
             sub.append(&row);
+            self.add_row_total(&row, r.account_id, &r.folder);
             if counted {
                 row_badges.insert((r.account_id, r.folder.id), badge);
             } else {
@@ -637,8 +678,8 @@ impl Sidebar {
         }
         let ss = sender.input_sender().clone();
         let quiet = self.quiet.clone();
-        sub.connect_row_selected(move |_, row| {
-            if quiet.get() {
+        sub.connect_row_selected(move |sub, row| {
+            if quiet.get() || super::picks::stray_focus(sub, row) {
                 return;
             }
             if let Some(row) = row {
@@ -676,6 +717,7 @@ impl Sidebar {
                 show_sidebar_menu(&sub_w, x, y, items, &cs);
             }
         });
+        crate::ui::context_menu::hold_for_menu(sub, &click);
         sub.add_controller(click);
     }
 
@@ -705,12 +747,13 @@ impl Sidebar {
                 false,
             );
             sub.append(&row);
+            self.add_blank_total(&row);
             self.smart_badges.insert(id.clone(), badge);
         }
         let ss = sender.input_sender().clone();
         let quiet = self.quiet.clone();
-        sub.connect_row_selected(move |_, row| {
-            if quiet.get() {
+        sub.connect_row_selected(move |sub, row| {
+            if quiet.get() || super::picks::stray_focus(sub, row) {
                 return;
             }
             if let Some(row) = row {
@@ -745,6 +788,7 @@ impl Sidebar {
                 show_sidebar_menu(&sub_w, x, y, items, &cs);
             }
         });
+        crate::ui::context_menu::hold_for_menu(sub, &click);
         sub.add_controller(click);
     }
 
@@ -768,8 +812,8 @@ impl Sidebar {
         let ss = sender.input_sender().clone();
         let quiet = self.quiet.clone();
         let rows = self.tree_rows.clone();
-        sub.connect_row_selected(move |_, row| {
-            if quiet.get() {
+        sub.connect_row_selected(move |sub, row| {
+            if quiet.get() || super::picks::stray_focus(sub, row) {
                 return;
             }
             let Some(row) = row else { return };
@@ -813,14 +857,15 @@ impl Sidebar {
                 sender,
             ));
             sub.append(&row);
+            self.add_row_total(&row, r.account_id, &r.folder);
             row_badges.insert((r.account_id, r.folder.id), badge);
         }
         self.filtered_badges
             .insert(Slot::Unified, row_badges.clone());
         let ss = sender.input_sender().clone();
         let quiet = self.quiet.clone();
-        sub.connect_row_selected(move |_, row| {
-            if quiet.get() {
+        sub.connect_row_selected(move |sub, row| {
+            if quiet.get() || super::picks::stray_focus(sub, row) {
                 return;
             }
             if let Some(row) = row {
@@ -857,6 +902,7 @@ impl Sidebar {
                 show_sidebar_menu(&sub_w, x, y, items, &cs);
             }
         });
+        crate::ui::context_menu::hold_for_menu(sub, &click);
         sub.add_controller(click);
     }
 
@@ -864,22 +910,25 @@ impl Sidebar {
     fn fill_tags(&mut self, sub: &gtk::ListBox, sender: &ComponentSender<Self>) {
         for t in &self.tags {
             let disc = crate::ui::context_menu::swatch_widget(&t.color, true);
+            let key = (None, t.keyword.clone());
+            let unread = self.tag_unread.get(&key).copied().unwrap_or(0);
             let (row, badge) = build_unified_sub_row(
                 &tree_indent(&disc, self.collapsed),
                 &t.name,
                 &t.name,
-                0,
+                unread,
                 self.collapsed,
                 self.chevrons_left,
                 false,
             );
-            badge.set_visible(false);
             sub.append(&row);
+            self.add_blank_total(&row);
+            self.tag_badges.insert(key, badge);
         }
         let ss = sender.input_sender().clone();
         let quiet = self.quiet.clone();
-        sub.connect_row_selected(move |_, row| {
-            if quiet.get() {
+        sub.connect_row_selected(move |sub, row| {
+            if quiet.get() || super::picks::stray_focus(sub, row) {
                 return;
             }
             if let Some(row) = row {

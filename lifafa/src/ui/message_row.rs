@@ -17,14 +17,18 @@ use crate::models::Message;
 mod actions;
 mod build;
 mod faces;
+mod fold;
 mod headings;
+mod hover;
 mod model;
+mod name_fit;
 mod refresh;
 mod row;
 mod shared;
 mod swipe;
 
 pub(crate) use faces::recipient_names;
+pub(crate) use fold::{fold_stub, is_fold_stub};
 pub(crate) use headings::{fill_headings, pill_label, tag_menu_entries};
 pub(crate) use model::{MessageModel, RowItem};
 pub(crate) use shared::{
@@ -32,6 +36,8 @@ pub(crate) use shared::{
 };
 pub(crate) use swipe::SwipeSurface;
 // The row diff and the swipe math are tested from the list's tests.
+#[cfg(test)]
+pub(crate) use faces::{writers_lines, writers_tip};
 #[cfg(test)]
 pub(crate) use model::{row_edits, section_starts, swap_wanted, RowEdit};
 #[cfg(test)]
@@ -189,6 +195,10 @@ pub(crate) struct RowMeta {
     /// Who took part in the conversation, for the Correspondents column
     /// (#334); worked out only while that column is shown.
     pub(super) people: Option<String>,
+    /// Who wrote in the conversation, for the name line (#752): whoever
+    /// started it first, the one who wrote last at the end. Empty unless at
+    /// least two people wrote and Settings shows them all.
+    pub(super) writers: Vec<Writer>,
     /// The row's height is open. False only while a reply slides shut
     /// before it is taken out of the list.
     pub(super) revealed: bool,
@@ -201,12 +211,27 @@ pub(crate) struct RowMeta {
     /// conversation maps need, by this key: the rest is worked out when it
     /// comes on screen (a large folder holds tens of thousands).
     pub(super) pending: Option<(u32, String)>,
+    /// A folded date heading standing in for its section (#659): how many
+    /// conversations it holds, and how many of those are unread.
+    pub(super) folded: Option<(usize, usize)>,
+}
+
+/// One person in a conversation's name line (#752).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Writer {
+    /// The name in full, for the tooltip.
+    pub(crate) name: String,
+    /// The first name, which the row shows: a line of full names left room
+    /// for one or two.
+    pub(crate) short: String,
+    /// Something they wrote is unread in this folder: their name is bold.
+    pub(crate) unread: bool,
 }
 
 /// The date heading a row sits under while the list is grouped by date
 /// (#435). `None` everywhere when it is not: one section, and no heading.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum DaySection {
+pub(crate) enum DaySection {
     #[default]
     None,
     Today,
@@ -245,6 +270,31 @@ impl DaySection {
             DaySection::LastFortnight => i18n("Last 14 days"),
             DaySection::Older => i18n("Older"),
         }
+    }
+
+    /// The section's name in the settings, where a view keeps the ones it
+    /// has folded (#659).
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            DaySection::None => "",
+            DaySection::Today => "today",
+            DaySection::Yesterday => "yesterday",
+            DaySection::LastWeek => "week",
+            DaySection::LastFortnight => "fortnight",
+            DaySection::Older => "older",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
+        [
+            DaySection::Today,
+            DaySection::Yesterday,
+            DaySection::LastWeek,
+            DaySection::LastFortnight,
+            DaySection::Older,
+        ]
+        .into_iter()
+        .find(|s| s.key() == key)
     }
 }
 

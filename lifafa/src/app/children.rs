@@ -39,6 +39,8 @@ fn message_list_output_msg(out: MessageListOutput) -> AppMsg {
         MessageListOutput::SelectionKeys(keys) => AppMsg::SelectionKeys(keys),
         MessageListOutput::Checked(count) => AppMsg::ListChecked(count),
         MessageListOutput::ViewMissed => AppMsg::EmitUnifiedNow,
+        MessageListOutput::Tapped => AppMsg::PhonePage { reading: true },
+        MessageListOutput::FoldedDays(keys) => AppMsg::ListFoldedDays(keys),
         MessageListOutput::MoveMessages {
             account_id,
             dest,
@@ -135,6 +137,10 @@ fn message_view_output_msg(out: MessageViewOutput) -> AppMsg {
             id,
             show,
         },
+        MessageViewOutput::ShowImage(att) => AppMsg::ShowLightbox {
+            items: vec![att],
+            start: 0,
+        },
         MessageViewOutput::OpenWindow(m) => AppMsg::OpenMessageWindow {
             message: *m,
             thread: Vec::new(),
@@ -144,12 +150,12 @@ fn message_view_output_msg(out: MessageViewOutput) -> AppMsg {
             account_id,
             id,
             index,
-            save,
+            action,
         } => AppMsg::CardAttachment {
             account_id,
             id,
             index,
-            save,
+            action,
         },
         MessageViewOutput::CardMenu { message, x, y, hit } => AppMsg::CardMenu {
             message,
@@ -158,6 +164,7 @@ fn message_view_output_msg(out: MessageViewOutput) -> AppMsg {
             hit,
             popout: None,
         },
+        MessageViewOutput::PlainText { message, entry } => AppMsg::PlainText { message, entry },
         MessageViewOutput::MarkSeen { account_id, id } => {
             AppMsg::ThreadMessageSeen { account_id, id }
         }
@@ -244,6 +251,7 @@ fn contacts_page_output_msg(out: ContactsPageOutput) -> AppMsg {
         ContactsPageOutput::Compose(email) => AppMsg::ComposeTo(email),
         ContactsPageOutput::ComposeBcc(field) => AppMsg::ComposeBcc(field),
         ContactsPageOutput::ToggleSidebar => AppMsg::ToggleSidebar,
+        ContactsPageOutput::SidebarButtonRest(w) => AppMsg::SidebarButtonRest(w),
         ContactsPageOutput::SaveContact { book_uid, vcard } => {
             AppMsg::SaveContact { book_uid, vcard }
         }
@@ -279,7 +287,11 @@ fn contacts_page_output_msg(out: ContactsPageOutput) -> AppMsg {
         ContactsPageOutput::CopyContacts { to, cards } => AppMsg::CopyContacts { to, cards },
         ContactsPageOutput::RenameBook { uid, name } => AppMsg::RenameBook { uid, name },
         ContactsPageOutput::Tree(tree) => AppMsg::ContactTree(tree),
-        ContactsPageOutput::ImportContacts(paths) => AppMsg::ImportContacts(paths),
+        ContactsPageOutput::ImportContacts { paths, book } => {
+            AppMsg::ImportContacts { paths, book }
+        }
+        ContactsPageOutput::ImportThunderbird { book } => AppMsg::ImportThunderbird { book },
+        ContactsPageOutput::ImportFromMail { book } => AppMsg::ImportFromMail { book },
         ContactsPageOutput::WantSuggestions => AppMsg::ContactSuggestions,
         ContactsPageOutput::ShowPhoto { name, data } => {
             // The lightbox routes by extension — a bare contact
@@ -287,7 +299,10 @@ fn contacts_page_output_msg(out: ContactsPageOutput) -> AppMsg {
             // hung the UI trying to parse it. Name it by content.
             let name = format!("{name}.{}", crate::models::image_ext(&data));
             AppMsg::ShowLightbox {
-                items: vec![crate::models::Attachment { name, data }],
+                items: vec![crate::models::Attachment {
+                    name,
+                    data: data.into(),
+                }],
                 start: 0,
             }
         }
@@ -314,8 +329,8 @@ pub(super) fn sidebar_output_msg(out: SidebarOutput) -> AppMsg {
         SidebarOutput::UnifiedKindSelected(kind) => {
             AppMsg::UnifiedSelected(UnifiedView::Kind(kind))
         }
-        SidebarOutput::AccountStarredSelected(account_id) => {
-            AppMsg::AccountStarredSelected(account_id)
+        SidebarOutput::AccountStarredSelected { account_id, own_row } => {
+            AppMsg::AccountStarredSelected { account_id, own_row }
         }
         SidebarOutput::UnifiedFilteredSelected => AppMsg::UnifiedSelected(UnifiedView::Filtered),
         SidebarOutput::UnifiedFavoritesSelected => AppMsg::UnifiedSelected(UnifiedView::Favorites),
@@ -330,6 +345,7 @@ pub(super) fn sidebar_output_msg(out: SidebarOutput) -> AppMsg {
         },
         SidebarOutput::ToggleAccountTags(id) => AppMsg::ToggleAccountTags(id),
         SidebarOutput::AttachmentsSelected => AppMsg::ShowAttachments,
+        SidebarOutput::CalendarSelected => AppMsg::ShowCalendar,
         SidebarOutput::ContactsClicked => AppMsg::OpenContacts,
         SidebarOutput::RefreshRequested => AppMsg::Refresh,
         SidebarOutput::StatusBarRequested => AppMsg::ToggleNotifications,
@@ -447,17 +463,14 @@ pub(super) struct Children {
     pub(super) gallery: Controller<AttachmentsGallery>,
     pub(super) contacts_compose_revealer: gtk::Revealer,
     pub(super) contacts_page: Controller<ContactsPage>,
+    pub(super) calendar_page: Controller<crate::ui::calendar_page::CalendarPage>,
     pub(super) notifications: Controller<NotificationCenter>,
 }
 
 impl Children {
     /// Launches every child with its output forwarded to the root.
     pub(super) fn launch(boot: &Boot, sender: &ComponentSender<AppModel>) -> Self {
-        let show_attachments = if boot.focus.enabled {
-            boot.focus.show_attachments
-        } else {
-            boot.prefs.show_attachments
-        };
+        let show_attachments = boot.prefs.show_attachments;
         let start = start_target(boot.prefs.start_view, &boot.config);
         let sidebar = Sidebar::builder()
             .launch(sidebar_init(
@@ -508,16 +521,38 @@ impl Children {
         // Built here (not in the model literal) because the contacts page
         // mounts it over its detail pane at launch.
         let contacts_compose_revealer = {
-            let r = gtk::Revealer::new();
-            r.set_transition_type(gtk::RevealerTransitionType::SlideDown);
-            r.set_transition_duration(300);
-            r.set_reveal_child(false);
+            let r = crate::ui::cover_slot::new();
             r.set_can_target(false);
             r
         };
         let contacts_page = ContactsPage::builder()
             .launch(contacts_compose_revealer.clone())
             .forward(sender.input_sender(), contacts_page_output_msg);
+
+        let calendar_page = crate::ui::calendar_page::CalendarPage::builder()
+            .launch(super::calendar::calendar_init(&boot.config))
+            .forward(sender.input_sender(), AppMsg::Calendar);
+        // Each sidebar has its own copy of the Calendars list, for beside
+        // the account rail.
+        for sb in [&sidebar, &peek_sidebar] {
+            let (list, foot) = calendar_page.model().sidebar_calendars();
+            sb.state().get_mut().model.set_calendar_panel(list, foot);
+        }
+        // The modules' searches, and the gallery's controls, are one set of
+        // widgets lent to both sidebars: the one on screen shows them, the
+        // docked sidebar's, or the peek panel while it is open over the
+        // rail (see `AppModel::sync_module_holder`).
+        for sb in [&sidebar, &peek_sidebar] {
+            use crate::ui::sidebar::Sel;
+            let mut state = sb.state().get_mut();
+            let search = calendar_page.model().sidebar_search();
+            state.model.set_module_search(Sel::Calendar, search);
+            let search = contacts_page.model().sidebar_search();
+            state.model.set_module_search(Sel::Contacts, search);
+            let (search, list, foot) = gallery.model().sidebar_panel();
+            state.model.set_attachments_panel(list, foot);
+            state.model.set_module_search(Sel::Attachments, search);
+        }
 
         let notifications = NotificationCenter::builder()
             .launch(())
@@ -533,6 +568,7 @@ impl Children {
             gallery,
             contacts_compose_revealer,
             contacts_page,
+            calendar_page,
             notifications,
         }
     }

@@ -62,7 +62,7 @@ impl FiltersPage {
         let apply_filters_btn = gtk::Button::default();
         apply_filters_btn.set_size_request(130, -1);
         apply_filters_btn.set_tooltip_text(Some(
-            i18n("Run every rule over the mail already in your inboxes").as_str(),
+            i18n("Run every filter over the mail already in your inboxes").as_str(),
         ));
         {
             let sender = sender.clone();

@@ -4,7 +4,6 @@ use adw::prelude::*;
 use relm4::prelude::*;
 
 use crate::config;
-use crate::i18n::i18n;
 use crate::models::{Attachment, FolderKind, Message};
 use crate::ui::message_window::{
     MessageWindow, MessageWindowInit, MessageWindowInput, MessageWindowOutput,
@@ -104,6 +103,7 @@ fn popout_output_msg(key: (u32, u32), out: MessageWindowOutput) -> AppMsg {
             hit,
             popout: Some(key),
         },
+        MessageWindowOutput::PlainText { message, entry } => AppMsg::PlainText { message, entry },
         MessageWindowOutput::Closed => AppMsg::PopoutClosed(key),
     }
 }
@@ -115,39 +115,6 @@ impl AppModel {
         for p in self.popouts.values() {
             p.controller.emit(msg());
         }
-    }
-
-    /// Present a read-only window showing raw message source (monospace).
-    pub(super) fn show_source_window(&self, text: &str) {
-        let buffer = gtk::TextBuffer::new(None);
-        buffer.set_text(text);
-        let view = gtk::TextView::with_buffer(&buffer);
-        view.set_editable(false);
-        view.set_monospace(true);
-        view.set_wrap_mode(gtk::WrapMode::WordChar);
-        view.set_left_margin(12);
-        view.set_right_margin(12);
-        view.set_top_margin(8);
-        view.set_bottom_margin(8);
-
-        let scroller = gtk::ScrolledWindow::builder()
-            .vexpand(true)
-            .hexpand(true)
-            .child(&view)
-            .build();
-
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
-        toolbar.set_content(Some(&scroller));
-
-        let window = adw::Window::builder()
-            .transient_for(&self.window)
-            .title(i18n("Message Source"))
-            .default_width(720)
-            .default_height(620)
-            .content(&toolbar)
-            .build();
-        window.present();
     }
 
     /// Pop a message out into its own standalone window with a dedicated
@@ -354,7 +321,7 @@ impl AppModel {
             drawer_enabled: self.drawer_enabled,
             card_attachments: self.card_attachments,
             // A message from a file is in no folder: there is nothing to
-            // star, file or delete on a server.
+            // star or delete on a server, and Move To copies it into one.
             toolbar: if init_from_file {
                 config::ReaderToolbar {
                     left: vec![
@@ -362,7 +329,11 @@ impl AppModel {
                         config::ToolbarItem::ReplyAll,
                         config::ToolbarItem::Forward,
                     ],
-                    right: vec![config::ToolbarItem::Find, config::ToolbarItem::Print],
+                    right: vec![
+                        config::ToolbarItem::MoveTo,
+                        config::ToolbarItem::Find,
+                        config::ToolbarItem::Print,
+                    ],
                 }
             } else {
                 self.reader_toolbar.clone()
@@ -370,6 +341,7 @@ impl AppModel {
             toolbar_fold_right: self.toolbar_fold_right,
             in_junk: folder_kind == Some(FolderKind::Junk),
             restorable: matches!(folder_kind, Some(FolderKind::Trash | FolderKind::Junk)),
+            from_file: init_from_file,
             snooze: if init_from_file {
                 None
             } else {
@@ -386,6 +358,7 @@ impl AppModel {
             reader_default: self.effective_reader_default(),
             tags: self.tags.clone(),
             pgp_labels: self.pgp_labels,
+            fit_wide: self.fit_wide_mail,
             find_bottom: self.reader_find_bottom,
             single_key: self.single_key.clone(),
             gmail_keys: self.gmail_keys.clone(),
@@ -415,8 +388,14 @@ impl AppModel {
             }
 
             AppMsg::PopoutClosed(key) => {
-                self.popouts.remove(&key);
-                self.file_raws.remove(&key);
+                // Every message of an mbox file was kept (#398), and one
+                // its list still shows stays.
+                let members = self.popouts.remove(&key).map(|p| p.members);
+                for member in members.into_iter().flatten().map(|(_, k)| k).chain([key]) {
+                    if !self.listed_in_file(member) {
+                        self.file_raws.remove(&member);
+                    }
+                }
             }
 
             AppMsg::AddContactFrom { name, email } => {
@@ -427,6 +406,17 @@ impl AppModel {
                 let Some(window) = self.popouts.get(&key).map(|p| p.window.clone()) else {
                     return;
                 };
+                // A message from a file has nowhere to move from: the
+                // button copies every message of the window (#398).
+                if message.folder_id == FILE_FOLDER {
+                    let keys = self
+                        .popouts
+                        .get(&key)
+                        .map(|p| p.members.iter().map(|(_, k)| *k).collect())
+                        .unwrap_or_default();
+                    self.pick_file_copy(&window, x, y, keys, &sender);
+                    return;
+                }
                 let accounts =
                     self.picker_accounts(message.account_id, self.resolve_folder_path(&message));
                 if accounts.is_empty() {
@@ -492,17 +482,15 @@ impl AppModel {
 
             AppMsg::ViewSource => {
                 if let Some(m) = self.current.clone() {
-                    if let Some(path) = self.resolve_folder_path(&m) {
-                        self.send_to(
-                            m.account_id,
-                            MailRequest::LoadSource {
-                                message_id: m.id,
-                                path,
-                                uid: m.uid,
-                            },
-                        );
-                    }
+                    self.request_source(&m);
                 }
+            }
+            // The card the toolbar acts on; in a conversation with none
+            // highlighted, the reader picks the newest.
+            AppMsg::TogglePlainText => {
+                let key = self.reply_target().map(|m| (m.account_id, m.id));
+                self.message_view
+                    .emit(crate::ui::message_view::MessageViewInput::TogglePlainText(key));
             }
             _ => unreachable!("not routed to on_popout"),
         }

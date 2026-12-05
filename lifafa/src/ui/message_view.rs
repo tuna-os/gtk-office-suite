@@ -10,10 +10,11 @@ mod bridge;
 mod card_drag;
 mod cards;
 mod chrome;
+mod code_banner;
 mod component;
 mod dark;
 mod document;
-mod faces;
+pub(crate) mod faces;
 mod folds;
 mod frame;
 mod html;
@@ -28,6 +29,7 @@ mod on_find;
 mod on_prefs;
 mod on_services;
 mod on_show;
+mod on_source;
 mod page_load;
 mod print;
 mod receipt_banner;
@@ -48,14 +50,15 @@ use self::page_load::PendingLoad;
 use crate::models::Message;
 
 pub(crate) use faces::set_face_tiers;
+pub(crate) use frame::ground_rgba;
 pub(crate) use frame::theme_grounds_for;
 pub(crate) use links::set_clean_links;
-pub(crate) use menu::MenuHit;
 pub(crate) use menu::{hit_menu_entries, strip_navigation_items};
+pub(crate) use menu::{MenuHit, PlainTextEntry};
 pub(crate) use remote::remote_urls;
 pub(crate) use types::{
-    CardAttachment, InviteAction, MessageViewInput, MessageViewOutput, SelectMode, TrState,
-    UnsubState,
+    CardAttachment, ChipAction, InviteAction, MessageViewInput, MessageViewOutput, SelectMode,
+    TrState, UnsubState,
 };
 pub(crate) use webview::{
     keep_tab_out_of_key_translator, new_preview_webview, private_settings, shared_web_context,
@@ -112,6 +115,9 @@ pub(crate) struct MessageView {
     /// despite `reader_style` (the card's "sender's formatting" toggle).
     /// Kept for the session, so a thread reopened keeps the choice.
     sender_style: std::collections::HashSet<(u32, u32)>,
+    /// Messages shown as their plain-text version (#747), by the body that
+    /// stands in for the HTML one. Kept for the session, like `sender_style`.
+    plain_text: std::collections::HashMap<(u32, u32), String>,
     /// Reader View: every message on screen stripped to its content and set
     /// in the reader's own uniform sheet (see `crate::mail::reader`). The header's
     /// toggle; applies to the whole conversation at once.
@@ -219,6 +225,11 @@ pub(crate) struct MessageView {
     webview_ready: bool,
     /// In-message find (#103).
     find_open: bool,
+    /// The message's source in place of its body (#658), and the view and
+    /// find that show it.
+    source: Option<on_source::SourceMode>,
+    source_view: gtk::TextView,
+    source_find: crate::ui::source_find::SourceFind,
     /// The split reply is open above this reader: its header bar is gone and
     /// the subject block meets the composer's grab strip instead, where the
     /// list-aligned 4px reads as cramped.
@@ -288,6 +299,9 @@ pub(crate) struct MessageView {
     fold_preview_lines: u32,
     /// A document was loaded while the view was not on screen (#332).
     painted_hidden: bool,
+    /// The web process was ended while the window runs in the background
+    /// (#727), and nothing is loaded until the view is on screen again.
+    web_released: bool,
     /// The open scroll went to a document loaded while the view was hidden,
     /// which never painted (#332): the next document loaded on screen is owed
     /// it, unless the reader has a place to keep by then.

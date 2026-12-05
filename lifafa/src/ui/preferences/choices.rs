@@ -9,6 +9,42 @@ pub(super) const TRAY_ICONS: &[(&str, TrayIcon)] = &[
     (i18n_noop("Symbolic"), TrayIcon::Symbolic),
 ];
 
+/// Where a search starts (#699), in the order the row lists them. The names
+/// are the scope picker's own.
+const SEARCH_STARTS: &[(&str, SearchStart)] = &[
+    (i18n_noop("This folder"), SearchStart::ThisFolder),
+    (
+        i18n_noop("This account (except Trash and Junk)"),
+        SearchStart::AllFolders,
+    ),
+    (i18n_noop("This account"), SearchStart::Account),
+    (i18n_noop("Everywhere"), SearchStart::Everywhere),
+];
+
+/// The "Search starts in" choices. `lone`: Hylki has one account only,
+/// where "Everywhere" searches what "This account" does and is left out.
+pub(super) fn search_starts(lone: bool) -> Vec<(&'static str, SearchStart)> {
+    SEARCH_STARTS
+        .iter()
+        .copied()
+        .filter(|(_, s)| !(lone && *s == SearchStart::Everywhere))
+        .collect()
+}
+
+/// The row's index for `start`, "Everywhere" showing as "This account" when
+/// it is not offered.
+pub(super) fn search_start_index(start: SearchStart, lone: bool) -> u32 {
+    let shown = if lone && start == SearchStart::Everywhere {
+        SearchStart::Account
+    } else {
+        start
+    };
+    search_starts(lone)
+        .iter()
+        .position(|(_, s)| *s == shown)
+        .unwrap_or(0) as u32
+}
+
 /// The launcher badge's choices (#431), in the order the row lists them.
 pub(super) const LAUNCHER_BADGES: &[(&str, LauncherBadge)] = &[
     (i18n_noop("Off"), LauncherBadge::Off),
@@ -150,52 +186,6 @@ pub(super) const RENDERERS: [&str; 4] = ["", "vulkan", "gl", "cairo"];
 /// The choices of Settings → System → Keep downloaded mail, in days; 0 keeps
 /// it (#394).
 pub(super) const KEEP_DOWNLOADS_DAYS: [u32; 4] = [0, 365, 90, 30];
-
-/// The placement combos' rows. The unified section is not one: loading
-/// moves it above the accounts.
-pub(super) fn placement_index(p: crate::config::SectionPlacement) -> u32 {
-    use crate::config::SectionPlacement::*;
-    match p {
-        AllInboxes | AboveAccounts | Footer => 0,
-        BelowAccounts => 1,
-        Off => 2,
-    }
-}
-
-pub(super) fn placement_from_index(idx: u32) -> crate::config::SectionPlacement {
-    use crate::config::SectionPlacement::*;
-    match idx {
-        1 => BelowAccounts,
-        2 => Off,
-        _ => AboveAccounts,
-    }
-}
-
-/// The Contacts placement combos' choices, here and in Settings →
-/// Contacts: Contacts alone can sit in the footer, first as the default.
-pub(crate) fn contacts_placement_model() -> gtk::StringList {
-    gtk::StringList::new(&[
-        i18n("In the footer").as_str(),
-        i18n("Above the accounts").as_str(),
-        i18n("Below the accounts").as_str(),
-        i18n("Off").as_str(),
-    ])
-}
-
-/// The Contacts placement combo's rows: the footer, then the others.
-pub(crate) fn contacts_placement_index(p: crate::config::SectionPlacement) -> u32 {
-    match p {
-        crate::config::SectionPlacement::Footer => 0,
-        p => placement_index(p) + 1,
-    }
-}
-
-pub(crate) fn contacts_placement_from_index(idx: u32) -> crate::config::SectionPlacement {
-    match idx {
-        0 => crate::config::SectionPlacement::Footer,
-        idx => placement_from_index(idx - 1),
-    }
-}
 
 /// The new-mail sound choices, in `BUILTIN_SOUNDS` order, then Custom File.
 pub(super) fn sound_labels() -> Vec<String> {
@@ -418,17 +408,21 @@ pub(super) fn reply_position_at(idx: u32) -> crate::config::ReplyPosition {
     }
 }
 
-/// The row of the section style combo: Unified, then Tree.
-pub(super) fn section_style_index(value: crate::config::SectionStyle) -> u32 {
-    u32::from(value == crate::config::SectionStyle::Tree)
+/// The After copying row's choice at `index`, in the order it lists them.
+pub(super) fn after_copy_at(index: u32) -> crate::config::AfterCopy {
+    match index {
+        1 => crate::config::AfterCopy::MarkRead,
+        2 => crate::config::AfterCopy::Trash,
+        _ => crate::config::AfterCopy::Keep,
+    }
 }
 
-/// The section style at row `idx`; anything but the second row is Unified.
-pub(super) fn section_style_at(idx: u32) -> crate::config::SectionStyle {
-    if idx == 1 {
-        crate::config::SectionStyle::Tree
-    } else {
-        crate::config::SectionStyle::Unified
+/// Where the After copying row lists `after`.
+pub(super) fn after_copy_index(after: crate::config::AfterCopy) -> u32 {
+    match after {
+        crate::config::AfterCopy::Keep => 0,
+        crate::config::AfterCopy::MarkRead => 1,
+        crate::config::AfterCopy::Trash => 2,
     }
 }
 
@@ -437,6 +431,20 @@ mod tests {
     use super::super::system::link_group_description;
     use super::*;
     use crate::config::SectionPlacement;
+
+    #[test]
+    fn one_account_leaves_everywhere_off_the_search_start_row() {
+        use SearchStart::*;
+        let kinds =
+            |lone| -> Vec<SearchStart> { search_starts(lone).iter().map(|(_, s)| *s).collect() };
+        assert_eq!(kinds(false), [ThisFolder, AllFolders, Account, Everywhere]);
+        assert_eq!(kinds(true), [ThisFolder, AllFolders, Account]);
+        assert_eq!(search_start_index(Everywhere, false), 3);
+        // Stored "Everywhere" shows as "This account".
+        assert_eq!(search_start_index(Everywhere, true), 2);
+        assert_eq!(search_start_index(Account, true), 2);
+        assert_eq!(search_start_index(ThisFolder, true), 0);
+    }
 
     #[test]
     fn language_choices_start_with_system_and_english_then_linguas() {
@@ -465,30 +473,6 @@ mod tests {
     }
 
     #[test]
-    fn section_placements_map_to_combo_rows_lossily() {
-        use SectionPlacement::*;
-        assert_eq!(placement_index(AllInboxes), 0);
-        assert_eq!(placement_index(AboveAccounts), 0);
-        assert_eq!(placement_index(Footer), 0);
-        assert_eq!(placement_index(BelowAccounts), 1);
-        assert_eq!(placement_index(Off), 2);
-        assert_eq!(placement_from_index(0), AboveAccounts);
-        assert_eq!(placement_from_index(1), BelowAccounts);
-        assert_eq!(placement_from_index(2), Off);
-        assert_eq!(placement_from_index(9), AboveAccounts);
-        assert_eq!(contacts_placement_index(Footer), 0);
-        assert_eq!(contacts_placement_index(AllInboxes), 1);
-        assert_eq!(contacts_placement_index(AboveAccounts), 1);
-        assert_eq!(contacts_placement_index(BelowAccounts), 2);
-        assert_eq!(contacts_placement_index(Off), 3);
-        assert_eq!(contacts_placement_from_index(0), Footer);
-        assert_eq!(contacts_placement_from_index(1), AboveAccounts);
-        assert_eq!(contacts_placement_from_index(2), BelowAccounts);
-        assert_eq!(contacts_placement_from_index(3), Off);
-        assert_eq!(contacts_placement_from_index(7), AboveAccounts);
-    }
-
-    #[test]
     fn link_browser_rows_are_default_ask_then_the_browsers() {
         let browsers = vec![
             crate::ui::launch::Browser {
@@ -507,7 +491,7 @@ mod tests {
         assert_eq!(link_browser_index(&browsers, "gone.desktop"), 0);
         assert_eq!(link_browser_index(&[], "firefox.desktop"), 0);
         assert!(link_group_description(&[]).starts_with("Inside the Flatpak sandbox"));
-        assert!(link_group_description(&browsers).starts_with("\"Ask each time\""));
+        assert!(link_group_description(&browsers).starts_with("With “Ask each time”"));
     }
 
     #[test]
@@ -663,10 +647,5 @@ mod tests {
             assert_eq!(reply_position_at(reply_position_index(v)), v);
         }
         assert_eq!(reply_position_at(9), ReplyPosition::Top);
-        assert_eq!(section_style_index(SectionStyle::Unified), 0);
-        assert_eq!(section_style_index(SectionStyle::Tree), 1);
-        assert_eq!(section_style_at(1), SectionStyle::Tree);
-        assert_eq!(section_style_at(0), SectionStyle::Unified);
-        assert_eq!(section_style_at(5), SectionStyle::Unified);
     }
 }

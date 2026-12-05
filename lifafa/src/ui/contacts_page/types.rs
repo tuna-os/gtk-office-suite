@@ -242,16 +242,14 @@ pub(crate) struct ContactsPage {
     /// The sort and filter button's popover, kept in step with `sort`,
     /// `filters` and `hidden_books`.
     pub(super) filter_menu: Option<FilterMenu>,
-    /// The address book dropdown over the list is shown: the sidebar has
-    /// no books under a Contacts row to pick from.
-    pub(super) book_picker: bool,
-    /// The dropdown's labels as last set, and a guard held while they or
-    /// its choice are set from here, which fires its notify.
-    pub(super) picker_labels: Vec<String>,
-    pub(super) picker_guard: Rc<std::cell::Cell<bool>>,
     /// The search bar is shown: opened, or kept open by its setting.
     pub(super) search_open: bool,
     pub(super) search_pinned: bool,
+    /// The sidebar's place for the search, beside the account rail.
+    pub(super) side_search: gtk::Box,
+    /// The search is the sidebar's, always shown: the header's button
+    /// hides.
+    pub(super) search_in_sidebar: bool,
     /// When the bar last closed: the click on the search button that took
     /// focus from an empty search, and closed the bar, must not open it
     /// again (as in the message list).
@@ -316,6 +314,10 @@ pub(crate) struct ContactsPage {
     pub(super) pending: Option<Vec<ContactDetails>>,
     /// The photos handed to a decoding thread that has not finished them.
     pub(super) decoding: std::collections::HashSet<u64>,
+    /// The window is in the phone layout (#728): one pane at a time, and
+    /// `reading` says it is the contact's, not the list's.
+    pub(super) phone: bool,
+    pub(super) reading: bool,
 }
 
 #[derive(Debug)]
@@ -348,10 +350,15 @@ pub(crate) enum ContactsPageInput {
     CloseSearch,
     /// The setting that keeps the search field open.
     SetSearchPinned(bool),
-    /// Show the address book dropdown over the list, or not.
-    SetBookPicker(bool),
+    /// The search moves under the sidebar's heading (the account rail), or
+    /// back over the list.
+    SearchInSidebar(bool),
     /// The list's selection changed.
     SelectionChanged,
+    /// The window went into the phone layout, or out of it (#728).
+    Phone(bool),
+    /// On a phone: show the contact's pane, or go back to the list.
+    PhonePage(bool),
     /// Select the first `n` entries of the list (a showcase).
     SelectFirst(u32),
     /// A right-click on the line for this entry, at (x, y) on the list.
@@ -377,8 +384,12 @@ pub(crate) enum ContactsPageInput {
         group: usize,
         person: usize,
     },
-    /// The header's import button: choose `.vcf` files for the Hylki book.
+    /// The import menu's From Files: choose `.vcf` or CSV files to import.
     ImportContacts,
+    /// The import menu's From Thunderbird (#681).
+    ImportThunderbird,
+    /// The import menu's From Mail (#677).
+    ImportFromMail,
     CancelEdit,
     SaveEdit,
     OpenInGnome(usize),
@@ -389,14 +400,10 @@ pub(crate) enum ContactsPageInput {
     /// re-read and re-sorted while the dialog was open.
     DeleteConfirmed(Vec<(String, String)>),
     /// The entries selected together: put the people in the group at this
-    /// index, ask to move them to this book or to delete them all.
+    /// index, or ask to delete them all.
     BulkAddToGroup(usize),
-    BulkMoveRequest(String),
-    /// Ask to move the contact at this index to the book `to`.
-    MoveRequest {
-        idx: usize,
-        to: String,
-    },
+    /// Ask which book the people at these indexes move to.
+    MoveDialog(Vec<usize>),
     /// Move the contact being edited, by book and UID, to the book `to`
     /// as `vcard` (its card with the edits, made for the new book),
     /// confirmed.
@@ -439,9 +446,6 @@ pub(crate) enum ContactsPageInput {
     SetSearch(String),
     /// The composer's suggestions, freshly read for a group form.
     SuggestionsLoaded(Vec<crate::contacts::Suggestion>),
-    /// Show the book at this place in the sidebar (1 is the first), or
-    /// every book (0).
-    PickBook(u32),
     /// More list photos are decoded and cached.
     PhotosDecoded,
 }
@@ -455,6 +459,8 @@ pub(crate) enum ContactsPageOutput {
     ComposeBcc(String),
     /// The header's sidebar button (same spot as the message list's).
     ToggleSidebar,
+    /// The pointer rested on that button.
+    SidebarButtonRest([f32; 4]),
     /// Persist an edit: the patched vCard back to its book.
     SaveContact { book_uid: String, vcard: String },
     /// Create a brand-new contact in the book picked in the editor
@@ -494,11 +500,32 @@ pub(crate) enum ContactsPageOutput {
     Tree(ContactTree),
     /// Name an address book in Hylki (`None`: its own name again).
     RenameBook { uid: String, name: Option<String> },
-    /// `.vcf` files chosen for import into the local Hylki book.
-    ImportContacts(Vec<std::path::PathBuf>),
+    /// Files chosen for import, and the book being looked at, to offer
+    /// first.
+    ImportContacts {
+        paths: Vec<std::path::PathBuf>,
+        book: Option<String>,
+    },
+    /// Import from Thunderbird's books, offering this book first.
+    ImportThunderbird { book: Option<String> },
+    /// Pick people from the mail to import, offering this book first.
+    ImportFromMail { book: Option<String> },
     /// Show the contact's photo in the app lightbox.
     ShowPhoto { name: String, data: Vec<u8> },
     /// Read the composer's suggestions for a group form
     /// ([`ContactsPageInput::SuggestionsLoaded`] brings them).
     WantSuggestions,
+}
+
+impl ContactsPage {
+    /// The sidebar's place for the search, for the app to hand over.
+    pub(crate) fn sidebar_search(&self) -> gtk::Widget {
+        gtk::prelude::Cast::upcast(self.side_search.clone())
+    }
+
+    /// Whether the search stays shown: by its setting, or as the
+    /// sidebar's own field.
+    pub(super) fn search_fixed(&self) -> bool {
+        self.search_pinned || self.search_in_sidebar
+    }
 }

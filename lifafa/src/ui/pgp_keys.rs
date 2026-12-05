@@ -76,6 +76,9 @@ pub(super) enum PgpKeysInput {
     TrustConfirmed(String),
     /// Take back a Send Anyway, so Send asks about the key again.
     AskAgain(crate::config::AcceptedKey),
+    /// The identities keys can be made for, changed since the page was
+    /// built: an account or alias saved, a JMAP server's own (#742).
+    SetIdentities(Vec<(String, String)>),
 }
 
 #[derive(Debug)]
@@ -143,10 +146,38 @@ fn build_widgets(
 ) -> PgpKeysWidgets {
     let status_row = adw::ActionRow::builder()
         .title(i18n("GnuPG"))
-        .subtitle(i18n("The same keyring the gpg command and other mail apps use."))
         .build();
     let status_group = adw::PreferencesGroup::builder().title(i18n("GnuPG")).build();
     status_group.add(&status_row);
+
+    // Automatic key discovery while composing, off until asked for: each
+    // lookup tells a server who the user writes to.
+    let lookup_row = adw::SwitchRow::builder()
+        .title(i18n("Look up recipients’ keys"))
+        .subtitle(i18n("Each recipient’s domain (WKD) learns that you write to them."))
+        .active(crate::config::load_privacy().key_lookup)
+        .build();
+    lookup_row.connect_active_notify(move |row| {
+        let mut prefs = crate::config::load_privacy();
+        prefs.key_lookup = row.is_active();
+        crate::config::save_privacy(prefs);
+    });
+    let keyserver_row = adw::SwitchRow::builder()
+        .title(i18n("Also ask a keyserver"))
+        .subtitle(i18n("keys.openpgp.org learns who you write to."))
+        .active(crate::config::load_privacy().keyserver_lookup)
+        .build();
+    keyserver_row.connect_active_notify(move |row| {
+        let mut prefs = crate::config::load_privacy();
+        prefs.keyserver_lookup = row.is_active();
+        crate::config::save_privacy(prefs);
+    });
+    let finding_group = adw::PreferencesGroup::builder()
+        .title(i18n("Finding keys"))
+        .description(i18n("Keys found here are kept apart from your keyring."))
+        .build();
+    finding_group.add(&lookup_row);
+    finding_group.add(&keyserver_row);
 
     own_list.add_css_class("boxed-list");
     own_list.set_selection_mode(gtk::SelectionMode::None);
@@ -182,7 +213,7 @@ fn build_widgets(
     others_list.add_css_class("boxed-list");
     others_list.set_selection_mode(gtk::SelectionMode::None);
     let others_group = adw::PreferencesGroup::builder()
-        .title(i18n("Other people's keys"))
+        .title(i18n("Other people’s keys"))
         .description(i18n("Keys you encrypt to and check signatures with. Check a fingerprint with its owner before trusting it."))
         .header_suffix(&header_buttons(
             action_button(sender, i18n("Import…"), || PgpKeysInput::Import),
@@ -205,6 +236,7 @@ fn build_widgets(
 
     let page = adw::PreferencesPage::new();
     page.add(&status_group);
+    page.add(&finding_group);
     page.add(&own_group);
     page.add(&others_group);
     page.add(&accepted_group);
@@ -292,10 +324,19 @@ impl Component for PgpKeys {
             "No key of your own yet. Generate one for your address.",
         )));
         empty_own.add_css_class("dim-label");
+        // Wrapped, so a phone's narrow page keeps it inside the list.
+        empty_own.set_wrap(true);
+        empty_own.set_justify(gtk::Justification::Center);
+        empty_own.set_margin_start(12);
+        empty_own.set_margin_end(12);
         empty_own.set_margin_top(14);
         empty_own.set_margin_bottom(14);
         own_list.set_placeholder(Some(&empty_own));
         empty_others.add_css_class("dim-label");
+        empty_others.set_wrap(true);
+        empty_others.set_justify(gtk::Justification::Center);
+        empty_others.set_margin_start(12);
+        empty_others.set_margin_end(12);
         empty_others.set_margin_top(14);
         empty_others.set_margin_bottom(14);
         others_list.set_placeholder(Some(&empty_others));
@@ -306,6 +347,7 @@ impl Component for PgpKeys {
     fn update(&mut self, message: Self::Input, sender: ComponentSender<Self>, _root: &Self::Root) {
         match message {
             PgpKeysInput::Refresh => self.reload(&sender),
+            PgpKeysInput::SetIdentities(identities) => self.identities = identities,
             PgpKeysInput::SearchOthers(query) => {
                 self.others_query = query;
                 self.filter_others();
@@ -407,7 +449,13 @@ impl PgpKeys {
                 let gpg = Gpg::system();
                 let own = pgp::list_keys(&gpg, true);
                 let all = pgp::list_keys(&gpg, false);
-                let accepted = pgp::still_unchecked(crate::config::load_accepted_keys(), &all);
+                // A gossip key Send Anyway accepted is in the keyring of
+                // found keys, not the user's.
+                let mut known = all.clone();
+                if let Some(found) = gpg.found_keyring_if_any() {
+                    known.extend(pgp::list_keys(&found, false));
+                }
+                let accepted = pgp::still_unchecked(crate::config::load_accepted_keys(), &known);
                 let others = all
                     .into_iter()
                     .filter(|k| !own.iter().any(|o| o.fingerprint == k.fingerprint))
@@ -491,7 +539,7 @@ impl PgpKeys {
     #[allow(deprecated)] // adw::MessageDialog: AlertDialog would change how it looks
     fn generate_dialog(&self, sender: &ComponentSender<Self>) {
         let parent = crate::relm::main_application().active_window();
-        let dialog = adw::MessageDialog::new(
+        let dialog = crate::ui::dialog::message_dialog(
             parent.as_ref(),
             Some(&i18n("Generate a Key")),
             Some(&i18n("This will be kept in the GnuPG keyring. The passphrase is asked for when the key is used.")),
@@ -559,7 +607,7 @@ impl PgpKeys {
                 let parent = dialog.transient_for();
                 crate::ui::dialog::alert(
                     parent.as_ref(),
-                    &i18n("The passphrases differ"),
+                    &i18n("The Passphrases Differ"),
                     &i18n("Type the same passphrase twice."),
                 );
                 return;
@@ -702,7 +750,7 @@ impl PgpKeys {
         let parent = crate::relm::main_application().active_window();
         let (title, body) = if secret {
             (
-                i18n("Delete your key?"),
+                i18n("Delete Your Key?"),
                 i18n_f(
                     "{uid} will be removed, secret half included. Mail encrypted to it \
                      can never be read again, unless you have a backup of the key.",
@@ -711,11 +759,11 @@ impl PgpKeys {
             )
         } else {
             (
-                i18n("Remove this key?"),
+                i18n("Remove This Key?"),
                 i18n_f("{uid} will be removed from your keyring. It can be imported or fetched again later.", &[("uid", key.primary_uid())]),
             )
         };
-        let dialog = adw::MessageDialog::new(parent.as_ref(), Some(&title), Some(&body));
+        let dialog = crate::ui::dialog::message_dialog(parent.as_ref(), Some(&title), Some(&body));
         dialog.add_response("cancel", &i18n("Cancel"));
         dialog.add_response(
             "delete",
@@ -768,7 +816,7 @@ impl PgpKeys {
     #[allow(deprecated)] // adw::MessageDialog: AlertDialog would change how it looks
     fn on_fetch(&mut self, sender: &ComponentSender<Self>) {
         let parent = crate::relm::main_application().active_window();
-        let dialog = adw::MessageDialog::new(
+        let dialog = crate::ui::dialog::message_dialog(
             parent.as_ref(),
             Some(&i18n("Fetch a Key")),
             Some(&i18n("Looks the address up where its provider publishes keys (WKD), then on the keyservers.")),
@@ -825,11 +873,11 @@ impl PgpKeys {
             return;
         }
         let parent = crate::relm::main_application().active_window();
-        let dialog = adw::MessageDialog::new(
+        let dialog = crate::ui::dialog::message_dialog(
             parent.as_ref(),
-            Some(&i18n("Trust this key?")),
+            Some(&i18n("Trust This Key?")),
             Some(&i18n_f(
-                "Compare the fingerprint with the one {uid} gives you in person or another way. Trusting an unchecked key lets an impostor's signature pass.",
+                "Compare the fingerprint with the one {uid} gives you in person or another way. Trusting an unchecked key lets an impostor’s signature pass.",
                 &[("uid", key.primary_uid())],
             )),
         );

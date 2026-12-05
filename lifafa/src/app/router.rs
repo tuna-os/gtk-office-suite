@@ -68,6 +68,7 @@ impl AppModel {
             | AppMsg::NotificationArchive { .. }
             | AppMsg::NotificationDelete { .. }
             | AppMsg::NotificationSpam { .. }
+            | AppMsg::NotificationCopiedCode { .. }
             | AppMsg::NotificationReply { .. }
             | AppMsg::NotificationForward { .. }
             | AppMsg::Status { .. }
@@ -77,13 +78,20 @@ impl AppModel {
             | AppMsg::NotifyCount(..)
             | AppMsg::ToggleNotifications
             | AppMsg::StatusBarShown(..)) => self.on_notifications(msg, sender),
+            msg @ (AppMsg::ShowCalendar
+            | AppMsg::Calendar(..)
+            | AppMsg::ToggleDayPanel
+            | AppMsg::DayPanelFloat(..)
+            | AppMsg::DayPanelDismissed) => {
+                self.on_calendar(msg, sender)
+            }
             msg @ (AppMsg::ShowAttachments
             | AppMsg::GalleryFetch { .. }
             | AppMsg::AttachmentsScanned { .. }
             | AppMsg::GalleryLoad(..)
             | AppMsg::OpenAttachmentMessage { .. }) => self.on_gallery(msg),
             msg @ (AppMsg::UnifiedSelected(..)
-            | AppMsg::AccountStarredSelected(..)
+            | AppMsg::AccountStarredSelected { .. }
             | AppMsg::StandInView
             | AppMsg::FolderSelected { .. }) => self.on_navigation(msg, sender),
             msg @ (AppMsg::AccountFolded { .. }
@@ -97,9 +105,13 @@ impl AppModel {
             | AppMsg::ToggleAccountTags(..)) => self.on_sidebar(msg),
             msg @ (AppMsg::SidebarCollapsed(..)
             | AppMsg::AutoRail(..)
+            | AppMsg::TextScaleChanged
             | AppMsg::ToggleSidebar
             | AppMsg::SidebarPeekDismissed
-            | AppMsg::SidebarHoverEnter) => self.on_sidebar_peek(msg),
+            | AppMsg::SidebarButtonRest(_)
+            | AppMsg::SidebarPeekLeft) => self.on_sidebar_peek(msg),
+            AppMsg::WindowShape => self.on_window_shape(),
+            AppMsg::PhonePage { reading } => self.set_phone_page(reading),
             msg @ (AppMsg::SidebarContext(..)
             | AppMsg::DropMoveMessages { .. }
             | AppMsg::CreateFolder { .. }
@@ -107,6 +119,9 @@ impl AppModel {
             | AppMsg::RenameFolderTo { .. }
             | AppMsg::EmptyFolder { .. }
             | AppMsg::DeleteFolder { .. }) => self.on_folder_menu(msg, sender),
+            msg @ (AppMsg::FolderCounted { .. } | AppMsg::EmptyCountWait(..)) => {
+                self.on_empty_count(msg, sender)
+            }
             msg @ (AppMsg::SearchPoolLoaded { .. }
             | AppMsg::SearchPoolBuilt { .. }
             | AppMsg::SearchActive(..)) => self.on_search(msg, sender),
@@ -139,7 +154,8 @@ impl AppModel {
             | AppMsg::PopoutMoveTo { .. }
             | AppMsg::PopoutCopyTo { .. }
             | AppMsg::PopoutShortcut { .. }
-            | AppMsg::ViewSource) => self.on_popout(msg, sender),
+            | AppMsg::ViewSource
+            | AppMsg::TogglePlainText) => self.on_popout(msg, sender),
             msg @ (AppMsg::SetReadingPane(..)
             | AppMsg::SetListFold { .. }
             | AppMsg::PopoutSeen { .. }) => self.on_reading_pane(msg),
@@ -232,7 +248,12 @@ impl AppModel {
             | AppMsg::CopyContacts { .. }
             | AppMsg::MoveContacts { .. }
             | AppMsg::ContactWriteDone(..)
-            | AppMsg::ImportContacts(..)
+            | AppMsg::ImportContacts { .. }
+            | AppMsg::ImportThunderbird { .. }
+            | AppMsg::ChooseThunderbirdFolder { .. }
+            | AppMsg::ImportFromMail { .. }
+            | AppMsg::ContactImportReady(..)
+            | AppMsg::RunContactImport(..)
             | AppMsg::ContactsImported(..)) => self.on_contacts(msg, sender),
             msg @ AppMsg::OpenAbout => self.on_about(msg, sender),
             msg @ (AppMsg::AllowSender(..)
@@ -253,7 +274,9 @@ impl AppModel {
             | AppMsg::ListCount(..)
             | AppMsg::ListColumnWidths(..)
             | AppMsg::ListSortChanged(..)
-            | AppMsg::ListSortForAll) => self.on_list_header(msg, sender),
+            | AppMsg::ListSortForAll
+            | AppMsg::ListShowRecipients(_)
+            | AppMsg::ListFoldedDays(_)) => self.on_list_header(msg, sender),
             msg @ AppMsg::OwnGravatarFetched { .. } => self.on_identity(msg),
             msg @ (AppMsg::SetReaderActionsCollapsed(..)
             | AppMsg::SetReaderCompact(..)
@@ -284,7 +307,9 @@ impl AppModel {
             | AppMsg::SetThemeSwitchShown(..)
             | AppMsg::SetRemoteContent { .. }
             | AppMsg::ReloadBody(..)) => self.on_prefs_reader(msg),
-            msg @ (AppMsg::Undo | AppMsg::Redo | AppMsg::UndoRestored { .. }) => self.on_undo(msg),
+            msg @ (AppMsg::Undo | AppMsg::Redo | AppMsg::UndoRestored { .. }) => {
+                self.on_undo(msg, sender)
+            }
             msg @ AppMsg::ComposeHistory { .. } => self.on_prefs_compose(msg),
             msg @ (AppMsg::HandOffAction { .. }
             | AppMsg::HandOffDraftPickNow
@@ -303,23 +328,34 @@ impl AppModel {
             | AppMsg::SaveTemplateMessage(..)
             | AppMsg::AutoSaveDraft { .. }
             | AppMsg::DiscardAutosave { .. }
+            | AppMsg::ComposeDiscarded(..)
+            | AppMsg::UndoDiscard(..)
             | AppMsg::DeleteDraft { .. }
             | AppMsg::DraftSaved { .. }) => self.on_drafts(msg, sender),
             msg @ (AppMsg::ShowSettingsPage(..)
+            | AppMsg::AddCalendarAccount
             | AppMsg::OpenSettings
             | AppMsg::SettingsPageShown(..)
             | AppMsg::OpenPreferences
             | AppMsg::ClosePreferences
             | AppMsg::DebugCloseSettings
-            | AppMsg::PrewarmSettings
+            | AppMsg::SettingsWantAccounts
             | AppMsg::SettingsEditorOpen(..)
             | AppMsg::SettingsLeaveEditor { .. }
             | AppMsg::ServerIdentities { .. }
             | AppMsg::WantIdentities(..)) => self.on_settings_window(msg, sender),
             msg @ (AppMsg::OpenMessageFile(..)
             | AppMsg::PickMessageFile
-            | AppMsg::OpenMid(..)
-            | AppMsg::MidLocated { .. }) => self.on_uri_queue(msg, sender),
+            | AppMsg::MessageFileRead { .. }
+            | AppMsg::OpenFileListMessage { .. }
+            | AppMsg::FileListClosed(..)
+            | AppMsg::FileListCopyAll { .. }
+            | AppMsg::CopyFilesTo { .. }) => self.on_message_files(msg, sender),
+            msg @ (AppMsg::SaveAsFileCurrent | AppMsg::OpenMid(..) | AppMsg::MidLocated { .. }) => {
+                self.on_uri_queue(msg, sender)
+            }
+            AppMsg::PlainText { message, entry } => self.show_plain_text(*message, entry),
+            AppMsg::PlainBodiesDropped => self.reload_for_prefer_plain(),
             msg @ (AppMsg::FindTags
             | AppMsg::WantQuota(..)
             | AppMsg::QuotaFound { .. }
@@ -334,10 +370,12 @@ impl AppModel {
             | AppMsg::MergeTick(..)
             | AppMsg::StopMerge(..)
             | AppMsg::DispatchSend(..)
+            | AppMsg::Journaled { .. }
             | AppMsg::UndoSend(..)
             | AppMsg::SendDone { .. }
             | AppMsg::Sent { .. }
             | AppMsg::Unsent { .. }) => self.on_send(msg, sender),
+            AppMsg::WorkerStopped { account_id } => self.worker_stopped(account_id, &sender),
             msg @ (AppMsg::FillUnifiedSlices
             | AppMsg::Preload
             | AppMsg::PrebuildViews
@@ -353,6 +391,7 @@ impl AppModel {
             msg @ (AppMsg::OpenAccounts
             | AppMsg::AddFirstAccount
             | AppMsg::AccountSaved { .. }
+            | AppMsg::SentFiledHere
             | AppMsg::ShowKeyringHelp { .. }
             | AppMsg::KeyringRead { .. }
             | AppMsg::ReconnectAccounts
@@ -399,14 +438,15 @@ impl AppModel {
             | AppMsg::FolderMadeAt { .. }
             | AppMsg::FolderUnread { .. }
             | AppMsg::SeenSettled { .. }
+            | AppMsg::FlagsSettled { .. }
             | AppMsg::Answered { .. }
             | AppMsg::TagSettled { .. }
             | AppMsg::MovesSettled { .. }
             | AppMsg::FolderUnreadByPath { .. }
             | AppMsg::BodyHits { .. }) => self.on_events_folders(msg, sender),
-            msg @ (AppMsg::RawExported { .. } | AppMsg::RawImported { .. }) => {
-                self.on_transfer(msg, sender)
-            }
+            msg @ (AppMsg::RawExported { .. }
+            | AppMsg::RawImported { .. }
+            | AppMsg::DraftDecrypted { .. }) => self.on_transfer(msg, sender),
             msg @ (AppMsg::Messages { .. }
             | AppMsg::MessagesAppend { .. }
             | AppMsg::BackfillDone { .. }
@@ -432,17 +472,20 @@ impl AppModel {
             | PrefOutput::SetRememberSidebar(..)
             | PrefOutput::SetRememberRail(..)
             | PrefOutput::SetSeenCounts(..)
+            | PrefOutput::SetMessageTotals(..)
+            | PrefOutput::SetComposeButton(..)
             | PrefOutput::SetRailDots(..)
             | PrefOutput::SetRailFold(..)
             | PrefOutput::SetShowUnified(..)
+            | PrefOutput::SetUnifiedEnabled(..)
             | PrefOutput::SetUnifiedChips(..)
             | PrefOutput::SetUnifiedKinds(..)
             | PrefOutput::SetShowAccounts(..)
-            | PrefOutput::SetSectionStyle(..)
-            | PrefOutput::SetFilteredPlacement(..)
-            | PrefOutput::SetTagsPlacement(..)
-            | PrefOutput::SetFavoritesPlacement(..)
-            | PrefOutput::SetContactsPlacement(..)
+            | PrefOutput::SetAccountRail(..)
+            | PrefOutput::SetFavoritesEnabled(..)
+            | PrefOutput::SetFiltersEnabled(..)
+            | PrefOutput::SetTagsEnabled(..)
+            | PrefOutput::SetContactsEnabled(..)
             | PrefOutput::SetStartView(..)
             | PrefOutput::SetChevronsLeft(..)
             | PrefOutput::SetAccountClickFolds(..)) => self.on_prefs_sidebar_pref(pref),
@@ -466,6 +509,10 @@ impl AppModel {
             | PrefOutput::SetNotificationContent(..)
             | PrefOutput::SetNotifyReceipts(..)
             | PrefOutput::SetNotificationButtons(..)
+            | PrefOutput::SetCodesEnabled(..)
+            | PrefOutput::SetCodesAlwaysNotify(..)
+            | PrefOutput::SetCodesAfterCopy(..)
+            | PrefOutput::SetCodesIgnored(..)
             | PrefOutput::SetRunInBackground(..)
             | PrefOutput::SetAutostart(..)
             | PrefOutput::SetTray(..)
@@ -502,13 +549,16 @@ impl AppModel {
             | PrefOutput::SetThreading(..)
             | PrefOutput::SetThreadExpansion(..)
             | PrefOutput::SetThreadRowNewest(..)
+            | PrefOutput::SetThreadSenders(..)
             | PrefOutput::SetConfirmThreadDelete(..)
             | PrefOutput::SetThreadsExpanded(..)
             | PrefOutput::SetThreadNewestFirst(..)
             | PrefOutput::SetFoldMessages(..)
             | PrefOutput::SetAlwaysShowRecipients(..)
+            | PrefOutput::SetFitWideMail(..)
             | PrefOutput::SetCardAttachments(..)
             | PrefOutput::SetAttachmentDrawer(..)
+            | PrefOutput::SetPreviewerPictures(..)
             | PrefOutput::SetReaderDefault(..)
             | PrefOutput::SetPgpLabels(..)
             | PrefOutput::SetAccountChip(..)
@@ -520,25 +570,35 @@ impl AppModel {
             | PrefOutput::SetPlainMonospace(..)
             | PrefOutput::SetPlainFont(..)
             | PrefOutput::SetOverrideColors(..)) => self.on_prefs_reader_pref(pref),
+            PrefOutput::SetPreferPlain(on) => self.set_prefer_plain(on, &sender),
             pref @ (PrefOutput::SetListLayout(..)
             | PrefOutput::SetListHeadings(..)
             | PrefOutput::SetListColumnScroll(..)
             | PrefOutput::SetListSearchOpen(..)
             | PrefOutput::SetContactsSearchOpen(..)
             | PrefOutput::SetContactNames(..)
+            | PrefOutput::SetReplyToSender(..)
+            | PrefOutput::SetDuckAddresses(..)
             | PrefOutput::SetListSearchBottom(..)
             | PrefOutput::SetListBulkBarBottom(..)
+            | PrefOutput::SetListSearchStart(..)
             | PrefOutput::SetGroupByDate(..)
             | PrefOutput::SetPillsBelow(..)
             | PrefOutput::SetListFollowsWindow(..)
             | PrefOutput::SetListColumns(..)
             | PrefOutput::SetPreviewLines(..)
             | PrefOutput::SetAttachmentsRow(..)
+            | PrefOutput::SetCalendarRow(..)
+            | PrefOutput::SetCalendarPrefs(..)
+            | PrefOutput::CalendarAccountsChanged
+            | PrefOutput::SetCalendarsHidden(..)
             | PrefOutput::ResetColumnWidths
             | PrefOutput::SetSwipeEnabled(..)
+            | PrefOutput::SetHoverActions(..)
             | PrefOutput::SetSwipeReversed(..)
             | PrefOutput::SetSwipeSensitivity(..)) => self.on_prefs_list_pref(pref, sender),
             pref @ (PrefOutput::SetComposeInline(..)
+            | PrefOutput::SetComposeWindowAbove(..)
             | PrefOutput::SetReplyInline(..)
             | PrefOutput::SetReplyFields(..)
             | PrefOutput::SetFilesPrefs(..)
@@ -550,6 +610,7 @@ impl AppModel {
             | PrefOutput::SetComposeFont(..)
             | PrefOutput::SetComposeFontSize(..)
             | PrefOutput::SetComposeZoom(..)
+            | PrefOutput::SetComposerTheme(..)
             | PrefOutput::SetPrintOptions(..)
             | PrefOutput::SetSpellcheck(..)
             | PrefOutput::SetSpellcheckLangs(..)
@@ -563,6 +624,8 @@ impl AppModel {
             | PrefOutput::SetReplyHeader(..)
             | PrefOutput::SetAttachmentKeywords(..)
             | PrefOutput::SetUndoSend(..)
+            | PrefOutput::SetDiscardNotice(..)
+            | PrefOutput::SetAskEmptySubject(..)
             | PrefOutput::SetRequestReceipts(..)
             | PrefOutput::SetReturnedReceipts(..)) => self.on_prefs_compose_pref(pref),
             pref @ PrefOutput::SetAssistantPolicy(..) => self.on_assistant_pref(pref, sender),

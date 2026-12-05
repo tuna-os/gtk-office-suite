@@ -2,12 +2,13 @@
 //! custom folders under a Folders heading, and Add Folder.
 
 use super::dnd::{attach_folder_list_drop, folder_drag_source, folder_drop_target, with_drop_line};
-use super::menus::{attach_folder_context_menu, folder_sort_menu, show_sidebar_menu};
+use super::menus::{attach_folder_context_menu, folder_sort_menu};
 use super::tree::{hidden_by_collapse, is_main_row, nests_in_inbox, path_is_under};
 use super::types::chevron_icon;
 use super::widgets::{
     account_gravatar, build_folder_row, filter_icon, fold_on_double_click, heading_chevron,
-    section_heading, with_unread_overlay, wrap_row_in_revealer, ROW_LEFT_INSET,
+    section_heading, style_badge, with_unread_overlay, wrap_row_in_revealer, FolderRow,
+    ROW_LEFT_INSET,
 };
 use super::*;
 
@@ -81,6 +82,11 @@ impl Sidebar {
         // every tag scoped to this account, there whatever the unified
         // section shows. (Its filtered folders are marked in place in
         // the hierarchy instead — see `filter_icon`.)
+        // Its favorites too, while there is no unified section to list
+        // them across accounts.
+        if !self.unified_on {
+            self.build_account_favorites(&wrap, section, sender);
+        }
         if !self.tags.is_empty() {
             self.build_tags_section(&wrap, Slot::Account(id), sender);
         }
@@ -119,25 +125,18 @@ impl Sidebar {
         sender: &ComponentSender<Self>,
     ) -> (gtk::Button, gtk::Image, bool) {
         let id = section.account.id;
+        if self.account_rail {
+            return self.build_rail_account_heading(section, sender);
+        }
         // Header: avatar circle + name/email on the left, chevron on the right.
         let header = gtk::Button::new();
         header.add_css_class("flat");
         header.add_css_class("account-header");
         let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 10);
 
-        // A configured label wins (same as the All Inboxes sub-rows);
-        // otherwise the account's name, then its address.
-        let name_str = if !section.account.label.trim().is_empty()
-            && section.account.label != section.account.email
-        {
-            section.account.label.clone()
-        } else if section.account.name.trim().is_empty() {
-            section.account.email.clone()
-        } else {
-            section.account.name.clone()
-        };
+        let name_str = account_display_name(section);
 
-        let circle = account_circle(section, &name_str);
+        let circle = account_circle(section, &name_str, 30);
         // While this account's section is collapsed its Inbox row (and the
         // chip on it) is hidden inside the revealer, so surface the inbox
         // unread count on the avatar instead — mirroring how the collapsed
@@ -232,6 +231,16 @@ impl Sidebar {
         if header.child().is_none() {
             header.set_child(Some(&hbox));
         }
+        if !self.account_click_folds && !self.collapsed {
+            // A plain click on the header does nothing here, so it should
+            // not light up as if it did: only the chevron shows a hover.
+            header.add_css_class("fold-chevron-only");
+        }
+        if self.account_click_folds && !self.collapsed {
+            // The whole header lights up for the click, so the chevron
+            // inside it lighting up as well reads as a second target.
+            header.add_css_class("fold-whole-header");
+        }
         if self.account_click_folds {
             // By choice: a click anywhere opens or folds the account.
             let s = sender.input_sender().clone();
@@ -306,7 +315,8 @@ impl Sidebar {
             press.connect_cancel(move |_, _| armed.set(false));
             header.add_controller(press);
         }
-        attach_account_menu(&header, section, sender);
+        // The rail's avatar folds on a hold already (above).
+        attach_account_menu(&header, section, !self.collapsed, false, sender);
         attach_drop_hover(&header, id, sender);
         // The first account sits 10px further below the unified block
         // above it (when there is one), so the two read as separate
@@ -315,6 +325,42 @@ impl Sidebar {
             header.set_margin_top(10);
         }
         (header, chevron, folded)
+    }
+
+    /// The heading over the one account the account rail lists: its name
+    /// and address, never folded (its circle in the rail stands for it),
+    /// with the account's menu and the drop hover a header has.
+    fn build_rail_account_heading(
+        &mut self,
+        section: &SectionData,
+        sender: &ComponentSender<Self>,
+    ) -> (gtk::Button, gtk::Image, bool) {
+        let header = gtk::Button::new();
+        header.add_css_class("flat");
+        header.add_css_class("account-header");
+        header.add_css_class("rail-account-heading");
+        // Nothing to click: it does not light up as if there were.
+        header.add_css_class("fold-chevron-only");
+        header.set_can_focus(false);
+        let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        vbox.set_valign(gtk::Align::Center);
+        let name = gtk::Label::new(Some(&account_display_name(section)));
+        name.set_halign(gtk::Align::Start);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        name.add_css_class("account-name");
+        vbox.append(&name);
+        if !section.account.is_local() {
+            let email = gtk::Label::new(Some(&section.account.email));
+            email.set_halign(gtk::Align::Start);
+            email.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            email.add_css_class("account-email");
+            vbox.append(&email);
+        }
+        header.set_child(Some(&vbox));
+        attach_account_menu(&header, section, true, false, sender);
+        attach_drop_hover(&header, section.account.id, sender);
+        let chevron = gtk::Image::from_icon_name(chevron_icon(true));
+        (header, chevron, false)
     }
 
     /// The main folders (Inbox, Sent, …, and the folders nested in the
@@ -358,7 +404,7 @@ impl Sidebar {
             } else {
                 0
             };
-            let (row, badge) = build_folder_row(
+            let FolderRow { row, badge, total } = build_folder_row(
                 folder,
                 self.collapsed,
                 depth,
@@ -366,6 +412,7 @@ impl Sidebar {
                 self.chevrons_left,
                 icon,
                 &section.hierarchy,
+                self.message_totals,
             );
             if has_children {
                 if let Some(lead) = &lead {
@@ -391,7 +438,7 @@ impl Sidebar {
                     let payload = format!("vireo-folder\t{id}\t{}", folder.path);
                     row.add_controller(folder_drag_source(&row, payload));
                 }
-            } else if !self.collapsed && essential.len() > 1 {
+            } else if !self.collapsed && essential.len() > 1 && !folder.path.is_empty() {
                 // The main folders can be put in another order among
                 // themselves; where they sit on the server is not
                 // theirs to change.
@@ -399,8 +446,19 @@ impl Sidebar {
                 row.add_controller(folder_drag_source(&row, payload));
             }
             list.append(&row);
+            // The flagged-mail Starred row (`add_flag_starred`) has no
+            // folder to count.
+            if folder.path.is_empty() {
+                if let Some(total) = total {
+                    total.set_visible(false);
+                }
+                continue;
+            }
             if let Some(badge) = badge {
                 self.folder_badges.insert((id, folder.id), badge);
+            }
+            if let Some(total) = total {
+                self.keep_total(id, folder.id, total);
             }
         }
         self.main_folders
@@ -431,6 +489,11 @@ impl Sidebar {
         let mut folders_heading: Option<gtk::Widget> = None;
         if !custom.is_empty() {
             for folder in custom {
+                // A container (`tree::container_ancestors`) draws like a
+                // folder but takes no folder work: nothing to select, and
+                // nothing to pick up. Its chevron still folds it, and its
+                // children's depths come from it.
+                let inert = section.containers.contains(&folder.path);
                 let depth = folder_depth(folder, custom, &section.hierarchy);
                 // The expander slot (#51): a chevron for folders with
                 // sub-folders, an equal-width spacer for leaves so names
@@ -444,7 +507,7 @@ impl Sidebar {
                 } else {
                     Some(self.tree_lead(id, folder, has_children, collapsed_nodes, sender))
                 };
-                let (row, badge) = build_folder_row(
+                let FolderRow { row, badge, total } = build_folder_row(
                     folder,
                     self.collapsed,
                     depth,
@@ -452,7 +515,12 @@ impl Sidebar {
                     self.chevrons_left,
                     filter_icon(section, folder),
                     &section.hierarchy,
+                    self.message_totals,
                 );
+                if inert {
+                    row.set_selectable(false);
+                    row.set_focusable(false);
+                }
                 // Hidden while any ancestor is collapsed; the row still
                 // exists, so selection indices stay stable. Its content
                 // sits in a revealer so user toggles slide open/closed —
@@ -466,7 +534,7 @@ impl Sidebar {
                 row.set_visible(!hidden);
                 // Custom folders can be picked up and dropped on a new
                 // parent (#51), or on a sibling's edge to reorder them.
-                if !self.collapsed {
+                if !self.collapsed && !inert {
                     let payload = format!("vireo-folder\t{id}\t{}", folder.path);
                     row.add_controller(folder_drag_source(&row, payload));
                 }
@@ -483,6 +551,9 @@ impl Sidebar {
                 if let Some(badge) = badge {
                     self.folder_badges.insert((id, folder.id), badge);
                 }
+                if let Some(total) = total {
+                    self.keep_total(id, folder.id, total);
+                }
             }
             self.custom_folders
                 .insert(id, custom.iter().map(|f| (*f).clone()).collect());
@@ -497,9 +568,14 @@ impl Sidebar {
             let hb = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             hb.add_css_class("folder-row");
             let mut folders_chevron: Option<gtk::Button> = None;
-            if self.collapsed {
+            // While folded, the heading counts the unread mail of the
+            // folders it hides (#722); `refresh_fold_chips` fills it in.
+            let heading_badge = if self.collapsed {
                 hb.set_halign(gtk::Align::Center);
-                hb.append(&gtk::Image::from_icon_name("folder-symbolic"));
+                let (overlay, badge) =
+                    with_unread_overlay(&gtk::Image::from_icon_name("folder-symbolic"), 0);
+                hb.append(&overlay);
+                badge
             } else {
                 if self.chevrons_left {
                     // A chevron glyph's ink sits further into its canvas
@@ -530,7 +606,13 @@ impl Sidebar {
                 lbl.set_halign(gtk::Align::Start);
                 lbl.set_hexpand(true);
                 hb.append(&lbl);
-            }
+                let badge = gtk::Label::new(None);
+                style_badge(&badge, 5);
+                badge.set_visible(false);
+                hb.append(&badge);
+                badge
+            };
+            self.heading_badges.insert(id, heading_badge);
             let folders_toggle = section_heading(
                 &hb,
                 folders_chevron.as_ref(),
@@ -563,6 +645,7 @@ impl Sidebar {
                     folder_sort_menu(&section_c, &cs),
                 );
             });
+            crate::ui::context_menu::hold_for_menu(&folders_toggle, &click);
             folders_toggle.add_controller(click);
             // Dropping a folder on the section header moves it to the
             // account's top level ("" — resolved to the namespace root).
@@ -669,8 +752,8 @@ impl Sidebar {
         let id = section.account.id;
         let s = sender.input_sender().clone();
         let quiet = self.quiet.clone();
-        list.connect_row_selected(move |_, row| {
-            if quiet.get() {
+        list.connect_row_selected(move |list, row| {
+            if quiet.get() || super::picks::stray_focus(list, row) {
                 return;
             }
             if let Some(row) = row {
@@ -695,6 +778,7 @@ impl Sidebar {
             id,
             folders.iter().map(|f| (*f).clone()).collect(),
             section.filtered.iter().map(|f| f.path.clone()).collect(),
+            section.containers.clone(),
             self.favorite_paths(id),
             section.has_filters,
             section.hierarchy.nests(),
@@ -704,11 +788,23 @@ impl Sidebar {
     }
 }
 
+/// What an account is called: a configured label wins (as on the All
+/// Inboxes sub-rows), otherwise its name, then its address.
+pub(super) fn account_display_name(section: &SectionData) -> String {
+    if !section.account.label.trim().is_empty() && section.account.label != section.account.email {
+        section.account.label.clone()
+    } else if section.account.name.trim().is_empty() {
+        section.account.email.clone()
+    } else {
+        section.account.name.clone()
+    }
+}
+
 /// The account's avatar disc (`name_str` gives its initials): its color,
-/// ringed, a fixed 30 px square, with the glyph drawn ink-centred (see `ui::initials`) rather than as a label.
+/// ringed, a fixed `size` px square, with the glyph drawn ink-centred (see `ui::initials`) rather than as a label.
 /// The account's own Gravatar leads when it asked for one and the address
 /// has one (#189); the picture and the emoji are what it falls back to.
-fn account_circle(section: &SectionData, name_str: &str) -> gtk::Box {
+pub(super) fn account_circle(section: &SectionData, name_str: &str, size: i32) -> gtk::Box {
     let id = section.account.id;
     let circle = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     circle.add_css_class("account-circle");
@@ -722,7 +818,7 @@ fn account_circle(section: &SectionData, name_str: &str) -> gtk::Box {
     // circle widens into an oval whenever a name column sits beside it.)
     circle.set_halign(gtk::Align::Center);
     circle.set_hexpand(false);
-    circle.set_size_request(30, 30);
+    circle.set_size_request(size, size);
     // Drawn ink-centred (see `ui::initials`), not a label: a lone
     // letter or an emoji sits exactly in the middle of the disc.
     // The account's own Gravatar leads when it asked for one and the
@@ -732,22 +828,25 @@ fn account_circle(section: &SectionData, name_str: &str) -> gtk::Box {
     let glyph: gtk::Widget = match (&gravatar, &section.avatar, &section.emoji) {
         (Some(texture), ..) => {
             circle.set_overflow(gtk::Overflow::Hidden);
-            crate::ui::initials::picture_from_texture(texture, 30).upcast()
+            crate::ui::initials::picture_from_texture(texture, size).upcast()
         }
         (None, Some(path), _) => {
             // A picture fills the disc; the disc's rounded corners
             // clip it into a circle.
             circle.set_overflow(gtk::Overflow::Hidden);
-            crate::ui::initials::avatar_picture(path, 30).upcast()
+            crate::ui::initials::avatar_picture(path, size).upcast()
         }
         (None, None, Some(em)) if !em.is_empty() => {
-            crate::ui::initials::glyph_picture(em, &section.color, 0.55, 30).upcast()
+            crate::ui::initials::glyph_picture(em, &section.color, 0.55, size).upcast()
+        }
+        _ if section.account.is_local() => {
+            crate::ui::initials::computer_glyph(&section.color, size).upcast()
         }
         _ => crate::ui::initials::glyph_picture(
             &account_initials(name_str, &section.account.email),
             &section.color,
             0.47,
-            30,
+            size,
         )
         .upcast(),
     };
@@ -755,10 +854,15 @@ fn account_circle(section: &SectionData, name_str: &str) -> gtk::Box {
     circle
 }
 
-/// Right-click an account: act on the account / its inbox.
-fn attach_account_menu(
-    header: &gtk::Button,
+/// Right-click an account, its header or its circle in the account rail:
+/// act on the account or its inbox. `hold` adds a long press for touch.
+/// `beside` opens the menu to the right of the circle, pointing at it, in
+/// place of at the click.
+pub(super) fn attach_account_menu(
+    header: &impl IsA<gtk::Widget>,
     section: &SectionData,
+    hold: bool,
+    beside: bool,
     sender: &ComponentSender<Sidebar>,
 ) {
     let id = section.account.id;
@@ -772,7 +876,7 @@ fn attach_account_menu(
     let click = gtk::GestureClick::new();
     click.set_button(gtk::gdk::BUTTON_SECONDARY);
     let cs = sender.clone();
-    let header_w = header.clone();
+    let header_w = header.clone().upcast::<gtk::Widget>();
     click.connect_pressed(move |_, _, x, y| {
         let mut items: Vec<(&str, CtxAction)> = Vec::new();
         if let Some(fid) = inbox_id {
@@ -811,8 +915,18 @@ fn attach_account_menu(
             CtxAction::OpenAccountSettings(id),
         ));
         items.push((i18n_noop("Remove Account…"), CtxAction::RemoveAccount(id)));
-        show_sidebar_menu(&header_w, x, y, items, &cs);
+        let anchor = beside
+            .then(|| super::account_rail::item_rect(&header_w))
+            .flatten()
+            .map_or(
+                crate::ui::context_menu::MenuAnchor::Point(x, y),
+                crate::ui::context_menu::MenuAnchor::Beside,
+            );
+        super::menus::show_sidebar_menu_at(&header_w, anchor, items, &cs);
     });
+    if hold {
+        crate::ui::context_menu::hold_for_menu(header, &click);
+    }
     header.add_controller(click);
 }
 

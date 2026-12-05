@@ -296,7 +296,7 @@ impl AccountsWindow {
         widgets.form.graph_directory_row.set_sensitive(!from_goa);
         widgets.form.graph_labels_row.set_sensitive(!from_goa);
         widgets.form.graph_group.set_description(Some(&if from_goa {
-            i18n("Only for an account added in Hylki with Microsoft 365 / Outlook as the provider, not from GNOME Online Accounts.")
+            i18n("Only for a Microsoft 365 / Outlook account added here, not one from GNOME Online Accounts.")
         } else {
             i18n("Asks Microsoft for access. Some organizations need an administrator to approve it.")
         }));
@@ -578,6 +578,9 @@ impl AccountsWindow {
             (None, None, Some(em)) => {
                 crate::ui::initials::glyph_picture(em, &color, 0.55, 72).upcast()
             }
+            _ if trimmed(&widgets.form.email_row) == crate::config::LOCAL_ACCOUNT => {
+                crate::ui::initials::computer_glyph(&color, 72).upcast()
+            }
             _ => initials().upcast(),
         };
         disc.append(&glyph);
@@ -619,7 +622,11 @@ impl AccountsWindow {
         widgets.form.keyring_note.set_visible(true);
         self.apply_provider(widgets);
         self.load_signatures(widgets, Vec::new(), None);
-        widgets.form.color_btn.set_rgba(&parse_color(DEFAULT_COLOR));
+        // At random, and none the other accounts wear, until it is set
+        // here: accounts added one after another would otherwise all come
+        // out the same.
+        let color = crate::config::fresh_account_color(&self.accounts);
+        widgets.form.color_btn.set_rgba(&parse_color(&color));
         self.refresh_preview(widgets);
         widgets.remove_btn.set_visible(false);
         // A prior GOA edit may have hidden the provider picker.
@@ -734,10 +741,14 @@ impl AccountsWindow {
 
     /// The account's face: its color, emoji or picture, and Gravatar.
     fn fill_face(&mut self, widgets: &AccountsWindowWidgets, acc: &AccountConfig) {
-        widgets
-            .form
-            .color_btn
-            .set_rgba(&parse_color(acc.color.as_deref().unwrap_or(DEFAULT_COLOR)));
+        // An account with no color of its own shows (and keeps, saved) the
+        // one the sidebar gives it, not the default.
+        let color = match (&acc.color, self.editing) {
+            (Some(c), _) => c.clone(),
+            (None, Some(i)) => crate::worker::accent_for(i as u32 + 1).to_string(),
+            (None, None) => DEFAULT_COLOR.to_string(),
+        };
+        widgets.form.color_btn.set_rgba(&parse_color(&color));
         self.emoji = acc.emoji.clone();
         self.avatar = acc.avatar.clone();
         widgets.form.gravatar_row.set_active(acc.gravatar);
@@ -814,7 +825,8 @@ fn show_goa_state(widgets: &AccountsWindowWidgets, acc: &AccountConfig) {
     // enable/disable toggle and a shortcut to Online Accounts instead.
     let is_goa = acc.goa_id.is_some();
     set_connection_editable(widgets, !is_goa);
-    widgets.form.goa_banner.set_visible(is_goa);
+    // A shared mailbox (#701) is not GNOME's to manage or to list again.
+    widgets.form.goa_banner.set_visible(acc.from_goa_list());
     widgets.form.keyring_note.set_visible(!is_goa);
     // GOA accounts get the same Remove flow — it removes the account
     // from Hylki only (back to the import list); GNOME keeps it.
@@ -857,13 +869,13 @@ fn show_goa_state(widgets: &AccountsWindowWidgets, acc: &AccountConfig) {
         .form
         .goa_enabled_row
         .set_sensitive(!acc.goa_mail_disabled);
-    widgets.form.goa_enabled_row.set_subtitle(if acc.goa_mail_disabled {
-        "Paused: Mail is switched off for this account in GNOME Settings \u{2192} Online Accounts."
+    widgets.form.goa_enabled_row.set_subtitle(&if acc.goa_mail_disabled {
+        i18n("Paused: Mail is switched off for this account in GNOME Settings")
     } else {
-        "Switching this off returns the account to the import list — it \
-         stays in GNOME Online Accounts."
+        i18n("Off returns it to the import list. It stays in GNOME Online Accounts.")
     });
 }
+
 
 #[cfg(test)]
 mod tests {
