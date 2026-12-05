@@ -215,6 +215,9 @@ fn write_para_pr<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, plac
     if st.align != ParaAlign::Left || placeholder {
         p.push_attribute(("algn", st.align.to_drawingml()));
     }
+    if let Some(tab) = st.tab_size {
+        p.push_attribute(("defTabSz", emu(tab).as_str()));
+    }
     writer.write_event(Event::Start(p))?;
     // CT_TextParagraphProperties order: lnSpc, spcBef, spcAft. A stated
     // line spacing is written whatever it is, 100% included.
@@ -2080,6 +2083,25 @@ pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
     }
 
     zip.finish().map_err(|e| e.to_string()).map(|c| c.into_inner())
+}
+
+#[cfg(test)]
+mod tab_stop_tests {
+    use super::*;
+
+    fn para_pr(st: &ParaStyle) -> String {
+        let mut writer = Writer::new(Vec::new());
+        write_para_pr(&mut writer, st, false).expect("write");
+        String::from_utf8(writer.into_inner()).expect("utf-8")
+    }
+
+    /// A stated tab interval is written back in EMU; none states nothing.
+    #[test]
+    fn a_paragraphs_tab_interval_is_written_back() {
+        let half_inch = ParaStyle { tab_size: Some(48.0), ..Default::default() };
+        assert!(para_pr(&half_inch).contains(r#"defTabSz="457200""#), "{}", para_pr(&half_inch));
+        assert!(!para_pr(&ParaStyle { align: ParaAlign::Center, ..Default::default() }).contains("defTabSz"));
+    }
 }
 
 #[cfg(test)]

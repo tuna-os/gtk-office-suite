@@ -9,7 +9,7 @@
 
 use crate::canvas::set_styled_text;
 use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
-use decks_core::engine::{fit_like_impress, Autofit, ParaAlign, Run, TextBody};
+use decks_core::engine::{fit_like_impress, Autofit, ParaAlign, ParaStyle, Run, TextBody};
 use gtk4::{cairo, pango};
 
 /// A layout for slide text on `cr`, its glyphs at their fractional
@@ -23,6 +23,16 @@ fn text_layout(cr: &cairo::Context) -> pango::Layout {
     layout.context().set_round_glyph_positions(false);
     layout.context_changed();
     layout
+}
+
+/// Tab stops every `interval` pixels, as PowerPoint and Impress set them
+/// (`defTabSz`): Pango's own are eight spaces apart.
+fn set_default_tabs(layout: &pango::Layout, interval: f64) {
+    if interval > 0.0 {
+        let mut tabs = pango::TabArray::new(1, false);
+        tabs.set_tab(0, pango::TabAlign::Left, (interval * pango::SCALE as f64) as i32);
+        layout.set_tabs(Some(&tabs));
+    }
 }
 
 /// A bullet or number: its layout, left edge, and how far below the
@@ -204,6 +214,7 @@ fn place_inner(
         layout.set_width((g.text_width * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
+        set_default_tabs(&layout, st.tab_size.unwrap_or(ParaStyle::DEFAULT_TAB) * scale);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {
