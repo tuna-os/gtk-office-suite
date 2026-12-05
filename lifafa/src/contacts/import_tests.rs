@@ -4,7 +4,7 @@ use super::*;
 /// book and into the Hylki book, and check the second import only
 /// updates. For the sealed EDS rig (temp/eds-rig), never a real session.
 #[test]
-#[ignore]
+#[ignore = "needs IMPORT_LIVE on the sealed EDS rig; run by hand"]
 fn live_import() {
     let Ok(csv) = std::env::var("IMPORT_LIVE") else {
         return;

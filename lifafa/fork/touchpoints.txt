@@ -275,3 +275,10 @@ src/ui/emoji/release.rs
 src/ui/message_row/name_fit.rs
 src/ui/sidebar/account_rail.rs
 src/worker/imap/list_attributes.rs
+# Hylki 2.0 live tests (#2767): upstream marks them a bare #[ignore]; the
+# fork gives each the reason the skip-reason check requires (the
+# environment the test needs). Drop each once upstream writes a reason.
+src/worker/imap/live_sweep_tests.rs
+src/worker/imap/send.rs
+src/contacts/import_tests.rs
+src/calendar/eds_cal.rs

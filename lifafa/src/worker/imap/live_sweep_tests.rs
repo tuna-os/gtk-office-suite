@@ -11,7 +11,7 @@ use crate::worker::test_support::sample_account;
 /// thousands of unread messages: chunks of 500 mark every one of them read
 /// and back, each chunk in one silent STORE.
 #[test]
-#[ignore]
+#[ignore = "needs IMAP_LIVE and IMAP_LIVE_FOLDER (a live IMAP account); run by hand"]
 fn live_a_sweep_marks_a_big_folder_in_chunks() {
     let (Ok(spec), Ok(folder)) = (
         std::env::var("IMAP_LIVE"),
