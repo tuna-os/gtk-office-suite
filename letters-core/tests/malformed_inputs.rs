@@ -549,8 +549,66 @@ fn many_header_paragraphs_do_not_crawl() {
     }
 }
 
+/// #2782: a header part that repeats one tag, or sits under one long
+/// style. `many_header_paragraphs_do_not_crawl` holds many paragraphs;
+/// these are the other things a part can have many of, and each took time
+/// as the square of the part: the cells of one row (64,000 of them, a
+/// 12 KB file, took 70 s), a table's margins asked for each cell, the
+/// tags of one paragraph that begin like a paragraph's, its text boxes,
+/// its runs, and a style's definition read again for each paragraph that
+/// has it.
+#[test]
+fn a_header_of_one_repeated_thing_does_not_crawl() {
+    let header = |body: String| {
+        format!(
+            "<w:hdr xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
+             xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\">{body}</w:hdr>"
+        )
+    };
+    let n = 128_000;
+    let para = "<w:p><w:r><w:t>a</w:t></w:r></w:p>";
+    let row = |table_properties: &str, columns: usize, cells: String| {
+        format!(
+            "<w:tbl>{table_properties}<w:tblGrid>{}</w:tblGrid><w:tr>{cells}<w:tc>{para}</w:tc></w:tr></w:tbl><w:p/>",
+            "<w:gridCol w:w=\"10\"/>".repeat(columns)
+        )
+    };
+    let long_style = format!(
+        "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+         <w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/>{}</w:style></w:styles>",
+        " ".repeat(n * 15)
+    );
+    for (name, part, styles) in [
+        ("cells of one row, written bare", header(row("<w:tblPr/>", 1, "<w:tc></w:tc>".repeat(n))), None),
+        ("cells of one row, with an attribute", header(row("<w:tblPr/>", 1, "<w:tc a=\"\"></w:tc>".repeat(n))), None),
+        (
+            "cells in the grid, under long table margins",
+            header(row(&format!("<w:tblPr><w:tblCellMar>{}</w:tblCellMar></w:tblPr>", " ".repeat(n * 10)), n / 2 + 1, "<w:tc></w:tc><w:tc ></w:tc>".repeat(n / 4))),
+            None,
+        ),
+        ("tags that begin as a paragraph's does", header(format!("<w:p><w:r>{}<w:t>a</w:t></w:r></w:p>", "<w:ptab/>".repeat(n))), None),
+        ("empty text boxes in one paragraph", header(format!("<w:p><w:r>{}<w:t>a</w:t></w:r></w:p>", "<w:txbxContent></w:txbxContent>".repeat(n))), None),
+        ("runs opened in a comment", header(format!("<w:p><!--{}--><w:r><w:t>a</w:t></w:r></w:p>", "<w:r>".repeat(n))), None),
+        ("paragraphs under one long style", header(para.repeat(n / 2)), Some(long_style.as_str())),
+    ] {
+        let docx = docx_with_header_and_styles(&part, styles);
+        let started = std::time::Instant::now();
+        read_docx_without_unwinding(&docx);
+        let took = started.elapsed();
+        eprintln!("{name}: {took:?}");
+        // Read once, each takes a second or two unoptimised; the readers
+        // that searched again for each took from half a minute to minutes.
+        assert!(took < std::time::Duration::from_secs(20), "{name}: a header of {} bytes took {took:?}", part.len());
+    }
+}
+
 /// A docx Letters wrote with a header, its header part replaced by `part`.
 fn docx_with_header(part: &str) -> Vec<u8> {
+    docx_with_header_and_styles(part, None)
+}
+
+/// The same, with `word/styles.xml` replaced by `styles` when there is one.
+fn docx_with_header_and_styles(part: &str, styles: Option<&str>) -> Vec<u8> {
     use std::io::Read;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("header.docx");
@@ -570,6 +628,9 @@ fn docx_with_header(part: &str) -> Vec<u8> {
             if name.starts_with("word/header") && name.ends_with(".xml") {
                 bytes = part.as_bytes().to_vec();
                 replaced = true;
+            }
+            if let Some(styles) = styles.filter(|_| name == "word/styles.xml") {
+                bytes = styles.as_bytes().to_vec();
             }
             writer.start_file(name, SimpleFileOptions::default()).unwrap();
             writer.write_all(&bytes).unwrap();

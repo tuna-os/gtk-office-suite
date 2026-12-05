@@ -11,6 +11,7 @@
 // the same number on every page, and wrote "{page}" as literal text.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// "{page}" / "{total}" for a field instruction, if it is one of those.
 fn placeholder(instr: &str) -> Option<&'static str> {
@@ -214,9 +215,12 @@ type CellSpan = (usize, usize, Option<crate::model::HfCell>);
 
 struct TableLook {
     grid: Vec<f64>,
+    /// `edges[k]` is the width of the first `k` grid columns together.
+    edges: Vec<f64>,
     indent: f64,
-    /// The table's `w:tblCellMar` and what follows it in its `w:tblPr`.
-    margins: (usize, usize),
+    /// The left and right cell margins the table's `w:tblCellMar` sets.
+    /// Read once here: a row asks for them for each of its cells.
+    margins: (Option<f64>, Option<f64>),
 }
 
 impl RowCells {
@@ -262,11 +266,13 @@ impl TableLook {
         let pr_start = table.find("<w:tblPr>");
         let tbl_pr = pr_start.map_or("", |p| &table[p..table[p..].find("</w:tblPr>").map_or(table.len(), |e| p + e)]);
         let indent = tbl_pr.find("<w:tblInd").and_then(|i| attr(tbl_pr, i, "w:w")).and_then(|v| v.parse::<f64>().ok()).map_or(0.0, |w| w / 20.0);
-        let margins = match (pr_start, tbl_pr.find("<w:tblCellMar>")) {
-            (Some(p), Some(m)) => (tbl_at + p + m, tbl_at + p + tbl_pr.len()),
-            _ => (0, 0),
-        };
-        Some(Self { grid, indent, margins })
+        let tbl_mar = tbl_pr.find("<w:tblCellMar>").map_or("", |m| &tbl_pr[m..]);
+        let margins = (cell_margin(tbl_mar, "left"), cell_margin(tbl_mar, "right"));
+        let mut edges = vec![grid[..0].iter().sum::<f64>()];
+        for w in &grid {
+            edges.push(edges[edges.len() - 1] + w);
+        }
+        Some(Self { grid, edges, indent, margins })
     }
 }
 
@@ -276,8 +282,13 @@ fn row_cells(part_xml: &str, row_at: usize, row_end: usize, look: Option<&TableL
     let row = &part_xml[row_at..row_end];
     let mut cells: Vec<&str> = Vec::new();
     let mut i = 0;
-    while let Some(off) = row[i..].find("<w:tc>").into_iter().chain(row[i..].find("<w:tc ")).min() {
-        let start = i + off;
+    // One pass over the row's cell tags, in either spelling. A search for
+    // each spelling from every cell's end read the rest of the row once
+    // for each cell when the row held only the other one.
+    for (start, _) in row.match_indices("<w:tc") {
+        if start < i || !matches!(row.as_bytes().get(start + 5), Some(b'>' | b' ')) {
+            continue;
+        }
         let end = row[start..].find("</w:tc>").map_or(row.len(), |e| start + e);
         cells.push(&row[start..end]);
         i = end;
@@ -287,33 +298,33 @@ fn row_cells(part_xml: &str, row_at: usize, row_end: usize, look: Option<&TableL
         return None;
     }
     let span = |c: &str| c.find("<w:gridSpan").and_then(|g| attr(c, g, "w:val")).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).max(1);
-    let margin = |scope: &str, side: &str| {
-        let tag = format!("<w:{side} ");
-        let at = scope.find(&tag)?;
-        attr(scope, at, "w:w").and_then(|v| v.parse::<f64>().ok()).map(|w| w / 20.0)
-    };
-    let mut col = 0;
+    let mut col: usize = 0;
     let mut out = Vec::with_capacity(cells.len());
     for c in &cells {
         let start = row_at + (c.as_ptr() as usize - row.as_ptr() as usize);
         let width_cols = span(c);
         let made = look.and_then(|look| {
-            if col + width_cols > look.grid.len() {
-                return None;
-            }
+            // A span past the grid, however large the file makes it.
+            let end = col.checked_add(width_cols).filter(|end| *end <= look.grid.len())?;
             // The cell's margins: its own, else the table's, else Word's 0.075in.
             let tc_pr = c.find("<w:tcMar>").map_or("", |p| &c[p..]);
-            let tbl_mar = &part_xml[look.margins.0..look.margins.1];
-            let side = |name: &str| margin(tc_pr, name).or_else(|| margin(tbl_mar, name)).unwrap_or(5.4);
-            let (left, right) = (side("left"), side("right"));
-            let x = look.indent + look.grid[..col].iter().sum::<f64>();
-            let w: f64 = look.grid[col..col + width_cols].iter().sum();
+            let left = cell_margin(tc_pr, "left").or(look.margins.0).unwrap_or(5.4);
+            let right = cell_margin(tc_pr, "right").or(look.margins.1).unwrap_or(5.4);
+            let x = look.indent + look.edges[col];
+            let w: f64 = look.grid[col..end].iter().sum();
             Some(crate::model::HfCell { left_pt: x + left, width_pt: (w - left - right).max(1.0) })
         });
         out.push((start, start + c.len(), made));
-        col += width_cols;
+        col = col.saturating_add(width_cols);
     }
     Some(out)
+}
+
+/// A cell margin in points: the `w:w` of the first `w:left` or `w:right`
+/// (`side`) in `scope`, a `w:tcMar` or a `w:tblCellMar` and what follows it.
+fn cell_margin(scope: &str, side: &str) -> Option<f64> {
+    let at = scope.find(&format!("<w:{side} "))?;
+    attr(scope, at, "w:w").and_then(|v| v.parse::<f64>().ok()).map(|w| w / 20.0)
 }
 
 /// The `wp:anchor` element the text box whose paragraph starts at
@@ -745,7 +756,7 @@ pub fn alignment(part_xml: &str, styles_xml: &str) -> crate::model::Alignment {
 fn without_boxes(part_xml: &str) -> String {
     let mut xml = String::with_capacity(part_xml.len());
     let mut rest = part_xml;
-    while let Some((at, open)) = ["<w:txbxContent>", "<mc:Fallback>"].iter().filter_map(|t| rest.find(t).map(|a| (a, *t))).min() {
+    while let Some((at, open)) = first_tag(rest, 0, &["<w:txbxContent>", "<mc:Fallback>"]) {
         xml.push_str(&rest[..at]);
         let close = format!("</{}", &open[1..]);
         rest = rest[at..].find(&close).map_or("", |c| &rest[at + c..]);
@@ -761,11 +772,14 @@ struct Styles<'s> {
     chains: HashMap<Option<String>, Vec<&'s str>>,
     default_chain: Option<Vec<&'s str>>,
     defaults: Option<&'s str>,
+    /// What each chain gives a paragraph, by the style's id.
+    looks: HashMap<Option<String>, Rc<ChainLook>>,
+    default_look: Option<Rc<ChainLook>>,
 }
 
 impl<'s> Styles<'s> {
     fn new(xml: &'s str) -> Self {
-        Self { xml, chains: HashMap::new(), default_chain: None, defaults: None }
+        Self { xml, chains: HashMap::new(), default_chain: None, defaults: None, looks: HashMap::new(), default_look: None }
     }
 
     /// `style_chain` for `id`.
@@ -778,6 +792,26 @@ impl<'s> Styles<'s> {
     fn default_chain(&mut self) -> Vec<&'s str> {
         let xml = self.xml;
         self.default_chain.get_or_insert_with(|| style_chain(xml, default_paragraph_style(xml))).clone()
+    }
+
+    /// What the chain of style `id` gives a paragraph.
+    fn look(&mut self, id: Option<String>) -> Rc<ChainLook> {
+        if let Some(look) = self.looks.get(&id) {
+            return look.clone();
+        }
+        let look = Rc::new(ChainLook::of(&self.chain(id.clone()), self.defaults()));
+        self.looks.insert(id, look.clone());
+        look
+    }
+
+    /// What the default paragraph style's chain gives a paragraph.
+    fn default_look(&mut self) -> Rc<ChainLook> {
+        if let Some(look) = &self.default_look {
+            return look.clone();
+        }
+        let look = Rc::new(ChainLook::of(&self.default_chain(), self.defaults()));
+        self.default_look = Some(look.clone());
+        look
     }
 
     /// The document's paragraph defaults (`w:pPrDefault`).
@@ -822,6 +856,24 @@ fn paragraph_spans(xml: &str) -> Vec<std::ops::Range<usize>> {
     spans
 }
 
+/// The first place at or after `from` where one of `tags` starts, and
+/// which. Each of `tags` starts with `<`, so one walk over the part's
+/// tags finds it. A search for each of them instead reads to the part's
+/// end, from every place it is asked, when only the others are left: a
+/// paragraph of many `w:ptab` and one closing tag took time as the square
+/// of its length.
+fn first_tag<'t>(xml: &str, from: usize, tags: &[&'t str]) -> Option<(usize, &'t str)> {
+    let mut i = from;
+    while let Some(off) = xml[i..].find('<') {
+        let at = i + off;
+        if let Some(tag) = tags.iter().find(|tag| xml[at..].starts_with(**tag)) {
+            return Some((at, tag));
+        }
+        i = at + 1;
+    }
+    None
+}
+
 /// Where the paragraph starting at `xml[at..]` ends, past the paragraphs
 /// of any text box in it.
 fn paragraph_end(xml: &str, at: usize) -> usize {
@@ -831,8 +883,7 @@ fn paragraph_end(xml: &str, at: usize) -> usize {
     }
     let mut depth = 1;
     let mut i = open_end;
-    while let Some(off) = xml[i..].find("<w:p") .into_iter().chain(xml[i..].find("</w:p>")).min() {
-        let t = i + off;
+    while let Some(t) = first_tag(xml, i, &["<w:p", "</w:p>"]).map(|(t, _)| t) {
         if xml[t..].starts_with("</w:p>") {
             depth -= 1;
             i = t + 6;
@@ -850,75 +901,143 @@ fn paragraph_end(xml: &str, at: usize) -> usize {
     xml.len()
 }
 
+/// What a chain of style definitions gives a paragraph before its own
+/// properties are read. A definition can be as long as the file likes and
+/// every paragraph of a part may name the same style, so a chain is read
+/// once (`Styles::look`), not once for each paragraph: 8,000 paragraphs
+/// under a 240 KB default style took 5.6 s.
+#[derive(Default)]
+struct ChainLook {
+    alignment: Option<crate::model::Alignment>,
+    /// The chain's tab stops, the most basic style's first, not yet sorted.
+    tab_stops: Vec<crate::model::TabStop>,
+    look: crate::model::RunStyle,
+    /// The top and the bottom border's gap, where the chain sets one.
+    gaps: [Option<f64>; 2],
+    /// `w:before`, `w:after` and `w:line` (`SPACING`), each as the nearest
+    /// of the chain and the document's defaults sets it.
+    spacing: [Option<(String, Option<String>)>; 3],
+}
+
+/// The `w:spacing` attributes `line_spacing` reads, in `ChainLook::spacing`'s order.
+const SPACING: [&str; 3] = ["w:before", "w:after", "w:line"];
+
+impl ChainLook {
+    fn of(chain: &[&str], defaults: &str) -> Self {
+        let mut tab_stops = Vec::new();
+        let mut look = crate::model::RunStyle::default();
+        // The most basic style first.
+        for def in chain.iter().rev() {
+            apply_tabs(&mut tab_stops, def);
+            if let Some(r) = def.find("<w:rPr>") {
+                apply_run_properties(&mut look, &def[r..r + def[r..].find("</w:rPr>").unwrap_or(0)]);
+            }
+        }
+        Self {
+            alignment: chain.iter().find_map(|def| paragraph_jc(def)),
+            tab_stops,
+            look,
+            gaps: ["top", "bottom"].map(|side| chain.iter().find_map(|def| border_gap_in(def, side))),
+            spacing: SPACING.map(|name| chain.iter().copied().chain(std::iter::once(defaults)).find_map(|x| spacing_in(x, name))),
+        }
+    }
+}
+
+/// The alignment `x` (a paragraph's own properties or a style's definition) sets.
+fn paragraph_jc(x: &str) -> Option<crate::model::Alignment> {
+    use crate::model::Alignment;
+    x.find("<w:jc ").and_then(|j| attr(x, j, "w:val")).and_then(|v| match v.as_str() {
+        "center" => Some(Alignment::Center),
+        "right" | "end" => Some(Alignment::Right),
+        "both" | "distribute" => Some(Alignment::Justify),
+        "left" | "start" => Some(Alignment::Left),
+        _ => None,
+    })
+}
+
+/// The tab stops of `x` over `tab_stops`: each takes the place of a stop
+/// already there, and one that only clears adds none.
+fn apply_tabs(tab_stops: &mut Vec<crate::model::TabStop>, x: &str) {
+    use crate::model::{TabAlign, TabLeader, TabStop};
+    let Some(open) = x.find("<w:tabs>") else { return };
+    let tabs = &x[open..open + x[open..].find("</w:tabs>").unwrap_or(0)];
+    for (t, _) in tabs.match_indices("<w:tab ") {
+        let Some(pos_pt) = attr(tabs, t, "w:pos").and_then(|p| p.parse::<f64>().ok()).map(|p| p / 20.0) else { continue };
+        tab_stops.retain(|s| (s.pos_pt - pos_pt).abs() > 0.5);
+        let align = match attr(tabs, t, "w:val").as_deref() {
+            Some("right" | "end") => TabAlign::Right,
+            Some("center") => TabAlign::Center,
+            Some("decimal") => TabAlign::Decimal,
+            Some("left" | "start") => TabAlign::Left,
+            _ => continue,
+        };
+        let leader = match attr(tabs, t, "w:leader").as_deref() {
+            Some("dot") => TabLeader::Dot,
+            Some("hyphen") => TabLeader::Hyphen,
+            Some("underscore") => TabLeader::Underscore,
+            _ => TabLeader::None,
+        };
+        tab_stops.push(TabStop { pos_pt, align, leader });
+    }
+}
+
+/// The first run of `para` that holds text, up to its closing tag: the
+/// first `<w:r>` or `<w:r ` whose first `<w:t` before the next `</w:r>` is
+/// a `w:t` tag.
+fn first_text_run(para: &str) -> Option<&str> {
+    // The runs are asked in order, and the closing tag and the `<w:t`
+    // found for one run serve the next while they still lie ahead of it,
+    // so the paragraph is read once however many runs it opens. Asking
+    // each run by itself read on to the same far closing tag for each.
+    let (mut close, mut text) = (None::<usize>, None::<usize>);
+    for (r, _) in para.match_indices("<w:r") {
+        if !matches!(para.as_bytes().get(r + 4), Some(b'>' | b' ')) {
+            continue;
+        }
+        if close.is_none_or(|c| c < r) {
+            // No closing tag from here on: no later run has one either.
+            close = Some(r + para[r..].find("</w:r>")?);
+        }
+        if text.is_none_or(|t| t < r) {
+            text = Some(r + para[r..].find("<w:t")?);
+        }
+        let (close, text) = (close?, text?);
+        if text < close && matches!(para.as_bytes().get(text + 4), Some(b' ' | b'>')) {
+            return Some(&para[r..close]);
+        }
+    }
+    None
+}
+
 /// The line the paragraph starting at `part_xml[at..]` makes: its
 /// alignment and tab stops, by its own properties or its style's, and the
 /// look of its first text, by the run's own properties over its style's.
-fn line_of<'s>(part_xml: &str, at: usize, styles: &mut Styles<'s>) -> crate::model::HfLine {
-    use crate::model::{Alignment, HfLine, RunStyle, TabAlign, TabLeader, TabStop};
+fn line_of(part_xml: &str, at: usize, styles: &mut Styles<'_>) -> crate::model::HfLine {
     let para = without_boxes(&part_xml[at..paragraph_end(part_xml, at)]);
     let ppr = para.find("<w:pPr>").map_or("", |p| &para[p..p + para[p..].find("</w:pPr>").unwrap_or(0)]);
     // The paragraph mark's own run properties are not its text's.
     let ppr_own = ppr.find("<w:rPr>").map_or(ppr, |r| &ppr[..r]);
-    let chain = styles.chain(ppr.find("<w:pStyle ").and_then(|p| attr(ppr, p, "w:val")));
-    let alignment = std::iter::once(ppr_own)
-        .chain(chain.iter().copied())
-        .find_map(|x| {
-            x.find("<w:jc ").and_then(|j| attr(x, j, "w:val")).and_then(|v| match v.as_str() {
-                "center" => Some(Alignment::Center),
-                "right" | "end" => Some(Alignment::Right),
-                "both" | "distribute" => Some(Alignment::Justify),
-                "left" | "start" => Some(Alignment::Left),
-                _ => None,
-            })
-        })
-        .unwrap_or_default();
+    // What the paragraph's style gives; its own properties go over that.
+    let named = styles.look(ppr.find("<w:pStyle ").and_then(|p| attr(ppr, p, "w:val")));
+    let alignment = paragraph_jc(ppr_own).or(named.alignment).unwrap_or_default();
     // A paragraph's stops are its style's, the most basic first, with
     // its own added and those it clears taken away, as Word sets them.
-    let mut tab_stops: Vec<TabStop> = Vec::new();
-    for x in chain.iter().rev().copied().chain(std::iter::once(ppr_own)) {
-        let Some(open) = x.find("<w:tabs>") else { continue };
-        let tabs = &x[open..open + x[open..].find("</w:tabs>").unwrap_or(0)];
-        for (t, _) in tabs.match_indices("<w:tab ") {
-            let Some(pos_pt) = attr(tabs, t, "w:pos").and_then(|p| p.parse::<f64>().ok()).map(|p| p / 20.0) else { continue };
-            tab_stops.retain(|s| (s.pos_pt - pos_pt).abs() > 0.5);
-            let align = match attr(tabs, t, "w:val").as_deref() {
-                Some("right" | "end") => TabAlign::Right,
-                Some("center") => TabAlign::Center,
-                Some("decimal") => TabAlign::Decimal,
-                Some("left" | "start") => TabAlign::Left,
-                _ => continue,
-            };
-            let leader = match attr(tabs, t, "w:leader").as_deref() {
-                Some("dot") => TabLeader::Dot,
-                Some("hyphen") => TabLeader::Hyphen,
-                Some("underscore") => TabLeader::Underscore,
-                _ => TabLeader::None,
-            };
-            tab_stops.push(TabStop { pos_pt, align, leader });
-        }
-    }
+    let mut tab_stops = named.tab_stops.clone();
+    apply_tabs(&mut tab_stops, ppr_own);
     tab_stops.sort_by(|a, b| a.pos_pt.total_cmp(&b.pos_pt));
-    let mut look = RunStyle::default();
-    // The style's run properties, the most basic first.
-    for def in chain.iter().rev() {
-        if let Some(r) = def.find("<w:rPr>") {
-            apply_run_properties(&mut look, &def[r..r + def[r..].find("</w:rPr>").unwrap_or(0)]);
-        }
-    }
-    let first_text = para.match_indices("<w:r>").chain(para.match_indices("<w:r ")).map(|(r, _)| r).filter(|&r| {
-        let run = &para[r..r + para[r..].find("</w:r>").unwrap_or(0)];
-        run.find("<w:t").is_some_and(|t| matches!(run.as_bytes().get(t + 4), Some(b' ' | b'>')))
-    });
-    if let Some(r) = first_text.min() {
-        let run = &para[r..r + para[r..].find("</w:r>").unwrap_or(0)];
+    let mut look = named.look.clone();
+    if let Some(run) = first_text_run(&para) {
         if let Some(p) = run.find("<w:rPr>") {
             apply_run_properties(&mut look, &run[p..p + run[p..].find("</w:rPr>").unwrap_or(0)]);
         }
     }
-    let chain = if ppr.contains("<w:pStyle ") { chain } else { styles.default_chain() };
-    let (gap_above, gap_below) = (border_gap(ppr_own, &chain, "top"), border_gap(ppr_own, &chain, "bottom"));
-    let (space_before_pt, space_after_pt, line_height) = line_spacing(ppr_own, chain, styles.defaults());
-    HfLine { alignment, look, tab_stops, space_before_pt, space_after_pt, pad_above_pt: gap_above, pad_below_pt: gap_below, line_height, ..Default::default() }
+    // Borders and spacing are the default paragraph style's for a
+    // paragraph that names no style.
+    let spaced = if ppr.contains("<w:pStyle ") { named } else { styles.default_look() };
+    let gap = |k: usize, side: &str| border_gap_in(ppr_own, side).or(spaced.gaps[k]).unwrap_or(0.0);
+    let (pad_above_pt, pad_below_pt) = (gap(0, "top"), gap(1, "bottom"));
+    let (space_before_pt, space_after_pt, line_height) = line_spacing(|k| spacing_in(ppr_own, SPACING[k]).or_else(|| spaced.spacing[k].clone()));
+    crate::model::HfLine { alignment, look, tab_stops, space_before_pt, space_after_pt, pad_above_pt, pad_below_pt, line_height, ..Default::default() }
 }
 
 /// How far a header or footer paragraph's `side` border (`w:pBdr`) stands
@@ -927,33 +1046,38 @@ fn line_of<'s>(part_xml: &str, at: usize, styles: &mut Styles<'s>) -> crate::mod
 /// an invisible (`none`) border as padding: the questionnaire's Normal
 /// style pads every side 31pt that way, and its empty footer stands 62pt
 /// taller than its one line, pushing the page's text up with it.
-fn border_gap(ppr_own: &str, chain: &[&str], side: &str) -> f64 {
-    for x in std::iter::once(ppr_own).chain(chain.iter().copied()) {
-        let Some(open) = x.find("<w:pBdr>") else { continue };
-        let pbdr = &x[open..open + x[open..].find("</w:pBdr>").unwrap_or(0)];
-        let Some(e) = pbdr.find(&format!("<w:{side} ")) else { continue };
-        let val = attr(pbdr, e, "w:val").unwrap_or_default();
-        if val == "nil" {
-            return 0.0;
-        }
-        let space = attr(pbdr, e, "w:space").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 31.0);
-        let width = if val == "none" { 0.0 } else { attr(pbdr, e, "w:sz").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(4.0).max(0.0) / 8.0 };
-        return space + width;
+/// `None` where `x` (a paragraph's own properties or a style's
+/// definition) sets no such border, so the next of them is asked.
+fn border_gap_in(x: &str, side: &str) -> Option<f64> {
+    let open = x.find("<w:pBdr>")?;
+    let pbdr = &x[open..open + x[open..].find("</w:pBdr>").unwrap_or(0)];
+    let e = pbdr.find(&format!("<w:{side} "))?;
+    let val = attr(pbdr, e, "w:val").unwrap_or_default();
+    if val == "nil" {
+        return Some(0.0);
     }
-    0.0
+    let space = attr(pbdr, e, "w:space").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 31.0);
+    let width = if val == "none" { 0.0 } else { attr(pbdr, e, "w:sz").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(4.0).max(0.0) / 8.0 };
+    Some(space + width)
+}
+
+/// The `w:spacing` attribute `name` of `x`, with the same tag's
+/// `w:lineRule`; `None` where `x` has no `w:spacing` or it lacks `name`.
+fn spacing_in(x: &str, name: &str) -> Option<(String, Option<String>)> {
+    let at = x.find("<w:spacing ")?;
+    Some((attr(x, at, name)?, attr(x, at, "w:lineRule")))
 }
 
 /// A header or footer paragraph's space before and after, in points, and
-/// its line height when it is exact or a minimum: each by the nearest of
-/// its own properties (`ppr_own`), its style's (`chain`, the default
-/// paragraph style's for a paragraph that names none) and the document's
-/// defaults (`defaults`, its `w:pPrDefault`) that sets it, as Word resolves them.
-fn line_spacing(ppr_own: &str, chain: Vec<&str>, defaults: &str) -> (f64, f64, Option<crate::model::LineHeight>) {
+/// its line height when it is exact or a minimum. `set` gives each of
+/// `SPACING` as the nearest of the paragraph's own properties, its style's
+/// (the default paragraph style's for a paragraph that names none) and
+/// the document's defaults (its `w:pPrDefault`) sets it, as Word resolves
+/// them.
+fn line_spacing(set: impl Fn(usize) -> Option<(String, Option<String>)>) -> (f64, f64, Option<crate::model::LineHeight>) {
     use crate::model::LineHeight;
-    let sources: Vec<&str> = std::iter::once(ppr_own).chain(chain).chain(std::iter::once(defaults)).collect();
-    let set = |name: &str| sources.iter().find_map(|x| x.find("<w:spacing ").and_then(|at| Some((attr(x, at, name)?, attr(x, at, "w:lineRule")))));
-    let points = |name: &str| set(name).and_then(|(v, _)| v.parse::<f64>().ok()).map_or(0.0, |tw| tw / 20.0);
-    let line_height = set("w:line").and_then(|(v, rule)| {
+    let points = |k: usize| set(k).and_then(|(v, _)| v.parse::<f64>().ok()).map_or(0.0, |tw| tw / 20.0);
+    let line_height = set(2).and_then(|(v, rule)| {
         let pt = v.parse::<f64>().ok()? / 20.0;
         match rule.as_deref() {
             Some("exact") => Some(LineHeight::Exact(pt)),
@@ -961,7 +1085,7 @@ fn line_spacing(ppr_own: &str, chain: Vec<&str>, defaults: &str) -> (f64, f64, O
             _ => None,
         }
     });
-    (points("w:before"), points("w:after"), line_height)
+    (points(0), points(1), line_height)
 }
 
 /// The id of the document's default paragraph style ("Normal").
@@ -1046,6 +1170,270 @@ mod tests {
         }
         // The mixes reach both kinds of answer, not only `None`.
         assert!(boxes > 0 && cells > 0, "{boxes} boxes, {cells} cells");
+    }
+
+    // The readers `story` used before each was made to read its input
+    // once. They stay here as the reference the ones above are checked
+    // against, on random mixes of the tags they look for.
+
+    fn paragraph_end_by_search(xml: &str, at: usize) -> usize {
+        let open_end = xml[at..].find('>').map_or(xml.len(), |e| at + e + 1);
+        if xml[..open_end].ends_with("/>") {
+            return open_end;
+        }
+        let mut depth = 1;
+        let mut i = open_end;
+        while let Some(off) = xml[i..].find("<w:p").into_iter().chain(xml[i..].find("</w:p>")).min() {
+            let t = i + off;
+            if xml[t..].starts_with("</w:p>") {
+                depth -= 1;
+                i = t + 6;
+                if depth == 0 {
+                    return i;
+                }
+            } else {
+                let tag_end = xml[t..].find('>').map_or(xml.len(), |e| t + e + 1);
+                if matches!(xml.as_bytes().get(t + 4), Some(b' ' | b'>')) && !xml[..tag_end].ends_with("/>") {
+                    depth += 1;
+                }
+                i = tag_end;
+            }
+        }
+        xml.len()
+    }
+
+    fn without_boxes_by_search(part_xml: &str) -> String {
+        let mut xml = String::with_capacity(part_xml.len());
+        let mut rest = part_xml;
+        while let Some((at, open)) = ["<w:txbxContent>", "<mc:Fallback>"].iter().filter_map(|t| rest.find(t).map(|a| (a, *t))).min() {
+            xml.push_str(&rest[..at]);
+            let close = format!("</{}", &open[1..]);
+            rest = rest[at..].find(&close).map_or("", |c| &rest[at + c..]);
+        }
+        xml.push_str(rest);
+        xml
+    }
+
+    fn first_text_run_by_search(para: &str) -> Option<&str> {
+        let first_text = para.match_indices("<w:r>").chain(para.match_indices("<w:r ")).map(|(r, _)| r).filter(|&r| {
+            let run = &para[r..r + para[r..].find("</w:r>").unwrap_or(0)];
+            run.find("<w:t").is_some_and(|t| matches!(run.as_bytes().get(t + 4), Some(b' ' | b'>')))
+        });
+        first_text.min().map(|r| &para[r..r + para[r..].find("</w:r>").unwrap_or(0)])
+    }
+
+    fn line_of_by_search<'s>(part_xml: &str, at: usize, styles: &mut Styles<'s>) -> crate::model::HfLine {
+        use crate::model::{Alignment, HfLine, RunStyle, TabAlign, TabLeader, TabStop};
+        let para = without_boxes_by_search(&part_xml[at..paragraph_end_by_search(part_xml, at)]);
+        let ppr = para.find("<w:pPr>").map_or("", |p| &para[p..p + para[p..].find("</w:pPr>").unwrap_or(0)]);
+        // The paragraph mark's own run properties are not its text's.
+        let ppr_own = ppr.find("<w:rPr>").map_or(ppr, |r| &ppr[..r]);
+        let chain = styles.chain(ppr.find("<w:pStyle ").and_then(|p| attr(ppr, p, "w:val")));
+        let alignment = std::iter::once(ppr_own)
+            .chain(chain.iter().copied())
+            .find_map(|x| {
+                x.find("<w:jc ").and_then(|j| attr(x, j, "w:val")).and_then(|v| match v.as_str() {
+                    "center" => Some(Alignment::Center),
+                    "right" | "end" => Some(Alignment::Right),
+                    "both" | "distribute" => Some(Alignment::Justify),
+                    "left" | "start" => Some(Alignment::Left),
+                    _ => None,
+                })
+            })
+            .unwrap_or_default();
+        // A paragraph's stops are its style's, the most basic first, with
+        // its own added and those it clears taken away, as Word sets them.
+        let mut tab_stops: Vec<TabStop> = Vec::new();
+        for x in chain.iter().rev().copied().chain(std::iter::once(ppr_own)) {
+            let Some(open) = x.find("<w:tabs>") else { continue };
+            let tabs = &x[open..open + x[open..].find("</w:tabs>").unwrap_or(0)];
+            for (t, _) in tabs.match_indices("<w:tab ") {
+                let Some(pos_pt) = attr(tabs, t, "w:pos").and_then(|p| p.parse::<f64>().ok()).map(|p| p / 20.0) else { continue };
+                tab_stops.retain(|s| (s.pos_pt - pos_pt).abs() > 0.5);
+                let align = match attr(tabs, t, "w:val").as_deref() {
+                    Some("right" | "end") => TabAlign::Right,
+                    Some("center") => TabAlign::Center,
+                    Some("decimal") => TabAlign::Decimal,
+                    Some("left" | "start") => TabAlign::Left,
+                    _ => continue,
+                };
+                let leader = match attr(tabs, t, "w:leader").as_deref() {
+                    Some("dot") => TabLeader::Dot,
+                    Some("hyphen") => TabLeader::Hyphen,
+                    Some("underscore") => TabLeader::Underscore,
+                    _ => TabLeader::None,
+                };
+                tab_stops.push(TabStop { pos_pt, align, leader });
+            }
+        }
+        tab_stops.sort_by(|a, b| a.pos_pt.total_cmp(&b.pos_pt));
+        let mut look = RunStyle::default();
+        // The style's run properties, the most basic first.
+        for def in chain.iter().rev() {
+            if let Some(r) = def.find("<w:rPr>") {
+                apply_run_properties(&mut look, &def[r..r + def[r..].find("</w:rPr>").unwrap_or(0)]);
+            }
+        }
+        let first_text = para.match_indices("<w:r>").chain(para.match_indices("<w:r ")).map(|(r, _)| r).filter(|&r| {
+            let run = &para[r..r + para[r..].find("</w:r>").unwrap_or(0)];
+            run.find("<w:t").is_some_and(|t| matches!(run.as_bytes().get(t + 4), Some(b' ' | b'>')))
+        });
+        if let Some(r) = first_text.min() {
+            let run = &para[r..r + para[r..].find("</w:r>").unwrap_or(0)];
+            if let Some(p) = run.find("<w:rPr>") {
+                apply_run_properties(&mut look, &run[p..p + run[p..].find("</w:rPr>").unwrap_or(0)]);
+            }
+        }
+        let chain = if ppr.contains("<w:pStyle ") { chain } else { styles.default_chain() };
+        let (gap_above, gap_below) = (border_gap_by_search(ppr_own, &chain, "top"), border_gap_by_search(ppr_own, &chain, "bottom"));
+        let (space_before_pt, space_after_pt, line_height) = line_spacing_by_search(ppr_own, chain, styles.defaults());
+        HfLine { alignment, look, tab_stops, space_before_pt, space_after_pt, pad_above_pt: gap_above, pad_below_pt: gap_below, line_height, ..Default::default() }
+    }
+
+    fn border_gap_by_search(ppr_own: &str, chain: &[&str], side: &str) -> f64 {
+        for x in std::iter::once(ppr_own).chain(chain.iter().copied()) {
+            let Some(open) = x.find("<w:pBdr>") else { continue };
+            let pbdr = &x[open..open + x[open..].find("</w:pBdr>").unwrap_or(0)];
+            let Some(e) = pbdr.find(&format!("<w:{side} ")) else { continue };
+            let val = attr(pbdr, e, "w:val").unwrap_or_default();
+            if val == "nil" {
+                return 0.0;
+            }
+            let space = attr(pbdr, e, "w:space").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 31.0);
+            let width = if val == "none" { 0.0 } else { attr(pbdr, e, "w:sz").and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(4.0).max(0.0) / 8.0 };
+            return space + width;
+        }
+        0.0
+    }
+
+    fn line_spacing_by_search(ppr_own: &str, chain: Vec<&str>, defaults: &str) -> (f64, f64, Option<crate::model::LineHeight>) {
+        use crate::model::LineHeight;
+        let sources: Vec<&str> = std::iter::once(ppr_own).chain(chain).chain(std::iter::once(defaults)).collect();
+        let set = |name: &str| sources.iter().find_map(|x| x.find("<w:spacing ").and_then(|at| Some((attr(x, at, name)?, attr(x, at, "w:lineRule")))));
+        let points = |name: &str| set(name).and_then(|(v, _)| v.parse::<f64>().ok()).map_or(0.0, |tw| tw / 20.0);
+        let line_height = set("w:line").and_then(|(v, rule)| {
+            let pt = v.parse::<f64>().ok()? / 20.0;
+            match rule.as_deref() {
+                Some("exact") => Some(LineHeight::Exact(pt)),
+                Some("atLeast") => Some(LineHeight::Minimum(pt)),
+                _ => None,
+            }
+        });
+        (points("w:before"), points("w:after"), line_height)
+    }
+
+    /// A source of the same numbers on every run.
+    fn dice(mut seed: u64) -> impl FnMut(usize) -> usize {
+        move |n| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % n
+        }
+    }
+
+    /// A paragraph's end, a part without its boxes and a paragraph's first
+    /// text run are found as the searches they replaced found them.
+    #[test]
+    fn the_single_walks_answer_as_the_searches_did() {
+        let pieces = [
+            "<w:p>", "<w:p ", "<w:p/>", "</w:p>", "<w:pPr>", "</w:pPr>", "<w:ptab/>", "<w:proofErr w:type=\"spellEnd\"/>",
+            "<w:r>", "<w:r ", "<w:r w:rsidR=\"1\">", "</w:r>", "<w:rPr><w:b/></w:rPr>", "<w:t>", "<w:t xml:space=\"preserve\">", "</w:t>",
+            "<w:tab/>", "<w:tbl>", "a", "<", ">", "/>", "<w:txbxContent>", "</w:txbxContent>", "<mc:Fallback>", "</mc:Fallback>",
+            "<!--<w:r><w:t>-->", "é",
+        ];
+        let mut next = dice(0x2779);
+        let (mut ends, mut boxes, mut runs) = (0, 0, 0);
+        for _ in 0..4000 {
+            let part: String = (0..next(30) + 1).map(|_| pieces[next(pieces.len())]).collect();
+            assert_eq!(without_boxes(&part), without_boxes_by_search(&part), "boxes of {part}");
+            assert_eq!(first_text_run(&part), first_text_run_by_search(&part), "first text run of {part}");
+            boxes += usize::from(without_boxes(&part) != part);
+            runs += usize::from(first_text_run(&part).is_some());
+            for (at, _) in part.match_indices("<w:p") {
+                assert_eq!(paragraph_end(&part, at), paragraph_end_by_search(&part, at), "end of the paragraph at {at} in {part}");
+                ends += usize::from(paragraph_end(&part, at) < part.len());
+            }
+        }
+        // The mixes reach each kind of answer.
+        assert!(ends > 0 && boxes > 0 && runs > 0, "{ends} ends, {boxes} boxes, {runs} runs");
+    }
+
+    /// A line made from what its style's chain was once read to give is
+    /// the line the searches through every definition made.
+    #[test]
+    fn a_line_from_the_remembered_style_is_the_searched_one() {
+        let properties = [
+            "<w:jc w:val=\"center\"/>", "<w:jc w:val=\"right\"/>", "<w:jc w:val=\"odd\"/>",
+            "<w:tabs><w:tab w:val=\"center\" w:pos=\"4000\"/><w:tab w:val=\"right\" w:leader=\"dot\" w:pos=\"9000\"/></w:tabs>",
+            "<w:tabs><w:tab w:val=\"clear\" w:pos=\"4004\"/><w:tab w:val=\"left\" w:pos=\"720\"/></w:tabs>",
+            "<w:pBdr><w:top w:val=\"single\" w:sz=\"8\" w:space=\"4\"/></w:pBdr>",
+            "<w:pBdr><w:top w:val=\"nil\"/><w:bottom w:val=\"none\" w:space=\"31\"/></w:pBdr>",
+            "<w:spacing w:before=\"120\"/>", "<w:spacing w:after=\"80\" w:line=\"300\" w:lineRule=\"exact\"/>", "<w:spacing w:line=\"240\" w:lineRule=\"atLeast\"/>",
+            "<w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr>", "<w:rPr><w:i/><w:color w:val=\"FF0000\"/><w:rFonts w:ascii=\"Carlito\"/></w:rPr>",
+        ];
+        let ids = ["Normal", "Header", "Base", "Loop", "Missing"];
+        let mut next = dice(0x2780);
+        let some = |next: &mut dyn FnMut(usize) -> usize| (0..next(4)).map(|_| properties[next(properties.len())]).collect::<String>();
+        let (mut aligned, mut stopped, mut padded, mut spaced, mut looked) = (0, 0, 0, 0, 0);
+        for _ in 0..600 {
+            // Styles based on each other, one of them the default, with or
+            // without document defaults.
+            let mut styles_xml = String::from("<w:styles>");
+            if next(2) == 0 {
+                styles_xml += &format!("<w:docDefaults><w:pPrDefault><w:pPr>{}</w:pPr></w:pPrDefault></w:docDefaults>", some(&mut next));
+            }
+            for id in &ids[..4] {
+                let default = if *id == "Normal" && next(4) > 0 { " w:default=\"1\"" } else { "" };
+                let based = if next(2) == 0 { format!("<w:basedOn w:val=\"{}\"/>", ids[next(ids.len())]) } else { String::new() };
+                styles_xml += &format!("<w:style w:type=\"paragraph\"{default} w:styleId=\"{id}\">{based}<w:pPr>{}</w:pPr>{}</w:style>", some(&mut next), some(&mut next));
+            }
+            styles_xml += "</w:styles>";
+            // Paragraphs that name a style or none, with their own properties.
+            let mut part = String::new();
+            for _ in 0..next(6) + 1 {
+                let style = match next(3) {
+                    0 => String::new(),
+                    1 => "<w:pStyle />".to_string(),
+                    _ => format!("<w:pStyle w:val=\"{}\"/>", ids[next(ids.len())]),
+                };
+                let run = if next(2) == 0 { "<w:r><w:rPr><w:b w:val=\"0\"/></w:rPr><w:t>a</w:t></w:r>" } else { "<w:r><w:t>a</w:t></w:r>" };
+                part += &format!("<w:p><w:pPr>{style}{}</w:pPr><w:r><w:tab/></w:r>{run}</w:p>", some(&mut next));
+            }
+            let (mut remembered, mut searched) = (Styles::new(&styles_xml), Styles::new(&styles_xml));
+            for (at, _) in part.match_indices("<w:p>") {
+                let line = line_of(&part, at, &mut remembered);
+                assert_eq!(line, line_of_by_search(&part, at, &mut searched), "the paragraph at {at} of {part} under {styles_xml}");
+                aligned += usize::from(line.alignment != crate::model::Alignment::Left);
+                stopped += usize::from(!line.tab_stops.is_empty());
+                padded += usize::from(line.pad_above_pt > 0.0 || line.pad_below_pt > 0.0);
+                spaced += usize::from(line.space_before_pt > 0.0 || line.line_height.is_some());
+                looked += usize::from(line.look != crate::model::RunStyle::default());
+            }
+        }
+        // The mixes reach every part of a line, not only its defaults.
+        assert!(aligned > 0 && stopped > 0 && padded > 0 && spaced > 0 && looked > 0, "{aligned} {stopped} {padded} {spaced} {looked}");
+    }
+
+    /// A cell tag before the open cell's closing tag is part of that cell,
+    /// as the search from each cell's end left it.
+    #[test]
+    fn a_cell_tag_inside_a_cell_is_not_another_cell() {
+        let part = "<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr>\
+                    <w:tc><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+        let at = part.find("<w:p>").unwrap();
+        let cell = RowCells::default().cell(part, &Marks::new(part), at);
+        assert!(cell.is_some(), "the row's one cell holds the text");
+        assert_eq!(cell, table_cell(part, at));
+    }
+
+    /// A cell that says it spans more columns than a number can count is
+    /// past the grid, as any span too wide is; the columns after it are too.
+    #[test]
+    fn a_span_too_large_to_add_is_past_the_grid() {
+        let part = "<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr>\
+                    <w:tc><w:tcPr><w:gridSpan w:val=\"18446744073709551615\"/></w:tcPr></w:tc>\
+                    <w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+        let at = part.find("<w:p>").unwrap();
+        assert_eq!(RowCells::default().cell(part, &Marks::new(part), at), None);
     }
 
     #[test]
