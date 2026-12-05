@@ -9,7 +9,7 @@
 
 use crate::canvas::set_styled_text;
 use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
-use decks_core::engine::{fit_like_impress, Autofit, ParaAlign, ParaStyle, Run, TextBody};
+use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, ParaStyle, Run, TextBody};
 use gtk4::{cairo, pango};
 
 /// A layout for slide text on `cr`, its glyphs at their fractional
@@ -51,9 +51,9 @@ struct Placed {
     y: f64,
 }
 
-/// The canvas's inset for a box that states none (canvas pixels), as the
-/// plain path has always drawn it.
-const PLAIN_INSET: f64 = 4.0;
+/// A box's insets where it states none, across and down, in model units
+/// (`Insets::DRAWINGML`, #1392).
+const DEFAULT_INSET: (f64, f64) = (Insets::DRAWINGML.left, Insets::DRAWINGML.top);
 
 /// Lay out a styled text box in the canvas rectangle `(x, y, w, h)` and
 /// return the paragraph layouts with their positions, in canvas pixels.
@@ -109,7 +109,10 @@ fn content_box(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64) 
 fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64, f64, f64) {
     let (l, t, r, b) = match body.insets {
         Some(i) => (i.left * scale, i.top * scale, i.right * scale, i.bottom * scale),
-        None => (PLAIN_INSET, PLAIN_INSET, PLAIN_INSET, PLAIN_INSET),
+        None => {
+            let (x, y) = (DEFAULT_INSET.0 * scale, DEFAULT_INSET.1 * scale);
+            (x, y, x, y)
+        }
     };
     let (fl, ft, fr, fb) = body.frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.kind.text_inset(bw, bh));
     (l + fl, t + ft, r + fr, b + fb)
@@ -410,26 +413,6 @@ pub fn draw_text_body(
     }
 }
 
-/// A plain box's one layout (no paragraph styles), and where it is drawn:
-/// the canvas's small inset, wrapped to the box. The canvas draws it and
-/// the text editor's caret and selection are measured on it, so the two
-/// can never disagree.
-pub fn plain_layout(
-    cr: &cairo::Context,
-    text: &str,
-    runs: &[Run],
-    (sx, sy, sw, _): (f64, f64, f64, f64),
-    scale: f64,
-    desc: &pango::FontDescription,
-) -> (pango::Layout, (f64, f64)) {
-    let layout = text_layout(cr);
-    layout.set_width(((sw - 2.0 * PLAIN_INSET).max(8.0) as i32) * pango::SCALE);
-    layout.set_wrap(pango::WrapMode::WordChar);
-    layout.set_font_description(Some(desc));
-    set_styled_text(&layout, text, runs, scale);
-    (layout, (sx + PLAIN_INSET, sy + PLAIN_INSET))
-}
-
 /// One laid-out stretch of a box's text: a layout, where it is drawn, and
 /// which bytes of the box's text it shows.
 struct Stretch {
@@ -440,8 +423,8 @@ struct Stretch {
     len: usize,
 }
 
-/// The box's text as the canvas lays it out (DCK-007): one stretch for a
-/// plain box, one per paragraph otherwise.
+/// The box's text as the canvas lays it out (DCK-007): one stretch per
+/// paragraph.
 #[allow(clippy::too_many_arguments)]
 fn stretches(
     cr: &cairo::Context,
@@ -452,10 +435,6 @@ fn stretches(
     scale: f64,
     desc: &pango::FontDescription,
 ) -> Vec<Stretch> {
-    if body.is_plain() {
-        let (layout, (x, y)) = plain_layout(cr, text, runs, rect, scale, desc);
-        return vec![Stretch { layout, x, y, start: 0, len: text.len() }];
-    }
     let mut start = 0;
     place(cr, text, runs, body, rect, scale, desc)
         .into_iter()
@@ -562,7 +541,7 @@ pub fn offset_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use decks_core::engine::{Anchor, Bullet, Insets, ParaStyle, RunStyle};
+    use decks_core::engine::{Anchor, Bullet, ParaStyle, RunStyle};
 
     fn ctx() -> cairo::Context {
         let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 400, 400).unwrap();
@@ -848,7 +827,7 @@ mod tests {
         assert_eq!(placed[0].layout.alignment(), pango::Alignment::Center);
         assert_eq!(placed[1].layout.alignment(), pango::Alignment::Right);
         assert!(placed[1].y > placed[0].y);
-        assert_eq!(placed[0].x, PLAIN_INSET, "no insets stated: the plain inset");
+        assert_eq!(placed[0].x, DEFAULT_INSET.0, "no insets stated: DrawingML's 0.1 inch");
     }
 
     /// A bullet with no margin to hang in (marL 0, a negative indent)
@@ -908,11 +887,11 @@ mod tests {
         assert!((6..=10).contains(&at), "{at}");
         let at = offset_at(&ctx(), text, &runs, &body, rect, 1.0, &desc(), (caret[0].0 + 1.0, caret[0].1 + caret[0].3 / 2.0));
         assert!(at >= 11, "{at}");
-        // The plain path: one layout at the canvas's own inset.
+        // The plain path: one layout at the default inset.
         let plain = TextBody::default();
         let r = range_rects(&ctx(), text, &runs, &plain, rect, 1.0, &desc(), (0, 5));
         assert_eq!(r.len(), 1, "{r:?}");
-        assert!((r[0].0 - 14.0).abs() < 0.5, "{r:?}");
+        assert!((r[0].0 - (10.0 + DEFAULT_INSET.0)).abs() < 0.5, "{r:?}");
     }
 
     /// #1397's figure tiles: two blank paragraphs written at 14pt lead a

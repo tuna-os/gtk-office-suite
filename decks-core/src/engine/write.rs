@@ -12,7 +12,7 @@ use zip::write::SimpleFileOptions;
 use quick_xml::events::{Event, BytesStart, BytesEnd, BytesDecl, BytesText};
 use quick_xml::Writer;
 use suite_common_core::document::{Run, RunStyle};
-use super::text_body::{Anchor, Bullet, MarkerSize, ParaAlign, ParaStyle, Spacing, TextBody};
+use super::text_body::{Anchor, Bullet, Insets, MarkerSize, ParaAlign, ParaStyle, Spacing, TextBody};
 
 /// A slide's text hyperlinks: each link target's relationship id
 /// (#1998). A run whose target is missing here (a master's or layout's,
@@ -154,7 +154,14 @@ fn file_size(hp: f64) -> f64 {
 /// defaults.
 fn write_body_pr<W: std::io::Write>(writer: &mut Writer<W>, body: &TextBody) -> Result<(), quick_xml::Error> {
     let mut b = BytesStart::new("a:bodyPr");
-    if let Some(i) = body.insets {
+    // `None` is drawn at `Insets::DRAWINGML`, which is DrawingML's own
+    // default only on a ten-inch slide: on any other, say it, so the file
+    // reopens (here and in PowerPoint) inset as it was drawn.
+    let ins = body.insets.or_else(|| {
+        let d = Insets::DRAWINGML;
+        (emu(d.left) != "91440" || emu_y(d.top) != "45720").then_some(d)
+    });
+    if let Some(i) = ins {
         b.push_attribute(("lIns", emu(i.left).as_str()));
         b.push_attribute(("tIns", emu_y(i.top).as_str()));
         b.push_attribute(("rIns", emu(i.right).as_str()));
@@ -2160,6 +2167,24 @@ mod emu_rounding_tests {
             (x - two_cm).abs() < 1e-6 && (y - two_cm).abs() < 1e-6,
             "position drifted: wrote ({two_cm}, {two_cm}), read ({x}, {y})"
         );
+    }
+
+    /// A text box with no insets of its own saves and reopens as itself,
+    /// on the default ten-inch slide and on any other (an Impress 28 cm
+    /// page, a 13.33" widescreen one): drawn at `Insets::DRAWINGML` either
+    /// side of the save.
+    #[test]
+    fn a_box_without_insets_reopens_without_insets() {
+        for page in [None, Some((10_080_000.0, 5_670_000.0)), Some((12_192_000.0, 6_858_000.0))] {
+            let mut deck = deck_with_box("plain", 40.0, 200.0, 50.0);
+            deck.page_size = page;
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("insets.pptx");
+            write_pptx(path.to_str().unwrap(), &deck).expect("write");
+            let read_back = read_pptx(path.to_str().unwrap()).expect("read");
+            let SlideObject::TextBox { body, .. } = &read_back.slides[0].objects[0] else { panic!("a text box") };
+            assert_eq!(body.insets, None, "{page:?}");
+        }
     }
 
     /// Saving repeatedly must not walk the geometry anywhere. With truncation

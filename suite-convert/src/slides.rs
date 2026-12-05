@@ -11,7 +11,7 @@
 // No GTK, no cairo: `decks_core::Deck` in, Typst source and losses out.
 
 use decks_core::engine::shape::{ShapeKind, ShapeStyle};
-use decks_core::engine::text_body::{Anchor, ParaAlign};
+use decks_core::engine::text_body::{Anchor, Insets, ParaAlign};
 use decks_core::engine::{MasterSlide, Slide, SlideObject};
 use decks_core::Deck;
 use suite_common_core::document::Run;
@@ -202,7 +202,8 @@ fn text_box(o: &SlideObject, page: &Page, approximated: &mut Option<String>) -> 
             shape(&frame.kind, w, h, &frame.style, approximated)
         ));
     }
-    let inset = body.insets.map_or(4.0, |i| i.left.max(0.0));
+    // None is DrawingML's default inset, as the canvas draws it.
+    let inset = body.insets.unwrap_or(Insets::DRAWINGML).left.max(0.0);
     let vertical = match body.anchor {
         Anchor::Top => "top",
         Anchor::Middle => "horizon",

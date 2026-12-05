@@ -1078,13 +1078,11 @@ pub fn draw_object(
             }
             let scale = slide_w / 960.0;
             let desc = document_font_description(master, 18.0 * scale);
-            if !body.is_plain() {
-                crate::text_render::draw_text_body(cr, text, runs, body, (sx, sy, sw, sh), scale, &desc);
-            } else {
-                let (layout, (lx, ly)) = crate::text_render::plain_layout(cr, text, runs, (sx, sy, sw, sh), scale, &desc);
-                cr.move_to(lx, ly);
-                pangocairo::functions::show_layout(cr, &layout);
-            }
+            // Every box is laid out as Impress lays it out, paragraph by
+            // paragraph: the old single plain layout (no paragraph styles,
+            // a 4 px inset) drew a file's plain text box apart from
+            // Impress (#1392).
+            crate::text_render::draw_text_body(cr, text, runs, body, (sx, sy, sw, sh), scale, &desc);
         }
         SlideObject::Rect { .. } => {
             cr.set_source_rgb(0.3, 0.5, 0.9);
