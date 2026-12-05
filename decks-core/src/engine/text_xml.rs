@@ -132,6 +132,8 @@ struct LevelProps {
     bu_font: Option<Option<String>>,
     bu_size: Option<Option<RawBuSize>>,
     bu_clr: Option<Option<String>>,
+    /// EMU.
+    def_tab: Option<f64>,
     run: RunProps,
 }
 
@@ -146,7 +148,7 @@ enum RawBuSize {
 impl LevelProps {
     fn over(&mut self, top: &LevelProps) {
         macro_rules! take { ($($f:ident),*) => { $( if top.$f.is_some() { self.$f = top.$f.clone(); } )* } }
-        take!(algn, mar_l, indent, bullet, spc_bef, spc_aft, ln_spc, bu_font, bu_size, bu_clr);
+        take!(algn, mar_l, indent, bullet, spc_bef, spc_aft, ln_spc, bu_font, bu_size, bu_clr, def_tab);
         self.run.over(&top.run);
     }
 
@@ -193,6 +195,7 @@ impl LevelProps {
             bu_font,
             bu_size,
             bu_clr,
+            def_tab: num("defTabSz").filter(|v| *v > 0.0),
             run: ppr.child("a:defRPr").map(|r| RunProps::of(r, theme)).unwrap_or_default(),
         }
     }
@@ -439,6 +442,7 @@ pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScal
     st.indent = props.indent.unwrap_or(0.0) * scale.x;
     st.space_before = spacing(props.spc_bef);
     st.space_after = spacing(props.spc_aft);
+    st.tab_size = props.def_tab.map(|v| v * scale.x);
     st
 }
 
@@ -562,6 +566,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
                 }
                 run.style()
             }),
+            tab_size: props.def_tab.map(emu),
         });
         for r in p.children.iter().filter(|c| c.name == "a:r" || c.name == "a:fld") {
             let mut run = props.run.clone();
@@ -715,6 +720,23 @@ mod tests {
         assert_eq!(got[0].anchor, Anchor::Middle, "from the master title's bodyPr");
         let ins = got[0].insets.expect("a placeholder has insets");
         assert!((ins.left - 9.6).abs() < 1e-9 && (ins.top - 4.8).abs() < 1e-9);
+    }
+
+    /// `defTabSz` sets where a tab goes: a paragraph's own, else its list
+    /// level's, scaled onto the model slide; unstated it is `None`.
+    #[test]
+    fn a_paragraphs_tab_interval_is_read_and_inherited() {
+        let got = resolve(&format!(
+            "{}{}",
+            sp("", r#"<a:p><a:pPr defTabSz="457200"/><a:r><a:t>5.1	Plan</a:t></a:r></a:p><a:p><a:r><a:t>none</a:t></a:r></a:p>"#),
+            sp("", "").replace(
+                "<a:lstStyle/>",
+                r#"<a:lstStyle><a:lvl1pPr defTabSz="228600"/></a:lstStyle><a:p><a:r><a:t>listed</a:t></a:r></a:p>"#
+            )
+        ));
+        assert_eq!(got[0].paras[0].tab_size, Some(48.0), "half an inch on the model slide");
+        assert_eq!(got[0].paras[1].tab_size, None);
+        assert_eq!(got[1].paras[0].tab_size, Some(24.0), "from the box's own list style");
     }
 
     #[test]
