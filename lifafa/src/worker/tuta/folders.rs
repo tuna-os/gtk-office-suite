@@ -94,7 +94,10 @@ pub(super) fn tuta_folders(
                     .iter()
                     .find(|f| f.path == path)
                     .map_or(0, |f| f.unread),
-                total: 0,
+                total: cached
+                    .iter()
+                    .find(|f| f.path == path)
+                    .map_or(0, |f| f.total),
                 path,
                 kind: folder_kind(row),
                 childless: false,

@@ -11,7 +11,7 @@
 //! same in every folder and across moves.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::cache::Cache;
@@ -73,6 +73,9 @@ pub(super) struct ProtonState {
     pub(super) listed: HashMap<String, Instant>,
     /// No background step before this, after one failed.
     pub(super) backfill_wait: Option<Instant>,
+    /// Each folder's message count from the id snapshot its last first page
+    /// carried, by folder id, until the next [`emit_folder`] reports it.
+    totals: Mutex<HashMap<u32, u32>>,
 }
 
 impl ProtonState {
@@ -90,7 +93,24 @@ impl ProtonState {
             backfill: VecDeque::new(),
             listed: HashMap::new(),
             backfill_wait: None,
+            totals: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Remember the count a folder's id snapshot gave, for the next
+    /// [`ProtonState::take_total`].
+    pub(super) fn note_total(&self, folder_id: u32, total: usize) {
+        let total = u32::try_from(total).unwrap_or(u32::MAX);
+        if let Ok(mut totals) = self.totals.lock() {
+            totals.insert(folder_id, total);
+        }
+    }
+
+    /// The count a snapshot gave since the last report, once: later
+    /// listings that carry no snapshot say nothing, rather than repeat a
+    /// count the mail since has outdated.
+    pub(super) fn take_total(&self, folder_id: u32) -> Option<u32> {
+        self.totals.lock().ok()?.remove(&folder_id)
     }
 
     /// A client for the account's live session, seeded from the keyring's
@@ -291,10 +311,17 @@ pub(super) fn take_folders(
         return;
     }
     state.adopt_folders(&list);
-    let folders: Vec<Folder> = list.into_iter().map(|f| f.folder).collect();
+    let mut folders: Vec<Folder> = list.into_iter().map(|f| f.folder).collect();
     let cached = cache
         .map(|c| c.load_folders(account_id))
         .unwrap_or_default();
+    // The server lists no counts of mail: each keeps what its last first
+    // page counted until the next one does.
+    for f in &mut folders {
+        if let Some(known) = cached.iter().find(|k| k.path == f.path) {
+            f.total = known.total;
+        }
+    }
     if crate::cache::folders_equal(&folders, &cached) {
         return;
     }
@@ -418,7 +445,7 @@ pub(super) fn emit_folder(
     emit(WorkerEvent::FolderUnread {
         folder_id,
         unread,
-        total: None,
+        total: state.take_total(folder_id),
     });
 }
 
@@ -441,6 +468,7 @@ pub(super) fn apply_first_page(
         .as_ref()
         .is_some_and(|ids| ids.len() <= messages.len());
     if let Some(ids) = &page.all_ids {
+        state.note_total(folder_id, ids.len());
         for id in ids {
             state.uids.insert(hash_uid(id), id.clone());
         }
@@ -449,6 +477,7 @@ pub(super) fn apply_first_page(
         return (messages, complete);
     };
     if let Some(ids) = &page.all_ids {
+        c.set_folder_total(account_id, path, u32::try_from(ids.len()).unwrap_or(u32::MAX));
         let server: HashSet<u32> = ids.iter().map(|id| hash_uid(id)).collect();
         let cached = c.cached_uid_times(account_id, path);
         for uid in listing_gone(&cached, &server, since) {
