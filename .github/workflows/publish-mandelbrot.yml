@@ -40,7 +40,7 @@ jobs:
       contents: write
       packages: write
     # Pinned to the same reviewed commit as publish-flatpak.yml (#286, #1007).
-    uses: tuna-os/.github/.github/workflows/publish-flatpak.yml@6c76230bdd69e19634d9c74d5e3edbd8eacadd9f # main  # zizmor: ignore[ref-version-mismatch] pinned to a reviewed main commit; Renovate bumps the digest, so main may be ahead
+    uses: tuna-os/.github/.github/workflows/publish-flatpak.yml@daff24a06ffa233d22b1882cc3bf0ecf8ce73b4b # main  # zizmor: ignore[ref-version-mismatch] pinned to a reviewed main commit; Renovate bumps the digest, so main may be ahead
     with:
       app-id: org.tunaos.mandelbrot
       manifest-path: mandelbrot/org.tunaos.mandelbrot.json
@@ -48,6 +48,11 @@ jobs:
       # mandelbrot.yml builds it against GNOME 51.
       flatpak-builder-image: gnome-51
       attach-bundles: true
+      # `mandelbrot-<arch>.tar.gz`, the built /app tree (its command is
+      # fractal), on the tag's release: FlatPark packages Mandelbrot from it
+      # (extra-data), as it does Letters, Tables and Decks.
+      app-tarball: mandelbrot
+      app-tarball-command: fractal
       # Not `A && B || C`, which publishes when B is false (see
       # publish-flatpak.yml).
       publish: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
