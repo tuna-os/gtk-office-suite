@@ -1,0 +1,1 @@
+- Letters: a table row that a merged cell splits at the page foot ends, every cell of it, where the merged cell's content breaks, as Writer draws it, instead of stretching only the merged cell down to the foot (#2655).

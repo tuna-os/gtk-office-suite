@@ -1612,9 +1612,10 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 place_slices(flow, doc, &paras, &slices[..fit], cx + pad.left_pt, top);
                 let bottom = top + slices[..fit].iter().map(Slice::height).sum::<f64>() + rule_pt;
                 let carry = (fit < slices.len()).then(|| (paras, slices[fit..].to_vec()));
-                // Its box down to the foot here; the next page draws the rest.
+                // Its box down to where its content breaks here, as Writer
+                // ends the split row there (#2655); the next page draws the rest.
                 if carry.is_some() {
-                    flow.insert(at, Item::Cell { table: first.table, row, col, x_pt: cx, y_pt: top, width_pt: width, height_pt: flow.bottom() - top, fill: fill(col), ruled, open: open(col) });
+                    flow.insert(at, Item::Cell { table: first.table, row, col, x_pt: cx, y_pt: top, width_pt: width, height_pt: bottom - top, fill: fill(col), ruled, open: open(col) });
                 }
                 tall.push(Tall { row, col, width, last_row, top, page: flow.pages.len(), column: flow.column, bottom, fill: fill(col), at, carry });
             }
@@ -1803,6 +1804,15 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
             if whole {
                 start_tall(flow, &mut tall, top);
             }
+            // A merged cell starting here that runs past the foot splits the
+            // row where its content breaks, and Writer ends every cell of the
+            // row there, not just the merged one (the Crime Supervisor form's
+            // page 4 ended its other cells 28pt short of the merged box: #2655).
+            let height = tall
+                .iter()
+                .filter(|t| t.row == row && t.carry.is_some() && (t.page, t.column) == (flow.pages.len(), flow.column))
+                .map(|t| t.bottom - top)
+                .fold(height, f64::max);
             for ((((col, width, paras), cell), (&from, &(to, used))), lead) in row_cells.iter().zip(&slices).zip(next.iter().zip(&takes)).zip(&leads) {
                 let cx = x0 - pad.left_pt + col_x[*col as usize];
                 flow.push(Item::Cell { table: first.table, row, col: *col, x_pt: cx, y_pt: top, width_pt: *width, height_pt: height, fill: fill(*col), ruled, open: open(*col) });
