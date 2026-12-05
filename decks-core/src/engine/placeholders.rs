@@ -151,7 +151,16 @@ pub(crate) fn parse_placeholders(xml: &str) -> Vec<Placeholder> {
 /// specific first: same type and index, same index within the same family,
 /// same type, same family. A title with no `idx` has index 0 by the schema
 /// default.
+/// `idx="4294967295"` (0xFFFFFFFF): a placeholder PowerPoint has cut loose
+/// from its layout. It keeps its type, but nothing on the layout is its
+/// slot, so it starts from the master: a slide title of this kind on a
+/// Title Slide layout is not centred like the layout's ctrTitle (#1409).
+const UNLINKED_IDX: u32 = u32::MAX;
+
 fn find_index(keys: &[&PhKey], key: &PhKey, use_idx: bool) -> Option<usize> {
+    if use_idx && key.idx == Some(UNLINKED_IDX) {
+        return None;
+    }
     let idx = |k: &PhKey| k.idx.unwrap_or(0);
     let tiers: [&dyn Fn(&PhKey) -> bool; 4] = [
         &|p| use_idx && p.ty == key.ty && idx(p) == idx(key),
@@ -309,6 +318,12 @@ mod tests {
         let sub = PhKey { ty: "subTitle".into(), idx: Some(1) };
         assert_eq!(inherited_indices(&sub, &lk, &mk), (Some(1), Some(1)));
         assert_eq!(inherited_indices(&sub, &lk[..1], &mk), (None, Some(1)));
+        // A title cut loose from its layout (idx 0xFFFFFFFF) is not the
+        // layout's centred title: it starts from the master's (#1409).
+        let unlinked = PhKey { ty: "title".into(), idx: Some(u32::MAX) };
+        assert_eq!(inherited_indices(&unlinked, &lk, &mk), (None, Some(0)));
+        let linked = PhKey { ty: "title".into(), idx: None };
+        assert_eq!(inherited_indices(&linked, &lk, &mk), (Some(0), Some(0)));
     }
 
     #[test]

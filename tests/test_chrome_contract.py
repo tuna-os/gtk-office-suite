@@ -79,7 +79,15 @@ class SuiteApps(unittest.TestCase):
                 for m in re.finditer(r"ApplicationWindow::(?:new|builder)\b", text):
                     line = text.count("\n", 0, m.start()) + 1
                     own.append(f"{os.path.relpath(path, ROOT)}:{line}")
-            window = read(app, "src", "window.rs")
+            # The window may be split into src/window/*.rs submodules, so
+            # the SuiteWindow::new call can live in any of them.
+            window = "".join(
+                open(path, encoding="utf-8").read()
+                for path in sorted(
+                    [os.path.join(ROOT, app, "src", "window.rs")]
+                    + glob.glob(os.path.join(ROOT, app, "src", "window", "**", "*.rs"), recursive=True)
+                )
+            )
             self.assertRegex(window, r"SuiteWindow::new\(", f"{app}/src/window.rs builds no SuiteWindow")
         self.assertEqual(own, [], "application windows built outside suite-common: " + ", ".join(own))
 

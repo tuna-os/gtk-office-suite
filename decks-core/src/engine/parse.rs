@@ -82,6 +82,11 @@ struct PendingShape {
     /// only when more text actually arrives, so trailing empty paragraphs
     /// cannot leave dangling breaks.
     pending_breaks: usize,
+    /// Inside an `a:br` element: its `a:rPr` is the break's own look.
+    in_br: bool,
+    /// The look a run of breaks alone gives itself (`a:br`'s own `a:rPr`),
+    /// by the run's index: Impress sizes the empty line by it.
+    break_looks: Vec<(usize, RunStyle)>,
     cur_style: RunStyle,
     x: Option<f64>,
     y: Option<f64>,
@@ -113,6 +118,16 @@ impl PendingShape {
             }
         } else {
             self.push_run(super::LINE_BREAK.to_string());
+        }
+    }
+
+    /// Keep the look of the `a:br` being read as its run's own, when the
+    /// break is a run of its own (a box opening on an empty line).
+    fn note_break_look(&mut self) {
+        let k = self.runs.len().wrapping_sub(1);
+        let alone = self.runs.last().is_some_and(|r| r.text.chars().all(|c| c == super::LINE_BREAK || c == '\n'));
+        if self.in_br && alone && !self.break_looks.iter().any(|(i, _)| *i == k) {
+            self.break_looks.push((k, self.cur_style.clone()));
         }
     }
 
@@ -185,10 +200,19 @@ impl PendingShape {
                 // apart (ccrm-dgpod's cover, shrunk to 75% where Impress
                 // draws 90%).
                 None if r.text.chars().all(|c| c == super::LINE_BREAK || c == '\n') => {
-                    match resolved[k + 1..].iter().flatten().next().or_else(|| resolved[..k].iter().rev().flatten().next()) {
+                    let mut run = match resolved[k + 1..].iter().flatten().next().or_else(|| resolved[..k].iter().rev().flatten().next()) {
                         Some(style) => Run { text: r.text.clone(), style: style.clone() },
                         None => r.clone(),
+                    };
+                    // A break that sizes itself keeps its size: the HR
+                    // deck's cover title opens on a 40pt break over 54pt
+                    // text, and Impress draws that empty line 40pt tall
+                    // (ours stood 15pt taller, pushing the title down).
+                    if let Some((_, own)) = self.break_looks.iter().find(|(i, _)| *i == k).filter(|(_, own)| own.font_size_hp.is_some()) {
+                        run.style.font_size_hp = own.font_size_hp;
+                        run.style.font_size_cpt = own.font_size_cpt;
                     }
+                    run
                 }
                 None => r.clone(),
             })
@@ -397,6 +421,9 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
             t.table.cell_margins = Some((91440.0 * scale.x, 45720.0 * scale.y));
             for cell in t.table.rows.iter_mut().flatten() {
                 cell.runs = scale.text_runs(&cell.runs);
+                // An empty paragraph's end mark is sized as the runs are.
+                let body = super::text_body::TextBody { paras: std::mem::take(&mut cell.paras), ..Default::default() };
+                cell.paras = scale.text_body(body).paras;
                 cell.margins = cell.margins.map(|(l, t, r, b)| (l * scale.x, t * scale.y, r * scale.x, b * scale.y));
             }
         }
@@ -471,6 +498,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             "a:br" => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.line_break();
+                                    shape.in_br = true;
                                 }
                             }
                             "a:blipFill" if in_bg && current_shape.is_none() && current_picture.is_none() => in_bg_blip = true,
@@ -490,6 +518,8 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     has_tx_body: false,
                                     runs: Vec::new(),
                                     pending_breaks: 0,
+                                    in_br: false,
+                                    break_looks: Vec::new(),
                                     cur_style: RunStyle::default(),
                                     x: None,
                                     y: None,
@@ -630,6 +660,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             "a:rPr" => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.cur_style = parse_run_style(e);
+                                    shape.note_break_look();
                                 }
                                 in_rpr = true;
                             }
@@ -670,6 +701,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             "a:rPr" => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.cur_style = parse_run_style(e);
+                                    shape.note_break_look();
                                 }
                             }
                             "a:hlinkClick" if in_rpr => {
@@ -814,6 +846,11 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                         }
                         if name.as_ref() == "a:rPr" {
                             in_rpr = false;
+                        }
+                        if name.as_ref() == "a:br" {
+                            if let Some(shape) = current_shape.as_mut() {
+                                shape.in_br = false;
+                            }
                         }
                         if name.as_ref() == "p:cxnSp" {
                             // A connector: a line (or bent line) between
