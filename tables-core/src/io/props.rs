@@ -24,6 +24,8 @@ pub struct SheetXlsxProps {
     pub hidden_rows: std::collections::HashSet<usize>,
     pub hidden_cols: std::collections::HashSet<usize>,
     pub page_setup: Option<suite_common_core::print::PageSetup>,
+    /// `<printOptions headings="1">`: the row and column headings print.
+    pub print_headings: bool,
     /// Explicitly-sized columns and rows, in pixels, 0-based — only the
     /// ones the file marks as custom, so a sheet of default-width columns
     /// produces an empty map rather than a row of defaults.
@@ -804,6 +806,11 @@ pub fn read_sheet_props_from_xlsx(
             }
             props.page_setup = Some(setup);
         }
+
+        props.print_headings = xml
+            .split("<printOptions")
+            .nth(1)
+            .is_some_and(|tag| xml_bool_attr(tag.split('>').next().unwrap_or(""), "headings"));
 
         props.validations = parse_xlsx_validations(&xml);
         props.auto_filter = parse_auto_filter(&xml);

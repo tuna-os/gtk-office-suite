@@ -6,7 +6,7 @@
 // PDF has, instead of one used-range rectangle standing in for page 1.
 
 use crate::export::{print_scale, printed_range};
-use crate::sheet::SheetModel;
+use crate::sheet::{SheetModel, ROW_HEIGHT};
 
 /// Grid pixels (1/96 in) per millimetre.
 const PX_PER_MM: f64 = 96.0 / 25.4;
@@ -55,7 +55,12 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
     let (area_w_mm, area_h_mm) = sheet.page_setup.content_area_mm();
     // The area in grid pixels at 100%: content is drawn `scale` times as big
     // on paper, so `1/scale` as much of it fits.
-    let (area_w, area_h) = (area_w_mm * PX_PER_MM / scale, area_h_mm * PX_PER_MM / scale);
+    let (area_w, mut area_h) = (area_w_mm * PX_PER_MM / scale, area_h_mm * PX_PER_MM / scale);
+    // Printed headings repeat the column letters at the top of every
+    // page, a standard-height row, so a page holds one row fewer (#2749).
+    if sheet.print_headings {
+        area_h -= ROW_HEIGHT;
+    }
     if !(area_w > 0.0 && area_h > 0.0) {
         return vec![PageTile { row_start: top, row_end: bottom, col_start: left, col_end: right }];
     }
@@ -112,6 +117,19 @@ mod tests {
         for w in p.windows(2) {
             assert_eq!(w[1].row_start, w[0].row_end + 1, "no gap or overlap");
         }
+    }
+
+    #[test]
+    fn printed_headings_take_a_row_from_every_page() {
+        // #2749: 120 rows of 20 px on A4 portrait with 1 in top and bottom
+        // margins. Calc fits the heading row and 45 rows on each page
+        // (rows 1-45, 46-90, 91-120); without headings, 46 rows fit.
+        let setup = PageSetup { margin_top_mm: 25.4, margin_bottom_mm: 25.4, ..PageSetup::default() };
+        let mut s = sheet(120, 3, setup);
+        let rows = |s: &SheetModel| pages(s).iter().map(|t| (t.row_start, t.row_end)).collect::<Vec<_>>();
+        assert_eq!(rows(&s), vec![(0, 45), (46, 91), (92, 119)]);
+        s.print_headings = true;
+        assert_eq!(rows(&s), vec![(0, 44), (45, 89), (90, 119)]);
     }
 
     #[test]

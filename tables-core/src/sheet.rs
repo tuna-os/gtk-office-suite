@@ -1516,6 +1516,10 @@ pub struct SheetModel {
     pub print_area: Option<(usize, usize, usize, usize)>,
     /// Page orientation/size/margins for PDF export (#113).
     pub page_setup: suite_common_core::print::PageSetup,
+    /// Print the row and column headings (xlsx `<printOptions
+    /// headings="1">`). Each printed page then gives a row to the column
+    /// letters, as Calc and Excel print it.
+    pub print_headings: bool,
     /// Stable IronCalc worksheet identity. Unlike the sheet's position in
     /// `WorkbookState::sheets`, this never changes when other sheets are
     /// added, deleted, or reordered — undo commands key off this instead of
@@ -1589,6 +1593,7 @@ impl SheetModel {
             hidden_cols: Default::default(),
             print_area: None,
             page_setup: suite_common_core::print::PageSetup::default(),
+            print_headings: false,
             sheet_id,
             geometry: GeometryCache::default(),
         }

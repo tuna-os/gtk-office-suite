@@ -1,0 +1,1 @@
+- Tables: a sheet that prints its row and column headings (xlsx `<printOptions headings="1">`) now keeps that setting through open and save, and its pages leave room for the heading row, so each page breaks at the same row as Calc's (#2749).
