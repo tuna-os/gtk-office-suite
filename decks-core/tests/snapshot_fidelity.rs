@@ -1525,7 +1525,7 @@ fn paragraph_styles_survive_a_snapshot() {
             ParaStyle { bullet: Bullet::AutoNum { scheme: "alphaLcParenR".into(), start: 3 }, ..Default::default() },
         ],
         anchor: Anchor::Middle,
-        insets: Some(Insets { left: 9.6, top: 4.8, right: 9.6, bottom: 4.8 }),
+        insets: Some(Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 6.0 }),
         autofit: Some(decks_core::engine::Autofit { font_scale: 0.625, line_reduction: 0.2 }),
         placeholder: None,
         placeholder_key: None,
