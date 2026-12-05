@@ -313,6 +313,12 @@ mod imp {
                 .set(matrix_timeline.clone())
                 .expect("matrix timeline is uninitialized");
 
+            // What an event says as a bridge only counts from the room's
+            // bridge (`Event::is_from_bridge`), so the bridge must be known
+            // before the first items are built: the room loads it at idle
+            // priority, which can be after this.
+            room.load_bridge_info().await;
+
             let (values, timeline_stream) = matrix_timeline.subscribe().await;
 
             if *IS_AT_TRACE_LEVEL {

@@ -83,6 +83,22 @@ impl MessageExtras {
         }
     }
 
+    /// What is left of the extensions when the sender is not one of the
+    /// room's bridge users (`BridgeInfo::is_bridge_user`): the link previews,
+    /// which any client may bundle with its own message (MSC4095).
+    ///
+    /// The rest is a bridge speaking: whose message this is, that it stands
+    /// for a call, that its media is still on the network or may be opened
+    /// once. Any member of a room can write those fields, so from anyone else
+    /// they are dropped.
+    #[must_use]
+    pub fn kept_from_any_sender(self) -> Self {
+        Self {
+            link_previews: self.link_previews,
+            ..Self::default()
+        }
+    }
+
     /// Whether the content has none of the extensions.
     pub fn is_empty(&self) -> bool {
         self.per_message_profile.is_none()
@@ -511,6 +527,39 @@ mod tests {
         let extras = MessageExtras::from_content(&json!({"msgtype": "m.text", "body": "hi"}));
         assert!(extras.is_empty());
         assert!(MessageExtras::from_content(&json!("not an object")).is_empty());
+    }
+
+    #[test]
+    fn only_link_previews_are_kept_from_any_sender() {
+        let extras = MessageExtras::from_content(&json!({
+            "msgtype": "m.image",
+            "body": "photo.jpg",
+            "com.beeper.per_message_profile": {
+                "id": "alice",
+                "displayname": "Alice",
+                "avatar_url": "mxc://example.org/alice"
+            },
+            "com.beeper.action_message": {"type": "call", "call_type": "voice"},
+            "com.beeper.unresolved_media": {"type": "image"},
+            "com.beeper.view_limited": {"type": "count", "count": 1},
+            "com.beeper.linkpreviews": [
+                {"matched_url": "https://example.org/", "og:title": "Example"}
+            ]
+        }));
+        // The bridge's own event: all of it counts.
+        assert!(extras.per_message_profile.is_some());
+        assert!(extras.action_message.is_some());
+        assert!(extras.unresolved_media.is_some());
+        assert!(extras.view_limited.is_some());
+        assert_eq!(extras.link_previews.len(), 1);
+
+        // The same content from another member of the room.
+        let extras = extras.kept_from_any_sender();
+        assert!(extras.per_message_profile.is_none());
+        assert!(extras.action_message.is_none());
+        assert!(extras.unresolved_media.is_none());
+        assert!(extras.view_limited.is_none());
+        assert_eq!(extras.link_previews.len(), 1);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ruma::{OwnedEventId, OwnedUserId};
+use ruma::{OwnedEventId, OwnedUserId, UserId};
 use serde::{Deserialize, Serialize};
 
 /// State event type of MSC2346 bridge info.
@@ -139,6 +139,20 @@ impl BridgeInfo {
         self.network
             .as_ref()
             .map_or_else(|| self.protocol.name(), BridgeInfoSection::name)
+    }
+
+    /// Whether `user` is one of this bridge's own users: its bot, or anyone
+    /// else on the bot's server, where the bridge's ghosts live.
+    ///
+    /// What only a bridge can say in an event (a per-message profile, a
+    /// delivery status, a transcript, "don't show this event") counts only
+    /// when the sender passes this check. Any member of a room can send
+    /// those fields, so believing them from everybody would let one member
+    /// write under another member's name. The check cannot tell a ghost from
+    /// a person with an account on the bridge's server; it keeps out every
+    /// other server.
+    pub fn is_bridge_user(&self, user: &UserId) -> bool {
+        user.server_name() == self.bridge_bot.server_name()
     }
 
     /// Picks the bridge info to use from a room's bridge state events.
@@ -645,6 +659,23 @@ mod tests {
         assert_eq!(info.network_name(), "WhatsApp");
         assert_eq!(info.channel.receiver.as_deref(), Some("15550199"));
         assert!(info.is_dm());
+    }
+
+    #[test]
+    fn bridge_users_are_the_bot_and_its_server() {
+        let info: BridgeInfo = serde_json::from_value(whatsapp_dm()).unwrap();
+        let user = |id: &str| UserId::parse(id).unwrap();
+        assert!(info.is_bridge_user(&user("@whatsappbot:example.org")));
+        assert!(info.is_bridge_user(&user("@whatsapp_15550100:example.org")));
+        // Someone else in the room, on another server.
+        assert!(!info.is_bridge_user(&user("@mallory:elsewhere.example")));
+        // The same local part on another server is not the bot.
+        assert!(!info.is_bridge_user(&user("@whatsappbot:elsewhere.example")));
+        // A server name that only starts or ends like the bot's.
+        assert!(!info.is_bridge_user(&user("@whatsappbot:example.org.evil.example")));
+        assert!(!info.is_bridge_user(&user("@whatsappbot:evilexample.org")));
+        // A port is part of the server name.
+        assert!(!info.is_bridge_user(&user("@whatsappbot:example.org:8448")));
     }
 
     #[test]

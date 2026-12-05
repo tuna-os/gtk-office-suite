@@ -1,0 +1,1 @@
+- Mandelbrot (bridges support, in no released build): a room member can no longer post under another name and avatar, put a transcript under someone else's message, change the delivery mark of your message or hide an event from you by sending fields that only a bridge should send. They now count only from the room's bridge (#2741).

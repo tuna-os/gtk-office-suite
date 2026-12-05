@@ -240,6 +240,13 @@ IDs are referenced by the epic's child issues.
   that asked, and memory cleared afterwards.
 * Beeper JWT and codes are never logged; the JWT is used once.
 * MSS `error` / `internal_error` are never shown (may leak internals).
+* What only a bridge can say in an event is believed only from the room's
+  bridge: per-message profiles, call notices, unresolved and view-once media,
+  transcripts, view-once updates, delivery statuses and
+  `com.beeper.exclude_from_timeline`. Any member of a room can send these, so
+  they count only in a room with bridge info, from a sender on the bridge
+  bot's server (the bot and its ghosts), and on the user's own events. Bundled
+  link previews are the sender's own (MSC4095) and stay.
 
 ## 6. Testing
 
