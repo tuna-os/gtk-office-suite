@@ -69,6 +69,33 @@ pub fn attach(
             let (w, h) = used.unwrap_or((aw, ah));
             let rect = (0.0, 0.0, w.min(aw), h.min(ah));
             suite_common::render_dump::write_geometry(&area, &[rect]);
+            // A sheet that prints on several pages gets one image per
+            // page, as LibreOffice's reference has (#1619). One page keeps
+            // the on-screen capture below.
+            // Only when the lab asks (GTK_OFFICE_RENDER_PAGES): the page
+            // model is not yet faithful enough to score real documents.
+            let tiles = if std::env::var_os("GTK_OFFICE_RENDER_PAGES").is_some() {
+                tables_core::paginate::pages(&state.borrow().sheet())
+            } else {
+                Vec::new()
+            };
+            if tiles.len() > 1 {
+                // Tier B finds the page in the browser screenshot by the
+                // on-screen region; A-1 is now a print-scaled tile, so give
+                // it the region as the S-1 template (as Decks does).
+                let screen = suite_common::render_dump::screen_path(&dir, 0);
+                if let Err(e) = suite_common::render_dump::widget_to_png(&area, Some(rect), &screen) {
+                    eprintln!("render-dump: {e}");
+                }
+                let accent = suite_common::accent_rgb(&area);
+                for (i, tile) in tiles.iter().enumerate() {
+                    let page = suite_common::render_dump::page_path(&dir, i);
+                    if let Err(e) = crate::grid_render::render_page_png(&state, *tile, accent, &page) {
+                        eprintln!("render-dump: page {}: {e}", i + 1);
+                    }
+                }
+                return;
+            }
             if let Err(e) = suite_common::render_dump::widget_to_png(&area, Some(rect), &path) {
                 eprintln!("render-dump: {e}");
             }

@@ -125,6 +125,7 @@ impl PangoShaper {
     }
 
     /// The Pango layout of one paragraph, exactly as the engine shapes it.
+    #[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
     pub fn layout(&self, req: &ShapeRequest<'_>) -> pango::Layout {
         let layout = pango::Layout::new(&self.context);
         let mut base = pango::FontDescription::new();
@@ -372,6 +373,13 @@ impl PangoShaper {
                 attrs.insert(a);
             }
         }
+        // A word broken because it is longer than its line breaks bare, as
+        // Writer breaks it: Pango otherwise draws a hyphen at the break
+        // (the Crime Supervisor form's "Supervisor-" over "s", #2655).
+        let mut a: pango::Attribute = pango::AttrInt::new_insert_hyphens(false).into();
+        a.set_start_index(0);
+        a.set_end_index(text.len() as u32);
+        attrs.insert(a);
         layout.set_text(&text);
         layout.set_attributes(Some(&attrs));
         // A negative first-line indent is a hanging one: the first line
@@ -1472,6 +1480,7 @@ impl Typeset {
 
     /// Draw page `index`'s content (not the paper itself). An index out of
     /// range draws nothing.
+    #[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
     pub fn draw_page(&self, cr: &cairo::Context, index: usize) {
         let Some(page) = self.tree.pages.get(index) else { return };
         cr.set_source_rgb(0.0, 0.0, 0.0);

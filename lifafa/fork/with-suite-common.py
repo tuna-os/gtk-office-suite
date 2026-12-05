@@ -38,9 +38,37 @@ def fail(message: str) -> None:
     sys.exit(f"with-suite-common: {message}")
 
 
-def inline_workspace_deps(manifest: Path, workspace_deps: dict) -> None:
-    """Replace `name = { workspace = true }` with the root workspace's spec."""
+def render_lints(workspace_lints: dict) -> str:
+    """The root workspace's `[workspace.lints]`, as a crate's own `[lints]`."""
+    tables = []
+    for tool, lints in workspace_lints.items():
+        lines = [f"[lints.{tool}]"]
+        for name, level in lints.items():
+            if isinstance(level, dict):
+                inner = ", ".join(
+                    f'{k} = "{v}"' if isinstance(v, str) else f"{k} = {v}" for k, v in level.items()
+                )
+                lines.append(f"{name} = {{ {inner} }}")
+            else:
+                lines.append(f'{name} = "{level}"')
+        tables.append("\n".join(lines))
+    return "\n\n".join(tables)
+
+
+def inline_workspace_deps(manifest: Path, workspace_deps: dict, workspace_lints: dict) -> None:
+    """Replace `name = { workspace = true }` with the root workspace's spec,
+    and `[lints] workspace = true` with the root workspace's lints."""
     text = manifest.read_text()
+    if re.search(r"^\[lints\]\nworkspace = true$", text, flags=re.M):
+        if not workspace_lints:
+            fail(f"{manifest}: inherits lints from the workspace, which defines none")
+        text = re.sub(
+            r"^\[lints\]\nworkspace = true$",
+            lambda _: render_lints(workspace_lints),
+            text,
+            count=1,
+            flags=re.M,
+        )
 
     def spec(match: re.Match) -> str:
         name = match.group(1)
@@ -99,7 +127,9 @@ def main() -> None:
     root_manifest = suite / "Cargo.toml"
     if not root_manifest.is_file():
         fail(f"{root_manifest}: not found; run this on lifafa/ inside gtk-office-suite")
-    workspace_deps = tomllib.loads(root_manifest.read_text()).get("workspace", {}).get("dependencies", {})
+    workspace = tomllib.loads(root_manifest.read_text()).get("workspace", {})
+    workspace_deps = workspace.get("dependencies", {})
+    workspace_lints = workspace.get("lints", {})
 
     for crate in CRATES:
         source, dest = suite / crate, tree / crate
@@ -108,7 +138,7 @@ def main() -> None:
         if dest.exists():
             shutil.rmtree(dest)
         shutil.copytree(source, dest, ignore=shutil.ignore_patterns("target"))
-        inline_workspace_deps(dest / "Cargo.toml", workspace_deps)
+        inline_workspace_deps(dest / "Cargo.toml", workspace_deps, workspace_lints)
     bring_out_of_crate_includes(suite.resolve(), tree)
 
     manifest = tree / "Cargo.toml"

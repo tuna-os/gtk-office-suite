@@ -124,6 +124,19 @@ template $Greeter: Adw.NavigationPage {
                 ]
               }
 
+              // Beeper accounts have no Matrix password (#2592).
+              Gtk.Button beeper_login_button {
+                can-shrink: true;
+                label: _("Sign in with _Beeper");
+                use-underline: true;
+                action-name: "navigation.push";
+                action-target: "'beeper'";
+
+                styles [
+                  "pill",
+                ]
+              }
+
               Gtk.Button {
                 visible: false;
                 can-shrink: true;

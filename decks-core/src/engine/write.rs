@@ -644,6 +644,7 @@ fn write_shape<W: std::io::Write>(
 }
 
 /// A shape's preset geometry, fill and outline, inside its `p:spPr`.
+#[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
 fn write_geometry_and_paint<W: std::io::Write>(
     writer: &mut Writer<W>,
     kind: &super::shape::ShapeKind,
@@ -1501,6 +1502,9 @@ fn layout_part_xml(master: &MasterSlide, layout: Option<&crate::layouts::Layout>
         }
         root.push_attribute(("type", layout.map_or("blank", |l| l.kind.to_pptx())));
         root.push_attribute(("preserve", "1"));
+        if layout.is_some_and(|l| !l.show_master_shapes) {
+            root.push_attribute(("showMasterSp", "0"));
+        }
         writer.write_event(Event::Start(root)).map_err(|e| e.to_string())?;
         let mut c_sld = BytesStart::new("p:cSld");
         c_sld.push_attribute(("name", layout.map_or(master.name.as_str(), |l| l.name.as_str())));
@@ -1622,6 +1626,7 @@ pub fn write_pptx(path: &str, deck: &Deck) -> Result<(), String> {
 
 /// Render the deck to an in-memory .pptx buffer without touching disk —
 /// shared by the real save path (above) and autosave snapshots.
+#[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
 pub fn write_pptx_bytes(deck: &Deck) -> Result<Vec<u8>, String> {
     // Every length below goes back onto the deck's own slide size.
     let _page = PageScale::set(deck);

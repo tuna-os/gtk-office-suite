@@ -18,7 +18,7 @@
 //! decision to make, not ours.
 
 use crate::i18n::{i18n, ni18n_f};
-use zbus::zvariant::Value;
+use zbus::Variant as Value;
 
 const PORTAL_DEST: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -41,7 +41,7 @@ pub(crate) fn request(autostart: bool) {
 }
 
 fn call_request(reason: &str, autostart: bool) -> Result<(), String> {
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
     let mut options: std::collections::HashMap<&str, Value> = std::collections::HashMap::new();
     options.insert("reason", Value::from(reason));
     options.insert("autostart", Value::from(autostart));
@@ -71,7 +71,7 @@ fn call_request(reason: &str, autostart: bool) -> Result<(), String> {
 pub(crate) fn set_status(message: &str) {
     let message: String = message.chars().take(96).collect();
     let run = || -> Result<(), String> {
-        let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+        let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
         let mut options: std::collections::HashMap<&str, Value> = std::collections::HashMap::new();
         options.insert("message", Value::from(message.as_str()));
         conn.call_method(

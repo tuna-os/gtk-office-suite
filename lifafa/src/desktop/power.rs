@@ -46,18 +46,22 @@ pub(crate) fn watch_resume<F: Fn() + Send + 'static>(on_wake: F) {
 }
 
 fn watch_loop<F: Fn()>(on_wake: &F) -> Result<(), Box<dyn std::error::Error>> {
-    let conn = zbus::blocking::Connection::system()?;
-    let proxy = zbus::blocking::Proxy::new(&conn, LOGIN1_DEST, LOGIN1_PATH, LOGIN1_MANAGER)?;
-    // Blocks until logind emits PrepareForSleep; ends if the bus closes.
-    let mut signals = proxy.receive_signal("PrepareForSleep")?;
-    for msg in signals.by_ref() {
-        // start == true just before sleeping, false once resumed. Only the
-        // resume edge needs a reconnect.
-        if let Ok(false) = msg.body().deserialize::<bool>() {
-            on_wake();
+    use futures::StreamExt;
+    // Runs on its own thread for good: block_on drives the connection there.
+    zbus::block_on(async {
+        let conn = zbus::Connection::system().await?;
+        let proxy = zbus::Proxy::new(&conn, LOGIN1_DEST, LOGIN1_PATH, LOGIN1_MANAGER).await?;
+        // Waits until logind emits PrepareForSleep; ends if the bus closes.
+        let mut signals = proxy.receive_signal("PrepareForSleep").await?;
+        while let Some(msg) = signals.next().await {
+            // start == true just before sleeping, false once resumed. Only the
+            // resume edge needs a reconnect.
+            if let Ok(false) = msg.body().deserialize::<bool>() {
+                on_wake();
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Notice a wake from the clocks alone, for where logind can't be reached.

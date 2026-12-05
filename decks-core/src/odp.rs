@@ -601,6 +601,7 @@ fn frame_attrs(body: &crate::engine::TextBody, text: &str, frame_style: Option<S
 /// outline, as a text box of ours has.
 const PRESENTATION_STYLE: &str = "prDecks";
 
+#[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
 fn shapes_xml(
     shapes: &[SlideObject],
     style_of: &dyn Fn(&RunStyle) -> usize,
@@ -1636,6 +1637,7 @@ const DEFAULT_PAGE_PT: (f64, f64) = (960.0, 540.0);
 // One argument per kind of style a page's shapes can name, plus the page
 // scale and the picture resolver: bundling them would only rename them.
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
 fn parse_pages(
     xml: &str,
     page_tag: &str,
@@ -1684,7 +1686,7 @@ fn parse_pages(
     let mut paras: Vec<crate::engine::ParaStyle> = Vec::new();
     let body_of = |frame_style: &Option<String>, paras: &mut Vec<crate::engine::ParaStyle>| {
         let (anchor, insets) = text_defs.frame(frame_style.as_deref(), scale);
-        crate::engine::TextBody { paras: std::mem::take(paras), anchor, insets, autofit: None, placeholder: None, placeholder_key: None, frame: None, columns: None }
+        crate::engine::TextBody { paras: std::mem::take(paras), anchor, insets, autofit: None, placeholder: None, placeholder_key: None, frame: None, columns: None, text_factor: Default::default() }
     };
 
     // `svg:x`/`svg:y` place an unrotated shape; a rotated one carries
@@ -2152,6 +2154,7 @@ fn extract_picture(
 }
 
 /// Read an .odp into a Deck.
+#[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
 pub fn read(path: &str) -> Result<Deck, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;

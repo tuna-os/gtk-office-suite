@@ -283,6 +283,19 @@ impl AccountsWindow {
         } else {
             "error"
         };
+        // A tenant with Basic auth off but IMAP/SMTP on: point at the OAuth
+        // sign-in that gets through (#329), since the password never will.
+        let basic_off = [&result.incoming, &result.smtp]
+            .iter()
+            .any(|r| r.as_ref().err().is_some_and(|e| crate::worker::basic_auth_disabled(e)));
+        let text = if basic_off {
+            format!(
+                "{text}\n   {}",
+                i18n("This mailbox has Basic authentication turned off, but IMAP/SMTP are on. Add it as a Microsoft 365 account and, under Advanced, set “Sign-in app” to Microsoft Outlook to sign in with OAuth.")
+            )
+        } else {
+            text
+        };
         widgets.form.test_result.set_label(&text);
         widgets.form.test_result.set_css_classes(&[class]);
         widgets.form.test_btn.set_sensitive(true);

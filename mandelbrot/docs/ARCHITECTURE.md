@@ -13,6 +13,7 @@ Crates in this repository
 ├── fractal (Cargo.toml, the app)        GTK 4 / libadwaita UI on matrix-sdk + matrix-sdk-ui
 │   └── depends on mandelbrot-matrixrtc  path dependency, `livekit` feature via `calls-media`
 ├── matrixrtc/  (mandelbrot-matrixrtc)   MatrixRTC session, membership and E2EE key logic
+├── bridges/    (mandelbrot-bridges)     Bridge (mautrix bridgev2) and Beeper protocol types and clients
 └── hooks/checks                          the pre-commit / CI check runner (separate crate)
 ```
 
@@ -76,6 +77,7 @@ then updates GObject properties, which the Blueprint UI binds to.
 | Polls (MSC3381) | `src/session_view/room_history/message_toolbar/create_poll_dialog.rs`, `src/session_view/room_history/message_row/poll.rs` |
 | Voice message recording (MSC3245) | `src/utils/media/audio_recorder.rs` |
 | Spaces navigation and hierarchy | `src/session/sidebar_data/space_{graph,list,item}.rs` (space graph, switcher, per-space filters), `src/session_view/sidebar/space_row.rs`, `src/session/space_hierarchy/`, `src/session_view/space_overview/`; design in [design/spaces-navigation.md](design/spaces-navigation.md) |
+| Bridges and Beeper ([design](design/bridges-and-beeper.md)) | `bridges/` (protocol crate), `src/session/room/bridge.rs` and `src/session/room/imp/bridge_sync.rs` (bridge info, room features, delivery status per room), `src/session/bridges/` (the session's bridges and provisioning access), `src/account_settings/bridges_page/` (Bridges page, login wizard, cookie login), `src/login/beeper_page.rs` (Beeper sign-in) |
 | Packaging | `org.tunaos.mandelbrot.json`, `build-aux/org.tunaos.mandelbrot.Devel.json`, `.github/workflows/publish-flatpak.yml` |
 
 ## UI layer

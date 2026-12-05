@@ -147,7 +147,7 @@ pub(crate) fn read_page_layouts(xml: &str, scale: (f64, f64)) -> Vec<PageLayout>
                     master: attr(&e, "decks:master"),
                     // Ids are stamped by the caller from the session space
                     // (DCK-005): 0 here means not assigned yet.
-                    layout: Layout { id: 0, name: display, kind, background: None, shapes: Vec::new(), placeholders: Vec::new() },
+                    layout: Layout { id: 0, name: display, kind, background: None, shapes: Vec::new(), placeholders: Vec::new(), show_master_shapes: true },
                 });
             }
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.name().as_ref() == "presentation:placeholder" => {

@@ -25,7 +25,7 @@ template $MessageStateStack: Adw.Bin {
     Gtk.StackPage {
       name: "warning";
 
-      child: Gtk.Image {
+      child: Gtk.Image warning_image {
         valign: center;
         icon-name: "warning-symbolic";
         tooltip-text: _("Temporary Error Sending Message");
@@ -39,7 +39,7 @@ template $MessageStateStack: Adw.Bin {
     Gtk.StackPage {
       name: "error";
 
-      child: Gtk.Image {
+      child: Gtk.Image error_image {
         valign: center;
         icon-name: "error-symbolic";
         tooltip-text: _("Message Cannot Be Sent");
@@ -62,6 +62,21 @@ template $MessageStateStack: Adw.Bin {
         styles [
           "success",
           "accent-circle",
+        ]
+      };
+    }
+
+    Gtk.StackPage {
+      name: "delivered";
+
+      child: Gtk.Image {
+        valign: center;
+        icon-name: "checkmark-symbolic";
+        // Translators: As in 'Message delivered to the recipient'.
+        tooltip-text: _("Delivered");
+
+        styles [
+          "dimmed",
         ]
       };
     }

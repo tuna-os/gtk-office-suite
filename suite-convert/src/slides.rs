@@ -639,7 +639,10 @@ pub fn render(deck: &Deck) -> Result<Rendered, String> {
             let id = slide.layout_id?;
             m.layouts.iter().find(|l| l.id == id)
         });
+        // A layout with `showMasterSp="0"` hides the master's decorations.
+        let show_master = layout.is_none_or(|l| l.show_master_shapes);
         let under = master
+            .filter(|_| show_master)
             .map(|m| m.shapes.iter())
             .into_iter()
             .flatten()

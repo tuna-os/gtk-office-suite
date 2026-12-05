@@ -19,21 +19,16 @@ use super::vcard::is_group_vcard;
 /// `--talk-name=org.gnome.evolution.dataserver.*` grant makes them visible),
 /// so query it first and keep the file scan as a fallback.
 fn bus_dest(prefix: &str) -> Option<String> {
-    let conn = zbus::blocking::Connection::session().ok()?;
-    let proxy = zbus::blocking::fdo::DBusProxy::new(&conn).ok()?;
-    let mut names: Vec<String> = proxy
-        .list_names()
-        .unwrap_or_default()
-        .iter()
-        .map(|n| n.as_str().to_string())
-        .collect();
-    names.extend(
-        proxy
-            .list_activatable_names()
-            .unwrap_or_default()
-            .iter()
-            .map(|n| n.as_str().to_string()),
-    );
+    let (listed, activatable) = zbus::block_on(async {
+        let conn = zbus::Connection::session().await.ok()?;
+        let proxy = zbus::fdo::DBusProxy::new(&conn).await.ok()?;
+        Some((
+            proxy.list_names().await.unwrap_or_default(),
+            proxy.list_activatable_names().await.unwrap_or_default(),
+        ))
+    })?;
+    let mut names: Vec<String> = listed.iter().map(|n| n.as_str().to_string()).collect();
+    names.extend(activatable.iter().map(|n| n.as_str().to_string()));
     // Highest interface version wins if several are present.
     names
         .into_iter()
@@ -119,7 +114,7 @@ pub(crate) const BOOK_IFACE: &str = "org.gnome.evolution.dataserver.AddressBook"
 
 /// Open a book by source UID; returns (bus_name, object_path) for the book.
 pub(crate) fn open_book(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     dest: &str,
     uid: &str,
 ) -> Result<(String, String), String> {
@@ -176,7 +171,7 @@ pub(crate) fn add_or_merge(book_uid: &str, name: &str, email: &str) -> Result<Ad
     }
 
     let dest = factory_dest().ok_or("Evolution Data Server is not available")?;
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
     let (bus, path) = open_book(&conn, &dest, book_uid)?;
 
     // 2. A contact with the same name in this book → merge the email into it.
@@ -244,21 +239,21 @@ pub(super) fn merge_target(vcards: &[String], name: &str) -> Option<String> {
 }
 
 pub(super) fn book_call<B>(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     bus: &str,
     path: &str,
     method: &str,
     body: &B,
 ) -> Result<zbus::Message, String>
 where
-    B: serde::Serialize + zbus::zvariant::DynamicType,
+    B: serde::Serialize + zbus::DynamicType,
 {
     conn.call_method(Some(bus), path, Some(BOOK_IFACE), method, body)
         .map_err(|e| e.to_string())
 }
 
 pub(super) fn book_get_uids(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     bus: &str,
     path: &str,
     query: &str,
@@ -269,7 +264,7 @@ pub(super) fn book_get_uids(
 }
 
 pub(super) fn book_get_contact(
-    conn: &zbus::blocking::Connection,
+    conn: &crate::dbus::Connection,
     bus: &str,
     path: &str,
     uid: &str,

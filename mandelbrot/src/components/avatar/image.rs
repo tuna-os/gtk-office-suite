@@ -5,8 +5,9 @@ use gtk::{
     subclass::prelude::*,
 };
 use ruma::{
-    OwnedMxcUri, api::client::media::get_content_thumbnail::v3::Method,
-    events::room::avatar::ImageInfo,
+    OwnedMxcUri,
+    api::client::media::get_content_thumbnail::v3::Method,
+    events::room::{EncryptedFile, MediaSource as CommonMediaSource, avatar::ImageInfo},
 };
 
 use crate::{
@@ -89,6 +90,9 @@ mod imp {
         uri_string: PhantomData<Option<String>>,
         /// Information about the avatar.
         info: RefCell<Option<ImageInfo>>,
+        /// The encrypted file of the avatar, for the rare avatars that are
+        /// encrypted (a bridge's per-message profile). Its URI is `uri`.
+        pub(super) encrypted_file: RefCell<Option<Box<EncryptedFile>>>,
         /// The source of the URI avatar.
         #[property(get, construct_only, builder(AvatarUriSource::default()))]
         uri_source: Cell<AvatarUriSource>,
@@ -123,6 +127,7 @@ mod imp {
                 uri: Default::default(),
                 uri_string: Default::default(),
                 info: Default::default(),
+                encrypted_file: Default::default(),
                 uri_source: Default::default(),
                 scale_factor: Cell::new(1),
                 small_paintable_ref: Default::default(),
@@ -397,13 +402,18 @@ mod imp {
             }
             .scale(scale_factor);
 
+            let encrypted = self
+                .encrypted_file
+                .borrow()
+                .clone()
+                .map(CommonMediaSource::Encrypted);
             let downloader = ThumbnailDownloader {
                 main: ImageSource {
-                    source: (&uri).into(),
+                    source: encrypted.as_ref().map_or_else(|| (&uri).into(), Into::into),
                     info: info.as_ref().map(Into::into),
                 },
-                // Avatars are not encrypted so we should always generate the thumbnail from the
-                // original.
+                // Avatars have no separate thumbnail: the homeserver thumbnails plain
+                // ones, and encrypted ones are downloaded and scaled here.
                 alt: None,
             };
             let settings = ThumbnailSettings {
@@ -459,6 +469,23 @@ impl AvatarImage {
             .build();
 
         obj.set_uri_and_info(uri, info);
+        obj
+    }
+
+    /// Construct a new `AvatarImage` for an encrypted avatar.
+    pub(crate) fn new_encrypted(
+        session: &Session,
+        uri_source: AvatarUriSource,
+        file: EncryptedFile,
+    ) -> Self {
+        let obj = glib::Object::builder::<Self>()
+            .property("session", session)
+            .property("uri-source", uri_source)
+            .build();
+
+        let uri = file.url.clone();
+        obj.imp().encrypted_file.replace(Some(Box::new(file)));
+        obj.set_uri_and_info(Some(uri), None);
         obj
     }
 
