@@ -73,6 +73,8 @@ pub enum MessageState {
     ///
     /// The message can only be cancelled.
     PermanentError,
+    /// The remote network confirmed delivery of the message.
+    Delivered,
     /// The message was edited.
     Edited,
 }
@@ -392,6 +394,8 @@ mod imp {
 
             if item.content().is_edited() {
                 MessageState::Edited
+            } else if self.bridge_status().is_some_and(|s| s.is_delivered()) {
+                MessageState::Delivered
             } else {
                 MessageState::None
             }

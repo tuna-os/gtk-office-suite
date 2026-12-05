@@ -434,6 +434,16 @@ pub struct MessageSendStatus {
 }
 
 impl MessageSendStatus {
+    /// Whether the message reached the remote network and, if the bridge
+    /// tracks per-user delivery, at least one user.
+    pub fn is_delivered(&self) -> bool {
+        matches!(self.status, MessageSendStatusKind::Success)
+            && self
+                .delivered_to_users
+                .as_ref()
+                .is_none_or(|u| !u.is_empty())
+    }
+
     /// A short, user-facing explanation of a failure.
     pub fn failure_text(&self) -> Option<String> {
         if !matches!(
@@ -721,6 +731,26 @@ mod tests {
         assert!(features.allows_reaction("👍\u{fe0f}"));
         assert!(features.allows_reaction("❤"));
         assert!(!same_reaction("👍", "👎"));
+    }
+
+    #[test]
+    fn message_send_status_is_delivered() {
+        let parse =
+            |v: serde_json::Value| -> MessageSendStatus { serde_json::from_value(v).unwrap() };
+        let rel = json!({"event_id": "$abc"});
+        assert!(parse(json!({"m.relates_to": rel, "status": "SUCCESS"})).is_delivered());
+        assert!(
+            parse(
+                json!({"m.relates_to": rel, "status": "SUCCESS", "delivered_to_users": ["@a:b.c"]})
+            )
+            .is_delivered()
+        );
+        assert!(
+            !parse(json!({"m.relates_to": rel, "status": "SUCCESS", "delivered_to_users": []}))
+                .is_delivered()
+        );
+        assert!(!parse(json!({"m.relates_to": rel, "status": "PENDING"})).is_delivered());
+        assert!(!parse(json!({"m.relates_to": rel, "status": "FAIL_PERMANENT"})).is_delivered());
     }
 
     #[test]
