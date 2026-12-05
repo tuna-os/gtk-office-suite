@@ -11,6 +11,9 @@
     "before 6am on monday"
   ],
   "prConcurrentLimit": 5,
+  "git-submodules": {
+    "enabled": true
+  },
   "lockFileMaintenance": {
     "enabled": true,
     "schedule": [
@@ -313,6 +316,18 @@
       "matchFileNames": [
         ".github/workflows/publish-mandelbrot.yml"
       ],
+      "automerge": false
+    },
+    {
+      "description": "Lifafa's two helper SDKs (lifafa/native/*, pinned in .gitmodules) are this organisation's own repositories, and a release of one can be a security fix that Lifafa does not ship until its submodule moves. Four such moves needed a hand-written finding (#2761). Each submodule's `branch` in .gitmodules names the release tag it sits on; that is what makes Renovate follow release tags and not the default branch (tests/test_matrix_sdk_pin.py checks it). A move is proposed when the SDK tags a release: outside the weekly window and the open pull request limit, which could hold a published fix back for a week or longer, and with no release-age wait, because a git tag carries no release date and a wait set anywhere would hold the update back for good. Never automerged: a release whose CHANGELOG lists a protocol change needs the matching change under lifafa/src/worker in the same commit (lifafa/fork/MAINTAINING.md), and no pull-request check builds the helpers (lifafa-flatpak.yml runs weekly, on a tag and by hand).",
+      "matchManagers": [
+        "git-submodules"
+      ],
+      "schedule": [
+        "at any time"
+      ],
+      "prConcurrentLimit": 0,
+      "minimumReleaseAge": null,
       "automerge": false
     }
   ]

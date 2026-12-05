@@ -158,6 +158,26 @@ diff since then to `lifafa/`.
   - A release whose `CHANGELOG.md` lists a protocol change needs the
     matching change in `src/worker/proton/wire.rs` in the same commit as the
     bump.
+- **Moving a helper to a new SDK release:** Renovate proposes the move when
+  an SDK tags a release (the `git-submodules` rule in the suite's
+  `renovate.json`). It can do so because each submodule's `branch` in the
+  root `.gitmodules` names the release tag the submodule is on. Renovate
+  opens the pull request at once and never merges it: read the SDK's
+  `CHANGELOG.md` for a protocol change first, and remember that no
+  pull-request check builds the helpers. To move one by hand, keep the tag
+  line and the commit together:
+
+  ```sh
+  git -C lifafa/native/proton-unofficial-sdk fetch --tags
+  git -C lifafa/native/proton-unofficial-sdk checkout v0.1.4
+  git submodule set-branch --branch v0.1.4 lifafa/native/proton-unofficial-sdk
+  git add .gitmodules lifafa/native/proton-unofficial-sdk
+  ```
+
+  `git submodule update --remote` does not work here, because the `branch`
+  is a tag. A submodule without a `branch` line makes Renovate propose the
+  newest commit of the SDK's default branch, which nobody released
+  (`tests/test_matrix_sdk_pin.py` fails first).
 - **Licence:** both helpers are GPL-3.0-or-later, compatible with Hylki's
   AGPL-3.0-or-later (see [HELPERS.md](HELPERS.md#licences)).
 - **Terms of service:** neither provider endorses third-party clients built
