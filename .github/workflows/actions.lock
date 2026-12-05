@@ -12,7 +12,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
         - 'dtolnay/rust-toolchain@master'
-        - 'embarkstudios/cargo-deny-action@v2.1.1'
+        - 'embarkstudios/cargo-deny-action@v2.1.4'
         - 'flatpak/flatpak-github-actions@v6.8'
         - 'swatinem/rust-cache@v2.9.3'
         - 'taiki-e/install-action@v2.90.11'
@@ -20,7 +20,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
         - 'dtolnay/rust-toolchain@master'
-        - 'embarkstudios/cargo-deny-action@v2.1.1'
+        - 'embarkstudios/cargo-deny-action@v2.1.4'
         - 'swatinem/rust-cache@v2.9.3'
         - 'taiki-e/install-action@v2.90.11'
     '.github/workflows/collab-letters-gui.yml':
@@ -72,11 +72,11 @@ workflows:
     '.github/workflows/lifafa.yml':
         - 'actions/checkout@v7.0.1'
         - 'dtolnay/rust-toolchain@master'
-        - 'embarkstudios/cargo-deny-action@v2.1.1'
+        - 'embarkstudios/cargo-deny-action@v2.1.4'
         - 'swatinem/rust-cache@v2.9.3'
     '.github/workflows/mandelbrot.yml':
         - 'actions/checkout@v7.0.1'
-        - 'embarkstudios/cargo-deny-action@v2.1.1'
+        - 'embarkstudios/cargo-deny-action@v2.1.4'
         - 'flatpak/flatpak-github-actions@v6.8'
     '.github/workflows/nightly.yml':
         - 'actions/checkout@v7.0.1'
@@ -199,9 +199,9 @@ dependencies:
         commit: 'sha1-df2a88e9fe4098bad09cb42c3dec7187f15861fc'
         owner_id: 1940490
         repo_id: 260749683
-    'embarkstudios/cargo-deny-action@v2.1.1':
-        ref: 'v2.1.1'
-        commit: 'sha1-3c6349835b2b7b196a839186cb8b78e02f7b5f25'
+    'embarkstudios/cargo-deny-action@v2.1.4':
+        ref: 'v2.1.4'
+        commit: 'sha1-81891abc19297b21343b15ef67dc61e4aea74fda'
         owner_id: 44887257
         repo_id: 228054692
     'flatpak/flatpak-github-actions@v6.8':
