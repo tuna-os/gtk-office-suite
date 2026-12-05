@@ -1097,6 +1097,94 @@ impl ChartSpec {
         }
     }
 
+    /// A column range `(first_row, col, last_row)` as the chart dialog shows
+    /// it: "B2:B10".
+    pub fn range_label(range: (usize, usize, usize)) -> String {
+        let (r0, c, r1) = range;
+        format!("{}{}:{}{}", col_label(c), r0 + 1, col_label(c), r1 + 1)
+    }
+
+    /// The column range `text` names ("B2:B10", top to bottom in one
+    /// column), or `None`: a series reads one column, as `ChartSeries` keeps
+    /// it, so a range across columns or upside down is not one.
+    pub fn parse_range(text: &str) -> Option<(usize, usize, usize)> {
+        let (a, b) = text.split_once(':')?;
+        let ((r0, c0), (r1, c1)) = (parse_cell_ref(a)?, parse_cell_ref(b)?);
+        (c0 == c1 && r0 <= r1).then_some((r0, c0, r1))
+    }
+
+    /// The series the chart holds, made explicit: a legacy chart's single
+    /// `cat`/`val` becomes its one series, so the editors below act on one
+    /// list, and the legacy mirror follows the first.
+    fn series_mut(&mut self) -> &mut Vec<ChartSeries> {
+        if self.series.is_empty() {
+            self.series = self.canonical_series();
+        }
+        &mut self.series
+    }
+
+    fn mirror_primary(&mut self) {
+        if let Some(first) = self.series.first() {
+            (self.cat, self.val) = (first.cat, first.val);
+        }
+    }
+
+    /// Rename series `i`; an empty name shows as LibreOffice shows an
+    /// untitled series ("Column B").
+    pub fn rename_series(&mut self, i: usize, name: &str) {
+        if let Some(s) = self.series_mut().get_mut(i) {
+            s.name = name.to_string();
+        }
+    }
+
+    /// Point series `i`'s values at the range `text` names; `false`, and no
+    /// change, when it names none (see `parse_range`).
+    pub fn set_series_values(&mut self, i: usize, text: &str) -> bool {
+        let Some(val) = Self::parse_range(text) else { return false };
+        let ok = self.series_mut().get_mut(i).map(|s| s.val = val).is_some();
+        self.mirror_primary();
+        ok
+    }
+
+    /// The categories every series is plotted against: the first series'
+    /// range, which the others share as Excel's category axis does.
+    pub fn categories_label(&self) -> String {
+        Self::range_label(self.primary_ranges().0)
+    }
+
+    /// Plot every series against the categories `text` names; `false`, and
+    /// no change, when it names no column range.
+    pub fn set_categories(&mut self, text: &str) -> bool {
+        let Some(cat) = Self::parse_range(text) else { return false };
+        for s in self.series_mut() {
+            s.cat = cat;
+        }
+        self.mirror_primary();
+        true
+    }
+
+    /// Add a series: the column right of the last one, over the same rows,
+    /// untitled. Returns its index.
+    pub fn add_series(&mut self) -> usize {
+        let series = self.series_mut();
+        let last = series.last().cloned().unwrap_or(ChartSeries { name: String::new(), cat: (0, 0, 0), val: (0, 1, 0), color: None });
+        let (r0, c, r1) = last.val;
+        series.push(ChartSeries { name: String::new(), cat: last.cat, val: (r0, (c + 1).min(SHEET_MAX_COLS - 1), r1), color: None });
+        self.mirror_primary();
+        self.series.len() - 1
+    }
+
+    /// Remove series `i`, keeping at least one: a chart plots something.
+    pub fn remove_series(&mut self, i: usize) -> bool {
+        let series = self.series_mut();
+        if series.len() < 2 || i >= series.len() {
+            return false;
+        }
+        series.remove(i);
+        self.mirror_primary();
+        true
+    }
+
     /// Whether this chart covers the centre of cell (`row`, `col`) on `sheet`.
     /// The chart is a rectangle of `width_px` by `height_px` hung from its
     /// anchor cell's top-left corner, so it covers whichever cells lie under
@@ -2692,6 +2780,50 @@ mod selection_tests {
         assert_eq!(st.count, 0);
         assert_eq!(st.sum, 0.0);
         assert_eq!(st.avg, 0.0);
+    }
+
+    /// The chart dialog's series rows (#1658): ranges read and written as
+    /// "B2:B4", renamed, re-ranged, added and removed series, the legacy
+    /// `cat`/`val` mirroring the first throughout.
+    #[test]
+    fn a_charts_series_are_edited_by_name_and_range() {
+        let mut chart = ChartSpec::single_series(ChartKind::Bar, "T".into(), (1, 0, 3), (1, 1, 3), (6, 0), 480.0, 280.0);
+        assert_eq!(ChartSpec::range_label((1, 1, 3)), "B2:B4");
+        assert_eq!(ChartSpec::parse_range("b2:B4"), Some((1, 1, 3)));
+        assert_eq!(ChartSpec::parse_range("B4:B2"), None, "upside down");
+        assert_eq!(ChartSpec::parse_range("B2:C4"), None, "across columns");
+        assert_eq!(ChartSpec::parse_range("B2"), None);
+
+        chart.rename_series(0, "Sales");
+        assert_eq!(chart.add_series(), 1);
+        assert_eq!(chart.series[1].val, (1, 2, 3), "the next column, over the same rows");
+        assert_eq!(chart.series[1].cat, (1, 0, 3));
+        chart.rename_series(1, "Plan");
+        assert!(chart.set_series_values(1, "D2:D4"));
+        assert!(!chart.set_series_values(1, "D2:E4"));
+        assert_eq!(chart.series[1].val, (1, 3, 3), "a bad range changes nothing");
+        assert!(chart.set_categories("A3:A5"));
+        assert!(chart.series.iter().all(|s| s.cat == (2, 0, 4)), "every series shares the categories");
+        assert_eq!(chart.categories_label(), "A3:A5");
+        assert_eq!((chart.cat, chart.val), ((2, 0, 4), (1, 1, 3)), "the legacy mirror follows the first series");
+
+        assert!(chart.remove_series(0));
+        assert_eq!(chart.series.len(), 1);
+        assert_eq!(chart.series[0].name, "Plan");
+        assert_eq!(chart.val, (1, 3, 3), "the mirror moves to the new first series");
+        assert!(!chart.remove_series(0), "a chart keeps one series");
+    }
+
+    /// A chart from before the series vector (empty `series`) is edited as
+    /// its one series, not beside it.
+    #[test]
+    fn a_legacy_charts_one_series_is_edited_in_place() {
+        let mut chart = ChartSpec::single_series(ChartKind::Line, String::new(), (0, 0, 2), (0, 1, 2), (4, 0), 480.0, 280.0);
+        chart.series.clear();
+        chart.rename_series(0, "Only");
+        assert_eq!(chart.series.len(), 1);
+        assert_eq!((chart.series[0].cat, chart.series[0].val), ((0, 0, 2), (0, 1, 2)));
+        assert_eq!(chart.series_name(), "Only");
     }
 
     #[test]

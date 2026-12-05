@@ -10549,6 +10549,63 @@ class TablesChartEditorSmoke(BaseGUITestCase):
         self.assertIn("Revenue", chart)
         self.assertIsNone(self.process.poll(), "tables crashed editing a chart")
 
+    def _saved_drawing(self):
+        import zipfile
+        try:
+            with zipfile.ZipFile(self._doc) as book:
+                names = [n for n in book.namelist() if n.startswith("xl/drawings/drawing")]
+                return book.read(names[0]).decode() if names else None
+        except (zipfile.BadZipFile, OSError):
+            return None
+
+    def test_a_series_is_added_named_and_ranged_by_hand(self):
+        """#1658: the dialog's Series rows. A chart of the Sales column alone
+        gets a second series added, named and pointed at the Plan column by
+        hand, its categories re-ranged and its placement moved; the save
+        carries each, and the insertion is one undo and one redo."""
+        from dogtail import rawinput
+        import subprocess
+
+        aid = "org.tunaos.tables"
+        self._fill_table()
+        self._go("A1:B4")  # one value column: one series
+        rawinput.keyCombo("Escape")
+        time.sleep(0.3)  # pacing: no state to wait on before the next input
+        subprocess.run(["gapplication", "action", aid, "insert-chart"])
+        insert = self._dialog_button("Insert")
+        self._dialog_button("Add Series").do_action(0)
+        self._type_into("Series 2 name", "Target")
+        self._type_into("Series 2 values", "C2:C4")
+        self._type_into("Categories", "A2:A4")
+        self._type_into("Placement (top-left cell)", "E2")
+        insert.do_action(0)
+        time.sleep(1.0)  # pacing: no state to wait on before the next input
+        rawinput.keyCombo("<Control>s")
+
+        chart = self.wait_until(self._saved_chart, lambda xml: bool(xml) and "Target" in xml, timeout=10.0,
+                                description="the hand-made series in the saved chart")
+        self.assertEqual(chart.count("<c:ser>"), 2, "the added series is saved beside the first")
+        self.assertIn("Sales", chart, "the first series keeps its header name")
+        self.assertIn("$C$2:$C$4", chart, "the second series reads the range typed for it")
+        self.assertIn("$A$2:$A$4", chart, "the categories are the range typed for them")
+        drawing = self.wait_until(self._saved_drawing, bool, timeout=10.0, description="the chart's drawing part")
+        self.assertIn("<xdr:from><xdr:col>4</xdr:col>", drawing, "the chart hangs from column E")
+        self.assertIn("<xdr:row>1</xdr:row>", drawing, "the chart hangs from row 2")
+
+        # The insertion is one step each way.
+        rawinput.keyCombo("<Control>z")
+        time.sleep(0.5)  # pacing: no state to wait on before the next input
+        rawinput.keyCombo("<Control>s")
+        self.wait_until(self._saved_chart, lambda xml: xml is None, timeout=10.0,
+                        description="no chart after one undo")
+        rawinput.keyCombo("<Control><Shift>z")
+        time.sleep(0.5)  # pacing: no state to wait on before the next input
+        rawinput.keyCombo("<Control>s")
+        chart = self.wait_until(self._saved_chart, lambda xml: bool(xml) and "Target" in xml, timeout=10.0,
+                                description="the chart back, series and all, after one redo")
+        self.assertEqual(chart.count("<c:ser>"), 2)
+        self.assertIsNone(self.process.poll(), "tables crashed editing a chart's series")
+
 
 class TablesPivotSmoke(TablesCellEntryMixin, BaseGUITestCase):
     """A pivot table made in the window (#1657): Insert Pivot Table over a
