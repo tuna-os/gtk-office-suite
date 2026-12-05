@@ -1092,15 +1092,11 @@ mod imp {
                 .iter()
                 .map(|member| member.user_id().to_owned())
                 .collect::<Vec<_>>();
-            let room_bot = self
-                .bridge
-                .borrow()
-                .as_ref()
-                .and_then(RoomBridge::info)
-                .map(|info| info.bridge_bot);
+            let info = self.bridge.borrow().as_ref().and_then(RoomBridge::info);
             let bridges = self.session.upgrade().map(|session| session.bridges());
-            let is_bot = |user: &UserId| {
-                room_bot.as_deref() == Some(user)
+            let is_bridge_account = |user: &UserId| {
+                info.as_ref()
+                    .is_some_and(|info| info.bridge_bot == user || info.is_own_ghost(user))
                     || bridges
                         .as_ref()
                         .is_some_and(|bridges| bridges.bridge(user).is_some())
@@ -1111,7 +1107,7 @@ mod imp {
                 &direct_targets,
                 &members,
                 bridge_dm,
-                is_bot,
+                is_bridge_account,
             )
         }
 

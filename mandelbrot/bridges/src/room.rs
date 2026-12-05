@@ -155,6 +155,27 @@ impl BridgeInfo {
         user.server_name() == self.bridge_bot.server_name()
     }
 
+    /// Whether `user` looks like the ghost of the account this chat is
+    /// received on (`fi.mau.receiver`), the user's own side of the network.
+    ///
+    /// A bridge that does not double puppet keeps that ghost in the room
+    /// next to the user. Ghost IDs end with the remote ID (`whatsapp_1555…`),
+    /// so this matches the end of the localpart, ignoring case. A remote ID
+    /// the bridge escapes in the localpart goes unrecognised, which only
+    /// leaves the ghost counted as a person.
+    pub fn is_own_ghost(&self, user: &UserId) -> bool {
+        let Some(receiver) = self.channel.receiver.as_deref().filter(|r| !r.is_empty()) else {
+            return false;
+        };
+        let localpart = user.localpart();
+        self.is_bridge_user(user)
+            && localpart.len() > receiver.len()
+            && localpart
+                .get(localpart.len() - receiver.len() - 1..)
+                .and_then(|tail| tail.strip_prefix('_'))
+                .is_some_and(|id| id.eq_ignore_ascii_case(receiver))
+    }
+
     /// Picks the bridge info to use from a room's bridge state events.
     ///
     /// A room can carry several (state key per bridge, and the same info under
@@ -172,8 +193,8 @@ impl BridgeInfo {
     }
 }
 
-/// The other person of a chat that is meant to be one to one, the bridges'
-/// bots not counted.
+/// The other person of a chat that is meant to be one to one, the bridge's
+/// own accounts not counted.
 ///
 /// A bridge keeps its bot in every room it bridges, so a chat with one
 /// person has three members, and a client that counts members (or names the
@@ -181,7 +202,9 @@ impl BridgeInfo {
 /// members, `direct_targets` the users `m.direct` lists for it, and
 /// `bridge_dm` whether the bridge says the chat is a DM
 /// ([`BridgeInfo::is_dm`]), which stands in for `m.direct` when no bridge
-/// wrote it. `is_bot` says whether a user is a bridge's bot.
+/// wrote it. `is_bridge_account` says whether a user is a bridge's bot or
+/// the ghost of the user's own account on the network
+/// ([`BridgeInfo::is_own_ghost`]).
 ///
 /// `None` when the room is not a DM, or has more than one other person. The
 /// target is kept when it is itself a bot: a chat with the bridge's bot is
@@ -191,18 +214,18 @@ pub fn dm_counterpart(
     direct_targets: &[OwnedUserId],
     members: &[OwnedUserId],
     bridge_dm: bool,
-    is_bot: impl Fn(&UserId) -> bool,
+    is_bridge_account: impl Fn(&UserId) -> bool,
 ) -> Option<OwnedUserId> {
     let mut others = members.iter().filter(|member| **member != own);
     match direct_targets {
         [] if !bridge_dm => None,
         [] => {
-            let mut people = others.filter(|member| !is_bot(member));
+            let mut people = others.filter(|member| !is_bridge_account(member));
             let person = people.next()?;
             people.next().is_none().then(|| person.clone())
         }
         [target] => others
-            .all(|member| member == target || is_bot(member))
+            .all(|member| member == target || is_bridge_account(member))
             .then(|| target.clone()),
         _ => None,
     }
@@ -919,6 +942,42 @@ mod tests {
         dm_counterpart(&own, &ids(targets), &ids(members), bridge_dm, |user| {
             user.localpart().ends_with("bot")
         })
+    }
+
+    #[test]
+    fn the_users_own_ghost_is_recognised_by_the_receiver() {
+        let info: BridgeInfo = serde_json::from_value(whatsapp_dm()).unwrap();
+        let user = |id: &str| UserId::parse(id).unwrap();
+        // The receiver is `15550199`.
+        assert!(info.is_own_ghost(&user("@whatsapp_15550199:example.org")));
+        assert!(!info.is_own_ghost(&user("@whatsapp_15550100:example.org")));
+        // Not the end of the ID, and not on the bridge's server.
+        assert!(!info.is_own_ghost(&user("@whatsapp_155501990:example.org")));
+        assert!(!info.is_own_ghost(&user("@whatsapp_15550199:elsewhere.example")));
+        assert!(!info.is_own_ghost(&user("@15550199:example.org")));
+        // No receiver, no own ghost.
+        let mut other = info.clone();
+        other.channel.receiver = None;
+        assert!(!other.is_own_ghost(&user("@whatsapp_15550199:example.org")));
+    }
+
+    #[test]
+    fn a_dm_with_the_users_own_ghost_is_still_a_dm() {
+        let own = UserId::parse("@me:example.org").unwrap();
+        let members = ids(&[
+            "@me:example.org",
+            "@whatsapp_15550199:example.org",
+            "@whatsapp_15550100:example.org",
+            "@whatsappbot:example.org",
+        ]);
+        let info: BridgeInfo = serde_json::from_value(whatsapp_dm()).unwrap();
+        let counterpart = dm_counterpart(&own, &[], &members, true, |user| {
+            info.bridge_bot == user || info.is_own_ghost(user)
+        });
+        assert_eq!(
+            counterpart,
+            UserId::parse("@whatsapp_15550100:example.org").ok()
+        );
     }
 
     #[test]
