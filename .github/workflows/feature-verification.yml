@@ -103,15 +103,22 @@ jobs:
         # $JOURNEY is deliberately unquoted: it is a pytest argument list.
         # It is passed through the environment rather than interpolated
         # into the script, so it cannot inject shell commands.
-        run: tests/gui/run_gui_tests.sh $JOURNEY
+        # --junitxml: each journey's final verdict, after teardown and
+        # cleanups, which the collector holds the clips to (#1809).
+        run: tests/gui/run_gui_tests.sh $JOURNEY --junitxml="$GITHUB_WORKSPACE/journeys-junit.xml"
 
       - name: Collect evidence
         if: always()
         env:
           JOURNEY: ${{ github.event.inputs.journey || 'test_smoke.py' }}
         run: |
+          # The final JUnit result is authoritative: a clip whose sidecar
+          # disagrees with it, or has none, is never reported as a pass. A
+          # run that died before pytest wrote the file is reported as
+          # unverified (the collector cannot read it), never as passed.
           python3 tests/gui/collect_evidence.py tests/gui/videos \
-            --out evidence --title "Feature verification: $JOURNEY"
+            --out evidence --title "Feature verification: $JOURNEY" \
+            --junit journeys-junit.xml
 
       - name: Upload evidence
         if: always()
