@@ -15,7 +15,7 @@ use crate::worker::tuta::ops::{
     emit_folder, tuta_move_ids, tuta_move_uids, tuta_resolve, tuta_set_seen,
 };
 use crate::worker::tuta::wire::{delete_draft, delete_ids, import, sync};
-use crate::worker::WorkerEvent;
+use crate::worker::{MailFlag, WorkerEvent};
 
 impl<E: Fn(WorkerEvent)> TutaWorker<E> {
     /// Mark a message read or unread. The cache follows the helper's
@@ -35,6 +35,48 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         )
         .await;
         emit(WorkerEvent::SeenSettled { path, uid });
+    }
+
+    /// A chunk of a sweeping read or star change. Read state goes to the
+    /// helper in one batch and the cache follows what it applied; Tuta
+    /// has no star, so that is kept here only, as one message's is.
+    pub(super) async fn on_set_flags(
+        &mut self,
+        path: String,
+        uids: Vec<u32>,
+        flag: MailFlag,
+        on: bool,
+    ) {
+        let account_id = self.account_id;
+        let emit = &self.emit;
+        let ok = match flag {
+            MailFlag::Seen => {
+                let applied = tuta_set_seen(
+                    &self.account,
+                    account_id,
+                    &mut self.state,
+                    &path,
+                    &uids,
+                    on,
+                    self.cache.as_ref(),
+                    emit,
+                )
+                .await;
+                applied.len() == uids.len()
+            }
+            MailFlag::Flagged => {
+                if let Some(c) = self.cache.as_ref() {
+                    c.set_flag_many(account_id, &path, &uids, flag, on);
+                }
+                true
+            }
+        };
+        emit(WorkerEvent::FlagsSettled {
+            path,
+            uids,
+            flag,
+            ok,
+        });
     }
 
     /// Mark every message the cache has in a folder read, in the helper's
@@ -67,6 +109,7 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         emit(WorkerEvent::FolderUnread {
             folder_id,
             unread: (unread.len() - applied.len()) as u32,
+            total: None,
         });
     }
 

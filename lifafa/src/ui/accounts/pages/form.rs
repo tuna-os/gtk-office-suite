@@ -1,5 +1,6 @@
 //! The account editor's form: the account and its servers, appearance,
-//! aliases, signatures, syncing, Microsoft 365, folders and OpenPGP.
+//! aliases, signatures, syncing, Microsoft 365, folders, and OpenPGP and
+//! S/MIME (`encryption`).
 //! Filled and read by `form`, wired by `setup`.
 
 use adw::prelude::*;
@@ -8,6 +9,8 @@ use crate::relm::prelude::*;
 use super::super::form::{REPLY_COPIES_HINT, SENT_COPY_HINT};
 use super::super::{AccountsInput, AccountsWindow};
 use crate::i18n::i18n;
+
+mod encryption;
 
 /// The page, and the widgets on it that the panel reaches later.
 #[derive(Debug)]
@@ -72,6 +75,7 @@ pub(in crate::ui::accounts) struct EditorForm {
     pub(in crate::ui::accounts) signatures_group: adw::PreferencesGroup,
     pub(in crate::ui::accounts) syncing_group: adw::PreferencesGroup,
     pub(in crate::ui::accounts) openpgp_group: adw::PreferencesGroup,
+    pub(in crate::ui::accounts) smime_group: adw::PreferencesGroup,
     pub(in crate::ui::accounts) sig_choice_row: adw::ComboRow,
     pub(in crate::ui::accounts) sig_name_row: adw::EntryRow,
     pub(in crate::ui::accounts) sig_sender_row: adw::EntryRow,
@@ -108,11 +112,15 @@ pub(in crate::ui::accounts) struct EditorForm {
     pub(in crate::ui::accounts) hide_subject_row: adw::SwitchRow,
     pub(in crate::ui::accounts) tuta_group: adw::PreferencesGroup,
     pub(in crate::ui::accounts) confidential_default_row: adw::SwitchRow,
+    pub(in crate::ui::accounts) autocrypt_row: adw::SwitchRow,
+    pub(in crate::ui::accounts) autocrypt_mutual_row: adw::SwitchRow,
+    pub(in crate::ui::accounts) smime_sign_row: adw::SwitchRow,
     pub(in crate::ui::accounts) keyring_note: gtk::Label,
 }
 
 impl EditorForm {
     pub(in crate::ui::accounts) fn build(sender: &ComponentSender<AccountsWindow>) -> Self {
+        let encryption = encryption::Encryption::build();
         let page = adw::PreferencesPage::default();
         // GNOME Online Accounts owns this account's servers and
         // credentials; Hylki only mirrors them. Saying so where
@@ -136,7 +144,7 @@ impl EditorForm {
         goa_banner.set_visible(false);
         goa_banner.set_title(&i18n("GNOME Online Account"));
         let goa_enabled_row = adw::SwitchRow::default();
-        goa_enabled_row.set_title(&i18n("Show in Hylki"));
+        goa_enabled_row.set_title(&i18n("Use this account"));
         goa_enabled_row.set_subtitle(&i18n(
             "Off returns it to the import list. It stays in GNOME Online Accounts.",
         ));
@@ -209,14 +217,14 @@ impl EditorForm {
         }
         preferences_group_5.add(&provider_row);
         let name_row = adw::EntryRow::default();
-        name_row.set_title(&i18n("Display Name"));
+        name_row.set_title(&i18n("Display name"));
         preferences_group_5.add(&name_row);
         let email_row = adw::EntryRow::default();
-        email_row.set_title(&i18n("Email Address"));
+        email_row.set_title(&i18n("Email address"));
         email_row.set_input_purpose(gtk::InputPurpose::Email);
         preferences_group_5.add(&email_row);
         let protocol_row = adw::ComboRow::default();
-        protocol_row.set_title(&i18n("Incoming Protocol"));
+        protocol_row.set_title(&i18n("Incoming protocol"));
         {
             let sender = sender.clone();
             protocol_row
@@ -224,17 +232,17 @@ impl EditorForm {
         }
         preferences_group_5.add(&protocol_row);
         let host_row = adw::EntryRow::default();
-        host_row.set_title(&i18n("Incoming Server"));
+        host_row.set_title(&i18n("Incoming server"));
         preferences_group_5.add(&host_row);
         let port_row = adw::EntryRow::default();
         port_row.set_title(&i18n("Port (IMAP 993 / POP3 995)"));
         port_row.set_input_purpose(gtk::InputPurpose::Digits);
         preferences_group_5.add(&port_row);
         let smtp_row = adw::EntryRow::default();
-        smtp_row.set_title(&i18n("SMTP Server (optional)"));
+        smtp_row.set_title(&i18n("SMTP server (optional)"));
         preferences_group_5.add(&smtp_row);
         let smtp_port_row = adw::EntryRow::default();
-        smtp_port_row.set_title(&i18n("SMTP Port (default 587)"));
+        smtp_port_row.set_title(&i18n("SMTP port (default 587)"));
         smtp_port_row.set_input_purpose(gtk::InputPurpose::Digits);
         preferences_group_5.add(&smtp_port_row);
         let user_row = adw::EntryRow::default();
@@ -409,10 +417,10 @@ impl EditorForm {
         smtp_separate_row.set_subtitle(&i18n("Off uses the credentials above."));
         preferences_group_5.add(&smtp_separate_row);
         let smtp_user_row = adw::EntryRow::default();
-        smtp_user_row.set_title(&i18n("SMTP Username"));
+        smtp_user_row.set_title(&i18n("SMTP username"));
         preferences_group_5.add(&smtp_user_row);
         let smtp_pass_row = adw::PasswordEntryRow::default();
-        smtp_pass_row.set_title(&i18n("SMTP Password"));
+        smtp_pass_row.set_title(&i18n("SMTP password"));
         preferences_group_5.add(&smtp_pass_row);
         let tls_mismatch_row = adw::SwitchRow::default();
         tls_mismatch_row.set_title(&i18n("Accept a certificate for another name"));
@@ -548,16 +556,6 @@ impl EditorForm {
         let emoji_btn = gtk::MenuButton::default();
         emoji_btn.set_valign(gtk::Align::Center);
         emoji_btn.set_label(&i18n("Choose…"));
-        let emoji_chooser_16 = gtk::EmojiChooser::default();
-        {
-            let sender = sender.clone();
-            emoji_chooser_16.connect_emoji_picked(move |_, text| {
-                sender
-                    .input_sender()
-                    .emit(AccountsInput::SetEmoji(text.to_string()));
-            });
-        }
-        emoji_btn.set_popover(Some(&emoji_chooser_16));
         emoji_row.add_suffix(&emoji_btn);
         let emoji_clear_btn = gtk::Button::default();
         emoji_clear_btn.set_valign(gtk::Align::Center);
@@ -598,9 +596,6 @@ impl EditorForm {
         // would rewrite the sender — through its own.
         let aliases_group = adw::PreferencesGroup::default();
         aliases_group.set_title(&i18n("Send-as aliases"));
-        aliases_group.set_description(Some(
-            i18n("Extra names and addresses this account can send as.").as_str(),
-        ));
         // At the header's end, styled like the Add
         // Filter…, Add Tag… and cloud Add Account…
         // buttons.
@@ -633,10 +628,6 @@ impl EditorForm {
         page.add(&aliases_group);
         let signatures_group = adw::PreferencesGroup::default();
         signatures_group.set_title(&i18n("Signatures"));
-        signatures_group.set_description(Some(
-                        i18n("With more than one, the composer's signature button allows you to pick between them.")
-                            .as_str()
-                    ));
         // A designed signature usually exists as HTML
         // already (#120): bring it in from its file.
         // Its source is edited in place, from the
@@ -686,7 +677,7 @@ impl EditorForm {
         let button_23 = gtk::Button::default();
         button_23.set_icon_name("user-trash-symbolic");
         button_23.set_valign(gtk::Align::Center);
-        button_23.set_tooltip_text(Some(&i18n("Delete Signature")));
+        button_23.set_tooltip_text(Some(&i18n("Delete signature")));
         button_23.add_css_class("flat");
         {
             let sender = sender.clone();
@@ -697,7 +688,7 @@ impl EditorForm {
         let sig_sender_row = adw::EntryRow::default();
         sig_sender_row.set_title(&i18n("Sender name"));
         sig_sender_row.set_tooltip_text(Some(&i18n(
-            "Replaces the account's name in From. Aliases keep their own.",
+            "Replaces the account’s name in From. Aliases keep their own.",
         )));
         {
             let sender = sender.clone();
@@ -740,7 +731,7 @@ impl EditorForm {
         let clean_lists_row = adw::ComboRow::default();
         clean_lists_row.set_title(&i18n("Move list mail to Trash"));
         clean_lists_row.set_subtitle(&i18n(
-            "Inbox mail with an unsubscribe link older than this gets trashed unless it's starred.",
+            "Inbox mail with an unsubscribe link older than this gets trashed unless it is starred.",
         ));
         syncing_group.add(&clean_lists_row);
         // Mail downloaded ahead of being opened (#536).
@@ -755,7 +746,7 @@ impl EditorForm {
         // Every message copied to On This Computer (#552).
         let copy_local_row = adw::SwitchRow::default();
         copy_local_row.set_title(&i18n("Copy mail to On This Computer"));
-        copy_local_row.set_subtitle(&i18n("Downloads copies of every message from every folder of this account to this computer (except Trash, Junk and Drafts) and stores them in On This Computer."));
+        copy_local_row.set_subtitle(&i18n("Leaves out Trash, Junk and Drafts."));
         syncing_group.add(&copy_local_row);
         page.add(&syncing_group);
         // On This Computer only (#552): mail from another
@@ -769,7 +760,7 @@ impl EditorForm {
         let action_row_24 = adw::ActionRow::default();
         action_row_24.set_title(&i18n("Maildir folders"));
         action_row_24.set_subtitle(&i18n(
-            "Evolution's On This Computer, Dovecot and other Maildir trees.",
+            "Evolution’s On This Computer, Dovecot and other Maildir trees.",
         ));
         let button_25 = gtk::Button::default();
         button_25.set_label(&i18n("Choose…"));
@@ -782,7 +773,7 @@ impl EditorForm {
         import_group.add(&action_row_24);
         let action_row_26 = adw::ActionRow::default();
         action_row_26.set_title(&i18n("Mbox files"));
-        action_row_26.set_subtitle(&i18n("Thunderbird's folders and other mbox files."));
+        action_row_26.set_subtitle(&i18n("Thunderbird’s folders and other mbox files."));
         let button_27 = gtk::Button::default();
         button_27.set_label(&i18n("Choose…"));
         button_27.set_valign(gtk::Align::Center);
@@ -817,13 +808,13 @@ impl EditorForm {
         let directory_only_row = adw::SwitchRow::default();
         directory_only_row.set_title(&i18n("Suggest only from this account"));
         directory_only_row.set_subtitle(&i18n(
-            "Suggestions come from the directory and this account's mail only.",
+            "Suggestions come from the directory and this account’s mail only.",
         ));
         graph_group.add(&directory_only_row);
         let graph_labels_row = adw::SwitchRow::default();
         graph_labels_row.set_title(&i18n("Show sensitivity label names"));
         graph_labels_row.set_subtitle(&i18n(
-            "Shows a label's name when a message gives only its ID.",
+            "Shows a label’s name when a message gives only its ID.",
         ));
         {
             let sender = sender.clone();
@@ -846,7 +837,7 @@ impl EditorForm {
         page.add(&graph_group);
         // Its own folder order, or Settings → Sidebar's.
         let preferences_group_28 = adw::PreferencesGroup::default();
-        preferences_group_28.set_title(&i18n("Folder Order"));
+        preferences_group_28.set_title(&i18n("Folder order"));
         preferences_group_28.set_description(Some(
             i18n("Also in the right-click menu of its Folders heading.").as_str(),
         ));
@@ -866,7 +857,7 @@ impl EditorForm {
         let preferences_group_29 = adw::PreferencesGroup::default();
         preferences_group_29.set_title(&i18n("Special Folders"));
         preferences_group_29.set_description(Some(
-                        i18n("Follows the server's own markings unless you pick a folder. Nothing already on the server moves.").as_str()
+                        i18n("Follows the server’s own markings unless you pick a folder. Nothing already on the server moves.").as_str()
                     ));
         let folder_sent_row = adw::ComboRow::default();
         folder_sent_row.set_title(&i18n("Sent"));
@@ -946,32 +937,9 @@ impl EditorForm {
         hidden_empty.set_xalign(0.0);
         hidden_group.add(&hidden_empty);
         page.add(&hidden_group);
-        // OpenPGP (#133): which of the user's keys this
-        // account signs and decrypts with.
-        let openpgp_group = adw::PreferencesGroup::default();
-        openpgp_group.set_title(&i18n("OpenPGP"));
-        openpgp_group.set_description(Some(
-            i18n("Keys are managed under OpenPGP in the sidebar.").as_str(),
-        ));
-        let pgp_key_row = adw::ComboRow::default();
-        pgp_key_row.set_title(&i18n("Key"));
-        pgp_key_row.set_subtitle(&i18n("Automatic uses the key whose address matches."));
-        openpgp_group.add(&pgp_key_row);
-        // For an account whose mail is always signed
-        // (#267): the composer's toggle starts on,
-        // and still turns it off for one message.
-        let sign_default_row = adw::SwitchRow::default();
-        sign_default_row.set_title(&i18n("Sign messages by default"));
-        openpgp_group.add(&sign_default_row);
-        // Protected headers (#493): on, an encrypted
-        // message says "..." where its subject would be.
-        let hide_subject_row = adw::SwitchRow::default();
-        hide_subject_row.set_title(&i18n("Hide the subject of encrypted mail"));
-        hide_subject_row.set_subtitle(&i18n(
-            "Only the recipients see the subject. Others see \"...\".",
-        ));
-        openpgp_group.add(&hide_subject_row);
-        page.add(&openpgp_group);
+        // OpenPGP and S/MIME, built in `encryption`.
+        page.add(&encryption.openpgp_group);
+        page.add(&encryption.smime_group);
         // Tuta's confidential mail: end-to-end encrypted, with a
         // password for each recipient outside Tuta. Shown for a
         // Tuta account only (see `apply_protocol`).
@@ -1000,6 +968,13 @@ impl EditorForm {
         ));
         preferences_group_30.add(&keyring_note);
         page.add(&preferences_group_30);
+        // Made when first opened, not with the form: a chooser draws every
+        // emoji there is, and held about 190 MB from the moment the Settings
+        // window was built, whether or not anyone opened it.
+        let emoji_sender = sender.input_sender().clone();
+        crate::ui::emoji::lazy_button(&emoji_btn, move |emoji| {
+            emoji_sender.emit(AccountsInput::SetEmoji(emoji.to_string()));
+        });
         Self {
             page,
             provider_mark,
@@ -1057,7 +1032,8 @@ impl EditorForm {
             aliases_list,
             signatures_group,
             syncing_group,
-            openpgp_group,
+            openpgp_group: encryption.openpgp_group,
+            smime_group: encryption.smime_group,
             sig_choice_row,
             sig_name_row,
             sig_sender_row,
@@ -1089,9 +1065,12 @@ impl EditorForm {
             folder_snoozed_row,
             hidden_list,
             hidden_empty,
-            pgp_key_row,
-            sign_default_row,
-            hide_subject_row,
+            pgp_key_row: encryption.pgp_key_row,
+            sign_default_row: encryption.sign_default_row,
+            hide_subject_row: encryption.hide_subject_row,
+            autocrypt_row: encryption.autocrypt_row,
+            autocrypt_mutual_row: encryption.autocrypt_mutual_row,
+            smime_sign_row: encryption.smime_sign_row,
             tuta_group,
             confidential_default_row,
             keyring_note,

@@ -217,6 +217,19 @@ impl<E: Emit> ImapWorker<E> {
                 folder_id: *folder_id,
             });
         }
+        // A sweep's chunk not stored: the app stops the sweep rather than
+        // wait on it for ever.
+        if let MailRequest::SetFlags {
+            path, uids, flag, ..
+        } = &req
+        {
+            emit(WorkerEvent::FlagsSettled {
+                path: path.clone(),
+                uids: uids.clone(),
+                flag: *flag,
+                ok: false,
+            });
+        }
         // A message sent or scheduled with the server out of reach
         // waits in the Outbox; dropped here it was lost (#442).
         if let MailRequest::Send {
@@ -285,7 +298,11 @@ impl<E: Emit> ImapWorker<E> {
                 uid,
             } => self.on_load_body(message_id, path, uid).await,
             MailRequest::LoadBodies { path, .. } => self.on_load_bodies(path, pending_bodies).await,
-            MailRequest::LoadSource { path, uid, .. } => self.on_load_source(path, uid).await,
+            MailRequest::LoadSource {
+                message_id,
+                path,
+                uid,
+            } => self.on_load_source(message_id, path, uid).await,
             MailRequest::LoadAttachments {
                 message_id,
                 path,
@@ -293,6 +310,12 @@ impl<E: Emit> ImapWorker<E> {
                 download: _,
             } => self.on_load_attachments(message_id, path, uid).await,
             MailRequest::SetSeen { path, uid, seen } => self.on_set_seen(path, uid, seen).await,
+            MailRequest::SetFlags {
+                path,
+                uids,
+                flag,
+                on,
+            } => self.on_set_flags(path, uids, flag, on).await,
             MailRequest::SetFlagged { path, uid, flagged } => {
                 self.on_set_flagged(path, uid, flagged).await
             }
@@ -325,8 +348,11 @@ impl<E: Emit> ImapWorker<E> {
                 self.on_mark_ham_many(path, uids, dest).await
             }
             MailRequest::ExportRaw {
-                token, path, uid, ..
-            } => self.on_export_raw(token, path, uid).await,
+                token,
+                path,
+                uid,
+                for_reader,
+            } => self.on_export_raw(token, path, uid, for_reader).await,
             MailRequest::ImportRaw {
                 token,
                 path,
@@ -356,6 +382,7 @@ impl<E: Emit> ImapWorker<E> {
             }
             MailRequest::FindKeywords => self.on_find_keywords().await,
             MailRequest::Quota => self.on_quota().await,
+            MailRequest::CountFolder { path } => self.on_count_folder(path).await,
             // Only On This Computer imports mail (#552).
             MailRequest::ImportMail { .. } => After::Done,
             MailRequest::RefreshKeywords { keywords } => self.on_refresh_keywords(keywords).await,

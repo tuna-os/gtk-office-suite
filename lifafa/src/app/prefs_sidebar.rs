@@ -3,7 +3,6 @@
 use adw::prelude::*;
 use relm4::prelude::*;
 
-use crate::ui::contacts_page::ContactsPageInput;
 use crate::ui::preferences::{PrefInput, PrefOutput};
 
 use super::model::AppModel;
@@ -39,6 +38,12 @@ impl AppModel {
                 }
             }
 
+            PrefOutput::SetMessageTotals(on) => {
+                if pref!(self.message_totals = on) {
+                    self.rebuild_sidebar();
+                }
+            }
+
             PrefOutput::SetRailDots(on) => {
                 if pref!(self.rail_dots = on) {
                     self.rebuild_sidebar();
@@ -60,6 +65,14 @@ impl AppModel {
                 }
             }
 
+            PrefOutput::SetUnifiedEnabled(on) => {
+                if pref!(self.unified_enabled = on) {
+                    // Rebuilds the sidebar with or without the unified
+                    // section; one of its views left open moves to an inbox.
+                    self.rebuild_sidebar();
+                }
+            }
+
             PrefOutput::SetUnifiedChips(chips) => {
                 if pref!(self.unified_chips = chips) {
                     self.rebuild_sidebar();
@@ -69,6 +82,21 @@ impl AppModel {
             PrefOutput::SetUnifiedKinds(kinds) => {
                 if pref!(self.unified_kinds = kinds) {
                     self.rebuild_sidebar();
+                }
+            }
+
+            PrefOutput::SetAccountRail(on) => self.on_account_rail_pref(on),
+
+            PrefOutput::SetComposeButton(on) => {
+                if pref!(self.compose_button = on) {
+                    self.rebuild_sidebar();
+                }
+                // The menu item and the Settings switch stay in step.
+                if self.compose_button_action.state().and_then(|v| v.get::<bool>()) != Some(on) {
+                    self.compose_button_action.set_state(&on.to_variant());
+                }
+                if let Some(p) = &self.prefs {
+                    p.emit(PrefInput::SetComposeButton(on));
                 }
             }
 
@@ -90,37 +118,26 @@ impl AppModel {
                 }
             }
 
-            PrefOutput::SetSectionStyle(style) => {
-                if pref!(self.section_style = style) {
+            PrefOutput::SetFavoritesEnabled(on) => {
+                if pref!(self.favorites_enabled = on) {
                     self.rebuild_sidebar();
                 }
             }
 
-            PrefOutput::SetFilteredPlacement(p) => {
-                if pref!(self.filtered_placement = p) {
+            PrefOutput::SetFiltersEnabled(on) => {
+                if pref!(self.filters_enabled = on) {
                     self.rebuild_sidebar();
                 }
             }
 
-            PrefOutput::SetTagsPlacement(p) => {
-                if pref!(self.tags_placement = p) {
+            PrefOutput::SetTagsEnabled(on) => {
+                if pref!(self.tags_enabled = on) {
                     self.rebuild_sidebar();
                 }
             }
 
-            PrefOutput::SetFavoritesPlacement(p) => {
-                if pref!(self.favorites_placement = p) {
-                    self.rebuild_sidebar();
-                }
-            }
-
-            PrefOutput::SetContactsPlacement(p) => {
-                if pref!(self.contacts_placement = p) {
-                    // Without its books under it in the sidebar, Contacts
-                    // picks them itself.
-                    self.contacts_page.emit(ContactsPageInput::SetBookPicker(
-                        !self.contacts_placement_now().shown(),
-                    ));
+            PrefOutput::SetContactsEnabled(on) => {
+                if pref!(self.contacts_enabled = on) {
                     self.rebuild_sidebar();
                 }
             }

@@ -1,6 +1,6 @@
 //! The tray icon and its menu, and the launcher badge.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use adw::prelude::*;
 use crate::relm::prelude::*;
@@ -95,6 +95,7 @@ impl AppModel {
         let fresh = self.seen_counts.then(|| self.fresh_unread());
         self.sidebars_emit(SidebarInput::SetUnread {
             folders,
+            totals: self.folder_totals(),
             unified: self.unified_inboxes_unread(),
             fresh,
         });
@@ -112,6 +113,24 @@ impl AppModel {
         }
         self.push_launcher_count();
         self.push_tray_mail();
+    }
+
+    /// Each folder's message total (#720), while the sidebar shows them.
+    fn folder_totals(&self) -> HashMap<(u32, u32), u32> {
+        if !self.message_totals_now() {
+            return HashMap::new();
+        }
+        self.folders
+            .iter()
+            .flat_map(|(a, fs)| {
+                fs.iter().map(move |f| {
+                    (
+                        (*a, f.id),
+                        f.total.saturating_add(self.arriving_in(*a, &f.path)),
+                    )
+                })
+            })
+            .collect()
     }
 
     /// The launcher icon's badge (#271): the same inboxes total as the tray
@@ -168,7 +187,7 @@ impl AppModel {
     /// stuck app. It has no way to close — the app quits from under it.
     #[allow(deprecated)] // adw::MessageDialog: AlertDialog would change how it looks
     fn show_restarting_dialog(&self) {
-        let dialog = adw::MessageDialog::new(
+        let dialog = crate::ui::dialog::message_dialog(
             Some(&self.icon_dialog_parent()),
             Some(i18n("Restarting Hylki").as_str()),
             Some(
@@ -195,11 +214,11 @@ impl AppModel {
     /// came from.
     #[allow(deprecated)] // adw::MessageDialog: AlertDialog would change how it looks
     pub(super) fn offer_restart_for_icon(&self, sender: &ComponentSender<Self>) {
-        let dialog = adw::MessageDialog::new(
+        let dialog = crate::ui::dialog::message_dialog(
             Some(&self.icon_dialog_parent()),
-            Some(i18n("Restart to finish switching icons?").as_str()),
+            Some(i18n("Restart to Finish Switching Icons?").as_str()),
             Some(
-                i18n("The dock and Hylki's own windows keep the old icon until Hylki restarts.")
+                i18n("The dock and the app’s own windows keep the old icon until it restarts.")
                     .as_str(),
             ),
         );
@@ -260,7 +279,7 @@ impl AppModel {
             .into_iter()
             .take(indicator::MAIL_LIMIT)
             .map(|(a, m)| {
-                let sender = crate::contacts::shown_name_or_addr(&m.from_name, &m.from_addr);
+                let sender = m.shown_from_name_or_addr();
                 let mut heading = indicator::clip(&sender, 40);
                 if several {
                     heading.push_str(" · ");
@@ -270,10 +289,11 @@ impl AppModel {
                     heading.push_str(" · ");
                     heading.push_str(&m.date);
                 }
-                let texture = match crate::services::avatar::lookup(&m.from_addr, self.gravatar) {
-                    crate::services::avatar::CacheLookup::Texture(t) => Some(t),
-                    _ => None,
-                };
+                let texture =
+                    match crate::services::avatar::lookup(&m.face_addr(), self.gravatar) {
+                        crate::services::avatar::CacheLookup::Texture(t) => Some(t),
+                        _ => None,
+                    };
                 indicator::TrayMail {
                     account_id: m.account_id,
                     folder_id: m.folder_id,
@@ -281,7 +301,11 @@ impl AppModel {
                     heading,
                     subject: indicator::clip(&m.subject, 60),
                     preview: indicator::clip(&m.preview, 70),
-                    icon: indicator::sender_icon(&m.shown_from_name(), &m.from_addr, texture),
+                    icon: indicator::sender_icon(
+                        &m.shown_from_name(),
+                        &m.face_addr(),
+                        texture,
+                    ),
                 }
             })
             .collect()
@@ -353,8 +377,7 @@ impl AppModel {
                     tracing::warn!("restart helper failed: {e}");
                     self.restart_pending = false;
                     self.notice_error(i18n(
-                        "Couldn't restart automatically — quit and reopen Hylki \
-                               to finish switching the icon.",
+                        "Could not restart automatically. Quit and reopen Hylki to finish switching the icon.",
                     ));
                 }
             },

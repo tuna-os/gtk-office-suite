@@ -12,7 +12,7 @@ impl AccountsWindow {
         if let Some(i) = self.editing {
             // Same un-import semantics as the list toggle; the editor
             // page closes since its account is no longer in Hylki.
-            if !enabled && self.accounts.get(i).is_some_and(|a| a.goa_id.is_some()) {
+            if !enabled && self.accounts.get(i).is_some_and(AccountConfig::from_goa_list) {
                 self.unimport_goa(i, widgets, &sender);
                 widgets.nav.pop();
                 return;
@@ -47,7 +47,17 @@ impl AccountsWindow {
         widgets: &AccountsWindowWidgets,
         sender: ComponentSender<Self>,
     ) {
-        widgets.form.host_row.remove_css_class("error");
+        let form = &widgets.form;
+        let checked: [&gtk::Widget; 5] = [
+            form.host_row.upcast_ref(),
+            form.user_row.upcast_ref(),
+            form.pass_row.upcast_ref(),
+            form.smtp_user_row.upcast_ref(),
+            form.smtp_pass_row.upcast_ref(),
+        ];
+        for row in checked {
+            row.remove_css_class("error");
+        }
         let mut account = read_account(widgets, self.saved_emoji(), self.saved_avatar());
         account.aliases = self.alias_edits.clone();
         account.hidden_folders = self.hidden_edits.clone();
@@ -107,17 +117,34 @@ impl AccountsWindow {
         let is_goa_edit = account.goa_id.is_some() || account.is_local();
         // A Tuta or Proton account has no servers or username, and was
         // checked above.
-        if !is_goa_edit
-            && !account.protocol.uses_helper()
-            && (account.imap_host.is_empty()
-                || account.username.is_empty()
-                || !password_ok
-                || !oauth_ready
-                || (account.smtp_separate
-                    && (account.smtp_username.is_empty() || account.smtp_password.is_empty())))
-        {
-            widgets.form.host_row.add_css_class("error");
-            return;
+        if !is_goa_edit && !account.protocol.uses_helper() {
+            // Each empty field is marked on its own row (#716): marking
+            // only the server made a missing password look like a wrong
+            // host name.
+            let smtp = account.smtp_separate;
+            let missing: [(bool, &gtk::Widget); 5] = [
+                (account.imap_host.is_empty(), form.host_row.upcast_ref()),
+                (account.username.is_empty(), form.user_row.upcast_ref()),
+                (!password_ok, form.pass_row.upcast_ref()),
+                (
+                    smtp && account.smtp_username.is_empty(),
+                    form.smtp_user_row.upcast_ref(),
+                ),
+                (
+                    smtp && account.smtp_password.is_empty(),
+                    form.smtp_pass_row.upcast_ref(),
+                ),
+            ];
+            let mut blocked = !oauth_ready;
+            for (empty, row) in missing {
+                if empty {
+                    row.add_css_class("error");
+                    blocked = true;
+                }
+            }
+            if blocked {
+                return;
+            }
         }
         self.pending_oauth_refresh = None;
         self.pending_helper_session = None;
@@ -226,7 +253,7 @@ impl AccountsWindow {
             widgets
                 .form
                 .oauth_status
-                .set_label(&i18n("Enter a client ID and sign in before saving"));
+                .set_label(&i18n("Enter a client ID and sign in before saving."));
         }
         has_client && signed_in
     }
@@ -244,8 +271,13 @@ impl AccountsWindow {
         };
         let body = if account.is_local() {
             i18n_f(
-                "Remove {name} from Hylki? Its folders and the mail in them stay on this computer, in {dir}, and come back if it is added again.",
+                "Remove {name}? Its folders and the mail in them stay on this computer, in {dir}, and come back if it is added again.",
                 &[("name", &name), ("dir", &super::local::shown_dir())],
+            )
+        } else if account.shared_mailbox {
+            i18n_f(
+                "Remove {name}? It can be added again under Shared Mailboxes. Mail on the server is not affected.",
+                &[("name", &name)],
             )
         } else if account.goa_id.is_some() {
             format!(
@@ -305,6 +337,7 @@ fn keep_from_original(account: &mut AccountConfig, orig: &AccountConfig) {
     // would be hidden again at the next listing.
     account.folders_seeded = orig.folders_seeded;
     account.goa_id = orig.goa_id.clone();
+    account.shared_mailbox = orig.shared_mailbox;
     account.goa_mail_disabled = orig.goa_mail_disabled;
     account.goa_enabled_before_mail_disabled = orig.goa_enabled_before_mail_disabled;
     if orig.goa_id.is_some() {

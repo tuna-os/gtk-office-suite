@@ -43,7 +43,7 @@ impl SpellLangRows {
         self.syncing.set(false);
         let subtitle = if chosen.is_empty() {
             i18n_f(
-                "System language — {language}",
+                "System language ({language})",
                 &[(
                     "language",
                     &crate::desktop::spell::spell_language_names(
@@ -118,6 +118,10 @@ pub(super) fn rebuild_personal_words(exp: &adw::ExpanderRow) {
 
 impl Preferences {
     pub(super) fn on_set_spellcheck_langs(&mut self, langs: String) {
+        // For the Composing page, should it be built later.
+        if let Some(init) = self.init.as_mut() {
+            init.spellcheck_langs = langs.clone();
+        }
         if let Some(rows) = self.spell_langs.as_ref() {
             if *rows.setting.borrow() != langs {
                 rows.show(&langs);

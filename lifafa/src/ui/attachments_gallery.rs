@@ -20,8 +20,10 @@ mod cell;
 mod items;
 mod labels;
 mod msg;
+mod phone;
 mod ratio_box;
 mod scope;
+mod side;
 mod table;
 mod update;
 
@@ -90,8 +92,12 @@ pub(crate) struct AttachmentsGallery {
     loading: bool,
     /// Show the sortable table instead of the thumbnail grid (persisted).
     view_table: bool,
-    /// Grid thumbnail cell width in px, driven by the footer slider (persisted).
-    thumb_width: i32,
+    /// The most thumbnails to a row, from the size slider (persisted):
+    /// fewer is bigger.
+    columns: u32,
+    /// The window is in the phone layout (#728): two thumbnails to a row,
+    /// and the table keeps only the name and the size.
+    phone: bool,
     /// The footer type dropdown's row: 0 = all, then one bucket per row.
     type_filter: u32,
     /// Show only one account's attachments; `None` shows every account. Unlike
@@ -128,6 +134,10 @@ pub(crate) struct AttachmentsGallery {
     /// Files being deleted from the server (#289), drawn pale red with
     /// "Deleting…" until the server answers.
     deleting: Vec<FileKey>,
+    /// The search and the footer's controls are in the sidebar beside the
+    /// account rail, in these boxes (see `side`).
+    in_sidebar: bool,
+    side: side::SideSlots,
 }
 
 /// The gallery's widgets: the ones other code reaches by field, and the ones
@@ -143,7 +153,15 @@ pub(crate) struct AttachmentsGalleryWidgets {
     type_header: gtk::Label,
     date_header: gtk::Label,
     size_header: gtk::Label,
+    phone_spinner: gtk::Spinner,
+    filter_button: gtk::MenuButton,
+    filter_column: gtk::Box,
+    sender_button: gtk::Button,
+    type_button: gtk::Button,
+    date_button: gtk::Button,
     footer: gtk::ActionBar,
+    wrap: adw::WrapBox,
+    view_toggles: gtk::Box,
     grid_toggle: gtk::ToggleButton,
     grid_handler: glib::SignalHandlerId,
     table_toggle: gtk::ToggleButton,
@@ -155,12 +173,13 @@ pub(crate) struct AttachmentsGalleryWidgets {
     archive_handler: glib::SignalHandlerId,
     other_row: adw::SwitchRow,
     other_handler: glib::SignalHandlerId,
+    type_dropdown: gtk::DropDown,
     sort_dropdown: gtk::DropDown,
     count_label: gtk::Label,
     status_box: gtk::Box,
     status_spinner: gtk::Spinner,
     status_label: gtk::Label,
-    scale: gtk::Scale,
+    size_scale: gtk::Scale,
     lightbox: gtk::Box,
     lightbox_title: gtk::Label,
     prev_button: gtk::Button,
@@ -178,7 +197,24 @@ impl AttachmentsGalleryWidgets {
     /// Everything that was `#[watch]`ed: set from the model.
     fn apply(&self, model: &AttachmentsGallery) {
         let show_chrome = model.show_chrome();
-        self.toolbar.set_visible(show_chrome);
+        // Beside the account rail its search is the sidebar's.
+        self.toolbar
+            .set_visible(show_chrome && (model.phone || !model.in_sidebar));
+        // On a phone the footer gives way to the spinner and the filter
+        // button (#728).
+        let busy = model.loading_more || model.scan_remaining > 0;
+        self.phone_spinner.set_visible(model.phone && busy);
+        self.phone_spinner.set_spinning(model.phone && busy);
+        self.phone_spinner
+            .set_tooltip_text(Some(&scan_text(model.loading_more, model.scan_remaining)));
+        self.filter_button.set_visible(model.phone);
+        for button in [&self.sender_button, &self.type_button, &self.date_button] {
+            button.set_visible(!model.phone);
+        }
+        // The slider's count; a narrow window fits fewer, down to one.
+        model
+            .flow
+            .set_max_children_per_line(if model.phone { 8 } else { model.columns });
         self.stack.set_visible_child_name(model.page());
         self.name_header.set_label(&column_header(
             &i18n("Name"),
@@ -210,7 +246,9 @@ impl AttachmentsGalleryWidgets {
             GallerySort::Smallest,
             GallerySort::Largest,
         ));
-        self.footer.set_revealed(show_chrome);
+        // Its controls are the sidebar's beside the account rail.
+        self.footer
+            .set_revealed(show_chrome && !model.phone && !model.in_sidebar);
 
         self.grid_toggle.block_signal(&self.grid_handler);
         self.grid_toggle.set_active(!model.view_table);
@@ -229,14 +267,15 @@ impl AttachmentsGalleryWidgets {
         self.other_row.set_active(model.include_other);
         self.other_row.unblock_signal(&self.other_handler);
 
+        self.count_label.set_visible(!model.phone);
         self.count_label
             .set_label(&count_text(model.all_items.len(), model.total as usize));
-        let busy = model.loading_more || model.scan_remaining > 0;
         self.status_box.set_visible(busy);
         self.status_spinner.set_spinning(busy);
         self.status_label
             .set_label(&scan_text(model.loading_more, model.scan_remaining));
-        self.scale.set_visible(!model.view_table);
+        self.size_scale
+            .set_visible(!model.view_table && !model.phone);
 
         // The lightbox.
         let current = model.current();
@@ -362,6 +401,26 @@ fn build_widgets(
         t.emit(GalleryInput::SetQuery(e.text().to_string()));
     });
     toolbar.append(&search_entry);
+
+    // On a phone the footer gives way to these (#728): what the network is
+    // doing, and its controls in one sheet.
+    let phone_spinner = gtk::Spinner::new();
+    phone_spinner.set_valign(gtk::Align::Center);
+    toolbar.append(&phone_spinner);
+    let filter_button = gtk::MenuButton::new();
+    filter_button.set_icon_name("filter-symbolic");
+    filter_button.set_tooltip_text(Some(&i18n("Sort and filter attachments")));
+    filter_button.set_valign(gtk::Align::Center);
+    filter_button.add_css_class("flat");
+    let filter_popover = gtk::Popover::new();
+    let filter_sheet = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    filter_sheet.add_css_class("sort-filter-popover");
+    let filter_column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    filter_column.add_css_class("sort-filter-column");
+    filter_sheet.append(&filter_column);
+    filter_popover.set_child(Some(&filter_sheet));
+    filter_button.set_popover(Some(&filter_popover));
+    toolbar.append(&filter_button);
     base.append(&toolbar);
 
     let stack = gtk::Stack::new();
@@ -400,7 +459,7 @@ fn build_widgets(
     let flow = &model.flow;
     flow.set_valign(gtk::Align::Start);
     flow.set_max_children_per_line(8);
-    flow.set_min_children_per_line(3);
+    flow.set_min_children_per_line(1);
     flow.set_row_spacing(14);
     flow.set_column_spacing(14);
     flow.set_homogeneous(true);
@@ -435,9 +494,13 @@ fn build_widgets(
     // (a child's hexpand propagates to its button) would shift every column
     // between them off its cells.
     header.append(&header_button(sender, &name_header, 0, None));
-    header.append(&header_button(sender, &sender_header, 1, Some(170)));
-    header.append(&header_button(sender, &type_header, 4, Some(90)));
-    header.append(&header_button(sender, &date_header, 2, Some(110)));
+    // A phone keeps the name and the size (#728).
+    let sender_button = header_button(sender, &sender_header, 1, Some(170));
+    let type_button = header_button(sender, &type_header, 4, Some(90));
+    let date_button = header_button(sender, &date_header, 2, Some(110));
+    header.append(&sender_button);
+    header.append(&type_button);
+    header.append(&date_button);
     header.append(&header_button(sender, &size_header, 3, Some(90)));
     // Aligns with the rows' trailing actions column.
     let trail = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -460,25 +523,30 @@ fn build_widgets(
     // controls in one place, out of the content's way.
     let footer = gtk::ActionBar::new();
     footer.add_css_class("gallery-footer");
-    let toggles = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    toggles.add_css_class("linked");
+    // The controls wrap to a second line where one is too narrow for them,
+    // as on a phone (#728).
+    let wrap = adw::WrapBox::new();
+    wrap.set_child_spacing(6);
+    wrap.set_line_spacing(6);
+    let view_toggles = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    view_toggles.add_css_class("linked");
     let grid_toggle = gtk::ToggleButton::new();
     grid_toggle.set_icon_name("view-grid-symbolic");
-    grid_toggle.set_tooltip_text(Some(&i18n("Thumbnail grid")));
+    grid_toggle.set_tooltip_text(Some(&i18n("Show as thumbnails")));
     let t = tx.clone();
     let grid_handler = grid_toggle.connect_clicked(move |_| {
         t.emit(GalleryInput::SetViewTable(false));
     });
     let table_toggle = gtk::ToggleButton::new();
     table_toggle.set_icon_name("view-list-bullet-symbolic");
-    table_toggle.set_tooltip_text(Some(&i18n("Table")));
+    table_toggle.set_tooltip_text(Some(&i18n("Show as a list")));
     let t = tx.clone();
     let table_handler = table_toggle.connect_clicked(move |_| {
         t.emit(GalleryInput::SetViewTable(true));
     });
-    toggles.append(&grid_toggle);
-    toggles.append(&table_toggle);
-    footer.pack_start(&toggles);
+    view_toggles.append(&grid_toggle);
+    view_toggles.append(&table_toggle);
+    wrap.append(&view_toggles);
 
     // Scope: which account and which folders feed the gallery.
     let account_dropdown =
@@ -488,7 +556,7 @@ fn build_widgets(
     account_dropdown.connect_selected_notify(move |d| {
         t.emit(GalleryInput::SetAccountFilter(d.selected()));
     });
-    footer.pack_start(&account_dropdown);
+    wrap.append(&account_dropdown);
 
     let folders_button = gtk::MenuButton::new();
     folders_button.set_icon_name("folder-symbolic");
@@ -524,14 +592,20 @@ fn build_widgets(
     folder_scroll.set_hscrollbar_policy(gtk::PolicyType::Never);
     folder_scroll.set_propagate_natural_height(true);
     folder_scroll.set_max_content_height(380);
+    // The scroller is the rounded card, and the list scrolls inside it: a
+    // boxed list in a scroller has its corners and shadow cut at the
+    // scroller's edges.
+    folder_scroll.add_css_class("card");
+    folder_scroll.add_css_class("gallery-folders-scroller");
+    folder_scroll.set_overflow(gtk::Overflow::Hidden);
     let folder_list = &model.folder_list;
-    folder_list.add_css_class("boxed-list");
+    folder_list.add_css_class("gallery-folders-list");
     folder_list.set_selection_mode(gtk::SelectionMode::None);
     folder_scroll.set_child(Some(folder_list));
     folders_box.append(&folder_scroll);
     popover.set_child(Some(&folders_box));
     folders_button.set_popover(Some(&popover));
-    footer.pack_start(&folders_button);
+    wrap.append(&folders_button);
 
     let type_dropdown = dropdown(
         &i18n("Show only this type"),
@@ -549,7 +623,7 @@ fn build_widgets(
     type_dropdown.connect_selected_notify(move |d| {
         t.emit(GalleryInput::SetTypeFilter(d.selected()));
     });
-    footer.pack_start(&type_dropdown);
+    wrap.append(&type_dropdown);
 
     let sort_dropdown = dropdown(
         &i18n("Sort"),
@@ -571,7 +645,8 @@ fn build_widgets(
     sort_dropdown.connect_selected_notify(move |d| {
         t.emit(GalleryInput::SetSort(d.selected()));
     });
-    footer.pack_start(&sort_dropdown);
+    wrap.append(&sort_dropdown);
+    footer.pack_start(&wrap);
 
     let count_label = gtk::Label::new(None);
     count_label.add_css_class("dim-label");
@@ -591,17 +666,25 @@ fn build_widgets(
     status_box.append(&status_label);
     footer.pack_end(&status_box);
 
-    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 140.0, 380.0, 10.0);
-    scale.set_increments(10.0, 40.0);
-    scale.set_value(model.thumb_width as f64);
-    scale.set_width_request(140);
-    scale.set_draw_value(false);
-    scale.set_tooltip_text(Some(&i18n("Thumbnail size")));
+    let size_scale = gtk::Scale::with_range(
+        gtk::Orientation::Horizontal,
+        1.0,
+        crate::config::GALLERY_COLUMNS_MAX as f64,
+        1.0,
+    );
+    // Toward the end, fewer to a row and so bigger.
+    size_scale.set_inverted(true);
+    size_scale.set_round_digits(0);
+    size_scale.set_value(model.columns as f64);
+    size_scale.set_increments(1.0, 1.0);
+    size_scale.set_width_request(140);
+    size_scale.set_draw_value(false);
+    size_scale.set_tooltip_text(Some(&i18n("Thumbnail size")));
     let t = tx.clone();
-    scale.connect_value_changed(move |s| {
-        t.emit(GalleryInput::SetThumbWidth(s.value()));
+    size_scale.connect_value_changed(move |s| {
+        t.emit(GalleryInput::SetColumns(s.value()));
     });
-    footer.pack_end(&scale);
+    footer.pack_end(&size_scale);
     base.append(&footer);
 
     // Lightbox overlay, shown while previewing an item.
@@ -711,7 +794,15 @@ fn build_widgets(
         type_header,
         date_header,
         size_header,
+        phone_spinner,
+        filter_button,
+        filter_column,
+        sender_button,
+        type_button,
+        date_button,
         footer,
+        wrap,
+        view_toggles,
         grid_toggle,
         grid_handler,
         table_toggle,
@@ -723,12 +814,13 @@ fn build_widgets(
         archive_handler,
         other_row,
         other_handler,
+        type_dropdown,
         sort_dropdown,
         count_label,
         status_box,
         status_spinner,
         status_label,
-        scale,
+        size_scale,
         lightbox,
         lightbox_title,
         prev_button,
@@ -766,7 +858,7 @@ impl Component for AttachmentsGallery {
         root: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
-        let (view_table, thumb_width, sort_index) = crate::config::load_gallery_view();
+        let (view_table, columns, sort_index) = crate::config::load_gallery_view();
         let (include_archive, include_other, saved_folders) = crate::config::load_gallery_scope();
         let mut overrides: HashMap<u32, HashMap<String, bool>> = HashMap::new();
         for (id, path, on) in saved_folders {
@@ -785,7 +877,8 @@ impl Component for AttachmentsGallery {
             preview_failed: false,
             loading: false,
             view_table,
-            thumb_width,
+            columns,
+            phone: false,
             type_filter: 0,
             account_filter: None,
             accounts: Vec::new(),
@@ -801,8 +894,29 @@ impl Component for AttachmentsGallery {
             account_names: gtk::StringList::new(&[i18n("All accounts").as_str()]),
             root: root.clone().upcast(),
             deleting: Vec::new(),
+            in_sidebar: false,
+            side: side::SideSlots::new(),
         };
         let widgets = build_widgets(&root, &sender, &model);
+        crate::ui::context_menu::sheet_on_phone(&widgets.folders_button);
+        side::wire(&widgets);
+        phone::wire(
+            &widgets.filter_button,
+            phone::FilterParts {
+                column: widgets.filter_column.clone(),
+                table: widgets.table_toggle.clone(),
+                account: widgets.account_dropdown.clone(),
+                kind: widgets.type_dropdown.clone(),
+                sort: widgets.sort_dropdown.clone(),
+                folders: widgets.folders_button.clone(),
+                sender: sender.clone(),
+            },
+        );
+        // HYLKI_SHOWCASE_GALLERY_FILTER=1 opens the phone's filter sheet at 6 s.
+        if std::env::var_os("HYLKI_SHOWCASE_GALLERY_FILTER").is_some() {
+            let b = widgets.filter_button.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || b.popup());
+        }
 
         // Double-clicking the preview opens the document in its external app.
         let dbl = gtk::GestureClick::new();
@@ -874,8 +988,21 @@ impl Component for AttachmentsGallery {
             GalleryInput::SetSort(i) => self.on_set_sort(i, &sender),
             GalleryInput::SortColumn(col) => self.on_sort_column(col, widgets, &sender),
             GalleryInput::SetViewTable(table) => self.on_set_view_table(table, &sender),
-            GalleryInput::SetThumbWidth(v) => self.on_set_thumb_width(v, &sender),
-            GalleryInput::ApplyThumbWidth => self.on_apply_thumb_width(&sender),
+            GalleryInput::Phone(on) => {
+                if self.phone != on {
+                    self.phone = on;
+                    self.rebuild_view(&sender);
+                }
+            }
+            GalleryInput::ControlsInSidebar(on) => {
+                if self.in_sidebar != on {
+                    self.in_sidebar = on;
+                    self.side.hold(widgets, on);
+                }
+            }
+            GalleryInput::OpenSearch => self.open_search(widgets),
+            GalleryInput::SetColumns(v) => self.on_set_columns(v, &sender),
+            GalleryInput::SaveColumns => self.save_columns(),
             GalleryInput::SetTypeFilter(bucket) => {
                 if self.type_filter != bucket {
                     self.type_filter = bucket;

@@ -150,8 +150,8 @@ impl AppModel {
                 })
                 .collect();
             let text = crate::i18n::ni18n_f(
-                "Could not attach {names}: Hylki cannot read the file.",
-                "Could not attach {n} files (Hylki cannot read them): {names}",
+                "Could not read {names}, so it was not attached.",
+                "Could not read {n} files, so they were not attached: {names}",
                 dropped.len() as u32,
                 &[
                     ("n", &dropped.len().to_string()),
@@ -209,7 +209,7 @@ impl AppModel {
         let n = hand_off.files.len() as u32;
         let names = hand_off_names(&hand_off.files);
         let size = crate::models::human_size(hand_off_size(&hand_off.files));
-        let dialog = adw::MessageDialog::new(
+        let dialog = crate::ui::dialog::message_dialog(
             Some(&self.window),
             Some(
                 ni18n_f(
@@ -222,7 +222,7 @@ impl AppModel {
             ),
             Some(
                 i18n_f(
-                    "{names} ({size}). What should the files go into?",
+                    "{names} ({size}). Attach to a new message, a reply or a draft?",
                     &[("names", &names), ("size", &size)],
                 )
                 .as_str(),
@@ -343,9 +343,9 @@ impl AppModel {
             config::FilesLarge::Ask => {
                 let n = hand_off.files.len() as u32;
                 let names = hand_off_names(&hand_off.files);
-                let dialog = adw::MessageDialog::new(
+                let dialog = crate::ui::dialog::message_dialog(
                     Some(&self.window),
-                    Some(i18n("Large files").as_str()),
+                    Some(i18n("Large Files").as_str()),
                     Some(
                         ni18n_f(
                             "{names} is {size}, over the {limit} limit. Upload it to cloud storage and put a download link in the message instead?",
@@ -474,7 +474,10 @@ impl AppModel {
         files: HandOffFiles,
         sender: &ComponentSender<Self>,
     ) {
-        let mut prefill = self.reply_context(&m, reply_prefill(&m, &self.reply_header));
+        let mut prefill = self.reply_context(
+            &m,
+            reply_prefill(&m, &self.own_identities(m.account_id), &self.reply_header),
+        );
         prefill.attachments = files.attach;
         prefill.cloud_uploads = files.cloud;
         let on_screen = self

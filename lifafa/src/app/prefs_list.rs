@@ -43,6 +43,16 @@ impl AppModel {
                     self.read_contact_names(&sender);
                 }
             }
+            PrefOutput::SetReplyToSender(on) => {
+                if pref!(self.reply_to_sender = on) {
+                    self.apply_reply_to_sender();
+                }
+            }
+            PrefOutput::SetDuckAddresses(on) => {
+                if pref!(self.duck_addresses = on) {
+                    self.apply_duck_addresses();
+                }
+            }
             PrefOutput::SetContactsSearchOpen(on) => {
                 if pref!(self.contacts_search_open = on) {
                     self.contacts_page
@@ -57,6 +67,11 @@ impl AppModel {
             PrefOutput::SetListBulkBarBottom(on) => {
                 if pref!(self.list_bulk_bar_bottom = on) {
                     self.push_list_bars();
+                }
+            }
+            PrefOutput::SetListSearchStart(start) => {
+                if pref!(self.list_search_start = start) {
+                    self.apply_search_start();
                 }
             }
             PrefOutput::SetGroupByDate(on) => {
@@ -105,6 +120,33 @@ impl AppModel {
                     self.sidebars_emit(SidebarInput::SetAttachmentsRow(self.attachments_row_now()));
                 }
             }
+            PrefOutput::SetCalendarRow(show) => {
+                if pref!(self.show_calendar = show) {
+                    self.sidebars_emit(SidebarInput::SetCalendarRow(show));
+                    self.calendar_page
+                        .emit(crate::ui::calendar_page::CalendarInput::Enabled(show));
+                    if self.day_panel_shown() {
+                        self.calendar_page
+                            .emit(crate::ui::calendar_page::CalendarInput::PanelShown);
+                    }
+                    if !show && self.showing_calendar {
+                        self.showing_calendar = false;
+                        self.mirror_selection(crate::ui::sidebar::Sel::Unified);
+                    }
+                }
+            }
+            PrefOutput::SetCalendarPrefs(p) => {
+                self.calendar_page
+                    .emit(crate::ui::calendar_page::CalendarInput::Prefs(p));
+            }
+            PrefOutput::SetCalendarsHidden(list) => {
+                self.calendar_page
+                    .emit(crate::ui::calendar_page::CalendarInput::Hidden(list));
+            }
+            PrefOutput::CalendarAccountsChanged => {
+                self.calendar_page
+                    .emit(crate::ui::calendar_page::CalendarInput::Reload);
+            }
             PrefOutput::ResetColumnWidths => {
                 if pref!(self.list_column_widths = Default::default()) {
                     self.message_list
@@ -116,6 +158,20 @@ impl AppModel {
                 if pref!(self.swipe_enabled = on) {
                     self.message_list
                         .emit(MessageListInput::SetSwipeEnabled(on));
+                }
+            }
+
+            PrefOutput::SetHoverActions(on, actions) => {
+                if self.hover_actions != on || self.hover_action_buttons != actions {
+                    self.hover_actions = on;
+                    self.hover_action_buttons = actions.clone();
+                    self.save_settings();
+                    self.message_list
+                        .emit(MessageListInput::SetHoverActions(if on {
+                            actions
+                        } else {
+                            Vec::new()
+                        }));
                 }
             }
 

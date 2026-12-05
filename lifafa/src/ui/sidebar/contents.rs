@@ -1,10 +1,11 @@
 //! What the app hands the sidebar: its contents (a rebuild), unread counts
 //! and the small states of the outbox, attachments, busy and offline rows.
 
+use super::widgets::show_total;
 use super::*;
 
 impl Sidebar {
-    /// `msg` is the `SetContents` the router hands over whole: its nineteen
+    /// `msg` is the `SetContents` the router hands over whole: its
     /// fields are the sidebar's contents and configuration.
     pub(super) fn on_set_contents(
         &mut self,
@@ -15,19 +16,21 @@ impl Sidebar {
         let SidebarInput::SetContents {
             mut sections,
             show_unified,
+            unified_on,
             unified_kinds,
             show_accounts,
+            account_rail,
             unified_chips,
             chevrons_left,
             account_click_folds,
             rail_dots,
-            unread_counts,
+            message_totals,
+            compose_button,
             rail_fold,
             unified_unread,
             unified_folders,
             favorite_folders,
             tags,
-            section_style,
             filtered_placement,
             tags_placement,
             favorites_placement,
@@ -49,6 +52,7 @@ impl Sidebar {
                 s.folder_sort,
                 &s.hierarchy,
             );
+            add_flag_starred(&mut s.folders);
         }
         // Seed the tree's collapsed nodes from the persisted state;
         // later chevron clicks flip the local copy.
@@ -58,11 +62,13 @@ impl Sidebar {
             .collect();
         self.sections = sections;
         self.show_unified = show_unified;
+        self.unified_on = unified_on;
         self.unified_chips = unified_chips;
         self.chevrons_left = chevrons_left;
         self.account_click_folds = account_click_folds;
         self.rail_dots = rail_dots;
-        self.unread_counts = unread_counts;
+        self.message_totals = message_totals;
+        self.compose_button = compose_button;
         // "Fold up expanded items" is a view of the rail, not a
         // change to what is saved: the rebuild below draws the
         // ticked items folded while the sidebar is collapsed and
@@ -72,7 +78,6 @@ impl Sidebar {
         self.unified_folders = unified_folders;
         self.favorite_folders = favorite_folders;
         self.tags = tags;
-        self.section_style = section_style;
         self.filtered_placement = filtered_placement;
         self.tags_placement = tags_placement;
         self.favorites_placement = favorites_placement;
@@ -80,6 +85,20 @@ impl Sidebar {
         self.smart_folders = smart_folders;
         self.unified_kinds = unified_kinds;
         self.show_accounts = show_accounts;
+        if self.account_rail != account_rail {
+            // Picked afresh each time the rail comes up.
+            self.rail_pending = None;
+            self.rail_last.clear();
+        }
+        self.account_rail = account_rail;
+        // Contacts', the calendar's and the gallery's own sidebars are the
+        // rail's: the layout switched with one open, the sidebar follows.
+        self.contacts_view =
+            account_rail && self.selected.is_contacts() && self.contacts_in_footer();
+        let panel = [Sel::Calendar, Sel::Attachments]
+            .into_iter()
+            .find(|sel| self.selected == *sel && self.panel_of(sel).is_some());
+        self.set_panel_shown(panel.filter(|_| account_rail));
         self.fill_filtered_rows();
         self.settle_selection();
         self.rebuild(widgets, &sender);
@@ -163,14 +182,11 @@ impl Sidebar {
         if self.selected == Sel::UnifiedTags && !self.unified_tags_shown() {
             self.selected = Sel::None;
         }
-        // Contacts placed off takes its selection with it; in the
-        // footer, its one row is every scope.
-        if matches!(self.selected, Sel::Contacts | Sel::ContactScope(_)) {
-            if self.contacts_placement == crate::config::SectionPlacement::Off {
-                self.selected = Sel::None;
-            } else if self.contacts_in_footer() {
-                self.selected = Sel::Contacts;
-            }
+        // Contacts switched off takes its selection with it.
+        if self.selected.is_contacts()
+            && self.contacts_placement == crate::config::SectionPlacement::Off
+        {
+            self.selected = Sel::None;
         }
         // A folder picked in a switched-off row's account list is
         // still the open folder: carry the highlight to the
@@ -240,7 +256,6 @@ impl Sidebar {
         // itself (a book's New Contact opens that book).
         if matches!(self.selected, Sel::Contacts | Sel::ContactScope(_)) {
             self.selected = match &tree.scope {
-                _ if self.contacts_in_footer() => Sel::Contacts,
                 crate::ui::contacts_page::ContactScope::All => Sel::Contacts,
                 scope => Sel::ContactScope(scope.clone()),
             };
@@ -303,9 +318,19 @@ impl Sidebar {
         }
     }
 
+    pub(super) fn on_set_tag_unread(&mut self, counts: TagUnread) {
+        for (key, badge) in &self.tag_badges {
+            let n = counts.get(key).copied().unwrap_or(0);
+            badge.set_label(&n.to_string());
+            badge.set_visible(n > 0);
+        }
+        self.tag_unread = counts;
+    }
+
     pub(super) fn on_set_unread(
         &mut self,
         folders: HashMap<(u32, u32), u32>,
+        totals: HashMap<(u32, u32), u32>,
         unified: u32,
         fresh: Option<std::collections::HashSet<(u32, u32)>>,
     ) {
@@ -320,6 +345,9 @@ impl Sidebar {
             .chain(self.favorite_folders.iter_mut())
         {
             r.folder.unread = fresh(r.account_id, r.folder.id, r.folder.unread);
+            if let Some(n) = totals.get(&(r.account_id, r.folder.id)) {
+                r.folder.total = *n;
+            }
         }
         for rows in self.filtered_rows.values_mut() {
             for r in rows.iter_mut() {
@@ -337,11 +365,20 @@ impl Sidebar {
             .iter()
             .chain(&self.unified_inbox_badges)
             .chain(self.filtered_badges.values().flatten())
+            .chain(&self.favorite_badges)
             .chain(self.kind_widgets.values().flat_map(|w| &w.row_badges))
         {
             let n = folders.get(&(*aid, *fid)).copied().unwrap_or(0);
             label.set_text(&n.to_string());
             label.set_visible(n > 0);
+        }
+        for (key, labels) in &self.folder_totals {
+            for label in labels {
+                show_total(label, totals.get(key).copied().unwrap_or(0));
+            }
+        }
+        for (label, keys) in &self.header_totals {
+            show_total(label, keys.iter().filter_map(|k| totals.get(k)).sum());
         }
         if let Some(label) = &self.unified_badge {
             label.set_text(&unified.to_string());
@@ -378,8 +415,8 @@ impl Sidebar {
                 label.set_visible(self.account_shown_folded(section) && n > 0);
             }
         }
+        self.update_rail_badges(&folders, unified);
         self.unified_unread = unified;
-        self.restyle_seen();
         // Persist the fresh counts into `sections` as well. Otherwise the
         // next rebuild_normal (e.g. toggling the sidebar collapse) recreates
         // every badge from the folder unread values captured at the last
@@ -387,12 +424,16 @@ impl Sidebar {
         // reappears on collapse. Keep `sections` a faithful mirror.
         for section in &mut self.sections {
             for folder in &mut section.folders {
-                folder.unread = folders
-                    .get(&(section.account.id, folder.id))
-                    .copied()
-                    .unwrap_or(0);
+                let key = (section.account.id, folder.id);
+                folder.unread = folders.get(&key).copied().unwrap_or(0);
+                if let Some(n) = totals.get(&key) {
+                    folder.total = *n;
+                }
             }
         }
+        // The folded rows add up what they hide, from that mirror (#722).
+        self.refresh_fold_chips();
+        self.restyle_seen();
     }
 
     pub(super) fn on_set_attachments_row(
@@ -405,6 +446,19 @@ impl Sidebar {
         // The row is about to disappear from under the selection; fall
         // back the same way an emptied selection does.
         if !show && self.selected == Sel::Attachments {
+            self.selected = Sel::None;
+        }
+        self.rebuild(widgets, &sender);
+    }
+
+    pub(super) fn on_set_calendar_row(
+        &mut self,
+        show: bool,
+        widgets: &SidebarWidgets,
+        sender: ComponentSender<Self>,
+    ) {
+        self.show_calendar = show;
+        if !show && self.selected == Sel::Calendar {
             self.selected = Sel::None;
         }
         self.rebuild(widgets, &sender);
@@ -426,4 +480,34 @@ impl Sidebar {
             crate::ui::show_refresh_offline(button, offline);
         }
     }
+}
+
+/// Most accounts keep a star as a flag, with no Starred folder (#482):
+/// theirs gets a row with no path after the Inbox, which opens the
+/// account's starred mail wherever it is filed, as the unified Starred
+/// row's account rows do. It is the sidebar's own: the app never sees it.
+fn add_flag_starred(folders: &mut Vec<Folder>) {
+    if folders.is_empty() || folders.iter().any(|f| f.kind == FolderKind::Starred) {
+        return;
+    }
+    let Some(account_id) = folders.first().map(|f| f.account_id) else {
+        return;
+    };
+    let at = folders
+        .iter()
+        .position(|f| f.kind == FolderKind::Inbox)
+        .map_or(0, |i| i + 1);
+    folders.insert(
+        at,
+        Folder {
+            id: u32::MAX,
+            account_id,
+            name: kind_label(FolderKind::Starred),
+            path: String::new(),
+            kind: FolderKind::Starred,
+            unread: 0,
+            total: 0,
+            childless: true,
+        },
+    );
 }

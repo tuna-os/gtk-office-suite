@@ -4,7 +4,9 @@
 use async_imap::types::{Fetch, Flag};
 
 use crate::models::Message;
-use crate::worker::headers::{bytes_to_string, format_date, format_timestamp, unescape_quoted};
+use crate::worker::headers::{
+    bytes_to_string, date_in_future, format_date, format_timestamp, unescape_quoted,
+};
 use crate::worker::ids::{merge_msgids, normalize_msgid, normalize_msgids};
 use crate::worker::imap::keywords::{custom_flags, FORWARDED_KEYWORD};
 use crate::worker::imap::structure::structure_has_attachment;
@@ -18,13 +20,6 @@ pub(super) fn summary_from_headers(account_id: u32, fetch: &Fetch, folder_id: u3
 
     let uid = fetch.uid.unwrap_or(0);
     let flags: Vec<Flag> = fetch.flags().collect();
-    let unread = !flags.iter().any(|f| matches!(f, Flag::Seen));
-    let starred = flags.iter().any(|f| matches!(f, Flag::Flagged));
-    let answered = flags.iter().any(|f| matches!(f, Flag::Answered));
-    let keywords = custom_flags(&flags);
-    let forwarded = keywords
-        .iter()
-        .any(|k| k.eq_ignore_ascii_case(FORWARDED_KEYWORD));
 
     let raw = fetch.header().unwrap_or(&[]);
     let parsed = MessageParser::default().parse(raw);
@@ -66,7 +61,7 @@ pub(super) fn summary_from_headers(account_id: u32, fetch: &Fetch, folder_id: u3
             let ts = d.to_timestamp();
             (format_timestamp(ts), ts)
         })
-        .filter(|(_, ts)| *ts > 0)
+        .filter(|(_, ts)| *ts > 0 && !date_in_future(*ts))
         .unwrap_or_else(|| internal_date_summary(fetch));
     let to = parsed.as_ref().map(|p| mp_list(p.to())).unwrap_or_default();
     let cc = parsed.as_ref().map(|p| mp_list(p.cc())).unwrap_or_default();
@@ -83,6 +78,14 @@ pub(super) fn summary_from_headers(account_id: u32, fetch: &Fetch, folder_id: u3
     } else {
         reply_to
     };
+    let reply_to_name = crate::worker::headers::reply_to_display_name(
+        &reply_to,
+        parsed
+            .as_ref()
+            .and_then(|p| p.reply_to())
+            .and_then(|a| a.first())
+            .and_then(|a| a.name()),
+    );
 
     // Best-effort attachment hint from the top-level Content-Type (BODYSTRUCTURE
     // isn't available on this path). multipart/mixed is the usual attachment case.
@@ -108,6 +111,7 @@ pub(super) fn summary_from_headers(account_id: u32, fetch: &Fetch, folder_id: u3
         from_name,
         from_addr,
         reply_to,
+        reply_to_name,
         to,
         cc,
         bcc,
@@ -116,11 +120,11 @@ pub(super) fn summary_from_headers(account_id: u32, fetch: &Fetch, folder_id: u3
         body: String::new(),
         date,
         timestamp,
-        unread,
-        starred,
-        answered,
-        forwarded,
-        keywords,
+        unread: true,
+        starred: false,
+        answered: false,
+        forwarded: false,
+        keywords: Vec::new(),
         has_attachment,
         message_id,
         references,
@@ -128,20 +132,27 @@ pub(super) fn summary_from_headers(account_id: u32, fetch: &Fetch, folder_id: u3
         due: 0,
         labels: Vec::new(),
     };
+    apply_flags(&mut msg, &flags);
     msg.scrub_nuls();
     msg
+}
+
+/// Read, starred, answered, forwarded and the keywords, from a message's
+/// FLAGS: the part of a summary that changes after it arrives.
+pub(super) fn apply_flags(msg: &mut Message, flags: &[Flag<'_>]) {
+    msg.unread = !flags.iter().any(|f| matches!(f, Flag::Seen));
+    msg.starred = flags.iter().any(|f| matches!(f, Flag::Flagged));
+    msg.answered = flags.iter().any(|f| matches!(f, Flag::Answered));
+    msg.keywords = custom_flags(flags);
+    msg.forwarded = msg
+        .keywords
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(FORWARDED_KEYWORD));
 }
 
 pub(super) fn build_summary(account_id: u32, fetch: &Fetch, folder_id: u32) -> Message {
     let uid = fetch.uid.unwrap_or(0);
     let flags: Vec<Flag> = fetch.flags().collect();
-    let unread = !flags.iter().any(|f| matches!(f, Flag::Seen));
-    let starred = flags.iter().any(|f| matches!(f, Flag::Flagged));
-    let answered = flags.iter().any(|f| matches!(f, Flag::Answered));
-    let keywords = custom_flags(&flags);
-    let forwarded = keywords
-        .iter()
-        .any(|k| k.eq_ignore_ascii_case(FORWARDED_KEYWORD));
 
     let env = fetch.envelope();
     let (from_name, from_addr) = env
@@ -157,7 +168,7 @@ pub(super) fn build_summary(account_id: u32, fetch: &Fetch, folder_id: u32) -> M
     let (date, timestamp) = env
         .and_then(|e| e.date.as_deref())
         .map(format_date)
-        .filter(|(_, ts)| *ts > 0)
+        .filter(|(_, ts)| *ts > 0 && !date_in_future(*ts))
         .unwrap_or_else(|| internal_date_summary(fetch));
     let to = address_list(env.and_then(|e| e.to.as_ref()));
     let cc = address_list(env.and_then(|e| e.cc.as_ref()));
@@ -172,6 +183,14 @@ pub(super) fn build_summary(account_id: u32, fetch: &Fetch, folder_id: u32) -> M
     } else {
         reply_to
     };
+    let reply_to_name = crate::worker::headers::reply_to_display_name(
+        &reply_to,
+        env.and_then(|e| e.reply_to.as_ref())
+            .and_then(|v| v.first())
+            .map(address_parts)
+            .map(|(name, _)| name)
+            .as_deref(),
+    );
 
     let has_attachment = fetch
         .bodystructure()
@@ -200,6 +219,7 @@ pub(super) fn build_summary(account_id: u32, fetch: &Fetch, folder_id: u32) -> M
         from_name,
         from_addr,
         reply_to,
+        reply_to_name,
         to,
         cc,
         bcc,
@@ -208,11 +228,11 @@ pub(super) fn build_summary(account_id: u32, fetch: &Fetch, folder_id: u32) -> M
         body: String::new(),
         date,
         timestamp,
-        unread,
-        starred,
-        answered,
-        forwarded,
-        keywords,
+        unread: true,
+        starred: false,
+        answered: false,
+        forwarded: false,
+        keywords: Vec::new(),
         has_attachment,
         message_id,
         references,
@@ -220,6 +240,7 @@ pub(super) fn build_summary(account_id: u32, fetch: &Fetch, folder_id: u32) -> M
         due: 0,
         labels: Vec::new(),
     };
+    apply_flags(&mut msg, &flags);
     msg.scrub_nuls();
     msg
 }
@@ -335,7 +356,7 @@ fn address_parts(addr: &async_imap::imap_proto::Address) -> (String, String) {
 }
 
 /// Fall back to the server's `INTERNALDATE` (the delivery date) when a message
-/// carries no parseable `Date:` header. Some senders omit `Date:` entirely,
+/// carries no parseable `Date:` header, or one in the future. Some senders omit `Date:` entirely,
 /// which would otherwise leave the row with a blank date label and a zero sort
 /// timestamp (sinking it to the bottom of the list). Returns `("", 0)` if the
 /// server didn't supply an INTERNALDATE either.

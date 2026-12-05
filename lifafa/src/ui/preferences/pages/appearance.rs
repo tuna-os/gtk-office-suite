@@ -63,7 +63,7 @@ impl AppearancePage {
         app_icon_row.set_focusable(false);
         preferences_group_1.add(&app_icon_row);
         let desktop_icons_row = adw::SwitchRow::default();
-        desktop_icons_row.set_title(&i18n("Use your desktop environment's icon set"));
+        desktop_icons_row.set_title(&i18n("Use your desktop environment’s icon set"));
         {
             let sender = sender.clone();
             desktop_icons_row.connect_active_notify(move |row| {
@@ -88,7 +88,7 @@ impl AppearancePage {
         let preferences_group_2 = adw::PreferencesGroup::default();
         preferences_group_2.set_title(&i18n("Toolbar"));
         preferences_group_2.set_description(Some(
-                        &i18n("Drag buttons between the groups. The right group folds into ⋯ when the pane is narrow."),
+                        &i18n("Drag buttons between the groups."),
                     ));
         let toolbar_editor_box = gtk::Box::default();
         toolbar_editor_box.set_orientation(gtk::Orientation::Vertical);

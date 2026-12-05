@@ -4,6 +4,23 @@
   font-weight: 700;
 }
 
+/* The sidebar heading's way out of Focus Mode, in place of its name under
+   the pointer: an accent-tinted pill no taller than the name's line. */
+button.focus-disable-pill {
+  min-height: 24px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  font-weight: 700;
+  color: @accent_color;
+  background-color: alpha(@accent_bg_color, 0.15);
+}
+button.focus-disable-pill:hover {
+  background-color: alpha(@accent_bg_color, 0.25);
+}
+button.focus-disable-pill:active {
+  background-color: alpha(@accent_bg_color, 0.35);
+}
+
 /* ---- Switches ---- */
 
 /* A smaller switch than libadwaita's 20px knob, everywhere. GTK sizes the
@@ -103,6 +120,22 @@ row.compose-row .compose-caret:active {
   border-radius: 9px;
 }
 
+/* With one-click folding off (Settings → Sidebar), a click on the header
+   does nothing: no hover or press highlight, only the chevron's own. */
+.account-header.fold-chevron-only:hover,
+.account-header.fold-chevron-only:active {
+  background-color: transparent;
+  background-image: none;
+}
+
+/* With it on, the header is the one target: its chevron takes no hover or
+   press highlight of its own. */
+.account-header.fold-whole-header .chevron-btn:hover,
+.account-header.fold-whole-header .chevron-btn:active {
+  background-color: transparent;
+  background-image: none;
+}
+
 /* Icon-only rail: tighten horizontal padding/margin so pills/icons fit a narrow column. */
 .rail-collapsed .account-header {
   padding-left: 4px;
@@ -124,7 +157,7 @@ row.compose-row .compose-caret:active {
 /* Icon-only rail: tighten the sidebar header's padding so it stops forcing the
    rail wider than SIDEBAR_RAIL_WIDTH. The menu button keeps its normal size —
    Compose used to share this header and the two together needed shrinking to
-   fit; alone, the button has room to spare in the 80px rail. */
+   fit; alone, the button has room to spare in the 64px rail. */
 headerbar.rail-header {
   padding-left: 2px;
   padding-right: 2px;
@@ -137,6 +170,29 @@ headerbar.rail-header {
   border-radius: 18px;
   background: linear-gradient(135deg, @accent_bg_color, shade(@accent_bg_color, 0.8));
   color: #fff;
+}
+
+/* The On This Computer account's computer icon (#552), in the color that
+   reads on its disc, as initials are. */
+.account-glyph-light {
+  color: #ffffff;
+}
+.account-glyph-dark {
+  color: rgba(0, 0, 0, 0.85);
+}
+
+/* The sidebar button on the edge of a hovered-open sidebar: the pane's own
+   ground behind it, the size of its hover pill, so whatever the panel
+   slides over does not show through. The hover and press shades go on
+   top as an image, since the ground takes the background color. */
+button.flat.peek-sidebar-button {
+  background-color: @window_bg_color;
+}
+button.flat.peek-sidebar-button:hover {
+  background-image: image(alpha(currentColor, 0.07));
+}
+button.flat.peek-sidebar-button:active {
+  background-image: image(alpha(currentColor, 0.16));
 }
 
 /* Version pill on the About window. */
@@ -174,6 +230,129 @@ headerbar.rail-header {
 
 /* The circle's glyph (initials or emoji) is drawn ink-centred by
    ui::initials, so no label rules or optical nudges are needed here. */
+
+/* The account rail (Settings → Sidebar → Account rail): a strip of account
+   circles beside the sidebar, the unified views' button at its head and
+   Attachments, Calendars and Contacts at its foot. Its items are centred
+   icons, as in the icon rail, a little taller so the circles breathe. */
+/* Measured: the first pill's top and height match the New Message
+   button's beside it (46px, from the same top). */
+.account-rail-list > row.account-rail-row,
+.account-rail .sidebar-footer > row,
+.rail-collapsed .sidebar-footer > row {
+  min-height: 0;
+  padding: 6px 0;
+  margin: 0 8px 4px;
+}
+/* The strip's items run to the window's edge, where the marker of the
+   item on screen sits; the item takes no highlight behind it. */
+.account-rail-list > row.account-rail-row,
+.account-rail .sidebar-footer.account-rail-list > row {
+  margin-left: 0;
+  margin-right: 0;
+}
+.account-rail-list > row,
+.account-rail-list > row:hover,
+.account-rail-list > row:active,
+.account-rail-list > row:selected,
+.account-rail-list > row:selected:hover {
+  background-color: transparent;
+  background-image: none;
+}
+/* The name beside a strip item under the pointer: hover_label draws
+   the bubble and its arrow itself, and the popover only carries it. */
+.rail-hover-label > contents {
+  padding: 0;
+  border: none;
+  /* The popover clips its child to this: square, so the bubble's own
+     corners are the only ones. */
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.rail-hover-shape {
+  color: @popover_bg_color;
+}
+.rail-edge-marker {
+  min-width: 4px;
+  min-height: 0;
+  border-radius: 0 4px 4px 0;
+  background-color: currentColor;
+  opacity: 0;
+  transition: min-height 200ms ease-out, opacity 200ms ease-out;
+}
+.rail-edge-marker:dir(rtl) {
+  border-radius: 4px 0 0 4px;
+}
+.account-rail-list > row:hover .rail-edge-marker {
+  min-height: 16px;
+  opacity: 1;
+}
+.account-rail-list > row:selected .rail-edge-marker,
+.account-rail-list > row.rail-picked .rail-edge-marker {
+  min-height: 34px;
+  opacity: 1;
+}
+.account-rail .account-circle {
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: 17px;
+}
+.account-rail-sep {
+  opacity: 0.5;
+}
+/* The header's column over the rail: no padding at the start, so the
+   column is exactly the rail's width and its line meets the rail's. */
+headerbar.account-rail-header > windowhandle > box {
+  padding-left: 0;
+}
+/* The header keeps its padding above and below, which sizes its buttons;
+   the column reaches out through it so its line runs edge to edge. The
+   pixel at the start is measured: the header's start box begins a pixel
+   left of the sidebar's content, which put the two lines a pixel apart. */
+headerbar.account-rail-header .account-rail-head {
+  margin-top: -6px;
+  margin-bottom: -6px;
+  margin-left: 1px;
+}
+/* The strip's foot, and the icon rail's spaced the same: an icon alone
+   needs none of a folder row's padding on top of the item's own, which
+   spread the three icons 46px apart. */
+.account-rail .sidebar-footer .folder-row,
+.rail-collapsed .sidebar-footer .folder-row {
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+/* The rule between the unified button and the accounts: the foot's rule,
+   as far from the account circle under it as from the Inboxes ring over
+   it. */
+.account-rail .rail-divider {
+  margin-bottom: 8px;
+}
+/* The rule over Settings, as far from the gear as from the foot's last
+   icon over it (measured): the list over it already ends on its padding. */
+.account-rail .rail-settings-rule {
+  margin-top: 0;
+  margin-bottom: 3px;
+}
+/* The unified views' button: a disc the accounts' size in the desktop's
+   accent color, ringed in its accounts' colors (drawn, see `ringed`); the
+   ring's room is given back so it sits where the accounts' circles do. */
+.account-rail .rail-unified-ring {
+  margin: -3px;
+}
+.account-rail .rail-unified-circle {
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+}
+.account-rail .rail-unified-circle image {
+  color: @accent_fg_color;
+  opacity: 1;
+}
+/* The account the rail has picked, named over its folders. */
+.account-header.rail-account-heading {
+  margin-top: 4px;
+}
 
 /* Small pill for the "All Inboxes" per-account sub-list. */
 .account-circle-sm {
@@ -261,15 +440,6 @@ headerbar.rail-header {
   margin-left: -8px;
 }
 
-/* The tree style's caret (Settings → Sidebar → Sections) stands in the
-   icon column: its 24px button overhangs the 16px glyph 4px a side, so the
-   glyph and the label land where an icon and its label would. */
-.tree-caret {
-  margin-left: -4px;
-  margin-right: -4px;
-  opacity: 0.6;
-}
-
 /* Left placement: match the account headers' height below it (avatar + two-
    line name/email push those taller than this row's single line of text
    would be on its own) — content stays vertically centred. */
@@ -327,8 +497,8 @@ headerbar.rail-header {
 
 /* The tile that marks an account by protocol when it has no provider's
    logo (brand::mark). Fixed colors, as a provider's logo has: the IMAP blue,
-   the POP3 red and the deeper JMAP red take white text, the OAuth yellow
-   dark text, which white would not read on. */
+   the POP3 red, the deeper JMAP red and the WebDAV teal take white text, the
+   OAuth yellow dark text, which white would not read on. */
 .protocol-pill {
   font-size: 0.72em;
   font-weight: 800;
@@ -354,6 +524,11 @@ headerbar.rail-header {
 
 .protocol-pill.jmap {
   background-color: #c01c28;
+  color: #ffffff;
+}
+
+.protocol-pill.webdav {
+  background-color: #0e7c86;
   color: #ffffff;
 }
 
@@ -668,9 +843,7 @@ flowbox.attach-flow > flowboxchild {
 .sidebar-footer > row {
   min-height: 46px;
 }
-.rail-collapsed .sidebar-footer > row {
-  min-height: 0;
-}
+
 
 /* Collapsible "Folders" (custom folders) section header. */
 .folders-toggle {
@@ -704,7 +877,7 @@ flowbox.attach-flow > flowboxchild {
   font-weight: 700;
 }
 
-/* Icon rail, "Unread dots instead of counts": every mini chip becomes a dot
+/* Icon rail, "Unread dots instead of counts on rail": every mini chip becomes a dot
    in the accent color. The number is still the label's text (the in-place
    count updates keep working) — just unreadably small and transparent; the
    count itself lives in the row's tooltip. */
@@ -753,6 +926,18 @@ flowbox.attach-flow > flowboxchild {
   font-weight: 700;
 }
 
+/* A folder's message total (#720), after its unread chip: the chip's size,
+   without its weight, so the unread number stays the one that stands out.
+   The row's 12px spacing would part the two too far. */
+.folder-row label.folder-total {
+  font-size: 0.8em;
+  margin-left: -6px;
+}
+.folder-row label.folder-total:dir(rtl) {
+  margin-left: 0;
+  margin-right: -6px;
+}
+
 /* "Highlight only new unread mail" (#343): a count already looked at. */
 .unread-badge.seen {
   background: alpha(currentColor, 0.14);
@@ -774,19 +959,6 @@ flowbox.attach-flow > flowboxchild {
 .unread-badge-mini:dir(rtl) {
   margin-right: 0;
   margin-left: -14px;
-}
-
-/* Focus Mode with Unread counts off. The Outbox count is not an unread count:
-   it says mail has not left yet. */
-.no-unread-counts label.unread-badge:not(.outbox-count) {
-  opacity: 0;
-  background: none;
-  box-shadow: none;
-  min-width: 0;
-  min-height: 0;
-  padding: 0;
-  margin: 0;
-  font-size: 1px;
 }
 
 /* ---- Message list ---- */
@@ -894,6 +1066,53 @@ flowbox.attach-flow > flowboxchild {
 
 .message-list.single-line > header:first-child .list-day-heading {
   margin-top: 6px;
+}
+
+/* A click on a heading folds its section (#659): its chevron is dim like
+   the text beside it, and both come up under the pointer. */
+.list-day-heading .list-day-chevron {
+  opacity: 0.6;
+}
+
+.list-day-heading:hover .list-day-chevron,
+.list-day-heading:hover label.dim-label {
+  opacity: 1;
+}
+
+.list-day-heading .list-day-count {
+  font-size: 0.85em;
+}
+
+.list-day-heading .unread-dot {
+  min-width: 8px;
+  min-height: 8px;
+}
+
+/* A folded section's heading is a row, which the arrow keys reach: it sits
+   where an open heading would, and the keyboard on it shows as the j/k
+   cursor does on a message. */
+/* Padded inside a ring's room, the text still lined up with the headings'. */
+.message-item > .list-day-heading {
+  margin: 10px 10px 0 10px;
+  padding: 4px 6px;
+  border-radius: 8px;
+}
+
+.message-list > header:first-child + row .message-item > .list-day-heading {
+  margin-top: 4px;
+}
+
+.message-list.single-line .message-item > .list-day-heading {
+  margin: 6px 8px 0 8px;
+}
+
+.message-list.single-line > header:first-child + row .message-item > .list-day-heading {
+  margin-top: 2px;
+}
+
+.message-list:focus-within > row:focus-within > .message-item > .list-day-heading {
+  background-color: alpha(@accent_bg_color, 0.1);
+  box-shadow: inset 0 0 0 2px alpha(@accent_color, 0.85);
 }
 
 /* Every state tint lives on the inner .message-row as an inset rounded pill
@@ -1446,6 +1665,14 @@ headerbar box.list-tools button.image-button {
   padding-left: 3px;
   padding-right: 3px;
 }
+/* The list header's sort and filter button, New Message and Focus Mode's
+   ⋯, as far apart as the count and the filter button beside them
+   (measured: 18px between the icons). */
+headerbar box.list-header-buttons button.image-button {
+  min-width: 28px;
+  padding-left: 2px;
+  padding-right: 2px;
+}
 headerbar box.list-tools.compact {
   border-spacing: 0;
 }
@@ -1611,6 +1838,35 @@ headerbar box.list-tools.compact button {
 .remote-alert:dir(rtl) {
   padding: 3px 14px 3px 10px;
 }
+/* Two rows in a narrow reader (#728): the words, then the buttons under
+   them, kept short so the bar takes as little of a phone's height as it can. */
+.remote-alert.narrow {
+  padding: 8px 12px 8px 14px;
+}
+.remote-alert.narrow:dir(rtl) {
+  padding: 8px 14px 8px 12px;
+}
+.remote-alert.narrow button {
+  min-height: 26px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+/* Source mode in the reader (#658): the remote alert's bar, with a plain
+   icon, since it warns of nothing. */
+.source-bar {
+  background-color: alpha(currentColor, 0.08);
+  padding: 3px 10px 3px 14px;
+  min-height: 42px;
+  font-size: 0.9em;
+}
+.source-bar:dir(rtl) {
+  padding: 3px 14px 3px 10px;
+}
+.source-bar image {
+  opacity: 0.7;
+  -gtk-icon-size: 18px;
+}
 
 .remote-alert image {
   /* Amber, deepened to orange on light mode by the scheme-dependent provider
@@ -1727,6 +1983,35 @@ headerbar box.list-tools.compact button {
 .recipient-pill.invalid {
   background-color: alpha(@error_color, 0.14);
   color: @error_color;
+}
+
+/* The OpenPGP key badge before a pill's name: green for a key in the
+   user's keyring, accent for one Hylki found (Autocrypt, WKD), amber for
+   one that may be out of date, dim for none, red for none while the
+   message is to be encrypted. A selected pill keeps its own colours. */
+.recipient-pill > image.key-badge.key-keyring {
+  color: @success_color;
+}
+
+.recipient-pill > image.key-badge.key-found {
+  color: @accent_color;
+}
+
+.recipient-pill > image.key-badge.key-weak {
+  color: @warning_color;
+}
+
+.recipient-pill > image.key-badge.key-none {
+  opacity: 0.45;
+}
+
+.recipient-pill > image.key-badge.key-missing {
+  color: @error_color;
+}
+
+.recipient-pill.selected > image.key-badge {
+  color: inherit;
+  opacity: 1;
 }
 
 /* Selected pills (#492), and the one with the keyboard focus. */
@@ -2339,6 +2624,11 @@ textview.console-view text selection {
   border-bottom: none;
   border-top: 1px solid alpha(currentColor, 0.1);
 }
+.calendar-sidebar-footer > button,
+.calendar-sidebar-footer > menubutton > button {
+  padding-left: 8px;
+  padding-right: 8px;
+}
 /* The attachment drawer's grab pill floats over the reader's last 24px
    (.split-grab-hit); a find bar there sits above it. */
 .drawer-seam .reader-find.bottom {
@@ -2516,6 +2806,10 @@ textview.console-view text selection {
 .sort-filter-column > label {
   margin: 4px 8px 4px 8px;
 }
+/* A second caption in a column, Sort by under Show (#657). */
+.sort-filter-column > label.sort-filter-caption-next {
+  margin-top: 14px;
+}
 .sort-filter-column > checkbutton {
   padding: 6px 8px;
   border-radius: 6px;
@@ -2523,20 +2817,17 @@ textview.console-view text selection {
 .sort-filter-column > checkbutton:hover {
   background-color: alpha(currentColor, 0.07);
 }
-/* The search scope's popover (#374): each scope's name, with an info
-   button whose own popover says what it searches. */
+/* The search scope's popover (#374): each scope's name; its tooltip says
+   what it searches (#699). */
 .search-scope-popover {
   padding: 4px;
 }
-.search-scope-popover > box > checkbutton {
+.search-scope-popover > checkbutton {
   padding: 8px;
   border-radius: 6px;
 }
-.search-scope-popover > box > checkbutton:hover {
+.search-scope-popover > checkbutton:hover {
   background-color: alpha(currentColor, 0.07);
-}
-.search-scope-about {
-  margin: 6px 8px;
 }
 .sort-filter-column > button {
   margin-top: 6px;
@@ -2545,6 +2836,77 @@ textview.console-view text selection {
 /* Its date range: From and To, and the calendar that sets them. */
 .sort-filter-dates {
   margin: 4px 8px;
+}
+.sort-filter-dates > calendar {
+  margin-top: 6px;
+}
+
+/* A calendar drawn like the popover or dialog around it rather than as a
+   boxed view (ui/flat_calendar.rs), for the date filter, the Snooze / Send
+   Later picker and the Create Event and Create Task date popovers: no frame
+   or fill, flat rounded arrows, dim day names, and round days that light up
+   under the pointer as popover rows do. */
+calendar.flat-calendar {
+  background: none;
+  border: none;
+}
+calendar.flat-calendar > header {
+  border-bottom: none;
+  margin-bottom: 4px;
+}
+calendar.flat-calendar > header > button {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  background: none;
+}
+calendar.flat-calendar > header > button:hover {
+  background-color: alpha(currentColor, 0.07);
+}
+calendar.flat-calendar > header > button:active {
+  background-color: alpha(currentColor, 0.16);
+}
+calendar.flat-calendar > header > .month,
+calendar.flat-calendar > header > .year {
+  font-weight: bold;
+}
+calendar.flat-calendar > grid {
+  padding: 0;
+}
+calendar.flat-calendar > grid > label {
+  margin: 1px;
+}
+calendar.flat-calendar > grid > label.day-name {
+  margin-bottom: 4px;
+  font-size: 0.8em;
+  font-weight: bold;
+  opacity: 0.55;
+}
+/* Each day is a fixed box centered in its column (ui/flat_calendar.rs), with its
+   circle drawn as a gradient rather than a rounded background. GtkLabel
+   rounds its text's position down to a whole pixel, so in a 32 by 31 box
+   the digits of Adwaita Sans 11 sit 0.2 to 0.4 px left of centre and on it
+   vertically; the circle's centre follows them. */
+calendar.flat-calendar > grid > label.day-number {
+  min-width: 32px;
+  min-height: 31px;
+  padding: 0;
+  border-radius: 999px;
+}
+calendar.flat-calendar > grid > label.day-number:hover:not(:selected) {
+  background-image: radial-gradient(circle 15px at calc(50% - 0.3px) 50%,
+      alpha(currentColor, 0.07) 14.5px, transparent 15px);
+}
+calendar.flat-calendar > grid > label.day-number:selected {
+  background-color: transparent;
+  background-image: radial-gradient(circle 15px at calc(50% - 0.3px) 50%,
+      @accent_bg_color 14.5px, alpha(@accent_bg_color, 0) 15px);
+}
+calendar.flat-calendar > grid > label.today:not(:selected) {
+  box-shadow: none;
+  color: @accent_color;
+  font-weight: bold;
 }
 
 /* The month and year beside the list's scrollbar thumb while it is
@@ -2594,4 +2956,232 @@ scrolledwindow.merge-dialog-scroll {
 }
 .assistant-edit-bar .assistant-removed {
   color: @error_color;
+}
+
+/* The hover actions' line under a row's text. */
+.row-hover-actions {
+  margin-top: 4px;
+}
+
+.row-hover-actions button {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+
+.message-list > row:selected .row-hover-actions button:not(.star-active) {
+  color: @accent_fg_color;
+}
+
+/* Settings' preview of a row under the pointer, its strip the drop zone. */
+.hover-preview {
+  border-radius: 12px;
+  padding: 13px 8px 13px 10px;
+  background-color: alpha(currentColor, 0.05);
+}
+/* No outline: the row's highlight already bounds it. A drag over the row
+   tints it to show where the drop lands. */
+.hover-preview-strip {
+  border-radius: 18px;
+  min-height: 28px;
+}
+.hover-preview-strip.drop-active {
+  background: alpha(@accent_bg_color, 0.12);
+}
+.hover-preview-chip {
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 999px;
+}
+.hover-preview-chip:hover {
+  background: alpha(currentColor, 0.1);
+}
+
+/* The Calendar (#715). The views draw themselves; these are the parts
+   around them. */
+.calendar-title-row {
+  padding: 2px 18px 8px 18px;
+}
+.calendar-title {
+  font-size: 1.6em;
+  font-weight: 800;
+}
+.calendar-popover-row > checkbutton {
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+.calendar-popover-row > checkbutton:hover {
+  background-color: alpha(currentColor, 0.07);
+}
+.calendar-popover-footer {
+  padding: 4px;
+}
+.calendar-agenda {
+  background: none;
+}
+.calendar-agenda > row {
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.calendar-agenda > row.calendar-agenda-day {
+  padding: 16px 10px 4px 10px;
+  border-radius: 0;
+}
+.calendar-agenda > row.calendar-agenda-day:not(:first-child) {
+  border-top: 1px solid alpha(currentColor, 0.08);
+  margin-top: 6px;
+}
+.calendar-inspector {
+  padding: 6px 4px 2px 4px;
+}
+.calendar-notes {
+  background: alpha(currentColor, 0.04);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.calendar-weekday-toggle {
+  min-width: 30px;
+  padding-left: 2px;
+  padding-right: 2px;
+}
+.calendar-swatch {
+  padding: 4px;
+  min-width: 0;
+  min-height: 0;
+}
+.calendar-swatch:checked {
+  background: none;
+  box-shadow: 0 0 0 2px @accent_color;
+}
+/* The calendar's day panel on the window's right (#715). */
+.calendar-day-panel-heading {
+  padding: 10px 14px 2px 14px;
+}
+/* Docked or floating, the panel is the window's own color, not a
+   sidebar's, and draws its own edge. */
+.day-panel-split > .sidebar-pane,
+.day-panel-split > .sidebar-pane:backdrop {
+  background-color: @window_bg_color;
+  color: @window_fg_color;
+  box-shadow: none;
+}
+/* The day panel's left edge, a drag handle: wider than the line drawn on
+   it, so it is easy to catch. */
+.calendar-day-panel-edge {
+  padding: 0 4px 0 2px;
+}
+
+/* The list's sort and filter as a sheet on a phone (#728): its columns one
+   above the next, with rows a finger can find. */
+.filter-sheet .sort-filter-popover {
+  padding: 16px 12px 12px;
+}
+.filter-sheet .sort-filter-column > checkbutton {
+  padding: 10px 8px;
+}
+.filter-sheet .sort-filter-popover > separator {
+  margin: 6px 8px;
+}
+/* A submenu page's header in a menu sheet, clear of the drag handle: as
+   far below it as the handle is from the sheet's top edge. */
+.menu-sheet-header {
+  padding-top: 19px;
+}
+/* A popover's content in a phone's sheet (#728): rows a finger can hit. */
+.popover-sheet checkbutton {
+  padding: 10px 8px;
+}
+.popover-sheet .context-menu-item {
+  min-height: 44px;
+}
+
+/* The calendars in the sidebar beside the account rail (see
+   calendar_page::side): the popover's rows, one column. */
+.calendar-sidebar {
+  margin: 0 8px 12px;
+}
+.calendar-sidebar-caption {
+  margin: 14px 8px 4px;
+}
+.calendar-sidebar-row > checkbutton label {
+  margin-left: 4px;
+}
+.calendar-sidebar-footer {
+  padding: 6px 4px;
+  border-top: 1px solid alpha(currentColor, 0.1);
+}
+
+/* The attachments gallery's controls in the sidebar beside the account
+   rail (see attachments_gallery::side). */
+.gallery-sidebar {
+  margin: 0 14px 12px;
+}
+.gallery-sidebar-caption {
+  margin: 14px 2px 6px;
+}
+.gallery-sidebar-footer {
+  padding: 8px 14px;
+  border-top: 1px solid alpha(currentColor, 0.1);
+}
+
+/* The calendar's search bar under the sidebar's heading, beside the
+   account rail: drawn as the other searches there are, the message list's
+   row (see .list-search-row). */
+searchbar.sidebar-search > revealer > box {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 8px 12px 10px 12px;
+}
+
+/* The folders the gallery pulls from: a plain list scrolling inside a
+   card (see the gallery's Folders popover), its rows ruled as a boxed
+   list's are. */
+.gallery-folders-list {
+  background: none;
+}
+.gallery-folders-list > row:not(:last-child) {
+  border-bottom: 1px solid alpha(currentColor, 0.08);
+}
+.gallery-folders-scroller > undershoot.top,
+.gallery-folders-scroller > undershoot.bottom {
+  background: none;
+  box-shadow: none;
+}
+
+/* The window a notification's Copy Code button opens (code_copied.rs):
+   see-through and covering the screen, so that its pill, drawn as
+   libadwaita draws a toast, sits at the top centre. */
+window.code-toast-window {
+  background: none;
+  box-shadow: none;
+}
+.code-toast-dot {
+  background: rgba(0, 0, 0, 0.01);
+}
+.code-toast {
+  background: #505053;
+  color: white;
+  box-shadow: 0 1px 3px 1px rgba(0, 0, 6, 0.07), 0 2px 6px 2px rgba(0, 0, 6, 0.03);
+  margin: 12px;
+  border-radius: 150px;
+  border-spacing: 6px;
+  padding: 6px 12px;
+  min-height: 34px;
+}
+.code-toast > label {
+  margin: 0 6px;
+}
+/* The success color as libadwaita lightens it for a toast. */
+.code-toast-check {
+  color: oklab(from @success_bg_color max(l, 0.85) a b);
+}
+.code-toast-check:dir(ltr) {
+  margin-left: 6px;
+}
+.code-toast-check:dir(rtl) {
+  margin-right: 6px;
+}
+.code-toast > button {
+  color: white;
 }

@@ -17,6 +17,9 @@ pub(super) fn ctrl_shortcut_for(key: gtk::gdk::Key, shift: bool) -> Option<AppMs
         // C1: Ctrl+, opens Preferences in every suite app (Letters, Tables,
         // Decks and Mandelbrot already bind it).
         Key::comma if !shift => Some(AppMsg::OpenPreferences),
+        // No mail app has a key for it; T for text. The composer's own
+        // Ctrl+Shift+T (To) is out of reach here.
+        Key::t | Key::T if shift => Some(AppMsg::TogglePlainText),
         _ => None,
     }
 }
@@ -57,8 +60,13 @@ mod tests {
             ctrl_shortcut_for(Key::comma, false),
             Some(AppMsg::OpenPreferences)
         ));
+        assert!(matches!(
+            ctrl_shortcut_for(Key::T, true),
+            Some(AppMsg::TogglePlainText)
+        ));
         // Taken elsewhere, or not ours.
         assert!(ctrl_shortcut_for(Key::U, true).is_none());
         assert!(ctrl_shortcut_for(Key::f, false).is_none());
+        assert!(ctrl_shortcut_for(Key::t, false).is_none());
     }
 }

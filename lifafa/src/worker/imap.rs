@@ -26,6 +26,7 @@ pub(super) mod backfill;
 mod bodies;
 pub(super) mod connect;
 mod dispatch;
+mod doubled_flags;
 pub(super) mod fetch_mode;
 mod flag_sync;
 mod folders;
@@ -36,6 +37,7 @@ mod handle_write;
 mod idle;
 pub(super) mod keywords;
 mod ladder;
+mod list_attributes;
 #[cfg(test)]
 mod live_copy_tests;
 #[cfg(test)]
@@ -43,9 +45,12 @@ mod live_count_tests;
 #[cfg(test)]
 mod live_hierarchy_tests;
 #[cfg(test)]
+mod live_sweep_tests;
+#[cfg(test)]
 mod live_receipt_tests;
 #[cfg(test)]
 mod live_tests;
+mod login_pace;
 mod mutate;
 mod namespace;
 mod offline;
@@ -62,6 +67,7 @@ mod structure;
 mod summary;
 mod sweep;
 mod sync;
+mod sync_stamp;
 mod text_search;
 pub(super) mod watch;
 mod wire;

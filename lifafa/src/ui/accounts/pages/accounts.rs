@@ -1,5 +1,6 @@
 //! Settings → Accounts: the mail accounts, and the GNOME Online Accounts
-//! ones that can be switched on.
+//! ones that can be switched on. Settings puts the Contacts and Calendars
+//! accounts groups under them (see `Preferences::host_account_groups`).
 
 use adw::prelude::*;
 use crate::relm::prelude::*;
@@ -15,6 +16,7 @@ pub(in crate::ui::accounts) struct AccountsPage {
     pub(in crate::ui::accounts) accounts_list: gtk::ListBox,
     pub(in crate::ui::accounts) goa_group: adw::PreferencesGroup,
     pub(in crate::ui::accounts) local_group: adw::PreferencesGroup,
+    pub(in crate::ui::accounts) shared_group: adw::PreferencesGroup,
     pub(in crate::ui::accounts) goa_list: gtk::ListBox,
 }
 
@@ -22,7 +24,7 @@ impl AccountsPage {
     pub(in crate::ui::accounts) fn build(sender: &ComponentSender<AccountsWindow>) -> Self {
         let page = adw::PreferencesPage::default();
         let preferences_group_1 = adw::PreferencesGroup::default();
-        preferences_group_1.set_title(&i18n("Mail Accounts"));
+        preferences_group_1.set_title(&i18n("Mail"));
         preferences_group_1
             .set_description(Some(i18n("Drag to reorder them in the sidebar.").as_str()));
         // At the header's end, as the Tags and
@@ -72,7 +74,7 @@ impl AccountsPage {
         let local_group = adw::PreferencesGroup::default();
         local_group.set_title(&i18n("On This Computer"));
         local_group.set_description(Some(
-                        i18n("Store mail in folders that live on this computer. Move or copy mail from any account to here.").as_str()
+                        i18n("Move or copy mail here from any account.").as_str()
                     ));
         local_group.set_visible(false);
         let button_4 = gtk::Button::default();
@@ -84,6 +86,23 @@ impl AccountsPage {
         }
         local_group.set_header_suffix(Some(&button_4));
         page.add(&local_group);
+        // Microsoft 365 shared mailboxes (#701), offered
+        // while there is an account to open one with.
+        let shared_group = adw::PreferencesGroup::default();
+        shared_group.set_title(&i18n("Shared Mailboxes"));
+        shared_group.set_description(Some(
+            i18n("Microsoft 365 mailboxes your organization shares with an account from GNOME Online Accounts.").as_str(),
+        ));
+        shared_group.set_visible(false);
+        let button_shared = gtk::Button::default();
+        button_shared.set_label(&i18n("Add…"));
+        button_shared.set_valign(gtk::Align::Start);
+        {
+            let sender = sender.clone();
+            button_shared.connect_clicked(move |_| sender.input(AccountsInput::AddSharedMailbox));
+        }
+        shared_group.set_header_suffix(Some(&button_shared));
+        page.add(&shared_group);
         let goa_group = adw::PreferencesGroup::default();
         goa_group.set_title(&i18n("GNOME Online Accounts"));
         goa_group.set_description(Some(
@@ -101,6 +120,7 @@ impl AccountsPage {
             accounts_list,
             goa_group,
             local_group,
+            shared_group,
             goa_list,
         }
     }

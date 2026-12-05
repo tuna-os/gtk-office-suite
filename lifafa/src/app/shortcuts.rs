@@ -30,7 +30,7 @@ impl AppModel {
     fn run_shortcut(&mut self, action: Shortcut, sender: &ComponentSender<Self>) {
         // Contacts covers the list and the reader: a key there must not
         // act on mail out of sight, Delete outside its list above all.
-        if self.showing_contacts && action.acts_on_selection() {
+        if (self.showing_contacts || self.showing_calendar) && action.acts_on_selection() {
             return;
         }
         // Checking rows with none checked: say why the key did nothing
@@ -43,10 +43,18 @@ impl AppModel {
             Shortcut::NextMessage => self.message_list.emit(MessageListInput::MoveSelection(1)),
             Shortcut::PrevMessage => self.message_list.emit(MessageListInput::MoveSelection(-1)),
             Shortcut::ToggleSelect => self.message_list.emit(MessageListInput::ToggleSelection),
+            // Out of the source first, back to the message (#658).
+            Shortcut::BackToList if self.message_view.model().source_key().is_some() => {
+                self.message_view.emit(MessageViewInput::CloseSource);
+            }
             Shortcut::BackToList => {
                 // Gmail's u and Esc close the conversation, back to the list
                 // with nothing open (#392); the classic keys only move the
                 // keyboard there. A draft being written in the reader stays.
+                // On a phone the list's page comes back (#728).
+                if self.reader_compose.is_none() {
+                    self.set_phone_page(false);
+                }
                 if self.gmail_on() && self.reader_compose.is_none() {
                     self.message_list.emit(MessageListInput::CloseOpen);
                 } else {
@@ -56,6 +64,7 @@ impl AppModel {
             Shortcut::Search if self.showing_contacts => {
                 self.contacts_page.emit(ContactsPageInput::FocusSearch)
             }
+            Shortcut::Search if self.open_module_search() => {}
             Shortcut::Search => self.message_list.emit(MessageListInput::FocusSearch),
             // The open message's own view, not the reader's first page,
             // which is the "No message selected" one and takes no focus.
@@ -144,7 +153,13 @@ impl AppModel {
             Shortcut::Spam => sender.input(AppMsg::MarkSpam),
             Shortcut::Star => sender.input(AppMsg::ToggleStar),
             Shortcut::ToggleRead => {
-                if self.many_selected() {
+                // A conversation's row toggles the conversation, as its dot
+                // shows it: opening it read only the newest message, so that
+                // one alone would go unread while the dot stays (#679). A
+                // card picked in the reader is the toolbar's target instead.
+                if self.acts_on_conversation(false) {
+                    self.toggle_conversation_read();
+                } else if self.many_selected() || self.reply_target().is_some() {
                     sender.input(AppMsg::ToggleReadCurrent);
                 } else if let Some(m) = self.current.clone() {
                     let read = m.unread;
@@ -186,7 +201,7 @@ impl AppModel {
             };
         }
         if targets.is_empty() {
-            targets.extend(self.reply_target());
+            targets.extend(self.reply_target_owned());
         }
         if !read {
             self.hold_unread(&targets);
@@ -202,6 +217,21 @@ impl AppModel {
         }
     }
 
+    /// Any unread message makes the open conversation read, otherwise it
+    /// all goes back to unread, as the row's menu does.
+    fn toggle_conversation_read(&mut self) {
+        let read = self.current_thread.iter().any(|m| m.unread);
+        let mut targets = if read {
+            self.current_thread.clone()
+        } else {
+            self.conversation_to_mark_unread()
+        };
+        targets.retain(|m| m.unread == read);
+        if !targets.is_empty() {
+            self.user_set_flags(read_label(read), &targets, FlagKind::Read, read);
+        }
+    }
+
     /// Takes the configured tags off the selected messages, or the open
     /// one, as one undo step per account.
     fn clear_tags_on_target(&mut self) {
@@ -213,7 +243,7 @@ impl AppModel {
         let targets = if self.many_selected() {
             self.multi_selection()
         } else {
-            self.reply_target().into_iter().collect()
+            self.reply_target_owned().into_iter().collect()
         };
         let mut changes: HashMap<u32, Vec<FlagChange>> = HashMap::new();
         for target in targets {
@@ -397,14 +427,14 @@ impl AppModel {
             return;
         }
         if self.current_thread.len() <= 1 {
-            if let Some(m) = self.reply_target() {
+            if let Some(m) = self.reply_target_owned() {
                 self.user_set_flags(read_label(false), &[m], FlagKind::Read, false);
             }
             return;
         }
         let order = |m: &Message| (m.timestamp, m.uid);
         let start = (if self.selection_from_cards {
-            self.reply_target()
+            self.reply_target_owned()
         } else {
             None
         })
@@ -511,6 +541,9 @@ impl AppModel {
                     // Activated without a value, the stateful action toggles.
                     None if keyval == gtk::gdk::Key::a => {
                         crate::relm::main_application().activate_action("show-accounts", None)
+                    }
+                    None if keyval == gtk::gdk::Key::b => {
+                        relm4::main_application().activate_action("compose-button", None)
                     }
                     None => sender.input(AppMsg::OpenConsole),
                 }

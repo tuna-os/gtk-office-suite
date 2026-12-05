@@ -57,7 +57,10 @@ fn newest_line(
     } else if count > 1 {
         (
             Some(newest_here.datetime_list()),
-            Some((newest_here.from_name.clone(), newest_here.from_addr.clone())),
+            Some({
+                let (name, addr) = newest_here.sender();
+                (name.to_string(), addr.to_string())
+            }),
             Some(newest_here.preview.clone()),
             Some((newest_here.timestamp, newest_here.date.clone())),
         )
@@ -252,7 +255,7 @@ impl MessageList {
     /// membership for the whole-conversation actions as it goes.
     /// `full`: work out what the row shows too, not only the conversation
     /// maps; a row described without it is filled in by `grow_window`.
-    fn describe_group(
+    pub(super) fn describe_group(
         &mut self,
         key: &(u32, String),
         own: &[Rc<Message>],
@@ -322,6 +325,20 @@ impl MessageList {
             .columns
             .contains(&crate::config::ListColumn::Correspondents)
             .then(|| self.people_of(key, &msgs));
+        // Everyone who wrote, for the name line (#752): this folder's own
+        // messages, whose unread names go bold, and the parts filed elsewhere.
+        let writers = if self.threading && self.thread_senders {
+            let mut all: Vec<(&Message, bool)> = msgs.iter().map(|m| (&**m, m.unread)).collect();
+            all.extend(
+                summary
+                    .iter()
+                    .flat_map(|s| s.members.iter())
+                    .map(|m| (m, false)),
+            );
+            super::writers::thread_writers(&all)
+        } else {
+            Vec::new()
+        };
         // `expanded_threads` stores toggles away from the default state. With
         // expansion disabled no thread ever opens in the list; the stored
         // toggles survive for when it is re-enabled.
@@ -366,6 +383,7 @@ impl MessageList {
             answered,
             forwarded,
             people,
+            writers,
             revealed: true,
             group: self.threading.then(|| key.clone()),
             ..Default::default()
@@ -641,6 +659,13 @@ impl MessageList {
             let section = day_starts
                 .as_ref()
                 .map_or(DaySection::None, |d| DaySection::of(msgs[0].timestamp, d));
+            if section != DaySection::None && self.folded_days.contains(&section) {
+                for m in &msgs {
+                    unseen.remove(&(m.account_id, m.id));
+                }
+                self.fold_group(key, msgs, section, passes, &mut shown, &mut rows);
+                continue;
+            }
             // A conversation reads like a transcript: the message that started it
             // is the row on screen, and its replies descend beneath it to the
             // newest. Where the *thread* sits among the other rows is still the
@@ -851,6 +876,32 @@ impl MessageList {
                 );
             let _ = s.send(MessageListInput::PointerPressed { extend });
         });
+        // A plain click or tap that ends on a row, not on one of its
+        // buttons. Told in an idle: the row selects on the same release,
+        // after this capture-phase handler.
+        let s = input.clone();
+        click.connect_released(move |gesture, _, x, y| {
+            let plain = gesture.current_button() == gtk::gdk::BUTTON_PRIMARY
+                && !gesture.current_event_state().intersects(
+                    gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK,
+                );
+            let Some(list) = gesture.widget() else {
+                return;
+            };
+            let mut at = list.pick(x, y, gtk::PickFlags::DEFAULT);
+            while let Some(w) = at.filter(|w| *w != list) {
+                if w.is::<gtk::Button>() || w.is::<gtk::CheckButton>() {
+                    return;
+                }
+                at = w.parent();
+            }
+            if plain {
+                let s = s.clone();
+                gtk::glib::idle_add_local_once(move || {
+                    let _ = s.send(MessageListInput::RowTapped);
+                });
+            }
+        });
         list.add_controller(click);
     }
 
@@ -891,9 +942,11 @@ impl MessageList {
 
 /// What Right or Left does on the row the keyboard is on (#540): Right opens
 /// a folded conversation out in the list, Left folds an open one, from its
-/// head or any of its replies. `None` leaves the key to the window's own
-/// shortcuts: the row stands alone, is already as asked, or conversations
-/// do not open out in the list.
+/// head or any of its replies. Past a conversation, the keys fold and open
+/// the date section, as in a tree (#659): Left on a row whose conversation
+/// is folded, or that stands alone, folds its section, and Right on a
+/// folded section's heading opens it. `None` leaves the key to the window's
+/// own shortcuts: there is nothing to fold or open.
 fn fold_key(
     shared: &RowShared,
     keyval: gtk::gdk::Key,
@@ -910,9 +963,6 @@ fn fold_key(
         Key::Left | Key::KP_Left => false,
         _ => return None,
     };
-    if !shared.look.borrow().thread_expansion {
-        return None;
-    }
     let view = shared.view.upgrade()?;
     // Right to left the tree opens the other way, as GTK's own do.
     let open = forward != (view.direction() == gtk::TextDirection::Rtl);
@@ -921,17 +971,32 @@ fn fold_key(
         .into_iter()
         .find(|r| r.has_focus_within())
         .and_then(|r| r.position())?;
+    let here = shared.model.row(pos)?;
+    if here.meta.folded.is_some() {
+        return open.then_some(MessageListInput::FoldDay {
+            section: here.section,
+            fold: false,
+        });
+    }
     let mut head = pos;
     while head > 0 && shared.model.row(head).is_some_and(|r| r.meta.is_child) {
         head -= 1;
     }
     let row = shared.model.row(head)?;
-    let key = row.meta.key.clone()?;
-    if row.meta.expanded == open {
-        return None;
+    let conversation = row
+        .meta
+        .key
+        .clone()
+        .filter(|_| shared.look.borrow().thread_expansion);
+    match conversation {
+        Some(key) if row.meta.expanded != open => Some(MessageListInput::FoldByKey {
+            key,
+            head: (head != pos).then_some(head),
+        }),
+        _ if !open && row.section != DaySection::None => Some(MessageListInput::FoldDay {
+            section: row.section,
+            fold: true,
+        }),
+        _ => None,
     }
-    Some(MessageListInput::FoldByKey {
-        key,
-        head: (head != pos).then_some(head),
-    })
 }

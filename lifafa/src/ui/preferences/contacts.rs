@@ -32,6 +32,9 @@ impl Preferences {
                     header.set_visible(!open);
                 }
             }
+            Out::SetEnabled(on) => {
+                let _ = sender.output(PrefOutput::SetContactsEnabled(on));
+            }
             Out::Changed => {
                 let _ = sender.output(PrefOutput::ContactSourcesChanged);
             }
@@ -50,14 +53,11 @@ impl Preferences {
             Out::SetContactNames(on) => {
                 let _ = sender.output(PrefOutput::SetContactNames(on));
             }
-            // Through the Sidebar page's row, which tells the app.
-            Out::SetPlacement(placement) => {
-                if let Some(row) = &self.contacts_placement_row {
-                    let idx = contacts_placement_index(placement);
-                    if row.selected() != idx {
-                        row.set_selected(idx);
-                    }
-                }
+            Out::SetReplyToSender(on) => {
+                let _ = sender.output(PrefOutput::SetReplyToSender(on));
+            }
+            Out::SetDuckAddresses(on) => {
+                let _ = sender.output(PrefOutput::SetDuckAddresses(on));
             }
             Out::SetContactBook(uid) => {
                 let _ = sender.output(PrefOutput::SetContactBook(uid));

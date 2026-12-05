@@ -528,7 +528,7 @@ fn add_open_and_menu(
                 let read = owned.clone();
                 match gtk::gio::spawn_blocking(move || std::fs::read(read)).await {
                     Ok(Ok(data)) => crate::desktop::previewer::show(
-                        vec![crate::models::Attachment { name, data }],
+                        vec![crate::models::Attachment { name, data: data.into() }],
                         0,
                         parent.as_ref(),
                         gtk::gdk::CURRENT_TIME,
@@ -587,5 +587,6 @@ fn add_open_and_menu(
             );
         });
     }
+    crate::ui::context_menu::hold_for_menu(chip, &right);
     chip.add_controller(right);
 }

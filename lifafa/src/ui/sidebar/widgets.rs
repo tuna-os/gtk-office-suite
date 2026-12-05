@@ -168,6 +168,9 @@ pub(super) fn build_unified_inbox_row(
         (None, None, Some(em)) if !em.is_empty() => {
             crate::ui::initials::glyph_picture(em, &section.color, 0.6, 21).upcast()
         }
+        _ if section.account.is_local() => {
+            crate::ui::initials::computer_glyph(&section.color, 21).upcast()
+        }
         _ => crate::ui::initials::glyph_picture(
             &account_initials(label, &section.account.email),
             &section.color,
@@ -296,7 +299,7 @@ pub(super) fn with_unread_overlay(
     (overlay, badge)
 }
 
-/// The icon a folder row in an account wears: the filter-folder glyph in
+/// The icon a folder row in an account wears: the filter glyph in
 /// the account's color where a filter rule files into it, a tag for a Gmail
 /// label, otherwise its kind's own.
 pub(super) fn filter_icon(section: &SectionData, folder: &Folder) -> FolderGlyph {
@@ -328,11 +331,11 @@ pub(super) enum FolderGlyph {
 }
 
 /// The icon of a folder a filter files into: a custom folder wears the
-/// filter-folder glyph, a main folder (Archive, Junk…) keeps its own —
+/// filter glyph, a main folder (Archive, Junk…) keeps its own —
 /// either in the account's color, which is what says "part of a filter".
 pub(super) fn filtered_folder_icon(folder: &Folder, account_id: u32) -> gtk::Image {
     let name = if folder.kind == FolderKind::Custom {
-        "filter-folder-symbolic"
+        "filter-symbolic"
     } else {
         folder.kind.icon()
     };
@@ -350,8 +353,71 @@ pub(super) fn style_badge(badge: &gtk::Label, max_chars: i32) {
     badge.set_max_width_chars(max_chars);
 }
 
+/// A folder row's message total (#720): dim, before the unread chip, and
+/// blank while there is nothing to count. Right-aligned in a few
+/// characters' room that every row keeps, so the chips of folders holding
+/// up to thousands of messages stay in line.
+pub(super) fn total_label(total: u32) -> gtk::Label {
+    let label = gtk::Label::new(None);
+    label.add_css_class("folder-total");
+    label.add_css_class("dim-label");
+    label.add_css_class("numeric");
+    label.set_valign(gtk::Align::Center);
+    label.set_xalign(1.0);
+    label.set_width_chars(4);
+    show_total(&label, total);
+    label
+}
+
+/// Put a new total on a folder row's total label; 0 leaves it blank.
+pub(super) fn show_total(label: &gtk::Label, total: u32) {
+    if total == 0 {
+        label.set_text("");
+        label.set_tooltip_text(None);
+        return;
+    }
+    label.set_text(&total.to_string());
+    let tip = ni18n_f(
+        "{n} message",
+        "{n} messages",
+        total,
+        &[("n", &total.to_string())],
+    );
+    label.set_tooltip_text(Some(&tip));
+}
+
+/// Add the total column (#720) just before the unread chip of a row built
+/// by [`build_unified_sub_row`], showing `total`; 0 leaves it blank, which
+/// keeps the column so the row's chip lines up with its neighbours'.
+pub(super) fn add_total_column(row: &gtk::ListBoxRow, total: u32) -> Option<gtk::Label> {
+    let hbox = row.child()?.downcast::<gtk::Box>().ok()?;
+    let label = total_label(total);
+    let mut chip = hbox.first_child();
+    while let Some(w) = &chip {
+        if w.has_css_class("unread-badge") {
+            break;
+        }
+        chip = w.next_sibling();
+    }
+    match chip.and_then(|c| c.prev_sibling()) {
+        Some(before) => label.insert_after(&hbox, Some(&before)),
+        None => hbox.append(&label),
+    }
+    Some(label)
+}
+
+/// One folder row's widgets: the row, and the labels a count change
+/// updates in place.
+pub(super) struct FolderRow {
+    pub(super) row: gtk::ListBoxRow,
+    pub(super) badge: Option<gtk::Label>,
+    pub(super) total: Option<gtk::Label>,
+}
+
 /// Build one folder row. `depth` indents sub-folders to mirror the server's
-/// hierarchy (0 = top level; only meaningful for custom folders).
+/// hierarchy (0 = top level; only meaningful for custom folders). `totals`
+/// adds how many messages the folder holds beside its unread chip (#720).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_folder_row(
     folder: &Folder,
     collapsed: bool,
@@ -360,7 +426,8 @@ pub(super) fn build_folder_row(
     inset: bool,
     glyph: FolderGlyph,
     h: &FolderHierarchy,
-) -> (gtk::ListBoxRow, Option<gtk::Label>) {
+    totals: bool,
+) -> FolderRow {
     let row = gtk::ListBoxRow::new();
     let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     hbox.add_css_class("folder-row");
@@ -423,6 +490,7 @@ pub(super) fn build_folder_row(
     // it off the in-place update lists too.
     let counted = folder.kind != FolderKind::Sent;
     let unread = if counted { folder.unread } else { 0 };
+    let mut total = None;
     let badge = if collapsed {
         hbox.set_halign(gtk::Align::Center);
         let tip = if unread > 0 {
@@ -449,6 +517,18 @@ pub(super) fn build_folder_row(
 
         // Every folder shows an unread count chip — present but hidden when
         // zero so it can update in place.
+        // The total goes before the chip, as "of 120, 4 unread" reads.
+        // Drafts' chip already counts every draft: its row keeps the
+        // column blank, and off the in-place updates.
+        if totals {
+            let label = total_label(folder.total);
+            hbox.append(&label);
+            if crate::worker::chip_counts_all(folder.kind) {
+                show_total(&label, 0);
+            } else {
+                total = Some(label);
+            }
+        }
         let badge = gtk::Label::new(Some(&unread.to_string()));
         style_badge(&badge, 5);
         badge.set_visible(unread > 0);
@@ -457,7 +537,7 @@ pub(super) fn build_folder_row(
     };
 
     row.set_child(Some(&hbox));
-    (row, badge)
+    FolderRow { row, badge, total }
 }
 
 /// Move a folder row's content into a revealer, so folding its parent
