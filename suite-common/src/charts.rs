@@ -141,6 +141,10 @@ pub struct Options<'a> {
     /// A pie's legend sits below it, its entries in rows, and the pie
     /// takes the full width.
     pub legend_below: bool,
+    /// The plot's rectangle as fractions of the chart, x, y, width and
+    /// height, where the file places it by hand: a pie fills the square
+    /// centred in it.
+    pub plot: Option<[f64; 4]>,
 }
 
 /// As [`draw_chart_series`], laid out as `opts` asks. Stacking and labels
@@ -159,6 +163,7 @@ pub fn draw_chart_with(cr: &Context, categories: &[String], series: &[Series], k
     TEXT.with(|t| t.set(opts.text_color.unwrap_or(CHART_TEXT)));
     LEGEND_TEXT.with(|t| t.set(opts.legend_color));
     let (w, mut h) = (width, height);
+    let mut top = 0.0;
     // The title first, over the plot, which takes the room below it.
     if let Some(title) = opts.title.filter(|t| !t.trim().is_empty()) {
         let px = opts.title_px.unwrap_or(opts.text_px.unwrap_or(CHART_TEXT_PX) * 1.4);
@@ -180,13 +185,19 @@ pub fn draw_chart_with(cr: &Context, categories: &[String], series: &[Series], k
         let used = (y + px * 0.3).min(h * 0.5);
         cr.translate(0.0, used);
         h -= used;
+        top = used;
     }
     if !series.is_empty() {
         match kind {
             ChartKind::Bar => draw_bars(cr, categories, series, w, h, opts),
             ChartKind::Line => draw_category(cr, categories, series, w, h, Style::Line, opts),
             ChartKind::Area => draw_category(cr, categories, series, w, h, Style::Area, opts),
-            ChartKind::Pie => draw_pie(cr, categories, &series[0], w, h, opts),
+            ChartKind::Pie => {
+                // A plot placed by hand is placed on the whole chart, the
+                // title's room included.
+                let rect = opts.plot.map(|[x, y, pw, ph]| (x * width, y * height - top, pw * width, ph * height));
+                draw_pie(cr, categories, &series[0], w, h, opts, rect);
+            }
             ChartKind::Scatter => draw_scatter(cr, categories, series, w, h),
         }
     }
@@ -296,7 +307,7 @@ pub fn draw_chart_decorated(cr: &Context, categories: &[String], series: &[Serie
             ChartKind::Bar => draw_bars(cr, categories, &plot_series, plot_w, plot_h, &Options::default()),
             ChartKind::Line => draw_category(cr, categories, &plot_series, plot_w, plot_h, Style::Line, &Options::default()),
             ChartKind::Area => draw_category(cr, categories, &plot_series, plot_w, plot_h, Style::Area, &Options::default()),
-            ChartKind::Pie => draw_pie(cr, categories, &plot_series[0], plot_w, plot_h, &Options::default()),
+            ChartKind::Pie => draw_pie(cr, categories, &plot_series[0], plot_w, plot_h, &Options::default(), None),
             ChartKind::Scatter => draw_scatter(cr, categories, &plot_series, plot_w, plot_h),
         }
     }
@@ -809,7 +820,9 @@ fn draw_category(cr: &Context, categories: &[String], series: &[Series], w: f64,
 
 /// A pie: slices clockwise from twelve o'clock in the theme's accents, and
 /// a legend naming each category at the right, as in Excel and Calc.
-fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64, opts: &Options) {
+/// A pie (a ring, with a hole) in `w`×`h`, or in `rect` (x, y, width,
+/// height) where the file places its plot.
+fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64, opts: &Options, rect: Option<(f64, f64, f64, f64)>) {
     let data: Vec<(&String, f64)> = categories.iter().enumerate().map(|(i, c)| (c, series.at(i).unwrap_or(0.0))).collect();
     let total: f64 = data.iter().map(|d| d.1.max(0.0)).sum();
     if total <= 0.0 {
@@ -841,8 +854,12 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
     let h = h - legend_h;
     let legend_w = if opts.no_legend || below { 0.0 } else { data.iter().map(|(c, _)| text_w(cr, c)).fold(0.0, f64::max) + 30.0 };
     let plot_w = (w - legend_w - 10.0).max(1.0);
-    let r = ((plot_w.min(h) - 27.0) / 2.0).max(1.0);
-    let (cx, cy) = (plot_w / 2.0 + 5.0, h / 2.0);
+    let (r, cx, cy) = match rect {
+        // The square centred in the plot's own rectangle, as Calc and
+        // PowerPoint fit a pie in one placed by hand.
+        Some((x, y, pw, ph)) => ((pw.min(ph) / 2.0).max(1.0), x + pw / 2.0, y + ph / 2.0),
+        None => (((plot_w.min(h) - 27.0) / 2.0).max(1.0), plot_w / 2.0 + 5.0, h / 2.0),
+    };
     let inner = r * opts.hole.clamp(0.0, 0.9);
     let mut angle = -std::f64::consts::FRAC_PI_2;
     for (i, (_, val)) in data.iter().enumerate() {

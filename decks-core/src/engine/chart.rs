@@ -101,6 +101,11 @@ pub struct ChartData {
     /// The legend sits below the plot (`c:legendPos val="b"`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legend_below: bool,
+    /// The plot's own rectangle as fractions of the chart, x, y, width and
+    /// height (`c:plotArea/c:layout/c:manualLayout` in edge mode), where
+    /// the file places it: a pie is drawn in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plot: Option<[f64; 4]>,
 }
 
 /// A chart's title: its text and the look of its first run.
@@ -154,6 +159,7 @@ impl ChartData {
             label_texts: Vec::new(),
             legend_color: None,
             legend_below: false,
+            plot: None,
         }
     }
 
@@ -215,6 +221,7 @@ impl ChartData {
             || self.label_texts.iter().any(Option::is_some)
             || self.legend_color.is_some()
             || self.legend_below
+            || self.plot.is_some()
     }
 
     /// Whether a legend is drawn: a named series, a pie's categories or
@@ -605,13 +612,20 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
     } else {
         String::new()
     };
+    let layout = match chart.plot {
+        Some([x, y, w, h]) => format!(
+            "<c:layout><c:manualLayout><c:layoutTarget val=\"inner\"/><c:xMode val=\"edge\"/><c:yMode val=\"edge\"/>\
+             <c:x val=\"{x}\"/><c:y val=\"{y}\"/><c:w val=\"{w}\"/><c:h val=\"{h}\"/></c:manualLayout></c:layout>"
+        ),
+        None => "<c:layout/>".to_owned(),
+    };
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
          <c:chartSpace xmlns:c=\"{CHART_NS}\" \
          xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" \
          xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
          <c:date1904 val=\"0\"/><c:roundedCorners val=\"0\"/>\
-         <c:chart>{title}<c:plotArea><c:layout/>{plot}</c:plotArea>{legend}\
+         <c:chart>{title}<c:plotArea>{layout}{plot}</c:plotArea>{legend}\
          <c:plotVisOnly val=\"1\"/><c:dispBlanksAs val=\"gap\"/></c:chart>{background}{text}</c:chartSpace>"
     )
 }
@@ -976,10 +990,26 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
             .and_then(|l| l.child("legendPos"))
             .and_then(|p| p.attr("val"))
             .is_some_and(|v| v == "b"),
+        plot: manual_plot(plot),
     };
     c.no_legend = !has_legend && c.has_default_legend();
     c.title = chart_el.and_then(chart_title);
     Some(c)
+}
+
+/// The plot's rectangle where the file places it by hand
+/// (`c:layout/c:manualLayout`): x, y, width and height as fractions of the
+/// chart. Only edge mode, the plot's own corner (`xMode`/`yMode` "edge"),
+/// is read; "factor" mode moves the default place, which isn't kept.
+fn manual_plot(plot: &El) -> Option<[f64; 4]> {
+    let m = plot.child("layout")?.child("manualLayout")?;
+    let val = |name: &str| m.child(name).and_then(|e| e.attr("val"));
+    if val("xMode") != Some("edge") || val("yMode") != Some("edge") {
+        return None;
+    }
+    let num = |name: &str| val(name).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
+    let (x, y, w, h) = (num("x")?.clamp(0.0, 1.0), num("y")?.clamp(0.0, 1.0), num("w")?, num("h")?);
+    (w > 0.0 && h > 0.0).then(|| [x, y, w.min(1.0 - x), h.min(1.0 - y)])
 }
 
 /// A chart's title as its rich text gives it (`c:title/c:tx/c:rich`): the
@@ -1358,6 +1388,7 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
         label_texts: Vec::new(),
         legend_color: None,
         legend_below: chart.child_q("chart:legend").and_then(|l| l.attr("chart:legend-position")).is_some_and(|p| p == "bottom"),
+        plot: None,
     };
     c.no_legend = !has_legend && c.has_default_legend();
     Some(c)
@@ -1838,5 +1869,43 @@ mod tests {
           <c:val><c:numLit><c:ptCount val="4000000000"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val>
           </c:ser></c:pieChart></c:plotArea></c:chart></c:chartSpace>"#;
         assert_eq!(parse_chart_space(xml).unwrap().points, vec![("1".into(), 1.0)]);
+    }
+
+    #[test]
+    fn a_plot_placed_by_hand_is_read_and_written_back() {
+        let ring = |layout: &str| {
+            format!(
+                r#"<c:chartSpace xmlns:c="c"><c:chart><c:plotArea>{layout}<c:doughnutChart><c:ser>
+                <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>3</c:v></c:pt></c:numLit></c:val>
+                </c:ser><c:holeSize val="55"/></c:doughnutChart></c:plotArea></c:chart></c:chartSpace>"#
+            )
+        };
+        let placed = ring(
+            r#"<c:layout><c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/>
+            <c:x val="0.125"/><c:y val="0.25"/><c:w val="0.5"/><c:h val="0.75"/></c:manualLayout></c:layout>"#,
+        );
+        let c = parse_chart_space(&placed).unwrap();
+        assert_eq!(c.plot, Some([0.125, 0.25, 0.5, 0.75]));
+        assert!(c.is_rich(), "a placed plot is drawn as the file places it");
+        assert_eq!(parse_chart_space(&chart_space_xml(&c)).unwrap().plot, c.plot, "saved and read back");
+
+        // Factor mode moves the default place, which isn't kept; no layout
+        // or an empty one is the default place.
+        let factor = ring(
+            r#"<c:layout><c:manualLayout><c:xMode val="factor"/><c:yMode val="factor"/>
+            <c:x val="0.1"/><c:y val="0.1"/><c:w val="0.5"/><c:h val="0.5"/></c:manualLayout></c:layout>"#,
+        );
+        for xml in [factor, ring("<c:layout/>"), ring("")] {
+            let c = parse_chart_space(&xml).unwrap();
+            assert_eq!(c.plot, None, "{xml}");
+            assert!(chart_space_xml(&c).contains("<c:layout/>"));
+        }
+
+        // A rectangle past the chart's edge is cut to it.
+        let wide = ring(
+            r#"<c:layout><c:manualLayout><c:xMode val="edge"/><c:yMode val="edge"/>
+            <c:x val="0.75"/><c:y val="0"/><c:w val="0.5"/><c:h val="2"/></c:manualLayout></c:layout>"#,
+        );
+        assert_eq!(parse_chart_space(&wide).unwrap().plot, Some([0.75, 0.0, 0.25, 1.0]));
     }
 }
