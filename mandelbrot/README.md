@@ -47,55 +47,29 @@ Never post account credentials or API keys in issues or pull requests.
 
 ## Installation
 
-Install from the TunaOS flatpak remote:
+Mandelbrot is not on [FlatPark](https://flatpark.org) yet; its listing there is planned. TunaOS
+no longer uses its old `tuna-os` Flatpak remote (`tunaos.org/flatpak`), so this README no longer
+points at it. Until the FlatPark listing lands, build the Flatpak from source:
 
 ```sh
-flatpak remote-add --user --if-not-exists tuna-os https://tunaos.org/flatpak/tuna-os.flatpakrepo
-flatpak install --user tuna-os org.tunaos.mandelbrot
+git clone https://github.com/tuna-os/gtk-office-suite && cd gtk-office-suite/mandelbrot
+flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub --force-clean build org.tunaos.mandelbrot.json
 ```
 
-The `--user` flag matters: without it flatpak tries a system-wide install, which
-needs root and fails with "ConfigureRemote not allowed for user". Drop `--user`
-from both commands (and run them with `sudo`/polkit) only if you deliberately
-want a system install.
+Use `--user` throughout: without it flatpak tries a system-wide install, which needs root and
+fails with "ConfigureRemote not allowed for user".
 
 Mandelbrot runs on the GNOME 51 runtime, so your system also needs the
 [Flathub remote](https://flathub.org/setup) (or another source for
 `org.gnome.Platform//51`) to pull it in.
 
-Builds are published for **x86_64** and **aarch64** (64-bit ARM).
-
-To update later, run `flatpak update --user org.tunaos.mandelbrot`.
+Builds work on **x86_64** and **aarch64** (64-bit ARM).
 
 ### Installation troubleshooting
 
-**Check the remote.** List your user remotes with their URLs:
-
-```sh
-flatpak remotes --user -d
-```
-
-The `tuna-os` row must show `oci+https://tunaos.org/flatpak`. If it is missing, run the
-`remote-add` command above. If it is there, check that it offers Mandelbrot for your
-architecture:
-
-```sh
-flatpak remote-ls --user --app tuna-os
-```
-
-**"Nothing matches org.tunaos.mandelbrot in remote tuna-os"** (or "No match for
-org.tunaos.mandelbrot in remote tuna-os"). The usual cause is a `tuna-os` remote added before
-this document changed: `--if-not-exists` keeps your existing entry, which may still point at the
-retired `oci+https://tuna-os.github.io/flatpak-index` index. That index never carried
-`org.tunaos.mandelbrot`. Point the remote at the current URL with:
-
-```sh
-flatpak remote-modify --user tuna-os --url=oci+https://tunaos.org/flatpak
-```
-
-**"No remote refs found for 'tuna-os'".** The remote was added to the other installation:
-remotes belong either to your user or to the system, so use `--user` for both `remote-add` and
-`install`, or for neither.
+**Installed earlier from the `tuna-os` remote?** That install keeps its remote while the remote
+is still served. To move off it, uninstall (`flatpak uninstall --user org.tunaos.mandelbrot`;
+your data in `~/.var/app/org.tunaos.mandelbrot` stays), then install as above.
 
 **The `org.gnome.Platform` runtime is not found.** Add Flathub to the same installation, then
 install again:

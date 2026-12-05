@@ -22,7 +22,6 @@ METAINFO = (
     Path(__file__).resolve().parent.parent / "data" / "org.tunaos.mandelbrot.metainfo.xml.in.in"
 )
 IMAGE = "ghcr.io/tuna-os/mandelbrot"
-REMOTE = "https://tunaos.org/flatpak/tuna-os.flatpakrepo"
 
 NOTES = textwrap.dedent(
     """\
@@ -30,13 +29,9 @@ NOTES = textwrap.dedent(
 
     ## Install
 
-    Mandelbrot is published on the TunaOS Flatpak remote. It needs the GNOME runtime from
-    Flathub.
-
-    ```sh
-    flatpak remote-add --user --if-not-exists tuna-os {remote}
-    flatpak install --user tuna-os org.tunaos.mandelbrot
-    ```
+    Mandelbrot is not on FlatPark yet; its listing there is planned. TunaOS no longer uses its
+    old `tuna-os` Flatpak remote. Build the Flatpak from this tag with flatpak-builder (see the
+    README); it needs the GNOME runtime from Flathub.
 
     ## OCI images
 
@@ -87,7 +82,7 @@ def main(args: list[str]) -> None:
                 sys.exit(f"error: expected ARCH=sha256:..., got {pair!r}")
             rows.append(f"| {arch} | `{IMAGE}:{tag}-{arch}` | `{IMAGE}@{digest}` |")
         description = description_markdown(find_release(version))
-        print(NOTES.format(description=description, remote=REMOTE, rows="\n".join(rows)))
+        print(NOTES.format(description=description, rows="\n".join(rows)))
     else:
         sys.exit(__doc__)
 

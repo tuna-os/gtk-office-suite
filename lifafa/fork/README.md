@@ -218,17 +218,10 @@ flatpak remote-add --user --if-not-exists lifafa \
 flatpak install --user lifafa org.tunaos.lifafa
 ```
 
-Releases made from the suite also go to the TunaOS remote that carries
-Letters, Tables, Decks and Mandelbrot:
-
-```sh
-flatpak remote-add --user --if-not-exists tuna-os https://tunaos.org/flatpak/tuna-os.flatpakrepo
-flatpak install --user tuna-os org.tunaos.lifafa
-```
-
-Both are published until two releases have gone out on each
-(docs/CUTOVER-LIFAFA-MANDELBROT.md); an install keeps following whichever it
-came from.
+Releases made from the suite are also indexed in the old `tuna-os` remote,
+which TunaOS no longer uses or recommends. An install keeps following whichever
+remote it came from (docs/CUTOVER-LIFAFA-MANDELBROT.md); use the signed
+repository above for new installs.
 
 The runtime comes from Flathub. Commits and the summary are signed with
 `Lifafa (TunaOS) <noreply@tunaos.org>`, fingerprint
