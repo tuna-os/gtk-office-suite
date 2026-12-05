@@ -1752,6 +1752,39 @@ fn a_merged_cell_that_runs_past_the_foot_continues_on_the_next_page() {
     assert!(row1_h >= second as f64 / 5.0 * LINE, "the row holds what continued: {row1_h}");
 }
 
+/// The row a merged cell splits at the foot ends, every cell of it, where
+/// the merged cell's content breaks, as Writer draws it: the Crime
+/// Supervisor form's page 4 ended its ordinary cells at their own height
+/// and stretched the merged one alone down to the foot (#2655).
+#[test]
+fn a_row_split_by_a_merged_cell_ends_where_its_content_breaks() {
+    let mut d = doc_of(LINES_PER_PAGE - 3, "x");
+    let table = d.insert_table_at(LINES_PER_PAGE - 3, 2, 2);
+    for p in d.paragraphs.iter_mut() {
+        let Some(c) = p.style.table_cell.filter(|c| c.table == table) else { continue };
+        p.runs = vec![Run::plain(match (c.row, c.col) {
+            (0, 0) => "word word word word word word word word word word word word word word word word word word word word word word word word word",
+            (1, 0) => "",
+            _ => "x",
+        })];
+    }
+    d.table_spans.insert(table, vec![crate::model::CellSpan { row: 0, col: 0, rows: 2, cols: 1 }]);
+    let t = lay(&d);
+    let foot = 841.9 - 72.0;
+    let bottom = |row: u32, col: u32| t.pages[0].items.iter().find_map(|i| match i {
+        Item::Cell { table: tb, row: r, col: c, y_pt, height_pt, .. } if (*tb, *r, *c) == (table, row, col) => Some(y_pt + height_pt),
+        _ => None,
+    }).expect("the cell on page 1");
+    let last_line = t.pages[0].items.iter().filter_map(|i| match i {
+        Item::Line { text, top_pt, height_pt, .. } if text.contains("word") => Some(top_pt + height_pt),
+        _ => None,
+    }).fold(0.0, f64::max);
+    let (merged, other) = (bottom(0, 0), bottom(0, 1));
+    assert!((merged - other).abs() < 1e-6, "every cell of the split row ends together: {merged} {other}");
+    assert!(merged >= last_line - 1e-6, "the row holds the merged cell's lines here: {merged} < {last_line}");
+    assert!(merged < foot - 1e-6 || last_line > foot - LINE, "the box ends at the break, not the foot: {merged}");
+}
+
 /// A shaded merged cell's box lies under its text, on every page it runs
 /// across, as a cell's shading lies under its lines: drawn after them,
 /// the grey "Minimum/ Maximum hours allowed" heading of the Crime
