@@ -62,6 +62,23 @@ class EraseRulesTest(unittest.TestCase):
         self.assertTrue((out[10:18, 10:18] == 255).all())
         self.assertTrue((out[40:48, 10:18] == 100).all())
 
+    def test_a_dense_coloured_letter_stays(self):
+        """A small "e" in hyperlink blue fills over 70% of its box at
+        96 dpi, but it is all edge (#1874: "Hyperlink" read "hyp rlink")."""
+        e = [".####.",
+             "######",
+             "##..##",
+             "######",
+             "##....",
+             "######",
+             ".####."]
+        for y, row in enumerate(e):
+            for x, c in enumerate(row):
+                if c == "#":
+                    self.g[10 + y, 10 + x] = 29
+                    self.rgb[10 + y, 10 + x] = (0, 0, 255)
+        self.assertTrue((self.erased() == self.g).all())
+
     def test_coloured_glyph_strokes_stay(self):
         self.g[10:18, 10:12] = 115
         self.g[16:18, 10:18] = 115
