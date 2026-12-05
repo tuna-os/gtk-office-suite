@@ -226,6 +226,16 @@ impl Insets {
     /// on the model's 96-to-the-inch slide. A box with `insets: None` is
     /// drawn at these, as PowerPoint and Impress inset every text body.
     pub const DRAWINGML: Insets = Insets { left: 9.6, top: 4.8, right: 9.6, bottom: 4.8 };
+
+    /// Whether these are `DRAWINGML`, to well under a thousandth of a
+    /// point: what a file states and a reader scales back can differ from
+    /// it in the last bits.
+    pub fn is_drawingml(&self) -> bool {
+        let d = Self::DRAWINGML;
+        [(self.left, d.left), (self.top, d.top), (self.right, d.right), (self.bottom, d.bottom)]
+            .iter()
+            .all(|(a, b)| (a - b).abs() < 1e-6)
+    }
 }
 
 /// Shrink-on-overflow as the file states it (`a:normAutofit`): the

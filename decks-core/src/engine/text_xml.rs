@@ -486,17 +486,16 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
         // Every box gets DrawingML's insets, 0.1" across and 0.05" down
         // where unstated, as PowerPoint and Impress inset every text body:
         // placeholders, shapes and text boxes alike (a text box at the
-        // canvas's old 4 px sat 5 px left of Impress, #1392). They are
-        // `None` when that is exactly what `None` draws, nothing stated on
-        // a ten-inch slide (as every deck we write is), so a box saves and
-        // reopens as itself; a wider slide's inch is fewer model units and
-        // its defaults are kept as read.
+        // canvas's old 4 px sat 5 px left of Impress, #1392), resolved on
+        // the file's own slide (a 13.33" slide's inch is 72 model units).
+        // They are `None` when they come to exactly what `None` draws
+        // (`Insets::DRAWINGML`), which is also what the writer states for
+        // `None` on a deck of any size: a box saves and reopens as itself.
         insets: {
             let d = [91440.0, 45720.0, 91440.0, 45720.0];
             let i = |n: usize| body.ins[n].unwrap_or(d[n]);
             let ins = Insets { left: emu(i(0)), top: i(1) * scale.y, right: emu(i(2)), bottom: i(3) * scale.y };
-            let unstated = body.ins.iter().all(Option::is_none);
-            (!(unstated && ins == Insets::DRAWINGML)).then_some(ins)
+            (!ins.is_drawingml()).then_some(ins)
         },
         columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
         ..SpText::default()
@@ -716,8 +715,9 @@ mod tests {
         assert_eq!(got[0].runs[0].style().font_size_hp, Some(88), "44 pt");
         assert_eq!(got[0].runs[0].style().color.as_deref(), Some("000000"));
         assert_eq!(got[0].anchor, Anchor::Middle, "from the master title's bodyPr");
-        let ins = got[0].insets.expect("a placeholder has insets");
-        assert!((ins.left - 9.6).abs() < 1e-9 && (ins.top - 4.8).abs() < 1e-9);
+        // The master title's stated insets are DrawingML's defaults, which
+        // `None` draws.
+        assert_eq!(got[0].insets, None);
     }
 
     /// `defTabSz` sets where a tab goes: a paragraph's own, else its list
@@ -815,6 +815,10 @@ mod tests {
         let wide = sp_texts(&slide(&sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>")), &theme, &inh, SlideScale::from_emu(12192000.0, 6858000.0));
         let i = wide[0].insets.expect("a wide slide's defaults");
         assert!((i.left - 7.2).abs() < 1e-9 && (i.top - 3.6).abs() < 1e-9, "{i:?}");
+        // Stated insets that come to the defaults are the defaults.
+        let stated = sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>")
+            .replace("<a:bodyPr/>", r#"<a:bodyPr lIns="91440" tIns="45720" rIns="91440" bIns="45720"/>"#);
+        assert_eq!(resolve(&stated)[0].insets, None);
         // One stated inset brings the rest at their defaults.
         let one = sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>").replace("<a:bodyPr/>", r#"<a:bodyPr lIns="0"/>"#);
         assert_eq!(resolve(&one)[0].insets, Some(Insets { left: 0.0, top: 4.8, right: 9.6, bottom: 4.8 }));
