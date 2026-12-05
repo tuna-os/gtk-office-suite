@@ -18,7 +18,6 @@ src/app/filter_forward.rs
 src/app/keymap.rs
 src/app/msg.rs
 src/app/outbox.rs
-src/app/outgoing.rs
 src/app/palette.rs
 src/app/prefill.rs
 src/app/receipts.rs
@@ -254,10 +253,32 @@ src/contacts/directory/eds_source.rs
 src/contacts/edit.rs
 src/contacts/eds_write.rs
 src/contacts/read.rs
-src/desktop/background.rs
 src/desktop/launcher_badge.rs
 src/desktop/power.rs
-src/desktop/session.rs
 src/services/ms_broker.rs
 src/services/oauth/flow.rs
 src/ui/contacts_browser.rs
+
+# New upstream files written against the library versions upstream is on
+# (gtk4 0.9, ureq 2, zbus 4, async-imap 0.10, relm4 macros), ported to the
+# versions here: the fork's crate::http facade, crate::dbus, gtk4 0.11's
+# Option and interface lists, async-imap's imap_proto 0.17, and widgets
+# built without view!. Drop each once upstream is on the same versions.
+src/contacts/import.rs
+src/mail/pgp/discovery.rs
+src/services/graph_shared.rs
+src/ui/accounts/pages/form/encryption.rs
+src/ui/code_copied.rs
+src/ui/context_menu/popover_sheet.rs
+src/ui/cover_slot.rs
+src/ui/emoji/release.rs
+src/ui/message_row/name_fit.rs
+src/ui/sidebar/account_rail.rs
+src/worker/imap/list_attributes.rs
+# Hylki 2.0 live tests (#2767): upstream marks them a bare #[ignore]; the
+# fork gives each the reason the skip-reason check requires (the
+# environment the test needs). Drop each once upstream writes a reason.
+src/worker/imap/live_sweep_tests.rs
+src/worker/imap/send.rs
+src/contacts/import_tests.rs
+src/calendar/eds_cal.rs

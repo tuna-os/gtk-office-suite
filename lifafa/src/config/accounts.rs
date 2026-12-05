@@ -150,6 +150,13 @@ impl AccountConfig {
     pub(crate) fn is_local(&self) -> bool {
         self.protocol == Protocol::Local
     }
+
+    /// Whether this account is one of GNOME Online Accounts' own, which
+    /// switching off returns to the import list: a shared mailbox (#701)
+    /// borrows one's sign-in but is not in that list.
+    pub(crate) fn from_goa_list(&self) -> bool {
+        self.goa_id.is_some() && !self.shared_mailbox
+    }
 }
 
 /// How an account's servers are secured, as GNOME Online Accounts records
@@ -392,6 +399,11 @@ pub(crate) struct AccountConfig {
     /// for one message.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) sign_by_default: bool,
+    /// Every message this account sends is signed with S/MIME (#478),
+    /// through gpgsm and the certificate for the From address. A message
+    /// signed or encrypted with OpenPGP goes out that way instead.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) smime_sign: bool,
     /// Encrypted mail from this account keeps its subject outside, where
     /// anyone who handles the message can read it, rather than inside with
     /// "..." outside (#493). Off by default, as in Thunderbird. Kept the
@@ -405,6 +417,15 @@ pub(crate) struct AccountConfig {
     /// round for the same reason as `plain_subject`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) unconfidential_by_default: bool,
+    /// Autocrypt (Level 1): this account's mail carries its OpenPGP key in
+    /// an `Autocrypt:` header, and the keys others send that way are kept
+    /// for encrypting to them. Off until the user turns it on.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) autocrypt: bool,
+    /// The account's Autocrypt preference is `mutual`: mail to people who
+    /// say the same is encrypted by default.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) autocrypt_mutual: bool,
     /// The composer's recipient suggestions also search the organization's
     /// directory through Microsoft Graph (#410). Only for a Microsoft 365
     /// account signed in within Hylki: the scopes it needs are asked for
@@ -423,6 +444,12 @@ pub(crate) struct AccountConfig {
     /// signed in within Hylki, with its scope asked for when turned on.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) graph_label_names: bool,
+    /// A Microsoft 365 shared mailbox (#701), `email` its address, opened
+    /// with the sign-in of the GNOME Online Account in `goa_id`: its token
+    /// may read and send from mailboxes the organization shared with that
+    /// user. It is not in GNOME's own list, so turning it off pauses it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) shared_mailbox: bool,
 }
 
 /// One of an account's signatures (#445), named so the composer can offer
@@ -492,6 +519,10 @@ pub(crate) struct AliasConfig {
     /// (#640), hence off by default.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) server_saves_sent: bool,
+    /// New messages from the account start from this alias rather than the
+    /// account's own address (#157). One alias per account at most.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) default_from: bool,
 }
 
 impl Default for AliasConfig {
@@ -503,6 +534,7 @@ impl Default for AliasConfig {
             smtp_username: String::new(),
             smtp_password: String::new(),
             server_saves_sent: false,
+            default_from: false,
         }
     }
 }
@@ -670,6 +702,40 @@ pub(super) struct ConfigFile {
     pub(super) accounts: Vec<AccountConfig>,
 }
 
+/// The colors a new account is given from: the desktop's accent colors.
+const NEW_ACCOUNT_COLORS: [&str; 9] = [
+    "#3584e4", "#2190a4", "#3a944a", "#c88800", "#ed5b00", "#e62d42", "#d56199", "#9141ac",
+    "#6f8396",
+];
+
+/// A color for a new account, at random among those no account in
+/// `accounts` wears (its own, or the one the sidebar gives it), or among
+/// them all once every one is taken.
+pub(crate) fn fresh_account_color(accounts: &[AccountConfig]) -> String {
+    let worn: Vec<String> = accounts
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            a.color
+                .clone()
+                .unwrap_or_else(|| crate::worker::accent_for(i as u32 + 1).to_string())
+                .to_ascii_lowercase()
+        })
+        .collect();
+    let free: Vec<&str> = NEW_ACCOUNT_COLORS
+        .iter()
+        .copied()
+        .filter(|c| !worn.iter().any(|w| w == c))
+        .collect();
+    let from: &[&str] = if free.is_empty() {
+        &NEW_ACCOUNT_COLORS
+    } else {
+        &free
+    };
+    let pick = gtk::glib::random_int_range(0, from.len() as i32) as usize;
+    from[pick].to_string()
+}
+
 /// A fully-defaulted account for a new-account form to build on (the
 /// wizard's, Settings' and the providers'), and for tests.
 pub(crate) fn blank_account() -> AccountConfig {
@@ -725,11 +791,15 @@ pub(crate) fn blank_account() -> AccountConfig {
         in_unified: true,
         folder_sort: None,
         sign_by_default: false,
+        smime_sign: false,
         plain_subject: false,
         unconfidential_by_default: false,
+        autocrypt: false,
+        autocrypt_mutual: false,
         graph_directory: false,
         graph_directory_only: false,
         graph_label_names: false,
+        shared_mailbox: false,
     }
 }
 
@@ -804,6 +874,7 @@ pub(crate) fn load() -> Option<Vec<AccountConfig>> {
                 cfg.accounts.len(),
                 path.display()
             );
+            crate::mail::pgp::discovery::note_accounts(&cfg.accounts);
             Some(cfg.accounts)
         }
         Ok(_) => None,
@@ -827,6 +898,7 @@ pub(crate) fn load() -> Option<Vec<AccountConfig>> {
 /// queued after this call sees them.
 pub(crate) fn save(accounts: &[AccountConfig]) -> std::io::Result<()> {
     write_config(accounts)?;
+    crate::mail::pgp::discovery::note_accounts(accounts);
     prune_avatars(accounts);
     let accounts = accounts.to_vec();
     keyring_later(move || store_secrets(&accounts));
@@ -915,6 +987,31 @@ fn write_config(accounts: &[AccountConfig]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_account_gets_a_color_no_account_wears() {
+        let wearing = |c: &str| AccountConfig {
+            color: Some(c.into()),
+            ..super::blank_account()
+        };
+        // Every color but one is worn: that one is the pick, every time.
+        let accounts: Vec<_> = super::NEW_ACCOUNT_COLORS[1..]
+            .iter()
+            .map(|c| wearing(&c.to_uppercase()))
+            .collect();
+        for _ in 0..20 {
+            let pick = super::fresh_account_color(&accounts);
+            assert_eq!(pick, super::NEW_ACCOUNT_COLORS[0]);
+        }
+        // All worn: still one of them.
+        let all: Vec<_> = super::NEW_ACCOUNT_COLORS
+            .iter()
+            .copied()
+            .map(wearing)
+            .collect();
+        let pick = super::fresh_account_color(&all);
+        assert!(super::NEW_ACCOUNT_COLORS.contains(&pick.as_str()));
+    }
 
     #[test]
     fn a_blank_account_has_the_form_defaults() {

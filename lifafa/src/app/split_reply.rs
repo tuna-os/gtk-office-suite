@@ -213,7 +213,7 @@ impl AppModel {
     ) {
         // No reading pane to open in, or one too short below the list to
         // write in (#475): a window of its own.
-        if self.reading_pane != config::ReadingPane::Right {
+        if self.pane() != config::ReadingPane::Right {
             self.open_compose(account_id, prefill, sender);
             return;
         }
@@ -380,7 +380,7 @@ impl AppModel {
         let widget = controller.widget();
         widget.set_vexpand(true);
         let slot = self.compose_slot();
-        slot.set_child(Some(widget));
+        crate::ui::cover_slot::set_child(slot, Some(widget.upcast_ref()));
         slot.set_can_target(true);
         // Revealed a frame later: starting the transition in the same
         // cycle the child was set finds it unmapped, and the slide is

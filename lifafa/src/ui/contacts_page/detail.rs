@@ -14,7 +14,7 @@ use super::forms::{
     PHONE_LABELS,
 };
 use super::member_editor::member_editor;
-use super::menus::editor_bar;
+use super::menus::{book_label_factory, editor_bar};
 use super::rows::{avatar_for, avatar_with, copy_button, flat_button, group, labeled_row};
 use super::types::{
     ContactForm, ContactsPage, ContactsPageInput, ContactsPageOutput, Editor, GroupForm, DIRECTORY,
@@ -293,7 +293,7 @@ fn render_group_card(
         let row = adw::ActionRow::new();
         row.set_title(&i18n("Changed in the app it came from"));
         row.set_subtitle(&i18n(
-            "This group names its members by contact, which Hylki does not edit.",
+            "Its members are listed by contact, which cannot be edited here.",
         ));
         row.add_css_class("property");
         details.append(&row);
@@ -481,6 +481,8 @@ impl ContactsPage {
         row.set_title(&i18n("Address book"));
         let labels: Vec<&str> = books.iter().map(|b| b.name.as_str()).collect();
         row.set_model(Some(&gtk::StringList::new(&labels)));
+        row.set_factory(Some(&book_label_factory(true)));
+        row.set_list_factory(Some(&book_label_factory(false)));
         // Its own book, or for a new one the first book the list shows,
         // else the default (first).
         let at = if editing {
@@ -507,7 +509,7 @@ impl ContactsPage {
         identity.append(&name);
         let hide = adw::SwitchRow::new();
         hide.set_title(&i18n("Send as Bcc"));
-        hide.set_subtitle(&i18n("Members do not see each other's addresses."));
+        hide.set_subtitle(&i18n("Members do not see each other’s addresses."));
         hide.set_active(c.hide_addresses);
         identity.append(&hide);
 
@@ -688,6 +690,8 @@ impl ContactsPage {
             row.set_title(&i18n("Address book"));
             let labels: Vec<&str> = self.books.iter().map(|b| b.name.as_str()).collect();
             row.set_model(Some(&gtk::StringList::new(&labels)));
+            row.set_factory(Some(&book_label_factory(true)));
+            row.set_list_factory(Some(&book_label_factory(false)));
             // Its own book, or for a new one the first book the list shows,
             // else the default (first).
             let at = own

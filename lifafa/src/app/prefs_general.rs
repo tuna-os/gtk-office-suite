@@ -105,7 +105,7 @@ impl AppModel {
                 // change is saved and announced.
                 if config::load_renderer() != renderer {
                     config::save_renderer(&renderer);
-                    self.notice(i18n("The renderer applies the next time Hylki starts."));
+                    self.notice(i18n("The new renderer applies after app restarts."));
                 }
             }
 
@@ -114,7 +114,7 @@ impl AppModel {
                 // change is saved and announced.
                 if config::load_language() != code {
                     config::save_language(&code);
-                    self.notice(i18n("The language applies the next time Hylki starts."));
+                    self.notice(i18n("The new language applies after app restarts."));
                 }
             }
 
@@ -169,6 +169,30 @@ impl AppModel {
 
             PrefOutput::SetNotificationButtons(buttons) => {
                 pref!(self.notification_buttons = buttons);
+            }
+
+            PrefOutput::SetCodesEnabled(on) => {
+                if pref!(self.verification_codes.enabled = on) {
+                    crate::mail::verification_code::set_settings(&self.verification_codes);
+                }
+            }
+
+            PrefOutput::SetCodesAlwaysNotify(on) => {
+                if pref!(self.verification_codes.always_notify = on) {
+                    crate::mail::verification_code::set_settings(&self.verification_codes);
+                }
+            }
+
+            PrefOutput::SetCodesAfterCopy(after) => {
+                if pref!(self.verification_codes.after_copy = after) {
+                    crate::mail::verification_code::set_settings(&self.verification_codes);
+                }
+            }
+
+            PrefOutput::SetCodesIgnored(senders) => {
+                if pref!(self.verification_codes.ignored_senders = senders) {
+                    crate::mail::verification_code::set_settings(&self.verification_codes);
+                }
             }
 
             PrefOutput::SetRunInBackground(on) => {

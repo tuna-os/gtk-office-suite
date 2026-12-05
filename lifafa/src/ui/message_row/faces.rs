@@ -3,7 +3,7 @@
 
 use super::row::Row;
 use super::shared::RowLook;
-use super::RowData;
+use super::{RowData, Writer};
 use adw::prelude::*;
 use gtk::glib;
 use crate::relm::prelude::*;
@@ -96,6 +96,53 @@ pub(crate) fn recipient_names(to: &str) -> String {
     names.join(", ")
 }
 
+/// Most names a conversation's line holds whole; past that the middle
+/// always gives way to an ellipsis.
+const MOST_WRITERS: usize = 5;
+
+/// The ways of putting a conversation's writers on its name line (#752),
+/// longest first, as `NameFit` wants them: everyone by first name, "Ann,
+/// Bob, Carol, me", then who started it and fewer and fewer of the latest
+/// with an ellipsis between, "Ann … Carol, me" and "Ann … me", as Gmail
+/// does. The names of those who wrote something still unread are in
+/// `weight`.
+pub(crate) fn writers_lines(writers: &[Writer], weight: u16) -> Vec<String> {
+    let name = |w: &Writer| {
+        let text = glib::markup_escape_text(&w.short);
+        if w.unread {
+            format!("<span weight=\"{weight}\">{text}</span>")
+        } else {
+            text.to_string()
+        }
+    };
+    let join = |ws: &[Writer]| ws.iter().map(name).collect::<Vec<_>>().join(", ");
+    let n = writers.len();
+    let mut lines = Vec::new();
+    if n <= MOST_WRITERS {
+        lines.push(join(writers));
+    }
+    for last in (1..=n.saturating_sub(2).min(MOST_WRITERS - 1)).rev() {
+        lines.push(format!(
+            "{} … {}",
+            name(&writers[0]),
+            join(&writers[n - last..])
+        ));
+    }
+    lines
+}
+
+/// The name line's tooltip for a conversation: everyone who wrote, and who
+/// started it.
+pub(crate) fn writers_tip(writers: &[Writer]) -> String {
+    let names: Vec<&str> = writers.iter().map(|w| w.name.as_str()).collect();
+    let first = names.first().copied().unwrap_or_default();
+    format!(
+        "{}\n{}",
+        names.join(", "),
+        crate::i18n::i18n_f("Started by {name}", &[("name", first)])
+    )
+}
+
 /// The first recipient's bare address from a raw To header, if any.
 pub(super) fn first_recipient_addr(to: &str) -> Option<String> {
     let first = to.split(',').map(str::trim).find(|p| !p.is_empty())?;
@@ -145,15 +192,17 @@ impl Row {
     /// The address face lookups run against — the first recipient's in a
     /// Sent folder, so the circle shows who the mail went to.
     pub(super) fn face_email(&self, data: &RowData, look: &RowLook) -> String {
+        // A Duck Address relay by the address behind it, when Settings
+        // shows that (#708).
         if look.show_recipient {
             if let Some(addr) = first_recipient_addr(&data.msg.to) {
-                return addr;
+                return crate::contacts::shown_addr(&addr).into_owned();
             }
         }
         if let Some((_, addr)) = &data.meta.from {
-            return addr.clone();
+            return crate::contacts::shown_addr(addr).into_owned();
         }
-        data.msg.from_addr.clone()
+        data.msg.face_addr().into_owned()
     }
 
     /// What the avatar circle shows: the sender's picture when one is known,

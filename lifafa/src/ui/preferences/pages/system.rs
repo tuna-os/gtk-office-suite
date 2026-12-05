@@ -44,7 +44,7 @@ impl SystemPage {
         preferences_group_1.set_title(&i18n("System"));
         let language_row = adw::ComboRow::default();
         language_row.set_title(&i18n("Language"));
-        language_row.set_subtitle(&i18n("Applies after a restart."));
+        language_row.set_subtitle(&i18n("Applies after app restarts."));
         {
             let sender = sender.clone();
             language_row.connect_selected_notify(move |row| {
@@ -214,7 +214,7 @@ impl SystemPage {
         preferences_group_4.add(&storage_row);
         let keep_downloads_row = adw::ComboRow::default();
         keep_downloads_row.set_title(&i18n("Keep downloaded mail"));
-        keep_downloads_row.set_subtitle(&i18n("Mail inside an account's offline period is kept."));
+        keep_downloads_row.set_subtitle(&i18n("Mail inside an account’s offline period is kept."));
         {
             let sender = sender.clone();
             keep_downloads_row.connect_selected_notify(move |row| {

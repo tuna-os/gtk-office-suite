@@ -8,7 +8,7 @@ use crate::worker::folders::restore_folders;
 use crate::worker::helper::HelperError;
 use crate::worker::proton::index::{emit_folder, proton_load_folder};
 use crate::worker::proton::ops::{proton_move_uids, proton_set_seen, proton_set_starred};
-use crate::worker::WorkerEvent;
+use crate::worker::{MailFlag, WorkerEvent};
 
 impl<E: Fn(WorkerEvent)> ProtonWorker<E> {
     /// Mark a message read or unread. The cache follows the helper's
@@ -28,6 +28,73 @@ impl<E: Fn(WorkerEvent)> ProtonWorker<E> {
         )
         .await;
         emit(WorkerEvent::SeenSettled { path, uid });
+    }
+
+    /// A chunk of a sweeping read or star change. Read state goes to the
+    /// helper in one batch and the cache follows what it applied; a star
+    /// is Proton's Starred label, set message by message, the first the
+    /// server refuses ending the chunk, said, and the list read again.
+    pub(super) async fn on_set_flags(
+        &mut self,
+        path: String,
+        uids: Vec<u32>,
+        flag: MailFlag,
+        on: bool,
+    ) {
+        let account_id = self.account_id;
+        let emit = &self.emit;
+        let ok = match flag {
+            MailFlag::Seen => {
+                let applied = proton_set_seen(
+                    &self.account,
+                    account_id,
+                    &mut self.state,
+                    &path,
+                    &uids,
+                    on,
+                    self.cache.as_ref(),
+                    emit,
+                )
+                .await;
+                applied.len() == uids.len()
+            }
+            MailFlag::Flagged => {
+                let mut failure: Option<HelperError> = None;
+                for &uid in &uids {
+                    if let Err(e) = proton_set_starred(
+                        &self.account,
+                        account_id,
+                        &mut self.state,
+                        &path,
+                        uid,
+                        on,
+                        self.cache.as_ref(),
+                        emit,
+                    )
+                    .await
+                    {
+                        failure = Some(e);
+                        break;
+                    }
+                }
+                if let Some(e) = &failure {
+                    emit(WorkerEvent::error(i18n_f(
+                        "Could not change the star: {e}",
+                        &[("e", &e.message())],
+                    )));
+                }
+                failure.is_none()
+            }
+        };
+        emit(WorkerEvent::FlagsSettled {
+            path: path.clone(),
+            uids,
+            flag,
+            ok,
+        });
+        if !ok && flag == MailFlag::Flagged {
+            self.reload(&path).await;
+        }
     }
 
     /// Star or unstar a message: Proton's Starred label, so the Starred
@@ -85,6 +152,7 @@ impl<E: Fn(WorkerEvent)> ProtonWorker<E> {
         emit(WorkerEvent::FolderUnread {
             folder_id,
             unread: (unread.len() - applied.len()) as u32,
+            total: None,
         });
     }
 

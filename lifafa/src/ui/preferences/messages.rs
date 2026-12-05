@@ -37,6 +37,8 @@ pub(crate) struct PrefInit {
     pub(crate) fold_messages: crate::config::FoldMessages,
     /// Reader always shows the recipients line under the sender.
     pub(crate) always_show_recipients: bool,
+    /// Mail a little wider than the reader is fitted to it (#712).
+    pub(crate) fit_wide_mail: bool,
     /// The OpenPGP chip says its verdict in words (#300).
     pub(crate) pgp_labels: bool,
     /// The reader's find bar opens under the message (#392).
@@ -59,21 +61,31 @@ pub(crate) struct PrefInit {
     pub(crate) card_attachments: bool,
     /// The attachment drawer beneath the reader is shown (#213).
     pub(crate) attachment_drawer: bool,
+    /// Space sends pictures and PDFs to the file previewer too (#625).
+    pub(crate) previewer_pictures: bool,
     /// Conversation rows may expand into their members in the message list.
     pub(crate) thread_expansion: bool,
     /// A conversation's row speaks for the newest message anywhere in the
     /// account, the replies you sent included (#236).
     pub(crate) thread_row_newest: bool,
+    /// A conversation's row names everyone who wrote in it (#752).
+    pub(crate) thread_senders: bool,
     /// Deleting a whole selected conversation asks for confirmation.
     pub(crate) confirm_thread_delete: bool,
     /// Message rows take a sideways swipe to archive / delete (#92).
     pub(crate) swipe_enabled: bool,
+    /// Message rows show buttons under their text on hover.
+    pub(crate) hover_actions: bool,
+    /// Those buttons, in order.
+    pub(crate) hover_action_buttons: Vec<crate::config::HoverAction>,
     /// The message list's swipe-gesture sides are swapped (#swipe).
     pub(crate) swipe_reversed: bool,
     /// How far a trackpad two-finger swipe has to travel to fire the action.
     pub(crate) swipe_sensitivity: f64,
     /// "New message" composes inline over the reading pane (vs a window).
     pub(crate) compose_inline: bool,
+    /// Compose windows stay above the main window (#729).
+    pub(crate) compose_window_above: bool,
     /// Reply, Reply All and Forward open in the reading pane (vs a window).
     pub(crate) reply_inline: bool,
     pub(crate) reply_fields: bool,
@@ -95,6 +107,8 @@ pub(crate) struct PrefInit {
     pub(crate) compose_font_size: u32,
     /// Settings → Composing → Default zoom; 0 = the reader's.
     pub(crate) compose_zoom: u32,
+    /// Settings → Composing → Composer appearance (#746).
+    pub(crate) composer_theme: crate::config::MessageTheme,
     /// Settings → Reading → Printing (#359).
     pub(crate) print_options: crate::config::PrintOptions,
     pub(crate) spellcheck: bool,
@@ -110,6 +124,8 @@ pub(crate) struct PrefInit {
     /// desktop's monospace font).
     pub(crate) plain_monospace: bool,
     pub(crate) plain_font: String,
+    /// Mail sent with a plain-text version shows that version (#747).
+    pub(crate) prefer_plain: bool,
     /// New messages start as plain text (#180).
     pub(crate) compose_format: crate::config::ComposeFormat,
     /// Replies and forwards to plain-text mail are written in plain text (#436).
@@ -126,6 +142,10 @@ pub(crate) struct PrefInit {
     pub(crate) reply_header: String,
     /// Undo Send delay in seconds, 0 for off (#434).
     pub(crate) undo_send_secs: u32,
+    /// A notice with Undo after a discard (#678).
+    pub(crate) discard_notice: bool,
+    /// Send asks first when the subject is empty (#726).
+    pub(crate) ask_empty_subject: bool,
     /// The words that make Send ask when nothing is attached, "" for never.
     pub(crate) attachment_keywords: String,
     pub(crate) app_theme: AppTheme,
@@ -137,16 +157,26 @@ pub(crate) struct PrefInit {
     /// A notification when a read receipt comes back (#520).
     pub(crate) notify_receipts: bool,
     pub(crate) notification_buttons: crate::config::NotificationButtons,
+    /// Verification codes in new mail.
+    pub(crate) verification_codes: crate::config::VerificationCodes,
     pub(crate) show_attachments: bool,
+    pub(crate) show_calendar: bool,
     pub(crate) show_unified: bool,
+    /// Settings → Sidebar → Unified's own switch.
+    pub(crate) unified_enabled: bool,
+    /// Whether there is more than one account to merge (see
+    /// `SetUnifiedAvailable`).
+    pub(crate) unified_available: bool,
     pub(crate) unified_chips: crate::config::UnifiedChips,
     pub(crate) unified_kinds: crate::config::UnifiedKinds,
     pub(crate) show_accounts: bool,
-    pub(crate) section_style: crate::config::SectionStyle,
-    pub(crate) filtered_placement: crate::config::SectionPlacement,
-    pub(crate) tags_placement: crate::config::SectionPlacement,
-    pub(crate) favorites_placement: crate::config::SectionPlacement,
-    pub(crate) contacts_placement: crate::config::SectionPlacement,
+    /// Whether the accounts can be hidden (see `SetShowAccountsAllowed`).
+    pub(crate) show_accounts_allowed: bool,
+    pub(crate) account_rail: bool,
+    pub(crate) favorites_enabled: bool,
+    pub(crate) filters_enabled: bool,
+    pub(crate) tags_enabled: bool,
+    pub(crate) contacts_enabled: bool,
     pub(crate) chevrons_left: bool,
     pub(crate) account_click_folds: bool,
     pub(crate) start_view: crate::config::StartView,
@@ -159,6 +189,8 @@ pub(crate) struct PrefInit {
     pub(crate) remember_rail: bool,
     pub(crate) rail_dots: bool,
     pub(crate) seen_counts: bool,
+    pub(crate) message_totals: bool,
+    pub(crate) compose_button: bool,
     pub(crate) rail_fold: crate::config::RailFold,
     /// The reader header's buttons, per side and in order.
     pub(crate) reader_toolbar: ReaderToolbar,
@@ -176,8 +208,13 @@ pub(crate) struct PrefInit {
     pub(crate) list_search_open: bool,
     pub(crate) contacts_search_open: bool,
     pub(crate) contact_names: bool,
+    pub(crate) reply_to_sender: bool,
+    pub(crate) duck_addresses: bool,
     pub(crate) list_search_bottom: bool,
     pub(crate) list_bulk_bar_bottom: bool,
+    pub(crate) list_search_start: crate::config::SearchStart,
+    /// Hylki has one account only (#699).
+    pub(crate) lone_account: bool,
     pub(crate) single_key_shortcuts: bool,
     pub(crate) gmail_keys: bool,
     pub(crate) keep_downloads_days: u32,
@@ -196,8 +233,9 @@ pub(crate) struct PrefInit {
     /// The chosen app icon (an `app_icon::catalog` id).
     pub(crate) app_icon: String,
     /// The accounts panel (built by the AccountsWindow component), shown
-    /// behind the window's "Accounts" tab.
-    pub(crate) accounts_panel: gtk::Widget,
+    /// behind the window's "Accounts" tab. `None` until an account page
+    /// is first asked for (`PrefOutput::WantAccountsPanel`).
+    pub(crate) accounts_panel: Option<gtk::Widget>,
     /// Open showing the Accounts tab instead of Preferences.
     pub(crate) start_on_accounts: bool,
     /// The category to open on, when the app remembers one from earlier
@@ -206,7 +244,7 @@ pub(crate) struct PrefInit {
     /// The persisted "this window opens to" choice (true = Accounts).
     pub(crate) settings_open_accounts: bool,
     /// The accounts component's inbox, for the sidebar to pick its pages.
-    pub(crate) accounts_sender: crate::relm::Sender<crate::ui::accounts::AccountsInput>,
+    pub(crate) accounts_sender: Option<crate::relm::Sender<crate::ui::accounts::AccountsInput>>,
     /// (name, address) per account and alias, for the OpenPGP page's
     /// key generator.
     pub(crate) identities: Vec<(String, String)>,
@@ -264,6 +302,15 @@ pub(crate) enum PrefInput {
     ChangeReaderZoom(u32),
     ToggleThreadExpansion(bool),
     ToggleSwipeEnabled(bool),
+    ToggleHoverActions(bool),
+    /// A hover action's chip dropped on the preview's strip (`shown`) or
+    /// in the pool, at `index`.
+    HoverDrop {
+        key: String,
+        shown: bool,
+        index: usize,
+    },
+    HoverRestore,
     /// The "Send new messages from" combo: 0 = the open folder's account,
     /// then `identities` in order.
     ChangeComposeDefaultFrom(u32),
@@ -279,6 +326,7 @@ pub(crate) enum PrefInput {
     SoundChosen(std::path::PathBuf),
     PlaySound,
     ToggleShowUnified(bool),
+    ToggleUnifiedEnabled(bool),
     ToggleUnifiedChipAllInboxes(bool),
     TogglePrintPageNumbers(bool),
     TogglePrintDate(bool),
@@ -297,6 +345,8 @@ pub(crate) enum PrefInput {
     ToggleUnifiedTrash(bool),
     ToggleUnifiedSnoozed(bool),
     ToggleShowAccounts(bool),
+    ToggleComposeButton(bool),
+    ToggleAccountRail(bool),
     /// One of Focus Mode's switches.
     ToggleFocus(crate::config::FocusPart, bool),
     /// Focus Mode's list layout, by its row in the combo.
@@ -307,14 +357,20 @@ pub(crate) enum PrefInput {
     SetFocusMode(crate::config::FocusMode),
     /// The main menu flipped "Show Accounts": the switch follows.
     SetShowAccounts(bool),
+    /// The main menu or Ctrl+Shift+B flipped "New Message Button": the
+    /// switch follows.
+    SetComposeButton(bool),
+    /// The main menu flipped "Classic Layout": the switch follows.
+    SetAccountRail(bool),
+    /// Whether the accounts can be hidden: only with a unified section to
+    /// work from (more than one account, a unified row on).
+    SetShowAccountsAllowed(bool),
+    /// Whether there is a unified section to set up: more than one account
+    /// in it. With one, the Unified group is greyed out.
+    SetUnifiedAvailable(bool),
     ChangeChevronSide(u32),
     ChangeStartView(u32),
     ChangeFolderSort(u32),
-    ChangeSectionStyle(u32),
-    ChangeFilteredPlacement(u32),
-    ChangeTagsPlacement(u32),
-    ChangeFavoritesPlacement(u32),
-    ChangeContactsPlacement(u32),
     /// A reader toolbar chip was dropped: `key` names the button, `side`
     /// the zone (None = not shown), `index` its place in that zone.
     ToolbarDrop {
@@ -364,13 +420,18 @@ pub(crate) enum PrefInput {
     ChangeSignaturePosition(u32),
     ChangeUndoSend(u32),
     ChangeAppTheme(u32),
+    ChangeSearchStart(u32),
+    /// Whether Hylki has one account only, sent as the window opens: the
+    /// "Search starts in" row then leaves "Everywhere" out (#699).
+    SetLoneAccount(bool),
+    /// Every identity mail can go from, sent whenever it may have
+    /// changed: the window is kept between opens, and a JMAP server
+    /// names its identities after connecting (#742).
+    SetIdentities(Vec<(String, String)>),
     ChangeTextScale(u32),
     ChangeSettingsOpen(u32),
     /// Switch the window to the Accounts panel (true) or Preferences (false).
     ShowAccounts(bool),
-    /// Put the deferred pages back into the stack (scheduled after the
-    /// first paint).
-    MountPages,
     /// The settings search (#260): the text typed, and a result picked.
     Search(String),
     SearchPick(usize),
@@ -400,6 +461,11 @@ pub(crate) enum PrefInput {
     EditorOpen(Option<&'static str>),
     /// The Cloud Storage page's account editor is up (or gone).
     CloudEditorOpen(bool),
+    /// A page about a CalDAV account is up over Settings → Calendars (or
+    /// gone); `form` when it holds changes Save keeps.
+    CalendarPageOpen { open: bool, form: bool },
+    /// Open Settings → Calendars' add page.
+    AddCalendarAccount,
     /// What the Contacts page asks of the window and the app.
     Contacts(crate::ui::contact_sources::ContactSourcesOutput),
 }
@@ -420,6 +486,9 @@ pub(crate) enum PrefOutput {
     ContactSourcesChanged,
     /// A category was shown, so the app can reopen the window on it.
     PageShown(String),
+    /// An account page is to be shown and there is no accounts panel yet:
+    /// the app builds one and hands it in with `SetAccountsPanel`.
+    WantAccountsPanel,
     SetAutoRemoteContent(bool),
     SetRemoteAhead(bool),
     SetCleanLinks(bool),
@@ -444,6 +513,7 @@ pub(crate) enum PrefOutput {
     SetThreadNewestFirst(bool),
     SetFoldMessages(crate::config::FoldMessages),
     SetAlwaysShowRecipients(bool),
+    SetFitWideMail(bool),
     SetPgpLabels(bool),
     SetReaderFindBottom(bool),
     SetSingleMessageCard(bool),
@@ -455,13 +525,18 @@ pub(crate) enum PrefOutput {
     SetReaderZoom(u32),
     SetCardAttachments(bool),
     SetAttachmentDrawer(bool),
+    SetPreviewerPictures(bool),
     SetThreadExpansion(bool),
     SetThreadRowNewest(bool),
+    SetThreadSenders(bool),
     SetConfirmThreadDelete(bool),
     SetSwipeEnabled(bool),
+    /// Whether rows show their hover actions, and which.
+    SetHoverActions(bool, Vec<crate::config::HoverAction>),
     SetSwipeReversed(bool),
     SetSwipeSensitivity(f64),
     SetComposeInline(bool),
+    SetComposeWindowAbove(bool),
     SetReplyInline(bool),
     SetReplyFields(bool),
     SetFilesPrefs(crate::config::FilesPrefs),
@@ -475,6 +550,7 @@ pub(crate) enum PrefOutput {
     SetComposeFont(String),
     SetComposeFontSize(u32),
     SetComposeZoom(u32),
+    SetComposerTheme(crate::config::MessageTheme),
     SetSpellcheck(bool),
     SetSpellcheckLangs(String),
     SetFetchInterval(u64),
@@ -484,21 +560,43 @@ pub(crate) enum PrefOutput {
     SetNotificationContent(bool),
     SetNotifyReceipts(bool),
     SetNotificationButtons(crate::config::NotificationButtons),
+    /// Verification codes: looked for at all, notified while other mail
+    /// is not, what a copy from the notification does, and the senders
+    /// left alone.
+    SetCodesEnabled(bool),
+    SetCodesAlwaysNotify(bool),
+    SetCodesAfterCopy(crate::config::AfterCopy),
+    SetCodesIgnored(Vec<String>),
     SetAttachmentsRow(bool),
+    SetCalendarRow(bool),
+    /// Settings → Calendar changed.
+    SetCalendarPrefs(crate::calendar::prefs::CalendarPrefs),
+    /// A CalDAV account was added, changed or removed: list the calendars
+    /// again.
+    CalendarAccountsChanged,
+    /// Settings → Calendars showed or hid calendars: these are hidden now.
+    SetCalendarsHidden(Vec<String>),
     SetShowUnified(bool),
+    /// Settings → Sidebar → Unified's own switch, on or off.
+    SetUnifiedEnabled(bool),
     SetUnifiedChips(crate::config::UnifiedChips),
     SetPrintOptions(crate::config::PrintOptions),
     SetUnifiedKinds(crate::config::UnifiedKinds),
     SetShowAccounts(bool),
+    /// The sidebar's New Message button (#750).
+    SetComposeButton(bool),
+    SetAccountRail(bool),
     SetChevronsLeft(bool),
     SetAccountClickFolds(bool),
     SetStartView(crate::config::StartView),
     SetFolderSort(crate::config::FolderSort),
-    SetSectionStyle(crate::config::SectionStyle),
-    SetFilteredPlacement(crate::config::SectionPlacement),
-    SetTagsPlacement(crate::config::SectionPlacement),
-    SetFavoritesPlacement(crate::config::SectionPlacement),
-    SetContactsPlacement(crate::config::SectionPlacement),
+    /// Settings → Sidebar → Unified's switches for Favorites, Filters and
+    /// Tags, on or off.
+    SetFavoritesEnabled(bool),
+    SetFiltersEnabled(bool),
+    SetTagsEnabled(bool),
+    /// Settings → Contacts' switch, on or off.
+    SetContactsEnabled(bool),
     SetConsoleMode(bool),
     SetStatusBarTop(bool),
     SetReadMark(crate::config::ReadMark),
@@ -510,6 +608,7 @@ pub(crate) enum PrefOutput {
     SetRememberRail(bool),
     SetRailDots(bool),
     SetSeenCounts(bool),
+    SetMessageTotals(bool),
     SetReaderToolbar(ReaderToolbar),
     SetToolbarFoldRight(bool),
     SetFocusMode(crate::config::FocusMode),
@@ -539,10 +638,16 @@ pub(crate) enum PrefOutput {
     SetContactsSearchOpen(bool),
     /// Saved contacts go by their address-book names (#541).
     SetContactNames(bool),
+    /// Mail is named by its Reply-To sender (#641).
+    SetReplyToSender(bool),
+    /// Addresses behind Duck Address relays are shown (#708).
+    SetDuckAddresses(bool),
     /// The list's search field under the rows, not above them (#496).
     SetListSearchBottom(bool),
     /// The list's bulk bar under the rows, not above them (#496).
     SetListBulkBarBottom(bool),
+    /// Where a search starts when a folder or view opens (#699).
+    SetListSearchStart(crate::config::SearchStart),
     /// Every column back to its own width (#334).
     ResetColumnWidths,
     SetSingleKey(bool),
@@ -565,6 +670,7 @@ pub(crate) enum PrefOutput {
     SetOverrideColors(bool),
     SetPlainMonospace(bool),
     SetPlainFont(String),
+    SetPreferPlain(bool),
     SetComposeFormat(crate::config::ComposeFormat),
     SetFollowPlain(bool),
     SetAskPlainSwitch(bool),
@@ -575,5 +681,7 @@ pub(crate) enum PrefOutput {
     SetReplyHeader(String),
     SetAttachmentKeywords(String),
     SetUndoSend(u32),
+    SetDiscardNotice(bool),
+    SetAskEmptySubject(bool),
     Closed,
 }

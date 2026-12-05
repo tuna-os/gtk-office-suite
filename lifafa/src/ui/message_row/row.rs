@@ -4,6 +4,7 @@
 use super::build::build_widgets;
 use super::shared::RowShared;
 use super::{RowAction, RowData, RowItem, SwipeSurface};
+use crate::config::HoverAction;
 use crate::config::ListColumn;
 use crate::ui::column_bin::ColumnBin;
 use crate::ui::message_list::MessageListInput;
@@ -18,12 +19,18 @@ use std::rc::{Rc, Weak};
 pub(super) struct RowWidgets {
     pub(super) host: gtk::Box,
     pub(super) revealer: gtk::Revealer,
+    pub(super) fold: super::fold::FoldHeading,
     pub(super) surface: SwipeSurface,
     pub(super) swipe_bg: gtk::Box,
     pub(super) swipe_inner: gtk::Box,
     pub(super) swipe_icon: gtk::Image,
     pub(super) swipe_label: gtk::Label,
     pub(super) overlay: gtk::Overlay,
+    pub(super) hover_reveal: gtk::Revealer,
+    pub(super) hover_box: gtk::Box,
+    /// The strip's buttons, made again only when the setting changes.
+    pub(super) hover_buttons: RefCell<Vec<(HoverAction, gtk::Button)>>,
+    pub(super) hover_motion: gtk::EventControllerMotion,
     pub(super) rail_stub: gtk::Box,
     pub(super) node: gtk::Box,
     pub(super) content: gtk::Box,
@@ -52,7 +59,7 @@ pub(super) struct RowWidgets {
     pub(super) name_col: ColumnBin,
     pub(super) subject_col: ColumnBin,
     pub(super) date_col: ColumnBin,
-    pub(super) name: gtk::Label,
+    pub(super) name: super::name_fit::NameFit,
     /// The replied and forwarded arrows (#454), and the box that keeps them
     /// together.
     pub(super) answer: gtk::Box,
@@ -213,6 +220,20 @@ impl Row {
             });
         }
         self.w.host.add_controller(click);
+        // A touch held on the row is the right-click of a phone (#728).
+        let hold = gtk::GestureLongPress::new();
+        hold.set_touch_only(true);
+        hold.set_propagation_phase(gtk::PropagationPhase::Capture);
+        {
+            let weak = self.me.clone();
+            hold.connect_pressed(move |g, x, y| {
+                g.set_state(gtk::EventSequenceState::Claimed);
+                if let Some(row) = weak.upgrade() {
+                    row.context_menu(x, y);
+                }
+            });
+        }
+        self.w.host.add_controller(hold);
 
         // Drag a message onto a sidebar folder to move it there. The payload
         // carries one (account, source folder, UID, id) group per message —
@@ -282,6 +303,8 @@ impl Row {
         }
 
         self.wire_swipe();
+        self.wire_fold();
+        self.wire_hover();
     }
 
     // ── Binding ──
@@ -395,6 +418,12 @@ impl Row {
             a.pause();
         }
         self.w.surface.set_progress_px(0.0);
+        // A recycled row starts shut, not sliding shut from its last message.
+        self.w.hover_reveal.set_transition_duration(0);
+        self.w.hover_reveal.set_reveal_child(false);
+        self.w
+            .hover_reveal
+            .set_transition_duration(super::build::HOVER_REVEAL_MS);
         self.w.revealer.set_transition_duration(0);
         self.w.revealer.set_reveal_child(true);
         self.w.revealer.set_transition_duration(200);

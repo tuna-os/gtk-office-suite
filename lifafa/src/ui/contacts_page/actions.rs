@@ -168,7 +168,7 @@ impl ContactsPage {
         let dialog = adw::AlertDialog::new(
             Some(&i18n("Rename Address Book")),
             Some(&i18n(
-                "The name is used in Hylki only; GNOME Contacts and Evolution keep the book's own.",
+                "The name is used here only. GNOME Contacts and Evolution keep the book’s own.",
             )),
         );
         dialog.set_extra_child(Some(&entry));
@@ -195,40 +195,6 @@ impl ContactsPage {
         });
         dialog.present(widgets.page_stack.root().as_ref());
         entry.grab_focus();
-    }
-
-    /// Put the address book dropdown in step with the books and the
-    /// scope. Hidden while there is only one book to show.
-    pub(super) fn sync_book_picker(&mut self, widgets: &ContactsPageWidgets) {
-        widgets
-            .book_filter
-            .set_visible(self.book_picker && self.filter_books.len() > 1);
-        if !self.book_picker {
-            return;
-        }
-        let mut labels = vec![i18n("All Address Books")];
-        labels.extend(self.filter_books.iter().map(|(_, name)| name.clone()));
-        // A group shows as its book; an account's books as every book.
-        let at = match &self.scope {
-            ContactScope::Book(b) | ContactScope::Group { book: b, .. } => self
-                .filter_books
-                .iter()
-                .position(|(u, _)| u == b)
-                .map_or(0, |i| i + 1),
-            ContactScope::All | ContactScope::Account(_) => 0,
-        } as u32;
-        self.picker_guard.set(true);
-        if labels != self.picker_labels {
-            let strs: Vec<&str> = labels.iter().map(String::as_str).collect();
-            widgets
-                .book_filter
-                .set_model(Some(&gtk::StringList::new(&strs)));
-            self.picker_labels = labels;
-        }
-        if widgets.book_filter.selected() != at {
-            widgets.book_filter.set_selected(at);
-        }
-        self.picker_guard.set(false);
     }
 
     /// The books and groups for the sidebar, handed over when they change.
@@ -424,15 +390,6 @@ impl ContactsPage {
             .collect()
     }
 
-    /// The people of the selection that can move to the book `to`: those
-    /// in another book Hylki can write to, and delete from.
-    pub(super) fn movable(&self, to: &str) -> Vec<usize> {
-        self.chosen()
-            .into_iter()
-            .filter(|&i| self.can_move(&self.contacts[i], to))
-            .collect()
-    }
-
     /// Whether a person can move to the book `to`: from another book Hylki
     /// can write to, and delete from.
     pub(super) fn can_move(&self, c: &ContactDetails, to: &str) -> bool {
@@ -470,7 +427,7 @@ impl ContactsPage {
             Some(c) => (
                 i18n("Move Contact?"),
                 i18n_f(
-                    "This will move {name} out of {from} and into {to}, locally and on the server. A group in {from} that holds the contact will no longer have it.",
+                    "{name} moves from {from} to {to}, locally and on the server, and leaves any group in {from}.",
                     &[("name", &c.name), ("from", &c.book_name), ("to", &book.name)],
                 ),
             ),
@@ -480,8 +437,8 @@ impl ContactsPage {
                 (
                     ni18n_f("Move {n} Contact?", "Move {n} Contacts?", n, &[("n", &count)]),
                     ni18n_f(
-                        "This will move {n} contact out of the address book it is in and into {to}, locally and on the server. A group there that holds it will no longer have it.",
-                        "This will move {n} contacts out of the address books they are in and into {to}, locally and on the server. Groups there that hold them will no longer have them.",
+                        "{n} contact moves to {to}, locally and on the server, and leaves any group in its old address book.",
+                        "{n} contacts move to {to}, locally and on the server, and leave any group in their old address books.",
                         n,
                         &[("n", &count), ("to", &book.name)],
                     ),

@@ -162,7 +162,7 @@ impl ContactsPage {
         widgets: &mut ContactsPageWidgets,
         sender: ComponentSender<Self>,
     ) -> Flow {
-        if self.search_pinned {
+        if self.search_fixed() {
             widgets.search.grab_focus();
         } else if self.search_open {
             sender.input(ContactsPageInput::CloseSearch);
@@ -186,7 +186,7 @@ impl ContactsPage {
         sender: ComponentSender<Self>,
     ) -> Flow {
         let had_focus = widgets.search.has_focus() || widgets.search.focus_child().is_some();
-        if !self.search_pinned {
+        if !self.search_fixed() {
             self.search_open = false;
             self.search_closed_at = Some(std::time::Instant::now());
         }
@@ -202,18 +202,6 @@ impl ContactsPage {
         }
         if had_focus {
             widgets.list.grab_focus();
-        }
-        Flow::Continue(())
-    }
-
-    pub(super) fn on_set_book_picker(
-        &mut self,
-        widgets: &mut ContactsPageWidgets,
-        on: bool,
-    ) -> Flow {
-        if self.book_picker != on {
-            self.book_picker = on;
-            self.sync_book_picker(widgets);
         }
         Flow::Continue(())
     }
@@ -261,18 +249,6 @@ impl ContactsPage {
         suggestions: Vec<crate::contacts::Suggestion>,
     ) -> Flow {
         *self.suggestions.borrow_mut() = suggestions;
-        Flow::Continue(())
-    }
-
-    pub(super) fn on_pick_book(&mut self, sender: ComponentSender<Self>, n: u32) -> Flow {
-        let scope = match (n as usize)
-            .checked_sub(1)
-            .and_then(|i| self.filter_books.get(i))
-        {
-            Some((uid, _)) => ContactScope::Book(uid.clone()),
-            None => ContactScope::All,
-        };
-        sender.input(ContactsPageInput::SetScope(scope));
         Flow::Continue(())
     }
 

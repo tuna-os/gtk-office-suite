@@ -120,6 +120,45 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
         emit(WorkerEvent::Quota(quota));
     }
 
+    /// How many messages a mailbox holds (#676): its `totalEmails`.
+    pub(super) async fn on_count_folder(&mut self, path: String) {
+        let account_id = self.account_id;
+        let state = &mut self.state;
+        let emit = &self.emit;
+        let mut count = None;
+        if let (Some(s), Some((_, mailbox_id))) = (
+            jmap_session(&self.account, state, emit).await,
+            state.folders.get(&path).cloned(),
+        ) {
+            let sess = s.clone();
+            let r = blocking(move || {
+                jmap_call(
+                    &sess,
+                    &[CAP_CORE, CAP_MAIL],
+                    vec![call(
+                        0,
+                        "Mailbox/get",
+                        serde_json::json!({
+                            "accountId": sess.account,
+                            "ids": [mailbox_id],
+                            "properties": ["totalEmails"],
+                        }),
+                    )],
+                )
+            })
+            .await;
+            match r {
+                Ok(responses) => {
+                    count = args(&responses, 0)["list"][0]["totalEmails"]
+                        .as_u64()
+                        .map(|n| n.min(u64::from(u32::MAX)) as u32);
+                }
+                Err(e) => tracing::warn!("[account {account_id}] count {path}: {e}"),
+            }
+        }
+        emit(WorkerEvent::FolderCounted { path, count });
+    }
+
     /// The keywords in use across the account, for the tag finder.
     pub(super) async fn on_find_keywords(&mut self) {
         let account_id = self.account_id;
@@ -207,7 +246,11 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
                     folder_id,
                     messages,
                 });
-                emit(WorkerEvent::FolderUnread { folder_id, unread });
+                emit(WorkerEvent::FolderUnread {
+                    folder_id,
+                    unread,
+                    total: None,
+                });
                 // Complete when the first page held the whole folder,
                 // or once the background index has run (#429).
                 if state.index_after_load(&path, complete, user) {
@@ -280,21 +323,32 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
     }
 
     /// A message's raw source for the source view.
-    pub(super) async fn on_load_source(&mut self, path: String, uid: u32) {
+    pub(super) async fn on_load_source(&mut self, message_id: u32, path: String, uid: u32) {
         let account = &self.account;
         let state = &mut self.state;
         let emit = &self.emit;
         let Some(s) = jmap_session(account, state, emit).await else {
+            emit(WorkerEvent::Source {
+                message_id,
+                text: None,
+            });
             return;
         };
         match jmap_fetch_raw(&s, state, &path, uid).await {
             Ok(raw) => emit(WorkerEvent::Source {
-                text: String::from_utf8_lossy(&raw).into_owned(),
+                message_id,
+                text: Some(String::from_utf8_lossy(&raw).into_owned()),
             }),
-            Err(e) => emit(WorkerEvent::net_error(i18n_f(
-                "Could not load source: {e}",
-                &[("e", &e)],
-            ))),
+            Err(e) => {
+                emit(WorkerEvent::net_error(i18n_f(
+                    "Could not load source: {e}",
+                    &[("e", &e)],
+                )));
+                emit(WorkerEvent::Source {
+                    message_id,
+                    text: None,
+                });
+            }
         }
     }
 
@@ -394,6 +448,12 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
                 emit,
             )
             .await;
+        }
+        // The Sent folders whose count a refresh saw move (#675), push
+        // included, listed again so a reply sent from another computer
+        // joins its conversation.
+        for (folder_id, path) in std::mem::take(&mut self.state.sent_due) {
+            self.on_load_messages(folder_id, path, false).await;
         }
     }
 

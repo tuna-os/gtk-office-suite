@@ -20,6 +20,7 @@ crate::new_stateless_action!(AboutAction, WindowActionGroup, "about");
 crate::new_stateless_action!(ShortcutsAction, WindowActionGroup, "shortcuts");
 crate::new_stateless_action!(PrintAction, WindowActionGroup, "print");
 crate::new_stateless_action!(PrintPreviewAction, WindowActionGroup, "print-preview");
+crate::new_stateless_action!(OpenFileAction, WindowActionGroup, "open-message-file");
 /// Store a setting the user changed and save the settings, if it really
 /// changed; says whether it did, so the caller can apply it.
 macro_rules! pref {
@@ -35,6 +36,7 @@ macro_rules! pref {
 }
 
 mod about;
+mod account_rail;
 mod accounts;
 mod actions;
 mod assistant;
@@ -49,6 +51,7 @@ mod compose_host;
 mod compose_init;
 mod compose_open;
 mod consts;
+mod calendar;
 mod contacts;
 mod conversation;
 mod counts;
@@ -56,6 +59,7 @@ mod demo;
 mod diagnostics;
 mod draft_copies;
 mod drafts;
+mod empty_count;
 mod events_bodies;
 mod events_folders;
 mod events_messages;
@@ -65,6 +69,7 @@ mod filter_run;
 mod filters;
 mod flags;
 mod focus;
+mod focus_title;
 mod folder_menu;
 mod folders;
 mod gallery;
@@ -74,10 +79,13 @@ mod identity;
 mod invites;
 mod keymap;
 mod keyring_alert;
+mod list_folds;
 mod list_header;
+mod list_names;
 mod list_sort;
 mod mail_split;
 mod merge_send;
+mod message_files;
 mod model;
 mod model_new;
 mod move_tag;
@@ -88,7 +96,9 @@ mod outbox;
 mod outgoing;
 mod palette;
 mod pending;
+mod phone;
 mod picker;
+mod plain_text;
 mod popout;
 mod prefill;
 mod prefs_compose;
@@ -105,6 +115,7 @@ mod receipts_returned;
 mod release_notes;
 mod removal;
 mod router;
+mod save_file;
 mod search;
 mod selection;
 mod send;
@@ -113,12 +124,14 @@ mod settings_store;
 mod settings_window;
 mod shortcuts;
 mod showcase;
+mod source;
 mod sidebar;
 mod sidebar_contents;
 mod sidebar_peek;
 mod smart;
 mod snooze;
 mod split_reply;
+mod sweep;
 mod tags;
 #[cfg(test)]
 mod test_support;
@@ -131,10 +144,12 @@ mod types;
 mod undo;
 mod unified;
 mod unified_starred;
+mod view_counts;
 mod unsubscribe;
 mod uri_queue;
 mod view_flags;
 mod window;
+mod worker_stop;
 mod workers;
 
 pub(crate) use accounts::finish_keyring_writes;
@@ -174,12 +189,20 @@ pub(crate) struct AppModelWidgets {
     peek_split: adw::OverlaySplitView,
     sidebar_split: adw::OverlaySplitView,
     sidebar_header: adw::HeaderBar,
-    app_title: gtk::Label,
+    peek_header: adw::HeaderBar,
+    peek_refresh: gtk::Button,
+    peek_menu: gtk::MenuButton,
+    day_split: adw::OverlaySplitView,
+    list_overlay: gtk::Overlay,
+    day_panel_btn: gtk::ToggleButton,
+    lh_buttons: gtk::Box,
+    lh_compose: gtk::Revealer,
+    lh_compose_btn: gtk::Button,
     sidebar_menu: gtk::MenuButton,
     content_stack: gtk::Stack,
     mail_split: gtk::Paned,
     list_header: adw::HeaderBar,
-    sidebar_toggle: gtk::Button,
+    list_sidebar_btn: gtk::Button,
     lh_search: gtk::Revealer,
     list_tools: gtk::Box,
     lh_overflow: gtk::Revealer,
@@ -229,14 +252,22 @@ impl AppModelWidgets {
             "gallery"
         } else if model.showing_contacts {
             "contacts"
+        } else if model.showing_calendar {
+            "calendar"
         } else {
             "mail"
         };
         self.content_stack.set_visible_child_name(stack_page);
 
-        self.list_header
-            .set_show_end_title_buttons(model.controls_in_list());
-        self.sidebar_toggle
+        self.list_overlay.set_visible(model.list_pane_shown());
+        self.list_header.set_show_end_title_buttons(
+            (model.controls_in_list() || model.phone.on) && !model.day_panel_shown(),
+        );
+        self.lh_compose
+            .set_reveal_child(model.rail_active || model.sidebar_peek || !model.compose_button);
+        self.day_split.set_collapsed(model.day_panel_float);
+        self.day_split.set_show_sidebar(model.day_panel_shown());
+        self.list_sidebar_btn
             .set_tooltip_text(Some(&if model.rail_active {
                 i18n("Expand sidebar")
             } else {
@@ -246,9 +277,13 @@ impl AppModelWidgets {
             .set_visible(model.toolbar_in_list() && !model.many_selected());
         self.count_label.set_label(&model.list_count);
 
-        self.reader_bin.set_visible(model.reader_shown());
-        self.reader_header
-            .set_show_end_title_buttons(!model.controls_in_list());
+        self.reader_bin.set_visible(model.reader_pane_shown());
+        self.reader_header.set_show_end_title_buttons(
+            !model.controls_in_list() && !model.day_panel_shown(),
+        );
+        self.day_panel_btn
+            .set_visible(model.show_calendar && !model.phone.on);
+        self.day_panel_btn.set_active(model.day_panel_shown());
 
         let outbox = model.showing_outbox && model.reader_compose.is_none();
         let has_current = model.current.is_some();
@@ -407,14 +442,6 @@ fn boxed(child: &impl IsA<gtk::Widget>) -> gtk::Box {
     b
 }
 
-/// An app-titled, flat header with the main menu at its end: the sidebar's
-/// and the peek panel's headers.
-fn title_label() -> gtk::Label {
-    let l = gtk::Label::new(Some(crate::APP_NAME));
-    l.add_css_class("app-title");
-    l
-}
-
 fn main_menu_button(model: &AppModel) -> gtk::MenuButton {
     let b = gtk::MenuButton::new();
     // Hylki's own copy of the three bars: an icon of the GNOME name from a
@@ -472,8 +499,10 @@ fn build_widgets(
     peek_split.set_vexpand(true);
     peek_split.set_collapsed(true);
     peek_split.set_show_sidebar(false);
-    peek_split.set_min_sidebar_width(280.0);
-    peek_split.set_max_sidebar_width(280.0);
+    // Pixels, as the account rail's strip is (see `AppModel::sidebar_width`).
+    peek_split.set_sidebar_width_unit(adw::LengthUnit::Px);
+    peek_split.set_min_sidebar_width(256.0);
+    peek_split.set_max_sidebar_width(256.0);
     // No edge-swipe to open: it would fight the message list's own swipe
     // actions.
     peek_split.set_enable_show_gesture(false);
@@ -486,9 +515,10 @@ fn build_widgets(
     peek_header.add_css_class("flat");
     peek_header.set_show_start_title_buttons(false);
     peek_header.set_show_end_title_buttons(false);
-    peek_header.set_title_widget(Some(&title_label()));
+    peek_header.set_title_widget(Some(&model.peek_title));
+    // Moved over the strip with the account rail (see `arrange_peek_header`).
     let peek_refresh = gtk::Button::new();
-    peek_refresh.set_tooltip_text(Some(&i18n("Refresh or long-press for Status Bar")));
+    peek_refresh.set_tooltip_text(Some(&i18n("Refresh, or long-press for the status bar")));
     peek_refresh.add_css_class("flat");
     peek_refresh.set_valign(gtk::Align::Center);
     peek_refresh.set_child(Some(&model.peek_refresh_stack));
@@ -502,25 +532,25 @@ fn build_widgets(
     });
     peek_refresh.add_controller(long_press);
     peek_header.pack_start(&peek_refresh);
-    peek_header.pack_end(&main_menu_button(model));
+    let peek_menu = main_menu_button(model);
+    peek_header.pack_end(&peek_menu);
     peek_view.add_top_bar(&peek_header);
     peek_view.set_content(Some(model.peek_sidebar.widget()));
     peek_split.set_sidebar(Some(&peek_view));
 
     let sidebar_split = adw::OverlaySplitView::new();
     sidebar_split.set_vexpand(true);
-    sidebar_split.set_max_sidebar_width(280.0);
-    // Low enough (with the panes' own minimums) that the whole window fits half
-    // of a 1920px screen — see READER_MIN_WIDTH.
-    sidebar_split.set_min_sidebar_width(180.0);
-    sidebar_split.set_sidebar_width_fraction(0.2);
+    // Pixels: the collapsed sidebar is exactly the strip's width at any text
+    // size. One width, whatever the window's (see `sidebar_width`).
+    sidebar_split.set_sidebar_width_unit(adw::LengthUnit::Px);
+    sidebar_split.set_min_sidebar_width(256.0);
+    sidebar_split.set_max_sidebar_width(256.0);
     peek_split.set_content(Some(&sidebar_split));
 
     let sidebar_view = adw::ToolbarView::new();
     let sidebar_header = adw::HeaderBar::new();
     sidebar_header.add_css_class("flat");
-    let app_title = title_label();
-    sidebar_header.set_title_widget(Some(&app_title));
+    sidebar_header.set_title_widget(Some(&model.sidebar_title));
     sidebar_header.pack_start(&model.sidebar_refresh);
     let sidebar_menu = main_menu_button(model);
     sidebar_header.pack_end(&sidebar_menu);
@@ -528,15 +558,41 @@ fn build_widgets(
     sidebar_view.set_content(Some(model.sidebar.widget()));
     sidebar_split.set_sidebar(Some(&sidebar_view));
 
-    let panes = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    sidebar_split.set_content(Some(&panes));
+    // The calendar's day panel (#715) on the right of whatever shows, never
+    // over the calendar itself. Docked where the panes keep their floors
+    // beside it; in a narrower window it floats over them, as the sidebar's
+    // peek does over the rail, rather than push the window into the phone
+    // layout.
+    let day_panel = model.calendar_page.model().panel_widget();
+    let day_split = adw::OverlaySplitView::new();
+    day_split.add_css_class("day-panel-split");
+    day_split.set_sidebar_position(gtk::PackType::End);
+    // Shown and hidden only by the model, never by the split folding or
+    // unfolding.
+    day_split.set_pin_sidebar(true);
+    day_split.set_enable_show_gesture(false);
+    // As wide as the panel asks to be: its edge sets that.
+    day_split.set_min_sidebar_width(0.0);
+    day_split.set_max_sidebar_width(0.0);
+    day_split.set_sidebar_width_fraction(0.0);
+    day_split.set_sidebar(Some(&day_panel));
+    // A click beside the floating panel, Escape or a swipe puts it away.
+    {
+        let tx = sender.input_sender().clone();
+        day_split.connect_show_sidebar_notify(move |split| {
+            if !split.shows_sidebar() {
+                tx.emit(AppMsg::DayPanelDismissed);
+            }
+        });
+    }
+    sidebar_split.set_content(Some(&day_split));
 
     let content_stack = gtk::Stack::new();
     content_stack.set_hexpand(true);
     // Only the page on show asks for width: the gallery's columns would hold
     // the window wide while the mail is showing (#624).
     content_stack.set_hhomogeneous(false);
-    panes.append(&content_stack);
+    day_split.set_content(Some(&content_stack));
 
     let mail_split = gtk::Paned::new(gtk::Orientation::Horizontal);
     // Thin handle so the panes sit flush (just a 1px divider), no wide-handle
@@ -581,10 +637,10 @@ fn build_widgets(
     list_header.set_title_widget(Some(&gtk::Label::new(Some(""))));
     // Leftmost, mirroring the pane it acts on: the sidebar expand/collapse
     // toggle (moved here from the sidebar's own footer).
-    let sidebar_toggle = flat_button(sender, Some("sidebar-show-symbolic"), None, None, || {
+    let list_sidebar_btn = flat_button(sender, Some("sidebar-show-symbolic"), None, None, || {
         AppMsg::ToggleSidebar
     });
-    list_header.pack_start(&sidebar_toggle);
+    list_header.pack_start(&list_sidebar_btn);
     // Search lives behind this button (#102); Ctrl+F and / open it too.
     let lh_search = focus_revealer(
         &flat_button(
@@ -603,6 +659,37 @@ fn build_widgets(
     let list_tools = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     list_tools.add_css_class("list-tools");
     list_header.pack_end(&list_tools);
+    // The sort and filter button, New Message and Focus Mode's ⋯, as close
+    // together as the count and the filter button: the header's own gap set
+    // them further apart than that.
+    let lh_buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    lh_buttons.add_css_class("list-header-buttons");
+    // The sort orders and every quick filter share one popover (#441): a button
+    // each would crowd the header.
+    let list_filter_btn = gtk::MenuButton::new();
+    list_filter_btn.set_icon_name("filter-symbolic");
+    list_filter_btn.set_tooltip_text(Some(&i18n("Sort and filter messages")));
+    list_filter_btn.set_valign(gtk::Align::Center);
+    list_filter_btn.add_css_class("flat");
+    let lh_filter = focus_revealer(&list_filter_btn, false);
+    lh_buttons.append(&lh_filter);
+    // New Message while the sidebar is folded: its own button is then out of
+    // reach or gone, the account rail's strip having none. A sidebar floated
+    // out over the panes leaves the docked one folded, so the header holds
+    // still under it. With the sidebar's button switched off (#750), always.
+    let lh_compose_btn = flat_button(
+        sender,
+        Some("list-add-symbolic"),
+        None,
+        Some(&i18n("New Message")),
+        || AppMsg::Compose,
+    );
+    lh_compose_btn.set_valign(gtk::Align::Center);
+    let lh_compose = gtk::Revealer::new();
+    lh_compose.set_transition_type(gtk::RevealerTransitionType::SlideLeft);
+    lh_compose.set_transition_duration(FOCUS_ANIM_MS);
+    lh_compose.set_child(Some(&lh_compose_btn));
+    lh_buttons.append(&lh_compose);
     // Focus Mode: the ⋯ that stands in for the search, filters, count and sort
     // while they are folded away.
     let overflow_button = flat_button(
@@ -615,16 +702,8 @@ fn build_widgets(
     overflow_button.set_valign(gtk::Align::Center);
     let lh_overflow = focus_revealer(&overflow_button, false);
     lh_overflow.set_reveal_child(false);
-    list_header.pack_end(&lh_overflow);
-    // The sort orders and every quick filter share one popover (#441): a button
-    // each would crowd the header.
-    let list_filter_btn = gtk::MenuButton::new();
-    list_filter_btn.set_icon_name("filter-symbolic");
-    list_filter_btn.set_tooltip_text(Some(&i18n("Sort and filter messages")));
-    list_filter_btn.set_valign(gtk::Align::Center);
-    list_filter_btn.add_css_class("flat");
-    let lh_filter = focus_revealer(&list_filter_btn, false);
-    list_header.pack_end(&lh_filter);
+    lh_buttons.append(&lh_overflow);
+    list_header.pack_end(&lh_buttons);
     let count_label = gtk::Label::new(None);
     count_label.set_valign(gtk::Align::Center);
     count_label.add_css_class("list-count");
@@ -643,8 +722,17 @@ fn build_widgets(
     let reader_view = adw::ToolbarView::new();
     reader_bin.set_child(Some(&reader_view));
     let reader_header = adw::HeaderBar::new();
-    // Rightmost of the packed items, beside the window controls: the overflow ⋯
-    // that stands in for the action buttons while collapsed.
+    // Rightmost, beside the day panel it opens and closes (#715), while the
+    // calendar is on.
+    let day_panel_btn = gtk::ToggleButton::new();
+    day_panel_btn.set_icon_name("x-office-calendar-symbolic");
+    day_panel_btn.set_tooltip_text(Some(&i18n("Day Panel (Ctrl+Shift+D)")));
+    day_panel_btn.add_css_class("flat");
+    {
+        let tx = sender.input_sender().clone();
+        day_panel_btn.connect_clicked(move |_| tx.emit(AppMsg::ToggleDayPanel));
+    }
+    reader_header.pack_end(&day_panel_btn);
     reader_header.pack_end(&model.reader_overflow_btn);
     reader_header.add_css_class("flat");
     // Tighter icon spacing than stock so the full action row fits a narrower
@@ -676,7 +764,7 @@ fn build_widgets(
     );
     let tb_outbox_send = focus_revealer(&outbox_send_btn, true);
     reader_header.pack_start(&tb_outbox_send);
-    let outbox_send_all_btn = flat_button(sender, None, Some(&i18n("Send all")), None, || {
+    let outbox_send_all_btn = flat_button(sender, None, Some(&i18n("Send All")), None, || {
         AppMsg::RetryAllOutbox
     });
     let tb_outbox_send_all = focus_revealer(&outbox_send_all_btn, true);
@@ -811,12 +899,20 @@ fn build_widgets(
         peek_split,
         sidebar_split,
         sidebar_header,
-        app_title,
+        peek_header,
+        peek_refresh,
+        peek_menu,
+        day_split,
+        list_overlay,
+        day_panel_btn,
+        lh_buttons,
+        lh_compose,
+        lh_compose_btn,
         sidebar_menu,
         content_stack,
         mail_split,
         list_header,
-        sidebar_toggle,
+        list_sidebar_btn,
         lh_search,
         list_tools,
         lh_overflow,
@@ -890,6 +986,8 @@ impl SimpleComponent for AppModel {
         let children = Children::launch(&boot, &sender);
         let main_menu = build_main_menu(
             boot.prefs.show_accounts,
+            boot.prefs.compose_button,
+            boot.prefs.account_rail,
             boot.prefs.reading_pane,
             &boot.focus,
             &sender,
@@ -903,9 +1001,16 @@ impl SimpleComponent for AppModel {
             model.start_tray(&sender);
         }
         start_contacts_sync(&sender);
+        if model.day_panel_shown() {
+            model
+                .calendar_page
+                .emit(crate::ui::calendar_page::CalendarInput::PanelShown);
+        }
         if model.contact_names {
             model.read_contact_names(&sender);
         }
+        model.apply_reply_to_sender();
+        model.apply_duck_addresses();
         watch_system_events(&sender);
         model.open_wizard_if_needed(&sender);
         model.push_settings_to_children();
@@ -927,15 +1032,23 @@ impl SimpleComponent for AppModel {
         model.install_notification_actions(&sender);
         model.install_view_actions(&sender);
         model.init_window_size(&root, &widgets, &sender);
+        model.init_phone(&root, &widgets);
+        crate::ui::context_menu::sheet_on_phone(&widgets.peek_menu);
+        crate::ui::context_menu::sheet_on_phone(&widgets.sidebar_menu);
+        crate::ui::context_menu::sheet_choices(&root);
         model.init_hover_peek(&widgets, &sender);
         model.sidebar_split = Some(widgets.sidebar_split.clone());
         model.peek_split = Some(widgets.peek_split.clone());
-        model.app_title = Some(widgets.app_title.clone());
         model.sidebar_header = Some(widgets.sidebar_header.clone());
         model.sidebar_menu = Some(widgets.sidebar_menu.clone());
+        model.peek_header = Some((widgets.peek_header.clone(), widgets.peek_refresh.clone()));
+        model.arrange_peek_header();
+        model.init_focus_titles(&sender);
+        model.sync_sidebar_menu_item();
         model.init_refresh_buttons(&widgets, &sender);
 
         model.install_app_actions(&root, &sender);
+        model.release_reader_when_hidden(&root);
 
         let (undo_action, redo_action) = install_window_actions(&root, &sender);
 
@@ -951,6 +1064,7 @@ impl SimpleComponent for AppModel {
         model.stage_showcase(&root, &widgets, &sender);
 
         model.init_list_sort_menu(&widgets, &sender);
+        list_header::compose_button_menu(&widgets.lh_compose_btn, &sender);
 
         model.rebuild_help_menu();
         model.undo_action = Some(undo_action);
@@ -974,6 +1088,9 @@ impl SimpleComponent for AppModel {
     }
 
     fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>) {
-        self.route(msg, sender)
+        self.route(msg, sender);
+        self.sync_sidebar_menu_item();
+        self.sync_window_controls();
+        self.sync_phone_chrome();
     }
 }

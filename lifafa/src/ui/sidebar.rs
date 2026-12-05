@@ -14,13 +14,19 @@ use std::collections::{HashMap, HashSet};
 use adw::prelude::*;
 use crate::relm::prelude::*;
 
-use crate::i18n::{i18n, i18n_f, i18n_noop};
+use crate::i18n::{i18n, i18n_f, i18n_noop, ni18n_f};
 use crate::models::{Account, Folder, FolderHierarchy, FolderKind};
 use crate::ui::context_menu::{show_context_menu, show_context_menu_with_header, MenuEntry};
 
+mod account_favorites;
+mod account_rail;
 mod account_section;
+mod button_hover;
+mod calendar_view;
+mod contacts_view;
 mod contents;
 mod dnd;
+mod fold_counts;
 mod menus;
 mod messages;
 mod open_state;
@@ -28,13 +34,19 @@ mod picks;
 mod rail;
 mod rebuild;
 mod selection;
+mod totals;
 mod tree;
 mod types;
 mod unified;
+mod unified_ring;
 mod widgets;
 
-pub(crate) use messages::{CtxAction, SidebarInput, SidebarOutput};
-pub(crate) use tree::{folder_depth, order_folders, placed_run, TREE_EXPANDER_WIDTH};
+pub(crate) use account_rail::{RailScope, ACCOUNT_RAIL_WIDTH};
+pub(crate) use button_hover::on_sidebar_button_rest;
+pub(crate) use messages::{CtxAction, SidebarInput, SidebarOutput, TagUnread};
+pub(crate) use tree::{
+    container_ancestors, folder_depth, order_folders, placed_run, TREE_EXPANDER_WIDTH,
+};
 pub(crate) use types::kind_label;
 use types::{InboxRef, KindWidgets, SectionWidgets, UnifiedRow};
 pub(crate) use types::{SectionData, Sel, SidebarInit, Slot, StartTarget, UnifiedFolderRef};
@@ -45,6 +57,10 @@ pub(crate) struct Sidebar {
     sections: Vec<SectionData>,
     /// Whether to show the unified "All Inboxes" row.
     show_unified: bool,
+    /// Whether there is a unified section: more than one account and
+    /// Settings → Sidebar → Unified → Show unified section. Without it the
+    /// account rail has no Inboxes button.
+    unified_on: bool,
     /// Whether the collapsed-up "All Inboxes" row wears its total-unread chip
     /// (while expanded, the per-inbox sub-list carries the counts instead).
     unified_chips: crate::config::UnifiedChips,
@@ -56,8 +72,12 @@ pub(crate) struct Sidebar {
     account_click_folds: bool,
     /// Icon rail: a dot for unread mail in place of the count.
     rail_dots: bool,
-    /// Whether unread counts show at all (Settings → Focus Mode).
-    unread_counts: bool,
+    /// Whether each folder row shows how many messages it holds beside
+    /// its unread chip (#720, Settings → Sidebar).
+    message_totals: bool,
+    /// Whether the New Message button is drawn (#750); off, the message
+    /// list header's + takes its place.
+    compose_button: bool,
     /// Icon rail: the sections that fold up by themselves when the sidebar
     /// collapses (Settings → Sidebar → Icon rail).
     rail_fold: crate::config::RailFold,
@@ -108,6 +128,8 @@ pub(crate) struct Sidebar {
         std::cell::RefCell<Vec<(crate::ui::contacts_page::ContactScope, gtk::ListBoxRow)>>,
     >,
     attachments_row: Option<gtk::ListBoxRow>,
+    /// The footer's Calendar row, when shown.
+    calendar_row: Option<gtk::ListBoxRow>,
     /// The footer's Contacts row, when Contacts is placed there.
     contacts_row: Option<gtk::ListBoxRow>,
     /// Refresh/spinner stack + spinner beside the "New Message" button.
@@ -135,6 +157,10 @@ pub(crate) struct Sidebar {
     quiet: std::rc::Rc<std::cell::Cell<bool>>,
     /// See `SidebarInit::mirror`.
     mirror: bool,
+    /// Whether the widgets both instances are lent (the gallery's controls,
+    /// the modules' searches) belong in this one: the docked sidebar's
+    /// unless the peek panel is open over it (see `calendar_view`).
+    holds_modules: bool,
     /// The launch view still to be picked (#256): kept until the account
     /// it names has its folders listed, then taken by the first pick.
     start: Option<StartTarget>,
@@ -149,6 +175,8 @@ pub(crate) struct Sidebar {
     reannounce: Option<(Sel, Option<String>)>,
     /// Whether the "Attachments" row is shown (in the pinned footer).
     show_attachments: bool,
+    /// Whether the "Calendar" row is shown (in the pinned footer).
+    show_calendar: bool,
     /// How many messages are waiting in the Outbox across all accounts. The row
     /// only exists while this is non-zero — an empty Outbox is the normal state
     /// and does not deserve permanent furniture.
@@ -160,6 +188,16 @@ pub(crate) struct Sidebar {
     fresh: Option<std::collections::HashSet<(u32, u32)>>,
     /// Unread badge labels by (account_id, folder_id), updated in place.
     folder_badges: HashMap<(u32, u32), gtk::Label>,
+    /// The Folders heading's unread chip by account, shown while the
+    /// heading is folded (#722).
+    heading_badges: HashMap<u32, gtk::Label>,
+    /// Message total labels by (account_id, folder_id) (#720), the same
+    /// way: a folder can be on several rows (its account, a unified row,
+    /// Favorites, Filters).
+    folder_totals: HashMap<(u32, u32), Vec<gtk::Label>>,
+    /// The unified headers' total labels (#720), each with the folders it
+    /// adds up.
+    header_totals: Vec<(gtk::Label, Vec<(u32, u32)>)>,
     /// The "All Inboxes" unread badge label, when shown.
     unified_badge: Option<gtk::Label>,
     /// Whether the "All Inboxes" per-account inbox sub-list is expanded.
@@ -205,6 +243,15 @@ pub(crate) struct Sidebar {
     /// Whether the unified "Tags" section is open.
     tags_expanded: bool,
     tag_sections: HashMap<Slot, SectionWidgets>,
+    /// Each account's own Favorites while there is no unified section
+    /// (`build_account_favorites`), the chips of its rows, and the
+    /// accounts whose list is folded this session.
+    favorite_sections: HashMap<u32, SectionWidgets>,
+    favorite_badges: HashMap<(u32, u32), gtk::Label>,
+    favorites_folded: HashSet<u32>,
+    /// Each tag row's unread mail (#717), and the chips that show it.
+    tag_unread: TagUnread,
+    tag_badges: HashMap<(Option<u32>, String), gtk::Label>,
     /// The rail's own open states: anything opened or folded while the
     /// sidebar is the icon rail lands here, the saved state untouched, so
     /// the full sidebar comes back as it was left. Cleared whenever the
@@ -221,26 +268,44 @@ pub(crate) struct Sidebar {
     kind_widgets: HashMap<UnifiedRow, KindWidgets>,
     /// Whether the account sections are shown at all.
     show_accounts: bool,
-    /// Where the Filters, Tags, Favorites and Contacts sections sit
-    /// (Settings → Sidebar), and whether they are drawn as unified rows or
-    /// as a tree.
-    section_style: crate::config::SectionStyle,
+    /// The account rail (see `account_rail`): what it has picked, the
+    /// pick whose view has yet to come through, and the view last open
+    /// under each of its items.
+    account_rail: bool,
+    rail_scope: RailScope,
+    rail_pending: Option<RailScope>,
+    rail_last: HashMap<RailScope, Sel>,
+    /// Contacts is open beside the account rail, and the sidebar lists its
+    /// address books in place of the mail (see `contacts_view`); and
+    /// which of Contacts and the calendar the last build drew.
+    contacts_view: bool,
+    contacts_drawn: (bool, Option<Sel>),
+    /// The calendar is open beside the account rail, and the sidebar lists
+    /// the calendars (see `calendar_view`): the calendar page's list for
+    /// this sidebar, and the buttons for its foot.
+    calendar_view: bool,
+    calendar_list: Option<gtk::Widget>,
+    calendar_foot: Option<gtk::Widget>,
+    /// The same for the attachments gallery: its footer's controls, and
+    /// its status for the foot (the docked sidebar's alone).
+    attachments_view: bool,
+    attachments_panel: Option<gtk::Widget>,
+    attachments_foot: Option<gtk::Widget>,
+    /// Each module's search, at the top of its sidebar: Contacts', the
+    /// calendar's, the gallery's.
+    module_search: Vec<(Sel, gtk::Widget)>,
+    /// The strip's widgets of the last build: its list, each item's row,
+    /// and the counts on them.
+    rail_list: Option<gtk::ListBox>,
+    rail_rows: Vec<(RailScope, gtk::ListBoxRow)>,
+    rail_badges: HashMap<u32, gtk::Label>,
+    rail_unified_badge: Option<gtk::Label>,
+    rail_outbox_badge: Option<gtk::Label>,
+    /// Where the Filters, Tags, Favorites and Contacts sections sit.
     filtered_placement: crate::config::SectionPlacement,
     tags_placement: crate::config::SectionPlacement,
     favorites_placement: crate::config::SectionPlacement,
     contacts_placement: crate::config::SectionPlacement,
-    /// Focus Mode: the account sections are hidden.
-    focus_hide_accounts: bool,
-    /// Focus Mode: the unified rows show folded, whatever their saved
-    /// state; a click opens one for the mode alone (`rail_open`), the way
-    /// the icon rail does.
-    focus_fold_unified: bool,
-    /// The revealer holding every account section, so Focus Mode can slide
-    /// them away as one and bring them back the same way.
-    accounts_revealer: Option<gtk::Revealer>,
-    /// The next rebuild draws the accounts folded away and slides them in
-    /// (Focus Mode has just given them back).
-    reveal_accounts_late: bool,
 }
 
 /// The sidebar's fixed frame: the boxes its per-account sections are
@@ -249,6 +314,9 @@ pub(crate) struct Sidebar {
 /// block used to generate.
 pub(crate) struct SidebarWidgets {
     body_overlay: gtk::Overlay,
+    rail_box: gtk::Box,
+    rail_sep: gtk::Separator,
+    body_box: gtk::Box,
     pinned_box: gtk::Box,
     sidebar_scroller: gtk::ScrolledWindow,
     normal_box: gtk::Box,
@@ -277,10 +345,26 @@ fn build_widgets(root: &gtk::Box) -> SidebarWidgets {
     // stay put against the sidebar's bottom edge no matter how tall the
     // account list above grows.
     let footer_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
     column.append(&pinned_box);
     column.append(&sidebar_scroller);
     column.append(&footer_box);
+
+    // The account rail's strip (when it is on), then the sidebar itself.
+    let rail_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .visible(false)
+        .css_classes(["account-rail"])
+        .build();
+    let rail_sep = gtk::Separator::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .visible(false)
+        .css_classes(["account-rail-sep"])
+        .build();
+    let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    body.append(&rail_box);
+    body.append(&rail_sep);
+    body.append(&column);
 
     // Freeze-frame for rebuilds: the sidebar's last-rendered pixels, shown
     // over the swap so recreating every row never shimmers. Anchored at the
@@ -293,11 +377,21 @@ fn build_widgets(root: &gtk::Box) -> SidebarWidgets {
         .halign(gtk::Align::Start)
         .content_fit(gtk::ContentFit::Fill)
         .build();
-    let body_overlay = gtk::Overlay::builder().vexpand(true).child(&column).build();
+    let body_overlay = gtk::Overlay::builder().vexpand(true).child(&body).build();
     body_overlay.add_overlay(&freeze_frame);
     root.append(&body_overlay);
 
-    SidebarWidgets { body_overlay, pinned_box, sidebar_scroller, normal_box, footer_box, freeze_frame }
+    SidebarWidgets {
+        body_overlay,
+        rail_box,
+        rail_sep,
+        body_box: column,
+        pinned_box,
+        sidebar_scroller,
+        normal_box,
+        footer_box,
+        freeze_frame,
+    }
 }
 
 impl Component for Sidebar {
@@ -322,11 +416,13 @@ impl Component for Sidebar {
         let mut model = Sidebar {
             sections: Vec::new(),
             show_unified: false,
+            unified_on: true,
             unified_chips: crate::config::UnifiedChips::default(),
             chevrons_left: false,
             account_click_folds: false,
             rail_dots: false,
-            unread_counts: true,
+            message_totals: false,
+            compose_button: true,
             rail_fold: crate::config::RailFold::default(),
             revealers: HashMap::new(),
             chevrons: HashMap::new(),
@@ -349,6 +445,7 @@ impl Component for Sidebar {
             contact_tree: None,
             tree_rows: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
             attachments_row: None,
+            calendar_row: None,
             contacts_row: None,
             sync_stack: None,
             sync_spinner: None,
@@ -361,14 +458,19 @@ impl Component for Sidebar {
             collapsed: init.collapsed,
             quiet: std::rc::Rc::new(std::cell::Cell::new(false)),
             mirror: init.mirror,
+            holds_modules: !init.mirror,
             start: if init.mirror { None } else { init.start },
             start_wait: false,
             reannounce: None,
             show_attachments: init.show_attachments,
+            show_calendar: init.show_calendar,
             outbox_count: 0,
             unified_unread: 0,
             fresh: None,
             folder_badges: HashMap::new(),
+            heading_badges: HashMap::new(),
+            folder_totals: HashMap::new(),
+            header_totals: Vec::new(),
             unified_badge: None,
             unified_expanded: init.unified_expanded,
             unified_revealer: None,
@@ -394,6 +496,11 @@ impl Component for Sidebar {
             tags: Vec::new(),
             tags_expanded: init.tags_expanded,
             tag_sections: HashMap::new(),
+            favorite_sections: HashMap::new(),
+            favorite_badges: HashMap::new(),
+            favorites_folded: HashSet::new(),
+            tag_unread: HashMap::new(),
+            tag_badges: HashMap::new(),
             unified_kinds: crate::config::UnifiedKinds::NONE,
             kind_expanded: HashMap::from([
                 (FolderKind::Starred, init.starred_expanded),
@@ -409,18 +516,32 @@ impl Component for Sidebar {
             rail_open_accounts: HashMap::new(),
             rail_last_click: None,
             show_accounts: true,
-            section_style: crate::config::SectionStyle::default(),
+            account_rail: false,
+            rail_scope: RailScope::Unified,
+            rail_pending: None,
+            rail_last: HashMap::new(),
+            contacts_view: false,
+            contacts_drawn: (false, None),
+            calendar_view: false,
+            calendar_list: None,
+            calendar_foot: None,
+            attachments_view: false,
+            attachments_panel: None,
+            attachments_foot: None,
+            module_search: Vec::new(),
+            rail_list: None,
+            rail_rows: Vec::new(),
+            rail_badges: HashMap::new(),
+            rail_unified_badge: None,
+            rail_outbox_badge: None,
             filtered_placement: crate::config::SectionPlacement::AboveAccounts,
             tags_placement: crate::config::SectionPlacement::AboveAccounts,
             favorites_placement: crate::config::SectionPlacement::AboveAccounts,
             contacts_placement: crate::config::SectionPlacement::AboveAccounts,
-            focus_hide_accounts: false,
-            focus_fold_unified: false,
-            accounts_revealer: None,
-            reveal_accounts_late: false,
         };
 
         let widgets = build_widgets(&root);
+        picks::watch_user_input(&root);
         model.freeze_frame = Some(widgets.freeze_frame.clone());
         widgets
             .body_overlay
@@ -460,7 +581,19 @@ impl Sidebar {
         sender: ComponentSender<Self>,
         _root: &<Self as Component>::Root,
     ) {
+        // The app moving the view itself takes the account rail with it.
+        let follow = matches!(
+            msg,
+            SidebarInput::MirrorSelection(_)
+                | SidebarInput::SelectFolderRow { .. }
+                | SidebarInput::SelectUnifiedRow
+        );
+        let after = sender.clone();
+        let was = self.selected.clone();
         match msg {
+            SidebarInput::ContactsFooterClicked => self.on_contacts_footer_clicked(sender),
+            SidebarInput::AllContacts => self.on_contacts_row_clicked(sender),
+            SidebarInput::RailPick(scope) => self.on_rail_pick(scope, widgets, sender),
             SidebarInput::DropStart => self.on_drop_start(&sender),
             SidebarInput::Reannounce => self.on_reannounce(sender),
             SidebarInput::MirrorSelection(sel) => self.on_mirror_selection(sel),
@@ -468,6 +601,7 @@ impl Sidebar {
             SidebarInput::UnifiedRowSelected => self.on_unified_row_selected(sender),
             SidebarInput::SelectUnifiedRow => self.on_select_unified_row(sender),
             SidebarInput::AttachmentsRowSelected => self.on_attachments_row_selected(sender),
+            SidebarInput::CalendarRowSelected => self.on_calendar_row_selected(sender),
             SidebarInput::ContactsRowClicked => self.on_contacts_row_clicked(sender),
             SidebarInput::SetContactTree(tree) => self.on_set_contact_tree(tree, sender),
             SidebarInput::ToggleContactsExpand => {
@@ -499,12 +633,14 @@ impl Sidebar {
             }
             // The unified slot is a unified row; an account's is a heading.
             SidebarInput::ToggleTagsExpand(slot) => self.on_toggle_tags_expand(slot, sender),
+            SidebarInput::ToggleAccountFavorites(id) => self.on_toggle_account_favorites(id),
             SidebarInput::ToggleFavoritesExpand => {
                 self.toggle_row(UnifiedRow::Favorites, &sender);
             }
             SidebarInput::ToggleSmartExpand => self.on_toggle_smart_expand(sender),
             SidebarInput::SmartRowSelected(index) => self.on_smart_row_selected(index, sender),
             SidebarInput::SetSmartUnread(counts) => self.on_set_smart_unread(counts),
+            SidebarInput::SetTagUnread(counts) => self.on_set_tag_unread(counts),
             SidebarInput::FavoriteRowSelected(index) => {
                 self.on_favorite_row_selected(index, sender)
             }
@@ -531,20 +667,17 @@ impl Sidebar {
             }
             SidebarInput::SetUnread {
                 folders,
+                totals,
                 unified,
                 fresh,
-            } => self.on_set_unread(folders, unified, fresh),
+            } => self.on_set_unread(folders, totals, unified, fresh),
             SidebarInput::SetAttachmentsRow(show) => {
                 self.on_set_attachments_row(show, widgets, sender)
             }
+            SidebarInput::SetCalendarRow(show) => self.on_set_calendar_row(show, widgets, sender),
+            SidebarInput::HoldModules(on) => self.on_hold_modules(on, widgets, &sender),
             SidebarInput::SetBusy(busy) => self.on_set_busy(busy),
             SidebarInput::SetOffline(offline) => self.on_set_offline(offline),
-            SidebarInput::SetFocus {
-                hide_accounts,
-                fold_unified,
-                animate,
-            } => self.on_set_focus(hide_accounts, fold_unified, animate, widgets, sender),
-            SidebarInput::FocusSettled => self.on_focus_settled(widgets, sender),
             SidebarInput::SetCollapsed(collapsed) => {
                 self.on_set_collapsed(collapsed, widgets, sender)
             }
@@ -569,6 +702,11 @@ impl Sidebar {
                 path: dest,
                 payload,
             } => self.on_drop_on_folder(dest_account, dest, payload, sender),
+        }
+        self.follow_contacts_view(&was, widgets, &after);
+        self.follow_panel_views(&was, widgets, &after);
+        if follow {
+            self.follow_rail_scope(widgets, &after);
         }
     }
 }

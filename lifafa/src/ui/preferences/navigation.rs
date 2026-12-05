@@ -19,7 +19,7 @@ pub(super) const SIDE_PAGES: &[(&str, &[SidePage])] = &[
         &[
             SidePage {
                 id: "accounts",
-                title: i18n_noop("Mail Accounts"),
+                title: i18n_noop("Accounts"),
                 icon: "avatar-default-symbolic",
                 accounts: true,
             },
@@ -32,7 +32,7 @@ pub(super) const SIDE_PAGES: &[(&str, &[SidePage])] = &[
             SidePage {
                 id: "filters",
                 title: i18n_noop("Filters"),
-                icon: "filter-folder-symbolic",
+                icon: "filter-symbolic",
                 accounts: true,
             },
             SidePage {
@@ -69,6 +69,12 @@ pub(super) const SIDE_PAGES: &[(&str, &[SidePage])] = &[
                 id: "contacts",
                 title: i18n_noop("Contacts"),
                 icon: "x-office-address-book-symbolic",
+                accounts: false,
+            },
+            SidePage {
+                id: "calendar",
+                title: i18n_noop("Calendars"),
+                icon: "x-office-calendar-symbolic",
                 accounts: false,
             },
         ],
@@ -181,17 +187,17 @@ impl Preferences {
     }
 
     /// The sidebar moved away from an open account editor: save, discard,
-    /// or stay. Staying puts the selection back on Mail Accounts.
+    /// or stay. Staying puts the selection back on Accounts.
     #[allow(deprecated)] // adw::MessageDialog: AlertDialog would change how it looks
     pub(super) fn ask_to_leave_editor(&self, id: &str, sender: &ComponentSender<Self>) {
         let parent = crate::relm::main_application().active_window();
         let (heading, body) = match self.editor_page {
             "filters" => (
-                i18n("Save the filter?"),
+                i18n("Save the Filter?"),
                 i18n("Your changes are lost if you discard them."),
             ),
             "smart" => (
-                i18n("Save the smart folder?"),
+                i18n("Save the Smart Folder?"),
                 i18n("Your changes are lost if you discard them."),
             ),
             "tags" => (
@@ -199,15 +205,20 @@ impl Preferences {
                 i18n("Your changes are lost if you discard them."),
             ),
             "contacts" => (
-                i18n("Save the address book?"),
+                i18n("Save the Address Book?"),
+                i18n("Your changes are lost if you discard them."),
+            ),
+            "calendar" => (
+                i18n("Save the CalDAV Account?"),
                 i18n("Your changes are lost if you discard them."),
             ),
             _ => (
-                i18n("Save the account?"),
+                i18n("Save the Account?"),
                 i18n("Your changes are lost if you discard them."),
             ),
         };
-        let dialog = adw::MessageDialog::new(parent.as_ref(), Some(&heading), Some(&body));
+        let dialog =
+            crate::ui::dialog::message_dialog(parent.as_ref(), Some(&heading), Some(&body));
         dialog.add_response("cancel", &i18n("Cancel"));
         dialog.add_response("discard", &i18n("Discard"));
         dialog.add_response("save", &i18n("Save"));
@@ -219,6 +230,7 @@ impl Preferences {
         let accounts = self.accounts_sender.clone();
         let cloud = self.cloud.as_ref().map(|c| c.sender().clone());
         let contacts = self.contacts.as_ref().map(|c| c.sender().clone());
+        let calendar = self.calendar_accounts.clone();
         let editor_page = self.editor_page;
         let id = id.to_string();
         dialog.connect_response(None, move |_, resp| {
@@ -226,7 +238,11 @@ impl Preferences {
             let contacts_editor = editor_page == "contacts";
             match resp {
                 "save" => {
-                    if contacts_editor {
+                    if editor_page == "calendar" {
+                        if let Some(c) = &calendar {
+                            c.save_clicked();
+                        }
+                    } else if contacts_editor {
                         if let Some(c) = &contacts {
                             let _ = c
                                 .send(crate::ui::contact_sources::ContactSourcesInput::SaveClicked);
@@ -236,13 +252,17 @@ impl Preferences {
                             let _ =
                                 c.send(crate::ui::cloud_accounts::CloudAccountsInput::SaveClicked);
                         }
-                    } else {
-                        let _ = accounts.send(crate::ui::accounts::AccountsInput::SaveOpenPage);
+                    } else if let Some(a) = &accounts {
+                        let _ = a.send(crate::ui::accounts::AccountsInput::SaveOpenPage);
                     }
                     s.input(PrefInput::LeaveEditorTo(id.clone()));
                 }
                 "discard" => {
-                    if contacts_editor {
+                    if editor_page == "calendar" {
+                        if let Some(c) = &calendar {
+                            c.close_editor();
+                        }
+                    } else if contacts_editor {
                         if let Some(c) = &contacts {
                             let _ = c
                                 .send(crate::ui::contact_sources::ContactSourcesInput::CloseEditor);
@@ -252,41 +272,29 @@ impl Preferences {
                             let _ =
                                 c.send(crate::ui::cloud_accounts::CloudAccountsInput::CloseEditor);
                         }
-                    } else {
-                        let _ = accounts.send(crate::ui::accounts::AccountsInput::CloseEditor);
+                    } else if let Some(a) = &accounts {
+                        let _ = a.send(crate::ui::accounts::AccountsInput::CloseEditor);
                     }
                     s.input(PrefInput::LeaveEditorTo(id.clone()));
                 }
                 // Staying: put the selection back on the editor's own page.
-                _ => s.input(PrefInput::ShowPageById(editor_page.into())),
+                _ => s.input(PrefInput::ShowPageById(editor_home(editor_page).into())),
             }
         });
         dialog.present();
     }
 
-    /// Return the deferred pages to the stack (see `deferred_pages`).
-    pub(super) fn mount_pages(&self) {
-        let pages = std::mem::take(&mut *self.deferred_pages.borrow_mut());
-        if let Some(stack) = &self.panels_stack {
-            for (name, child) in pages {
-                stack.add_named(&child, Some(&name));
-            }
-        }
-    }
-
-    /// Show a category: the accounts component's page, or one of ours.
-    fn show_page(&self, id: &str) {
+    /// Show a category: the accounts component's page, or one of ours,
+    /// built first if this is its first showing.
+    pub(super) fn show_page(&mut self, id: &str, sender: &ComponentSender<Self>) {
         let Some(page) = side_page(id) else { return };
-        self.mount_pages();
+        if page.accounts {
+            self.ensure_accounts(id, sender);
+        } else {
+            self.ensure_page(id);
+        }
         if let Some(stack) = &self.panels_stack {
-            if page.accounts {
-                stack.set_visible_child_name("accounts");
-                let _ = self
-                    .accounts_sender
-                    .send(crate::ui::accounts::AccountsInput::ShowPage(id.to_string()));
-            } else {
-                stack.set_visible_child_name(id);
-            }
+            super::lazy::show_only(stack, if page.accounts { "accounts" } else { id });
         }
         if let Some(cp) = &self.content_page {
             cp.set_title(&i18n(page.title));
@@ -305,35 +313,81 @@ impl Preferences {
         panel: gtk::Widget,
         accounts: crate::relm::Sender<crate::ui::accounts::AccountsInput>,
     ) {
-        self.accounts_sender = accounts;
-        if let Some(slot) = &self.accounts_slot {
-            slot.set_child(Some(&panel));
+        self.ensure_contacts();
+        self.ensure_calendar();
+        if let Some(page) = self.pending_accounts_page.take() {
+            let _ = accounts.send(crate::ui::accounts::AccountsInput::ShowPage(page));
+        }
+        self.accounts_sender = Some(accounts);
+        self.host_account_groups(&panel);
+    }
+
+    /// Put the accounts panel in its slot, and under its mail accounts the
+    /// Contacts and Calendars accounts: their groups on its page, their
+    /// pages over its navigation, and an overlay around it for their notes.
+    pub(super) fn host_account_groups(&mut self, panel: &gtk::Widget) {
+        let Some(slot) = &self.accounts_slot else {
+            return;
+        };
+        let toasts = adw::ToastOverlay::new();
+        toasts.set_child(Some(panel));
+        slot.set_child(Some(&toasts));
+        let Some(nav) = panel
+            .downcast_ref::<adw::Bin>()
+            .and_then(|bin| bin.child())
+            .and_downcast::<adw::NavigationView>()
+        else {
+            return;
+        };
+        let Some(page) = mail_accounts_page(&nav) else {
+            return;
+        };
+        let mut groups = Vec::new();
+        if let Some(c) = &self.contacts {
+            let input = c.sender().clone();
+            let group = c
+                .state()
+                .get_mut()
+                .model
+                .rehome(nav.clone(), toasts.clone(), input);
+            groups.push(group);
+        }
+        if let Some(a) = &self.calendar_accounts {
+            groups.extend(a.rehome(&nav, &toasts));
+        }
+        for group in &groups {
+            page.add(group);
         }
     }
 
     pub(super) fn on_select_page(&mut self, id: String, sender: ComponentSender<Self>) {
-        if self.contacts_open && !self.editor_open && id != "contacts" {
+        // The Contacts and Calendars accounts' pages open over Settings →
+        // Accounts.
+        if self.contacts_open && !self.editor_open && id != "accounts" {
             // A Contacts page with nothing to save closes on its
             // own, so the window's header comes back for the next.
             if let Some(c) = &self.contacts {
                 c.emit(crate::ui::contact_sources::ContactSourcesInput::CloseEditor);
             }
         }
-        if self.editor_open && id != self.editor_page {
+        if self.calendar_open && !self.editor_open && id != "accounts" {
+            if let Some(c) = &self.calendar_accounts {
+                c.close_editor();
+            }
+        }
+        if self.editor_open && id != editor_home(self.editor_page) {
             // The accounts panel's editors can tell whether anything
             // was actually changed, and answer with either
             // LeaveEditorTo or LeaveEditorPrompt. The cloud and
             // contacts editors keep no such record, so they are
             // always asked about.
-            if self.editor_page == "cloud" || self.editor_page == "contacts" {
+            if matches!(self.editor_page, "cloud" | "contacts" | "calendar") {
                 self.ask_to_leave_editor(&id, &sender);
-            } else {
-                let _ = self
-                    .accounts_sender
-                    .send(crate::ui::accounts::AccountsInput::LeaveRequest(id));
+            } else if let Some(accounts) = &self.accounts_sender {
+                let _ = accounts.send(crate::ui::accounts::AccountsInput::LeaveRequest(id));
             }
         } else {
-            self.show_page(&id);
+            self.show_page(&id, &sender);
             if id == "system" {
                 sender.input(PrefInput::NautilusRefresh);
                 sender.input(PrefInput::MeasureStorage);
@@ -343,6 +397,7 @@ impl Preferences {
     }
 
     pub(super) fn on_reveal_columns(&mut self) {
+        self.ensure_page("list");
         self.select_row("list");
         // Once the page is shown and laid out, which the selection
         // sets going, can the group be scrolled to.
@@ -358,7 +413,7 @@ impl Preferences {
         // click selected it before any of this — so re-selecting it
         // emits nothing and the page has to be shown outright.
         self.select_row(&id);
-        self.show_page(&id);
+        self.show_page(&id, &sender);
         if id == "system" {
             sender.input(PrefInput::NautilusRefresh);
         }
@@ -373,6 +428,15 @@ impl Preferences {
         }
     }
 
+    pub(super) fn on_calendar_page_open(&mut self, open: bool, form: bool) {
+        self.calendar_open = open;
+        self.editor_open = form;
+        self.editor_page = "calendar";
+        if let Some(header) = &self.host_header {
+            header.set_visible(!open);
+        }
+    }
+
     pub(super) fn on_cloud_editor_open(&mut self, open: bool) {
         self.editor_open = open;
         self.editor_page = "cloud";
@@ -380,6 +444,26 @@ impl Preferences {
             header.set_visible(!open);
         }
     }
+}
+
+/// The category an open editor belongs to: the Contacts and Calendars
+/// accounts' pages open over Settings → Accounts.
+fn editor_home(editor: &'static str) -> &'static str {
+    match editor {
+        "contacts" | "calendar" => "accounts",
+        other => other,
+    }
+}
+
+/// The mail accounts' page in the accounts panel: its list page holds a
+/// stack of the panel's pages (see `ui::accounts`).
+fn mail_accounts_page(nav: &adw::NavigationView) -> Option<adw::PreferencesPage> {
+    let list = nav.find_page("list")?;
+    let view = list.child().and_downcast::<adw::ToolbarView>()?;
+    let stack = view.content().and_downcast::<gtk::Stack>()?;
+    stack
+        .child_by_name("accounts")
+        .and_downcast::<adw::PreferencesPage>()
 }
 
 #[cfg(test)]

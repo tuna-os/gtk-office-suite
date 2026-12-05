@@ -8,30 +8,30 @@ use super::*;
 impl Sidebar {
     /// Rebuild everything and select again what was selected.
     pub(super) fn rebuild(&mut self, widgets: &SidebarWidgets, sender: &ComponentSender<Self>) {
-        self.rebuild_normal(
-            &widgets.pinned_box,
-            &widgets.normal_box,
-            &widgets.footer_box,
-            sender,
-        );
+        self.settle_rail_scope();
+        self.rebuild_normal(widgets, sender);
         self.restore_selection();
         self.wait_for_start(sender);
     }
 
     /// Rebuild the list: optional unified row, then per-account headers with
     /// animated folder revealers, and refresh the per-account color rules.
-    fn rebuild_normal(
-        &mut self,
-        pinned: &gtk::Box,
-        container: &gtk::Box,
-        footer: &gtk::Box,
-        sender: &ComponentSender<Self>,
-    ) {
+    fn rebuild_normal(&mut self, widgets: &SidebarWidgets, sender: &ComponentSender<Self>) {
         use crate::config::SectionPlacement::{AboveAccounts, BelowAccounts};
-        release_focus(pinned, container, footer);
+        let (pinned, container, footer) = (
+            &widgets.pinned_box,
+            &widgets.normal_box,
+            &widgets.footer_box,
+        );
+        release_focus(&[pinned, container, footer, &widgets.rail_box]);
         let (scroller, saved_scroll) = self.freeze_over_swap(pinned, container);
+        // Between the mail and the address books the list starts at the top.
+        let module = (self.contacts_view, self.panel_shown());
+        let saved_scroll = saved_scroll.filter(|_| self.contacts_drawn == module);
+        self.contacts_drawn = module;
         self.clear_boxes(pinned, container, footer);
         self.forget_widgets();
+        self.build_account_rail(widgets, sender);
 
         // No accounts yet: show a prompt to add the first one instead of an empty
         // sidebar (the app is blank in this state).
@@ -40,59 +40,80 @@ impl Sidebar {
             return;
         }
 
+        // With the account rail, the sidebar lists what the rail has
+        // picked, and the rail holds Refresh (collapsed), the Outbox and
+        // the footer's rows.
+        let rail = self.account_rail;
+        let unified = self.unified_listed();
         let sections = self.sections.clone();
-        self.build_compose_bar(pinned, sender);
-        self.build_unified_section(container, &sections, sender);
-        self.build_footer(footer, sender);
-        self.build_outbox_row(container, sender);
+        // New Message belongs to the mail, not to Contacts' or the
+        // calendar's own sidebar.
+        if !(rail && self.collapsed) && !self.contacts_view && self.panel_shown().is_none() {
+            self.build_compose_bar(pinned, sender);
+        }
+        if !rail {
+            self.build_footer(footer, self.collapsed, sender);
+        }
+        // Contacts open: its address books, and nothing of the mail.
+        if self.contacts_view {
+            self.build_contacts_view(container, &sections, sender);
+            self.load_account_css(&sections);
+            self.arm_revealers();
+            pin_scroll(scroller, saved_scroll);
+            return;
+        }
+        if self.panel_shown().is_some() {
+            self.build_panel_view(container, footer);
+            self.load_account_css(&sections);
+            pin_scroll(scroller, saved_scroll);
+            return;
+        }
+        if unified {
+            self.build_unified_section(container, &sections, sender);
+        }
+        if !rail {
+            self.build_outbox_row(container, sender);
+        }
 
         // Favorites, Filters, Tags and Contacts placed above the accounts,
         // drawn like the unified rows.
-        let rows_above = self.placed_rows(AboveAccounts);
+        let rows_above = if unified {
+            self.placed_rows(AboveAccounts)
+        } else {
+            Vec::new()
+        };
         if !rows_above.is_empty() {
             self.build_unified_run(container, &rows_above, &sections, sender);
         }
 
         // The account sections — unless Settings (or the main menu) has
-        // them off, for those who work from the unified section alone.
-        let account_sections: Vec<&SectionData> = if self.show_accounts && !self.focus_hide_accounts
-        {
+        // them off, for those who work from the unified section alone. The
+        // account rail lists the one it has picked.
+        let account_sections: Vec<&SectionData> = if rail {
+            sections
+                .iter()
+                .filter(|s| Some(s.account.id) == self.rail_account())
+                .collect()
+        } else if self.show_accounts {
             sections.iter().collect()
         } else {
             Vec::new()
         };
-        // Every account section goes in one revealer, so Focus Mode can
-        // slide them all away together (and back).
         let accounts_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let accounts_revealer = gtk::Revealer::new();
-        accounts_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
-        accounts_revealer.set_transition_duration(0);
-        accounts_revealer.set_reveal_child(!self.reveal_accounts_late);
-        accounts_revealer.set_child(Some(&accounts_box));
         let any_accounts = !account_sections.is_empty();
         for (section_idx, section) in account_sections.into_iter().enumerate() {
             self.build_account_section(section_idx, section, &accounts_box, container, sender);
         }
-
         if any_accounts {
-            container.append(&accounts_revealer);
-            if std::mem::take(&mut self.reveal_accounts_late) {
-                // Slide them in once the rebuild's freeze-frame has lifted
-                // (80ms), so the whole of the motion is seen.
-                let r = accounts_revealer.clone();
-                gtk::glib::timeout_add_local_once(
-                    std::time::Duration::from_millis(90),
-                    move || {
-                        r.set_transition_duration(crate::ui::FOCUS_ANIM_MS);
-                        r.set_reveal_child(true);
-                    },
-                );
-            }
+            container.append(&accounts_box);
         }
-        self.accounts_revealer = any_accounts.then_some(accounts_revealer);
 
         // And those placed after the last account.
-        let rows_below = self.placed_rows(BelowAccounts);
+        let rows_below = if unified {
+            self.placed_rows(BelowAccounts)
+        } else {
+            Vec::new()
+        };
         if !rows_below.is_empty() {
             self.build_unified_run(container, &rows_below, &sections, sender);
         }
@@ -100,6 +121,7 @@ impl Sidebar {
         self.load_account_css(&sections);
         self.arm_revealers();
         pin_scroll(scroller, saved_scroll);
+        self.refresh_fold_chips();
         self.restyle_seen();
     }
 
@@ -134,7 +156,10 @@ impl Sidebar {
         // fresh rows, centred in the pane as it moves, come through beneath.
         let rail_toggle = self.built_collapsed != self.collapsed;
         self.built_collapsed = self.collapsed;
-        if let (Some(freeze), Some(area)) = (self.freeze_frame.clone(), pinned.parent()) {
+        // The area is the overlay's child: the account rail's strip and
+        // the sidebar beside it.
+        let area = pinned.parent().and_then(|body| body.parent());
+        if let (Some(freeze), Some(area)) = (self.freeze_frame.clone(), area) {
             if container.first_child().is_some() || pinned.first_child().is_some() {
                 use gtk::gdk::prelude::PaintableExt;
                 // Take before skipping: the fade's done handler clears the
@@ -216,14 +241,6 @@ impl Sidebar {
             } else {
                 w.remove_css_class("rail-dots");
             }
-            // The same way, for every count in the sidebar: their visibility
-            // is set in many places as the numbers change, and all of those
-            // may stay unaware of this switch.
-            if self.unread_counts {
-                w.remove_css_class("no-unread-counts");
-            } else {
-                w.add_css_class("no-unread-counts");
-            }
         }
     }
 
@@ -238,9 +255,13 @@ impl Sidebar {
         self.unified_list = None;
         self.footer_list = None;
         self.attachments_row = None;
+        self.calendar_row = None;
         self.contacts_row = None;
         self.outbox_list = None;
         self.folder_badges.clear();
+        self.heading_badges.clear();
+        self.folder_totals.clear();
+        self.header_totals.clear();
         self.tree_chevrons.clear();
         self.tree_row_revealers.clear();
         self.main_folders.clear();
@@ -254,6 +275,9 @@ impl Sidebar {
         self.filtered_badges.clear();
         self.account_circle_badges.clear();
         self.tag_sections.clear();
+        self.tag_badges.clear();
+        self.favorite_sections.clear();
+        self.favorite_badges.clear();
         self.kind_widgets.clear();
     }
 
@@ -301,7 +325,7 @@ impl Sidebar {
         }
     }
 
-    fn build_compose_bar(&mut self, pinned: &gtk::Box, sender: &ComponentSender<Self>) {
+    pub(super) fn build_compose_bar(&mut self, pinned: &gtk::Box, sender: &ComponentSender<Self>) {
         // "New message" — the compose action. Expanded, the pill sits alone
         // and centred (Refresh lives in the app's header bar, top-left across
         // from the menu). The collapsed rail's header only has room for the
@@ -323,7 +347,7 @@ impl Sidebar {
                 // Refresh, showing a spinner while any account syncs.
                 let refresh = gtk::Button::new();
                 refresh
-                    .set_tooltip_text(Some(i18n("Refresh or long-press for Status Bar").as_str()));
+                    .set_tooltip_text(Some(i18n("Refresh, or long-press for the status bar").as_str()));
                 refresh.add_css_class("flat");
                 refresh.set_valign(gtk::Align::Center);
                 refresh.set_halign(gtk::Align::Center);
@@ -354,6 +378,16 @@ impl Sidebar {
                 self.sync_button = Some(refresh);
                 self.sync_stack = Some(stack);
                 self.sync_spinner = Some(spinner);
+            }
+            // The account rail's strip, collapsed, is the accounts alone:
+            // New Message is in the sidebar it floats out, and on Ctrl+N.
+            // With the button switched off (#750) it is the list header's
+            // +, and the folded classic sidebar keeps its Refresh.
+            if (self.account_rail && self.collapsed) || !self.compose_button {
+                if self.collapsed {
+                    pinned.append(&bar);
+                }
+                return;
             }
 
             // The compose button, drawn like a row so it matches the
@@ -446,6 +480,7 @@ impl Sidebar {
                 };
                 compose_menu(&widget, x, y);
             });
+            crate::ui::context_menu::hold_for_menu(&row, &right_click);
             row.add_controller(right_click);
             list.append(&row);
             let s = sender.clone();
@@ -501,14 +536,21 @@ impl Sidebar {
         self.build_unified_run(container, &unified_rows, &unified_sections, sender);
     }
 
-    fn build_footer(&mut self, footer: &gtk::Box, sender: &ComponentSender<Self>) {
-        // Contacts and Attachments live in the pinned footer against the
-        // sidebar's bottom edge — they keep out of the way of the account
-        // list and never scroll off. A faint rule sets them apart from
-        // whatever the scroller above ends on. ONE list box holds both rows,
-        // so they read as one gapless section (beta 1.18.0b feedback) and
-        // selecting one automatically clears the other.
-        if self.show_attachments || self.contacts_in_footer() {
+    /// The footer's rows into `footer`: the sidebar's own foot, or the
+    /// account rail's (`compact`, icons alone).
+    pub(super) fn build_footer(
+        &mut self,
+        footer: &gtk::Box,
+        compact: bool,
+        sender: &ComponentSender<Self>,
+    ) {
+        // Attachments, Calendar and Contacts live in the pinned footer
+        // against the sidebar's bottom edge — they keep out of the way of the
+        // account list and never scroll off. A faint rule sets them apart
+        // from whatever the scroller above ends on. ONE list box holds the
+        // rows, so they read as one gapless section (beta 1.18.0b feedback)
+        // and selecting one automatically clears the others.
+        if self.show_attachments || self.show_calendar || self.contacts_in_footer() {
             let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
             sep.add_css_class("footer-separator");
             footer.append(&sep);
@@ -517,11 +559,18 @@ impl Sidebar {
             list.set_selection_mode(gtk::SelectionMode::Single);
             list.add_css_class("navigation-sidebar");
             list.add_css_class("sidebar-footer");
+            if self.account_rail {
+                list.add_css_class("account-rail-list");
+            }
 
             // "Contacts" row: the in-app contacts view, where Settings →
             // Sidebar puts it by default. Right-click offers GNOME Contacts.
+            // The rows go Attachments, Calendar, Contacts, in every
+            // language.
+            let mut rows: Vec<(u8, gtk::ListBoxRow)> = Vec::new();
             if self.contacts_in_footer() {
-                let row = self.footer_row("x-office-address-book-symbolic", &i18n("Contacts"));
+                let name = i18n("Contacts");
+                let row = self.footer_row("x-office-address-book-symbolic", &name, compact);
                 let right_click = gtk::GestureClick::new();
                 right_click.set_button(3);
                 let s = sender.clone();
@@ -543,32 +592,65 @@ impl Sidebar {
                         .icon("adw-external-link-symbolic")]],
                     );
                 });
+                crate::ui::context_menu::hold_for_menu(&row, &right_click);
                 row.add_controller(right_click);
-                list.append(&row);
+                // Clicked again while Contacts is open: every contact.
+                let again = gtk::GestureClick::new();
+                again.set_propagation_phase(gtk::PropagationPhase::Capture);
+                let s = sender.input_sender().clone();
+                again.connect_pressed(move |gesture, _, _, _| {
+                    let lit = gesture
+                        .widget()
+                        .and_downcast::<gtk::ListBoxRow>()
+                        .is_some_and(|r| r.is_selected());
+                    if lit {
+                        let _ = s.send(SidebarInput::AllContacts);
+                    }
+                });
+                row.add_controller(again);
+                rows.push((2, row.clone()));
                 self.contacts_row = Some(row);
             }
 
-            // "Attachments" row — a gallery of every inbox attachment. The
-            // very last row in the sidebar, below Contacts.
+            // "Calendars" row (#715): every calendar on the desktop.
+            if self.show_calendar {
+                let name = i18n("Calendars");
+                let row = self.footer_row("x-office-calendar-symbolic", &name, compact);
+                rows.push((1, row.clone()));
+                self.calendar_row = Some(row);
+            }
+
+            // "Attachments" row — a gallery of every inbox attachment.
             if self.show_attachments {
-                let row = self.footer_row("mail-attachment-symbolic", &i18n("Attachments"));
-                list.append(&row);
+                let name = i18n("Attachments");
+                let row = self.footer_row("mail-attachment-symbolic", &name, compact);
+                rows.push((0, row.clone()));
                 self.attachments_row = Some(row);
+            }
+            rows.sort_by_key(|(place, _)| *place);
+            for (_, row) in &rows {
+                if self.account_rail {
+                    super::account_rail::edge_marked(row);
+                }
+                list.append(row);
             }
 
             let s = sender.clone();
             let attachments_row = self.attachments_row.clone();
+            let calendar_row = self.calendar_row.clone();
             let contacts_row = self.contacts_row.clone();
             let quiet = self.quiet.clone();
-            list.connect_row_selected(move |_, row| {
-                if quiet.get() {
+            list.connect_row_selected(move |list, row| {
+                if quiet.get() || super::picks::stray_focus(list, row) {
                     return;
                 }
                 let Some(row) = row else { return };
                 if Some(row) == attachments_row.as_ref() {
                     s.input(SidebarInput::AttachmentsRowSelected);
+                } else if Some(row) == calendar_row.as_ref() {
+                    s.input(SidebarInput::CalendarRowSelected);
                 } else if Some(row) == contacts_row.as_ref() {
-                    s.input(SidebarInput::ContactsRowClicked);
+                    s.input(SidebarInput::ContactsFooterClicked);
                 }
             });
             footer.append(&list);
@@ -617,8 +699,8 @@ impl Sidebar {
 
             let s = sender.clone();
             let quiet = self.quiet.clone();
-            list.connect_row_selected(move |_, row| {
-                if quiet.get() {
+            list.connect_row_selected(move |list, row| {
+                if quiet.get() || super::picks::stray_focus(list, row) {
                     return;
                 }
                 if row.is_some() {
@@ -662,6 +744,7 @@ impl Sidebar {
                 .cloned()
                 .chain(self.unified_revealer.clone())
                 .chain(self.tag_sections.values().map(|w| w.revealer.clone()))
+                .chain(self.favorite_sections.values().map(|w| w.revealer.clone()))
                 .chain(self.kind_widgets.values().map(|w| w.revealer.clone()))
                 .collect();
             gtk::glib::idle_add_local_once(move || {
@@ -694,11 +777,20 @@ impl Sidebar {
                 label.remove_css_class("seen");
             }
         };
+        // A folded folder's chip counts the folders it hides too (#722).
+        for ((aid, fid), label) in &self.folder_badges {
+            mark(label, seen(&mut self.chip_keys(*aid, *fid).iter()));
+        }
+        for section in &self.sections {
+            if let Some(label) = self.heading_badges.get(&section.account.id) {
+                mark(label, seen(&mut self.heading_keys(section).iter()));
+            }
+        }
         for (key, label) in self
-            .folder_badges
+            .unified_inbox_badges
             .iter()
-            .chain(&self.unified_inbox_badges)
             .chain(self.filtered_badges.values().flatten())
+            .chain(&self.favorite_badges)
             .chain(self.kind_widgets.values().flat_map(|w| &w.row_badges))
         {
             mark(label, seen(&mut std::iter::once(key)));
@@ -725,14 +817,14 @@ impl Sidebar {
 
     /// A row of the pinned footer: an icon and a name, the icon alone
     /// (the name in its tooltip) on the rail.
-    fn footer_row(&self, icon: &str, name: &str) -> gtk::ListBoxRow {
+    pub(super) fn footer_row(&self, icon: &str, name: &str, compact: bool) -> gtk::ListBoxRow {
         let row = gtk::ListBoxRow::new();
         let hbox = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         hbox.add_css_class("folder-row");
         let img = gtk::Image::from_icon_name(icon);
         img.add_css_class("folder-icon");
         pin_icon_size(&img);
-        if self.collapsed {
+        if compact {
             hbox.set_halign(gtk::Align::Center);
             row.set_tooltip_text(Some(name));
             hbox.append(&img);
@@ -756,13 +848,11 @@ impl Sidebar {
 /// first list left, All Inboxes, and a list selects the row it focuses,
 /// opening All Inboxes over the folder on screen. A folder's menu (Add to
 /// Favorites, #367) rebuilds right under its own list.
-fn release_focus(pinned: &gtk::Box, container: &gtk::Box, footer: &gtk::Box) {
-    if let Some(root) = container.root() {
-        let doomed = root.focus().is_some_and(|f| {
-            [pinned, container, footer]
-                .iter()
-                .any(|b| f.is_ancestor(*b))
-        });
+fn release_focus(boxes: &[&gtk::Box]) {
+    if let Some(root) = boxes.first().and_then(|b| b.root()) {
+        let doomed = root
+            .focus()
+            .is_some_and(|f| boxes.iter().any(|b| f.is_ancestor(*b)));
         if doomed {
             root.set_focus(None::<&gtk::Widget>);
         }

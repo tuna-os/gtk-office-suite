@@ -13,8 +13,43 @@
 //! An entry can open a submenu ([`MenuEntry::submenu`]): the popover slides
 //! to a page of its own, headed by a back row, the way `GtkPopoverMenu`
 //! nests — so a long list (every tag) never makes the main menu too tall.
+//!
+//! In the phone layout the same entries open as a bottom sheet instead
+//! (see `sheet`).
 
 use gtk::prelude::*;
+
+mod choice_sheet;
+mod popover_sheet;
+mod sheet;
+
+pub(crate) use choice_sheet::wire_window as sheet_choices;
+pub(crate) use popover_sheet::{
+    dismiss, popdown, popup, register_actions, sheet_on_phone, sheet_on_phone_or,
+    sheet_on_phone_with,
+};
+pub(crate) use sheet::{present as present_sheet, wanted as sheet_wanted, PHONE_CLASS};
+
+/// A menu on screen: a popover at the pointer, or a phone's sheet.
+pub(crate) enum MenuShown {
+    Popover(gtk::Popover),
+    Sheet(adw::Dialog),
+}
+
+impl MenuShown {
+    /// Run `f` once the menu has gone, whichever way it went.
+    pub(crate) fn connect_closed(&self, f: impl Fn() + 'static) {
+        use adw::prelude::AdwDialogExt;
+        match self {
+            MenuShown::Popover(p) => {
+                p.connect_closed(move |_| f());
+            }
+            MenuShown::Sheet(d) => {
+                d.connect_closed(move |_| f());
+            }
+        }
+    }
+}
 
 /// One entry in a context menu: a label, an optional leading symbolic icon,
 /// and the callback to run on activation. Use `.enabled(false)` to grey an
@@ -132,6 +167,27 @@ impl MenuEntry {
     }
 }
 
+/// A touch held on `widget` opens what `click`, its right-click gesture,
+/// opens: a touchscreen has no second button (#728). The hold replays the
+/// gesture's own `pressed` handler at the finger, so each menu keeps one
+/// piece of code for both. In the capture phase, where a button takes its
+/// click, and claimed there, the hold keeps the release from also counting
+/// as a tap on the row or button under it. Call it before `click` is handed
+/// to the widget.
+pub(crate) fn hold_for_menu(widget: &impl IsA<gtk::Widget>, click: &gtk::GestureClick) {
+    let hold = gtk::GestureLongPress::new();
+    hold.set_touch_only(true);
+    hold.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let click = click.downgrade();
+    hold.connect_pressed(move |g, x, y| {
+        g.set_state(gtk::EventSequenceState::Claimed);
+        if let Some(click) = click.upgrade() {
+            click.emit_by_name::<()>("pressed", &[&1i32, &x, &y]);
+        }
+    });
+    widget.add_controller(hold);
+}
+
 /// Build and pop up a HIG-style context menu anchored at `(x, y)` in
 /// `parent`'s own coordinate space (typically the exact widget the
 /// right-click landed on, so no coordinate translation is needed). `sections`
@@ -158,7 +214,14 @@ pub(crate) fn show_context_menu_with_header(
     show_context_menu_popover(parent, x, y, header, sections);
 }
 
-/// [`show_context_menu_with_header`], handing back the popover for a caller
+/// Where a menu opens, in its parent's coordinates: at the point a right
+/// click landed, or to the right of an item, an arrow pointing at it.
+pub(crate) enum MenuAnchor {
+    Point(f64, f64),
+    Beside(gtk::gdk::Rectangle),
+}
+
+/// [`show_context_menu_with_header`], handing back the menu for a caller
 /// that needs to know when it closes.
 pub(super) fn show_context_menu_popover(
     parent: &impl IsA<gtk::Widget>,
@@ -166,10 +229,31 @@ pub(super) fn show_context_menu_popover(
     y: f64,
     header: Option<&str>,
     sections: Vec<Vec<MenuEntry>>,
-) -> gtk::Popover {
+) -> MenuShown {
+    show_context_menu_anchored(parent, MenuAnchor::Point(x, y), header, sections)
+}
+
+/// [`show_context_menu_popover`] at either kind of [`MenuAnchor`].
+pub(super) fn show_context_menu_anchored(
+    parent: &impl IsA<gtk::Widget>,
+    anchor: MenuAnchor,
+    header: Option<&str>,
+    sections: Vec<Vec<MenuEntry>>,
+) -> MenuShown {
+    if sheet::wanted(parent) {
+        return MenuShown::Sheet(sheet::show(parent.as_ref(), header, sections));
+    }
     let popover = gtk::Popover::new();
-    popover.set_has_arrow(false);
-    popover.set_position(gtk::PositionType::Bottom);
+    match anchor {
+        MenuAnchor::Point(..) => {
+            popover.set_has_arrow(false);
+            popover.set_position(gtk::PositionType::Bottom);
+        }
+        MenuAnchor::Beside(_) => {
+            popover.set_has_arrow(true);
+            popover.set_position(gtk::PositionType::Right);
+        }
+    }
     popover.add_css_class("menu");
 
     // Pages: the menu itself, and one per submenu, slid between. Each page
@@ -216,7 +300,13 @@ pub(super) fn show_context_menu_popover(
         }
         most
     };
-    let y = fitted_anchor(parent.as_ref(), tallest, x, y);
+    let pointing = match anchor {
+        MenuAnchor::Point(x, y) => {
+            let y = fitted_anchor(parent.as_ref(), tallest, x, y);
+            gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)
+        }
+        MenuAnchor::Beside(rect) => rect,
+    };
     // A popover keeps the size it opened at until it is presented again,
     // and a list view, its usual parent, never does that: a submenu taller
     // than the menu was squeezed into the menu's height. Present it as a
@@ -235,7 +325,7 @@ pub(super) fn show_context_menu_popover(
             }
         });
     }
-    popover.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+    popover.set_pointing_to(Some(&pointing));
     popover.connect_closed(|p| p.unparent());
     popup_after_release(&popover, parent.as_ref());
 
@@ -258,7 +348,7 @@ pub(super) fn show_context_menu_popover(
             });
         }
     }
-    popover
+    MenuShown::Popover(popover)
 }
 
 /// Show `popover`, on X11 only once the mouse button that opened it is up.

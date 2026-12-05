@@ -152,6 +152,9 @@ thread_local! {
     /// And each card's invitation banner (#223), the same way again.
     pub(super) static LIVE_INVITE: std::cell::RefCell<std::collections::HashMap<(u32, u32), String>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
+    /// And each card's verification code banner.
+    pub(super) static LIVE_CODE: std::cell::RefCell<std::collections::HashMap<(u32, u32), String>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
     /// And each card's read receipt banner (#520).
     pub(super) static LIVE_RECEIPT: std::cell::RefCell<std::collections::HashMap<(u32, u32), String>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
@@ -163,6 +166,10 @@ thread_local! {
     /// Each card's translation banner (#327), and the translation the card
     /// shows instead of its message, if it shows one. Empty in tests.
     pub(super) static LIVE_TRANSLATE: std::cell::RefCell<TranslationsShown> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    /// The plain-text version a card shows in place of its HTML (#747).
+    /// Empty in tests.
+    pub(super) static LIVE_PLAIN: std::cell::RefCell<std::collections::HashMap<(u32, u32), String>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
     /// Each card's folded bar (#326), already rendered. Empty in tests.
     pub(super) static LIVE_FOLDBAR: std::cell::RefCell<std::collections::HashMap<(u32, u32), String>> =
@@ -178,12 +185,17 @@ thread_local! {
     /// tests.
     pub(super) static LIVE_TEMPLATES: std::cell::RefCell<std::collections::HashSet<(u32, u32)>> =
         std::cell::RefCell::new(std::collections::HashSet::new());
+    /// The messages filed in a Sent folder, whose headers show who the
+    /// mail went to without asking: the sender is only you (#724). Empty
+    /// in tests.
+    pub(super) static LIVE_SENT: std::cell::RefCell<std::collections::HashSet<(u32, u32)>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
     /// Whether a translation service is set up, so cards offer Translate.
     pub(super) static LIVE_TRANSLATE_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// That ground as a color the WebView itself can be painted with.
-pub(super) fn ground_rgba(hex: &str) -> gtk::gdk::RGBA {
+pub(crate) fn ground_rgba(hex: &str) -> gtk::gdk::RGBA {
     let v = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0) as f32 / 255.0;
     gtk::gdk::RGBA::new(v(1), v(3), v(5), 1.0)
 }
@@ -214,6 +226,8 @@ pub(super) fn message_frame(
     } else {
         body_html(body)
     };
+    // Pictures out of the page before everything below goes over it again.
+    let doc = crate::services::inline_images::lift(doc);
     let own_style;
     let style = if reader {
         own_style = crate::config::ReaderStyle {
@@ -274,8 +288,12 @@ pub(super) fn message_frame(
         // vertical wheel deltas it cannot use, leaving the reader stuck.
         // A top-document div has no such latch: unused vertical deltas
         // bubble on to the page.
+        // Out of the Tab order: WebKit gave the frame a stop that reached
+        // none of its links and sent the next Tab back to the top of the
+        // page, so nothing after a body, its attachments among them (#625),
+        // could be reached from the keyboard. A click still focuses it.
         "<div class=\"hylki-pan\"><iframe class=\"hylki-frame\" data-key=\"{aid}:{id}\"{style} \
-         sandbox=\"allow-same-origin allow-popups\" srcdoc=\"{doc}\"></iframe></div>",
+         tabindex=\"-1\" sandbox=\"allow-same-origin allow-popups\" srcdoc=\"{doc}\"></iframe></div>",
         aid = key.0,
         id = key.1,
         style = match height {

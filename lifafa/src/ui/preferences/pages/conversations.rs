@@ -1,4 +1,5 @@
-//! Settings → Conversations: threading and how conversations unfold.
+//! Settings → Conversations: threading in the list, how a conversation
+//! unfolds in the reading pane, and its attachments.
 
 use adw::prelude::*;
 
@@ -15,6 +16,7 @@ pub(in crate::ui::preferences) struct ConversationsPage {
     pub(in crate::ui::preferences) thread_newest_first_row: adw::SwitchRow,
     pub(in crate::ui::preferences) fold_messages_row: adw::ComboRow,
     pub(in crate::ui::preferences) thread_row_newest_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) thread_senders_row: adw::SwitchRow,
     pub(in crate::ui::preferences) reply_position_row: adw::ComboRow,
     pub(in crate::ui::preferences) card_attachments_row: adw::SwitchRow,
     pub(in crate::ui::preferences) attachment_drawer_row: adw::SwitchRow,
@@ -25,7 +27,7 @@ impl ConversationsPage {
     pub(in crate::ui::preferences) fn build(model: &Preferences, sender: &ViewSender) -> Self {
         let page = adw::PreferencesPage::default();
         let preferences_group_1 = adw::PreferencesGroup::default();
-        preferences_group_1.set_title(&i18n("Conversations"));
+        preferences_group_1.set_title(&i18n("Message List"));
         let threading_row = adw::SwitchRow::default();
         threading_row.set_title(&i18n("Group messages by conversation"));
         {
@@ -40,7 +42,7 @@ impl ConversationsPage {
         thread_expansion_row.set_sensitive(model.threading);
         thread_expansion_row.set_title(&i18n("Expandable conversations"));
         thread_expansion_row.set_subtitle(&i18n(
-            "Off, a conversation's messages show only in the reading pane.",
+            "Off, a conversation’s messages show only in the reading pane.",
         ));
         {
             let sender = sender.clone();
@@ -60,26 +62,6 @@ impl ConversationsPage {
             });
         }
         preferences_group_1.add(&threads_expanded_row);
-        let thread_newest_first_row = adw::SwitchRow::default();
-        thread_newest_first_row.set_title(&i18n("Newest message first"));
-        thread_newest_first_row.set_subtitle(&i18n("In the reading pane."));
-        {
-            let sender = sender.clone();
-            thread_newest_first_row.connect_active_notify(move |row| {
-                let _ = sender.output(PrefOutput::SetThreadNewestFirst(row.is_active()));
-            });
-        }
-        preferences_group_1.add(&thread_newest_first_row);
-        let fold_messages_row = adw::ComboRow::default();
-        fold_messages_row.set_title(&i18n("Fold earlier messages"));
-        fold_messages_row.set_subtitle(&i18n("The newest always opens."));
-        {
-            let sender = sender.clone();
-            fold_messages_row.connect_selected_notify(move |row| {
-                sender.input(PrefInput::ChangeFoldMessages(row.selected()));
-            });
-        }
-        preferences_group_1.add(&fold_messages_row);
         let thread_row_newest_row = adw::SwitchRow::default();
         // Kept current by update_view.
         thread_row_newest_row.set_sensitive(model.threading);
@@ -92,6 +74,50 @@ impl ConversationsPage {
             });
         }
         preferences_group_1.add(&thread_row_newest_row);
+        let thread_senders_row = adw::SwitchRow::default();
+        // Kept current by update_view.
+        thread_senders_row.set_sensitive(model.threading);
+        thread_senders_row.set_title(&i18n("Show all senders"));
+        thread_senders_row.set_subtitle(&i18n("Off shows only who wrote last."));
+        {
+            let sender = sender.clone();
+            thread_senders_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetThreadSenders(row.is_active()));
+            });
+        }
+        preferences_group_1.add(&thread_senders_row);
+        let confirm_thread_delete_row = adw::SwitchRow::default();
+        confirm_thread_delete_row.set_title(&i18n("Confirm conversation deletion"));
+        {
+            let sender = sender.clone();
+            confirm_thread_delete_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetConfirmThreadDelete(row.is_active()));
+            });
+        }
+        preferences_group_1.add(&confirm_thread_delete_row);
+        page.add(&preferences_group_1);
+        let preferences_group_2 = adw::PreferencesGroup::default();
+        preferences_group_2.set_title(&i18n("Reading Pane"));
+        let thread_newest_first_row = adw::SwitchRow::default();
+        thread_newest_first_row.set_title(&i18n("Newest message first"));
+        thread_newest_first_row.set_subtitle(&i18n("In the reading pane."));
+        {
+            let sender = sender.clone();
+            thread_newest_first_row.connect_active_notify(move |row| {
+                let _ = sender.output(PrefOutput::SetThreadNewestFirst(row.is_active()));
+            });
+        }
+        preferences_group_2.add(&thread_newest_first_row);
+        let fold_messages_row = adw::ComboRow::default();
+        fold_messages_row.set_title(&i18n("Fold earlier messages"));
+        fold_messages_row.set_subtitle(&i18n("The newest always opens."));
+        {
+            let sender = sender.clone();
+            fold_messages_row.connect_selected_notify(move |row| {
+                sender.input(PrefInput::ChangeFoldMessages(row.selected()));
+            });
+        }
+        preferences_group_2.add(&fold_messages_row);
         let reply_position_row = adw::ComboRow::default();
         reply_position_row.set_title(&i18n("Reply editor position"));
         reply_position_row.set_subtitle(&i18n(
@@ -103,7 +129,10 @@ impl ConversationsPage {
                 sender.input(PrefInput::ChangeReplyPosition(row.selected()));
             });
         }
-        preferences_group_1.add(&reply_position_row);
+        preferences_group_2.add(&reply_position_row);
+        page.add(&preferences_group_2);
+        let preferences_group_3 = adw::PreferencesGroup::default();
+        preferences_group_3.set_title(&i18n("Attachments"));
         let card_attachments_row = adw::SwitchRow::default();
         card_attachments_row.set_title(&i18n("Attachments on each message"));
         {
@@ -112,7 +141,7 @@ impl ConversationsPage {
                 let _ = sender.output(PrefOutput::SetCardAttachments(row.is_active()));
             });
         }
-        preferences_group_1.add(&card_attachments_row);
+        preferences_group_3.add(&card_attachments_row);
         let attachment_drawer_row = adw::SwitchRow::default();
         attachment_drawer_row.set_title(&i18n("Attachment drawer"));
         {
@@ -121,17 +150,8 @@ impl ConversationsPage {
                 let _ = sender.output(PrefOutput::SetAttachmentDrawer(row.is_active()));
             });
         }
-        preferences_group_1.add(&attachment_drawer_row);
-        let confirm_thread_delete_row = adw::SwitchRow::default();
-        confirm_thread_delete_row.set_title(&i18n("Confirm conversation deletion"));
-        {
-            let sender = sender.clone();
-            confirm_thread_delete_row.connect_active_notify(move |row| {
-                let _ = sender.output(PrefOutput::SetConfirmThreadDelete(row.is_active()));
-            });
-        }
-        preferences_group_1.add(&confirm_thread_delete_row);
-        page.add(&preferences_group_1);
+        preferences_group_3.add(&attachment_drawer_row);
+        page.add(&preferences_group_3);
         Self {
             page,
             threading_row,
@@ -140,6 +160,7 @@ impl ConversationsPage {
             thread_newest_first_row,
             fold_messages_row,
             thread_row_newest_row,
+            thread_senders_row,
             reply_position_row,
             card_attachments_row,
             attachment_drawer_row,
@@ -154,5 +175,6 @@ impl ConversationsPage {
         self.threads_expanded_row
             .set_sensitive(model.threading && model.thread_expansion);
         self.thread_row_newest_row.set_sensitive(model.threading);
+        self.thread_senders_row.set_sensitive(model.threading);
     }
 }

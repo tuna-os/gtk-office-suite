@@ -70,6 +70,24 @@ impl MessageView {
         }
     }
 
+    pub(super) fn on_show_plain_text(&mut self, key: (u32, u32), body: Option<String>) {
+        match body {
+            Some(body) => self.plain_text.insert(key, body),
+            None => self.plain_text.remove(&key),
+        };
+        if self.current.is_some() && !self.loading {
+            self.render();
+        }
+    }
+
+    /// The body a card shows: its plain-text version when asked for (#747),
+    /// else the message's own.
+    pub(super) fn shown_body<'a>(&'a self, m: &'a crate::models::Message) -> &'a str {
+        self.plain_text
+            .get(&(m.account_id, m.id))
+            .map_or(m.body.as_str(), String::as_str)
+    }
+
     pub(super) fn on_sender_check_for(
         &mut self,
         account_id: u32,
@@ -368,7 +386,7 @@ impl MessageView {
                 .map(|()| i18n("Key trusted."))
                 .map_err(|e| {
                     if e.contains("secret key") || e.contains("default") {
-                        i18n("Generate a key of your own first (Settings, OpenPGP): trusting a key means signing it with yours.")
+                        i18n("Generate a key of your own first (Settings → OpenPGP): trusting a key means signing it with yours.")
                     } else {
                         e
                     }

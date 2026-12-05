@@ -18,12 +18,11 @@ pub(super) fn confirm_trust(
     account_id: u32,
     id: u32,
 ) {
-    let dialog = adw::MessageDialog::new(
+    let dialog = crate::ui::dialog::message_dialog(
         parent,
-        Some(&i18n("Trust this key?")),
+        Some(&i18n("Trust This Key?")),
         Some(&i18n_f(
-            "Compare the fingerprint with the one {uid} gives you in person or over another channel. \
-             Trusting a key you have not checked lets an impostor's signature pass as theirs.",
+            "Compare the fingerprint with the one {uid} gives you in person or over another channel. Trusting a key you have not checked lets an impostor’s signature pass as theirs.",
             &[("uid", signer)],
         )),
     );
@@ -52,25 +51,25 @@ pub(super) fn confirm_trust(
     dialog.present();
 }
 
-/// Get the sender's key into the keyring (#133): the Autocrypt key the
-/// message carried first, then WKD and the keyservers by address and by the
-/// key id the signature named. Runs off the main thread (network).
+/// Get the sender's key (#133): the Autocrypt key the message carried
+/// first, into Hylki's own keyring of found keys (it is the sender's say-so
+/// alone, so it stays out of the user's keyring); then WKD and the
+/// keyservers by address and by the key id the signature named, into the
+/// user's keyring, as asked. Runs off the main thread (network).
 pub(super) fn fetch_sender_key(pgp: &crate::models::PgpStatus) -> Result<String, String> {
     let gpg = crate::mail::pgp::Gpg::system();
     if let Some(b64) = &pgp.autocrypt {
         if let Some(bytes) = crate::encoding::base64_decode(b64) {
-            if let Ok(s) = crate::mail::pgp::import_keys(&gpg, &bytes) {
-                if !s.fingerprints.is_empty() {
-                    return Ok(i18n("The sender's key was imported from the message."));
-                }
+            if crate::mail::pgp::discovery::take_sender_key(&pgp.sender_addr, &bytes).is_ok() {
+                return Ok(i18n("The sender’s key was taken from the message."));
             }
         }
     }
     let summary = crate::mail::pgp::fetch_key(&gpg, &pgp.sender_addr, pgp.signing_key_id())?;
     Ok(if summary.imported > 0 {
-        i18n("The sender's key was fetched and imported.")
+        i18n("The sender’s key was fetched and imported.")
     } else {
-        i18n("The sender's key was already in your keyring.")
+        i18n("The sender’s key was already in your keyring.")
     })
 }
 
@@ -179,12 +178,12 @@ impl MessageView {
             // The way out of the two doubts, without a terminal (#133).
             let action = if pgp.key_missing() {
                 Some((
-                    i18n("Fetch the sender's key"),
+                    i18n("Fetch Sender’s Key"),
                     MessageViewInput::PgpFetchKey { account_id, id },
                 ))
             } else if pgp.key_untrusted() {
                 Some((
-                    i18n("Trust this key…"),
+                    i18n("Trust This Key…"),
                     MessageViewInput::PgpTrustKey { account_id, id },
                 ))
             } else {
@@ -201,7 +200,7 @@ impl MessageView {
                     if let Some(i) = input.borrow_mut().take() {
                         s.input_sender().emit(i);
                     }
-                    p.popdown();
+                    crate::ui::context_menu::popdown(&p);
                 });
                 content.append(&button);
             }
@@ -228,7 +227,7 @@ impl MessageView {
             content.append(&findings);
         }
         let footnote = gtk::Label::new(Some(
-            i18n("A pass proves the address wasn't forged — not that the message is safe.")
+            i18n("A pass proves the address was not forged, not that the message is safe.")
                 .as_str(),
         ));
         footnote.set_halign(gtk::Align::Start);
@@ -251,7 +250,7 @@ impl MessageView {
             let p = p.clone();
             gtk::glib::idle_add_local_once(move || p.unparent());
         });
-        popover.popup();
+        crate::ui::context_menu::popup(&popover);
     }
 
     /// The current verdict, defaulting to "unverified" before one arrives.

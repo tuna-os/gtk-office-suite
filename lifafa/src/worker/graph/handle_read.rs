@@ -6,7 +6,7 @@ use crate::i18n::{i18n, i18n_f};
 use crate::models::KeywordFinding;
 use crate::worker::graph::chores::{auto_empty_graph, emit_graph_body_hits, graph_preset_color};
 use crate::worker::graph::folders::graph_refresh_unread;
-use crate::worker::graph::http::{graph_get_json, graph_token, GRAPH_BASE};
+use crate::worker::graph::http::{graph_get_json, graph_token};
 use crate::worker::graph::index::{graph_load_folder, graph_sync_folder};
 use crate::worker::graph::ops::graph_fetch_raw;
 use crate::worker::index_queue::IndexQueue;
@@ -15,6 +15,31 @@ use crate::worker::render::body_cacheable;
 use crate::worker::{blocking, render_raw, WorkerEvent};
 
 impl<E: Fn(WorkerEvent)> GraphWorker<E> {
+    /// How many messages a folder holds (#676): its `totalItemCount`.
+    pub(super) async fn on_count_folder(&mut self, path: String) {
+        let account_id = self.account_id;
+        let emit = &|ev| name_labels(&self.account, &self.emit, ev);
+        let mut count = None;
+        if let (Some(token), Some((_, gid))) = (
+            graph_token(&self.account, emit).await,
+            self.state.folders.get(&path).cloned(),
+        ) {
+            let url = format!(
+                "{}/mailFolders/{gid}?$select=totalItemCount",
+                self.state.mailbox
+            );
+            match blocking(move || graph_get_json(&token, &url)).await {
+                Ok(v) => {
+                    count = v["totalItemCount"]
+                        .as_u64()
+                        .map(|n| n.min(u64::from(u32::MAX)) as u32);
+                }
+                Err(e) => tracing::warn!("[account {account_id}] count {path}: {e}"),
+            }
+        }
+        emit(WorkerEvent::FolderCounted { path, count });
+    }
+
     /// The categories defined for the mailbox, with the cached counts.
     pub(super) async fn on_find_keywords(&mut self) {
         let account_id = self.account_id;
@@ -26,9 +51,9 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
         // from the cache, the only place Hylki has them.
         let mut found: Vec<KeywordFinding> = Vec::new();
         if let Some(token) = graph_token(account, emit).await {
-            let t = token.clone();
+            let (t, mailbox) = (token.clone(), self.state.mailbox.clone());
             let cats = blocking(move || {
-                graph_get_json(&t, &format!("{GRAPH_BASE}/me/outlook/masterCategories"))
+                graph_get_json(&t, &format!("{mailbox}/outlook/masterCategories"))
             })
             .await;
             match cats {
@@ -121,7 +146,11 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
                     folder_id,
                     messages,
                 });
-                emit(WorkerEvent::FolderUnread { folder_id, unread });
+                emit(WorkerEvent::FolderUnread {
+                    folder_id,
+                    unread,
+                    total: None,
+                });
                 // The index is complete when the first page held the
                 // whole folder, or once the background index has run
                 // (#429). Said at once when it is, so the list's
@@ -326,6 +355,12 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
                 emit,
             )
             .await;
+        }
+        // The Sent folders whose count a refresh saw move (#675), listed
+        // again so a reply sent from another computer joins its
+        // conversation.
+        for (folder_id, path) in std::mem::take(&mut self.state.sent_due) {
+            self.on_load_messages(folder_id, path, false).await;
         }
     }
 }

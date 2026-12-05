@@ -103,8 +103,11 @@ impl AppModel {
                     continue;
                 };
                 let list = self.message_list.sender().clone();
+                let app = self.self_sender.clone();
                 gtk::glib::timeout_add_seconds_local_once(at, move || {
                     let _ = list.send(MessageListInput::SelectAndLoad((a, id)));
+                    // As a tap would: the phone layout goes to the reader.
+                    let _ = app.send(AppMsg::PhonePage { reading: true });
                 });
             }
         }
@@ -204,4 +207,36 @@ pub(super) fn probe_notify(sender: &ComponentSender<AppModel>) {
             input_after(sender, at, AppMsg::ShowcaseNotify);
         }
     }
+}
+
+/// HYLKI_SHOWCASE_EMOJI=<build>,<closed> builds an emoji chooser on a
+/// text field of the probe's own window at <build> seconds, as the account
+/// form used to at startup, and at <closed> starts the wait a chooser
+/// closing starts, real accounts included. With
+/// HYLKI_SHOWCASE_EMOJI_RELEASE=<seconds> standing in for the five
+/// minutes, the memory probe can watch the chooser's memory go again.
+pub(super) fn probe_emoji() {
+    let Ok(v) = std::env::var("HYLKI_SHOWCASE_EMOJI") else {
+        return;
+    };
+    let mut times = v.split(',').filter_map(|t| t.trim().parse::<u32>().ok());
+    let (Some(build), Some(closed)) = (times.next(), times.next()) else {
+        return;
+    };
+    gtk::glib::timeout_add_seconds_local_once(build, move || {
+        use gtk::prelude::*;
+        let entry = gtk::Entry::new();
+        let window = gtk::Window::builder()
+            .title("Emoji probe")
+            .default_width(320)
+            .child(&entry)
+            .build();
+        window.present();
+        if let Some(text) = entry.first_child().and_downcast::<gtk::Text>() {
+            crate::ui::emoji::build_on(&text);
+        }
+        gtk::glib::timeout_add_seconds_local_once(closed.saturating_sub(build), || {
+            crate::ui::emoji::release_later();
+        });
+    });
 }
