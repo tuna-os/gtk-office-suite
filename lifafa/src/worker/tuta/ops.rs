@@ -381,7 +381,7 @@ pub(super) fn emit_folder(
     emit(WorkerEvent::FolderUnread {
         folder_id,
         unread,
-        total: None,
+        total: state.take_total(folder_id),
     });
     if let Some(count) = snoozed {
         emit(count);
