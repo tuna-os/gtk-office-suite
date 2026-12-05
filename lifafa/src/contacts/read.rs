@@ -584,7 +584,7 @@ pub(crate) fn writable_books() -> Vec<Book> {
             books.push(Book { uid, name, groups });
         }
     }
-    if let (Some(dest), Ok(conn)) = (factory_dest(), zbus::blocking::Connection::session()) {
+    if let (Some(dest), Ok(conn)) = (factory_dest(), crate::dbus::Connection::session()) {
         books.retain(|b| !book_read_only(&conn, &dest, &b.uid));
     }
     // Last: unless chosen in Settings, EDS books keep priority as the
@@ -608,7 +608,7 @@ pub(super) fn prefer_book(books: &mut [Book], uid: &str) {
 /// and system address books are). `Open` fills in `Writable` — from the
 /// server's privileges on first connect, cached after that. Any error counts
 /// as writable, so a save still reports EDS's real failure.
-fn book_read_only(conn: &zbus::blocking::Connection, dest: &str, uid: &str) -> bool {
+fn book_read_only(conn: &crate::dbus::Connection, dest: &str, uid: &str) -> bool {
     let Ok((bus, path)) = open_book(conn, dest, uid) else {
         return false;
     };
@@ -620,7 +620,7 @@ fn book_read_only(conn: &zbus::blocking::Connection, dest: &str, uid: &str) -> b
         &(BOOK_IFACE, "Writable"),
     )
     .ok()
-    .and_then(|r| r.body().deserialize::<(zbus::zvariant::OwnedValue,)>().ok())
+    .and_then(|r| r.body().deserialize::<(zbus::OwnedVariant,)>().ok())
     .and_then(|(v,)| v.downcast_ref::<bool>().ok())
         == Some(false)
 }

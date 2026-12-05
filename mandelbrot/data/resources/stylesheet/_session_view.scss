@@ -140,6 +140,13 @@ sidebar {
       }
     }
 
+    /* The network a bridged room is on, over the corner of its avatar. */
+    room .network-badge {
+      margin: 0 -3px -3px 0;
+      border-radius: 9999px;
+      box-shadow: 0 0 0 1.5px var(--sidebar-bg-color);
+    }
+
     sidebar-section {
       margin-top: 6px;
       font-size: 0.8em;

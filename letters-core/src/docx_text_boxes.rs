@@ -338,7 +338,7 @@ fn drawing(tb: &TextBox, anchor: &ImageAnchor, id: u32) -> String {
         position(anchor.x_emu, anchor.h_align, ["left", "center", "right"]),
         frame(anchor.v_from, "paragraph"),
         position(anchor.y_emu, anchor.v_align, ["top", "center", "bottom"]),
-        wrap_element(anchor.wrap),
+        wrap_element(anchor.wrap, false),
     )
 }
 

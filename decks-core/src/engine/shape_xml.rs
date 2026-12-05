@@ -880,7 +880,7 @@ pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::H
                                 // defaults for any it leaves out.
                                 paras: tc
                                     .child("a:txBody")
-                                    .map(|b| b.children_named("a:p").map(|p| super::text_xml::own_para_style(p.child("a:pPr"), theme, scale)).collect())
+                                    .map(|b| b.children_named("a:p").map(|p| super::text_xml::cell_para_style(p, theme, scale)).collect())
                                     .filter(|ps: &Vec<super::text_body::ParaStyle>| ps.iter().any(|p| *p != super::text_body::ParaStyle::default()))
                                     .unwrap_or_default(),
                                 anchor: tc
@@ -1179,6 +1179,23 @@ mod tests {
         assert!(d.rows[0][0].runs[0].style.bold);
         assert_eq!(d.rows[0][1].fill, Some(Color(0xFF, 0, 0)));
         assert_eq!(d.accent, Some(Color(0x4F, 0x81, 0xBD)));
+    }
+
+    /// A blank paragraph between a cell's 10 pt paragraphs is 10 pt tall,
+    /// from its own `a:endParaRPr`, not the table's 18 pt default (#1409).
+    #[test]
+    fn a_cells_blank_paragraph_takes_its_end_marks_size() {
+        let xml = r#"<p:spTree><p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></p:xfrm>
+          <a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="914400"/></a:tblGrid>
+          <a:tr h="914400"><a:tc><a:txBody>
+            <a:p><a:r><a:rPr sz="1000"/><a:t>one</a:t></a:r></a:p>
+            <a:p><a:endParaRPr sz="1000"/></a:p>
+            <a:p><a:r><a:rPr sz="1000"/><a:t>two</a:t></a:r></a:p>
+          </a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>"#;
+        let t = frame_tables(xml, &theme(THEME_2007), &Default::default(), super::super::SlideScale::default());
+        let paras = &t[0].table.rows[0][0].paras;
+        let ends: Vec<_> = paras.iter().map(|p| p.end_run.as_ref().map(|r| r.font_size_hp)).collect();
+        assert_eq!(ends, vec![None, Some(Some(20)), None]);
     }
 
     /// The backlog-reduction deck's table: Arial runs on a Calibri theme,

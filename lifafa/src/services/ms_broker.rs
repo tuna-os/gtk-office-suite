@@ -57,7 +57,7 @@ fn fetch(
     settings: &crate::config::OAuthSettings,
     user: Option<&str>,
 ) -> Result<Option<SsoCookie>, String> {
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let conn = crate::dbus::Connection::session().map_err(|e| e.to_string())?;
     // One id for the pair of calls, as a broker log ties them together.
     let session = correlation_id();
     let redirect = redirect_uri(settings);

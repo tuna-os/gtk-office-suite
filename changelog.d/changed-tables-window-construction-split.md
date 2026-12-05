@@ -1,0 +1,1 @@
+- Tables: the window is built by named setup phases (grid, formula bar, sheet bar, actions, close guard, autosave, test-only instrumentation) instead of one 2,000-line constructor; behavior is unchanged (#1660).

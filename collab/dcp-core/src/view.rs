@@ -284,7 +284,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(fetched.into_inner(), [good.id.clone()]);
+        assert_eq!(fetched.into_inner(), std::slice::from_ref(&good.id));
         assert_eq!(view.head_ids(), [good.id.as_str()]);
         let reasons: Vec<_> = view
             .rejected

@@ -56,6 +56,13 @@ class WithSuiteCommonTest(unittest.TestCase):
                 if name in root_deps and isinstance(spec, dict) and "path" not in spec:
                     self.assertEqual(spec, root_deps[name], f"{crate}: {name}")
 
+    def test_writes_out_the_lints_the_crates_inherit(self):
+        self.assertEqual(self.run_script().returncode, 0)
+        root_lints = tomllib.loads((self.dir / "Cargo.toml").read_text())["workspace"].get("lints", {})
+        for crate in ("suite-common", "suite-common-core"):
+            lints = tomllib.loads((self.tree / crate / "Cargo.toml").read_text()).get("lints", {})
+            self.assertEqual(lints, root_lints, crate)
+
     def test_points_a_direct_suite_common_core_dependency_at_its_copy_too(self):
         manifest = self.tree / "Cargo.toml"
         text = manifest.read_text()

@@ -61,6 +61,8 @@ quick_cache = "0.7"
 rand = "0.10"
 regex = "1"
 rmp-serde = "1"
+# Only to install the TLS crypto provider at startup (see `main`).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 secular = { version = "1", features = ["bmp", "normalization"] }
 serde = "1"
 serde_bytes = "0.11"
@@ -100,9 +102,17 @@ gst_video = { version = "0.25", package = "gstreamer-video" }
 gtk = { version = "0.11.5", features = ["gnome_49"], package = "gtk4" }
 shumate = { version = "0.8", features = ["v1_1"], package = "libshumate" }
 sourceview = { version = "0.11", package = "sourceview5" }
+# Cookie logins for bridges (#2588): the network's sign-in page in an
+# ephemeral web view. WebKitGTK 6 is part of the GNOME runtime.
+soup = { version = "0.9", package = "soup3" }
+webkit6 = { version = "0.6", features = ["v2_42"] }
 
 [dependencies.mandelbrot-matrixrtc]
 path = "matrixrtc"
+
+# Bridge (mautrix bridgev2) and Beeper protocol types and clients (epic #2577).
+[dependencies.mandelbrot-bridges]
+path = "bridges"
 
 [dependencies.matrix-sdk]
 version = "0.19"
@@ -178,6 +188,7 @@ oo7 = { version = "0.7", default-features = false, features = [
 
 [dev-dependencies]
 strass = "0.2.2"
+tokio = { version = "1", features = ["io-util", "net", "time"] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }

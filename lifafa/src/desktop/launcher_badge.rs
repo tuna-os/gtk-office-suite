@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
-use zbus::zvariant::Value;
+use zbus::Variant as Value;
 
 const IFACE: &str = "com.canonical.Unity.LauncherEntry";
 const PATH: &str = "/co/hyprlab/Hylki/LauncherEntry";
@@ -17,9 +17,9 @@ const PATH: &str = "/co/hyprlab/Hylki/LauncherEntry";
 /// One connection for the life of the process: Plasma and Dash to Dock
 /// drop a badge when the connection that set it goes away, so a connection
 /// per update would clear the count as soon as it was shown.
-fn connection() -> Option<&'static zbus::blocking::Connection> {
-    static CONN: OnceLock<Option<zbus::blocking::Connection>> = OnceLock::new();
-    CONN.get_or_init(|| match zbus::blocking::Connection::session() {
+fn connection() -> Option<&'static crate::dbus::Connection> {
+    static CONN: OnceLock<Option<crate::dbus::Connection>> = OnceLock::new();
+    CONN.get_or_init(|| match crate::dbus::Connection::session() {
         Ok(conn) => Some(conn),
         Err(e) => {
             tracing::debug!("launcher badge: no session bus: {e}");

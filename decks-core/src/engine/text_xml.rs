@@ -401,6 +401,8 @@ impl SpText {
             // The caller (parse.rs) stamps the slide's own key after this.
             placeholder_key: None,
             frame: None,
+            // The slide's scale stamps this (SlideScale::text_body).
+            text_factor: Default::default(),
         }
     }
 }
@@ -437,6 +439,18 @@ pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScal
     st.indent = props.indent.unwrap_or(0.0) * scale.x;
     st.space_before = spacing(props.spc_bef);
     st.space_after = spacing(props.spc_aft);
+    st
+}
+
+/// A table cell's paragraph style: its own `a:pPr`, and, for a paragraph
+/// with no run, the size its `a:endParaRPr` gives it. A blank line set at
+/// 10 pt between a cell's 10 pt paragraphs was as tall as the table's
+/// 18 pt default, and every gap in the cell doubled (#1409).
+pub(crate) fn cell_para_style(p: &Node, theme: &Theme, scale: SlideScale) -> ParaStyle {
+    let mut st = own_para_style(p.child("a:pPr"), theme, scale);
+    if !p.children.iter().any(|c| c.name == "a:r" || c.name == "a:fld") {
+        st.end_run = p.child("a:endParaRPr").map(|end| RunProps::of(end, theme).style());
+    }
     st
 }
 

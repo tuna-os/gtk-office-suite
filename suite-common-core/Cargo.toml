@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/tuna-os/gtk-office-suite"
 keywords = ["office", "undo", "number-format"]
 
+[lints]
+workspace = true
+
 [dependencies]
 num-format = "0.4"
 jiff = { version = "0.2", default-features = false, features = ["std"] }

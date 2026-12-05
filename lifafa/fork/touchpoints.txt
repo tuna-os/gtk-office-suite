@@ -45,12 +45,14 @@ src/mcp/server.rs
 src/models/outbox.rs
 src/models/tests.rs
 src/services/goa.rs
+src/services/oauth.rs
 src/ui.rs
 src/ui/accounts.rs
 src/ui/accounts/editor.rs
 src/ui/accounts/fields.rs
 src/ui/accounts/form.rs
 src/ui/accounts/messages.rs
+src/ui/accounts/oauth.rs
 src/ui/accounts/pages/form.rs
 src/ui/accounts/providers.rs
 src/ui/accounts/save.rs
@@ -242,3 +244,20 @@ src/worker/pop3/offline.rs
 src/worker/preview.rs
 src/worker/render/attachments.rs
 src/worker/strip.rs
+
+# zbus 6 (#2027): upstream is on zbus 4, whose blocking API zbus 6
+# removed. Each file swaps zbus::blocking for crate::dbus (fork-only) or an
+# async call in zbus::block_on, and zvariant names for zbus's. Drop these
+# once upstream moves to zbus 6.
+src/contacts/directory.rs
+src/contacts/directory/eds_source.rs
+src/contacts/edit.rs
+src/contacts/eds_write.rs
+src/contacts/read.rs
+src/desktop/background.rs
+src/desktop/launcher_badge.rs
+src/desktop/power.rs
+src/desktop/session.rs
+src/services/ms_broker.rs
+src/services/oauth/flow.rs
+src/ui/contacts_browser.rs

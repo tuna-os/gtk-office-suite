@@ -105,9 +105,9 @@ pub(crate) fn open_uri(uri: &str) {
 }
 
 fn open_uri_portal(uri: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let conn = zbus::blocking::Connection::session()?;
+    let conn = crate::dbus::Connection::session()?;
     // OpenURI(parent_window: s, uri: s, options: a{sv}) — fire and forget.
-    let options: std::collections::HashMap<&str, zbus::zvariant::Value> =
+    let options: std::collections::HashMap<&str, zbus::Variant> =
         std::collections::HashMap::new();
     conn.call_method(
         Some("org.freedesktop.portal.Desktop"),
@@ -400,7 +400,7 @@ fn redirect_error(request_line: &str) -> Option<(String, String)> {
 /// organisation's administrator approves Hylki for all its users. Users of
 /// work and school accounts elsewhere cannot approve an app from a publisher
 /// Microsoft has not verified themselves (#329).
-fn explain_microsoft_refusal(settings: &OAuthSettings, reason: String) -> String {
+pub(super) fn explain_microsoft_refusal(settings: &OAuthSettings, reason: String) -> String {
     let consent = [
         "AADSTS65001",
         "AADSTS65004",

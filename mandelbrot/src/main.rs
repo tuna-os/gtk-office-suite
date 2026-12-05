@@ -63,6 +63,14 @@ fn main() {
         .with(fmt::layer().with_filter(env_filter))
         .init();
 
+    // Pick rustls' crypto provider explicitly. matrix-sdk and reqwest are
+    // built without one (`rustls-no-provider`): without a default provider,
+    // building the session's HTTP client panics and the stored session is
+    // never restored; with more than one compiled in (e.g. aws-lc-rs from the
+    // `calls-media` feature), rustls cannot choose either. Ignore the error if
+    // one is already installed.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     // Prepare i18n
     // SAFETY: setlocale is called once during single-threaded startup; gettext-rs
     // 0.8 marks it unsafe.
