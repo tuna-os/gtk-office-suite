@@ -41,7 +41,7 @@ suite fits together.
 
 | App | Released by | Tags | Channel |
 |---|---|---|---|
-| Letters, Tables, Decks | [`publish-flatpak.yml`](.github/workflows/publish-flatpak.yml), after the release evidence, soak and display-matrix gates | `vX.Y.Z`, cut automatically from `main` | TunaOS remote, and bundles on this repository's [releases](https://github.com/tuna-os/gtk-office-suite/releases) |
+| Letters, Tables, Decks | [`publish-flatpak.yml`](.github/workflows/publish-flatpak.yml), after the release evidence, soak and display-matrix gates | `vX.Y.Z`, cut automatically from `main` | [FlatPark](https://flatpark.org), which repackages the release tarballs, and bundles on this repository's [releases](https://github.com/tuna-os/gtk-office-suite/releases) |
 | Mandelbrot | [`publish-mandelbrot.yml`](.github/workflows/publish-mandelbrot.yml), after its CI ([`mandelbrot/RELEASING.md`](mandelbrot/RELEASING.md)) | `mandelbrot-vX.Y.Z` | TunaOS remote, from the first `mandelbrot-v*` tag here; earlier releases came from [tuna-os/mandelbrot](https://github.com/tuna-os/mandelbrot/releases) |
 | Lifafa | [`lifafa-flatpak.yml`](.github/workflows/lifafa-flatpak.yml) | `lifafa-vX.Y.Z` | TunaOS remote, from the first `lifafa-v*` tag here; until then, and until its signing key moves here, its signed Flatpak repository and bundles come from [tuna-os/lifafa](https://github.com/tuna-os/lifafa) (see [Install](#install)) |
 
@@ -97,18 +97,24 @@ written to show features that work. Real-world files look worse (see
 
 ## Install
 
-The applications are published as Flatpaks from the TunaOS repository:
+Letters, Tables and Decks are published as Flatpaks on
+[FlatPark](https://flatpark.org). FlatPark apps use Flathub runtimes, so add
+both remotes:
 
 ```bash
-flatpak remote-add --if-not-exists tuna-os \
-    https://tunaos.org/flatpak/tuna-os.flatpakrepo
-flatpak install tuna-os org.tunaos.letters org.tunaos.tables org.tunaos.decks
+flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak remote-add --if-not-exists flatpark https://dl.flatpark.org/flatpark.flatpakrepo
+flatpak install flatpark org.tunaos.letters org.tunaos.tables org.tunaos.decks
 ```
+
+TunaOS no longer uses its old `tuna-os` remote (`tunaos.org/flatpak`). If you
+installed the apps from it, install them again from FlatPark with
+`flatpak install --reinstall flatpark <app-id>`.
 
 TunaOS images install Letters, Tables and Decks for you: their image
 declarations (`[flatpak_preinstall]` in
 [tuna-os/tunaOS](https://github.com/tuna-os/tunaOS)) name them on every desktop,
-and the first start with a network downloads them from this remote. On any other
+and the first start with a network downloads them. On any other
 system, use the commands above.
 
 Then launch them from your application menu, or:

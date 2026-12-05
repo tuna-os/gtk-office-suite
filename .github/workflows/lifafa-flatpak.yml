@@ -440,6 +440,6 @@ jobs:
           set -euo pipefail
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --title "$APP_NAME $VERSION" \
-              --notes "$APP_NAME $VERSION, the TunaOS office suite's email client: Hylki by hyprlab (https://github.com/hyprlab/hylki) with native Tuta and Proton Mail accounts, for x86_64 and aarch64, now built from this repository (lifafa/). Install with \`flatpak install --user $BASE_URL/$APP_ID.flatpakref\` and \`flatpak update\` keeps it current; it is also on the TunaOS remote (\`flatpak remote-add --user --if-not-exists tuna-os https://tunaos.org/flatpak/tuna-os.flatpakrepo\`, then \`flatpak install --user tuna-os $APP_ID\`). The bundles below install the same build and update from the signed Pages repository."
+              --notes "$APP_NAME $VERSION, the TunaOS office suite's email client: Hylki by hyprlab (https://github.com/hyprlab/hylki) with native Tuta and Proton Mail accounts, for x86_64 and aarch64, now built from this repository (lifafa/). Install with \`flatpak install --user $BASE_URL/$APP_ID.flatpakref\` and \`flatpak update\` keeps it current. The bundles below install the same build and update from the signed Pages repository."
           fi
           gh release upload "$TAG" ./*.flatpak SHA256SUMS --clobber
