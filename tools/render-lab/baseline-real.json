@@ -71,7 +71,7 @@
   },
   "decks/real-2025-02-03-dashboard-overpayment-project-2019": {
     "A": "amber",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "decks/real-2025-05-05-presentation-ccrm-dgpod": {
@@ -100,7 +100,7 @@
     "C": "green"
   },
   "decks/real-2025-11-13-presentation-hrc-dayforce-hr-to-pay-m": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
