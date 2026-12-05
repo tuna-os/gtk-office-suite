@@ -51,43 +51,9 @@ pub(super) struct Offline {
     rest_until: Option<Instant>,
     /// Failed batches in a row.
     failures: u32,
-    /// Days of mail kept when the account keeps no period of its own
-    /// ("Newest messages"): for a service whose list brings no bodies, so
-    /// without it nothing is ever on disk and every message opened waits on
-    /// the network (#2535). `None` keeps nothing, as before.
-    newest_days: Option<i64>,
 }
 
-/// The days of mail a Tuta account keeps under "Newest messages" (#2535):
-/// its list carries no bodies, and each one fetched alone costs a helper
-/// sign-in of two to three seconds.
-pub(super) const NEWEST_DAYS_WITHOUT_LIST_BODIES: i64 = 7;
-
 impl Offline {
-    /// An `Offline` that keeps the last `days` of mail when the account
-    /// keeps no period of its own.
-    pub(super) fn keeping_newest(days: i64) -> Self {
-        Self {
-            newest_days: Some(days),
-            ..Self::default()
-        }
-    }
-
-    /// The oldest date kept as of `now`: the account's own period, else
-    /// this one's newest days, else none.
-    fn since(&self, account: &AccountConfig, now: i64) -> Option<i64> {
-        account
-            .offline_mail
-            .since(now)
-            .or_else(|| self.newest_days.map(|days| now - days * 86_400))
-    }
-
-    /// Whether this account has anything to keep or copy, counting the
-    /// newest days this `Offline` keeps for it.
-    pub(super) fn wanted_here(&self, account: &AccountConfig) -> bool {
-        Self::wanted(account) || self.newest_days.is_some()
-    }
-
     /// Whether the account has a period to keep, or mail to copy to On
     /// This Computer (#552).
     pub(super) fn wanted(account: &AccountConfig) -> bool {
@@ -96,7 +62,7 @@ impl Offline {
 
     /// Whether there is a period to download and it is time to work on it.
     pub(super) fn due(&self, account: &AccountConfig) -> bool {
-        self.wanted_here(account) && self.rest_until.is_none_or(|t| Instant::now() >= t)
+        Self::wanted(account) && self.rest_until.is_none_or(|t| Instant::now() >= t)
     }
 
     /// When the next step may run, for a loop that sleeps until then.
@@ -131,7 +97,7 @@ impl Offline {
         if !self.queue.is_empty() {
             return true;
         }
-        let since = self.since(account, crate::datefmt::now());
+        let since = account.offline_mail.since(crate::datefmt::now());
         if since.is_none() && !account.copy_to_local {
             return false;
         }
@@ -316,28 +282,6 @@ mod tests {
         assert_eq!(o.queue.front(), Some(&("INBOX".to_string(), 9)));
         assert_eq!(o.queue.len(), 3);
         assert_eq!(o.queued_in("INBOX").collect::<Vec<_>>(), [9, 7]);
-    }
-
-    /// #2535: an account that keeps no period has nothing to fill, unless
-    /// its worker keeps the newest days, as Tuta's does; its own period
-    /// still wins over them.
-    #[test]
-    fn the_newest_days_stand_in_for_a_missing_period() {
-        let mut account = crate::config::blank_account();
-        account.offline_mail = crate::config::OfflineMail::Newest;
-        let now = 1_000_000_000;
-        let plain = Offline::default();
-        assert!(!plain.wanted_here(&account));
-        assert_eq!(plain.since(&account, now), None);
-        let tuta = Offline::keeping_newest(7);
-        assert!(tuta.wanted_here(&account));
-        assert_eq!(tuta.since(&account, now), Some(now - 7 * 86_400));
-        account.offline_mail = crate::config::OfflineMail::Month;
-        assert_eq!(
-            tuta.since(&account, now),
-            Some(now - 31 * 86_400),
-            "the account's period wins"
-        );
     }
 
     #[test]
