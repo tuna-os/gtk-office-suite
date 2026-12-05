@@ -71,6 +71,67 @@ class RenovateHoldsRuma(unittest.TestCase):
         self.assertEqual(bounds, [expected], f"renovate.json must hold ruma at {expected} while mandelbrot/Cargo.lock has {locked}")
 
 
+def submodules():
+    """Each submodule in .gitmodules, as a dict of its settings by name."""
+    found = {}
+    current = None
+    with open(os.path.join(ROOT, ".gitmodules"), encoding="utf-8") as f:
+        for line in f:
+            section = re.match(r'\[submodule "(.+)"\]\s*$', line)
+            setting = re.match(r"\s+(\w+)\s*=\s*(.*?)\s*$", line)
+            if section:
+                current = found.setdefault(section.group(1), {})
+            elif setting and current is not None:
+                current[setting.group(1)] = setting.group(2)
+    assert found, ".gitmodules names no submodule, so this check is vacuous"
+    return found
+
+
+class RenovateFollowsTheHelperSdkReleases(unittest.TestCase):
+    """Lifafa's helper SDK submodules move when the SDK tags a release (#2761).
+
+    A release of tuta-unofficial-sdk or proton-unofficial-sdk can be a
+    security fix, and Lifafa does not ship it until the submodule moves.
+    Renovate's git-submodules manager proposes that move, but it follows a
+    release tag only for a submodule whose `branch` in .gitmodules is that
+    tag. With no `branch` it follows the default branch and proposes a commit
+    nobody released. So the manager and the tag lines go together.
+    """
+
+    def test_every_submodule_names_the_release_tag_it_sits_on(self):
+        for name, settings in submodules().items():
+            with self.subTest(name):
+                # A plain release: a suffix such as -vendored is another tree.
+                self.assertRegex(
+                    settings.get("branch", ""),
+                    r"^v\d+\.\d+\.\d+$",
+                    f"{name} needs `branch = vX.Y.Z` in .gitmodules, the release tag its commit is on; "
+                    "without it Renovate proposes the default branch's newest commit",
+                )
+
+    def test_renovate_proposes_a_move_at_once_and_leaves_the_merge_to_a_person(self):
+        with open(os.path.join(ROOT, "renovate.json"), encoding="utf-8") as f:
+            config = json.load(f)
+        self.assertIs(
+            config.get("git-submodules", {}).get("enabled"),
+            True,
+            "the git-submodules manager is off by default; without it no SDK release reaches Lifafa",
+        )
+        rules = [r for r in config["packageRules"] if r.get("matchManagers") == ["git-submodules"]]
+        self.assertEqual(len(rules), 1, "one rule for the git-submodules manager, so its settings are in one place")
+        (rule,) = rules
+        # The weekly window, the open pull request limit and a release-age
+        # wait would each hold a published fix back; a git tag has no release
+        # date, so a wait would hold it back for good.
+        self.assertEqual(rule.get("schedule"), ["at any time"])
+        self.assertEqual(rule.get("prConcurrentLimit"), 0)
+        self.assertIn("minimumReleaseAge", rule)
+        self.assertIsNone(rule["minimumReleaseAge"])
+        # A protocol change needs its change in lifafa/src/worker in the same
+        # commit, and no pull-request check builds the helpers.
+        self.assertIs(rule.get("automerge"), False)
+
+
 MANDELBROT = os.path.join(ROOT, "mandelbrot")
 
 
