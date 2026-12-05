@@ -69,6 +69,9 @@ class VisualMatrixMixin:
     AID = None
     DOC = None  # file name of the fixed document
     BROKEN = None  # file name the corrupt file gets
+    # What the corrupt file holds. Plain text is not corrupt to every app:
+    # Tables reads text named as a workbook as CSV, as Calc does.
+    BROKEN_BYTES = b"this is not a document\n"
 
     def setUp(self):
         # A fixed directory, not a random temp one: Letters' error message
@@ -81,7 +84,7 @@ class VisualMatrixMixin:
         if state == "error":
             path = os.path.join(self._dir, self.BROKEN)
             with open(path, "wb") as f:
-                f.write(b"this is not a document\n")
+                f.write(self.BROKEN_BYTES)
         else:
             path = os.path.join(self._dir, self.DOC)
             self.write_document(path)
@@ -204,6 +207,9 @@ class TablesVisualMatrix(VisualMatrixMixin, BaseGUITestCase):
     AID = "org.tunaos.tables"
     DOC = "budget.csv"
     BROKEN = "broken.xlsx"
+    # A zip's signature and then nothing a zip holds: read as a workbook
+    # that cannot be opened, not as one line of CSV.
+    BROKEN_BYTES = b"PK\x03\x04 this is not a workbook\n"
 
     def write_document(self, path):
         with open(path, "w") as f:

@@ -68,6 +68,22 @@ class VisualMatrix(unittest.TestCase):
         self.assertIn("tests/gui/visual_matrix.py", wf)
         self.assertIn("upload-artifact", wf)
 
+    def test_a_nightly_that_does_not_match_ends_red(self):
+        """The matrix job continues on error, which reads as a success to
+        `needs`; for months every nightly failed and reported success
+        (#2768). The verdict job reads the comparison's own outcome."""
+        import yaml
+        with open(os.path.join(ROOT, ".github", "workflows", "visual-matrix.yml")) as f:
+            jobs = yaml.safe_load(f)["jobs"]
+        matrix, verdict = jobs["matrix"], jobs["verdict"]
+        compare = [s for s in matrix["steps"] if s.get("id") == "compare"]
+        self.assertEqual(len(compare), 1, "the comparison step has the id the output reads")
+        self.assertIn("visual_matrix.py", compare[0]["run"])
+        self.assertEqual(matrix["outputs"]["outcome"], "${{ steps.compare.outcome }}")
+        self.assertEqual(verdict["needs"], "matrix")
+        self.assertIn("always()", verdict["if"])
+        self.assertIn("needs.matrix.outputs.outcome", json.dumps(verdict["steps"]))
+
 
 if __name__ == "__main__":
     unittest.main()
