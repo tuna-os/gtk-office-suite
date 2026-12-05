@@ -149,6 +149,19 @@ pub enum Pitch {
     Font,
 }
 
+/// The first line's font's own line, `(height, ascent)` in pixels for type
+/// `size_px` tall: its ascent and descent unrounded. A cairo context hints
+/// metrics to whole pixels, which put Inter's 29.04 px lines at 18 pt 30 px
+/// apart; measured at 1000 px the rounding is lost.
+fn font_line(layout: &pango::Layout, size_px: f64) -> Option<(f64, f64)> {
+    let run = layout.line_readonly(0)?.runs().into_iter().next()?;
+    let mut d = pango::prelude::FontExt::describe(&run.item().analysis().font());
+    d.set_absolute_size(1000.0 * pango::SCALE as f64);
+    let m = layout.context().metrics(Some(&d), None);
+    let k = size_px / 1000.0 / pango::SCALE as f64;
+    Some(((m.ascent() + m.descent()) as f64 * k, m.ascent() as f64 * k))
+}
+
 /// The largest type a paragraph's first line sets, in pixels at the
 /// drawing's scale: the sizes of the runs in `line` (byte offsets into the
 /// paragraph's text), the run its break was written in when it is empty,
@@ -319,7 +332,8 @@ fn place_inner(
             let reduction = fit.map_or(0.0, |a| a.line_reduction);
             let fraction = (fraction.unwrap_or(1.0) - reduction).max(0.1);
             // A single line, and its baseline's depth in it (`Pitch`).
-            let (single, single_base) = if pitch == Pitch::Slide { (SINGLE_LINE * size_px, size_px) } else { (line_h, ascent) };
+            let slide = (SINGLE_LINE * size_px, size_px);
+            let (single, single_base) = if pitch == Pitch::Slide { slide } else { font_line(&layout, size_px).unwrap_or((line_h, ascent)) };
             // Pango's factor multiplies the height the font gives a line
             // (its line gap included), not the line's extents.
             let font_line = layout.line_readonly(0).map_or(0, |l| l.height()) as f64 / pango::SCALE as f64;
@@ -698,9 +712,8 @@ mod tests {
         let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
         let text = format!("One{}Two\nThree", decks_core::engine::LINE_BREAK);
         let placed = place_with(&ctx(), &text, &runs(&text), &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d, Pitch::Font);
-        let font = placed[0].layout.line_readonly(0).unwrap().pixel_extents().1;
-        let (ascent, line) = (placed[0].layout.baseline() as f64 / pango::SCALE as f64, font.height() as f64);
-        assert!(line > 40.0 && line < 47.0, "the font's line is under a slide's 1.2 sizes: {line}");
+        // Liberation Sans's hhea ascent and descent: 1854 and 434 of 2048.
+        let (line, ascent) = (40.0 * 2288.0 / 2048.0, 40.0 * 1854.0 / 2048.0);
         let baseline = |p: &Placed, n: usize| {
             let mut iter = p.layout.iter();
             for _ in 0..n {
