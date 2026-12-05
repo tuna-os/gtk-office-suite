@@ -659,7 +659,7 @@ mod tests {
     /// (an empty password signs in with none). Sets it up, waits for EDS to
     /// find the calendars, lists them as the calendar does, and removes it.
     #[test]
-    #[ignore]
+    #[ignore = "needs CALDAV_LIVE (a live CalDAV server on the sealed EDS rig); run by hand"]
     fn live_calendars() {
         let Ok(spec) = std::env::var("CALDAV_LIVE") else {
             return;

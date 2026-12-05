@@ -422,7 +422,7 @@ mod tests {
     /// calendar's color and name, a subscription. Only in the sealed rig
     /// (`HYLKI_CAL_RIG=1`), never on a real session.
     #[test]
-    #[ignore]
+    #[ignore = "needs HYLKI_CAL_RIG (the sealed EDS rig); run by hand"]
     fn live_rig_round_trip() {
         if std::env::var("HYLKI_CAL_RIG").is_err() {
             return;
@@ -526,7 +526,7 @@ mod tests {
     /// the user and password in it, `HYLKI_WEBCAL_BAD` the same with a
     /// wrong password.
     #[test]
-    #[ignore]
+    #[ignore = "needs HYLKI_WEBCAL_RIG (a password-protected feed on the sealed rig); run by hand"]
     fn live_rig_webcal_password() {
         let Ok(url) = std::env::var("HYLKI_WEBCAL_RIG") else {
             return;
