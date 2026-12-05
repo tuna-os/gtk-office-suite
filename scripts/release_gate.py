@@ -96,7 +96,7 @@ def main() -> int:
     # Architecture boundary check: track oversized modules with explicit ceilings
     module_ceilings = {
         "letters/src/window.rs": 1300,
-        "tables/src/window.rs": 2300,
+        "tables/src/window.rs": 400,
         "decks/src/window.rs": 1800,
         "suite-common/src/lib.rs": 1250,
     }

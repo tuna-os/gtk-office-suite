@@ -79,7 +79,7 @@ gtk-office-suite/
 │                            # live.rs  page_view.rs  style_picker.rs  outline.rs
 │
 ├── tables-core/src/         # sheet.rs  engine.rs  controller/  io/
-├── tables/src/              # window.rs  grid_area.rs  charts.rs
+├── tables/src/              # window.rs + window/ (setup phases)  grid_area.rs  charts.rs
 │
 ├── decks-core/src/          # engine/  odp.rs  undo.rs  controller.rs
 ├── decks/src/               # window.rs  canvas.rs  canvas_area.rs
