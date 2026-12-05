@@ -352,6 +352,10 @@ impl Room {
         if features_changed && had_bridge && has_bridge {
             self.obj().notify_bridge();
         }
+        // The bridge may say the room is a DM, which is what makes a chat
+        // with a person (and the bridge's bot) one.
+        self.update_is_direct().await;
+        self.update_direct_member().await;
     }
 
     /// Set the disappearing-message timer.
