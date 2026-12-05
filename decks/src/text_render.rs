@@ -9,7 +9,7 @@
 
 use crate::canvas::set_styled_text;
 use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
-use decks_core::engine::{fit_like_impress, Autofit, ParaAlign, ParaStyle, Run, TextBody};
+use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, ParaStyle, Run, TextBody};
 use gtk4::{cairo, pango};
 
 /// A layout for slide text on `cr`, its glyphs at their fractional
@@ -51,11 +51,9 @@ struct Placed {
     y: f64,
 }
 
-/// A box's insets where it states none, across and down, in model units:
-/// DrawingML's 0.1" and 0.05" (91440 and 45720 EMU) on the model's
-/// 96-to-the-inch slide, as PowerPoint and Impress inset every text body
-/// (#1392). The plain path and the styled one use the same.
-const DEFAULT_INSET: (f64, f64) = (9.6, 4.8);
+/// A box's insets where it states none, across and down, in model units
+/// (`Insets::DEFAULT`, #1392).
+const DEFAULT_INSET: (f64, f64) = (Insets::DEFAULT.left, Insets::DEFAULT.top);
 
 /// Lay out a styled text box in the canvas rectangle `(x, y, w, h)` and
 /// return the paragraph layouts with their positions, in canvas pixels.
@@ -415,27 +413,6 @@ pub fn draw_text_body(
     }
 }
 
-/// A plain box's one layout (no paragraph styles), and where it is drawn:
-/// the canvas's small inset, wrapped to the box. The canvas draws it and
-/// the text editor's caret and selection are measured on it, so the two
-/// can never disagree.
-pub fn plain_layout(
-    cr: &cairo::Context,
-    text: &str,
-    runs: &[Run],
-    (sx, sy, sw, _): (f64, f64, f64, f64),
-    scale: f64,
-    desc: &pango::FontDescription,
-) -> (pango::Layout, (f64, f64)) {
-    let layout = text_layout(cr);
-    let (ix, iy) = (DEFAULT_INSET.0 * scale, DEFAULT_INSET.1 * scale);
-    layout.set_width(((sw - 2.0 * ix).max(8.0) as i32) * pango::SCALE);
-    layout.set_wrap(pango::WrapMode::WordChar);
-    layout.set_font_description(Some(desc));
-    set_styled_text(&layout, text, runs, scale);
-    (layout, (sx + ix, sy + iy))
-}
-
 /// One laid-out stretch of a box's text: a layout, where it is drawn, and
 /// which bytes of the box's text it shows.
 struct Stretch {
@@ -446,8 +423,8 @@ struct Stretch {
     len: usize,
 }
 
-/// The box's text as the canvas lays it out (DCK-007): one stretch for a
-/// plain box, one per paragraph otherwise.
+/// The box's text as the canvas lays it out (DCK-007): one stretch per
+/// paragraph.
 #[allow(clippy::too_many_arguments)]
 fn stretches(
     cr: &cairo::Context,
@@ -458,10 +435,6 @@ fn stretches(
     scale: f64,
     desc: &pango::FontDescription,
 ) -> Vec<Stretch> {
-    if body.is_plain() {
-        let (layout, (x, y)) = plain_layout(cr, text, runs, rect, scale, desc);
-        return vec![Stretch { layout, x, y, start: 0, len: text.len() }];
-    }
     let mut start = 0;
     place(cr, text, runs, body, rect, scale, desc)
         .into_iter()
@@ -568,7 +541,7 @@ pub fn offset_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use decks_core::engine::{Anchor, Bullet, Insets, ParaStyle, RunStyle};
+    use decks_core::engine::{Anchor, Bullet, ParaStyle, RunStyle};
 
     fn ctx() -> cairo::Context {
         let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 400, 400).unwrap();

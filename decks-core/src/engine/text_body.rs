@@ -222,6 +222,14 @@ pub struct Insets {
 }
 
 impl Insets {
+    /// DrawingML's insets where a box states none, 0.1" across and 0.05"
+    /// down (91440 and 45720 EMU), on the model's 96-to-the-inch slide:
+    /// what a box with `insets: None` is drawn at, as PowerPoint and
+    /// Impress inset every text body.
+    pub const DEFAULT: Insets = Insets { left: 9.6, top: 4.8, right: 9.6, bottom: 4.8 };
+}
+
+impl Insets {
     /// DrawingML's defaults: 0.1in left and right, 0.05in top and bottom.
     pub const DRAWINGML: Insets = Insets { left: 9.6, top: 4.8, right: 9.6, bottom: 4.8 };
 }

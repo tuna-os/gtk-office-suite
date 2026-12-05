@@ -483,17 +483,21 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
         // not the last editor recorded a scale (the CNSC deck's closing
         // slide ran past its box at full size).
         autofit: body.autofit.flatten(),
-        // Insets the file states, the rest DrawingML's 0.1" across and
-        // 0.05" down. With none stated the box keeps `None`, which the
-        // renderer draws at those same defaults (as PowerPoint and Impress
-        // inset every text body: a text box at the canvas's old 4 px sat
-        // 5 px left of Impress, #1392), and which the writer leaves unstated,
-        // so a box saves and reopens as itself.
-        insets: body.ins.iter().any(Option::is_some).then(|| {
+        // Every box gets DrawingML's insets, 0.1" across and 0.05" down
+        // where unstated, as PowerPoint and Impress inset every text body:
+        // placeholders, shapes and text boxes alike (a text box at the
+        // canvas's old 4 px sat 5 px left of Impress, #1392). They are
+        // `None` when that is exactly what `None` draws, nothing stated on
+        // a ten-inch slide (as every deck we write is), so a box saves and
+        // reopens as itself; a wider slide's inch is fewer model units and
+        // its defaults are kept as read.
+        insets: {
             let d = [91440.0, 45720.0, 91440.0, 45720.0];
             let i = |n: usize| body.ins[n].unwrap_or(d[n]);
-            Insets { left: emu(i(0)), top: i(1) * scale.y, right: emu(i(2)), bottom: i(3) * scale.y }
-        }),
+            let ins = Insets { left: emu(i(0)), top: i(1) * scale.y, right: emu(i(2)), bottom: i(3) * scale.y };
+            let unstated = body.ins.iter().all(Option::is_none);
+            (!(unstated && ins == Insets::DEFAULT)).then_some(ins)
+        },
         columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
         ..SpText::default()
     };
@@ -796,16 +800,22 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_text_box_takes_the_other_style_and_the_default_insets() {
+    fn a_plain_text_box_takes_the_other_style_and_drawingmls_insets() {
         let got = resolve(&sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>"));
         assert_eq!(got[0].paras[0], ParaStyle::default());
         assert_eq!(got[0].runs[0].style().font_size_hp, Some(36));
-        // Unstated insets stay `None` (drawn at DrawingML's 0.1" x 0.05",
-        // #1392), for a text box and a shape alike; one stated inset brings
-        // the rest at their defaults.
+        // On a ten-inch slide, DrawingML's defaults are what `None` draws,
+        // for a text box and a shape alike (#1392).
         assert_eq!(got[0].insets, None);
         let shape = sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>").replace(r#"<p:cNvSpPr txBox="1"/>"#, "<p:cNvSpPr/>");
         assert_eq!(resolve(&shape)[0].insets, None);
+        // A 13.33-inch slide's inch is 72 model units: its defaults are kept.
+        let theme = Theme::default();
+        let inh = Inherited::read(LAYOUT, MASTER, &theme);
+        let wide = sp_texts(&slide(&sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>")), &theme, &inh, SlideScale::from_emu(12192000.0, 6858000.0));
+        let i = wide[0].insets.expect("a wide slide's defaults");
+        assert!((i.left - 7.2).abs() < 1e-9 && (i.top - 3.6).abs() < 1e-9, "{i:?}");
+        // One stated inset brings the rest at their defaults.
         let one = sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>").replace("<a:bodyPr/>", r#"<a:bodyPr lIns="0"/>"#);
         assert_eq!(resolve(&one)[0].insets, Some(Insets { left: 0.0, top: 4.8, right: 9.6, bottom: 4.8 }));
     }
