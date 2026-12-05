@@ -1,0 +1,1 @@
+- Decks: a table cell's lines are spaced by the font's own height, as Impress spaces them, instead of a slide text box's 1.2 type sizes, so tables of Arial text no longer run taller than they do in Impress and off the slide.

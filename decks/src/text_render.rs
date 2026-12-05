@@ -67,6 +67,19 @@ fn place(
     scale: f64,
     desc: &pango::FontDescription,
 ) -> Vec<Placed> {
+    place_with(cr, (text, runs), body, rect, scale, desc, Pitch::Slide)
+}
+
+/// `place`, its lines spaced by `pitch`; `(text, runs)` is the box's text.
+fn place_with(
+    cr: &cairo::Context,
+    (text, runs): (&str, &[Run]),
+    body: &TextBody,
+    rect: (f64, f64, f64, f64),
+    scale: f64,
+    desc: &pango::FontDescription,
+    pitch: Pitch,
+) -> Vec<Placed> {
     // A `normAutofit` box is measured, not trusted: the file's
     // `fontScale`/`lnSpcReduction` are the last editor's stale cache (see
     // `shrink_font_to_fit`'s note), so the fit is recomputed from full size and
@@ -90,12 +103,12 @@ fn place(
                     (pt / k * 100.0).round() / 100.0
                 });
             Some(fit_like_impress(inner_h, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, base_pt, body.autofit, &mut |trial| {
-                place_inner(cr, text, runs, body, rect, scale, desc, Some(trial)).1
+                place_inner(cr, text, runs, body, rect, scale, desc, Some(trial), pitch).1
             }))
         }
         None => None,
     };
-    place_inner(cr, text, runs, body, rect, scale, desc, fit).0
+    place_inner(cr, text, runs, body, rect, scale, desc, fit, pitch).0
 }
 
 /// The box's inner size after its insets, in canvas pixels.
@@ -121,6 +134,32 @@ fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64, f64, 
 /// A single line's height on a slide, in the type's size (see
 /// `place_inner`).
 const SINGLE_LINE: f64 = 1.2;
+
+/// What a single line's pitch is measured from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pitch {
+    /// A slide's text box: 1.2 times the type's size, whatever the font,
+    /// as PowerPoint and Impress space it (#1584).
+    Slide,
+    /// A table cell: the font's own ascent and descent, as Impress spaces
+    /// a cell's lines. Arial at 14 pt in the HR-to-Pay deck's annex
+    /// tables stood 21 px apart in Impress (1.12 of its 18.7 px size)
+    /// where 1.2 put them 22.4 apart, and the tables ran off the slide.
+    Font,
+}
+
+/// The first line's font's own line, `(height, ascent)` in pixels for type
+/// `size_px` tall: its ascent and descent unrounded. A cairo context hints
+/// metrics to whole pixels, which put Inter's 29.04 px lines at 18 pt 30 px
+/// apart; measured at 1000 px the rounding is lost.
+fn font_line(layout: &pango::Layout, size_px: f64) -> Option<(f64, f64)> {
+    let run = layout.line_readonly(0)?.runs().into_iter().next()?;
+    let mut d = pango::prelude::FontExt::describe(&run.item().analysis().font());
+    d.set_absolute_size(1000.0 * pango::SCALE as f64);
+    let m = layout.context().metrics(Some(&d), None);
+    let k = size_px / 1000.0 / pango::SCALE as f64;
+    Some(((m.ascent() + m.descent()) as f64 * k, m.ascent() as f64 * k))
+}
 
 /// The largest type a paragraph's first line sets, in pixels at the
 /// drawing's scale: the sizes of the runs in `line` (byte offsets into the
@@ -167,6 +206,7 @@ fn place_inner(
     scale: f64,
     desc: &pango::FontDescription,
     fit: Option<Autofit>,
+    pitch: Pitch,
 ) -> (Vec<Placed>, f64) {
     let (bx, by, bw, bh) = rect;
     let (l, t, r, b) = insets(body, (bw, bh), scale);
@@ -290,7 +330,9 @@ fn place_inner(
             // 20% is 70%).
             let reduction = fit.map_or(0.0, |a| a.line_reduction);
             let fraction = (fraction.unwrap_or(1.0) - reduction).max(0.1);
-            let single = SINGLE_LINE * size_px;
+            // A single line, and its baseline's depth in it (`Pitch`).
+            let slide = (SINGLE_LINE * size_px, size_px);
+            let (single, single_base) = if pitch == Pitch::Slide { slide } else { font_line(&layout, size_px).unwrap_or((line_h, ascent)) };
             // Pango's factor multiplies the height the font gives a line
             // (its line gap included), not the line's extents.
             let font_line = layout.line_readonly(0).map_or(0, |l| l.height()) as f64 / pango::SCALE as f64;
@@ -305,7 +347,7 @@ fn place_inner(
             // title at 90% drew 6 px low when the first line was left whole.
             // A shrunk box's reduction comes off it likewise.
             let whole = single * fraction;
-            let baseline = whole - (SINGLE_LINE - 1.0) * size_px;
+            let baseline = whole - (single - single_base);
             (baseline - ascent, whole)
         };
         // Space above the first paragraph is not drawn: the inset is the
@@ -377,7 +419,8 @@ fn place_inner(
 }
 
 /// The height a text body needs laid out `w` canvas pixels wide, its
-/// insets included: what a table row grows to so its cells' text fits.
+/// insets included: what a table row grows to so its cells' text fits,
+/// its lines spaced as a cell's are (`Pitch::Font`).
 pub fn text_body_height(
     cr: &cairo::Context,
     text: &str,
@@ -388,7 +431,7 @@ pub fn text_body_height(
     desc: &pango::FontDescription,
 ) -> f64 {
     let (_, t, _, b) = insets(body, (w, 0.0), scale);
-    place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None).1 + t + b
+    place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Font).1 + t + b
 }
 
 /// Draw a text box whose `body` carries paragraph styles, in the current
@@ -402,8 +445,9 @@ pub fn draw_text_body(
     rect: (f64, f64, f64, f64),
     scale: f64,
     desc: &pango::FontDescription,
+    pitch: Pitch,
 ) {
-    for p in place(cr, text, runs, body, rect, scale, desc) {
+    for p in place_with(cr, (text, runs), body, rect, scale, desc, pitch) {
         if let Some(m) = &p.marker {
             cr.move_to(m.x, p.y + m.dy);
             pangocairo::functions::show_layout(cr, &m.layout);
@@ -654,6 +698,33 @@ mod tests {
             let third = baseline(&placed[1], 0);
             assert!((third - second - 48.0).abs() < 0.5, "{family}: so is the next paragraph's: {}", third - second);
         }
+    }
+
+    /// A table cell's lines stand the font's own height apart, its first
+    /// baseline the font's ascent down, as Impress lays out a cell: 14 pt
+    /// Arial (Liberation Sans) 1.12 sizes apart, not a slide's 1.2.
+    #[test]
+    fn a_table_cells_lines_are_spaced_by_the_font() {
+        let mut d = pango::FontDescription::from_string("Liberation Sans");
+        d.set_absolute_size(40.0 * pango::SCALE as f64);
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let text = format!("One{}Two\nThree", decks_core::engine::LINE_BREAK);
+        let placed = place_with(&ctx(), (&text, &runs(&text)), &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d, Pitch::Font);
+        // Liberation Sans's hhea ascent and descent: 1854 and 434 of 2048.
+        let (line, ascent) = (40.0 * 2288.0 / 2048.0, 40.0 * 1854.0 / 2048.0);
+        let baseline = |p: &Placed, n: usize| {
+            let mut iter = p.layout.iter();
+            for _ in 0..n {
+                iter.next_line();
+            }
+            p.y + iter.baseline() as f64 / pango::SCALE as f64
+        };
+        let first = baseline(&placed[0], 0);
+        assert!((first - ascent).abs() < 0.5, "the first baseline is the ascent down: {first} vs {ascent}");
+        let second = baseline(&placed[0], 1);
+        assert!((second - first - line).abs() < 0.5, "a line is the font's height on: {}", second - first);
+        let third = baseline(&placed[1], 0);
+        assert!((third - second - line).abs() < 0.5, "so is the next paragraph's: {}", third - second);
     }
 
     /// Below single spacing the first line is lifted too: at 80% a 40 px
