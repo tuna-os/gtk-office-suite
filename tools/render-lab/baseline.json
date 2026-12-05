@@ -474,8 +474,8 @@
     "C": "green"
   },
   "tables/hyperlink-theme-colors": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/merged": {
