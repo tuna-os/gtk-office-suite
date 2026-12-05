@@ -15,7 +15,10 @@
 # Environment: GPG_HOMEDIR, a keyring holding the signing key's secret part;
 # BASE_URL, where <site> is served (default https://tuna-os.github.io/lifafa);
 # ARCHES (default "x86_64 aarch64"); PRUNE_DEPTH, the earlier commits kept
-# per arch for `flatpak update --commit=` to go back to (default 3).
+# per arch for `flatpak update --commit=` to go back to (default 3);
+# REPO_KEY_ASC, the armored public key to sign for (default
+# fork/flatpak-repo.asc). Only a dry run sets REPO_KEY_ASC, to a key made for
+# that run: what it writes names that key and must never be published.
 #
 # Each arch's build is committed on top of the published one, signed, so its
 # history carries on; build-update-repo then signs the summary, regenerates
@@ -54,13 +57,15 @@ test -n "$APP_ID" && test -n "$APP_NAME" && test -s "$ICON"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# The key the repository is signed with is the committed one, and nothing else.
-armored="$here/flatpak-repo.asc"
+# The key the repository is signed with is the committed one, unless a dry
+# run names its own.
+armored=${REPO_KEY_ASC:-$here/flatpak-repo.asc}
+test -s "$armored"
 gpg --batch --quiet --homedir "$work" --import "$armored" 2>/dev/null
 key=$(gpg --batch --homedir "$work" --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
 gpg --batch --homedir "$work" --export "$key" > "$work/key.gpg"
 if ! gpg --batch --homedir "$GPG_HOMEDIR" --with-colons --list-secret-keys "$key" >/dev/null 2>&1; then
-    echo "the keyring has no secret key for fork/flatpak-repo.asc ($key)" >&2
+    echo "the keyring has no secret key for $armored ($key)" >&2
     exit 1
 fi
 sign=(--gpg-sign="$key" --gpg-homedir="$GPG_HOMEDIR")
