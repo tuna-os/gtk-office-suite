@@ -1,0 +1,1 @@
+- Mandelbrot: a chat with one person through a bridge is a direct chat and is named after that person, not after everyone in the room. The bridge's bot no longer makes it look like a group.
