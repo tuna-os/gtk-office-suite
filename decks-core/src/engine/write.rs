@@ -2140,6 +2140,19 @@ mod emu_rounding_tests {
         );
     }
 
+    /// A text box with no insets of its own saves without any and reopens
+    /// as itself: drawn at DrawingML's defaults either side of the save.
+    #[test]
+    fn a_box_without_insets_reopens_without_insets() {
+        let deck = deck_with_box("plain", 40.0, 200.0, 50.0);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("insets.pptx");
+        write_pptx(path.to_str().unwrap(), &deck).expect("write");
+        let read_back = read_pptx(path.to_str().unwrap()).expect("read");
+        let SlideObject::TextBox { body, .. } = &read_back.slides[0].objects[0] else { panic!("a text box") };
+        assert_eq!(body.insets, None);
+    }
+
     /// Saving repeatedly must not walk the geometry anywhere. With truncation
     /// the error is one-directional, so it accumulates; with rounding it does
     /// not.

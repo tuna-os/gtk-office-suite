@@ -479,17 +479,17 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
         // not the last editor recorded a scale (the CNSC deck's closing
         // slide ran past its box at full size).
         autofit: body.autofit.flatten(),
-        // Every box read from a file gets DrawingML's insets, 0.1" across
-        // and 0.05" down where unstated, as PowerPoint and LibreOffice
-        // inset it: placeholders, shapes and plain text boxes alike. A text
-        // box given the canvas's small inset instead sat 5 px left of
-        // Impress and fitted more on each line (#1392). Boxes made in the
-        // editor have no file and keep the canvas's default.
-        insets: {
+        // Insets the file states, the rest DrawingML's 0.1" across and
+        // 0.05" down. With none stated the box keeps `None`, which the
+        // renderer draws at those same defaults (as PowerPoint and Impress
+        // inset every text body: a text box at the canvas's old 4 px sat
+        // 5 px left of Impress, #1392), and which the writer leaves unstated,
+        // so a box saves and reopens as itself.
+        insets: body.ins.iter().any(Option::is_some).then(|| {
             let d = [91440.0, 45720.0, 91440.0, 45720.0];
             let i = |n: usize| body.ins[n].unwrap_or(d[n]);
-            Some(Insets { left: emu(i(0)), top: i(1) * scale.y, right: emu(i(2)), bottom: i(3) * scale.y })
-        },
+            Insets { left: emu(i(0)), top: i(1) * scale.y, right: emu(i(2)), bottom: i(3) * scale.y }
+        }),
         columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
         ..SpText::default()
     };
@@ -774,16 +774,18 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_text_box_takes_the_other_style_and_drawingmls_insets() {
+    fn a_plain_text_box_takes_the_other_style_and_the_default_insets() {
         let got = resolve(&sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>"));
         assert_eq!(got[0].paras[0], ParaStyle::default());
         assert_eq!(got[0].runs[0].style().font_size_hp, Some(36));
-        // A file's text box is inset as PowerPoint and Impress inset it,
-        // 0.1" across and 0.05" down (#1392), as text on a shape is.
-        let drawingml = Some(Insets { left: 9.6, top: 4.8, right: 9.6, bottom: 4.8 });
-        assert_eq!(got[0].insets, drawingml);
+        // Unstated insets stay `None` (drawn at DrawingML's 0.1" x 0.05",
+        // #1392), for a text box and a shape alike; one stated inset brings
+        // the rest at their defaults.
+        assert_eq!(got[0].insets, None);
         let shape = sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>").replace(r#"<p:cNvSpPr txBox="1"/>"#, "<p:cNvSpPr/>");
-        assert_eq!(resolve(&shape)[0].insets, drawingml);
+        assert_eq!(resolve(&shape)[0].insets, None);
+        let one = sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>").replace("<a:bodyPr/>", r#"<a:bodyPr lIns="0"/>"#);
+        assert_eq!(resolve(&one)[0].insets, Some(Insets { left: 0.0, top: 4.8, right: 9.6, bottom: 4.8 }));
     }
 
     #[test]
