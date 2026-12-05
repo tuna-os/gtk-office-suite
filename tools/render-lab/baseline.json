@@ -494,7 +494,7 @@
     "C": "green"
   },
   "tables/paginated": {
-    "A": "green",
+    "A": "amber",
     "B": "green"
   },
   "tables/paginated-columns": {
