@@ -391,6 +391,20 @@ pub struct Cookies {
     pub js_required: bool,
 }
 
+impl Cookies {
+    /// The sign-in page to open, if it is an `https` URL.
+    ///
+    /// The page's script can read what the page shows and hand it to the
+    /// bridge, so a `file:` URL or a local web service (`http://localhost`)
+    /// would let the bridge read the user's files or local services. A
+    /// network's sign-in page is always `https`, so nothing else is opened.
+    pub fn sign_in_url(&self) -> Option<Url> {
+        Url::parse(&self.url)
+            .ok()
+            .filter(|url| url.scheme() == "https" && url.host().is_some())
+    }
+}
+
 /// Parameters of the final step.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Complete {
@@ -1134,6 +1148,44 @@ mod tests {
         );
         assert_eq!(caps("supergroup").title(), "Supergroup");
         assert_eq!(caps("").title(), "");
+    }
+
+    fn cookie_step(url: &str) -> Cookies {
+        Cookies {
+            url: url.to_owned(),
+            user_agent: None,
+            initial_cookies: Vec::new(),
+            fields: Vec::new(),
+            extract_js: None,
+            wait_for_url_pattern: None,
+            hidden: false,
+            js_required: false,
+        }
+    }
+
+    #[test]
+    fn a_cookie_login_opens_only_https_pages() {
+        let ok = cookie_step("https://www.instagram.com/accounts/login/");
+        assert_eq!(
+            ok.sign_in_url().map(String::from).as_deref(),
+            Some("https://www.instagram.com/accounts/login/")
+        );
+        for url in [
+            "file:///home/alice/.ssh/id_ed25519",
+            "http://localhost:631/",
+            "http://www.instagram.com/",
+            "HTTP://127.0.0.1/",
+            "data:text/html,<p>hi</p>",
+            "javascript:alert(1)",
+            "about:blank",
+            "/relative/path",
+            "",
+        ] {
+            assert!(
+                cookie_step(url).sign_in_url().is_none(),
+                "{url} was accepted"
+            );
+        }
     }
 
     use serde_json::json;

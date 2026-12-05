@@ -29,6 +29,15 @@ impl CookieLoginWindow {
     /// Open the sign-in window for `params`; on success, submit the values
     /// through `dialog`.
     pub(crate) fn run(dialog: &BridgeLoginDialog, params: Cookies) {
+        // Only a network's own sign-in page, never a local file or service
+        // (#2743): the page's script hands what it reads to the bridge.
+        let Some(url) = params.sign_in_url() else {
+            warn!("Refused a cookie login step whose page is not https");
+            dialog.fail(&gettext(
+                "The bridge asked to open a sign-in page that is not a secure web address",
+            ));
+            return;
+        };
         let session = NetworkSession::new_ephemeral();
         let web_view = WebView::builder().network_session(&session).build();
         if let Some(settings) = WebViewExt::settings(&web_view) {
@@ -76,7 +85,6 @@ impl CookieLoginWindow {
             }
         ));
 
-        let url = params.url.clone();
         let cookie_manager = session.cookie_manager();
         spawn!(clone!(
             #[weak]
@@ -93,7 +101,7 @@ impl CookieLoginWindow {
                         set_cookie(&manager, cookie).await;
                     }
                 }
-                web_view.load_uri(&url);
+                web_view.load_uri(url.as_str());
                 window.present();
                 // Sites also store sign-in data without navigating (a script sets
                 // a cookie or local storage), so look again every second while the
