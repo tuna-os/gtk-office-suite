@@ -454,11 +454,6 @@ pub(crate) fn cell_para_style(p: &Node, theme: &Theme, scale: SlideScale) -> Par
     st
 }
 
-/// Whether `sp` is a text box (`p:cNvSpPr txBox="1"`), not a shape.
-fn is_text_box(sp: &Node) -> bool {
-    sp.child("p:nvSpPr").and_then(|n| n.child("p:cNvSpPr")).and_then(|c| c.attr("txBox")).is_some_and(|v| v == "1" || v == "true")
-}
-
 /// The resolved text of every `p:sp` in a slide part, in document order.
 pub(crate) fn sp_texts(slide_xml: &str, theme: &Theme, inh: &Inherited, scale: SlideScale) -> Vec<SpText> {
     let root = parse_tree(slide_xml);
@@ -484,17 +479,16 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
         // not the last editor recorded a scale (the CNSC deck's closing
         // slide ran past its box at full size).
         autofit: body.autofit.flatten(),
-        // A placeholder, a box that states its insets, and text on a shape
-        // (an oval, a rectangle: not a text box) get DrawingML's insets,
-        // 0.1" across and 0.05" down where unstated, as PowerPoint and
-        // LibreOffice wrap a shape's text. A plain text box keeps the
-        // canvas's default so it draws as before.
-        insets: if key.is_some() || body.ins.iter().any(Option::is_some) || !is_text_box(sp) {
+        // Every box read from a file gets DrawingML's insets, 0.1" across
+        // and 0.05" down where unstated, as PowerPoint and LibreOffice
+        // inset it: placeholders, shapes and plain text boxes alike. A text
+        // box given the canvas's small inset instead sat 5 px left of
+        // Impress and fitted more on each line (#1392). Boxes made in the
+        // editor have no file and keep the canvas's default.
+        insets: {
             let d = [91440.0, 45720.0, 91440.0, 45720.0];
             let i = |n: usize| body.ins[n].unwrap_or(d[n]);
             Some(Insets { left: emu(i(0)), top: i(1) * scale.y, right: emu(i(2)), bottom: i(3) * scale.y })
-        } else {
-            None
         },
         columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
         ..SpText::default()
@@ -780,14 +774,16 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_text_box_takes_the_other_style_and_no_insets() {
+    fn a_plain_text_box_takes_the_other_style_and_drawingmls_insets() {
         let got = resolve(&sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>"));
         assert_eq!(got[0].paras[0], ParaStyle::default());
         assert_eq!(got[0].runs[0].style().font_size_hp, Some(36));
-        assert_eq!(got[0].insets, None);
-        // Text on a shape (no txBox) wraps inside DrawingML's insets.
+        // A file's text box is inset as PowerPoint and Impress inset it,
+        // 0.1" across and 0.05" down (#1392), as text on a shape is.
+        let drawingml = Some(Insets { left: 9.6, top: 4.8, right: 9.6, bottom: 4.8 });
+        assert_eq!(got[0].insets, drawingml);
         let shape = sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>").replace(r#"<p:cNvSpPr txBox="1"/>"#, "<p:cNvSpPr/>");
-        assert_eq!(resolve(&shape)[0].insets, Some(Insets { left: 9.6, top: 4.8, right: 9.6, bottom: 4.8 }));
+        assert_eq!(resolve(&shape)[0].insets, drawingml);
     }
 
     #[test]
