@@ -44,7 +44,7 @@ KNOWN_OUTCOMES = ("passed", "failed", "skipped")
 #: never promote a capability: only "passed" maps to a result that could
 #: support a claim, and the ledger validator stays the admission authority.
 LEDGER_RESULT = {"passed": "pass", "failed": "fail", "skipped": "not-run",
-                 "unknown": "unknown", "invalid": "unknown"}
+                 "unknown": "unknown", "invalid": "unknown", "flaky": "unknown"}
 
 
 def human_size(num_bytes: int) -> str:
@@ -98,17 +98,73 @@ def _sha256(path: str) -> str:
     return h.hexdigest()
 
 
+def _attempt_number(entry: dict):
+    try:
+        return int(entry.get("attempt", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def retry_groups(entries: list) -> dict:
+    """Journeys recorded more than once in one run as numbered attempts
+    (a diagnostic rerun): {test: [entries, oldest attempt first]}.
+
+    Only a clean history counts: every clip of the test from the same
+    revision and run, each with its own attempt number. Anything else is a
+    plain duplicate (`bundle_problems`)."""
+    by_test = {}
+    for e in entries:
+        by_test.setdefault(e["test"], []).append(e)
+    groups = {}
+    for test, clips in by_test.items():
+        if len(clips) < 2:
+            continue
+        numbers = [_attempt_number(e) for e in clips]
+        same_run = len({(e.get("revision", ""), e.get("run_id", "")) for e in clips}) == 1
+        if same_run and None not in numbers and len(set(numbers)) == len(numbers):
+            groups[test] = sorted(clips, key=_attempt_number)
+    return groups
+
+
+def apply_retries(entries: list, groups: dict) -> None:
+    """Keep every attempt of a retried journey (#1809). A failure followed
+    by a pass is `flaky`: the history is kept and the latest attempt is
+    reported as flaky, never passed. A retry is a diagnosis, not a verdict:
+    there is no retry-until-green."""
+    for clips in groups.values():
+        history = [{"attempt": e.get("attempt", ""), "outcome": e["outcome"]} for e in clips]
+        for e in clips:
+            e["attempts"] = history
+        latest = clips[-1]
+        if latest["outcome"] == "passed" and any(e["outcome"] == "failed" for e in clips[:-1]):
+            latest["outcome"] = "flaky"
+            latest["ledger_result"] = LEDGER_RESULT["flaky"]
+            latest["problems"].append(
+                "passed only on attempt " + str(latest.get("attempt", "")) + " after a failed attempt")
+
+
 def bundle_problems(entries: list) -> list:
-    """Cross-entry problems: duplicate ids, mixed revisions or attempts."""
+    """Cross-entry problems: duplicate ids, mixed revisions or attempts.
+
+    A journey's numbered attempts within one run (`retry_groups`) are its
+    history, not duplicates, and their differing attempt numbers are not a
+    mix."""
     problems = []
+    groups = retry_groups(entries)
     seen = {}
     for e in entries:
         seen[e["test"]] = seen.get(e["test"], 0) + 1
-    problems += [f"duplicate journey id {t!r}" for t, n in sorted(seen.items()) if n > 1]
-    for key in ("revision", "run_id", "attempt"):
+    problems += [f"duplicate journey id {t!r}" for t, n in sorted(seen.items())
+                 if n > 1 and t not in groups]
+    for key in ("revision", "run_id"):
         values = {e.get(key, "") for e in entries}
         if len(values) > 1:
             problems.append(f"mixed {key}s across clips: {sorted(values)}")
+    # Attempts must agree once each retried journey counts by its first.
+    first = [e for e in entries if e["test"] not in groups] + [c[0] for c in groups.values()]
+    values = {e.get("attempt", "") for e in first}
+    if len(values) > 1:
+        problems.append(f"mixed attempts across clips: {sorted(values)}")
     return problems
 
 
@@ -152,6 +208,9 @@ def apply_junit(entries: list, results: dict) -> None:
         if final is None:
             problem = "no final JUnit result for this journey"
         elif final == e["outcome"]:
+            continue
+        elif e["outcome"] == "flaky" and final == "passed":
+            # The final result is the retry's; the history says it failed first.
             continue
         else:
             problem = (f"clip says {e['outcome']!r} but final JUnit result is {final!r}")
@@ -210,6 +269,7 @@ def collect(video_dir: str, out_dir: str, title: str, gif: bool = True,
         entries.append(entry)
 
     problems = bundle_problems(entries)
+    apply_retries(entries, retry_groups(entries))
     if junit:
         results, junit_problems = load_junit(junit)
         problems += junit_problems
@@ -226,6 +286,7 @@ def collect(video_dir: str, out_dir: str, title: str, gif: bool = True,
         "failed": sum(1 for e in entries if e["outcome"] == "failed"),
         "passed": sum(1 for e in entries if e["outcome"] == "passed"),
         "skipped": sum(1 for e in entries if e["outcome"] == "skipped"),
+        "flaky": sum(1 for e in entries if e["outcome"] == "flaky"),
         "unverified": sum(1 for e in entries if e["outcome"] in ("unknown", "invalid")),
         "bundle_problems": problems,
         "all_passed": bool(entries) and not problems
@@ -267,7 +328,8 @@ def render_markdown(bundle: dict) -> str:
         status = f"{bundle['failed']} of {bundle['recorded']} recorded journeys failed"
     else:
         status = (f"not every recorded journey passed: "
-                  f"{bundle.get('passed', 0)} passed, {bundle.get('skipped', 0)} skipped, "
+                  f"{bundle.get('passed', 0)} passed, {bundle.get('flaky', 0)} flaky, "
+                  f"{bundle.get('skipped', 0)} skipped, "
                   f"{bundle.get('unverified', 0)} unverified of {bundle['recorded']}")
     lines += [f"{status}.", ""]
     for p in bundle.get("bundle_problems", []):
@@ -278,7 +340,8 @@ def render_markdown(bundle: dict) -> str:
               "|---|---|---|---|---|"]
     for e in bundle["entries"]:
         mark = {"passed": "✅ passed", "failed": "❌ failed",
-                "skipped": "⏭ skipped", "invalid": "⚠️ unverified",
+                "skipped": "⏭ skipped", "flaky": "⚠️ flaky (passed on a retry)",
+                "invalid": "⚠️ unverified",
                 "unknown": "⚠️ unverified"}.get(e["outcome"], "⚠️ unverified")
         length = f"{e['duration_seconds']:.0f}s" if e.get("duration_seconds") else "—"
         lines.append(f"| `{e['test']}` | {e['app']} | {mark} | {length} | "
