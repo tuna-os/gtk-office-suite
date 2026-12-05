@@ -11,7 +11,7 @@ use mandelbrot_bridges::room::{
 };
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedState;
 use ruma::{
-    OwnedEventId,
+    OwnedEventId, OwnedUserId, UserId,
     events::{
         AnyRoomAccountDataEvent, AnySyncMessageLikeEvent, AnySyncStateEvent,
         RoomAccountDataEventType, StateEventType,
@@ -36,6 +36,17 @@ impl Room {
     /// Whether this room is bridged to another network.
     pub(super) fn is_bridged(&self) -> bool {
         self.bridge.borrow().is_some()
+    }
+
+    /// Whether `user` is one of the users of this room's bridge: its bot or
+    /// one of its ghosts. `false` in a room that isn't bridged.
+    ///
+    /// Only they are believed when an event speaks as the bridge.
+    pub(crate) fn is_bridge_sender(&self, user: &UserId) -> bool {
+        self.bridge
+            .borrow()
+            .as_ref()
+            .is_some_and(|bridge| bridge.is_bridge_user(user))
     }
 
     /// Reload the bridge info whenever a bridge state event arrives.
@@ -90,10 +101,13 @@ impl Room {
                 else {
                     return;
                 };
+                let Some(sender) = event.get_field::<OwnedUserId>("sender").ok().flatten() else {
+                    return;
+                };
                 let ctx = glib::MainContext::default();
                 ctx.spawn(async move {
                     if let Some(obj) = obj_weak.upgrade() {
-                        obj.imp().set_bridge_status(status);
+                        obj.imp().set_bridge_status(sender, status);
                     }
                 });
             }
@@ -216,12 +230,21 @@ impl Room {
         }
     }
 
-    /// Record a delivery status and refresh the event it is about.
-    fn set_bridge_status(&self, status: MessageSendStatus) {
+    /// Record a delivery status from `sender` and refresh the event it is
+    /// about.
+    fn set_bridge_status(&self, sender: OwnedUserId, status: MessageSendStatus) {
+        // Only the bridge reports deliveries; any member of the room can send
+        // this event. The bridge info may still be loading when the first
+        // statuses arrive, so the sender is kept and checked again when the
+        // status is read. Once the bridge is known, someone else's status
+        // must not replace the bridge's.
+        if self.is_bridged() && !self.is_bridge_sender(&sender) {
+            return;
+        }
         let event_id: OwnedEventId = status.relates_to.event_id.clone();
         self.bridge_statuses
             .borrow_mut()
-            .insert(event_id.clone(), status);
+            .insert(event_id.clone(), (sender, status));
         let item_id = matrix_sdk_ui::timeline::TimelineEventItemId::EventId(event_id);
         if let Some(event) = self.live_timeline().event_by_identifier(&item_id) {
             event.update_bridge_status();
@@ -230,7 +253,9 @@ impl Room {
 
     /// The latest delivery status of `event_id`, if the bridge sent one.
     pub(crate) fn bridge_status(&self, event_id: &ruma::EventId) -> Option<MessageSendStatus> {
-        self.bridge_statuses.borrow().get(event_id).cloned()
+        let statuses = self.bridge_statuses.borrow();
+        let (sender, status) = statuses.get(event_id)?;
+        self.is_bridge_sender(sender).then(|| status.clone())
     }
 
     /// The room features, if the bridge sent them.

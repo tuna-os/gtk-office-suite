@@ -6,7 +6,7 @@ use mandelbrot_bridges::{
     message::{UnresolvedMedia, ViewLimited},
     room::BridgeInfo,
 };
-use ruma::OwnedMxcUri;
+use ruma::{OwnedMxcUri, UserId};
 
 use crate::{
     components::{AvatarData, AvatarImage, AvatarUriSource},
@@ -153,6 +153,16 @@ impl RoomBridge {
     /// The parsed bridge info.
     pub(crate) fn info(&self) -> Option<BridgeInfo> {
         self.imp().info.borrow().clone()
+    }
+
+    /// Whether `user` is one of the bridge's own users
+    /// (`BridgeInfo::is_bridge_user`).
+    pub(crate) fn is_bridge_user(&self, user: &UserId) -> bool {
+        self.imp()
+            .info
+            .borrow()
+            .as_ref()
+            .is_some_and(|info| info.is_bridge_user(user))
     }
 }
 

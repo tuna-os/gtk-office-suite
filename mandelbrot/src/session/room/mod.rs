@@ -279,9 +279,13 @@ mod imp {
         /// What the bridged network supports in this room
         /// (`com.beeper.room_features`), if the bridge says.
         bridge_features: RefCell<Option<mandelbrot_bridges::room::RoomFeatures>>,
-        /// The latest bridge delivery status of our events, by event ID.
+        /// The latest bridge delivery status of our events and who sent it,
+        /// by event ID.
         bridge_statuses: RefCell<
-            std::collections::HashMap<OwnedEventId, mandelbrot_bridges::room::MessageSendStatus>,
+            std::collections::HashMap<
+                OwnedEventId,
+                (OwnedUserId, mandelbrot_bridges::room::MessageSendStatus),
+            >,
         >,
         /// The avatars of bridges' per-message profiles, by name and image.
         per_message_avatars:
@@ -2116,6 +2120,18 @@ impl Room {
         handle.await.expect("task was not aborted")?;
         self.imp().set_disappearing_timer(timer);
         Ok(())
+    }
+
+    /// Read what this room is bridged to from the room state, and wait for
+    /// it.
+    pub(crate) async fn load_bridge_info(&self) {
+        self.imp().load_bridge_info().await;
+    }
+
+    /// Whether `user` is one of the users of this room's bridge: its bot or
+    /// one of its ghosts. `false` in a room that isn't bridged.
+    pub(crate) fn is_bridge_sender(&self, user: &UserId) -> bool {
+        self.imp().is_bridge_sender(user)
     }
 
     /// Reload what this room is bridged to from the room state.

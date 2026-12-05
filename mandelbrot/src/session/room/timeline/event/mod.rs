@@ -709,6 +709,10 @@ impl Event {
         if event_type != TRANSCRIPTION_EVENT_TYPE && event_type != VIEW_LIMITED_EVENT_TYPE {
             return None;
         }
+        // Anyone can send these about anyone's message.
+        if !self.is_from_bridge() {
+            return None;
+        }
         let content = self
             .raw()?
             .get_field::<serde_json::Value>("content")
@@ -764,9 +768,24 @@ impl Event {
             #[serde(default, rename = "com.beeper.exclude_from_timeline")]
             exclude: bool,
         }
-        self.raw()
-            .and_then(|raw| raw.get_field::<Flag>("content").ok().flatten())
-            .is_some_and(|flag| flag.exclude)
+        // Otherwise any member could hide events of theirs from this client.
+        self.is_from_bridge()
+            && self
+                .raw()
+                .and_then(|raw| raw.get_field::<Flag>("content").ok().flatten())
+                .is_some_and(|flag| flag.exclude)
+    }
+
+    /// Whether this event may speak as the room's bridge: it is our own, or
+    /// its sender is one of the bridge's users (`Room::is_bridge_sender`).
+    ///
+    /// Every member of a room can put a bridge's fields in an event: a
+    /// per-message profile, a transcript of someone's message, "don't show
+    /// this". Read from anyone, they would let a member write under another
+    /// member's name and avatar. So they only count from the bridge, and
+    /// from ourselves, whom nobody else can send as.
+    fn is_from_bridge(&self) -> bool {
+        self.item().is_own() || self.room().is_bridge_sender(&self.sender_id())
     }
 
     /// The per-message name, if the bridge also put it in front of the text
@@ -784,6 +803,9 @@ impl Event {
             displayname: Option<String>,
             #[serde(default)]
             has_fallback: bool,
+        }
+        if !self.is_from_bridge() {
+            return None;
         }
         let content = self
             .raw()?
@@ -809,7 +831,12 @@ impl Event {
             return MessageExtras::default();
         };
         let edit = item.latest_edit_raw().as_ref().and_then(content);
-        MessageExtras::from_content(displayed_content(&original, edit.as_ref()))
+        let extras = MessageExtras::from_content(displayed_content(&original, edit.as_ref()));
+        if self.is_from_bridge() {
+            extras
+        } else {
+            extras.kept_from_any_sender()
+        }
     }
 
     /// The call this message stands for, when a bridge sent it as a call
@@ -821,6 +848,9 @@ impl Event {
             action: Option<serde_json::Value>,
         }
         self.message()?;
+        if !self.is_from_bridge() {
+            return None;
+        }
         // Read only this field: it is checked for every message. Bridges
         // don't edit call notices, so the original content is enough.
         let action = self
