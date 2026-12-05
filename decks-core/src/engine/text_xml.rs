@@ -496,7 +496,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
             let i = |n: usize| body.ins[n].unwrap_or(d[n]);
             let ins = Insets { left: emu(i(0)), top: i(1) * scale.y, right: emu(i(2)), bottom: i(3) * scale.y };
             let unstated = body.ins.iter().all(Option::is_none);
-            (!(unstated && ins == Insets::DEFAULT)).then_some(ins)
+            (!(unstated && ins == Insets::DRAWINGML)).then_some(ins)
         },
         columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
         ..SpText::default()

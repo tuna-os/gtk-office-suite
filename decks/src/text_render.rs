@@ -52,8 +52,8 @@ struct Placed {
 }
 
 /// A box's insets where it states none, across and down, in model units
-/// (`Insets::DEFAULT`, #1392).
-const DEFAULT_INSET: (f64, f64) = (Insets::DEFAULT.left, Insets::DEFAULT.top);
+/// (`Insets::DRAWINGML`, #1392).
+const DEFAULT_INSET: (f64, f64) = (Insets::DRAWINGML.left, Insets::DRAWINGML.top);
 
 /// Lay out a styled text box in the canvas rectangle `(x, y, w, h)` and
 /// return the paragraph layouts with their positions, in canvas pixels.
