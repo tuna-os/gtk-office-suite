@@ -196,7 +196,10 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
             backlog: std::collections::VecDeque::new(),
             emit,
             cache,
-            offline: Offline::default(),
+            // Tuta's list brings no bodies: keep the newest week even
+            // under "Newest messages", so opening recent mail is not a
+            // sign-in per message (#2535).
+            offline: Offline::keeping_newest(crate::worker::offline::NEWEST_DAYS_WITHOUT_LIST_BODIES),
             push_rx,
             push_tx: Some(push_tx),
             push_live: false,
@@ -270,7 +273,7 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
             let indexing = !self.state.backfill.is_empty() && net;
             let wait = self.state.backfill_wait;
             // Then the account's offline period (#536), once the index is in.
-            let keeping = self.state.backfill.is_empty() && net && Offline::wanted(&self.account);
+            let keeping = self.state.backfill.is_empty() && net && self.offline.wanted_here(&self.account);
             let offline_wait = self.offline.wait();
             let account_id = self.account_id;
             let req = if let Some(queued) = self.backlog.pop_front() {
