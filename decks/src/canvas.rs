@@ -1642,7 +1642,7 @@ pub fn draw_table(
     scale: f64,
     font: &pango::FontDescription,
 ) {
-    let (cols, mut rows) = table.fitted(w, h);
+    let (cols, _) = table.fitted(w, h);
     let (mx, my) = table.margins();
     // A merged cell is drawn once, over every column and row it spans; a
     // cell it covers draws nothing of its own.
@@ -1671,21 +1671,11 @@ pub fn draw_table(
         }
         Some((cell.text(), runs, body))
     };
-    // A row is as tall as the file says, or as its text needs: a height in
-    // a table is a least height, which PowerPoint and Impress grow to fit
-    // what wraps. A merged cell over several rows does not grow one.
-    for (r, row_h) in rows.iter_mut().enumerate() {
-        for c in 0..cols.len() {
-            let one_row = table.rows.get(r).and_then(|row| row.get(c)).is_some_and(|cell| cell.span().1 == 1);
-            if owner(r, c) != (r, c) || !one_row {
-                continue;
-            }
-            let cw: f64 = cols.iter().skip(c).take(table.rows[r][c].span().0).sum();
-            if let Some((text, runs, body)) = body_of(r, c) {
-                *row_h = row_h.max(crate::text_render::text_body_height(cr, &text, &runs, &body, cw, scale, font));
-            }
-        }
-    }
+    // Each row as tall as the file says or its text needs
+    // (`TableData::laid_out_rows`).
+    let rows = table.laid_out_rows(w, h, |r, c, cw| {
+        body_of(r, c).map(|(text, runs, body)| crate::text_render::text_body_height(cr, &text, &runs, &body, cw, scale, font))
+    });
     let spanned = |r: usize, c: usize| {
         let (cs, rs) = table.rows.get(r).and_then(|row| row.get(c)).map_or((1, 1), |cell| cell.span());
         let w: f64 = cols.iter().skip(c).take(cs).sum();
