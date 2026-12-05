@@ -538,6 +538,15 @@ impl TablesEngine {
         false
     }
 
+    /// Whether the cell's value is text, typed or computed: a file's text
+    /// cell "1041" stays text though it reads as a number.
+    pub fn is_text_at(&self, sheet: usize, row: usize, col: usize) -> bool {
+        matches!(
+            self.model.get_cell_type(sheet as u32, row as i32 + 1, col as i32 + 1),
+            Ok(ironcalc_base::types::CellType::Text)
+        )
+    }
+
     /// Export grid data as Vec<Vec<String>> for Cairo rendering.
     pub fn to_grid(&self) -> Vec<Vec<String>> {
         let mut grid = Vec::with_capacity(self.rows);
@@ -647,6 +656,30 @@ mod tests {
         assert_eq!(sheet.data[2][0], "3");
         assert!(sheet.formulas[0][0]);
         assert!(!sheet.formulas[1][0]);
+    }
+
+    /// A file's text cell that reads as a number ("1041", a code) stays
+    /// text and sits at the left, as Calc shows it; a typed number, a
+    /// number result and a text result each keep their own side.
+    #[test]
+    fn a_number_written_as_text_aligns_left() {
+        use crate::style::HAlign;
+        let mut engine = TablesEngine::new(2, 4).unwrap();
+        engine.put_cell_literal_text(0, 0, "1041").unwrap();
+        engine.set_cell_text(0, 1, "1041").unwrap();
+        engine.set_cell_text(0, 2, "=A1+1").unwrap();
+        engine.set_cell_text(0, 3, "=TEXT(B1,\"0\")").unwrap();
+        let mut sheet = crate::sheet::SheetModel::new("Sheet1", 2, 4, 0);
+        sheet.sync_from_engine(&engine);
+        assert_eq!(sheet.data[0][0], "1041");
+        let sides: Vec<HAlign> = (0..4).map(|c| sheet.resolved_h_align(0, c)).collect();
+        assert_eq!(sides, [HAlign::Left, HAlign::Right, HAlign::Right, HAlign::Left]);
+
+        // The flag moves with its cell.
+        sheet.insert_rows(0, 1);
+        assert!(sheet.text[1][0] && !sheet.text[0][0]);
+        sheet.delete_cols(0, 1);
+        assert!(!sheet.text[1][0], "column A went, and B holds a number");
     }
 
     /// The XLSX writer asks this to write a spilling formula as a dynamic
