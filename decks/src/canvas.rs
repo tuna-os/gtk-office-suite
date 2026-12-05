@@ -1673,7 +1673,7 @@ pub fn draw_table(
     // Each row as tall as the file says or its text needs
     // (`TableData::laid_out_rows`).
     let rows = table.laid_out_rows(w, h, |r, c, cw| {
-        body_of(r, c).map(|(text, runs, body)| crate::text_render::text_body_height(cr, &text, &runs, &body, cw, scale, font, crate::text_render::Pitch::Font))
+        body_of(r, c).map(|(text, runs, body)| crate::text_render::text_body_height(cr, &text, &runs, &body, cw, scale, font))
     });
     let spanned = |r: usize, c: usize| {
         let (cs, rs) = table.rows.get(r).and_then(|row| row.get(c)).map_or((1, 1), |cell| cell.span());

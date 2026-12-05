@@ -67,14 +67,13 @@ fn place(
     scale: f64,
     desc: &pango::FontDescription,
 ) -> Vec<Placed> {
-    place_with(cr, text, runs, body, rect, scale, desc, Pitch::Slide)
+    place_with(cr, (text, runs), body, rect, scale, desc, Pitch::Slide)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// `place`, its lines spaced by `pitch`; `(text, runs)` is the box's text.
 fn place_with(
     cr: &cairo::Context,
-    text: &str,
-    runs: &[Run],
+    (text, runs): (&str, &[Run]),
     body: &TextBody,
     rect: (f64, f64, f64, f64),
     scale: f64,
@@ -420,8 +419,8 @@ fn place_inner(
 }
 
 /// The height a text body needs laid out `w` canvas pixels wide, its
-/// insets included: what a table row grows to so its cells' text fits.
-#[allow(clippy::too_many_arguments)]
+/// insets included: what a table row grows to so its cells' text fits,
+/// its lines spaced as a cell's are (`Pitch::Font`).
 pub fn text_body_height(
     cr: &cairo::Context,
     text: &str,
@@ -430,10 +429,9 @@ pub fn text_body_height(
     w: f64,
     scale: f64,
     desc: &pango::FontDescription,
-    pitch: Pitch,
 ) -> f64 {
     let (_, t, _, b) = insets(body, (w, 0.0), scale);
-    place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, pitch).1 + t + b
+    place_inner(cr, text, runs, body, (0.0, 0.0, w, 0.0), scale, desc, None, Pitch::Font).1 + t + b
 }
 
 /// Draw a text box whose `body` carries paragraph styles, in the current
@@ -449,7 +447,7 @@ pub fn draw_text_body(
     desc: &pango::FontDescription,
     pitch: Pitch,
 ) {
-    for p in place_with(cr, text, runs, body, rect, scale, desc, pitch) {
+    for p in place_with(cr, (text, runs), body, rect, scale, desc, pitch) {
         if let Some(m) = &p.marker {
             cr.move_to(m.x, p.y + m.dy);
             pangocairo::functions::show_layout(cr, &m.layout);
@@ -711,7 +709,7 @@ mod tests {
         d.set_absolute_size(40.0 * pango::SCALE as f64);
         let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
         let text = format!("One{}Two\nThree", decks_core::engine::LINE_BREAK);
-        let placed = place_with(&ctx(), &text, &runs(&text), &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d, Pitch::Font);
+        let placed = place_with(&ctx(), (&text, &runs(&text)), &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d, Pitch::Font);
         // Liberation Sans's hhea ascent and descent: 1854 and 434 of 2048.
         let (line, ascent) = (40.0 * 2288.0 / 2048.0, 40.0 * 1854.0 / 2048.0);
         let baseline = |p: &Placed, n: usize| {
