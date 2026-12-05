@@ -601,6 +601,7 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
             if let Some(setup) = &props.page_setup {
                 sheet.page_setup = setup.clone();
             }
+            sheet.print_headings = props.print_headings;
             if let Some((family, size)) = &props.default_font {
                 (sheet.default_font_family, sheet.default_font_size) = (family.clone(), *size);
             }

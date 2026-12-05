@@ -353,6 +353,10 @@ pub fn save_sheets_to_xlsx_bytes(
             }
         }
 
+        if sh.print_headings {
+            sheet.set_print_headings(true);
+        }
+
         // Print area (#113).
         if let Some((pr0, pc0, pr1, pc1)) = sh.print_area {
             sheet
@@ -1218,6 +1222,21 @@ mod tests {
         assert_eq!(loaded_s2.print_area, None, "Sheet2 must not inherit Sheet1's print area");
         assert!(!loaded_s2.is_row_hidden(3));
         assert!(!loaded_s2.is_col_hidden(4));
+    }
+
+    #[test]
+    fn printed_headings_round_trip_per_sheet() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("headings.xlsx");
+        let mut s1 = SheetModel::new("Sheet1", 3, 3, 0);
+        s1.print_headings = true;
+        let s2 = SheetModel::new("Sheet2", 3, 3, 1);
+        save_sheets_to_xlsx(path.to_str().unwrap(), &[s1, s2]).unwrap();
+
+        let (_engine, sheets) = load_xlsx_workbook(path.to_str().unwrap()).unwrap();
+        let by_name = |n: &str| sheets.iter().find(|s| s.name == n).unwrap();
+        assert!(by_name("Sheet1").print_headings);
+        assert!(!by_name("Sheet2").print_headings, "Sheet2 never asked for headings");
     }
 
     /// Print scale and fit-to-page survive a save and reload; they used to
