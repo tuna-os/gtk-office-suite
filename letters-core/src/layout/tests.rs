@@ -1752,6 +1752,44 @@ fn a_merged_cell_that_runs_past_the_foot_continues_on_the_next_page() {
     assert!(row1_h >= second as f64 / 5.0 * LINE, "the row holds what continued: {row1_h}");
 }
 
+/// A shaded merged cell's box lies under its text, on every page it runs
+/// across, as a cell's shading lies under its lines: drawn after them,
+/// the grey "Minimum/ Maximum hours allowed" heading of the Crime
+/// Supervisor form, merged down two rows across the foot of page 4,
+/// covered its own text on both pages.
+#[test]
+fn a_shaded_merged_cells_box_lies_under_its_text_across_the_foot() {
+    let mut d = doc_of(LINES_PER_PAGE - 3, "x");
+    let table = d.insert_table_at(LINES_PER_PAGE - 3, 2, 3);
+    for p in d.paragraphs.iter_mut() {
+        let Some(c) = p.style.table_cell.filter(|c| c.table == table) else { continue };
+        p.runs = vec![Run::plain(match (c.row, c.col) {
+            (0, 0) => "kind",
+            (0, 1) => "word word word word word word word word word word word word word word word word word word word word word word word word word",
+            (1, 0) | (1, 1) => "",
+            _ => "x",
+        })];
+    }
+    d.table_spans.insert(table, vec![
+        crate::model::CellSpan { row: 0, col: 0, rows: 2, cols: 1 },
+        crate::model::CellSpan { row: 0, col: 1, rows: 2, cols: 1 },
+    ]);
+    d.table_fills.insert(table, (0..2).map(|col| crate::model::CellFill { row: 0, col, color: "D9D9D9".into() }).collect());
+    let t = lay(&d);
+    let mut words = 0;
+    for page in &t.pages {
+        let at = |pred: &dyn Fn(&Item) -> bool| page.items.iter().position(pred);
+        for (col, word) in [(0u32, "kind"), (1, "word")] {
+            let Some(line) = at(&|i| matches!(i, Item::Line { text, .. } if text.contains(word))) else { continue };
+            let cell = at(&|i| matches!(i, Item::Cell { table: tb, row: 0, col: c, .. } if (*tb, *c) == (table, col)))
+                .expect("its box on the page its text is on");
+            assert!(cell < line, "column {col}: box at {cell}, drawn over its text at {line}");
+        }
+        words += page.items.iter().filter_map(|i| match i { Item::Line { text, .. } => Some(text.matches("word").count()), _ => None }).sum::<usize>();
+    }
+    assert_eq!(words, 25, "all of the long cell");
+}
+
 #[test]
 fn a_paragraph_that_keeps_its_lines_moves_whole() {
     let long = "abcd ".repeat(75); // 5 lines of 75 chars

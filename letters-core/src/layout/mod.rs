@@ -1608,14 +1608,15 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 }
                 let spills = slices[fit..].iter().any(|s| matches!(s, Slice::Line(..)));
                 let fit = if spills && fit > 0 { fit } else { slices.len() };
+                let at = flow.page_len();
                 place_slices(flow, doc, &paras, &slices[..fit], cx + pad.left_pt, top);
                 let bottom = top + slices[..fit].iter().map(Slice::height).sum::<f64>() + rule_pt;
                 let carry = (fit < slices.len()).then(|| (paras, slices[fit..].to_vec()));
                 // Its box down to the foot here; the next page draws the rest.
                 if carry.is_some() {
-                    flow.push(Item::Cell { table: first.table, row, col, x_pt: cx, y_pt: top, width_pt: width, height_pt: flow.bottom() - top, fill: fill(col), ruled, open: open(col) });
+                    flow.insert(at, Item::Cell { table: first.table, row, col, x_pt: cx, y_pt: top, width_pt: width, height_pt: flow.bottom() - top, fill: fill(col), ruled, open: open(col) });
                 }
-                tall.push(Tall { row, col, width, last_row, top, page: flow.pages.len(), column: flow.column, bottom, fill: fill(col), carry });
+                tall.push(Tall { row, col, width, last_row, top, page: flow.pages.len(), column: flow.column, bottom, fill: fill(col), at, carry });
             }
         };
         // The height is the file's number, and a row taller than the page
@@ -1790,7 +1791,7 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
             let content = takes.iter().zip(&leads).map(|((_, h), lead)| h + lead).fold(0.0, f64::max) + rule_pt;
             // Merged cells that ran past the foot of an earlier page go on
             // here, at this piece's top; the last row they span holds them.
-            let resumed = resume_tall(flow, doc, &mut tall, &pad, rule_pt, &col_x, row);
+            let resumed = resume_tall(flow, doc, first.table, &mut tall, &pad, rule_pt, &col_x, row);
             let height = if done {
                 content.max(min_left.min((flow.bottom() - flow.y).max(content))).max(resumed.min(flow.bottom() - flow.y))
             } else {
@@ -1938,6 +1939,12 @@ struct Tall {
     bottom: f64,
     /// Its shading, if the file gives it one.
     fill: Option<String>,
+    /// Where on its page (`page`) its content starts among the items: its
+    /// box goes in there, under its text, as a cell's shading lies under
+    /// its lines. Added after them, a shaded merged cell's fill covered
+    /// its text (the Crime Supervisor form's grey "Minimum/ Maximum hours
+    /// allowed" heading drew as an empty box on pages 4 and 5).
+    at: usize,
     /// What did not fit above the foot of its first page: its paragraphs
     /// and the slices still to place, at the top of its next row piece on
     /// a later page (`resume_tall`).
@@ -1949,12 +1956,32 @@ struct Tall {
 /// cell's top padding, as a continued cell opens; its box then starts
 /// here. Returns how far below `flow.y` the content of the cells that end
 /// in `row` reaches, which that row must hold.
-fn resume_tall(flow: &mut Flow, doc: &Document, tall: &mut [Tall], pad: &crate::model::CellPadding, rule_pt: f64, col_x: &[f64], row: u32) -> f64 {
+#[expect(clippy::too_many_arguments)] // the table's rows' shared state, as close_tall takes it
+fn resume_tall(flow: &mut Flow, doc: &Document, table: u32, tall: &mut [Tall], pad: &crate::model::CellPadding, rule_pt: f64, col_x: &[f64], row: u32) -> f64 {
     let (page, column, top) = (flow.pages.len(), flow.column, flow.y);
+    // One whose content all fitted on an earlier page but whose rows run on
+    // here: its box down to the foot there, and a new one from here that
+    // close_tall ends, as Writer shades and rules both pieces (the Crime
+    // Supervisor form's "Type of Involvement" heading had no box at all).
+    let ruled = !doc.table_unruled.contains(&table);
+    let foot = flow.bottom();
+    for t in tall.iter_mut().filter(|t| t.carry.is_none() && t.last_row >= row && (t.page, t.column) != (page, column)) {
+        let cx = flow.column_x() - pad.left_pt + col_x[t.col as usize];
+        let item = Item::Cell { table, row: t.row, col: t.col, x_pt: cx, y_pt: t.top, width_pt: t.width, height_pt: foot - t.top, fill: t.fill.clone(), ruled, open: open_edges(doc, table, t.row, t.col) };
+        if let Some(p) = t.page.checked_sub(1).and_then(|i| flow.pages.get_mut(i)) {
+            p.items.insert(t.at.min(p.items.len()), item);
+        }
+        t.top = top;
+        t.page = page;
+        t.column = column;
+        t.at = flow.page_len();
+        t.bottom = top;
+    }
     for t in tall.iter_mut().filter(|t| t.carry.is_some() && (t.page, t.column) != (page, column)) {
         let Some((paras, rest)) = t.carry.take() else { continue };
         let cx = flow.column_x() - pad.left_pt + col_x[t.col as usize];
         let lead = pad.top_pt.max(0.0);
+        t.at = flow.page_len();
         place_slices(flow, doc, &paras, &rest, cx + pad.left_pt, top + lead);
         t.top = top;
         t.page = page;
@@ -1977,9 +2004,12 @@ fn close_tall(flow: &mut Flow, doc: &Document, tall: &mut Vec<Tall>, table: u32,
     let (page, column, y, x0) = (flow.pages.len(), flow.column, flow.y, flow.column_x());
     let (ending, rest): (Vec<Tall>, Vec<Tall>) = std::mem::take(tall).into_iter().partition(|t| t.last_row == row);
     *tall = rest;
-    for t in ending.into_iter().filter(|t| (t.page, t.column) == (page, column)) {
+    let mut ending: Vec<Tall> = ending.into_iter().filter(|t| (t.page, t.column) == (page, column)).collect();
+    // The latest first, so each insertion leaves the earlier places as read.
+    ending.sort_by_key(|t| std::cmp::Reverse(t.at));
+    for t in ending {
         let cx = x0 - left_pad + col_x[t.col as usize];
-        flow.push(Item::Cell { table, row: t.row, col: t.col, x_pt: cx, y_pt: t.top, width_pt: t.width, height_pt: y - t.top, fill: t.fill.clone(), ruled, open: open_edges(doc, table, t.row, t.col) });
+        flow.insert(t.at, Item::Cell { table, row: t.row, col: t.col, x_pt: cx, y_pt: t.top, width_pt: t.width, height_pt: y - t.top, fill: t.fill.clone(), ruled, open: open_edges(doc, table, t.row, t.col) });
     }
 }
 
