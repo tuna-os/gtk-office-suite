@@ -937,6 +937,40 @@ pub fn render_sheet_pdf(
     }
 }
 
+/// One printed page of the sheet (`tables_core::paginate::pages`) as a PNG,
+/// drawn through the grid path at the sheet's print scale, headings
+/// included: the render lab's Tier A image for page `tile` (#1619).
+pub fn render_page_png(
+    state: &Rc<RefCell<crate::window::AppState>>,
+    tile: tables_core::paginate::PageTile,
+    accent: (f64, f64, f64), path: &std::path::Path,
+) -> Result<(), String> {
+    let (w, h, scroll_x, scroll_y, scale) = {
+        let st = state.borrow();
+        let sheet = st.sheet();
+        let (cols, rows) = (sheet.col_prefix(), sheet.row_prefix());
+        let at = |p: &[f64], i: usize| p[i.min(p.len() - 1)];
+        let (x0, x1) = (at(&cols, tile.col_start), at(&cols, tile.col_end + 1));
+        let (y0, y1) = (at(&rows, tile.row_start), at(&rows, tile.row_end + 1));
+        (
+            ROW_HEADER_WIDTH + (x1 - x0),
+            COL_HEADER_HEIGHT + (y1 - y0),
+            x0, y0, tables_core::export::print_scale(&sheet),
+        )
+    };
+    let (iw, ih) = ((w * scale).ceil() as i32, (h * scale).ceil() as i32);
+    if iw <= 0 || ih <= 0 {
+        return Err("empty page".to_string());
+    }
+    let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, iw, ih).map_err(|e| e.to_string())?;
+    let cr = Context::new(&surface).map_err(|e| e.to_string())?;
+    cr.scale(scale, scale);
+    draw_grid(&cr, state, w, h, scroll_x, scroll_y, false, &[], accent);
+    drop(cr);
+    let mut file = std::fs::File::create(path).map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+    surface.write_to_png(&mut file).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     /// An optimal-height row is fitted once, on open: a height set by hand

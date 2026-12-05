@@ -12,6 +12,7 @@ pub mod fill;
 pub mod formula_edit;
 pub mod fragment;
 pub mod io;
+pub mod paginate;
 mod protection;
 pub mod sheet;
 pub mod snapshot;
