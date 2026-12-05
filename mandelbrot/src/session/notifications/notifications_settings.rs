@@ -14,7 +14,7 @@ use ruma::{
 };
 use tokio::task::AbortHandle;
 use tokio_stream::wrappers::BroadcastStream;
-use tracing::error;
+use tracing::{error, warn};
 
 use crate::{
     session::{Room, Session, SessionState},
@@ -569,8 +569,47 @@ impl NotificationsSettings {
         }
 
         imp.update_per_room_settings().await;
+        self.sync_bridge_mute(&room_id, setting).await;
 
         Ok(())
+    }
+
+    /// Tell the room's bridge whether the chat is muted, so it can mute it on
+    /// the network too (`com.beeper.mute` room account data, #2594).
+    async fn sync_bridge_mute(&self, room_id: &OwnedRoomId, setting: NotificationsRoomSetting) {
+        let Some(room) = self
+            .session()
+            .and_then(|session| session.room_list().get(room_id))
+        else {
+            return;
+        };
+        // Also clear a mute set elsewhere (another Beeper client or the
+        // network) when the room isn't bridged.
+        if !room.is_bridged() && !room.network_muted() {
+            return;
+        }
+        // -1 means muted until unmuted.
+        let content = if setting == NotificationsRoomSetting::Mute {
+            serde_json::json!({ "muted_until": -1 })
+        } else {
+            serde_json::json!({})
+        };
+        let Ok(content) =
+            matrix_sdk::ruma::serde::Raw::new(&content).map(|raw| raw.cast_unchecked())
+        else {
+            return;
+        };
+        let matrix_room = room.matrix_room().clone();
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .set_account_data_raw("com.beeper.mute".into(), content)
+                .await
+        });
+        if let Err(error) = handle.await.expect("task was not aborted") {
+            // The notification setting itself was saved; only the network
+            // won't know.
+            warn!("Could not tell the bridge about the mute setting of `{room_id}`: {error}");
+        }
     }
 }
 

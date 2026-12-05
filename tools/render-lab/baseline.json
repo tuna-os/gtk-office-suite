@@ -493,6 +493,10 @@
     "B": "green",
     "C": "green"
   },
+  "tables/paginated": {
+    "A": "amber",
+    "B": "green"
+  },
   "tables/paginated-columns": {
     "A": "red",
     "B": "red",

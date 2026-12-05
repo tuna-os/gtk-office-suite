@@ -1,7 +1,14 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use gtk::{gio, glib, glib::closure_local, prelude::*, subclass::prelude::*};
 use indexmap::IndexMap;
+use mandelbrot_bridges::{
+    gate::FeatureGate,
+    message::{
+        ActionMessage, MessageExtras, TRANSCRIPTION_EVENT_TYPE, Transcription,
+        VIEW_LIMITED_EVENT_TYPE, ViewLimitedUpdate, displayed_content,
+    },
+};
 use matrix_sdk_ui::timeline::{
     AnyOtherStateEventContentChange, EmbeddedEvent, Error as TimelineError, EventSendState,
     EventTimelineItem, MembershipChange, Message, MsgLikeKind, PollState, TimelineDetails,
@@ -9,11 +16,11 @@ use matrix_sdk_ui::timeline::{
 };
 use ruma::{
     MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId, UserId,
-    events::{AnySyncTimelineEvent, TimelineEventType, receipt::Receipt},
+    events::{AnySyncTimelineEvent, TimelineEventType, receipt::Receipt, relation::RelationType},
     serde::Raw,
 };
 use serde::{Deserialize, de::IgnoredAny};
-use tracing::{debug, error};
+use tracing::{debug, error, warn};
 
 mod reaction_group;
 mod reaction_list;
@@ -29,6 +36,25 @@ use crate::{
     spawn_tokio,
     utils::matrix::{MediaMessage, raw_eq, timestamp_to_date},
 };
+
+/// What a bridge's event adds to another event.
+#[derive(Debug, Clone)]
+pub(crate) enum BridgeAnnotation {
+    /// The transcript of a voice message (`com.beeper.transcription`).
+    Transcription(Transcription),
+    /// The views left of view-once media (`com.beeper.view_limited`).
+    ViewLimited(ViewLimitedUpdate),
+}
+
+impl BridgeAnnotation {
+    /// The event this is about.
+    pub(crate) fn event_id(&self) -> &ruma::EventId {
+        match self {
+            Self::Transcription(t) => &t.event_id,
+            Self::ViewLimited(v) => &v.event_id,
+        }
+    }
+}
 
 /// The possible states of a message.
 #[derive(Debug, Default, Hash, Eq, PartialEq, Clone, Copy, glib::Enum)]
@@ -47,6 +73,8 @@ pub enum MessageState {
     ///
     /// The message can only be cancelled.
     PermanentError,
+    /// The remote network confirmed delivery of the message.
+    Delivered,
     /// The message was edited.
     Edited,
 }
@@ -113,6 +141,10 @@ mod imp {
         /// The state of this event.
         #[property(get, builder(MessageState::default()))]
         state: Cell<MessageState>,
+        /// Why the bridge could not deliver this event to the other network,
+        /// or an empty string.
+        #[property(get)]
+        bridge_failure: RefCell<String>,
         /// Whether this event was edited.
         #[property(get = Self::is_edited)]
         is_edited: PhantomData<bool>,
@@ -163,8 +195,14 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for Event {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("item-changed").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    Signal::builder("item-changed").build(),
+                    // What a bridge added to this event elsewhere changed,
+                    // e.g. a transcript arrived.
+                    Signal::builder("bridge-content-changed").build(),
+                ]
+            });
             SIGNALS.as_ref()
         }
 
@@ -227,7 +265,7 @@ mod imp {
                 obj.notify_latest_edit_formatted_timestamp();
             }
 
-            self.update_state();
+            self.update_bridge_status();
             obj.emit_by_name::<()>("item-changed", &[]);
         }
 
@@ -340,11 +378,50 @@ mod imp {
                 }
             }
 
+            // A bridged network that rejected our message (#2582).
+            if let Some(status) = self.bridge_status() {
+                use mandelbrot_bridges::room::MessageSendStatusKind;
+                match status.status {
+                    MessageSendStatusKind::FailPermanent => return MessageState::PermanentError,
+                    MessageSendStatusKind::FailRetriable => {
+                        return MessageState::RecoverableError;
+                    }
+                    // On the homeserver, but not on the network yet.
+                    MessageSendStatusKind::Pending => return MessageState::Sending,
+                    _ => {}
+                }
+            }
+
             if item.content().is_edited() {
                 MessageState::Edited
+            } else if self.bridge_status().is_some_and(|s| s.is_delivered()) {
+                MessageState::Delivered
             } else {
                 MessageState::None
             }
+        }
+
+        /// The bridge delivery status of this event, if it is ours.
+        fn bridge_status(&self) -> Option<mandelbrot_bridges::room::MessageSendStatus> {
+            let item = self.item();
+            if !item.is_own() {
+                return None;
+            }
+            let event_id = item.event_id()?;
+            self.obj().room().bridge_status(event_id)
+        }
+
+        /// Refresh from the bridge delivery status.
+        pub(super) fn update_bridge_status(&self) {
+            let failure = self
+                .bridge_status()
+                .and_then(|status| status.failure_text())
+                .unwrap_or_default();
+            if *self.bridge_failure.borrow() != failure {
+                self.bridge_failure.replace(failure);
+                self.obj().notify_bridge_failure();
+            }
+            self.update_state();
         }
 
         /// Update the state of this event.
@@ -541,6 +618,11 @@ impl Event {
         }
     }
 
+    /// Refresh this event from its bridge delivery status.
+    pub(crate) fn update_bridge_status(&self) {
+        self.imp().update_bridge_status();
+    }
+
     /// The permanent global ID of this event, if it has been received from the
     /// server.
     pub(crate) fn event_id(&self) -> Option<OwnedEventId> {
@@ -604,6 +686,152 @@ impl Event {
     /// since Unix Epoch.
     pub(crate) fn origin_server_ts(&self) -> MilliSecondsSinceUnixEpoch {
         self.imp().origin_server_ts()
+    }
+
+    /// The name this message was sent under, when a bridge relayed it for
+    /// someone on another network (`com.beeper.per_message_profile`).
+    pub(crate) fn per_message_name(&self) -> Option<String> {
+        self.per_message_profile().map(|(name, _)| name)
+    }
+
+    /// What this event adds to another one, when it is a bridge's
+    /// transcript or view-once update. These events are not shown
+    /// themselves.
+    pub(crate) fn bridge_annotation(&self) -> Option<BridgeAnnotation> {
+        let item = self.item();
+        let TimelineItemContent::MsgLike(msg_like) = item.content() else {
+            return None;
+        };
+        let MsgLikeKind::Other(other) = &msg_like.kind else {
+            return None;
+        };
+        let event_type = other.event_type().to_string();
+        if event_type != TRANSCRIPTION_EVENT_TYPE && event_type != VIEW_LIMITED_EVENT_TYPE {
+            return None;
+        }
+        let content = self
+            .raw()?
+            .get_field::<serde_json::Value>("content")
+            .ok()
+            .flatten()?;
+        if event_type == TRANSCRIPTION_EVENT_TYPE {
+            Transcription::from_content(&content).map(BridgeAnnotation::Transcription)
+        } else {
+            ViewLimitedUpdate::from_content(&content).map(BridgeAnnotation::ViewLimited)
+        }
+    }
+
+    /// Whether this event is kept out of the visible timeline: bridges'
+    /// annotations of other events, and events bridges exclude.
+    pub(crate) fn is_hidden_in_timeline(&self) -> bool {
+        let item = self.item();
+        if let TimelineItemContent::MsgLike(msg_like) = item.content()
+            && let MsgLikeKind::Other(other) = &msg_like.kind
+        {
+            let event_type = other.event_type().to_string();
+            if event_type == TRANSCRIPTION_EVENT_TYPE || event_type == VIEW_LIMITED_EVENT_TYPE {
+                return true;
+            }
+        }
+        self.is_excluded_from_timeline()
+    }
+
+    /// Emit the signal that what a bridge added to this event changed.
+    pub(crate) fn emit_bridge_content_changed(&self) {
+        self.emit_by_name::<()>("bridge-content-changed", &[]);
+    }
+
+    /// Connect to the signal emitted when what a bridge added to this event
+    /// changed.
+    pub(crate) fn connect_bridge_content_changed<F: Fn(&Self) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "bridge-content-changed",
+            true,
+            closure_local!(move |obj: Self| {
+                f(&obj);
+            }),
+        )
+    }
+
+    /// Whether a bridge asked clients not to show this event
+    /// (`com.beeper.exclude_from_timeline`).
+    pub(crate) fn is_excluded_from_timeline(&self) -> bool {
+        #[derive(serde::Deserialize)]
+        struct Flag {
+            #[serde(default, rename = "com.beeper.exclude_from_timeline")]
+            exclude: bool,
+        }
+        self.raw()
+            .and_then(|raw| raw.get_field::<Flag>("content").ok().flatten())
+            .is_some_and(|flag| flag.exclude)
+    }
+
+    /// The per-message name, if the bridge also put it in front of the text
+    /// (`has_fallback`).
+    pub(crate) fn per_message_fallback_name(&self) -> Option<String> {
+        self.per_message_profile()
+            .filter(|(_, has_fallback)| *has_fallback)
+            .map(|(name, _)| name)
+    }
+
+    /// The per-message display name and whether it has a text fallback.
+    fn per_message_profile(&self) -> Option<(String, bool)> {
+        #[derive(serde::Deserialize)]
+        struct Profile {
+            displayname: Option<String>,
+            #[serde(default)]
+            has_fallback: bool,
+        }
+        let content = self
+            .raw()?
+            .get_field::<serde_json::Map<String, serde_json::Value>>("content")
+            .ok()
+            .flatten()?;
+        let profile: Profile =
+            serde_json::from_value(content.get("com.beeper.per_message_profile")?.clone()).ok()?;
+        let name = profile.displayname.filter(|name| !name.is_empty())?;
+        Some((name, profile.has_fallback))
+    }
+
+    /// The Beeper extensions of this message as it is displayed, that is
+    /// after its latest edit.
+    ///
+    /// Empty for events that were not echoed back by the server yet.
+    pub(crate) fn bridge_extras(&self) -> MessageExtras {
+        let content = |raw: &Raw<AnySyncTimelineEvent>| {
+            raw.get_field::<serde_json::Value>("content").ok().flatten()
+        };
+        let item = self.item();
+        let Some(original) = item.original_json().and_then(content) else {
+            return MessageExtras::default();
+        };
+        let edit = item.latest_edit_raw().as_ref().and_then(content);
+        MessageExtras::from_content(displayed_content(&original, edit.as_ref()))
+    }
+
+    /// The call this message stands for, when a bridge sent it as a call
+    /// notice (`com.beeper.action_message`).
+    pub(crate) fn bridged_call(&self) -> Option<ActionMessage> {
+        #[derive(serde::Deserialize)]
+        struct Content {
+            #[serde(rename = "com.beeper.action_message")]
+            action: Option<serde_json::Value>,
+        }
+        self.message()?;
+        // Read only this field: it is checked for every message. Bridges
+        // don't edit call notices, so the original content is enough.
+        let action = self
+            .raw()?
+            .get_field::<Content>("content")
+            .ok()
+            .flatten()?
+            .action?;
+        ActionMessage::deserialize(action)
+            .ok()
+            .filter(ActionMessage::is_call)
     }
 
     /// The raw JSON source for this event, if it has been echoed back
@@ -733,7 +961,8 @@ impl Event {
 
     /// Whether this event can show a header.
     pub(crate) fn can_show_header(&self) -> bool {
-        self.item().content().can_show_header()
+        // Bridged call notices are shown like calls, without a header.
+        self.item().content().can_show_header() && self.bridged_call().is_none()
     }
 
     /// Get the ID of the root event of the thread this event is a reply in,
@@ -804,6 +1033,74 @@ impl Event {
 
         // Finally, check that the current permissions allow us to send messages.
         self.room().permissions().can_send_message()
+    }
+
+    /// How long ago this event was sent, by its server timestamp.
+    pub(crate) fn age(&self) -> Duration {
+        let sent_ms = u64::from(self.origin_server_ts().get());
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        Duration::from_millis(now_ms.saturating_sub(sent_ms))
+    }
+
+    /// The number of times the sender edited this event, among the edits in
+    /// the event cache.
+    pub(crate) async fn edit_count(&self) -> u32 {
+        let Some(event_id) = self.event_id() else {
+            return 0;
+        };
+        let sender = self.sender_id();
+        let matrix_room = self.room().matrix_room().clone();
+        let handle = spawn_tokio!(async move {
+            let (cache, _drop_handles) = matrix_room.event_cache().await?;
+            let edits = cache
+                .find_event_relations(&event_id, Some(vec![RelationType::Replacement]))
+                .await?;
+            // Only the sender's own edits apply.
+            let count = edits
+                .iter()
+                .filter(|edit| {
+                    edit.raw()
+                        .get_field::<OwnedUserId>("sender")
+                        .ok()
+                        .flatten()
+                        .is_some_and(|edit_sender| edit_sender == sender)
+                })
+                .count();
+            Ok::<_, matrix_sdk::event_cache::EventCacheError>(count)
+        });
+
+        match handle.await.expect("task was not aborted") {
+            Ok(count) => u32::try_from(count).unwrap_or(u32::MAX),
+            Err(error) => {
+                warn!("Could not count the edits of an event: {error}");
+                0
+            }
+        }
+    }
+
+    /// Whether the bridged network still accepts an edit of this message,
+    /// given its age and how many times it was edited
+    /// (`edit_max_age`/`edit_max_count`).
+    ///
+    /// Always `true` outside bridged rooms.
+    pub(crate) async fn bridge_allows_edit(&self) -> bool {
+        let Some(features) = self.room().bridge_features() else {
+            return true;
+        };
+        let features = Some(&features);
+        let age = self.age();
+        let is_edited = self.message().is_some_and(|message| message.is_edited());
+        if !features.can_edit(age, u32::from(is_edited)) {
+            return false;
+        }
+        // Only count when it can make a difference.
+        let max_count = features.and_then(|f| f.edit_max_count).unwrap_or_default();
+        if !is_edited || max_count <= 1 {
+            return true;
+        }
+        features.can_edit(age, self.edit_count().await)
     }
 
     /// Whether this event can be reacted to.

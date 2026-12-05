@@ -165,6 +165,15 @@ pub struct Layout {
     /// Its own decorations, drawn over the master's.
     pub shapes: Vec<SlideObject>,
     pub placeholders: Vec<LayoutPlaceholder>,
+    /// Whether the master's own decorations show through on a slide using
+    /// this layout (`showMasterSp`, default true). A title layout that sets
+    /// it false covers the master's artwork with its own.
+    #[serde(default = "show_master_default")]
+    pub show_master_shapes: bool,
+}
+
+fn show_master_default() -> bool {
+    true
 }
 
 fn ph(role: Placeholder, x: f64, y: f64, w: f64, h: f64) -> LayoutPlaceholder {
@@ -172,7 +181,7 @@ fn ph(role: Placeholder, x: f64, y: f64, w: f64, h: f64) -> LayoutPlaceholder {
 }
 
 fn layout(name: &str, kind: LayoutKind, placeholders: Vec<LayoutPlaceholder>) -> Layout {
-    Layout { id: 0, name: name.into(), kind, background: None, shapes: Vec::new(), placeholders }
+    Layout { id: 0, name: name.into(), kind, background: None, shapes: Vec::new(), placeholders, show_master_shapes: true }
 }
 
 /// The standard layouts a new master gets (PowerPoint's and Keynote's
@@ -203,6 +212,9 @@ pub fn effective_master(master: &MasterSlide, layout_id: Option<u64>) -> MasterS
     let mut m = master.clone();
     if let Some(bg) = &l.background {
         m.background = bg.clone();
+    }
+    if !l.show_master_shapes {
+        m.shapes.clear();
     }
     m.shapes.extend(l.shapes.iter().cloned());
     m
@@ -414,6 +426,28 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_that_hides_master_shapes_drops_them() {
+        let m = MasterSlide {
+            id: 7,
+            name: "M".into(),
+            background: "#ffffff".into(),
+            default_font: "Sans".into(),
+            shapes: vec![SlideObject::Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0, rotation: 0.0 }],
+            theme_id: None,
+            color_map: Default::default(),
+            layouts: standard(),
+        };
+        let mut masters = vec![m];
+        crate::ops::ensure_all_ids(&mut Vec::new(), &mut masters);
+        let mut m = masters.pop().unwrap();
+        m.layouts[0].show_master_shapes = false;
+        m.layouts[0].shapes.push(SlideObject::Rect { x: 5.0, y: 5.0, w: 1.0, h: 1.0, rotation: 0.0 });
+        let e = effective_master(&m, Some(m.layouts[0].id));
+        assert_eq!(e.shapes.len(), 1, "only the layout's own decoration remains");
+        assert_eq!(effective_master(&m, Some(m.layouts[1].id)).shapes.len(), 1, "other layouts keep the master's");
+    }
+
+    #[test]
     fn roles_and_kinds_map_to_both_formats() {
         for p in [Placeholder::Title, Placeholder::Subtitle, Placeholder::Body] {
             assert_eq!(Placeholder::from_pptx(Some(p.to_pptx())), Some(p));
@@ -447,6 +481,7 @@ mod tests {
             kind: LayoutKind::TwoContent,
             background: None,
             shapes: Vec::new(),
+            show_master_shapes: true,
             placeholders: vec![
                 LayoutPlaceholder { id: 1, role: Placeholder::Body, x: 10.0, y: 10.0, w: 100.0, h: 100.0, source_ty: "obj".into(), source_idx: Some(1) },
                 LayoutPlaceholder { id: 2, role: Placeholder::Body, x: 200.0, y: 10.0, w: 100.0, h: 100.0, source_ty: "obj".into(), source_idx: Some(2) },

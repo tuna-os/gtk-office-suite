@@ -23,4 +23,9 @@ tables/src/chart_dialog.rs
 tables/src/main.rs
 tables/src/persistence.rs
 tables/src/window.rs
+tables/src/window/chrome.rs
+tables/src/window/file_actions.rs
+tables/src/window/fx_bar.rs
+tables/src/window/sheets.rs
+tables/src/window/toolbar_actions.rs
 tables/src/window_dialogs.rs

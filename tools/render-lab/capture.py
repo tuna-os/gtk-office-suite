@@ -270,7 +270,15 @@ def app_argv(app, doc):
     return [os.path.join(BIN, app), doc]
 
 
-def tier_a(app, doc, dest, env):
+# Fixtures whose Tier A dump is split into one image per printed page
+# (GTK_OFFICE_RENDER_PAGES). The Tables page model does not yet match
+# LibreOffice's row heights and column splits on real documents, so a
+# page-for-page comparison there scored 10 real documents worse (#1619);
+# they keep the single used-range image until the model catches up.
+PAGED_DUMP = {"tables/paginated"}
+
+
+def tier_a(app, doc, dest, env, paged=False):
     # Under Xvfb with no window manager GTK draws "solid CSD": a 5 px
     # resize border *inside* the requested window size (a WM doesn't remove
     # it; neither does GTK_CSD=0). Ask for that much more, so the window's
@@ -288,6 +296,8 @@ def tier_a(app, doc, dest, env):
     w, h = window(app)
     xvfb = start_xvfb(":71", f"{w + 100}x{h + 100}", env)
     e = dict(env, DISPLAY=":71", GDK_BACKEND="x11", GSK_RENDERER="cairo", GTK_OFFICE_RENDER_DUMP=dest)
+    if paged:
+        e["GTK_OFFICE_RENDER_PAGES"] = "1"
     with open(os.path.join(dest, "A.log"), "w") as log:
         p = start(app_argv(app, doc), e, log)
         try:
@@ -433,8 +443,9 @@ def main():
         dest = os.path.abspath(os.path.join(args.out, fx["app"], fx["feature"]))
         os.makedirs(dest, exist_ok=True)
         res = []
+        paged = fx["app"] + "/" + fx["feature"] in PAGED_DUMP
         if "A" in tiers:
-            res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env), os.path.join(dest, 'A.log'))}")
+            res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
         if "B" in tiers:
             res.append(f"B={retry_gtk_icon_race(lambda: tier_b(fx['app'], doc, dest, env, browser), os.path.join(dest, 'B.log'))}")
         print(f"cap {fx['app']}/{fx['feature']}: {' '.join(res)} page(s)")

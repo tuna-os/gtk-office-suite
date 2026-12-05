@@ -4,13 +4,9 @@ use adw::{prelude::*, subclass::prelude::*};
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
 use gettextrs::{gettext, pgettext};
 use gtk::{gdk, gio, glib, glib::clone};
-use matrix_sdk::{
-    attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, Thumbnail},
-    room::edit::EditedContent,
-};
-use matrix_sdk_ui::timeline::{
-    AttachmentConfig, AttachmentSource, TimelineEventItemId, TimelineItemContent,
-};
+use mandelbrot_bridges::gate::{FeatureGate, TextLength};
+use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, Thumbnail};
+use matrix_sdk_ui::timeline::{AttachmentSource, TimelineEventItemId, TimelineItemContent};
 use ruma::events::{
     AnyMessageLikeEventContent, Mentions,
     room::{
@@ -21,12 +17,15 @@ use ruma::events::{
 use tracing::{debug, error, warn};
 
 mod attachment_dialog;
+mod attachment_info;
 mod completion;
 mod composer_parser;
 mod composer_state;
 mod create_poll_dialog;
+mod outgoing_content;
 
 pub(crate) use self::composer_state::{ComposerState, MessageEventSource, RelationInfo};
+use self::outgoing_content::SendFailure;
 use self::{
     attachment_dialog::AttachmentDialog, completion::CompletionPopover,
     composer_parser::ComposerParser, create_poll_dialog::CreatePollDialog,
@@ -35,7 +34,7 @@ use super::message_row::MessageContent;
 use crate::{
     Application, Window,
     components::{AvatarImageSafetySetting, CustomEntry, LabelWithWidgets, LoadingButton},
-    gettext_f,
+    gettext_f, ngettext_f,
     prelude::*,
     session::{Event, Member, Room, RoomListRoomInfo, Timeline},
     spawn, spawn_tokio, toast,
@@ -43,11 +42,9 @@ use crate::{
         Location, LocationError, TemplateCallbacks, TokioDrop,
         media::{
             FileInfo,
-            audio::load_audio_info,
             audio_recorder::{AudioRecorder, AudioRecorderError, MAX_RECORDING_DURATION},
             filename_for_mime,
             image::ImageInfoLoader,
-            video::load_video_info,
         },
     },
 };
@@ -122,7 +119,11 @@ mod imp {
         #[template_child]
         send_button: TemplateChild<gtk::Button>,
         #[template_child]
+        bridge_commands_button: TemplateChild<gtk::MenuButton>,
+        #[template_child]
         record_voice_button: TemplateChild<gtk::Button>,
+        #[template_child]
+        text_limit_label: TemplateChild<gtk::Label>,
         #[template_child]
         send_voice_button: TemplateChild<gtk::Button>,
         #[template_child]
@@ -322,10 +323,28 @@ mod imp {
                         imp.update_tombstoned_page();
                     }
                 ));
+                let direct_member_handler = room.connect_direct_member_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_bridge_commands();
+                    }
+                ));
+                // Room features arrive with the bridge info.
+                let bridge_handler = room.connect_bridge_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_related_event();
+                        imp.update_send_state();
+                    }
+                ));
                 self.room_handlers.replace(vec![
                     is_tombstoned_handler,
                     successor_id_handler,
                     successor_handler,
+                    bridge_handler,
+                    direct_member_handler,
                 ]);
 
                 let send_message_permission_handler = timeline
@@ -353,6 +372,7 @@ mod imp {
             self.update_successor_identifier();
             self.update_tombstoned_page();
             self.update_visible_page();
+            self.update_bridge_commands();
 
             obj.notify_timeline();
             self.update_current_composer_state(old_timeline);
@@ -474,6 +494,72 @@ mod imp {
             }
         }
 
+        /// How the text in the composer fits the length limit of the bridged
+        /// network, if the room is bridged to one with a limit.
+        ///
+        /// Mentions count as one character here; the exact length is checked
+        /// again when sending.
+        fn text_length(&self) -> TextLength {
+            let features = self
+                .timeline
+                .upgrade()
+                .and_then(|timeline| timeline.room().bridge_features());
+            let len = self.message_entry.buffer().char_count();
+            features
+                .as_ref()
+                .text_length(usize::try_from(len).unwrap_or_default())
+        }
+
+        /// Update the send button and the length warning for the text in the
+        /// composer.
+        ///
+        /// Returns whether the composer is empty.
+        fn update_send_state(&self) -> bool {
+            let is_empty = self.is_buffer_empty();
+            let length = self.text_length();
+            self.send_button
+                .set_sensitive(!is_empty && length.can_send());
+            self.record_voice_button.set_visible(is_empty);
+
+            let label = &self.text_limit_label;
+            match length {
+                TextLength::Fine => {
+                    label.set_visible(false);
+                }
+                TextLength::Near { remaining } => {
+                    label.set_label(&remaining.to_string());
+                    label.set_tooltip_text(Some(&ngettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}',
+                        // this is a variable name.
+                        "{count} character left",
+                        "{count} characters left",
+                        remaining,
+                        &[("count", &remaining.to_string())],
+                    )));
+                    label.remove_css_class("error");
+                    label.add_css_class("dim-label");
+                    label.set_visible(true);
+                }
+                TextLength::Over { excess } => {
+                    // A minus sign, not a hyphen.
+                    label.set_label(&format!("\u{2212}{excess}"));
+                    label.set_tooltip_text(Some(&ngettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}',
+                        // this is a variable name.
+                        "{count} character over the limit",
+                        "{count} characters over the limit",
+                        excess,
+                        &[("count", &excess.to_string())],
+                    )));
+                    label.remove_css_class("dim-label");
+                    label.add_css_class("error");
+                    label.set_visible(true);
+                }
+            }
+
+            is_empty
+        }
+
         /// The current composer state.
         fn current_composer_state(&self) -> ComposerState {
             let timeline = self.timeline.upgrade();
@@ -536,16 +622,12 @@ mod imp {
                 #[weak(rename_to = imp)]
                 self,
                 move |_| {
-                    let is_empty = imp.is_buffer_empty();
-                    imp.send_button.set_sensitive(!is_empty);
-                    imp.record_voice_button.set_visible(is_empty);
+                    let is_empty = imp.update_send_state();
                     imp.send_typing_notification(!is_empty);
                 }
             ));
 
-            let is_empty = self.is_buffer_empty();
-            self.send_button.set_sensitive(!is_empty);
-            self.record_voice_button.set_visible(is_empty);
+            self.update_send_state();
 
             // Markdown highlighting.
             let markdown_binding = obj
@@ -633,14 +715,108 @@ mod imp {
             self.related_event_content.set_visible(false);
         }
 
+        /// Show the bridge commands in the chat with a bridge bot.
+        fn update_bridge_commands(&self) {
+            let room = self.timeline.upgrade().map(|timeline| timeline.room());
+            let is_bot_chat = room.as_ref().is_some_and(|room| {
+                let Some(member) = room.direct_member() else {
+                    return false;
+                };
+                room.session()
+                    .is_some_and(|session| session.bridges().bridge(member.user_id()).is_some())
+            });
+            self.bridge_commands_button.set_visible(is_bot_chat);
+            if is_bot_chat && self.bridge_commands_button.popover().is_none() {
+                self.bridge_commands_button
+                    .set_popover(Some(&self.bridge_commands_popover()));
+            }
+        }
+
+        /// The list of bridge commands.
+        fn bridge_commands_popover(&self) -> gtk::Popover {
+            let list = gtk::ListBox::builder()
+                .selection_mode(gtk::SelectionMode::None)
+                .css_classes(["navigation-sidebar"])
+                .build();
+            let commands: Vec<_> = mandelbrot_bridges::commands::BRIDGEV2_COMMANDS
+                .iter()
+                .filter(|command| !command.portal_only)
+                .collect();
+            for command in &commands {
+                let title = if command.args.is_empty() {
+                    command.name.to_owned()
+                } else {
+                    format!("{} {}", command.name, command.args)
+                };
+                let row = adw::ActionRow::builder()
+                    .title(glib::markup_escape_text(&title))
+                    .subtitle(gettext(command.description))
+                    .activatable(true)
+                    .build();
+                row.add_css_class("monospace-title");
+                list.append(&row);
+            }
+            let popover = gtk::Popover::builder()
+                .child(
+                    &gtk::ScrolledWindow::builder()
+                        .hscrollbar_policy(gtk::PolicyType::Never)
+                        .propagate_natural_height(true)
+                        .propagate_natural_width(true)
+                        .min_content_width(300)
+                        .max_content_height(360)
+                        .child(&list)
+                        .build(),
+                )
+                .build();
+            list.connect_row_activated(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                #[weak]
+                popover,
+                move |_, row| {
+                    popover.popdown();
+                    let Some(command) = commands.get(row.index() as usize) else {
+                        return;
+                    };
+                    let buffer = imp.message_entry.buffer();
+                    if command.args.is_empty() {
+                        // Nothing to fill in: send it right away.
+                        buffer.set_text(command.name);
+                        spawn!(async move {
+                            imp.send_text_message().await;
+                        });
+                    } else {
+                        buffer.set_text(&format!("{} ", command.name));
+                        imp.message_entry.grab_focus();
+                    }
+                }
+            ));
+            popover
+        }
+
         /// Toggle UI for sending non-text messages.
+        ///
+        /// In a bridged room, only what the other network accepts is offered
+        /// (#2581).
         fn enable_sending_non_text_messages(&self, enable: bool) {
-            self.attach_button.set_sensitive(enable);
-            self.record_voice_button.set_sensitive(enable);
-            self.obj().action_set_enabled(
+            let features = self
+                .timeline
+                .upgrade()
+                .and_then(|timeline| timeline.room().bridge_features());
+            let features = features.as_ref();
+            let can_attach = ["m.image", "m.video", "m.audio", "m.file"]
+                .iter()
+                .any(|msgtype| features.can_send_msgtype(msgtype));
+
+            self.attach_button.set_sensitive(enable && can_attach);
+            self.record_voice_button
+                .set_sensitive(enable && features.can_send_msgtype("org.matrix.msc3245.voice"));
+            let obj = self.obj();
+            obj.action_set_enabled(
                 "message-toolbar.send-location",
-                enable && Location::new().is_available(),
+                enable && Location::new().is_available() && features.can_send_location(),
             );
+            obj.action_set_enabled("message-toolbar.create-poll", features.can_poll());
         }
 
         /// Clear the related event.
@@ -687,7 +863,48 @@ mod imp {
         }
 
         /// Set the event to edit.
+        ///
+        /// In a bridged room, the network may not accept an edit of this
+        /// message anymore (#2629); then the user is told instead.
         pub(super) fn set_edit(&self, event: &Event) {
+            if !self.can_compose_message() {
+                return;
+            }
+
+            if event.room().bridge_features().is_none() {
+                self.set_edit_source(event);
+                return;
+            }
+
+            let event = event.clone();
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    if event.bridge_allows_edit().await {
+                        imp.set_edit_source(&event);
+                        return;
+                    }
+                    let network = event
+                        .room()
+                        .bridge()
+                        .map(|bridge| bridge.network_name())
+                        .unwrap_or_default();
+                    toast!(
+                        imp.obj(),
+                        gettext_f(
+                            // Translators: Do NOT translate the content between '{' and '}',
+                            // this is a variable name.
+                            "This message can no longer be edited on {network}",
+                            &[("network", &network)],
+                        )
+                    );
+                }
+            ));
+        }
+
+        /// Put the message of `event` in the composer, to edit it.
+        fn set_edit_source(&self, event: &Event) {
             if !self.can_compose_message() {
                 return;
             }
@@ -791,50 +1008,43 @@ mod imp {
                 return;
             };
 
-            let matrix_timeline = timeline.matrix_timeline();
+            // The bridged network would refuse a message over its length limit;
+            // keep it in the composer so it can be shortened.
+            let room = timeline.room();
+            let features = room.bridge_features();
+            let length = features
+                .as_ref()
+                .text_length(content.msgtype.body().chars().count());
+            if let TextLength::Over { .. } = length {
+                let network = room
+                    .bridge()
+                    .map(|bridge| bridge.network_name())
+                    .unwrap_or_default();
+                let max = features.as_ref().max_text_length().unwrap_or_default();
+                toast!(
+                    self.obj(),
+                    ngettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}', these
+                        // are variable names.
+                        "Messages on {network} can be at most {max} character long",
+                        "Messages on {network} can be at most {max} characters long",
+                        max,
+                        &[("network", &network), ("max", &max.to_string())],
+                    )
+                );
+                return;
+            }
 
-            // Send event depending on relation.
-            match composer_state.related_to() {
-                Some(RelationInfo::Reply(message_event)) => {
-                    let event_id = message_event.event_id();
-
-                    let handle =
-                        spawn_tokio!(
-                            async move { matrix_timeline.send_reply(content, event_id).await }
-                        );
-
-                    if let Err(error) = handle.await.expect("task was not aborted") {
-                        error!("Could not send reply: {error}");
-                        toast!(self.obj(), gettext("Could not send reply"));
-                    }
-                }
-                Some(RelationInfo::Edit(event_id)) => {
-                    let matrix_room = timeline.room().matrix_room().clone();
-                    let handle = spawn_tokio!(async move {
-                        let full_content = matrix_room
-                            .make_edit_event(&event_id, EditedContent::RoomMessage(content))
-                            .await
-                            .map_err(matrix_sdk_ui::timeline::EditError::from)?;
-                        let send_queue = matrix_room.send_queue();
-                        send_queue.send(full_content).await?;
-                        Ok::<(), matrix_sdk_ui::timeline::Error>(())
-                    });
-                    if let Err(error) = handle.await.unwrap() {
-                        error!("Could not send edit: {error}");
-                        toast!(self.obj(), gettext("Could not send edit"));
-                    }
-                }
-                _ => {
-                    let handle = spawn_tokio!(async move {
-                        matrix_timeline
-                            .send(content.with_relation(None).into())
-                            .await
-                    });
-                    if let Err(error) = handle.await.unwrap() {
-                        error!("Could not send message: {error}");
-                        toast!(self.obj(), gettext("Could not send message"));
-                    }
-                }
+            if let Err(failure) =
+                outgoing_content::send_message(&timeline, content, composer_state.related_to())
+                    .await
+            {
+                let message = match failure {
+                    SendFailure::Reply => gettext("Could not send reply"),
+                    SendFailure::Edit => gettext("Could not send edit"),
+                    SendFailure::Message => gettext("Could not send message"),
+                };
+                toast!(self.obj(), message);
             }
 
             // Clear the composer state.
@@ -1046,23 +1256,16 @@ mod imp {
             info: AttachmentInfo,
             thumbnail: Option<Thumbnail>,
         ) {
-            let config = AttachmentConfig {
-                info: Some(info),
-                thumbnail,
-                ..Default::default()
-            };
+            // Check the file against what the bridged network accepts (#2581).
+            if let Some(message) = bridge_file_rejection(timeline, &source, &mime, &info) {
+                toast!(self.obj(), message);
+                return;
+            }
 
-            let matrix_timeline = timeline.matrix_timeline();
-
-            let handle = spawn_tokio!(async move {
-                matrix_timeline
-                    .send_attachment(source, mime, config)
-                    .use_send_queue()
-                    .await
-            });
-
-            if let Err(error) = handle.await.unwrap() {
-                error!("Could not send file: {error}");
+            if outgoing_content::send_attachment(timeline, source, mime, info, thumbnail)
+                .await
+                .is_err()
+            {
                 toast!(self.obj(), gettext("Could not send file"));
             }
 
@@ -1325,28 +1528,8 @@ mod imp {
                 return;
             }
 
-            let size = file_info.size.map(Into::into);
-            let (info, thumbnail) = match file_info.mime.type_() {
-                mime::IMAGE => {
-                    let (mut info, thumbnail) = ImageInfoLoader::from(file)
-                        .load_info_and_thumbnail(file_info.size, &*obj)
-                        .await;
-                    info.size = size;
-
-                    (AttachmentInfo::Image(info), thumbnail)
-                }
-                mime::VIDEO => {
-                    let (mut info, thumbnail) = load_video_info(&file, &*obj).await;
-                    info.size = size;
-                    (AttachmentInfo::Video(info), thumbnail)
-                }
-                mime::AUDIO => {
-                    let mut info = load_audio_info(&file).await;
-                    info.size = size;
-                    (AttachmentInfo::Audio(info), None)
-                }
-                _ => (AttachmentInfo::File(BaseFileInfo { size }), None),
-            };
+            let (info, thumbnail) =
+                attachment_info::load_attachment_info(&file, &file_info, &*obj).await;
 
             self.send_attachment(path.into(), file_info.mime, info, thumbnail)
                 .await;
@@ -1622,5 +1805,52 @@ impl MessageToolbar {
                 f(&obj);
             }),
         )
+    }
+}
+
+/// Why the bridged network of `timeline`'s room would not accept this
+/// attachment, if it would not.
+fn bridge_file_rejection(
+    timeline: &Timeline,
+    source: &AttachmentSource,
+    mime: &mime::Mime,
+    info: &AttachmentInfo,
+) -> Option<String> {
+    use mandelbrot_bridges::gate::FileCheck;
+
+    let room = timeline.room();
+    let features = room.bridge_features()?;
+    let msgtype = match info {
+        AttachmentInfo::Image(_) => "m.image",
+        AttachmentInfo::Video(_) => "m.video",
+        AttachmentInfo::Audio(_) => "m.audio",
+        AttachmentInfo::Voice(_) => "org.matrix.msc3245.voice",
+        AttachmentInfo::File(_) => "m.file",
+    };
+    let size = match source {
+        AttachmentSource::Data { bytes, .. } => bytes.len() as u64,
+        AttachmentSource::File(path) => std::fs::metadata(path).map_or(0, |m| m.len()),
+    };
+    let network = room
+        .bridge()
+        .map(|bridge| bridge.network_name())
+        .unwrap_or_default();
+    match Some(&features).check_file(msgtype, mime.essence_str(), size) {
+        FileCheck::Ok => None,
+        FileCheck::Unsupported => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', this is a
+            // variable name.
+            "{network} does not accept this kind of file",
+            &[("network", &network)],
+        )),
+        FileCheck::TooLarge { max_size } => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', these are
+            // variable names.
+            "This file is too large for {network}, which accepts up to {size}",
+            &[
+                ("network", &network),
+                ("size", &glib::format_size(max_size)),
+            ],
+        )),
     }
 }
