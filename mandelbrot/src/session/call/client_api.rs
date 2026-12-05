@@ -118,7 +118,7 @@ impl RtcClientApi for SdkRtcClientApi {
         let raw_content = serde_json::value::to_raw_value(&content)
             .map_err(|error| ClientError::Other(error.to_string()))?;
 
-        let request = delayed_state_event::unstable::Request::new_raw(
+        let request = delayed_state_event::msc4140::Request::new_raw(
             room_id.to_owned(),
             state_key.to_owned(),
             event_type,
@@ -147,9 +147,9 @@ impl RtcClientApi for SdkRtcClientApi {
             UpdateDelayedEventAction::Cancel => update_delayed_event::UpdateAction::Cancel,
             UpdateDelayedEventAction::Send => update_delayed_event::UpdateAction::Send,
         };
-        // `unstable_v1` is the same MSC4140 endpoint (action in the body, access token
+        // `msc4140_v1` is the same MSC4140 endpoint (action in the body, access token
         // required) that ruma <0.17 exposed as `update_delayed_event::unstable`.
-        let request = update_delayed_event::unstable_v1::Request::new(delay_id.to_owned(), action);
+        let request = update_delayed_event::msc4140_v1::Request::new(delay_id.to_owned(), action);
 
         self.client
             .send(request)

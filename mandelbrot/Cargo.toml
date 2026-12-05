@@ -115,7 +115,7 @@ path = "matrixrtc"
 path = "bridges"
 
 [dependencies.matrix-sdk]
-version = "0.19"
+version = "0.20"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 default-features = false
@@ -132,23 +132,23 @@ features = [
 ]
 
 [dependencies.matrix-sdk-base]
-version = "0.19"
+version = "0.20"
 default-features = false
 features = ["e2e-encryption"]
 
 [dependencies.matrix-sdk-store-encryption]
-version = "0.19"
+version = "0.20"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 
 [dependencies.matrix-sdk-ui]
-version = "0.19"
+version = "0.20"
 # git = "https://github.com/matrix-org/matrix-rust-sdk.git"
 # rev = "1d7d6c943bda979b4d48e5af3e8af22dbe2434b8"
 default-features = false
 
 [dependencies.ruma]
-version = "0.17"
+version = "0.18"
 # git = "https://github.com/ruma/ruma.git"
 # rev = "7680eebd9586669e1a4e5b1fd1c2c691221369d4"
 features = [

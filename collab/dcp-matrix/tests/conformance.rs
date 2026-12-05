@@ -2,6 +2,9 @@
 //! real Synapse. Needs `DCP_SYNAPSE_URL`; fails without it unless
 //! `DCP_SKIP_SYNAPSE=1`.
 
+// matrix-sdk 0.20's request futures nest deeper than the default limit.
+#![recursion_limit = "256"]
+
 mod common;
 
 use std::sync::Arc;

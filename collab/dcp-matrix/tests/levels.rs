@@ -12,6 +12,9 @@
 //! * `the_alternatives_to_context_probed`: `/state?at=`, `/members?at=` and the
 //!   SDK's call against `/context`, after a demotion.
 
+// matrix-sdk 0.20's request futures nest deeper than the default limit.
+#![recursion_limit = "256"]
+
 mod common;
 
 use std::time::{Duration, Instant};

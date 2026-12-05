@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use ruma::{OwnedDeviceId, OwnedUserId, events::call::member::LivekitFocus};
+use ruma::{OwnedDeviceId, OwnedUserId};
 use serde_json::{Value as JsonValue, json};
 use tokio::sync::mpsc;
 use tracing::{error, info};
@@ -23,7 +23,7 @@ use crate::{
     key_transport::{
         CallMembershipIdentity, KeyTransport, MalformedKeyEvent, Statistics, ToDeviceKeyTransport,
     },
-    membership_data::{FocusActive, Transport},
+    membership_data::{FocusActive, LivekitFocus, Transport},
     membership_manager::{
         MembershipConfig, MembershipManager, MembershipManagerEvent, RtcRoom, Status,
     },

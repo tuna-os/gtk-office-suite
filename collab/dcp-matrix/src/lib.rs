@@ -5,6 +5,10 @@
 //! measured against a real Synapse and which parts of the spec's strawman
 //! survived.
 
+// matrix-sdk 0.20's request futures nest deeper than the default limit of 128
+// when `MatrixStore`'s async trait methods prove them `Send`.
+#![recursion_limit = "256"]
+
 mod config;
 mod error;
 pub mod levels;

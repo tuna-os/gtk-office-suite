@@ -11,7 +11,7 @@
 //! applications and foci of unknown types), so this module defines its own
 //! serde types and reuses ruma's focus/scope types for the typed views.
 
-use ruma::events::call::member::{ActiveLivekitFocus, CallScope, FocusSelection, LivekitFocus};
+use ruma::events::call::member::{ActiveLivekitFocus, CallScope, FocusSelection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -22,6 +22,29 @@ use serde_json::Value as JsonValue;
 /// membership before it expires. We use this duration as the fallback case
 /// where stale sessions are present for some reason.
 pub const DEFAULT_EXPIRE_DURATION_MS: u64 = 1000 * 60 * 60 * 4;
+
+/// A LiveKit focus as `foci_preferred` carries it: the LiveKit room alias
+/// and the JWT service URL (`livekit_alias`, `livekit_service_url`).
+///
+/// ruma 0.18's `LivekitFocus` follows the newer MSC4195 shape, with both
+/// fields optional and deprecated in favour of the SFU `url`. The legacy
+/// session membership format that this crate speaks, as Element Call writes
+/// it, needs both, so the typed view is kept here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LivekitFocus {
+    /// The alias where the LiveKit sessions can be reached.
+    pub alias: String,
+    /// The URL of the JWT service for the LiveKit instance.
+    pub service_url: String,
+}
+
+impl LivekitFocus {
+    /// A focus for the LiveKit room `alias` behind the JWT service at
+    /// `service_url`.
+    pub fn new(alias: String, service_url: String) -> Self {
+        Self { alias, service_url }
+    }
+}
 
 /// A transport (focus) description as found in `foci_preferred`.
 ///

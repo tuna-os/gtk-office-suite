@@ -799,10 +799,7 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         // ones (#2629); remove them here too so the timeline matches.
         if !already_reacted && let Some(max) = room.bridge_features().as_ref().max_reactions() {
             let own_user_id = room.own_member().user_id().clone();
-            let own_reactions = event
-                .item()
-                .content()
-                .reactions()
+            let own_reactions = Some(event.item().reactions())
                 .map(|by_key| {
                     by_key
                         .iter()

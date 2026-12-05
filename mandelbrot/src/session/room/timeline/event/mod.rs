@@ -225,7 +225,7 @@ mod imp {
             let item = Arc::new(item);
             let prev_item = self.item.replace(Some(item.clone()));
 
-            self.reactions.update(item.content().reactions());
+            self.reactions.update(Some(item.reactions()));
             self.update_read_receipts(item.read_receipts());
 
             let prev_source = prev_item.as_ref().and_then(|i| i.original_json());
@@ -1083,7 +1083,12 @@ impl Event {
         let sender = self.sender_id();
         let matrix_room = self.room().matrix_room().clone();
         let handle = spawn_tokio!(async move {
-            let (cache, _drop_handles) = matrix_room.event_cache().await?;
+            // No event cache (it can be disabled), no edits to count.
+            let client = matrix_room.client();
+            let Some(event_cache) = client.event_cache() else {
+                return Ok(0);
+            };
+            let (cache, _drop_handles) = event_cache.room(matrix_room.room_id()).await?;
             let edits = cache
                 .find_event_relations(&event_id, Some(vec![RelationType::Replacement]))
                 .await?;
