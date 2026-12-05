@@ -25,6 +25,18 @@
       ],
       "permitted_losses": [],
       "used_by": ["tables-core/src/io/load.rs"]
+    },
+    "stock-chart.xlsx": {
+      "author": {"app": "openpyxl (scripts/gen_stock_chart_fixture.py)", "version": "3.1.5"},
+      "format": "xlsx",
+      "features": ["tables/charts-persisted-bar-line-pie", "tables/xlsx-round-trip"],
+      "semantics": [
+        "one sheet named Prices: Day/Open/High/Low/Close header, then Mon, Tue, Wed",
+        "a bar chart titled Close (series E2:E4 over A2:A4) anchored at G2, which Tables reads and keeps",
+        "a stock (open-high-low-close) chart anchored at G20, which Tables cannot hold, so a save must ask first (#1658)"
+      ],
+      "permitted_losses": [{"what": "the stock chart, which a save drops after asking (unsupported-charts)", "issue": 1658}],
+      "used_by": ["tables-core/tests/chart_loss_fixture.rs", "tests/gui/test_smoke.py"]
     }
   }
 }

@@ -80,18 +80,18 @@ Work in this order; unchecked gates remain requirements, not claims:
      errors, focus restoration, narrow-window behavior and accessible cell
      state. Require deterministic AT-SPI journeys and manual Orca evidence.
 4. **Analysis features after persistence is trustworthy.**
-   - [ ] Provide chart series/range/title/axis/legend editing with matching
+   - [x] Provide chart series/range/title/axis/legend editing with matching
      on-screen, saved and exported results. Add render-lab fixtures before
-     claiming visible parity. In progress (#1658): the dialog builds a
-     multi-series chart from a selected table with a title, axis titles and a
-     legend position, Edit Chart changes them in place as one undo step, and
-     XLSX keeps them (ledger claim `tables.chart.multi-series-edit`). The
-     Series rows name a series and set its values and the shared categories
-     as typed ranges, adding or removing one; Placement moves the chart; and
-     the scheduled oracle lane has Calc rewrite a generated two-series chart
-     (`chart_fields_survive_calc_rewrite`).
-     Still open: a checked-in foreign-chart workbook whose save warning's
-     Cancel is shown to write nothing.
+     claiming visible parity. Done (#1658): the dialog builds a multi-series
+     chart from a selected table with a title, axis titles and a legend
+     position, and its Series rows name a series and set its values and the
+     shared categories as typed ranges, adding or removing one; Placement
+     moves the chart; Edit Chart changes it in place as one undo step; XLSX
+     keeps every field on any sheet; a checked-in workbook with a stock chart
+     asks before a save drops it, and Cancel writes nothing; the scheduled
+     oracle lane has Calc rewrite a generated two-series chart
+     (`chart_fields_survive_calc_rewrite`) and the render lab draws
+     `tables/chart-multi` (ledger claim `tables.chart.multi-series-edit`).
    - [x] Expose pivots only with clear refresh/source/output semantics and
      undo. Until pivot definitions persist, label output as a static summary
      and warn about definition loss; do not market it as Excel pivot fidelity.

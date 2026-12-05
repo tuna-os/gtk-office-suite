@@ -1,0 +1,1 @@
+- Tables: a checked-in workbook with a stock chart beside a bar chart (`tables-core/tests/fixtures/stock-chart.xlsx`) proves the reader keeps the bar chart and that a save asks before dropping the stock chart, with Cancel writing nothing (#1658).

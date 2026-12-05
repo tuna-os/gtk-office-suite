@@ -3720,6 +3720,62 @@ class TablesLossQuestionSmoke(TablesCellEntryMixin, BaseGUITestCase):
         self.assertIsNone(self.process.poll(), "tables crashed saving")
 
 
+class TablesChartLossSmoke(TablesCellEntryMixin, BaseGUITestCase):
+    """A workbook with a chart Tables cannot hold (#1658): the checked-in
+    tables-core/tests/fixtures/stock-chart.xlsx has a bar chart Tables keeps
+    and a stock chart it cannot. An edit then Ctrl+S asks first, naming the
+    charts it would drop, and Cancel leaves the file as it was, byte for
+    byte. The reader's side is tables-core/tests/chart_loss_fixture.rs."""
+
+    app_name = "tables"
+    FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                           "tables-core", "tests", "fixtures", "stock-chart.xlsx")
+
+    def setUp(self):
+        import shutil
+        self._dir = self.temp_dir(prefix="tables-chart-loss-")
+        self._path = os.path.join(self._dir, "stock-chart.xlsx")
+        shutil.copy(self.FIXTURE, self._path)
+        with open(self._path, "rb") as f:
+            self._original = f.read()
+        self.launch_args = [self._path]
+        self.isolate_autosave_state()
+        self.isolate_snapshot()
+        super().setUp()
+
+    def _showing(self, role, name):
+        from dogtail import tree
+        return tree.root.findChild(lambda n: n.roleName == role and n.name == name and n.showing,
+                                   retry=False, requireResult=False)
+
+    def _button(self, name):
+        return self.wait_until(lambda: self._showing("push button", name), bool,
+                               description=f"the {name} button")
+
+    def test_ctrl_s_asks_before_dropping_a_stock_chart_and_cancel_writes_nothing(self):
+        from dogtail import rawinput
+
+        self.wait_until(self._grid, lambda text: "cell A1: Day" in text, description="stock-chart.xlsx to open")
+        self._put("F2", "1500")
+        mtime = os.path.getmtime(self._path)
+
+        rawinput.keyCombo("<Control>s")
+        self.wait_for_node(name="Save Without This Content?")
+        self.wait_until(
+            lambda: self.app.findChild(
+                lambda n: n.roleName == "label" and n.name
+                and "Charts Tables can't read" in n.name and "stockChart" in n.name,
+                retry=False, requireResult=False),
+            bool, description="the question to name the charts it would drop")
+        self._button("Cancel").do_action(0)
+        self.wait_until(lambda: self._showing("push button", "Save Anyway"), lambda n: n is None,
+                        description="the question to close")
+        with open(self._path, "rb") as f:
+            self.assertEqual(f.read(), self._original, "Cancel wrote the file anyway")
+        self.assertEqual(os.path.getmtime(self._path), mtime, "Cancel touched the file")
+        self.assertIsNone(self.process.poll(), "tables crashed asking about the chart")
+
+
 class TablesProtectionPersistenceSmoke(TablesCellEntryMixin, BaseGUITestCase):
     """An imported blank unlocked cell remains editable after protected XLSX save."""
 
