@@ -390,6 +390,53 @@ class FinalOutcomeTests(unittest.TestCase):
         self.assertFalse(b["all_passed"])
         self.assertTrue(any("duplicate" in p for p in b["bundle_problems"]))
 
+    def test_a_pass_after_a_failed_attempt_is_flaky_and_keeps_both(self):
+        """A diagnostic rerun keeps the first failure: the journey is
+        flaky, never passed, and both attempts stay in the bundle."""
+        def setup(d):
+            _write_clip(d, "A.t1.1", "failed", test="A.t1", attempt="1")
+            _write_clip(d, "A.t1.2", "passed", test="A.t1", attempt="2")
+            _write_clip(d, "B.t1")
+        b = self.collect(setup)
+        self.assertFalse(b["all_passed"])
+        self.assertEqual(b["recorded"], 3)
+        self.assertEqual((b["failed"], b["flaky"], b["passed"]), (1, 1, 1))
+        self.assertEqual(b["bundle_problems"], [], "a retry is a history, not a duplicate")
+        flaky = next(e for e in b["entries"] if e["outcome"] == "flaky")
+        self.assertEqual(flaky["ledger_result"], "unknown")
+        self.assertEqual([a["outcome"] for a in flaky["attempts"]], ["failed", "passed"])
+        self.assertIn("flaky", collect_evidence.render_markdown(b))
+
+    def test_a_flaky_journey_stays_flaky_beside_its_final_junit_pass(self):
+        def setup(d):
+            _write_clip(d, "A.t1.1", "failed", test="A.t1", attempt="1")
+            _write_clip(d, "A.t1.2", "passed", test="A.t1", attempt="2")
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            setup(d)
+            junit = os.path.join(d, "j.xml")
+            with open(junit, "w") as f:
+                f.write('<testsuite><testcase classname="m.A" name="t1"/></testsuite>')
+            b = collect_evidence.collect(d, out, "t", gif=False, junit=junit)
+        outcomes = sorted(e["outcome"] for e in b["entries"])
+        self.assertEqual(outcomes, ["failed", "flaky"])
+        self.assertFalse(b["all_passed"])
+
+    def test_a_repeated_attempt_number_is_still_a_duplicate(self):
+        def setup(d):
+            _write_clip(d, "A.t1.1", test="A.t1", attempt="1")
+            _write_clip(d, "A.t1.b", test="A.t1", attempt="1")
+        b = self.collect(setup)
+        self.assertFalse(b["all_passed"])
+        self.assertTrue(any("duplicate" in p for p in b["bundle_problems"]))
+
+    def test_retries_from_another_run_are_not_a_history(self):
+        def setup(d):
+            _write_clip(d, "A.t1.1", "failed", test="A.t1", attempt="1", run_id="9")
+            _write_clip(d, "A.t1.2", test="A.t1", attempt="2", run_id="10")
+        b = self.collect(setup)
+        self.assertFalse(b["all_passed"])
+        self.assertTrue(any("duplicate" in p for p in b["bundle_problems"]))
+
     def test_failed_beside_passed_is_reported_failed(self):
         def setup(d):
             _write_clip(d, "A.t1")
