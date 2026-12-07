@@ -55,7 +55,7 @@ pub(super) struct EmptyAsk {
     every: Option<FolderKind>,
     targets: Vec<EmptyTarget>,
     /// The question once it is open, so a late count can still reach it.
-    #[allow(deprecated)] // adw::MessageDialog, see ui::dialog
+    #[expect(deprecated)] // adw::MessageDialog, see ui::dialog
     open: Option<gtk::glib::WeakRef<adw::MessageDialog>>,
 }
 
@@ -182,7 +182,7 @@ impl AppModel {
     }
 
     /// The messages the router sends here (see `AppModel::route`).
-    #[allow(deprecated)] // adw::MessageDialog, see ui::dialog
+    #[expect(deprecated)] // adw::MessageDialog, see ui::dialog
     pub(super) fn on_empty_count(&mut self, msg: AppMsg, sender: ComponentSender<Self>) {
         match msg {
             AppMsg::FolderCounted {

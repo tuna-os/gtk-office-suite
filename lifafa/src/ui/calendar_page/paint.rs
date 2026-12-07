@@ -234,7 +234,7 @@ pub(super) fn layout(
 }
 
 /// Draw `text` with its top left at `(x, y)`; answers its height.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(super) fn text(
     cr: &cairo::Context,
     widget: &impl IsA<gtk::Widget>,
@@ -299,7 +299,7 @@ pub(super) fn hatch(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, color: 
 
 /// An event box: its fill, the stripe down its leading edge and any marks
 /// for how it stands.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(super) fn event_box(
     cr: &cairo::Context,
     colors: &EventColors,

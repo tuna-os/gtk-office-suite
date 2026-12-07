@@ -212,7 +212,7 @@ fn draw_ring(
 
 /// One circle of radius `r` and line `width` in the blended `colors`,
 /// turned by `angle`, at `alpha` of their own opacity.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn stroke_gradient(
     cr: &gtk::cairo::Context,
     cx: f64,

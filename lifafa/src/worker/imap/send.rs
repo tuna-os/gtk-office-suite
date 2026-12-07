@@ -396,9 +396,10 @@ mod tests {
 
     /// A sent copy the server refused is kept, and filed by the next
     /// connection once the folder takes it (#678). Run against a test
-    /// server only: `IMAP_LIVE=host,port,user,password`.
+    /// server only: `IMAP_LIVE=host,port,user,password`, with the
+    /// `live-tests` feature.
     #[test]
-    #[ignore = "needs IMAP_LIVE (a live IMAP test server); run by hand"]
+    #[cfg(feature = "live-tests")]
     fn live_a_refused_sent_copy_is_filed_later() {
         use crate::worker::imap::connect::connect;
         use crate::worker::imap::wire::{box_status, create_box, delete_box};
@@ -461,9 +462,10 @@ mod tests {
     /// #678 against a real server, with `IMAP_LIVE=host,port,user,password`
     /// and `SMTP_LIVE=host,port` (implicit TLS): a message journaled at Send
     /// whose session ended before it went (a quit, a crash) is in the
-    /// Outbox, and the next flush sends it and takes it out.
+    /// Outbox, and the next flush sends it and takes it out. Build with the
+    /// `live-tests` feature to run it.
     #[test]
-    #[ignore = "needs IMAP_LIVE and SMTP_LIVE (live test servers); run by hand"]
+    #[cfg(feature = "live-tests")]
     fn live_a_send_cut_short_goes_from_the_outbox() {
         use crate::worker::imap::connect::connect;
         use crate::worker::imap::sync::load_messages;

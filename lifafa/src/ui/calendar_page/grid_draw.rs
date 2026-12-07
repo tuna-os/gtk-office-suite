@@ -319,7 +319,7 @@ impl Grid {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn paint_bar(
         &self,
         area: &gtk::DrawingArea,
@@ -449,7 +449,7 @@ impl Grid {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn paint_event(
         &self,
         area: &gtk::DrawingArea,
@@ -470,7 +470,7 @@ impl Grid {
 
     /// An event's words: its title, then its time and place where the box
     /// is tall enough.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn event_text(
         &self,
         area: &gtk::DrawingArea,

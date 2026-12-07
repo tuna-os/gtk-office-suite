@@ -102,7 +102,7 @@ pub(crate) struct PgpCheck {
 /// somebody else. Most people never check keys, and asking at every send would
 /// teach them to click through it, so Send Anyway is remembered for the key:
 /// the question comes back only when an address gets a different one.
-#[allow(deprecated)] // adw::MessageDialog, as in crate::ui::dialog
+#[expect(deprecated)] // adw::MessageDialog, as in crate::ui::dialog
 pub(super) fn ask_unvouched(
     check: PgpCheck,
     checked: Vec<String>,

@@ -305,7 +305,7 @@ impl Month {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn paint_item(
         &self,
         area: &gtk::DrawingArea,

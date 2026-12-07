@@ -658,8 +658,9 @@ mod tests {
     /// sealed EDS rig: `CALDAV_LIVE='http://127.0.0.1:5232/|user|password'`
     /// (an empty password signs in with none). Sets it up, waits for EDS to
     /// find the calendars, lists them as the calendar does, and removes it.
+    /// Build with the `live-tests` feature to run it.
     #[test]
-    #[ignore = "needs CALDAV_LIVE (a live CalDAV server on the sealed EDS rig); run by hand"]
+    #[cfg(feature = "live-tests")]
     fn live_calendars() {
         let Ok(spec) = std::env::var("CALDAV_LIVE") else {
             return;

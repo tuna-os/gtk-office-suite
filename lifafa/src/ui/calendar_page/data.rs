@@ -184,7 +184,7 @@ impl CalendarPage {
     }
 
     /// Listen for the calendar's revision moving.
-    #[allow(deprecated)] // signal_subscribe: its replacement needs gio 0.21
+    #[expect(deprecated)] // signal_subscribe: its replacement needs gio 0.21
     fn watch(&mut self, uid: &str, bus: &str, path: &str, sender: &ComponentSender<Self>) {
         if self.watched.contains_key(uid) {
             return;

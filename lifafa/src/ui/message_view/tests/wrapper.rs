@@ -366,7 +366,7 @@ fn the_wrapper_in_a_real_engine_sizes_frames_and_refuses_injected_script() {
 /// GTK starts on one thread per process, and every test gets a thread of its
 /// own: run it alone, apart from the other real-engine test.
 #[test]
-#[ignore = "needs a display and a WebKit process"]
+#[cfg(feature = "live-tests")]
 fn a_lifted_picture_in_a_real_engine_shows_and_fetches() {
     use gtk::prelude::*;
     use std::cell::RefCell;

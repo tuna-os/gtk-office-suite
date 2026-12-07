@@ -27,7 +27,7 @@ impl Compose {
     /// Ask whether to send without a subject. Send Anyway goes on to the
     /// attachment reminder with `fields`; Cancel, the default, puts the
     /// cursor in the subject.
-    #[allow(deprecated)] // adw::MessageDialog, as in crate::ui::dialog
+    #[expect(deprecated)] // adw::MessageDialog, as in crate::ui::dialog
     pub(super) fn ask_send_untitled(
         &self,
         fields: OutgoingFields,

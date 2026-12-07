@@ -417,7 +417,7 @@ pub(super) struct FolderRow {
 /// Build one folder row. `depth` indents sub-folders to mirror the server's
 /// hierarchy (0 = top level; only meaningful for custom folders). `totals`
 /// adds how many messages the folder holds beside its unread chip (#720).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(super) fn build_folder_row(
     folder: &Folder,
     collapsed: bool,

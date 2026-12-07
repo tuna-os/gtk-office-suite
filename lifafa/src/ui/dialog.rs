@@ -21,7 +21,7 @@ const HEADING_MAX_CHARS: i32 = 24;
 
 /// An `adw::MessageDialog` that keeps the narrow GNOME width whatever the
 /// length of its heading. Every message dialog in the app is made here.
-#[allow(deprecated)] // adw::MessageDialog, see the module comment
+#[expect(deprecated)] // adw::MessageDialog, see the module comment
 pub(crate) fn message_dialog(
     parent: Option<&impl IsA<gtk::Window>>,
     heading: Option<&str>,

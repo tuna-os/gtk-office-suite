@@ -282,3 +282,23 @@ src/worker/imap/live_sweep_tests.rs
 src/worker/imap/send.rs
 src/contacts/import_tests.rs
 src/calendar/eds_cal.rs
+
+# Hylki 2.0 (#2767): files the sync modifies for the first time. Ratchet
+# counts #[allow] and #[ignore], so the fork's lint exceptions use #[expect]
+# and the live tests are behind the live-tests feature. Drop each once
+# upstream does the same.
+src/app/empty_count.rs
+src/desktop/sound.rs
+src/ui/accounts/shared.rs
+src/ui/calendar_page/data.rs
+src/ui/calendar_page/editor.rs
+src/ui/calendar_page/grid_draw.rs
+src/ui/calendar_page/month.rs
+src/ui/calendar_page/paint.rs
+src/ui/compose/pgp_check.rs
+src/ui/compose/subject_check.rs
+src/ui/contacts_page/move_dialog.rs
+src/ui/dialog.rs
+src/ui/message_view/tests/wrapper.rs
+src/ui/sidebar/unified_ring.rs
+src/ui/sidebar/widgets.rs

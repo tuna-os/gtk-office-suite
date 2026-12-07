@@ -51,7 +51,7 @@ impl ContactsPage {
 
     /// Ask which book the people at `people` go to, and move them there
     /// once one is picked and Move pressed.
-    #[allow(deprecated)] // adw::MessageDialog, as the page's other questions
+    #[expect(deprecated)] // adw::MessageDialog, as the page's other questions
     pub(super) fn on_move_dialog(
         &mut self,
         widgets: &mut ContactsPageWidgets,

@@ -239,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs an audio output"]
+    #[cfg(feature = "live-tests")]
     fn plays_a_built_in_sound() {
         let bytes = glib::Bytes::from_static(include_bytes!(concat!(
             env!("OUT_DIR"),

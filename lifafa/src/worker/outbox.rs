@@ -352,7 +352,7 @@ pub(crate) fn keep_after_stop(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn hold(
     cache: &Cache,
     account_id: u32,

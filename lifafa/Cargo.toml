@@ -19,6 +19,10 @@ homepage = "https://hylki.hyprlab.co"
 # with the stable install instead of setting everything up twice.
 beta = []
 
+# Tests that need a real mail account, a sealed EDS rig, a display or an
+# audio output. They are compiled only on demand, never run by default.
+live-tests = []
+
 [dependencies]
 # The office suite's shared GTK pieces (INTEGRATION-PLAN C1, C5): Lifafa is on
 # the suite's gtk4 0.11 and libadwaita 0.9, so it links the same code rather

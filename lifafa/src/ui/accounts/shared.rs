@@ -17,7 +17,7 @@ pub(super) fn owners(accounts: &[AccountConfig]) -> Vec<&AccountConfig> {
 impl AccountsWindow {
     /// Ask for the mailbox's address, and with more than one Microsoft 365
     /// account, which one opens it.
-    #[allow(deprecated)] // adw::MessageDialog, see crate::ui::dialog
+    #[expect(deprecated)] // adw::MessageDialog, see crate::ui::dialog
     pub(super) fn on_add_shared_prompt(&self, sender: ComponentSender<Self>, root: &adw::Bin) {
         let owners: Vec<String> = owners(&self.accounts)
             .iter()

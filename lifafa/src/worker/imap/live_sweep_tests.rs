@@ -1,4 +1,8 @@
-//! A sweeping change against a real server, ignored by default.
+//! A sweeping change against a real server, built only with the
+//! `live-tests` feature.
+//!
+//! Run it by hand with `--features live-tests` and the account in the
+//! environment.
 
 use std::time::Instant;
 
@@ -11,7 +15,7 @@ use crate::worker::test_support::sample_account;
 /// thousands of unread messages: chunks of 500 mark every one of them read
 /// and back, each chunk in one silent STORE.
 #[test]
-#[ignore = "needs IMAP_LIVE and IMAP_LIVE_FOLDER (a live IMAP account); run by hand"]
+#[cfg(feature = "live-tests")]
 fn live_a_sweep_marks_a_big_folder_in_chunks() {
     let (Ok(spec), Ok(folder)) = (
         std::env::var("IMAP_LIVE"),

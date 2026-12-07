@@ -41,7 +41,7 @@ fn wall_local(w: NaiveDateTime) -> chrono::DateTime<Local> {
 
 /// Open the editor over `parent`. `calendars` are those that take a new
 /// event; `calendar` is where this one is. `existing` puts Delete in it.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn open(
     parent: &impl IsA<gtk::Widget>,
     draft: Draft,

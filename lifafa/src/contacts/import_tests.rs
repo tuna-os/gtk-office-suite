@@ -3,8 +3,9 @@ use super::*;
 /// IMPORT_LIVE=<csv>: import the file twice into the first writable EDS
 /// book and into the Hylki book, and check the second import only
 /// updates. For the sealed EDS rig (temp/eds-rig), never a real session.
+/// Build with the `live-tests` feature to run it.
 #[test]
-#[ignore = "needs IMPORT_LIVE on the sealed EDS rig; run by hand"]
+#[cfg(feature = "live-tests")]
 fn live_import() {
     let Ok(csv) = std::env::var("IMPORT_LIVE") else {
         return;

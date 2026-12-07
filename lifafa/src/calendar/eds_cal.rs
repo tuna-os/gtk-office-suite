@@ -420,9 +420,10 @@ mod tests {
     /// Every write path against a real EDS: a new calendar, a series, one
     /// occurrence moved, one removed, the rest split off, all removed, the
     /// calendar's color and name, a subscription. Only in the sealed rig
-    /// (`HYLKI_CAL_RIG=1`), never on a real session.
+    /// (`HYLKI_CAL_RIG=1`), never on a real session. Build with the
+    /// `live-tests` feature to run it.
     #[test]
-    #[ignore = "needs HYLKI_CAL_RIG (the sealed EDS rig); run by hand"]
+    #[cfg(feature = "live-tests")]
     fn live_rig_round_trip() {
         if std::env::var("HYLKI_CAL_RIG").is_err() {
             return;
@@ -524,9 +525,9 @@ mod tests {
     /// A subscription behind a password, against a feed served with Basic
     /// auth in the sealed rig: `HYLKI_WEBCAL_RIG` is the feed's address with
     /// the user and password in it, `HYLKI_WEBCAL_BAD` the same with a
-    /// wrong password.
+    /// wrong password. Build with the `live-tests` feature to run it.
     #[test]
-    #[ignore = "needs HYLKI_WEBCAL_RIG (a password-protected feed on the sealed rig); run by hand"]
+    #[cfg(feature = "live-tests")]
     fn live_rig_webcal_password() {
         let Ok(url) = std::env::var("HYLKI_WEBCAL_RIG") else {
             return;
