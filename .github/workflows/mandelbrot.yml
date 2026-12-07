@@ -127,7 +127,7 @@ jobs:
         with:
           persist-credentials: false
       - name: cargo deny check (mandelbrot/Cargo.lock)
-        uses: EmbarkStudios/cargo-deny-action@v2.1.4
+        uses: EmbarkStudios/cargo-deny-action@v2.1.5
         with:
           manifest-path: mandelbrot/Cargo.toml
           command: check
