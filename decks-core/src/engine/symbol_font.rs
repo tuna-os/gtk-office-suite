@@ -99,4 +99,109 @@ mod tests {
         assert_eq!(unicode_bullet(Some("Wingdings"), "A"), None);
         assert_eq!(unicode_bullet(Some("Wingdings"), "ab"), None);
     }
+
+    #[test]
+    fn every_mapped_wingdings_bullet_resolves() {
+        // One case per arm of `wingdings()`: each mapping is the glyph the
+        // deck draws, and an unasserted arm is how a wrong glyph ships
+        // behind green tests.
+        let cases: &[(u32, &str)] = &[
+            (0x46, "\u{261E}"),
+            (0x4A, "\u{263A}"),
+            (0x6C, "\u{25CF}"),
+            (0x6D, "\u{274D}"),
+            (0x6E, "\u{25A0}"),
+            (0x6F, "\u{25A1}"),
+            (0x70, "\u{25A2}"),
+            (0x71, "\u{2751}"),
+            (0x72, "\u{2752}"),
+            (0x73, "\u{2B27}"),
+            (0x74, "\u{29EB}"),
+            (0x75, "\u{25C6}"),
+            (0x76, "\u{2756}"),
+            (0x77, "\u{2B25}"),
+            (0x9F, "\u{2022}"),
+            (0xA7, "\u{25AA}"),
+            (0xA8, "\u{25FB}"),
+            (0xD8, "\u{27A2}"),
+            (0xE0, "\u{2192}"),
+            (0xE8, "\u{2794}"),
+            (0xF0, "\u{21E8}"),
+            (0xFB, "\u{2718}"),
+            (0xFC, "\u{2714}"),
+            (0xFE, "\u{2611}"),
+        ];
+        for (code, glyph) in cases {
+            let ch = char::from_u32(*code).expect("mapped code is a char");
+            assert_eq!(
+                unicode_bullet(Some("Wingdings"), &ch.to_string()),
+                Some(*glyph),
+                "Wingdings U+{code:04X}",
+            );
+        }
+    }
+
+    #[test]
+    fn wingdings_2_and_symbol_tables_resolve_fully() {
+        let wingdings_2: &[(u32, &str)] =
+            &[(0x97, "\u{25CF}"), (0x98, "\u{2B24}"), (0x9F, "\u{2B1D}")];
+        for (code, glyph) in wingdings_2 {
+            let ch = char::from_u32(*code).expect("mapped code is a char");
+            assert_eq!(
+                unicode_bullet(Some("Wingdings 2"), &ch.to_string()),
+                Some(*glyph),
+                "Wingdings 2 U+{code:04X}",
+            );
+        }
+        assert_eq!(unicode_bullet(Some("Wingdings 2"), "A"), None);
+
+        let symbol: &[(u32, &str)] = &[
+            (0xB7, "\u{2022}"),
+            (0xA8, "\u{2666}"),
+            (0xAE, "\u{2192}"),
+            (0xD8, "\u{00AC}"),
+        ];
+        for (code, glyph) in symbol {
+            let ch = char::from_u32(*code).expect("mapped code is a char");
+            assert_eq!(
+                unicode_bullet(Some("Symbol"), &ch.to_string()),
+                Some(*glyph),
+                "Symbol U+{code:04X}",
+            );
+        }
+        assert_eq!(unicode_bullet(Some("Symbol"), "A"), None);
+    }
+
+    #[test]
+    fn guards_reject_what_no_table_maps() {
+        assert_eq!(unicode_bullet(Some(""), "§"), None, "empty font");
+        assert_eq!(unicode_bullet(Some("   "), "§"), None, "blank font");
+        assert_eq!(unicode_bullet(Some("Webdings"), "§"), None, "unknown font");
+        assert_eq!(
+            unicode_bullet(Some("  WINGDINGS  "), "§"),
+            Some("\u{25AA}"),
+            "font matches after trim and lowercase",
+        );
+        assert_eq!(unicode_bullet(Some("Wingdings"), ""), None, "empty bullet");
+        assert_eq!(
+            unicode_bullet(Some("Wingdings"), "\u{F0A7}x"),
+            None,
+            "private-use form must still be one character",
+        );
+        assert_eq!(
+            unicode_bullet(Some("Wingdings"), "\u{1F}"),
+            None,
+            "below the mapped range",
+        );
+        assert_eq!(
+            unicode_bullet(Some("Wingdings"), "\u{100}"),
+            None,
+            "above Latin-1, below the private-use range",
+        );
+        assert_eq!(
+            unicode_bullet(Some("Wingdings"), "\u{F041}"),
+            None,
+            "private-use form of an unmapped code is still unmapped",
+        );
+    }
 }
