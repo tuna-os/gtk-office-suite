@@ -6,9 +6,9 @@
 
 use super::bridge::{parse_bridge, Bridge};
 use super::chrome::ClassRules;
-use super::links::{is_launchable_uri, link_destination, CLICK_LINK_PROBE};
+use super::links::{is_launchable_uri, link_destination, CLICK_IMAGE_PROBE, CLICK_LINK_PROBE};
 use super::menu::{menu_lookup, menu_skipped, MenuHit};
-use super::types::MessageViewInput;
+use super::types::{ChipAction, MessageViewInput};
 use super::MessageView;
 use adw::prelude::*;
 use relm4::prelude::*;
@@ -67,6 +67,7 @@ impl MessageView {
             no_autoread: std::collections::HashSet::new(),
             reader_style: crate::config::ReaderStyle::NONE,
             sender_style: std::collections::HashSet::new(),
+            plain_text: std::collections::HashMap::new(),
             reader_mode: false,
             reader_switch_shown: true,
             theme_switch_shown: false,
@@ -101,6 +102,9 @@ impl MessageView {
             loading: false,
             webview_ready: false,
             find_open: false,
+            source: None,
+            source_view: crate::ui::source_find::source_view(),
+            source_find: Default::default(),
             under_split: false,
             find_matches: None,
             find_entry: None,
@@ -121,6 +125,7 @@ impl MessageView {
             fold_messages: crate::config::FoldMessages::Never,
             fold_preview_lines: 1,
             painted_hidden: false,
+            web_released: false,
             scroll_owed: false,
             sent: std::collections::HashSet::new(),
             folds: std::collections::HashMap::new(),
@@ -151,8 +156,15 @@ impl MessageView {
         // in the first message that has one, once, a few seconds after a
         // conversation is in, and logs what the click landed on. Exercises
         // the whole link path (frame → policy decision → launcher, #202)
-        // without a pointer.
-        let click_link = std::env::var("HYLKI_SHOWCASE_CLICK_LINK").is_ok();
+        // without a pointer. HYLKI_SHOWCASE_CLICK_IMAGE=1 clicks the first
+        // picture instead (frame → bridge → lightbox).
+        let click_image = std::env::var("HYLKI_SHOWCASE_CLICK_IMAGE").is_ok();
+        let click_link = click_image || std::env::var("HYLKI_SHOWCASE_CLICK_LINK").is_ok();
+        let probe = if click_image {
+            CLICK_IMAGE_PROBE
+        } else {
+            CLICK_LINK_PROBE
+        };
         let clicked = std::rc::Rc::new(std::cell::Cell::new(false));
         // Bumped per load, so the backstop of a page already replaced can't
         // say the next one is ready (and lift its still) before it is.
@@ -176,19 +188,25 @@ impl MessageView {
                 if click_link && !clicked.get() {
                     let view = view.clone();
                     let clicked = clicked.clone();
+                    let shown = ready_sender.clone();
                     gtk::glib::timeout_add_local_once(
                         std::time::Duration::from_secs(4),
                         move || {
                             view.evaluate_javascript(
-                                CLICK_LINK_PROBE,
+                                probe,
                                 None,
                                 None,
                                 None::<&gtk::gio::Cancellable>,
                                 move |r| match r {
                                     Ok(v) => {
                                         let text = v.to_str().to_string();
-                                        if text.starts_with("clicked") {
+                                        if let Some(rest) = text.strip_prefix("clicked ") {
                                             clicked.set(true);
+                                            if click_image {
+                                                shown.input_sender().emit(
+                                                    MessageViewInput::ShowImage(rest.to_string()),
+                                                );
+                                            }
                                         }
                                         tracing::info!("showcase: click-link probe: {text}");
                                     }
@@ -218,7 +236,10 @@ impl MessageView {
         {
             let point = std::rc::Rc::new(std::cell::Cell::new((0.0f64, 0.0f64)));
             let click = gtk::GestureClick::new();
-            click.set_button(3);
+            // Every press, a touch's too: WebKit opens the same menu on a
+            // touch held on the page (#728), and the card is found from
+            // where it began.
+            click.set_button(0);
             click.set_propagation_phase(gtk::PropagationPhase::Capture);
             {
                 let point = point.clone();
@@ -247,6 +268,7 @@ impl MessageView {
                     translate: None,
                     folds: None,
                     sender_style: None,
+                    plain_text: None,
                 };
                 let selected = hit.context_is_selection();
                 let (x, y) = point.get();
@@ -286,10 +308,39 @@ impl MessageView {
     pub(super) fn watch_bridge(&self, sender: &ComponentSender<Self>) {
         // Everything the page posts to the `hylki` handler (see bridge.rs).
         if let Some(ucm) = self.webview.user_content_manager() {
+            // The time of the last Space, for a chip's preview (#625): the
+            // page's own event times are not the display's, and the
+            // previewer's focus token wants the display's.
+            let space_time = std::rc::Rc::new(std::cell::Cell::new(gtk::gdk::CURRENT_TIME));
+            let key = gtk::EventControllerKey::new();
+            key.set_propagation_phase(gtk::PropagationPhase::Capture);
+            {
+                let space_time = space_time.clone();
+                key.connect_key_pressed(move |key, keyval, _, _| {
+                    if matches!(keyval, gtk::gdk::Key::space | gtk::gdk::Key::KP_Space) {
+                        space_time.set(key.current_event_time());
+                    }
+                    gtk::glib::Propagation::Proceed
+                });
+            }
+            self.webview.add_controller(key);
             let open_sender = sender.clone();
             ucm.connect_script_message_received(
                 Some("hylki"),
                 move |_ucm, value| match parse_bridge(&value.to_str()) {
+                    Some(Bridge::Input(MessageViewInput::AttachmentAction {
+                        account_id,
+                        id,
+                        index,
+                        action: ChipAction::Preview(_),
+                    })) => open_sender
+                        .input_sender()
+                        .emit(MessageViewInput::AttachmentAction {
+                            account_id,
+                            id,
+                            index,
+                            action: ChipAction::Preview(space_time.get()),
+                        }),
                     Some(Bridge::Input(input)) => open_sender.input_sender().emit(input),
                     Some(Bridge::Clipboard(text)) => {
                         if let Some(display) = gtk::gdk::Display::default() {

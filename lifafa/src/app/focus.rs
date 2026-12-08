@@ -4,7 +4,6 @@ use adw::prelude::*;
 use relm4::prelude::*;
 
 use crate::config;
-use crate::ui::contacts_page::ContactsPageInput;
 use crate::ui::message_list::MessageListInput;
 use crate::ui::message_view::MessageViewInput;
 use crate::ui::message_window::MessageWindowInput;
@@ -49,13 +48,6 @@ impl AppModel {
                         .set_visible(self.reader_overflow_wanted());
                 }
             }
-            if changed(F::HideAccounts) || changed(F::FoldUnified) {
-                self.sidebars_emit(SidebarInput::SetFocus {
-                    hide_accounts: focus.active(F::HideAccounts),
-                    fold_unified: focus.active(F::FoldUnified),
-                    animate: true,
-                });
-            }
             // Each of these changes nothing when its value did not.
             self.push_list_look(true);
             self.push_single_line();
@@ -64,9 +56,6 @@ impl AppModel {
             self.message_list
                 .emit(MessageListInput::SetPillsBelow(self.list_pills_below_now()));
             self.sidebars_emit(SidebarInput::SetAttachmentsRow(self.attachments_row_now()));
-            self.contacts_page.emit(ContactsPageInput::SetBookPicker(
-                !self.contacts_placement_now().shown(),
-            ));
             let rail_moved = self.rail_wanted() != rail_before;
             if rail_moved || self.sidebar_shape() != shape_before {
                 // The dots (or counts) are drawn with the rows, so the
@@ -78,6 +67,9 @@ impl AppModel {
             }
             if prev.enabled != focus.enabled || changed(F::ReaderView) {
                 self.push_reader_focus();
+            }
+            if prev.enabled != focus.enabled {
+                self.sync_focus_title();
             }
         }
         // The menu's check item and Settings stay in step wherever the

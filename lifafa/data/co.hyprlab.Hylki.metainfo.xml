@@ -11,15 +11,14 @@
   <project_license>AGPL-3.0-or-later</project_license>
 
   <name>Hylki</name>
-  <summary>A fast, GNOME-native email client, built with Rust and libadwaita. Open source and private by default.</summary>
+  <summary>A GNOME-native email client built with Rust and libadwaita.</summary>
 
   <description>
     <p>
-      Hylki is a desktop email client for GNOME on Wayland, written in Rust with
-      libadwaita. Your mail and credentials stay on your machine, remote content
-      is blocked until you allow it, and there is no telemetry. It works with
-      IMAP, POP3, JMAP and Microsoft 365, and with any server from iCloud to
-      Proton Bridge to a Stalwart of your own.
+      Hylki is an email client for the Linux desktop made to fit in with GNOME.
+      It sends no telemetry or analytics. It is free software built to be both
+      feature rich and beautiful. It works with IMAP, POP3, JMAP and Microsoft
+      365 accounts as well as iCloud, Gmail and Proton Bridge.
     </p>
     <p>Accounts and mail:</p>
     <ul>
@@ -32,7 +31,7 @@
     <ul>
       <li>Rich text, Markdown, HTML or plain text, with HTML signatures, inline images, spell check and undo</li>
       <li>Drafts, quote folding, split replies, and forwarding that keeps the attachments</li>
-      <li>Large files uploaded to your own Nextcloud, OneDrive, Dropbox or Seafile; a Send with Hylki entry in GNOME Files</li>
+      <li>Large files uploaded to your own Nextcloud, OneDrive, Dropbox or Seafile; a “Send with Hylki” entry in GNOME Files</li>
     </ul>
     <p>Reading:</p>
     <ul>
@@ -74,6 +73,56 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="2.0.0" date="2026-12-04">
+      <description>
+        <p>The account rail becomes the sidebar's layout, with a Classic layout switch. A calendar beside the mail with CalDAV accounts, a one-pane layout for phones, verification codes with Copy Code, mbox files, plain text in the reader, conversation rows that name everyone who wrote, message totals in the sidebar, and the Danish translation.</p>
+      </description>
+    </release>
+    <release version="1.50.1" date="2026-11-27">
+      <description>
+        <p>Mail in Sent leads with its recipients, the reader's web process ends when the window is hidden, popover and window edges blend at a fractional scale, and the Italian translation is updated.</p>
+      </description>
+    </release>
+    <release version="1.50.0" date="2026-11-26">
+      <description>
+        <p>S/MIME signing, Microsoft 365 shared mailboxes, unread counts on the Tags rows with an Untagged filter, actions under a message row on hover, pictures in a message opened in the lightbox, a choice of where a search starts, the sender's face on notifications, the address behind a Duck Address, crash reports, contacts picked from the mail or imported from Thunderbird, a shorter right-click menu and plainer interface text throughout.</p>
+      </description>
+    </release>
+    <release version="1.49.2" date="2026-11-23">
+      <description>
+        <p>The window appears when Hylki starts in All Inboxes.</p>
+      </description>
+    </release>
+    <release version="1.49.1" date="2026-11-22">
+      <description>
+        <p>A message stays in the Outbox until the server takes it, the window opens when GNOME Online Accounts or the desktop portal does not answer, m toggles a whole conversation and Fetch the sender's key asks WKD and keys.openpgp.org.</p>
+      </description>
+    </release>
+    <release version="1.49.0" date="2026-11-19">
+      <description>
+        <p>Autocrypt, the message source in the reader with find, contacts imported from CSV files, events and tasks made from selected text, smart folders with negative and Gmail label conditions, a send log with Undo after Discard, a Light / Dark Mode switch in the composer and plain text sent wrapped as format=flowed.</p>
+      </description>
+    </release>
+    <release version="1.48.4" date="2026-11-17">
+      <description>
+        <p>Sending a message no longer runs the system out of memory on the NVIDIA driver.</p>
+      </description>
+    </release>
+    <release version="1.48.3" date="2026-11-16">
+      <description>
+        <p>Contacts moved to a Nextcloud address book leave the Hylki book, shared mailboxes nest under their parents in the Folders tree and address book names show whole in their dropdowns.</p>
+      </description>
+    </release>
+    <release version="1.48.2" date="2026-11-15">
+      <description>
+        <p>Signed mail sent through a Microsoft Exchange server keeps a valid signature, and the composer no longer flickers on NVIDIA.</p>
+      </description>
+    </release>
+    <release version="1.48.1" date="2026-11-13">
+      <description>
+        <p>The app no longer closes after a new-mail sound. Addresses in plain-text mail are links, Nextcloud contact groups work, a message opened from a file can be saved and attachment icons follow the theme.</p>
+      </description>
+    </release>
     <release version="1.48.0" date="2026-11-12">
       <description>
         <p>AI agents that reach your mail over MCP as far as you allow, an encrypted mail cache, templates inserted from the composer, attachment previews in the GNOME file previewer, a sort kept for each folder, trackers taken off links and a narrower window.</p>

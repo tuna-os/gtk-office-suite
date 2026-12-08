@@ -10,7 +10,6 @@ use crate::i18n::{i18n, i18n_f};
 use crate::models::{FolderKind, Message};
 use crate::ui::message_list::{MessageListInput, SearchScope};
 use crate::ui::message_view::MessageViewInput;
-use crate::ui::sidebar::SidebarInput;
 
 use super::demo::demo_mode;
 use super::model::AppModel;
@@ -21,16 +20,31 @@ pub(super) const SMART_VIEW_LIMIT: usize = 5000;
 
 /// What a smart folder's conditions need besides the message itself, made
 /// on the main thread and taken to the one that reads the index.
-struct SmartContext {
+pub(super) struct SmartContext {
     /// The tags' keywords, lower case.
     tags: Vec<String>,
     /// The tags themselves, for the Gmail labels that stand for them (#374).
     tag_list: Vec<config::Tag>,
     contacts: Option<std::sync::Arc<std::collections::HashSet<String>>>,
+    /// The Gmail folders that are labels, by account and path. A copy's
+    /// stored labels leave out the folder it sits in, so without these
+    /// "not tagged Work" would keep the copy filed under Work (#639).
+    label_folders: std::collections::HashSet<(u32, String)>,
 }
 
 impl SmartContext {
-    pub(super) fn matches(&self, folder: &config::SmartFolder, m: &Message) -> bool {
+    /// Whether `folder` keeps `m`, the copy of it cached in `path`.
+    pub(super) fn matches(&self, folder: &config::SmartFolder, path: &str, m: &Message) -> bool {
+        let labels: std::borrow::Cow<[String]> = if self
+            .label_folders
+            .contains(&(m.account_id, path.to_string()))
+        {
+            let mut l = m.labels.clone();
+            l.push(path.to_string());
+            l.into()
+        } else {
+            m.labels.as_slice().into()
+        };
         let recipients = [m.to.as_str(), m.cc.as_str()]
             .into_iter()
             .filter(|s| !s.trim().is_empty())
@@ -54,10 +68,18 @@ impl SmartContext {
             starred: m.starred,
             unread: m.unread,
             attachment: m.has_attachment,
-            keywords: &m.tag_keywords(&self.tag_list),
+            keywords: &m.tag_keywords_with(&labels, &self.tag_list),
             tags: &self.tags,
+            labels: &labels,
         })
     }
+}
+
+/// Whether a Gmail folder is one of Gmail's own, under `[Gmail]` (or
+/// `[Google Mail]` where Google has that name).
+fn gmail_system(path: &str) -> bool {
+    let root = path.split('/').next().unwrap_or(path);
+    root.eq_ignore_ascii_case("[Gmail]") || root.eq_ignore_ascii_case("[Google Mail]")
 }
 
 /// Where a smart folder looks: per account, the folders it is held to
@@ -73,8 +95,7 @@ impl AppModel {
     /// Switches to a view the index assembles, a tag (`tag_view`) or a
     /// smart folder (`smart_view`): no folder selected, the reader blank,
     /// the list reset to a colorized view whose rows cannot be restored,
-    /// junked or edited as drafts. Recipients are named in a smart folder
-    /// held to Sent, as Sent does; a tag view never is.
+    /// junked or edited as drafts.
     pub(super) fn enter_index_view(
         &mut self,
         sel: crate::ui::sidebar::Sel,
@@ -85,6 +106,7 @@ impl AppModel {
         self.mirror_selection(sel);
         self.leave_gallery();
         self.showing_contacts = false;
+        self.showing_calendar = false;
         self.showing_outbox = false;
         self.unified = false;
         self.selected = None;
@@ -98,14 +120,7 @@ impl AppModel {
             .emit(MessageListInput::SetScope(SearchScope::ThisFolder));
         self.message_list.emit(MessageListInput::SetColorize(true));
         // A tag view narrowed to one account searches that account.
-        self.message_list.emit(MessageListInput::SetSearchAccount(
-            self.tag_view.as_ref().and_then(|(account, _)| *account),
-        ));
-        let sent = self
-            .open_smart_folder()
-            .is_some_and(|f| f.folder == Some(config::SmartFolderKind::Sent));
-        self.message_list
-            .emit(MessageListInput::SetShowRecipient(sent));
+        self.set_search_account(self.tag_view.as_ref().and_then(|(account, _)| *account));
         self.message_list
             .emit(MessageListInput::SetRestorable(false));
         self.message_list.emit(MessageListInput::SetInJunk(false));
@@ -116,14 +131,15 @@ impl AppModel {
 
     /// Where a smart folder (#417) looks, per account: the folders it is
     /// held to (`None` for all) and the ones it leaves out. One account
-    /// when it names one, else every account in the unified section; one
-    /// kind of folder when it names one, else all but Trash and Junk.
+    /// when it names one, else every account in the unified section (all of
+    /// them when none is, #714); one kind of folder when it names one, else
+    /// all but Trash and Junk.
     pub(super) fn smart_scope(&self, f: &config::SmartFolder) -> SmartScope {
         self.accounts
             .iter()
             .filter(|a| {
                 if f.account_email.is_empty() {
-                    self.in_unified(a.id)
+                    self.in_every_account_view(a.id)
                 } else {
                     a.email.eq_ignore_ascii_case(&f.account_email)
                 }
@@ -147,7 +163,7 @@ impl AppModel {
 
     /// What a smart folder's matcher needs from here, to take to a thread:
     /// the tags' keywords, and the address books when a condition asks.
-    fn smart_context(&self, f: &config::SmartFolder) -> SmartContext {
+    pub(super) fn smart_context(&self, f: &config::SmartFolder) -> SmartContext {
         SmartContext {
             tags: self.tags.iter().map(|t| t.keyword.to_lowercase()).collect(),
             tag_list: self.tags.clone(),
@@ -156,6 +172,19 @@ impl AppModel {
             } else {
                 None
             },
+            label_folders: self
+                .folders
+                .iter()
+                .filter(|(account_id, _)| self.gmail_labels(**account_id))
+                .flat_map(|(account_id, folders)| {
+                    // Gmail's own folders under [Gmail] are system labels,
+                    // which the stored labels leave out too.
+                    folders
+                        .iter()
+                        .filter(|x| x.kind == FolderKind::Custom && !gmail_system(&x.path))
+                        .map(|x| (*account_id, x.path.clone()))
+                })
+                .collect(),
         }
     }
 
@@ -212,7 +241,7 @@ impl AppModel {
                         &exclude,
                         folder.prefilter(),
                         SMART_VIEW_LIMIT,
-                        |m| ctx.matches(&folder, m),
+                        |path, m| ctx.matches(&folder, path, m),
                     );
                     rows.extend(found.into_iter().map(|(path, m)| (account_id, path, m)));
                 }
@@ -266,7 +295,12 @@ impl AppModel {
                         continue;
                     }
                     if let Some(messages) = self.message_cache.get(&(account_id, f.id)) {
-                        out.extend(messages.iter().filter(|m| ctx.matches(folder, m)).cloned());
+                        out.extend(
+                            messages
+                                .iter()
+                                .filter(|m| ctx.matches(folder, &f.path, m))
+                                .cloned(),
+                        );
                     }
                 }
             }
@@ -275,10 +309,10 @@ impl AppModel {
         out
     }
 
-    /// Count the smart folders' unread mail a few seconds from now, once for
-    /// however many syncs land meanwhile.
+    /// Count the smart folders' and the tag rows' unread mail a few seconds
+    /// from now, once for however many syncs land meanwhile.
     pub(super) fn schedule_smart_counts(&mut self, sender: &ComponentSender<Self>) {
-        if self.smart_folders.is_empty() || self.smart_counts_due {
+        if (self.smart_folders.is_empty() && self.tags.is_empty()) || self.smart_counts_due {
             return;
         }
         self.smart_counts_due = true;
@@ -286,8 +320,8 @@ impl AppModel {
         gtk::glib::timeout_add_seconds_local_once(3, move || s.input(AppMsg::CountSmartFolders));
     }
 
-    /// Each smart folder's unread mail for its sidebar row, read off the
-    /// main thread: only the unread rows are looked at.
+    /// Each smart folder's and each tag row's unread mail for the sidebar,
+    /// read off the main thread: only the unread rows are looked at.
     fn count_smart_folders(&mut self, sender: &ComponentSender<Self>) {
         if self.smart_counts_running {
             // A count in flight answers for what it read; this one comes
@@ -313,14 +347,18 @@ impl AppModel {
                     (f.id.clone(), n)
                 })
                 .collect();
-            sender.input(AppMsg::SmartCounts(counts));
+            sender.input(AppMsg::SmartCounts(counts, self.demo_tag_counts()));
             return;
         }
         self.smart_counts_running = true;
+        self.view_recount_started();
+        let tag_job = self.tag_count_job();
         let s = sender.clone();
         std::thread::spawn(move || {
             let mut counts: HashMap<String, u32> = HashMap::new();
+            let mut tags = crate::ui::sidebar::TagUnread::new();
             if let Ok(cache) = crate::cache::Cache::open() {
+                tags = tag_job.run(&cache);
                 for (folder, scope, ctx) in jobs {
                     let mut pre = folder.prefilter();
                     // Read mail is never counted, so a folder of read mail
@@ -340,7 +378,7 @@ impl AppModel {
                             &exclude,
                             pre,
                             usize::MAX,
-                            |m| ctx.matches(&folder, m),
+                            |path, m| ctx.matches(&folder, path, m),
                         ) {
                             if m.message_id.is_empty() || seen.insert((account_id, m.message_id)) {
                                 n += 1;
@@ -350,7 +388,7 @@ impl AppModel {
                     counts.insert(folder.id, n);
                 }
             }
-            s.input(AppMsg::SmartCounts(counts));
+            s.input(AppMsg::SmartCounts(counts, tags));
         });
     }
 
@@ -363,7 +401,7 @@ impl AppModel {
         let dialog = adw::AlertDialog::new(
             Some(&i18n_f("Delete “{name}”?", &[("name", &folder.name)])),
             Some(&i18n(
-                "The smart folder goes from the sidebar. The mail it shows stays where it is.",
+                "The smart folder is removed from the sidebar. The mail it shows stays where it is.",
             )),
         );
         dialog.add_response("cancel", &i18n("Cancel"));
@@ -427,9 +465,9 @@ impl AppModel {
                 self.count_smart_folders(&sender);
             }
 
-            AppMsg::SmartCounts(counts) => {
+            AppMsg::SmartCounts(counts, tags) => {
                 self.smart_counts_running = false;
-                self.sidebars_emit(SidebarInput::SetSmartUnread(counts));
+                self.view_recount_done(counts, tags);
             }
 
             AppMsg::SetSmartFolders(folders) => {
@@ -470,6 +508,7 @@ mod tests {
             tags: Vec::new(),
             tag_list: Vec::new(),
             contacts: None,
+            label_folders: Default::default(),
         };
         let folder = |field, value: &str| SmartFolder {
             id: "s".into(),
@@ -481,14 +520,15 @@ mod tests {
                 field,
                 matcher: FilterMatch::Contains,
                 value: value.into(),
+                not: false,
             }],
         };
         let mut m = msg(1, 1, 1);
         m.cc = "carol@x".into();
         m.preview = "quarterly numbers".into();
-        assert!(ctx.matches(&folder(SmartField::Recipients, "carol"), &m));
-        assert!(ctx.matches(&folder(SmartField::Body, "quarterly"), &m));
+        assert!(ctx.matches(&folder(SmartField::Recipients, "carol"), "INBOX", &m));
+        assert!(ctx.matches(&folder(SmartField::Body, "quarterly"), "INBOX", &m));
         m.body = "something else".into();
-        assert!(!ctx.matches(&folder(SmartField::Body, "quarterly"), &m));
+        assert!(!ctx.matches(&folder(SmartField::Body, "quarterly"), "INBOX", &m));
     }
 }

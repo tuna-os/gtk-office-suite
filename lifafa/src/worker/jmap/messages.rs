@@ -94,12 +94,8 @@ pub(super) fn jmap_message(
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .map(|dt| dt.timestamp())
         .unwrap_or(0);
-    let preview: String = v["preview"]
-        .as_str()
-        .unwrap_or("")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    // The server builds this from the text part, entities and all (#683).
+    let preview: String = crate::mail::preview_text::one_line(v["preview"].as_str().unwrap_or(""))
         .chars()
         .take(200)
         .collect();
@@ -116,6 +112,8 @@ pub(super) fn jmap_message(
     } else {
         reply_to
     };
+    let reply_to_name =
+        crate::worker::headers::reply_to_display_name(&reply_to, v["replyTo"][0]["name"].as_str());
     let keywords = v["keywords"].as_object();
     let has = |k: &str| {
         keywords
@@ -148,6 +146,7 @@ pub(super) fn jmap_message(
         from_name: from["name"].as_str().unwrap_or("").to_string(),
         from_addr,
         reply_to,
+        reply_to_name,
         to: jmap_addrs(&v["to"]),
         cc: jmap_addrs(&v["cc"]),
         bcc: jmap_addrs(&v["bcc"]),

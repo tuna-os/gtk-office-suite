@@ -61,6 +61,10 @@ pub(crate) struct AppModel {
     pub(super) tag_scan: Option<TagScan>,
     /// Counts scans, so a stale timeout cannot end a later one.
     pub(super) tag_scan_gen: u32,
+    /// An Empty Trash / Empty Junk waiting for its counts (#676).
+    pub(super) empty_ask: Option<super::empty_count::EmptyAsk>,
+    /// Counts those, so a stale wait cannot ask a later one.
+    pub(super) empty_ask_gen: u32,
     pub(super) config: Vec<AccountConfig>,
     /// Demo mode's stand-in account configs (the sample accounts live only
     /// at the backend): what the Accounts panel edits, kept in memory so a
@@ -137,6 +141,9 @@ pub(crate) struct AppModel {
     pub(super) merges: super::merge_send::MergeRuns,
     /// The last ticket handed to a send; 0 is never used.
     pub(super) send_ticket: u64,
+    /// When each account's worker last panicked, to stop restarting one
+    /// that keeps doing so (#684).
+    pub(super) worker_stops: HashMap<u32, Vec<std::time::Instant>>,
     /// Same idea over the contacts view's detail pane: composing from a
     /// contact slides down right there instead of yanking the mail view back.
     pub(super) contacts_compose_revealer: gtk::Revealer,
@@ -170,6 +177,11 @@ pub(crate) struct AppModel {
     pub(super) attachments: Vec<Attachment>,
     /// True while the current message's attachments are downloading.
     pub(super) attachments_loading: bool,
+    /// The messages whose attachments the reader has asked for since the
+    /// open message or conversation was selected: opening one asks from
+    /// several places (the message, its conversation, the related lookup),
+    /// and each answer otherwise came back, megabytes and all, once per ask.
+    pub(super) attachments_asked: HashSet<BodyKey>,
     /// The reader header's right-hand actions are collapsed into the overflow menu
     /// (pane squeezed under READER_ACTIONS_BREAKPOINT).
     pub(super) reader_actions_collapsed: bool,
@@ -222,6 +234,9 @@ pub(crate) struct AppModel {
     /// The one account the unified view is narrowed to: an account's row
     /// under the unified Starred row, for one with no Starred folder (#482).
     pub(super) unified_account: Option<u32>,
+    /// The view narrowed to `unified_account` is its Starred, picked from
+    /// the account's own Starred row (#482).
+    pub(super) starred_own_row: bool,
     /// (account, folder) → that folder's latest messages, for the unified
     /// view's merge.
     pub(super) unified_slices: HashMap<(u32, u32), Vec<Message>>,
@@ -291,6 +306,9 @@ pub(crate) struct AppModel {
     /// a request that had already run (#255). Filled by [`Self::send_to`],
     /// which every such request goes through.
     pub(super) pending_moves: std::cell::RefCell<HashMap<(u32, String, u32), std::time::Instant>>,
+    /// Where each of those moves takes its mail (#676), by the same key:
+    /// the destination's total shows it before the server counts it.
+    pub(super) pending_into: std::cell::RefCell<HashMap<(u32, String, u32), String>>,
     /// Messages on their way to another account (#265), by token.
     pub(super) transfers: HashMap<u64, Transfer>,
     pub(super) next_transfer: u64,
@@ -300,16 +318,24 @@ pub(crate) struct AppModel {
     /// The bytes of each message open from a file, by (account, id), kept
     /// while its window is open: Save as File, View Source and Copy To
     /// have no server to ask (#398).
-    pub(super) file_raws: HashMap<(u32, u32), Vec<u8>>,
-    /// The `ExportRaw` tokens of Save as File, with the name to offer.
-    pub(super) pending_saves: HashMap<u64, String>,
+    pub(super) file_raws: HashMap<(u32, u32), super::message_files::FileMessage>,
+    /// Mbox files open as a list of their messages, by path (#398).
+    pub(super) file_lists: super::message_files::FileLists,
+    /// Saves as File waiting on their messages, by their first `ExportRaw`
+    /// token, and every token of theirs to that one (#398).
+    pub(super) pending_saves: HashMap<u64, super::save_file::PendingSave>,
+    pub(super) save_tokens: HashMap<u64, u64>,
+    /// Show Plain Text's asks for a message's bytes (#747), by token.
+    pub(super) plain_tokens: HashMap<u64, super::plain_text::PendingPlain>,
     /// How the moves to other accounts under way are going, for the status
     /// line and the one report at the end.
     pub(super) transfer_tally: TransferTally,
     /// The account-list split view, narrowed to icon-only width when collapsed.
     pub(super) sidebar_split: Option<adw::OverlaySplitView>,
-    /// The "Hylki" title label, hidden while the sidebar is collapsed.
-    pub(super) app_title: Option<gtk::Label>,
+    /// The docked and the floating sidebar's headings (see `focus_title`);
+    /// the docked one is hidden while the sidebar is collapsed.
+    pub(super) sidebar_title: gtk::Stack,
+    pub(super) peek_title: gtk::Stack,
     /// Sidebar header. In the icon-only rail its window-control buttons are
     /// hidden so the header stops forcing a minimum width wider than the rail.
     pub(super) sidebar_header: Option<adw::HeaderBar>,
@@ -323,6 +349,9 @@ pub(crate) struct AppModel {
     /// The icon/spinner stack inside it, switched while any account syncs.
     pub(super) sidebar_refresh_stack: gtk::Stack,
     pub(super) sidebar_refresh_spinner: gtk::Spinner,
+    /// The header's column over the account rail: Refresh centred, and the
+    /// rail's dividing line carried up to the window's top edge.
+    pub(super) sidebar_rail_head: gtk::Box,
     /// Whether the sidebar is in icon-only (collapsed) mode.
     pub(super) sidebar_collapsed: bool,
     /// The narrow-window breakpoint is currently applied (window is too narrow
@@ -346,10 +375,28 @@ pub(crate) struct AppModel {
     /// the rail's right edge over the panes while the docked rail itself is
     /// never touched — not collapsed, not re-laid, not snapshotted.
     pub(super) peek_split: Option<adw::OverlaySplitView>,
+    /// The phone layout (#728).
+    pub(super) phone: super::phone::Phone,
     /// The icon/spinner stack in the peek panel's own Refresh button.
     pub(super) peek_refresh_stack: gtk::Stack,
+    /// The peek panel's header and its Refresh button, and the column over
+    /// the account rail they share, as the docked sidebar's header has.
+    pub(super) peek_header: Option<(adw::HeaderBar, gtk::Button)>,
+    pub(super) peek_rail_head: gtk::Box,
+    /// The sidebar button that rides just past the edge of a peek opened by
+    /// hovering, where the list's own button lands once the sidebar is
+    /// pinned: a click on it pins the sidebar. Over the whole window, and
+    /// how far right of the panel's edge and down it sits.
+    pub(super) peek_button: gtk::Button,
+    pub(super) peek_button_at: std::rc::Rc<std::cell::Cell<[f32; 2]>>,
+    /// Whether the open peek came from resting on a sidebar button, so the
+    /// pointer leaving it folds it away again.
+    pub(super) peek_by_hover: bool,
+    /// When the hover last floated the peek out: a click on the button as
+    /// the panel slides over it is the same wish, not a second one.
+    pub(super) peek_hover_at: Option<std::time::Instant>,
     pub(super) peek_refresh_spinner: gtk::Spinner,
-    /// Preference: hovering the icon rail opens the peek by itself.
+    /// Preference: resting on the sidebar button opens the peek by itself.
     pub(super) sidebar_hover_expand: bool,
     /// Preference: accounts, folders and sections reopen as they were left.
     pub(super) remember_sidebar: bool,
@@ -383,6 +430,14 @@ pub(crate) struct AppModel {
     /// Preference: unread counts are accented only for mail that came in
     /// since the folder was last looked at (#343).
     pub(super) seen_counts: bool,
+    /// Preference: each folder row shows how many messages it holds
+    /// (#720).
+    pub(super) message_totals: bool,
+    /// Preference: the sidebar's New Message button (#750); off, the list
+    /// header's + is always there instead.
+    pub(super) compose_button: bool,
+    /// Main menu → Layout → New Message Button, its state the preference.
+    pub(super) compose_button_action: gtk::gio::SimpleAction,
     /// Each folder's unread count when last looked at, keyed as in
     /// state.toml ("address␟path").
     pub(super) unread_seen: std::cell::RefCell<std::collections::BTreeMap<String, u32>>,
@@ -464,8 +519,13 @@ pub(crate) struct AppModel {
     pub(super) notification_content: bool,
     /// Which action buttons a new-mail notification carries (#244).
     pub(super) notification_buttons: config::NotificationButtons,
+    /// Verification codes in new mail: on or off, what a copy from the
+    /// notification does, and the senders left alone.
+    pub(super) verification_codes: config::VerificationCodes,
     /// Whether the sidebar's footer shows the "Attachments" row.
     pub(super) show_attachments: bool,
+    /// Whether the sidebar's footer shows the "Calendar" row (#715).
+    pub(super) show_calendar: bool,
     /// Whether the settings window opens on Accounts (vs Preferences).
     pub(super) settings_open_accounts: bool,
     /// The Settings category last shown this session, to reopen on.
@@ -492,15 +552,26 @@ pub(crate) struct AppModel {
     /// The sorts views keep for themselves, by `list_view_name`; any other
     /// view uses `list_sort`.
     pub(super) list_sorts: std::collections::BTreeMap<String, config::ListSort>,
+    /// The views that name the sender or the recipients against their
+    /// default, by `list_view_name` (#657).
+    pub(super) list_recipients: std::collections::BTreeMap<String, bool>,
+    /// The date sections each view keeps folded, by `list_view_name` (#659).
+    pub(super) list_folded_days: std::collections::BTreeMap<String, Vec<String>>,
     /// The list's search field stays open (#446).
     pub(super) list_search_open: bool,
     /// Contacts' search field stays open.
     pub(super) contacts_search_open: bool,
     /// Saved contacts go by their address-book names (#541).
     pub(super) contact_names: bool,
+    /// Mail is named by its Reply-To sender (#641).
+    pub(super) reply_to_sender: bool,
+    /// The addresses behind Duck Address relays are shown (#708).
+    pub(super) duck_addresses: bool,
     /// The list's search field and bulk bar open under the rows (#496).
     pub(super) list_search_bottom: bool,
     pub(super) list_bulk_bar_bottom: bool,
+    /// Where a search starts when a folder or view opens (#699).
+    pub(super) list_search_start: config::SearchStart,
     /// The widths columns were dragged to by their headings (#334).
     pub(super) list_column_widths: std::collections::HashMap<config::ListColumn, i32>,
     /// The list pane is wide enough for one line per message, which
@@ -595,21 +666,25 @@ pub(crate) struct AppModel {
     pub(super) fold_messages: config::FoldMessages,
     /// Reader always shows the recipients line under the sender.
     pub(super) always_show_recipients: bool,
+    /// Mail a little wider than the reader is fitted to it (#712).
+    pub(super) fit_wide_mail: bool,
     /// The OpenPGP chip says its verdict in words (#300).
     pub(super) pgp_labels: bool,
     /// The reader's find bar opens under the message (#392).
     pub(super) reader_find_bottom: bool,
     /// Whether the sidebar offers the unified "All Inboxes" section at all.
     pub(super) show_unified_pref: bool,
+    /// Settings → Sidebar → Unified's own switch: off, no unified section.
+    pub(super) unified_enabled: bool,
     /// Whether the collapsed "All Inboxes" row wears its total-unread chip.
     pub(super) unified_chips: config::UnifiedChips,
-    /// Where the Filters, Tags, Favorites and Contacts sections sit
-    /// (Settings → Sidebar), and how they are drawn.
-    pub(super) section_style: config::SectionStyle,
-    pub(super) filtered_placement: config::SectionPlacement,
-    pub(super) tags_placement: config::SectionPlacement,
-    pub(super) favorites_placement: config::SectionPlacement,
-    pub(super) contacts_placement: config::SectionPlacement,
+    /// Settings → Sidebar → Unified's switches for them: off, the section
+    /// is out of the sidebar wherever it is placed.
+    pub(super) favorites_enabled: bool,
+    pub(super) filters_enabled: bool,
+    pub(super) tags_enabled: bool,
+    /// Settings → Contacts' switch: off, Contacts is out of the sidebar.
+    pub(super) contacts_enabled: bool,
     /// The unified section's Starred / Sent / Drafts rows (Settings →
     /// Sidebar → Unified).
     pub(super) unified_kinds: config::UnifiedKinds,
@@ -618,6 +693,14 @@ pub(crate) struct AppModel {
     /// The main menu's "Show Accounts" check item, kept in step with the
     /// setting wherever it is changed.
     pub(super) show_accounts_action: gtk::gio::SimpleAction,
+    /// The account rail, and the check item of its opposite, Classic
+    /// Layout (Settings → Sidebar, main menu → Layout).
+    pub(super) account_rail: bool,
+    pub(super) account_rail_action: gtk::gio::SimpleAction,
+    /// Main menu → Layout's sidebar group, and which way its first item,
+    /// Collapse Sidebar or Expand Sidebar, last said the sidebar was.
+    pub(super) sidebar_section: gtk::gio::Menu,
+    pub(super) sidebar_menu_folded: Option<bool>,
     /// Focus Mode (main menu, Ctrl+Shift+F, Settings → Appearance): the
     /// master switch and the parts it strips. Applied on top of the ordinary
     /// settings, which it never changes — off, everything comes back.
@@ -696,6 +779,8 @@ pub(crate) struct AppModel {
     /// running: syncs come in bursts, and one count covers a burst.
     pub(super) smart_counts_due: bool,
     pub(super) smart_counts_running: bool,
+    /// The tag rows' and smart folders' chips, moved by marks made here.
+    pub(super) view_counts: super::view_counts::ViewCounts,
     /// When each account's keywords were last re-synced from the server
     /// (#166), so reopening a tag view within a few seconds does not scan
     /// every folder again.
@@ -759,12 +844,16 @@ pub(crate) struct AppModel {
     pub(super) card_attachments: bool,
     /// The attachment drawer beneath the reader is shown at all (#213).
     pub(super) drawer_enabled: bool,
+    /// Space sends pictures and PDFs to the file previewer too (#625).
+    pub(super) previewer_pictures: bool,
     /// Whether conversation rows may expand into their members in the list
     /// (the row keeps its chip and chevron either way).
     pub(super) thread_expansion: bool,
     /// Whether a conversation's row speaks for the newest message anywhere in
     /// the account, the replies you sent included (#236). Off by default.
     pub(super) thread_row_newest: bool,
+    /// Whether a conversation's row names everyone who wrote in it (#752).
+    pub(super) thread_senders: bool,
     /// Whether deleting a whole selected conversation asks for confirmation.
     pub(super) confirm_thread_delete: bool,
     /// Whether the current `list_selection` came from card clicks in the
@@ -774,6 +863,10 @@ pub(crate) struct AppModel {
     pub(super) selection_from_cards: bool,
     /// Message rows take a sideways swipe to archive / delete (#92).
     pub(super) swipe_enabled: bool,
+    /// Message rows show buttons under their text on hover.
+    pub(super) hover_actions: bool,
+    /// Those buttons, in order.
+    pub(super) hover_action_buttons: Vec<config::HoverAction>,
     /// The message list's swipe-gesture sides are swapped (#swipe).
     pub(super) swipe_reversed: bool,
     /// How far a trackpad two-finger swipe has to travel to fire the action
@@ -781,6 +874,8 @@ pub(crate) struct AppModel {
     pub(super) swipe_sensitivity: f64,
     /// "New message" composes inline over the reading pane (vs a window).
     pub(super) compose_inline: bool,
+    /// Compose windows are transient for the main window, so kept above it (#729).
+    pub(super) compose_window_above: bool,
     /// Reply, Reply All and Forward open in the reading pane (vs a window, #295).
     pub(super) reply_inline: bool,
     pub(super) reply_fields: bool,
@@ -797,6 +892,8 @@ pub(crate) struct AppModel {
     pub(super) compose_font_size: u32,
     /// Settings → Composing → Default zoom; 0 = the reader's (#535).
     pub(super) compose_zoom: u32,
+    /// Settings → Composing → Composer appearance (#746).
+    pub(super) composer_theme: config::MessageTheme,
     /// What a printed page carries besides the message (#359).
     pub(super) print_options: config::PrintOptions,
     /// New messages start as plain text (#180).
@@ -817,6 +914,13 @@ pub(crate) struct AppModel {
     pub(super) reply_header: String,
     /// Undo Send delay in seconds, 0 for off (#434).
     pub(super) undo_send_secs: u32,
+    /// A notice with Undo follows a discard (#678).
+    pub(super) discard_notice: bool,
+    /// Messages discarded with something written in them, newest last,
+    /// each under the key its Undo entry names (#678).
+    pub(super) discarded: Vec<(u64, crate::worker::OutgoingMessage)>,
+    /// Send asks first when the subject is empty (#726).
+    pub(super) ask_empty_subject: bool,
     /// The words that make Send ask when nothing is attached, "" for never,
     /// `None` for the default list.
     pub(super) attachment_keywords: Option<String>,
@@ -834,6 +938,8 @@ pub(crate) struct AppModel {
     /// desktop's monospace font).
     pub(super) plain_monospace: bool,
     pub(super) plain_font: String,
+    /// Mail sent with a plain-text version shows that version (#747).
+    pub(super) prefer_plain: bool,
     /// The repeating auto-fetch timer, if armed.
     pub(super) auto_fetch_source: Option<gtk::glib::SourceId>,
     /// When the last wake from sleep was handled, so the second report of
@@ -864,6 +970,24 @@ pub(crate) struct AppModel {
     pub(super) contacts_page: Controller<ContactsPage>,
     /// Whether the content area shows the contacts view.
     pub(super) showing_contacts: bool,
+    /// The calendar behind the sidebar's Calendar row (#715).
+    pub(super) calendar_page: Controller<crate::ui::calendar_page::CalendarPage>,
+    /// Whether the content area shows the calendar.
+    pub(super) showing_calendar: bool,
+    /// Whether the calendar's day panel is wanted on the window's right
+    /// (it never shows over the calendar itself).
+    pub(super) day_panel: bool,
+    /// No room for the day panel beside the panes at their floors: it
+    /// floats over them, shown only while asked for.
+    pub(super) day_panel_float: bool,
+    /// The floating day panel is out. Never saved: the docked panel's
+    /// setting is `day_panel`.
+    pub(super) day_panel_peek: bool,
+    /// The headers of the gallery and Contacts that carry the window's
+    /// controls, which go to the day panel while it shows.
+    pub(super) controls_headers: std::cell::OnceCell<Vec<adw::HeaderBar>>,
+    /// Whether the day panel has the controls, as last set.
+    pub(super) panel_controls: std::cell::Cell<Option<bool>>,
     /// True when the attachments gallery replaces the mail panes.
     pub(super) showing_gallery: bool,
     /// Whether the Outbox is showing instead of the mail panes.
@@ -912,6 +1036,8 @@ pub(crate) struct AppModel {
     pub(super) gallery_scan_left: HashMap<(u32, String), u32>,
     /// Messages popped out into their own windows, keyed by (account, message).
     pub(super) popouts: HashMap<(u32, u32), PopOut>,
+    /// Sources asked for and not here yet, with where each goes (#658).
+    pub(super) sources_wanted: Vec<((u32, u32), super::source::SourceTarget)>,
     /// The conversation currently shown in the reader (newest first), with bodies
     /// filled in as they arrive. More than one entry = conversation/thread mode.
     pub(super) current_thread: Vec<Message>,
@@ -988,6 +1114,9 @@ pub(crate) struct AppModel {
     /// The `ExportRaw` token the pending draft's bytes come back under.
     /// While it is set, the draft waits for those and not for its body.
     pub(super) pending_draft_token: Option<u64>,
+    /// An encrypted draft being decrypted before its editor opens: the
+    /// token its `DraftDecrypted` comes back under, and what to open.
+    pub(super) pending_sealed_draft: Option<(u64, Message, bool, HandOffFiles)>,
     /// Drafts and templates being fetched ahead of time, by `ExportRaw`
     /// token, so they open at once (see `draft_copies`).
     pub(super) draft_fetches: std::collections::HashMap<u64, super::draft_copies::DraftFetch>,
@@ -1024,6 +1153,9 @@ pub(crate) struct AppModel {
     /// Outstanding server-side bulk operations; while > 0 the refresh spinner
     /// spins and the status bar narrates.
     pub(super) bulk_pending: usize,
+    /// Read or star changes too big to send a message at a time, going to
+    /// the servers in chunks (see `sweep.rs`).
+    pub(super) sweeps: Vec<super::sweep::Sweep>,
     /// Ids handed to conversation messages pulled in from another folder,
     /// allocated downwards from the top of the range. A message's id is its UID,
     /// which is only unique within its own folder — and the reader keys bodies by

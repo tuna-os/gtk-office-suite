@@ -1,7 +1,14 @@
 
 (function(){
   window.__hylkiPasteOnce = null;
-  var urlRe = /((?:https?:\/\/|www\.)[^\s<>()]+[^\s<>().,;:!?'"])/gi;
+  /* Text written without spaces (Chinese, Japanese, Korean particles, Thai)
+     runs straight on after a link and ends it (#684); the ranges are
+     src/mail/unspaced.rs's. */
+  var unspaced = '\\u0E00-\\u0EFF\\u1000-\\u109F\\u1100-\\u11FF\\u1780-\\u17FF' +
+    '\\u3000-\\u303F\\u3040-\\u30FF\\u3130-\\u318F\\u31F0-\\u31FF\\u3400-\\u4DBF' +
+    '\\u4E00-\\u9FFF\\uAC00-\\uD7AF\\uF900-\\uFAFF\\uFF00-\\uFFEF\\u{20000}-\\u{3FFFF}';
+  var urlRe = new RegExp('((?:https?://|www\\.)[^\\s<>()' + unspaced + ']+' +
+    '[^\\s<>().,;:!?\'"' + unspaced + '])', 'giu');
   /* Quotes too: a linkified address goes inside href="", and urlRe lets a
      `"` through in the middle of one. */
   function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
@@ -80,8 +87,10 @@
   /* WebKit's own paste inserts images as blob: URLs — invisible to
      clipboardData.items, dead on the wire, and never downscaled. Convert
      every blob: image that appears, from any entry path, into the same
-     scaled data: URI a handled paste produces. */
-  function adoptBlobImage(img){
+     scaled data: URI a handled paste produces. A picture copied out of the
+     reader comes as a hylki-inline: URL, served by the app alone, and is
+     converted the same way. */
+  function adoptImage(img){
     fetch(img.src).then(function(r){ return r.blob(); }).then(function(b){
       var rd = new FileReader();
       rd.onload = function(){
@@ -100,7 +109,7 @@
         var imgs = n.tagName === 'IMG' ? [n]
           : (n.querySelectorAll ? n.querySelectorAll('img') : []);
         Array.prototype.forEach.call(imgs, function(im){
-          if(im.src && im.src.indexOf('blob:') === 0) adoptBlobImage(im);
+          if(im.src && (im.src.indexOf('blob:') === 0 || im.src.indexOf('hylki-inline:') === 0)) adoptImage(im);
         });
       });
     });

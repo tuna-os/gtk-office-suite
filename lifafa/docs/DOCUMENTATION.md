@@ -19,6 +19,7 @@ keyboard.
 - [Grammar checking](#grammar-checking)
 - [Writing in Markdown or HTML](#writing-in-markdown-or-html)
 - [OpenPGP (encrypted and signed mail)](#openpgp-encrypted-and-signed-mail)
+- [S/MIME (signed mail)](#smime-signed-mail)
 - [Send with Hylki from GNOME Files](#send-with-hylki-from-gnome-files)
 - [Privacy](#privacy)
 
@@ -61,6 +62,27 @@ Hylki also uses what GNOME records about each server: TLS from the start or
 a STARTTLS upgrade, whatever the port, and a certificate accepted in GNOME
 Settings although it does not verify, as a home server's self-signed one
 does not. Stored on the account as the `security` table in `accounts.toml`.
+
+#### Microsoft 365 shared mailboxes
+
+A shared mailbox is opened with the sign-in of a Microsoft 365 account from
+GNOME Online Accounts, with no sign-in of its own. Once such an account is
+in Hylki, **Settings → Accounts → Shared Mailboxes** has **Add…**: type the
+mailbox's address, and with more than one Microsoft 365 account pick the one
+that opens it. The mailbox is opened once before it is added, so one the
+account has no access to, or an address with no mailbox, is refused there.
+It is then listed as an account of its own, with its own folders, and
+appears in All Inboxes.
+
+Graph cannot list the mailboxes an organization shares with someone, so the
+address has to be typed. Reading needs Full Access to the mailbox in
+Exchange, and sending from it needs Send As or Send on Behalf as well.
+Accounts signed in within Hylki
+cannot open a shared mailbox. Switching one off pauses it; **Remove** takes
+it out of Hylki, and it can be added again. It is stored in `accounts.toml`
+with `shared_mailbox = true` and the GNOME Online Accounts id of the account
+it borrows the sign-in of, and goes when that account is removed from GNOME
+Settings.
 
 ### JMAP (Stalwart, Fastmail)
 
@@ -112,6 +134,20 @@ the account has `protocol = "jmap"`, the server in `imap_host`, and
 where a password would be. An account made from the JMAP Server entry has
 `jmap_generic = true`.
 
+### POP3 folders
+
+A POP3 server has only an inbox. A POP3 account also has Trash, Archive and
+Junk, and any folder made with **New Folder…**, all kept on this computer.
+Deleting, archiving, marking as spam and moving mail between them happen
+here, and can be undone. The mail stays on the server, and the next download
+leaves it in the folder it was filed in.
+
+A message leaves the server only when it is erased: **Empty Trash**, **Empty
+Junk**, Shift+Delete, or deleting a folder without moving its mail to Trash.
+When the server cannot be reached, nothing is erased and the mail stays where
+it was. These folders live in Hylki's cache, so clearing the cache puts the
+mail still on the server back in the inbox and loses the folders.
+
 ### Folder order
 
 An account's main folders (Inbox, Drafts, Sent, Archive, Junk, Trash) come
@@ -135,8 +171,8 @@ order**, for every account:
 - **Full Path**: by the whole path on the server, the way Gmail on the web
   lists labels.
 
-An account can have its own: **Folder Order → Sort by** in the account's
-settings (Settings → Mail Accounts → the account), or the right-click menu
+An account can have its own: **Folder order → Sort by** in the account's
+settings (Settings → Accounts → the account), or the right-click menu
 of the account's **Folders** heading in the sidebar. **Follow Settings** goes back
 to the choice in Settings → Sidebar.
 
@@ -185,8 +221,14 @@ account's avatar opens that account's Inbox, and a long press or a double
 click opens or closes its folders; with **Fold accounts with one click** on,
 a click opens or closes them instead.
 
-**Settings → Sidebar → Unified** chooses the unified section's rows.
-Inboxes, Starred, Sent, Drafts, Archive and Snoozed are on until switched
+**Settings → Sidebar → Unified → Show unified section** turns the unified
+section off, as if there were one account, in every layout; **Open at
+startup: All Inboxes** then opens the first account's Inbox. Favorites,
+Filters and Tags across accounts go with it, and beside the account rail
+the Inboxes button does; each account then lists its own Favorites, Tags
+and filter folders in its section. With one account the whole group is
+greyed out. The group's other switches choose
+the unified section's rows. Inboxes, Starred, Sent, Drafts, Archive and Snoozed are on until switched
 off, and Snoozed is listed only while mail is snoozed; Junk and Trash are off
 until switched on. In the unified Junk and Trash, **Not
 Spam** and **Move to Inbox** send each message to its own account's Inbox,
@@ -195,27 +237,104 @@ or **Empty Trash…**. The same item on the unified Junk or Trash row itself
 empties that folder in every account in the unified section at once, after
 a confirmation that lists them.
 
-**Settings → Sidebar → Sections** places Filters, Tags, Favorites and
-Contacts **Above the accounts**, **Below the accounts** or **Off**, which
-leaves it out of the sidebar. Contacts can also be **In the footer**, where
-it is by default: a row above Attachments, without its address books under
-it. The same Contacts placement is in **Settings → Contacts**. Wherever they are, they are rows like the
-unified section's, with a chevron that opens their list. **Section style**
-set to **Tree style** draws all four as a tree instead: the caret that
-opens and closes the list stands where the icon was, and the row has no
-chevron at its end. Clicking the name opens the combined view either way.
+**Settings → Sidebar → Unified** has a switch each for Favorites, Filters
+and Tags; off leaves it out of the unified section, in either layout. They
+are rows of the unified section, above the accounts, with a chevron that
+opens their list; with the account rail they are listed under the Inboxes
+button. Clicking the name opens the combined view.
+
+An account that keeps a star as a flag on each message, with no Starred
+folder of its own (most servers but Gmail and Proton Bridge), has a
+**Starred** row after its Inbox all the same. It lists the account's
+starred mail wherever it is filed, as the account's row under the unified
+Starred row does.
+
+**Settings → Sidebar → Footer** holds what sits at the sidebar's foot, or
+at the foot of the account rail's strip: **Attachments**, **Calendars**
+(the same switch as the first in **Settings → Calendars**) and
+**Contacts** (the same switch as the first in **Settings → Contacts**, which
+takes Contacts out of the sidebar). While it is switched on it is always in
+the footer. Without the account rail it is also the last row of the unified
+section, its address books under it, or with no unified section, a row
+below the folders. With the account rail it is a button of the rail's foot,
+and while it is open the sidebar lists its address books instead of the
+mail.
+
+With the account rail, **Attachments** has the sidebar to itself in the same
+way: under its search come the gallery's controls, which
+otherwise sit in its footer (thumbnails or a list and their size, the
+account, the type, the order, and the folders it pulls from), with the
+count at the sidebar's foot. The size slider sets how many thumbnails go
+in a row: six in the middle, up to eleven toward its start and one at its
+end, fewer when the window is too narrow for them. With the rail, each
+module's sidebar starts with its search, always shown: <kbd>Ctrl+F</kbd>
+puts the cursor in it, and **Esc** empties it.
+
+Each tag under Tags, in the unified section and in each account, shows how
+many unread messages carry it. The count covers what the tag's view lists:
+mail in Trash and Junk is left out, and a Gmail message under several labels
+counts once. On Gmail, mail under the label named like the tag counts too,
+including mail labelled in Gmail itself, which Hylki fetches when the
+label's unread count changes.
+
+### The account rail
+
+The sidebar's layout is a strip down its left, the account rail. At its top are the Inboxes
+button, a circle in the desktop's accent color ringed in its accounts'
+colors, blending one into the next, which turns and glows in them under the
+pointer; then a circle for each account, with its unread mail as a dot or a count. At its foot are Attachments, Calendars and Contacts, and the Outbox
+while mail waits in it, and last, under a rule of its own, a gear that opens
+Settings. The sidebar beside the strip lists only what is
+picked there. Under Inboxes it lists the unified section, Favorites, Filters,
+Tags and Smart Folders. Under an account it lists that account's folders, tags
+and labels, with its name and address at the top and its right-click menu on
+them.
+
+Clicking an account opens the folder last open in it, its Inbox the first
+time. Right-clicking its circle, or holding it on a touch screen,
+opens the account's menu, as its header has in the classic layout. Clicking the item already picked goes back to its Inbox, or to All
+Inboxes. When Hylki opens a folder by itself, from a notification or **Go to
+Message**, the strip moves to that folder's account. Collapsed, the sidebar is
+the strip alone, with Refresh at its head. Focus Mode keeps the strip and
+folds the sidebar down to it while it is on.
+**Show Accounts** off (the main menu, <kbd>Ctrl+Shift+A</kbd> or **Settings →
+Sidebar → Show accounts**) leaves the strip with the unified views alone, as
+it leaves the sidebar with the unified section; it is greyed out, the
+accounts shown, while there is no unified section to work from: one account,
+or every unified row switched off. With the strip on, **Fold accounts with
+one click** and the whole **Icon rail** group have no effect and are greyed
+out; the collapsed state is always remembered. **Unread dots instead of
+counts on rail**, in **Settings → Sidebar → Layout**, applies to both rails.
+**Main Menu → Layout → Collapse Sidebar** (**Expand Sidebar** while it is
+folded), or <kbd>F9</kbd>, does what the sidebar button does. While the
+sidebar is folded, a **+** at the end of the message list's header starts a
+new message. **Show New Message button** off, in the same group (or **Main
+Menu → Layout → New Message Button**, or <kbd>Ctrl+Shift+B</kbd>), takes the
+button out of the sidebar, and the **+** stays in the header whether the
+sidebar is folded or not. Right-clicking or holding the **+** offers **New
+Message from Template…**, as the button does. With
+**Show the sidebar when hovering its button**, in the same group, resting the
+pointer on the sidebar button for half a second while the sidebar is folded
+slides the full sidebar out over the panes, with the button on its edge
+where it will be once the sidebar is open beside them; a click on it keeps
+the sidebar open. A click before the half second opens it beside them
+straight away. It is on by default. The rail is the
+sidebar's layout for every install, an existing one included. **Main Menu →
+Layout → Classic Layout**, <kbd>Ctrl+Shift+L</kbd>, or **Settings → Sidebar →
+Classic layout** goes back to the sidebar from before it, with the accounts
+in the sidebar and no strip; it is off by default.
 
 ### Favorites
 
 Right-click any folder in the sidebar and choose **Add to Favorites** to list
-it in a Favorites row above the accounts (**Settings → Sidebar → Sections**
-can move it). Favorites can come from any account, keep the order they were
+it in the Favorites row of the unified section. Favorites can come from any account, keep the order they were
 added in, and show their unread counts; the folder's glyph takes its
 account's color. Clicking Favorites lists the mail of every favorite folder
 together; its chevron, or a double click, opens or closes the list. **Remove from Favorites**, in the same
 menu or on the favorite itself, takes it out, and the row goes when the last
-one does. Favorites show with a single account too, and for an account left
-out of All Inboxes.
+one does. Favorites show for an account left out of All Inboxes too. With
+a single account, or with the unified section switched off, each account
+lists its own favorites under a Favorites heading in its section.
 
 They are kept on this computer, in `sidebar.toml` as `favorites`. A folder
 renamed or moved in Hylki stays a favorite under its new name; one deleted
@@ -234,14 +353,20 @@ deletes it. Deleting one takes only the search away, never the mail.
   section.
 - **Folders:** one kind of folder (Inbox, Sent, Drafts, Archive, Junk or
   Trash), or every folder but Trash and Junk.
-- **Conditions:** starred or not, unread or read, has attachments, tagged
-  with a tag or any tag, and the text conditions filters use: From address
-  and name, To or Cc, Reply-To, the message preview, and whether the sender
-  is in Contacts. **Condition matching** says whether all must match or any
-  one may.
+- **Conditions:** starred or not, unread or read, with or without
+  attachments, tagged or not tagged (with a tag, or any tag), a Gmail
+  label, and the text conditions filters use: From address and name, To or
+  Cc, Reply-To, the message preview, and whether the sender is in Contacts.
+  Each text condition, the Gmail label included, can be turned around:
+  **does not contain**, **is not**, **does not start with**, **does not
+  end with**. A Gmail label with no text matches any label, so "Gmail
+  label, does not contain" and no text finds mail with no label at all.
+  **Condition matching** says whether all must match or any one may.
 
 "Sent mail that is starred or tagged" is Folders: Sent, with Starred and
-Tagged (any tag) as conditions and Any one may match. A smart folder
+Tagged (any tag) as conditions and Any one may match. "Inbox mail not from
+a shop" is Folders: Inbox, with From address, does not end with,
+`@shop.example`. A smart folder
 searches the mail on this computer, so it finds what has been synced, and
 lists at most 5,000 messages per account. They are kept in
 `smart_folders.toml`.
@@ -321,12 +446,12 @@ or to an account without a Trash folder cannot be undone.
 IMAP and JMAP accounts can receive mail this way, and so can
 [On This Computer](#on-this-computer). A Microsoft account and a POP3 account
 can be moved from but not into: Microsoft files a message added to a folder
-as a draft, and POP3 has only an inbox.
+as a draft, and a POP3 server has only an inbox.
 
 ### Copying mail to another folder
 
-**Copy To…**, in a message's right-click menu in the list and in the
-reader, opens the same picker as Move To. The message is stored again in
+**Copy To…**, under **More** in a message's right-click menu in the list
+and in the reader, opens the same picker as Move To. The message is stored again in
 the folder picked, with its read and starred state, and the original stays
 where it is. It works within an account and across accounts, into any
 folder of an account that can receive mail (see above), and a copy is not
@@ -372,6 +497,15 @@ another folder on the server is not copied again. Switching the setting on
 adds On This Computer when there is none. Which messages are copied is
 listed in `hylki-copied/` beside the folders.
 
+#### Copies of sent mail
+
+A POP3 account has no folders on its server, and an IMAP account may have
+no Sent folder. A copy of the mail such an account sends goes to On This
+Computer's Sent folder, and On This Computer is added when there is none.
+With **Server saves its own copy of sent mail** on, no copy is made here.
+When a server's Sent folder refuses the copy, Hylki keeps it and saves it
+there the next time the account connects.
+
 #### Importing from another program
 
 **Settings → Accounts → On This Computer → Import** takes mail from
@@ -410,9 +544,20 @@ desktop has for it. Where the GNOME file previewer, Sushi, is installed,
 **Space** on a highlighted file, or **Preview** in its right-click menu, shows
 the other files in it, as GNOME Files does: text, office documents, audio,
 video and fonts among them. The arrow keys there move through the drawer's
-files, and **Space** or **Esc** closes it. The attachment gallery and the
-composer have **Preview** in a file's right-click menu too. Without Sushi,
-**Space** does what a double click does.
+files, and **Space** or **Esc** closes it. **Space** on an attachment
+beneath a message in the reader, reached with **Tab**, does the same, and
+the arrow keys move through that message's files. The attachment gallery and
+the composer have **Preview** in a file's right-click menu too. Without
+Sushi, **Space** does what a double click does.
+
+A click on a picture in a message's text shows it in the same preview. A
+picture from the sender's server comes from the copy the reader already
+shows, so nothing more is fetched. A picture that is a link follows the link
+instead, and pictures under 48 pixels, such as icons, are left alone.
+
+**Settings → Reading → Space shows pictures and PDFs in Sushi** sends
+those to Sushi too, in the drawer and in the reader. Off, as it starts,
+**Space** shows them in Hylki's own preview.
 
 Hylki's preview prints the file it shows from its printer button or
 **Ctrl+P**: a PDF as it is, a picture centred on one page.
@@ -452,7 +597,7 @@ It is refused where it would not save space or would break the message:
 
 **Microsoft** signs in with Hylki's own app, with or without GNOME Online
 Accounts: pick *Microsoft 365 / Outlook* in the first-run wizard or in
-Settings → Mail Accounts, and sign in in the browser. The account's name and
+Settings → Accounts, and sign in in the browser. The account's name and
 address are filled in from the sign-in, and its mail is read and sent through
 Microsoft Graph. This also works where GNOME Online Accounts cannot add the
 account, as with personal accounts on GNOME 46 (Ubuntu 24.04, Linux Mint 22).
@@ -592,8 +737,8 @@ of the generated one.
 
 ### Address books
 
-**Settings → Contacts** lists every address book Hylki reads contacts from,
-one row each, as Mail Accounts lists mail accounts: the Hylki book, the books
+**Settings → Accounts → Contacts** lists every address book Hylki reads
+contacts from, one row each, as the Mail group above it lists mail accounts: the Hylki book, the books
 on this computer that GNOME Contacts and Evolution keep, each GNOME Online
 Accounts account that keeps contacts (Google, Microsoft 365, Nextcloud,
 iCloud), each [CardDAV account](#carddav-accounts) and each
@@ -636,6 +781,32 @@ which gives it away. Address books that fill themselves from mail
 (Collected Addresses, Recently Contacted, Other Contacts) are not used for
 this, and a contact saved without a name keeps the message's.
 
+**Show the Reply-To sender**, below it, names mail by the first address in
+its Reply-To header instead of From, when it has one: in the message list,
+the reader and the new-mail notification. A web form sends from its own
+address and puts whoever filled it in under Reply-To, so the list shows
+that person. The reader's header still shows the From address after the
+name, as "via no-reply@example.com". Mail from your own accounts, and mail
+whose Reply-To is its From address, keep their sender. A mailing list that
+sets Reply-To to its own address is named by the list. Mail downloaded by
+an earlier version shows the Reply-To address in place of the name until
+it is fetched again.
+
+**Show the address behind a Duck Address**, below that, is for DuckDuckGo
+Email Protection. Mail between a Duck Address and someone else goes through
+a relay address that spells out the other person's address:
+`brian_at_gmail.com_jane@duck.com` is brian@gmail.com writing to, or written
+to from, jane@duck.com. With the switch on, the reader shows such an address
+as brian@gmail.com with a `duck.com` mark after it; pointing at the mark
+shows the relay address. The message list and notifications show it the
+same way where the mail gives no name, and a saved contact for
+brian@gmail.com names it. The sender's picture is looked up by
+brian@gmail.com, and a recipient pill in the composer shows it with the
+same mark. Clicking the address, Copy Address, replies and new messages
+keep using the relay address, so the mail still goes through duck.com. The
+switch is off by default. Searching for brian@gmail.com, `from:` and `to:`
+included, finds the relay address however it is set.
+
 A contact's photo is the sender's circle in the message list and in the
 reader's message headers. Without one, the circle shows the sender's
 Gravatar or their domain's logo when those are switched on in **Settings →
@@ -661,12 +832,16 @@ address, a birthday or a company, or those in no group. The button turns
 the accent color while a filter is on, and **Clear Filters** shows
 everything again.
 
-**Contacts** is a row of the sidebar's footer, above Attachments, unless
-**Settings → Sidebar → Sections** places it elsewhere. In the footer, or
-with Contacts off, a dropdown over the list picks **All Address Books** or
-one of them, and a book lists its groups and then its contacts. Above or
-below the accounts, the row opens every contact, and its chevron opens the list beneath:
-the Hylki book first, then each account. An account with one address
+**Contacts** is a row of the sidebar's footer, or a button at the foot of
+the account rail. Without the rail it is also the last row of the unified
+section (below the folders with a single account), and its chevron opens
+the address books beneath it. With the rail, the sidebar lists the address
+books in place of the mail while Contacts is open, under a **Contacts**
+heading, and a click on an account circle or the unified circle goes back
+to the mail. The Hylki book comes first, then each account. The heading is
+lit while every contact shows; a click on the Contacts button again while
+Contacts is open shows them. Without the rail, a click on the **Contacts**
+row shows every contact. An account with one address
 book is that book's row, with the account or server it is kept by in
 small type under its name; an account with several is a row of its own,
 with how many contacts they hold together, and its books under it.
@@ -697,8 +872,9 @@ Several contacts are selected together with <kbd>Ctrl</kbd> or
 <kbd>Shift</kbd> and a click, or <kbd>Ctrl+A</kbd> for the whole list. The
 right-hand pane then lists them, with **Add to Group**, which puts them in
 a group (those it can take: see [Contact groups](#contact-groups)), **Move
-to…**, which moves them to another address book, and **Delete…**; a
-right-click on one of them offers the same. A move adds each contact to the
+to…**, which asks for another address book and moves them there, and
+**Delete…**; a right-click on one of them offers the same, with **Move to
+Address Book…** for the move. A move adds each contact to the
 book picked and removes it from the one it was in, locally and on the
 server, with its photo; a group that names it by its card in the old book
 loses it. Contacts in a book Hylki cannot write to are not moved. With a
@@ -711,11 +887,13 @@ the book picked in the sidebar, or on the default book when every book is
 shown. A contact being edited can move to another book
 from the same row, which then names the one it is in: saving asks first,
 and moves it with its changes. A contact's right-click menu has **Move to
-Address Book** too, and several selected together move with **Move to…**
-(see below). A move takes the contact out of its book and puts it in the
-other, locally and on the server, after a question that names both; a group
-in the old book that held the contact no longer has it. A contact in a book
-Hylki cannot write to stays where it is.
+Address Book…** too, which lists the books it can go to; one picked and
+**Move** pressed, the contact moves. It needs no address books in the
+sidebar to drag onto. Several selected together move with **Move To…** (see
+below). A move takes the contact out of its book and puts it in the other,
+locally and on the server; a group in the old book that held the contact no
+longer has it. A contact in a book Hylki cannot write to stays where it
+is, and the menu item is unavailable when there is no other book to go to.
 
 The contact form holds the photo, which **Change Photo…** replaces with an
 image file (made at most 512 pixels a side and kept in the card) and
@@ -729,8 +907,8 @@ list also shows under the name when there is no email address. Every card
 in every book is listed, so someone kept in two books shows twice, each
 with its book named.
 
-The Hylki book's page in **Settings → Contacts** shows how many contacts it
-holds, and has **Import vCard files**, **Export as a vCard file** (one `.vcf`
+The Hylki book's page in **Settings → Accounts → Contacts** shows how many contacts it
+holds, and has **Import vCard or CSV files**, **Export as a vCard file** (one `.vcf`
 file with every contact, which other apps can import) and **Delete all
 contacts**, which asks first and leaves the other books alone. **Save new
 contacts in**, on the same page as the list, sets the default book for
@@ -738,18 +916,73 @@ contacts made in Hylki, from the Contacts view or with **Add Sender to
 Contacts**. Until it is set, a new contact goes to the first writable EDS
 book, or to the Hylki book when there is none.
 
-Importing reads `.vcf` files into the Hylki book, from Settings or from the
-import button in the Contacts view's header. A file can hold many contacts,
-in vCard 2.1, 3.0 or 4.0. A contact with the same ID as one already in the
-book updates it, and one without an ID is matched by its content, so
-importing a file twice adds nothing new. A contact list in the file becomes
-a group (see [Contact groups](#contact-groups)). Entries with neither a name
-nor an address are skipped; truncated or oversized entries
-(over 5 MB) are counted as damaged; a second card with the same ID in one
-file is skipped, so the first is kept. Files over 50 MB are refused, and
-photos are used only when they are inside the file: nothing is fetched from
-the web. A person who is in both an EDS book and the Hylki book appears in
-each, with the book named, and once in the composer's suggestions.
+Importing reads `.vcf` and `.csv` files, from Settings or from **From
+Files…** in the menu of the import button in the Contacts view's header.
+Once the files are chosen, **Import Contacts** asks which address book they go to: the Hylki book or any EDS
+book that can be written to. It starts on the book the Contacts view is
+showing, and from Settings on the Hylki book. A `.vcf` file can hold many
+contacts, in vCard 2.1, 3.0 or 4.0. A contact with the same ID as one
+already in the book updates it, and one without an ID is matched by its
+content, so importing a file into the same book twice adds nothing new. A
+contact list in the file becomes a group (see
+[Contact groups](#contact-groups)). Entries with neither a name nor an
+address are skipped; truncated or oversized entries (over 5 MB) are counted
+as damaged; a second card with the same ID in one file is skipped, so the
+first is kept. Files over 50 MB are refused, and photos are used only when
+they are inside the file: nothing is fetched from the web. A person who is
+in both an EDS book and the Hylki book appears in each, with the book
+named, and once in the composer's suggestions.
+
+A CSV file's first row names its columns, and each column with a value in
+it has a row in **Import Contacts**: its name, its first values, and the
+contact field it fills, which can be changed to any other field or to **Do
+not import**. Columns start matched by their names. The exports of Google
+Contacts, Outlook and Thunderbird are matched as they are, and so are
+columns named in English: Name or First Name and Last Name, Email, Phone,
+Company, Job Title, Address or its parts (Street, City, Postal Code,
+Country), Website, Birthday and Notes. A column of email addresses is
+matched to Email whatever its name. A label column, such as Google's
+"E-mail 1 - Label", gives the value after it its label (Home, Work, Mobile
+or Fax). Under the file's name the window counts the contacts and groups
+the file makes; it imports nothing until a column is matched to a name, an
+email address or a phone number. Commas, semicolons and tabs all work as
+the separator, and the file can be UTF-8, UTF-16 or Windows-1252. A row
+with no name, address, phone number or company is skipped.
+
+**From Thunderbird…**, in the same menu, reads Thunderbird's address books
+where they are, with no export first: from `~/.thunderbird`, the
+Thunderbird Flatpak's folder or the Snap's. **Import Contacts** lists each
+book of each profile with its number of contacts and groups, each with a
+switch; Collected Addresses, everyone Thunderbird has seen you write to,
+starts switched off. When no profile is found, a folder chooser asks for
+the profile folder, and an `abook.sqlite` file can be chosen with **From
+Files…**. Thunderbird can stay open while it reads. Contacts keep
+Thunderbird's IDs, so a second import updates them, and mailing lists
+become groups. Thunderbird 78 or later is needed; photos on cards made
+before Thunderbird 102 are not imported.
+
+**From Mail…**, in the same menu, lists the people in the mail Hylki keeps
+who are not in Contacts yet, each with the number of messages they are on,
+sent or received, most first. Your own addresses are left out, and so are
+no-reply senders, bounce addresses, the mail system's own, and senders
+whose mail is only in Trash or Junk. Address books that fill themselves
+from mail, such as Evolution's Collected Addresses, do not count as
+Contacts here. **Look in** narrows the list to one account's mail, or to
+one folder: its list has each account with its folders under it, and
+typing finds one by name. The
+search box filters by name and address, **Select All** and **Select None**
+act on the people the search shows, and **Import** adds the ones ticked
+to the book chosen in **Import into**, each with the name the mail gives
+them, or the address when it gives none. Importing the same people again
+adds nothing new.
+
+Google's labels, Outlook's categories, or a column matched to **Groups**,
+put each person in the group of that name, which is made when the book has
+none. A book whose groups are Evolution lists, such as the Hylki book or
+On This Computer, takes only the people with an email address into them; a
+CardDAV book's groups take everyone. A Nextcloud book keeps the names as
+categories on each contact, and a Google or Microsoft 365 book, which keeps
+no groups, leaves them on each contact.
 
 The book is the file `local_contacts.db` in Hylki's data folder, kept apart
 from the mail cache, so clearing the cache leaves it alone.
@@ -846,23 +1079,28 @@ address condition with no text, which matches nothing.
 
 ### CardDAV accounts
 
-**Add Address Book…** in Settings → Contacts adds the address books on a
+**Add Address Book…** in Settings → Accounts → Contacts adds the address books on a
 CardDAV server, such as Nextcloud, iCloud, Fastmail, Radicale or a mail
 provider's, without GNOME Online Accounts or Evolution. Their contacts are listed in Contacts,
 in the book list above them, and suggested in the composer; a contact added
 or changed in Hylki is saved to the server.
 
-Pick **CardDAV Server**, or the service by name: iCloud, Fastmail and Yahoo
-fill in their server, and Nextcloud asks for yours. The form asks for:
+Pick **CalDAV and CardDAV Server**, or the service by name: iCloud,
+Fastmail and Yahoo fill in their server, and Nextcloud asks for yours. The
+form asks for:
 
 - **Server**: the server's address is enough for most services, such as
   `nextcloud.example.org`, and Hylki finds the address books on it. A full
   CardDAV address works too. A name without `https://` is taken as HTTPS;
   write `http://` for a server without TLS, such as one on your own network.
   For iCloud, use `contacts.icloud.com`.
-- **User name** and **Password**. A service that signs in with two steps
+- **Username** and **Password**. A service that signs in with two steps
   wants an app password made for Hylki: iCloud, Fastmail, and Nextcloud with
   two-factor sign-in among them.
+- **Calendars**, on by default: the account's calendars are kept too, over
+  CalDAV, and show in [Calendar](#calendar). iCloud, Fastmail and Yahoo keep
+  calendars on a server of their own, which Hylki fills in; on other servers
+  Evolution Data Server finds them on the same one.
 
 Saving looks for the address books and says how many it found, or why it
 found none (a password the server refused, a server it could not reach). The
@@ -888,10 +1126,132 @@ ago. Away from GNOME, Evolution Data Server has to be installed: it is the
 `evolution-data-server` package on every major distribution and runs without
 GNOME. Without it, the page says so.
 
+### Calendar
+
+**Calendars** in the sidebar's footer shows the calendars in place of the
+mail: every calendar Evolution Data Server keeps, which is GNOME Calendar's
+and Evolution's, the ones of GNOME Online Accounts (Google, Microsoft 365,
+Nextcloud), those of [CardDAV accounts](#carddav-accounts) with
+**Calendars** on, and [CalDAV accounts](#caldav-accounts) set up here.
+Without Evolution Data Server, Hylki keeps calendars of its own as `.ics`
+files in `~/.local/share/hylki/calendars/`. The switch at the top of
+**Settings → Calendars** turns the calendar off altogether: the row, the
+day panel and the reminders go. The launcher's **Calendar** action opens Hylki on it.
+
+The **day panel** shows one day's hours down the right of the window,
+beside the mail, Contacts or the attachments, with what is coming up in the
+week after it underneath. The calendar button at the right of the reader's
+toolbar, **Main Menu → Layout → Day Panel** or Ctrl+Shift+D shows and hides it; it
+stays out of the way while the calendar itself is open. The arrows move it
+a day at a time, the calendar button returns it to today, and its last
+button opens the calendar on that day. Events are made, moved, opened and
+answered in it as in the Day view.
+
+The header switches between **Day**, **Week**, **Month**, **Year** and
+**List**, and **Today**, the arrows and the keys below move through them.
+The calendar button in the header opens the calendars, grouped by account,
+each with a check that shows or hides it here; the button is tinted while
+any is hidden, and **Show All** brings them back. With the account rail
+the calendars are in the sidebar instead, under the search, with
+**Show All** and **Add Calendar** at its
+foot, and a click on an account circle goes back to the mail. A calendar's ⋯ button (or
+a right-click) has **Show Only This Calendar**, its color, **Refresh**, and
+for a calendar on this computer or a subscription its name and **Delete
+Calendar…**. **Add Calendar** makes a calendar on this computer, subscribes
+to a published calendar (a `webcal://` or `.ics` address, read again every
+hour; one behind a password is given as `https://name:password@host/…`, and
+the password goes to the keyring), imports an `.ics` file, or adds a
+[CalDAV account](#caldav-accounts).
+
+Making an event:
+
+- Drag across the hours of a day, or across days in the all-day row or the
+  month, and give it a title. **More Details…** opens the editor.
+- Double-click an empty hour or day.
+- The header's **+** reads a sentence: "Lunch with Sam tomorrow at 12:30"
+  is an event called "Lunch with Sam" at 12:30 the next day. A day alone
+  makes an all-day event. **New Event…** opens the editor.
+
+Click an event for its details: when, how it repeats, where, the alerts,
+the people invited and where each stands, the notes, and **Join Meeting**
+when it links to Zoom, Google Meet, Teams, Webex, Jitsi or a similar
+service. A meeting someone else organized has **Accept**, **Maybe** and
+**Decline**, which mail the organizer the answer from your account and
+keep it in your copy. Double-click, or **Edit**, for the editor.
+
+Drag an event to move it, and drag its bottom edge to make it longer or
+shorter; times snap to the quarter hour, and Ctrl and the wheel make the
+hours taller or shorter. A change to a repeating event asks whether it is
+for that event only, that one and the ones after it, or all of them. A
+deleted event can be put back with **Undo** in the notice that follows.
+
+The editor has the title, place, calendar, start and end, **Repeat** (every
+day, weekday, week, two weeks, month or year, or **Custom…** for every so
+many days, weeks, months or years, on chosen weekdays, or on the first or
+last Tuesday of the month), how a repeat ends, two alerts, whether the time
+shows as busy or free, the status, **Private**, the people invited, a link
+and notes. Moving an event to another calendar moves its whole series.
+People added under **Invitees** get an invitation by mail when it is saved,
+from the account whose address is the organizer's, and a notice when it is
+cancelled. Their answers update the event when they come back to the
+calendar's server.
+
+Search (Ctrl+F) looks through the titles, places, notes and attendees of a
+year back and two years ahead.
+
+From the mail: **Add to Calendar** on an invitation adds it to the calendar
+new events go to, and **Accept** or **Maybe** adds it with your answer on
+it. **Create Event…** in a message's menu writes to the same calendars.
+
+**Settings → Calendars** sets the first day of the week, whether Week shows
+seven days or five, week numbers, the working hours (shaded outside them),
+a new event's length, alert and calendar, and whether declined meetings
+show. **Show reminders** decides who shows an event's alerts: **Automatic**
+leaves them to Evolution Data Server's alarm service where it runs, as it
+does on GNOME, and shows them here otherwise; **Always** and **Never** do
+what they say.
+
+### CalDAV accounts
+
+**Settings → Accounts → Calendars** lists every account the calendars come
+from, each with a badge for where it was set up: **GOA** for GNOME Online
+Accounts, **Contacts** for a [CardDAV account](#carddav-accounts) with
+**Calendars** on, **Evolution** for one set up in Evolution or GNOME
+Calendar, and **Hylki** for a CalDAV account added here. Each account's
+switch shows or hides all of its calendars in Hylki, as the calendar's
+Calendars menu does; other apps go on showing them. Its page has a switch
+for each calendar, and says where its sign-in is changed: **Open Online
+Accounts** for GNOME Online Accounts, its page under **Contacts** on the
+same Accounts page for a CardDAV account (**Back to Accounts**).
+
+Mail accounts set up in Hylki whose service keeps calendars (iCloud,
+Fastmail, Yahoo, Google and Microsoft 365), but whose calendars no account
+brings yet, are listed under **From Your Mail Accounts**. **Add…** opens the
+add page for that service with the username filled in, or for Google and
+Microsoft 365 points to GNOME Online Accounts.
+
+**Add Account…** adds the calendars on a CalDAV server, apart from any mail
+or Contacts account: for a calendar kept on another server than the mail,
+or a Radicale or Baïkal server of your own. Pick **CalDAV Server**, or the service by name: iCloud,
+Fastmail and Yahoo fill in their calendar server, and Nextcloud asks for
+yours. Google and Microsoft 365 calendars come through GNOME Online
+Accounts, which the page opens.
+
+The form asks for the server, the username and the password, as a
+[CardDAV account](#carddav-accounts) does: the server's address is enough
+for most services, and a full CalDAV address works too. Saving looks for
+the calendars and says how many it found, or why it found none. Each
+account is listed with its calendars or its sign-in problem, and its switch
+turns it on or off in Evolution Data Server. Its page changes the sign-in,
+lists the calendars found, and **Remove** takes the account and its calendars out
+of Evolution Data Server, which keeps them, without changing anything on the
+server. The calendar's own **Add Calendar → Add CalDAV Account…** opens
+the same page.
+
 ### LDAP directories
 
 The directories the composer looks recipients up in are added in Settings →
-Contacts, with **Add Address Book…** → **LDAP Directory**, and listed there
+Accounts → Contacts, with **Add Address Book…** → **LDAP Directory**, and listed there
 with the other address books. Once three characters of a name or address are typed in
 To, Cc or Bcc, each directory that is switched on is asked for people whose
 name, surname or address starts with them, and the answers join the
@@ -935,7 +1295,7 @@ why not (a password it refused, a server it could not reach or find, TLS
 that could not start). The check gives up after 30 seconds. A directory
 that fails during a search, such as one that needs a password neither
 Hylki nor Evolution has, says why under **In Directories** in Contacts, once
-in the status bar of each composer, and in its row in Settings → Contacts. It is left alone for 30 seconds before it is asked again. The
+in the status bar of each composer, and in its row in Settings → Accounts → Contacts. It is left alone for 30 seconds before it is asked again. The
 console ([the status bar](#the-status-bar) with **Settings → System → Console
 mode** on) records each directory's answer to a search: how many entries it
 found and how many of them have an address, and **Export log** saves it. The Flatpak
@@ -1027,7 +1387,7 @@ with this signature** marks the one new messages, replies and forwards open
 with; with it off for all of them, a message opens without one. A signature
 left empty is not saved.
 
-With more than one, the composer's **Insert Signature** button lists them
+With more than one, the composer's **Insert signature** button lists them
 by name, with **No Signature** at the end. The one picked replaces the
 signature in the message, in the same place; with none in the message, it
 goes where a signature goes. Changing **From** to another account puts in
@@ -1055,7 +1415,7 @@ Evolution and Mutt use that line to show the signature dimmed and to leave it
 out when they quote your message; Gmail, Apple Mail and Outlook ignore it.
 
 **Edit as New** leaves the signature out, since the copied message already
-has one. **Insert Signature**, the button beside Translate at the end of the
+has one. **Insert signature**, the button beside Translate at the end of the
 formatting row, puts the From account's signature where the cursor is, on a
 line of its own; with several it lists them, as above. Right-click the
 button for **Insert Before the Text** or **Insert After the Text**, the top
@@ -1070,6 +1430,11 @@ A reply or a forward opens in the reading pane, beside the message it
 answers. **Settings → Composing → Reply and forward in the main window**,
 switched off, opens them in a window of their own instead, as **Compose in
 the main window** does for a new message.
+
+A compose window stays above the main window. **Settings → Composing →
+Keep compose windows above the main window**, switched off, lets the main
+window come in front of it, so other mail can be read while a message is
+being written.
 
 A reply opens with a line above the quoted message, "On Oct 25, 2026 at
 14:03, Ada wrote:" in the app's language. **Settings → Composing → Reply
@@ -1112,7 +1477,7 @@ Mail already downloaded shows its arrows once it is fetched again.
 ### Replies filed beside the original
 
 A copy of a sent reply goes with the rest of sent mail unless the account
-says otherwise. In **Mail Accounts → Edit → Special Folders**, **Save a copy
+says otherwise. In **Settings → Accounts → the account → Special Folders**, **Save a copy
 of replies in** has two other choices:
 
 - **Folder of the original** files the copy of a reply in the folder of the
@@ -1144,6 +1509,13 @@ saved. **Discard** on a new message removes the copy it left; on a draft you
 had saved before, the last automatic save stays. A save that fails, offline
 say, is tried again at the next one, without a message about it.
 
+After **Discard**, **Undo Discard** in the main menu, or Ctrl+Z, opens the
+message again in a composer as it was, as a new message. The last ten
+discarded messages can be brought back this way until Hylki quits. With
+**Settings → Composing → Undo after Discard** on, a notice at the foot of the
+window also offers **Undo** for 15 seconds. A template's changes are
+discarded without it.
+
 ### Undo Send
 
 A message sent waits five seconds before it goes, with **Undo** on offer
@@ -1161,6 +1533,13 @@ While it waits and while it is being sent, the message is listed in the
 **Outbox**, where **Edit** and **Delete** bring it back to the composer and
 **Send** sends it without waiting. Quitting Hylki before the wait is over
 keeps it in the Outbox, and it is sent at the next start.
+
+### Empty subject
+
+A message with no subject, or one of spaces alone, is asked about at
+**Send**: **Send Anyway** sends it, and **Cancel**, the default, puts the
+cursor in the subject. **Settings → Composing → Ask before sending without
+a subject** turns the question off. Mail Merge does not ask.
 
 ### Attachment reminder
 
@@ -1360,6 +1739,14 @@ your addresses starts from that address, and a draft saved from a typed
 address opens with it. Whether the server accepts mail from an address it
 does not know is up to the server: many refuse it, or rewrite it.
 
+An alias can be the account's default From address: **Default From
+address** in the alias's settings. A new message from the account starts
+from it, and so does a reply to mail that was not sent to one of the
+account's addresses, such as a mailing list's. A reply to mail sent to an
+address still answers from that address, a forward of it goes on from that
+address, and **Settings → Composing → Send
+new messages from** still comes first when it names an address.
+
 Several aliases can share one address under different names, such as a
 manager and a director writing from one shared mailbox, and the account's own
 address can have more names the same way. Mail from a shared address goes
@@ -1442,7 +1829,10 @@ own look, and text given its own font or size in the message keeps it. **Other F
 installed font. Default, for both, leaves the recipient's own font and size
 in charge. **Settings → Composing → Default zoom** is the size the
 composer shows a new message at, on screen only: Same as reading pane zoom, the
-default, follows **Settings → Reading → Default zoom**. When the composer is narrow, the
+default, follows **Settings → Reading → Default zoom**. **Settings →
+Composing → Composer appearance** draws the text of a new message light,
+dark or as the system is, on screen only; the Light / Dark Mode switch in
+the toolbar starts from it. When the composer is narrow, the
 toolbar wraps onto a second row, the chevron staying beside the tools it
 shows wherever the row has room for it.
 
@@ -1649,7 +2039,7 @@ An agent can suggest a change to one draft once every ten seconds. A draft that 
 encrypted, or that replies to or forwards encrypted mail, shows an agent only that it
 is there, and takes no suggestions.
 
-**Reset to Defaults**, at the end of an account's list, puts its switches and
+**Restore Defaults**, at the end of an account's list, puts its switches and
 folders back to the table above and turns Full access off. The account stays shared.
 
 Everything but starting a new message and working on an open draft needs **See
@@ -1680,7 +2070,7 @@ shared or not, because the addresses in your mail are kept together.
   after you have opened it. Hylki never asks GnuPG on an agent's behalf.
 - Reading or attaching files from your disk.
 
-**Keeping an eye on it.** **Recent Activity** lists what agents did, refused
+**Keeping an eye on it.** **Recent activity** lists what agents did, refused
 calls included, with the program's name as it gives it. The list stays in memory
 and is gone when Hylki quits. What an agent changes is in **Undo**, as if you
 had done it. A switch you turn off holds from the agent's next call.
@@ -1691,7 +2081,7 @@ styles before an agent sees it and tells the agent to treat mail as data,
 but this does not catch everything, such as text colored like its background.
 What you allow an agent to read can reach anything else that agent is
 allowed to do, which Hylki has no say over. Any program running as your user can
-use the connection while it is on: the name in Recent Activity is its own word.
+use the connection while it is on: the name in Recent activity is its own word.
 
 ### OpenPGP (encrypted and signed mail)
 
@@ -1734,13 +2124,19 @@ Hylki needs a person's public key to encrypt to them and to check their
 signature. There are four ways to get one, none of which need a terminal:
 
 - A signed message from someone whose key you don't have shows an amber shield
-  beside their name. Click it and choose **Fetch the sender's key**. Hylki
+  beside their name. Click it and choose **Fetch Sender's Key**. Hylki
   looks in the message itself first (many clients attach the key in an
-  Autocrypt header), then asks the sender's provider (WKD), then the keyservers.
+  Autocrypt header), then asks the sender's provider (WKD), then the keyserver
+  gpg is set up with. When none of them has the key, Hylki asks the provider
+  again itself and then keys.openpgp.org, whichever keyserver gpg uses.
+  A key from the message's Autocrypt header is taken only when the header
+  names the sender's own address, and it goes into Hylki's own keyring of
+  found keys, never yours (see below).
 - A message with a key file attached shows an **Import OpenPGP key** button on
   that attachment.
 - Under *Settings → OpenPGP → Other people's keys*, **Fetch by address…**
-  looks a key up by email address, and **Import…** reads a key file.
+  looks a key up by email address the same way, and **Import…** reads a key
+  file.
 - A key someone sends you by any other route can be imported the same way.
 
 Other people's keys are listed by name. The search field above the list finds
@@ -1795,7 +2191,7 @@ mail, because nothing decrypted is kept between visits; the reader, a message
 window and a printout show the subject inside.
 
 Each account uses the key whose address matches. To use another key for an
-account, open the account in *Settings → Mail Accounts* and choose it under
+account, open the account in *Settings → Accounts* and choose it under
 *OpenPGP*.
 
 To sign everything an account sends, turn on **Sign messages by default**
@@ -1804,6 +2200,47 @@ account then open with Sign on, and a reopened draft does too. Changing From
 in the composer moves Sign to the new account's setting until you press Sign
 yourself; after that the composer leaves it as you set it. Stored on the
 account as `sign_by_default = true` in `accounts.toml`.
+
+**Autocrypt, found keys and encrypted drafts**
+
+Turn on **Send your key with your mail** under an account's *OpenPGP* group
+and every message from it carries your public key in an `Autocrypt:` header
+(Autocrypt Level 1). Hylki then also keeps the keys other people send that
+way, and the keys passed on inside encrypted mail to several people
+(Autocrypt gossip). A key is taken only from mail whose From address the
+receiving server authenticated (a green sender check), and only for that
+address. **Encrypt by default** under it says you prefer encrypted mail:
+when everyone you write to says the same, the composer turns Encrypt on by
+itself. Stored as `autocrypt = true` and `autocrypt_mutual = true`.
+
+Keys found this way, and keys found by looking a recipient up, go into a
+keyring of Hylki's own (`discovered-keys` in Hylki's data folder), never
+your GnuPG keyring: nobody vouched for them, and gpg would otherwise use them
+for everything else too. Which key belongs to whom is kept in the cache.
+
+Sending encrypted to a key the recipient sent with their mail, or one their
+domain or keys.openpgp.org publishes, does not ask first. A key passed on by
+someone else asks, as a key in your keyring that nobody vouched for does,
+and **Send Anyway** stops asking about it.
+
+While you address a message, each recipient's pill shows a lock: green for a
+key in your keyring, blue for one Hylki found (Autocrypt or WKD), amber for
+one passed on by someone else or that may be out of date, and dim (red while
+Encrypt is on) for none. Hovering says where the key came from. The pills
+only show locks when your From address has a key of its own.
+
+*Settings → OpenPGP → Finding keys* has two switches, both off to start
+with. **Look up recipients' keys** asks each recipient's own domain (WKD) a
+moment after you add them, which tells that domain that you are writing to
+the address. **Also ask a keyserver** asks keys.openpgp.org for addresses WKD
+has nothing for, which tells it who you write to.
+
+A draft of a message set to be encrypted is saved encrypted to your key alone,
+with its subject, recipients and Bcc inside, so neither the server nor the
+cache holds its text. Opening it again asks for your passphrase if the agent
+needs it, and the message opens with Encrypt on. This works for IMAP, JMAP and
+Microsoft 365 accounts. Without a key of your own for the From address, the
+draft is saved readable, as it was before.
 
 **Reading the result**
 
@@ -1833,6 +2270,71 @@ signature** or **Signed, unknown key**.
   have. Ask the sender to use the public key you exported in step 2.
 - *Nothing to encrypt with for an address*: that person's key is missing;
   see step 3.
+
+### S/MIME (signed mail)
+
+Hylki can sign the mail an account sends with an S/MIME certificate, the
+kind a certificate authority issues for an email address. It signs through
+**gpgsm**, GnuPG's S/MIME program, so the certificate lives beside your
+OpenPGP keys and gpg-agent asks for its passphrase. Reading S/MIME mail and
+encrypting with it are not supported yet.
+
+**1. Put your certificate in gpgsm**
+
+Export the certificate with its private key as a `.p12` file (from
+Thunderbird: *Settings → Privacy & Security → Manage Certificates → Your
+Certificates → Backup*), then import it:
+
+```sh
+gpgsm --import certificate.p12
+```
+
+If gpgsm answers *error parsing or decrypting the PKCS#12 file*, as gpgsm 2.4
+does with a file Thunderbird or Firefox wrote, repack it with OpenSSL first and
+import `repacked.p12`:
+
+```sh
+openssl pkcs12 -in certificate.p12 -nodes |
+  openssl pkcs12 -export -keypbe AES-256-CBC -certpbe AES-256-CBC -macalg sha256 -out repacked.p12
+```
+
+gpgsm signs only with a certificate whose chain ends at a root it trusts. If
+sending says the certificate *is not trusted*, `gpgsm --list-chain
+your@address` names the root; check its fingerprint against your system's
+certificate store and add it to `~/.gnupg/trustlist.txt` as `FINGERPRINT S`.
+
+**2. Turn it on for the account**
+
+In *Settings → Accounts*, open the account and turn on *S/MIME → Sign messages
+by default*, or set `smime_sign = true` on the account in `accounts.toml`.
+
+**3. Sending**
+
+The menu beside *Send* then has *Sign with S/MIME*, ticked. Untick it to send
+one message unsigned. The message is signed with the certificate for its From
+address:
+
+- An alias needs a certificate that names it. Without one, sending stops and
+  says so, rather than signing with the account's certificate, which
+  Outlook and Thunderbird flag as signed by someone other than the sender.
+  Untick *Sign with S/MIME* to send it unsigned.
+- With OpenPGP *Sign* or *Encrypt* on, the message goes out with OpenPGP
+  only, and *Sign with S/MIME* is greyed out.
+- Drafts are not signed, and neither is mail Hylki sends by itself: a
+  filter's forward, a read receipt, an answer to an invitation.
+
+Before it signs, gpgsm checks the certificate authority's revocation list.
+When the list cannot be fetched (offline, or the authority's server is down),
+the message is signed without that check, as Thunderbird does. A certificate
+the list says is revoked is refused.
+
+**Troubleshooting**
+
+- *No S/MIME certificate for an address*: gpgsm has no certificate with a
+  private key for it. `gpgsm --list-secret-keys` shows the ones it has; see
+  step 1.
+- *Has expired* or *has been revoked*: the certificate authority issues a
+  new certificate, which you import as in step 1.
 
 ### Dragging files into a message
 
@@ -1955,23 +2457,30 @@ conversation opens: **Never** shows every message, **Messages already read**
 folds what you have read, and **All but the newest** folds every message
 except the newest, read or not. The newest always opens, and so does a
 message you move to with `w` or `b`. Right-clicking anywhere in a
-conversation offers **Expand All Messages** and **Collapse All Messages**.
+conversation offers **Expand All Messages** and **Collapse All Messages**
+under **View**.
 What you fold or open stays that way while the conversation is on screen,
 and so does a message read while it is open.
 Printing shows every message in full.
 
 ### Focus Mode
 
-<kbd>Ctrl+Shift+F</kbd> or the main menu turns Focus Mode on and off.
+<kbd>Ctrl+Shift+F</kbd> or **Main Menu → Layout → Focus Mode** turns Focus Mode on and off.
 **Settings → Focus Mode** holds everything about it. While it is on, that page
-decides the layout, and the settings on the other pages for the same things
-wait until it ends: the sidebar and its unified rows and sections, the message
-list's layout, column headings, avatars, preview lines, subjects, stars and
-attachment icons, and Reader View. Favorites, Filters and Tags sit above the
-accounts, and Contacts and Attachments in the footer. What is changed from the
-window while it is on, such as folding the sidebar, lasts as long as it does.
-**Unread counts** off takes every unread count and dot out of the sidebar, on
-avatars and folders too. The Outbox keeps its count.
+decides the message list's layout, column headings, avatars, preview lines,
+subjects, stars and attachment icons, and Reader View, and the settings on the
+other pages for the same things wait until it ends.
+
+The sidebar keeps the layout it has, the account rail or the classic layout,
+and everything set in **Settings → Sidebar**. **Fold the sidebar**, on by
+default, folds it while Focus Mode is on: to the strip of account circles, or
+to the icon rail in the classic layout. While the mode is on, the sidebar
+button never opens the sidebar beside the panes: a click slides it out over
+them, as resting the pointer on the button does, and it folds away again once
+the pointer leaves it. The sidebar's heading reads **Focus Mode** in place of
+the app's name, and turns into a **Disable** button under the pointer, which
+ends the mode. When the mode ends the sidebar comes back as it was, and the
+button opens it beside the panes again.
 
 On a new install the message list uses the **Automatic** layout, with subjects,
 stars and attachment icons hidden. An existing Focus Mode setup is left as it
@@ -1986,7 +2495,11 @@ Mode.
 
 The ⋯ at the end of a message's header opens the same menu as a right click on
 the message. It acts on that message, and has **Show Sender's Fonts and Colors**
-while **Settings → Reading → Use my own font** or **Use my own colors** is on.
+under **View** while **Settings → Reading → Use my own font** or **Use my own
+colors** is on, and **Show Plain Text** or **Show Formatted Text** (see
+[Plain text](#plain-text)). The menu's first page holds replying, where the
+message goes, then starring, read state and tags; **Create**, **View** and **More**
+hold the rest.
 
 The buttons above the message are in two groups. The left group, up to seven
 buttons, stays on the bar at every width: Reply, Reply All, Forward, Star,
@@ -2011,28 +2524,59 @@ gathers the files of every message in it. Its Reader View switch changes
 that window alone; the main window and the choice Hylki remembers stay as
 they were. **Ctrl+F** finds in the message and **Ctrl+P** prints it.
 
-### Message files (.eml and .msg)
+### Message files (.eml, .msg and .mbox)
 
 A message saved whole, as a `.eml` file or Outlook's `.msg`, opens in a
 window of its own:
 double-click it in GNOME Files (Hylki is offered for email files), pass it to
-`hylki` on the command line, or pick **Open Message File…** in the command
-palette (**Ctrl+K**). It is drawn as mail from a server is, with its
-attachments in the drawer, and **Reply**, **Reply All** and **Forward**
-write from the account in view. It belongs to no folder, so there is nothing
-to star, move or delete. **Copy To…** in its right-click menu stores it in
-a folder of any account that takes mail, On This Computer included, marked
-read; the window stays open.
+`hylki` on the command line, or pick **Main Menu → Open Message File…**
+(**Ctrl+O**, also in the command palette). It is drawn as mail from a server
+is, with its attachments in the drawer, and **Reply**, **Reply All** and
+**Forward** write from the account in view. It belongs to no folder, so
+there is nothing to star, move or delete. **Copy To…**, in the window's
+toolbar and in its right-click menu, stores it in a folder of any account
+that takes mail, On This Computer included, marked read; the window stays
+open.
 
-**Save as File…**, in a message's right-click menu in the list or on its card,
-saves the message whole, as the server keeps it, under its subject with
-`.eml` on the end. In a message window, the same menu also has **Copy To…**.
+An mbox file, such as a conversation saved by Hylki or a Thunderbird folder,
+opens the same way. Up to 50 messages show as one conversation, oldest
+first. A bigger file opens as a list of its messages, newest first, with a
+search over senders and subjects, and a message opens in a window of its
+own when it is clicked. **Copy All To…**, in the toolbar of either window,
+stores every message of the file in a folder, read and starred as the file
+marks them. Messages the file marks as deleted are left out.
+
+**Save as File…**, under **More** in a message's right-click menu in the list
+or on its card, saves the message whole, as the server keeps it, under its subject with
+`.eml` on the end. On a conversation's row it saves every message of the
+conversation, oldest first, as one `.mbox` file, which On This Computer
+imports again (see [Importing from another program](#importing-from-another-program)). The command palette's **Save as
+File…** saves the message or conversation open in the reader. In a message
+window, the same menu also has **Copy To…**.
 
 A `.msg` keeps the headers the mail server sent when Outlook has them, and
 otherwise its sender, recipients, subject and date are read from the file.
 Its HTML or plain text, its attachments and the pictures in its text all
 come through. A message whose text Outlook kept only as RTF shows no text,
 and a message attached to it is left out.
+
+### Plain text
+
+Most formatted mail also carries a plain-text version written by the
+sender. **View → Show Plain Text** in a message's menu shows that version
+in the message's card, and **Show Formatted Text** goes back.
+<kbd>Ctrl+Shift+T</kbd> does the same for the message you are reading, or in
+a conversation for the card selected, else the newest. A message sent
+without a plain-text version shows the text of its formatted one. The choice
+holds until Hylki is closed.
+
+**Settings → Reading → Always display in plain text**, off by default, shows
+every message that has a plain-text version as that version, and **Show
+Formatted Text** brings back one message's formatting. Mail sent formatted alone stays
+formatted. Changing the setting renders the messages read so far again the
+next time they are opened: switched on, every formatted message, as which of
+them have a plain-text version was not kept; switched off, only those shown
+as plain text. Mail kept offline is downloaded again.
 
 ### One message light or dark
 
@@ -2044,7 +2588,8 @@ draws the message opposite the theme. A message keeps the scheme chosen for
 it when the theme changes afterwards, and the switch then reads off if the
 message matches the new theme. In a conversation the choice follows the
 message the conversation was opened on. It works in a message's own window
-too. **Light / Dark Mode switch**, in the same group, hides the switch.
+too. Turning off **Show Light / Dark Mode switch**, in the same group, hides
+the switch.
 
 ### The account in the message header
 
@@ -2052,6 +2597,16 @@ Above the subject, the message header names the account the message is in,
 in the account's color. **Settings → Reading → Show account in message
 header** hides it, in the main window and in a message's own window. It is
 stored as `account_chip` in `privacy.toml`.
+
+### Mail wider than the reader
+
+A message laid out wider than the reader, a 600-pixel newsletter or
+signature in a reader on half a screen, is scaled down to fit it, however
+narrow the reader, so nothing in it scrolls sideways. The narrower the
+reader, the smaller its text. A wider window gives the message back its own
+size. **Settings → Reading → Scale wide messages to fit the reading pane**, on by
+default, turns this off, and a message wider than the reader then keeps its
+own size and scrolls sideways. It is stored as `fit_wide_mail` in `privacy.toml`.
 
 ### Finding in a message
 
@@ -2068,7 +2623,7 @@ where it is. A message in its own window follows the same setting.
 
 **Ctrl+P** prints the message or conversation in the reader, and
 **Ctrl+Shift+P**, the printer button in the reader's toolbar or **Print
-Preview** in the message's right-click menu shows it first, page by page,
+Preview** under **More** in the message's right-click menu shows it first, page by page,
 as it will come out. The preview prints from its **Print…** button and
 saves a PDF from **Save as PDF…**. A message opened in a window of its own
 has the same printer button, menu entries and keys.
@@ -2087,8 +2642,8 @@ your language's default paper size before that.
 
 ### Events and tasks from mail
 
-**Create Event…** and **Create Task…** in a message's right-click menu, in
-the list or the reader, open a dialog filled in from the message: its
+**Create Event…** and **Create Task…** under **Create** in a message's
+right-click menu, in the list or the reader, open a dialog filled in from the message: its
 subject as the title, and its sender, date and text as the notes. An event
 starts at the next whole hour and lasts an hour, or takes whole days with
 **All day**. **Alarm** and **Second alarm** each go off at the start or from
@@ -2107,13 +2662,27 @@ next time. Each is listed under its account's name in **Settings →
 Contacts**, else the nickname of the mail account with the same address,
 else the address.
 
+With text selected in the reader, the right-click menu's **Create** has
+**Create Event from Selection…** and **Create Task from Selection…** in their place. The
+dialog then starts from the date and times written in the selection:
+"Friday at 3pm", "Nov 20-22", "20/11/2026, 14:00-15:30", "tomorrow, 10-11am".
+A short one-line selection becomes the title, without its date and times;
+anything longer leaves the subject as the title. The selection goes in the
+notes instead of the whole message. A day without a time makes an all-day
+event, and a task's due date is switched on. Words such as "tomorrow" and
+"Friday", and a date written without a year, count from the day the message
+was sent. Month and weekday names are read in English and in the desktop's
+language, and a date such as 03/04 in the order the desktop writes dates.
+Hylki reads the dates by fixed rules, on this computer; whatever it did not
+find stays at the dialog's usual default.
+
 On a desktop without Evolution Data Server the dialog's button is **Open in
 Calendar**: the event or task is handed as an `.ics` file to the application
 that opens calendar files, as an invitation's **Add to Calendar** is.
 
 ### Message list layout
 
-**Main menu → Reading Pane** puts the reader **Right** of the list, **Below**
+**Main Menu → Layout → Reading Pane** puts the reader **Right** of the list, **Below**
 it or **Off**; <kbd>Ctrl+Alt+1</kbd>, <kbd>Ctrl+Alt+2</kbd> and
 <kbd>Ctrl+Alt+3</kbd> do the same. Below or off, the window's close button moves
 to the list's header, and replies, forwards and new messages open in a window
@@ -2152,6 +2721,15 @@ line a row does not swipe, as sideways is how
 the list scrolls to its columns; the right-click menu and keyboard shortcuts
 do the same things.
 
+A conversation's row names everyone who wrote in it by first name, each
+once and you as "me": who started it first, then the others in the order
+they last wrote, so the last name is who wrote last. When the row has no
+room for them all, or more than five wrote, the middle gives way to an
+ellipsis, as in "Ann … Carol, me", keeping as many of the latest as fit.
+The name's tooltip lists everyone in full and who started the
+conversation. The names of those with unread mail in the folder are bold. **Settings → Conversations → Show all senders**, on
+by default, switched off, shows only who wrote last.
+
 **Settings → Message List → Columns** chooses what a single line shows and
 in what order: drag a column between **Shown** and **Not shown**, or along
 the row. Any number of columns can be shown. The subject always stays, and
@@ -2161,7 +2739,7 @@ the conversation's size rides at its end. The columns are:
 | --- | --- |
 | Star | The star, lit when the message is starred |
 | Replied | An arrow when the message was replied to, another when it was forwarded |
-| Sender | Who it is from; in Sent, who it went to |
+| Sender | Who it is from, or everyone who wrote in a conversation; in Sent, who it went to |
 | Recipients | Who it went to |
 | Correspondents | Everyone who wrote in the conversation, newest first, you as "me" |
 | Subject | The subject, with the start of the text dimmed after it |
@@ -2209,7 +2787,16 @@ on at midnight. A conversation goes under the heading of the message that
 places it in the sort, the newest for newest first and the oldest for oldest
 first, and its replies stay with it when it is opened out. The headings work
 in both layouts and in search results, and are not rows: the keyboard,
-selection and swipes pass them by. It is off unless switched on.
+selection and swipes pass them by.
+
+A click on a heading folds its section: the heading stays, with the number
+of conversations under it and a dot when any of them is unread, and its mail
+is out of the list until a click on the heading opens it again. With the list focused, <kbd>←</kbd> on
+a message folds its section, and <kbd>→</kbd> or <kbd>Enter</kbd> on a
+folded heading opens it; the arrow keys stop on a folded heading, which
+opens nothing in the reader. Each folder, unified row, tag and smart folder
+keeps the sections folded in it, as it keeps its sort. A message opened from
+elsewhere, such as a notification, opens the section it is in.
 
 **Settings → Message List → Tint tagged messages** washes the row of a
 tagged message with its tag's color, in both layouts. A message with more
@@ -2220,6 +2807,19 @@ A selected row keeps the selection color. It is on unless switched off.
 tags, Gmail labels and folder pill on a line of their own under the
 message's text, so the subject keeps the row's full width. It is off unless
 switched on; a single-line list keeps them in its Tags column.
+
+**Settings → Message List → Hover Actions** puts a line of buttons under a
+row's text while the pointer is on it: Star, Archive and Delete unless
+changed. The row grows to make room, so the buttons never cover the date or
+the text, and shuts again when the pointer leaves. **Show actions on hover**
+turns them on or off: on for a new install, off after an update from a
+version without them. Below it, a sample row shows the buttons as the list will:
+drag an action from **Not shown** onto the row to add it, along the row to
+move it, or back to **Not shown** to take it off. A row shows up to eight,
+from Star, Read/Unread, Archive, Delete, Spam, Reply, Reply All and Forward.
+Star and Read/Unread show the message's state, Spam is Not Spam in Junk, and
+Drafts leave out Read/Unread. A button acts on its row's message, or on the
+whole conversation on a conversation's row, as a swipe does.
 
 **Settings → Message List → Keep the search field open** shows the search
 field with the list all the time, instead of only after the search button,
@@ -2234,15 +2834,23 @@ messages down when it opens; at the bottom, the list gets shorter from its
 foot and the messages stay where they are. When both are on the same side,
 the search field is the outer one, so selecting messages never moves it.
 
-The button beside the search field sets where a search looks, and the info
-button beside each choice in its popover says what that choice searches.
-**All folders (except trash & junk)** searches every folder of every account
-except Trash and Junk, unless the list is showing one of them. **Everywhere**
-takes in Trash and Junk too, and **This folder** only the folder on screen.
-A search started in an Inbox, or in All Inboxes, looks in all folders; one
-started anywhere else looks in that folder, and the button changes it for as
-long as the folder is open. In all folders and everywhere, each result wears
-a pill with the name of the folder it is in, and a Gmail message filed under
+The button beside the search field sets where a search looks, and holding
+the pointer over a choice in its popover says what that choice searches.
+The choices run from the fewest folders to the most. **This folder** searches
+only the folder on screen. **All folders (except Trash and Junk)** searches
+every folder of every account except Trash and Junk, unless the list is
+showing one of them, and **Everywhere** takes in Trash and Junk too. From a
+single account's folder, **This account (except Trash and Junk)** and **This
+account** keep to that account. With only one account, **Everywhere** would
+search what **This account** does, and is not offered in its folders.
+
+**Settings → Message List → Search starts in** sets the choice a folder
+opens with: **Everywhere** unless changed. **This account** becomes
+**Everywhere** in a view of several accounts, and **Everywhere** becomes
+**This account** when there is only one account. The button changes it for
+as long as the folder is open.
+
+In all folders and everywhere, each result wears a pill with the name of the folder it is in, and a Gmail message filed under
 several labels is one result: its Inbox copy, else a label's, else All
 Mail's. Folders not opened since Hylki started are searched from the index
 Hylki keeps of them, which covers mail archived to Gmail's All Mail.
@@ -2284,7 +2892,12 @@ A value with spaces goes in quotes: `from:"mario rossi"`. A colon in any other
 word, such as `10:30` or `re:`, is searched for as written.
 
 The sort and filter button in the list's header opens a popover of three
-columns. **Sort by** orders the list by date, newest or oldest first, by
+columns. **Show** at the top of the first chooses whom each message's row
+names: its **Sender**, or its **Recipients** after "To:". Sent folders and
+the Outbox name the recipients and every other folder the sender, until
+the other is chosen; the choice is kept for the open folder, as its order
+is, so a folder of sent mail imported elsewhere can name its recipients
+too. **Sort by** orders the list by date, newest or oldest first, by
 sender or subject, or puts unread or starred mail first. The order chosen
 there or by a column heading is kept for the open folder, from one launch to
 the next, and each folder, unified row, tag and smart folder has its own.
@@ -2298,6 +2911,8 @@ others kept. **Show only** holds the quick filters:
 - **From Contacts**: the sender is in your Contacts, as for filter rules
 - **High Importance**
 - **Tagged**: the message has a tag or a Gmail label
+- **Untagged**: the message has neither; turning on Tagged or Untagged turns
+  the other off
 - **Today**: it arrived since midnight on this computer's clock
 
 In **Dates**, the list shows only the mail that arrived from the start of
@@ -2326,6 +2941,50 @@ Once the pointer reaches the scrollbar, the rest of the folder joins them, so
 the bar spans all of it, back to the oldest message. While the bar is
 dragged in a list sorted by date, a label beside it names the month and year
 of the rows in the middle of the view.
+
+### On a phone
+
+When the window is too narrow for the icon rail, the list and the reader side
+by side, as on a Linux phone under Phosh or a desktop window made small,
+Hylki shows one pane at a time. The window goes down to 360 pixels wide.
+
+- The list fills the window. Its sidebar button opens the sidebar as a drawer
+  over it, and picking a folder or a view closes the drawer again.
+- Tapping or clicking a message opens it over the list. The back button at
+  the start of the reader's header, <kbd>Esc</kbd>, <kbd>Alt+←</kbd> or the
+  mouse's back button go back to the list.
+- The reader's toolbar buttons move to a bar along its bottom edge. The
+  buttons the toolbar folds into its ⋯ menu on a narrow reader stay there.
+- Menus open as a sheet from the bottom of the window in place of a
+  popover: the main menu, the ⋯ menus, a message's menu, the list's sort
+  and filter, the search's folder choice, the composer's menus and every
+  drop-down, in the window and in dialogs such as Settings. A
+  submenu is a page of its own. Dragging the sheet down, or tapping the
+  window above it, closes it. A touch held on a message in the list opens
+  its menu.
+- The remote content bar puts its buttons under its words, so it stays
+  short.
+- The attachments start folded, and the day panel is left out.
+- Settings opens at the main window's size, one page at a time: its list
+  of categories first, each opening over it with a back button.
+
+The phone layout reads in the pane beside the list whatever **Main menu →
+Reading Pane** says: a reply or a forward opens in the reader, as it does with
+the reader on the right. The setting comes back as it was when the window
+widens.
+
+The other pages fit a phone too:
+
+- **Calendar**: Day, Week, Month, Year and List move to a bar along the
+  bottom edge. A narrow week names each day by its first letter or its date
+  alone.
+- **Contacts**: the list fills the window, and tapping a contact opens it
+  over the list, with a back button, as a message opens. A new contact, an
+  edit and a new message to a contact open there too.
+- **Attachments**: thumbnails go two to a row, and the list view keeps the
+  name and the size. The footer gives way to a sort and filter button beside
+  the search, whose sheet holds the view, the account, the type, the order
+  and the folders to pull from.
 
 ### Text size
 
@@ -2361,6 +3020,30 @@ on screen counts as looked at, and so do the inboxes of All Inboxes while it
 is open. Reading mail elsewhere lowers the mark with the count. What was
 unread when the setting was turned on counts as seen. The marks are kept in
 `state.toml`, and the setting is `seen_counts` in `privacy.toml`.
+
+### Unread counts on folded folders
+
+A folder folded over its sub-folders counts their unread mail with its own,
+and an account's folded **Folders** heading counts the unread mail of every
+folder under it, so mail a server-side filter files deep in the tree shows
+without opening anything. Junk, Trash, Drafts and Sent are left out of these
+sums. Opened again, each row shows its own count. With **Highlight only new
+unread mail** on, the sum is in the accent color while any folder in it has
+new mail.
+
+### Message totals
+
+**Settings → Sidebar → Show message totals** puts how many messages each
+folder holds beside its unread count, in gray; hovering the number says it in
+words. The unified rows (Inboxes, Sent, Favorites, Filters and the others)
+show the total of the folders listed under them, and each of those folders
+its own. Drafts has none, since its count is already every draft, and the
+icon rail shows none. The number is the server's: IMAP's STATUS and
+EXAMINE (and an ESEARCH count, where the server has it, after each sync),
+JMAP's `totalEmails`, Microsoft Graph's `totalItemCount`, and the files of an
+On This Computer folder. For a POP3 account it is the mail Hylki has
+downloaded. It is off by default, and stored as `message_totals` in
+`privacy.toml`.
 
 ### Unread count on the app icon
 
@@ -2571,6 +3254,16 @@ General → Notification Buttons picks any three of the six (Mark as Read,
 Archive and Delete to begin with); a notification that sums up several new
 messages carries none. Stored as `notification_buttons` in `privacy.toml`.
 
+A new-mail notification shows the sender's face: their contact photo, else
+their Gravatar or their domain's icon when those Privacy switches are on, cut
+to a circle as in the list. A summary of several messages shows the face of
+the newest sender, the one its text names. A face not looked up yet is looked
+for for up to a second and a half before the notification goes up; without one
+the notification shows the app's icon, as it does with **Show sender and
+subject** off. Outside the Flatpak the
+picture is kept in `~/.cache/hylki/notifications/` for the desktop to read,
+the newest 32 at most.
+
 **Settings → General → Sound for new mail** plays a sound with each new-mail
 notification. It is off until switched on. **Sound** picks one of GNOME's four
 alert sounds (Click, Hum, String and Swing, built into Hylki) or **Custom
@@ -2590,6 +3283,51 @@ desktop does not share with sandboxed apps. The desktop may play a sound of
 its own for the notification as well; GNOME Settings → Notifications → Hylki →
 Sound Alerts turns that one off.
 
+#### Verification codes
+
+A new message that delivers a one-time sign-in code ("Your verification code
+is 482913", "Ihr Bestätigungscode lautet: 482913") has the code in its
+notification, under the sender, and a **Copy Code** button in front of the
+other buttons, taking the place of the third. With **Show sender and subject**
+off the code is not shown, since GNOME draws notifications on the lock screen,
+but the button is still there. When the code is only in the body, which
+arrives a moment after the notification, the notification is posted again
+with it, without a second sound. A notification that sums up several new
+messages carries no code.
+
+The message itself shows the code in a banner above it, with a **Copy Code**
+button, for a day after it arrived.
+
+The code is found on the computer, from the text already downloaded; nothing
+is sent anywhere. A value counts when a label is bound to it ("code:", "is
+your verification code", "enter the following code"), or when it stands near
+enough words about signing in. Order and tracking numbers, amounts, postcodes,
+phone numbers, dates and links are ruled out where they stand, so a code
+elsewhere in the same message is still found. Grouped digits ("482 913") are
+joined. Letters-only codes count only right after a label.
+
+**Settings → General → Verification Codes** turns this off, and says what
+copying from a notification does to the message afterwards: nothing (the
+default), mark it as read, or move it to Trash (with the usual undo in the
+window).
+
+**Always notify about codes**, on by default, keeps the notification for mail
+with a code when **Settings → General → Desktop notifications** is off. Only
+mail with a code is notified then, with **Copy Code** as its only button and
+without the new-mail sound; **Show sender and subject** still applies. When
+the code is only in the body, the notification comes once the body is in,
+for mail that arrived up to 15 minutes before and is still unread. With the
+window in front there is none; the reader's banner shows the code. **Ignore senders** takes addresses and domains, separated by commas;
+a domain covers its subdomains. Stored as `[verification_codes]` in
+`privacy.toml`.
+
+GNOME gives the clipboard only to the program whose window has the keyboard,
+so **Copy Code** in a notification takes the keyboard for a moment to copy the
+code, says **Code copied** in a pill at the top of the screen, and gives the
+keyboard back to the window you were in; the main window stays where it was.
+Should the desktop not let it have the keyboard, the pill stays for ten
+seconds with the code and a **Copy** button, and a click on it copies the code.
+
 ### The status bar
 
 Errors, and the console when **Settings → System → Console mode** is on, open
@@ -2598,6 +3336,18 @@ it at the top instead. <kbd>Ctrl+Shift+S</kbd>, or a long press on Refresh,
 shows or hides it. Its buttons are, from the left, **Export log** (while the
 console is open), the console, and the bar's own toggle. Stored as
 `status_bar_top` in `privacy.toml`.
+
+#### The send log
+
+The console holds only what happened since Hylki started. What happens to
+each message written is also kept in `send-log.tsv` in Hylki's data folder
+(`~/.local/share/hylki/`, or `~/.var/app/co.hyprlab.Hylki/data/hylki/` in
+the Flatpak), readable by you alone: Send pressed, Undo Send, sent, not
+sent and why, held in the Outbox, discarded, and where the copy of a sent
+message went. Each line has the time, the account, what happened, the
+subject and the recipients. The file is cut back to its newest half when
+it passes 512 KB. **Export log** includes its last 30 days, without
+subjects and with addresses shortened to their domain.
 
 ## Privacy
 

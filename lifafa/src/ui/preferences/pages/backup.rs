@@ -32,7 +32,7 @@ impl BackupPage {
         preferences_group_1.add(&action_row_2);
         let action_row_4 = adw::ActionRow::default();
         action_row_4.set_title(&i18n("Import settings"));
-        action_row_4.set_subtitle(&i18n("Replaces everything in place. Don't remove accounts first: that deletes their passwords."));
+        action_row_4.set_subtitle(&i18n("Replaces everything in place. Do not remove accounts first: that deletes their passwords."));
         action_row_4.set_activatable(true);
         {
             let sender = sender.clone();

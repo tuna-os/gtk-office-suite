@@ -1,7 +1,9 @@
 //! The message list as a relm4 component: its widget tree (view!), building
 //! it, and `update`, which routes each input to its `on_*` method.
 
-use super::init::{link_heading_scroll, watch_bottom, watch_heading_menu, watch_pane_width};
+use super::init::{
+    link_heading_scroll, watch_bottom, watch_heading_menu, watch_pane_width, watch_select_all,
+};
 
 use super::layout::{schedule_midnight_refresh, BarSlots, LIST_MIN_WIDTH};
 use super::rows::LIST_WINDOW;
@@ -61,13 +63,11 @@ impl MessageListWidgets {
         // as long as it is mapped (#275).
         self.loading_spinner.set_spinning(model.is_loading_more());
         self.empty.set_title(&(if model.quick.is_empty() { i18n("No Messages") } else { i18n("No Matching Messages") }));
-        self.empty.set_description(Some(
-            &if model.quick.is_empty() {
-                i18n("There's nothing here right now.")
-            } else {
-                i18n("No message here passes the filters.")
-            },
-        ));
+        self.empty.set_description(
+            (!model.quick.is_empty())
+                .then(|| i18n("No message here passes the filters."))
+                .as_deref(),
+        );
         self.empty.set_visible(model.is_empty_state());
         self.bulk_revealer.set_reveal_child(model.selection_count > 1 || (model.checking && model.selection_count > 0));
         self.bulk_count.set_label(&format!("{} selected", model.selection_count));
@@ -338,6 +338,7 @@ impl SimpleComponent for MessageList {
         watch_heading_menu(widgets.headings_area.upcast_ref(), &sender);
         watch_pane_width(&widgets.scroller, &sender);
         watch_bottom(&widgets.scroller, &sender);
+        watch_select_all(&model.list_view, &sender);
         super::scrub::watch_scrollbar(&widgets.scroller, &model.shared, &sender);
         model.sync_look();
         model.search_entry = Some(widgets.search_entry.clone());
@@ -401,6 +402,7 @@ impl SimpleComponent for MessageList {
                 size,
             } => self.on_conversation_size(account_id, id, size),
             MessageListInput::SetThreadRowNewest(on) => self.on_set_thread_row_newest(on),
+            MessageListInput::SetThreadSenders(on) => self.on_set_thread_senders(on),
             MessageListInput::SetOwnAddresses(addresses) => self.on_set_own_addresses(addresses),
             MessageListInput::SetThreading(on) => self.on_set_threading(on),
             MessageListInput::SetThreadExpansion(on) => self.on_set_thread_expansion(on),
@@ -445,6 +447,10 @@ impl SimpleComponent for MessageList {
             MessageListInput::SetAvatars(on) => self.on_set_avatars(on),
             MessageListInput::SetGravatar(on) => self.on_set_gravatar(on),
             MessageListInput::SetShowRecipient(on) => self.on_set_show_recipient(on),
+            MessageListInput::FoldDay { section, fold } => {
+                self.on_fold_day(section, fold, &sender)
+            }
+            MessageListInput::SetFoldedDays(keys) => self.on_set_folded_days(keys),
             MessageListInput::SetRestorable(on) => self.restorable = on,
             MessageListInput::SetSnoozeOffer(offer) => self.snooze_offer = offer,
             MessageListInput::SetInJunk(on) => self.on_set_in_junk(on),
@@ -468,7 +474,9 @@ impl SimpleComponent for MessageList {
                 self.on_server_hits(terms, hits, done)
             }
             MessageListInput::SetScope(scope) => self.on_set_scope(scope, &sender),
-            MessageListInput::SetSearchAccount(account) => self.on_set_search_account(account),
+            MessageListInput::SetSearchAccount { account, lone } => {
+                self.on_set_search_account(account, lone)
+            }
             MessageListInput::SetSearchPool(pool, folders, text) => {
                 self.on_set_search_pool(pool, folders, text)
             }
@@ -482,6 +490,11 @@ impl SimpleComponent for MessageList {
             MessageListInput::MoveCursor(delta) => self.on_move_cursor(delta),
             MessageListInput::OpenCursor => self.on_open_cursor(&sender),
             MessageListInput::PointerPressed { extend } => self.on_pointer_pressed(extend, &sender),
+            MessageListInput::RowTapped => {
+                if !self.checking && self.selected_ids.len() == 1 {
+                    let _ = sender.output(MessageListOutput::Tapped);
+                }
+            }
             MessageListInput::MoveSelectedTo { account_id, dest } => {
                 self.on_move_selected_to(account_id, dest, &sender)
             }
@@ -547,6 +560,9 @@ impl SimpleComponent for MessageList {
                 self.update_message(|m| thread_slot(m) == slot, |m| m.unread = !read);
                 self.refresh_thread_head(slot);
             }
+            MessageListInput::SetFlagMany { slots, flag, on } => {
+                self.on_set_flag_many(slots, flag, on)
+            }
             MessageListInput::SetStarred { slot, starred } => {
                 self.update_message(|m| thread_slot(m) == slot, |m| m.starred = starred);
                 self.refresh_thread_head(slot);
@@ -579,6 +595,12 @@ impl SimpleComponent for MessageList {
             }
             MessageListInput::SetSwipeReversed(on) => self.shared.swipe_reversed.set(on),
             MessageListInput::SetSwipeEnabled(on) => self.on_set_swipe_enabled(on),
+            MessageListInput::SetHoverActions(actions) => {
+                if self.hover_actions != actions {
+                    self.hover_actions = actions;
+                    self.sync_look();
+                }
+            }
             MessageListInput::SetSwipeSensitivity(factor) => {
                 self.shared.swipe_sensitivity.set(factor);
                 self.shared.refresh_all();

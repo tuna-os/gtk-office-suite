@@ -37,6 +37,7 @@ finish-args:
   - --talk-name=org.gnome.Settings                 # "Open Online Accounts" button
   - --talk-name=org.gnome.evolution.dataserver.*  # GNOME Contacts (Evolution Data Server)
   - --talk-name=org.gnome.Contacts                 # "Open GNOME Contacts" button (D-Bus activation)
+  - --talk-name=org.gnome.Evolution-alarm-notify   # whether the desktop shows event reminders itself (#715)
   - --talk-name=org.kde.StatusNotifierWatcher      # optional tray icon (#116); absent on plain GNOME
   - --talk-name=com.canonical.Unity                # notice Dash/Ubuntu Dock coming back, to resend the badge (#353); Flatpak has no --see-name
   - --talk-name=org.gnome.Nautilus                 # "Restart Files" after installing the Files extension (#188)
@@ -61,6 +62,11 @@ finish-args:
   # 1.34.0); nothing there is written to. See src/legacy.rs.
   - --filesystem=~/.var/app/co.hyprlab.Vireo:ro
   - --filesystem=~/.var/app/com.getveem.Veem:ro
+  # Contacts → Import → From Thunderbird (#681) reads the Thunderbird
+  # Flatpak's address books; home:ro below leaves out other apps' folders.
+  # ~/.thunderbird and the Snap's profile come with home:ro.
+  - --filesystem=~/.var/app/org.mozilla.thunderbird:ro
+  - --filesystem=~/.var/app/org.mozilla.Thunderbird:ro
   # The chosen app icon (Settings → App icon) is written over the app's icon
   # name in the user's icon directory, which every desktop searches before the
   # Flatpak export's — that is how the dock and app grid follow the choice.
@@ -221,6 +227,11 @@ modules:
         dest: native/proton-unofficial-sdk
   - name: hylki
     buildsystem: simple
+    # Leave the binary as cargo built it, symbol table included, so a crash
+    # report's backtrace names Hylki's functions (#449). flatpak-builder
+    # would otherwise strip it into a .Debug extension nobody installs.
+    build-options:
+      no-debuginfo: true
     build-commands:
       - cargo --offline fetch --manifest-path Cargo.toml --verbose
       - cargo --offline build --release --verbose
@@ -250,8 +261,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/hyprlab/hylki.git
-        tag: v1.48.0
-        commit: fa7b87a243f38ca6ff61ae2e946b8138358da635
+        tag: v2.0.0
+        commit: 75810b741cc8b7c9da3e6d03277936dd8953ea75
       # Vendored crate sources for the offline Flatpak build. Generate with:
       #   flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
       - cargo-sources.json

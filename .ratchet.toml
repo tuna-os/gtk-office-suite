@@ -31,7 +31,7 @@ exclude = [
   "**/*_test.rs", "**/*_tests.rs", "**/tests.rs", "**/test_*.rs",
 ]
 exclude-rust-tests = true
-budget = 208
+budget = 206
 
 # Root deny.toml only; mandelbrot/deny.toml is synced from tuna-os/mandelbrot.
 [metrics.deny-undated]

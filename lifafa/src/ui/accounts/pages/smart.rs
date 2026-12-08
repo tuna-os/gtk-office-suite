@@ -20,7 +20,7 @@ impl SmartPage {
         let preferences_group_1 = adw::PreferencesGroup::default();
         preferences_group_1.set_title(&i18n("Smart Folders"));
         preferences_group_1.set_description(Some(
-                        i18n("Lists the messages that match its conditions. Shown in the sidebar under the unified rows.").as_str()
+                        i18n("Each lists the messages that match its conditions, in the sidebar under the unified rows.").as_str()
                     ));
         let button_2 = gtk::Button::default();
         button_2.set_label(&i18n("Add Smart Folder…"));

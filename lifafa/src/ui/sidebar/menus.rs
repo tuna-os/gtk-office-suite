@@ -1,6 +1,7 @@
 //! The sidebar's right-click menus and the folder sort menu.
 
 use super::*;
+use crate::ui::context_menu::MenuAnchor;
 
 /// The right-click menu of an account's Folders heading: how its folders
 /// are sorted (its own choice, or Settings'), and Reset Folder Order when
@@ -207,6 +208,7 @@ pub(super) fn attach_tag_context_menu(
             );
         }
     });
+    crate::ui::context_menu::hold_for_menu(list, &click);
     list.add_controller(click);
 }
 
@@ -218,6 +220,7 @@ pub(super) fn attach_folder_context_menu(
     id: u32,
     folders: Vec<Folder>,
     filtered: Vec<String>,
+    containers: Vec<String>,
     favorites: Vec<String>,
     has_filters: bool,
     nests: bool,
@@ -232,6 +235,12 @@ pub(super) fn attach_folder_context_menu(
             .row_at_y(y as i32)
             .and_then(|row| folders.get(row.index() as usize))
         {
+            // A container (`tree::container_ancestors`) is no folder the
+            // server will act on: every entry here would be refused.
+            // Nor is the flagged-mail Starred row (`add_flag_starred`).
+            if containers.contains(&f.path) || f.path.is_empty() {
+                return;
+            }
             let items = folder_menu_items(
                 id,
                 f,
@@ -243,6 +252,7 @@ pub(super) fn attach_folder_context_menu(
             show_sidebar_menu(&list_w, x, y, items, &cs);
         }
     });
+    crate::ui::context_menu::hold_for_menu(list, &click);
     list.add_controller(click);
 }
 
@@ -252,6 +262,17 @@ pub(super) fn show_sidebar_menu(
     parent: &impl IsA<gtk::Widget>,
     x: f64,
     y: f64,
+    items: Vec<(&str, CtxAction)>,
+    sender: &ComponentSender<Sidebar>,
+) {
+    show_sidebar_menu_at(parent, MenuAnchor::Point(x, y), items, sender);
+}
+
+/// [`show_sidebar_menu`] at either kind of anchor: an item in the account
+/// rail has its menu open to its right, pointing at it.
+pub(super) fn show_sidebar_menu_at(
+    parent: &impl IsA<gtk::Widget>,
+    anchor: MenuAnchor,
     items: Vec<(&str, CtxAction)>,
     sender: &ComponentSender<Sidebar>,
 ) {
@@ -270,9 +291,9 @@ pub(super) fn show_sidebar_menu(
         })
         .collect();
     let popover =
-        crate::ui::context_menu::show_context_menu_popover(parent, x, y, None, vec![entries]);
+        crate::ui::context_menu::show_context_menu_anchored(parent, anchor, None, vec![entries]);
     let s = sender.clone();
-    popover.connect_closed(move |_| {
+    popover.connect_closed(move || {
         if let Some(action) = chosen.borrow_mut().take() {
             let s = s.clone();
             gtk::glib::idle_add_local_once(move || {

@@ -11,6 +11,7 @@ use super::scripts::{
 use super::signature::{find_src_attr, quoted_value};
 use super::toolbar::js_str;
 use crate::i18n::i18n;
+use webkit6::prelude::WebViewExt;
 
 /// The contentEditable HTML document, themed for light/dark. Its ground is
 /// the theme's own view background (#148), read through `webview`, so a
@@ -29,8 +30,8 @@ pub(super) fn document(
     webview: &webkit6::WebView,
     image_policy: &str,
     plain: bool,
+    dark: bool,
 ) -> String {
-    let dark = adw::StyleManager::default().is_dark();
     let scheme = if dark { "dark" } else { "light" };
     let (ground, _, _) = crate::ui::message_view::theme_grounds_for(webview, dark);
     let paste_rich = !crate::config::load_privacy().paste_plain;
@@ -161,8 +162,7 @@ pub(super) fn document(
 /// The text goes in after a newline: an HTML parser drops the first newline
 /// of a textarea's content, which took the blank line a Markdown reply opens
 /// with and left the caret on the quote's "wrote:" line.
-pub(super) fn source_document(text: &str, webview: &webkit6::WebView) -> String {
-    let dark = adw::StyleManager::default().is_dark();
+pub(super) fn source_document(text: &str, webview: &webkit6::WebView, dark: bool) -> String {
     let scheme = if dark { "dark" } else { "light" };
     let (ground, _, _) = crate::ui::message_view::theme_grounds_for(webview, dark);
     format!(
@@ -239,8 +239,8 @@ pub(super) fn preview_document(
     html: &str,
     webview: &webkit6::WebView,
     image_policy: &str,
+    dark: bool,
 ) -> String {
-    let dark = adw::StyleManager::default().is_dark();
     let scheme = if dark { "dark" } else { "light" };
     let (ground, _, _) = crate::ui::message_view::theme_grounds_for(webview, dark);
     format!(
@@ -316,6 +316,8 @@ pub(super) fn reground(weak: &gtk::glib::WeakRef<webkit6::WebView>, dark: bool) 
     gtk::glib::idle_add_local_once(move || {
         let Some(v) = weak.upgrade() else { return };
         let (ground, _, _) = crate::ui::message_view::theme_grounds_for(&v, dark);
+        // The surface follows the document's new ground (see rich_editor/setup.rs).
+        v.set_background_color(&crate::ui::message_view::ground_rgba(&ground));
         let scheme = if dark { "dark" } else { "light" };
         exec(
             &v,

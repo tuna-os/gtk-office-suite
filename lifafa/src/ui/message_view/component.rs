@@ -18,7 +18,10 @@ pub(crate) struct MessageViewWidgets {
     empty: adw::StatusPage,
     spoof_revealer: gtk::Revealer,
     spoof_label: gtk::Label,
+    source_revealer: gtk::Revealer,
     remote_alert: gtk::Revealer,
+    remote_box: gtk::Box,
+    remote_buttons: gtk::Box,
     allow_btn: gtk::Button,
     find_bar: gtk::Revealer,
     find_box: gtk::Box,
@@ -65,7 +68,9 @@ impl MessageViewWidgets {
         self.spoof_revealer.set_reveal_child(model.spoof_alert_shown());
         self.spoof_label.set_label(model.sender_check.as_ref().map(|c| c.summary.as_str()).unwrap_or_default());
         self.remote_alert.set_transition_duration(model.banner_slide_ms());
-        self.remote_alert.set_reveal_child(model.blocked && model.show_banner);
+        self.remote_alert.set_reveal_child(model.blocked && model.show_banner && model.source.is_none());
+        // Source mode (#658): what the body shows, and the way back.
+        self.source_revealer.set_reveal_child(model.source.is_some());
         self.allow_btn.set_tooltip_text(model.current.as_ref().map(|m| m.from_addr.as_str()));
 
         self.find_bar.set_transition_type(if model.find_bottom {
@@ -90,7 +95,10 @@ impl MessageViewWidgets {
         // the aligned case.
         self.header.set_class_active(
             "under-bar",
-            model.spoof_alert_shown() || (model.blocked && model.show_banner) || (model.find_open && !model.find_bottom),
+            model.spoof_alert_shown()
+                || (model.blocked && model.show_banner)
+                || model.source.is_some()
+                || (model.find_open && !model.find_bottom),
         );
         self.header.set_class_active("under-split", model.under_split);
         self.account_line.set_visible(model.account_line_shown());
@@ -143,7 +151,9 @@ fn find_button(sender: &ComponentSender<MessageView>, icon: &str, tooltip: Strin
 }
 
 fn build_widgets(root: &gtk::Stack, sender: &ComponentSender<MessageView>, model: &MessageView, header_tags: &gtk::Box) -> MessageViewWidgets {
-    root.set_transition_type(gtk::StackTransitionType::Crossfade);
+    // No fade between the empty pane and a message: the reader cuts, as it
+    // does from one message to the next.
+    root.set_transition_type(gtk::StackTransitionType::None);
 
     let empty = adw::StatusPage::new();
     root.add_named(&empty, Some("empty"));
@@ -159,34 +169,66 @@ fn build_widgets(root: &gtk::Stack, sender: &ComponentSender<MessageView>, model
         .build();
     message.append(&spoof_revealer);
 
-    // Remote content is blocked: Load, or always allow this sender.
+    // Source mode (#658): what the body shows, and the way back.
+    let source_bar = gtk::Box::builder().css_classes(["source-bar"]).spacing(8).build();
+    source_bar.append(&gtk::Image::builder().icon_name("code-symbolic").build());
+    source_bar.append(
+        &gtk::Label::builder()
+            .label(i18n("Message Source"))
+            .hexpand(true)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .build(),
+    );
+    let close_source = gtk::Button::builder().label(i18n("Show Message")).valign(gtk::Align::Center).build();
+    {
+        let sender = sender.clone();
+        close_source.connect_clicked(move |_| sender.input(MessageViewInput::CloseSource));
+    }
+    source_bar.append(&close_source);
+    let source_revealer = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::SlideDown)
+        .child(&source_bar)
+        .build();
+    message.append(&source_revealer);
+
+    // Remote content is blocked: Load, or always allow this sender. On a
+    // phone the buttons go under the words, in a row of their own
+    // (`narrow_remote_alert`), so the bar stays short and never wraps the
+    // words to three lines (#728).
     // Ask for the full single-line width and wrap only when the pane really
     // is too narrow: without this a wrapping label requests minimal width
     // and folds to two lines even with room to spare.
     let remote_label = gtk::Label::builder()
-        .label(i18n("Remote content (images, trackers) is blocked to protect your privacy."))
+        .label(i18n("Remote content is blocked to protect your privacy."))
         .hexpand(true)
         .halign(gtk::Align::Start)
         .wrap(true)
         .natural_wrap_mode(gtk::NaturalWrapMode::None)
         .xalign(0.0)
         .build();
-    let remote_row = banner_row("remote-alert", "security-high-symbolic", &remote_label);
-    let load_btn = gtk::Button::builder().label(i18n("Load")).valign(gtk::Align::Center).build();
+    let remote_words = gtk::Box::builder().spacing(8).hexpand(true).build();
+    remote_words.append(&gtk::Image::builder().icon_name("security-high-symbolic").build());
+    remote_words.append(&remote_label);
+    let remote_buttons = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
+    let load_btn = gtk::Button::builder().label(i18n("Load")).build();
     {
         let sender = sender.clone();
         load_btn.connect_clicked(move |_| sender.input(MessageViewInput::LoadRemoteOnce));
     }
-    remote_row.append(&load_btn);
-    let allow_btn = gtk::Button::builder().label(i18n("Always allow sender")).valign(gtk::Align::Center).build();
+    remote_buttons.append(&load_btn);
+    let allow_btn = gtk::Button::builder().label(i18n("Always Allow Sender")).build();
     {
         let sender = sender.clone();
         allow_btn.connect_clicked(move |_| sender.input(MessageViewInput::AllowSenderAlways));
     }
-    remote_row.append(&allow_btn);
+    remote_buttons.append(&allow_btn);
+    let remote_box = gtk::Box::builder().css_classes(["remote-alert"]).spacing(8).build();
+    remote_box.append(&remote_words);
+    remote_box.append(&remote_buttons);
     let remote_alert = gtk::Revealer::builder()
         .transition_type(gtk::RevealerTransitionType::SlideDown)
-        .child(&remote_row)
+        .child(&remote_box)
         .build();
     message.append(&remote_alert);
 
@@ -244,7 +286,7 @@ fn build_widgets(root: &gtk::Stack, sender: &ComponentSender<MessageView>, model
     let zoom_chip = gtk::Label::builder()
         .valign(gtk::Align::Center)
         .css_classes(["caption", "hylki-zoom-chip"])
-        .tooltip_text(i18n("Message zoom. Ctrl+ and Ctrl-, or Ctrl and the scroll wheel, change it; a click here, or Ctrl+0, puts it back to the default from Settings."))
+        .tooltip_text(i18n("Message zoom. Click or press Ctrl+0 to go back to the default."))
         .build();
     zoom_chip.set_cursor_from_name(Some("pointer"));
     let zoom_click = gtk::GestureClick::new();
@@ -293,7 +335,7 @@ fn build_widgets(root: &gtk::Stack, sender: &ComponentSender<MessageView>, model
     }
     let reader_box = toggle_box(
         "glasses-symbolic",
-        i18n("Reader View shows a message as its text alone, in one plain format, without the sender's layout, colors and fonts."),
+        i18n("Reader View shows the text alone, without the sender’s layout, colors and fonts."),
         &reader_switch,
     );
     account_line.append(&reader_box);
@@ -345,7 +387,10 @@ fn build_widgets(root: &gtk::Stack, sender: &ComponentSender<MessageView>, model
         empty,
         spoof_revealer,
         spoof_label,
+        source_revealer,
         remote_alert,
+        remote_box,
+        remote_buttons,
         allow_btn,
         find_bar,
         find_box,
@@ -410,6 +455,7 @@ impl Component for MessageView {
             widgets.remote_alert.clone().upcast(),
         ));
         model.loading_page = Some(widgets.loading_page.clone());
+        narrow_remote_alert(&widgets.remote_box, &widgets.remote_buttons);
         model.account_chip = Some(widgets.account_chip.clone());
         model.cover = Some(widgets.body_stack.clone());
         model.apply_webview_bg(model.effective_dark());
@@ -424,6 +470,9 @@ impl Component for MessageView {
             },
         ));
         widgets.body_stack.add_named(&body_overlay, Some("body"));
+        widgets
+            .body_stack
+            .add_named(&model.source_scroller(&sender), Some("source"));
         widgets.body_stack.set_visible_child_name("body");
         ComponentParts { model, widgets }
     }
@@ -478,6 +527,7 @@ impl Component for MessageView {
                 folded,
             } => self.on_folded(account_id, id, folded),
             MessageViewInput::Mapped => self.on_mapped(),
+            MessageViewInput::Backgrounded => self.on_backgrounded(),
             MessageViewInput::SetChecked {
                 count,
                 conversations,
@@ -487,18 +537,20 @@ impl Component for MessageView {
                 self.single_message_card = on;
             }
             MessageViewInput::SetPgpLabels(on) => self.on_set_pgp_labels(on),
+            MessageViewInput::SetFitWide(on) => self.on_set_fit_wide(on),
             MessageViewInput::SetCardAttachments(map) => self.on_set_card_attachments(map),
             MessageViewInput::SetCardAttachmentsShown(on) => self.on_set_card_attachments_shown(on),
             MessageViewInput::SetAttachmentDrawer(on) => self.on_set_attachment_drawer(on),
             MessageViewInput::ScrollToAttachments { account_id, id } => {
                 self.on_scroll_to_attachments(account_id, id)
             }
+            MessageViewInput::ShowImage(uri) => super::links::show_image(&uri, &sender),
             MessageViewInput::AttachmentAction {
                 account_id,
                 id,
                 index,
-                save,
-            } => self.on_attachment_action(account_id, id, index, save, &sender),
+                action,
+            } => self.on_attachment_action(account_id, id, index, action, &sender),
             MessageViewInput::SetBannerShown(show) => {
                 self.show_banner = show;
             }
@@ -531,6 +583,9 @@ impl Component for MessageView {
             MessageViewInput::ToggleSenderStyle { account_id, id } => {
                 self.on_toggle_sender_style(account_id, id)
             }
+            MessageViewInput::ShowPlainText { key, body } => self.on_show_plain_text(key, body),
+            MessageViewInput::ForgetPlainText => self.plain_text.clear(),
+            MessageViewInput::TogglePlainText(key) => self.on_toggle_plain_text(key, &sender),
             MessageViewInput::SetSenderCheck(check) => {
                 self.sender_check = Some(*check);
             }
@@ -640,8 +695,13 @@ impl Component for MessageView {
             MessageViewInput::SetFindBottom(on) => self.on_set_find_bottom(on),
             MessageViewInput::DragCard(key) => self.on_drag_card(key),
             MessageViewInput::FindChanged(text) => self.on_find_changed(text),
+            MessageViewInput::FindNext if self.source_shown() => self.source_find_step(1),
+            MessageViewInput::FindPrev if self.source_shown() => self.source_find_step(-1),
             MessageViewInput::FindNext => self.eval_find("hylkiFindStep(1)"),
             MessageViewInput::FindPrev => self.eval_find("hylkiFindStep(-1)"),
+            MessageViewInput::SourceLoading(key) => self.on_source_loading(key),
+            MessageViewInput::ShowSource { key, text } => self.on_show_source(key, text),
+            MessageViewInput::CloseSource => self.on_close_source(),
             MessageViewInput::FindCounted { current, total } => {
                 self.find_matches = Some((current, total));
             }
@@ -685,4 +745,43 @@ impl Component for MessageView {
             }
         }
     }
+}
+
+/// The remote content bar in two rows on a phone: the words, then the
+/// buttons, lined up under the words. Read from the window's class, which
+/// the phone layout sets, so a message's own window keeps one row.
+fn narrow_remote_alert(bar: &gtk::Box, buttons: &gtk::Box) {
+    let lay_out = {
+        let (bar, buttons) = (bar.clone(), buttons.clone());
+        move |phone: bool| {
+            if phone == bar.has_css_class("narrow") {
+                return;
+            }
+            let (along, spacing, halign, indent) = if phone {
+                // The shield's 18 pixels and the gap after it.
+                (gtk::Orientation::Vertical, 4, gtk::Align::Start, 26)
+            } else {
+                (gtk::Orientation::Horizontal, 8, gtk::Align::Fill, 0)
+            };
+            bar.set_orientation(along);
+            bar.set_spacing(spacing);
+            buttons.set_halign(halign);
+            buttons.set_margin_start(indent);
+            if phone {
+                bar.add_css_class("narrow");
+            } else {
+                bar.remove_css_class("narrow");
+            }
+        }
+    };
+    bar.connect_realize(move |bar| {
+        let Some(root) = bar.root() else {
+            return;
+        };
+        lay_out(crate::ui::context_menu::sheet_wanted(bar));
+        let lay_out = lay_out.clone();
+        root.connect_notify_local(Some("css-classes"), move |root, _| {
+            lay_out(root.has_css_class(crate::ui::context_menu::PHONE_CLASS));
+        });
+    });
 }

@@ -1,7 +1,7 @@
 //! The reader's right-click menu: what the page reports under the pointer,
 //! and the entries offered for it.
 
-use super::links::{decode_data_uri, default_image_name, link_to_open, remote_image_name};
+use super::links::{default_image_name, link_to_open, own_picture, remote_image_name};
 use super::types::MessageViewInput;
 use crate::i18n::i18n;
 use adw::prelude::*;
@@ -17,7 +17,7 @@ pub(crate) struct MenuHit {
     /// The picture's URI: a `data:` one for mail's own pictures.
     pub(super) image: Option<String>,
     /// The selected text, when the click was on it.
-    pub(super) selection: Option<String>,
+    pub(crate) selection: Option<String>,
     /// The message's translation entry (#327), when a service is set up:
     /// what it says, and the reader to tell.
     pub(crate) translate: Option<TranslateEntry>,
@@ -27,6 +27,30 @@ pub(crate) struct MenuHit {
     /// The sender's own fonts and colors (#56), while the reader's are on:
     /// whether this message shows the sender's, and the reader to tell.
     pub(crate) sender_style: Option<(bool, crate::relm::Sender<MessageViewInput>)>,
+    /// Show Plain Text (#747), for a message with formatting to leave out.
+    pub(crate) plain_text: Option<PlainTextEntry>,
+}
+
+/// Show Plain Text or Show Formatted Text in a message's menu (#747).
+#[derive(Clone)]
+pub(crate) struct PlainTextEntry {
+    /// The card shows its other version now: the entry goes back.
+    pub(crate) swapped: bool,
+    /// Show Plain Text, rather than Show Formatted Text.
+    pub(crate) to_plain: bool,
+    /// Decrypted only in the reader: the plain text is made from the body
+    /// on screen, as the raw message would need decrypting again.
+    pub(crate) encrypted: bool,
+    pub(crate) reader: crate::relm::Sender<MessageViewInput>,
+}
+
+impl std::fmt::Debug for PlainTextEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlainTextEntry")
+            .field("swapped", &self.swapped)
+            .field("to_plain", &self.to_plain)
+            .finish()
+    }
 }
 
 /// Translate, Show Original or Show Translation in a message's menu, sent
@@ -84,16 +108,16 @@ pub(crate) fn hit_menu_entries(
             });
         out.push(
             match address {
-                Some(a) => MenuEntry::new(i18n("Copy Email Address"), copy(a)),
+                Some(a) => MenuEntry::new(i18n("Copy Address"), copy(a)),
                 None => MenuEntry::new(i18n("Copy Link Address"), copy(link_to_open(uri))),
             }
             .icon("edit-copy-symbolic"),
         );
     }
     if let Some(uri) = &hit.image {
-        // The mail's own pictures are `data:` URIs with their bytes in hand;
-        // a remote one is only an address here.
-        match decode_data_uri(uri) {
+        // The mail's own pictures have their bytes in hand; a remote one is
+        // only an address here.
+        match own_picture(uri) {
             Some((mime, data)) => {
                 let texture = gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from(&data)).ok();
                 let bytes = data.clone();

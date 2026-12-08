@@ -7,7 +7,6 @@ use crate::config;
 use crate::models::{FolderKind, Message};
 use crate::ui::message_list::{BulkAction, MessageListInput, RowAction};
 use crate::ui::notifications::NotifyInput;
-use crate::worker::MailRequest;
 
 use super::flags::{read_label, star_label};
 use super::hand_off::HandOffFiles;
@@ -15,7 +14,6 @@ use super::model::AppModel;
 use super::msg::AppMsg;
 use super::prefill::{reply_all_prefill, reply_prefill};
 use super::undo::FlagKind;
-use crate::mail::message_file::eml_file_name;
 
 impl AppModel {
     /// The messages the router sends here (see `AppModel::route`).
@@ -30,7 +28,7 @@ impl AppModel {
                     self.user_set_flags(star_label(star), &many, FlagKind::Star, star);
                     return;
                 }
-                if let Some(m) = self.reply_target() {
+                if let Some(m) = self.reply_target_owned() {
                     if self.thread_star_target(&m) {
                         // The conversation is the target: any member starred
                         // reads as a starred thread, and the toggle clears or
@@ -63,7 +61,7 @@ impl AppModel {
                         return;
                     }
                 }
-                if let Some(m) = self.reply_target() {
+                if let Some(m) = self.reply_target_owned() {
                     self.move_to(m, FolderKind::Archive);
                 }
             }
@@ -94,11 +92,11 @@ impl AppModel {
                     self.message_list.emit(MessageListInput::ResolveDelete);
                     return;
                 }
-                if let Some(m) = self.reply_target() {
+                if let Some(m) = self.reply_target_owned() {
                     // In the Outbox, deleting means giving up on sending it —
                     // there is no server-side copy to move to Trash.
                     if self.outbox_item(m.account_id, m.id).is_some() {
-                        self.drop_outbox_row(m.account_id, m.id, &sender);
+                        self.drop_outbox_row(m.account_id, m.id);
                         self.current = None;
                         self.show_message(None, false);
                     } else {
@@ -122,9 +120,9 @@ impl AppModel {
                         .emit(MessageListInput::Bulk(BulkAction::DeleteForever));
                     return;
                 }
-                if let Some(m) = self.reply_target() {
+                if let Some(m) = self.reply_target_owned() {
                     if self.outbox_item(m.account_id, m.id).is_some() {
-                        self.drop_outbox_row(m.account_id, m.id, &sender);
+                        self.drop_outbox_row(m.account_id, m.id);
                         self.current = None;
                         self.show_message(None, false);
                     } else {
@@ -152,7 +150,7 @@ impl AppModel {
                 if !many.is_empty() {
                     let read = many.iter().any(|m| m.unread);
                     self.user_set_flags(read_label(read), &many, FlagKind::Read, read);
-                } else if let Some(m) = self.reply_target() {
+                } else if let Some(m) = self.reply_target_owned() {
                     let read = m.unread;
                     self.user_set_flags(read_label(read), &[m], FlagKind::Read, read);
                 }
@@ -186,7 +184,7 @@ impl AppModel {
                         .emit(MessageListInput::Bulk(BulkAction::Spam));
                     return;
                 }
-                if let Some(m) = self.reply_target() {
+                if let Some(m) = self.reply_target_owned() {
                     if self.in_junk(&m) {
                         self.mark_ham_msg(m);
                     } else {
@@ -245,7 +243,10 @@ impl AppModel {
             RowAction::Reply => {
                 self.open_reply(
                     m.account_id,
-                    self.reply_context(&m, reply_prefill(&m, &self.reply_header)),
+                    self.reply_context(
+                        &m,
+                        reply_prefill(&m, &self.own_identities(m.account_id), &self.reply_header),
+                    ),
                     (m.account_id, m.id),
                     &sender,
                 );
@@ -307,7 +308,7 @@ impl AppModel {
             // and every other action would aim an IMAP command at a UID
             // that doesn't exist on any server.
             if matches!(action, RowAction::Delete) {
-                self.drop_outbox_row(m.account_id, m.id, &sender);
+                self.drop_outbox_row(m.account_id, m.id);
             }
             return;
         }
@@ -321,7 +322,10 @@ impl AppModel {
                 let m = self.with_cached_body(m);
                 self.open_compose(
                     m.account_id,
-                    self.reply_context(&m, reply_prefill(&m, &self.reply_header)),
+                    self.reply_context(
+                        &m,
+                        reply_prefill(&m, &self.own_identities(m.account_id), &self.reply_header),
+                    ),
                     &sender,
                 );
             }
@@ -365,7 +369,7 @@ impl AppModel {
             RowAction::MoveToInbox => self.move_to(m, FolderKind::Inbox),
             RowAction::Delete => self.delete_messages(vec![m], &sender),
             RowAction::ViewSource => self.request_source(&m),
-            RowAction::SaveAsFile => self.save_as_file(&m),
+            RowAction::SaveAsFile => self.save_as_file(&m, conversation),
             RowAction::AddContact => {
                 self.show_add_contact_dialog(&m.from_name, &m.from_addr, &sender);
             }
@@ -373,11 +377,11 @@ impl AppModel {
             // A conversation's row makes it from the message it shows.
             RowAction::CreateEvent => {
                 let m = self.newest_to_answer(&conversation, m);
-                self.make_calendar_item(m, crate::calendar::ItemKind::Event, &sender);
+                self.make_calendar_item(m, crate::calendar::ItemKind::Event, None, &sender);
             }
             RowAction::CreateTask => {
                 let m = self.newest_to_answer(&conversation, m);
-                self.make_calendar_item(m, crate::calendar::ItemKind::Task, &sender);
+                self.make_calendar_item(m, crate::calendar::ItemKind::Task, None, &sender);
             }
             // A conversation's row snoozes the conversation, as far as it
             // is in this folder: a reply in Sent stays where it is.
@@ -391,54 +395,6 @@ impl AppModel {
                 }
                 self.snooze_choice(messages, choice, &sender);
             }
-        }
-    }
-
-    /// View Source: ask the server for the message as it keeps it, or show
-    /// a file's as it was read.
-    fn request_source(&self, m: &Message) {
-        if let Some(raw) = self.file_raw(m) {
-            self.show_source_window(&String::from_utf8_lossy(raw));
-            return;
-        }
-        if let Some(path) = self.resolve_folder_path(m) {
-            self.send_to(
-                m.account_id,
-                MailRequest::LoadSource {
-                    message_id: m.id,
-                    path,
-                    uid: m.uid,
-                },
-            );
-        }
-    }
-
-    /// Save as File: the whole message as the server keeps it, asked for
-    /// first; the save dialog opens once it is here.
-    fn save_as_file(&mut self, m: &Message) {
-        // A message open from a file is saved from the bytes it was read
-        // from, over its own window.
-        if let Some(raw) = self.file_raw(m) {
-            let parent = self
-                .popouts
-                .get(&(m.account_id, m.id))
-                .map(|p| gtk::prelude::Cast::upcast(p.window.clone()));
-            self.save_message_file(eml_file_name(&m.subject), raw.clone(), parent);
-            return;
-        }
-        if let Some(path) = self.resolve_folder_path(m) {
-            let token = self.next_transfer;
-            self.next_transfer += 1;
-            self.pending_saves.insert(token, eml_file_name(&m.subject));
-            self.send_to(
-                m.account_id,
-                MailRequest::ExportRaw {
-                    token,
-                    path,
-                    uid: m.uid,
-                    for_reader: true,
-                },
-            );
         }
     }
 
@@ -491,7 +447,7 @@ impl AppModel {
         if self.showing_outbox {
             if matches!(action, BulkAction::Delete | BulkAction::DeleteForever) {
                 for m in &messages {
-                    self.drop_outbox_row(m.account_id, m.id, &sender);
+                    self.drop_outbox_row(m.account_id, m.id);
                 }
             }
             self.message_list.emit(MessageListInput::ClearSelection);

@@ -87,6 +87,7 @@ pub(super) fn proton_folders(
                 account_id,
                 name,
                 unread: row.unread,
+                total: 0,
                 path,
                 kind: role_kind(&row.role),
                 childless: false,

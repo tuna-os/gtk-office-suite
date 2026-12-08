@@ -3,9 +3,9 @@
 //! body with the settings the page script reads.
 
 use super::frame::{
-    theme_colors_for, LIVE_ATTS, LIVE_COLORS, LIVE_FOLDBAR, LIVE_FOLDED, LIVE_GROUNDS, LIVE_INVITE,
-    LIVE_MARKS, LIVE_READ, LIVE_RECEIPT, LIVE_TAGS, LIVE_TEMPLATES, LIVE_TRANSLATE,
-    LIVE_TRANSLATE_ON, LIVE_UNSUB,
+    theme_colors_for, LIVE_ATTS, LIVE_CODE, LIVE_COLORS, LIVE_FOLDBAR, LIVE_FOLDED, LIVE_GROUNDS,
+    LIVE_INVITE, LIVE_MARKS, LIVE_PLAIN, LIVE_READ, LIVE_RECEIPT, LIVE_SENT, LIVE_TAGS,
+    LIVE_TEMPLATES, LIVE_TRANSLATE, LIVE_TRANSLATE_ON, LIVE_UNSUB,
 };
 use super::types::TrState;
 use super::MessageView;
@@ -38,7 +38,14 @@ impl MessageView {
         // loading the page a second time then made every open wait for two.
         if !self.webview.root().is_some_and(|r| r.is_mapped()) {
             self.painted_hidden = true;
+            // Loading would start the web process again, for mail arriving
+            // in the background that nobody sees yet (#727).
+            if self.web_released {
+                self.shown_fingerprint = None;
+                return true;
+            }
         }
+        self.web_released = false;
         // What is on screen (a page, or the spinner) stays, frozen, until the
         // new page is ready: opening a message has frozen the whole pane
         // already, and this covers a page replaced in place. A sent reply's
@@ -101,6 +108,7 @@ impl MessageView {
                 .filter(|_| self.thread.len() > 1)
                 .map(|m| (m.account_id, m.id)),
             read_mark: self.read_mark,
+            covered: self.swap.covered(),
         });
         let html = html.replacen("<body", &format!("<body{stamps}"), 1);
         self.did_autoscroll = true;
@@ -164,6 +172,7 @@ impl MessageView {
             m.datetime_full().hash(&mut h);
             self.no_autoread.contains(&key).hash(&mut h);
             self.sender_style.contains(&key).hash(&mut h);
+            self.plain_text.get(&key).hash(&mut h);
             self.folder_labels.get(&key).hash(&mut h);
             self.sent.contains(&key).hash(&mut h);
             self.template_folders
@@ -211,6 +220,14 @@ impl MessageView {
                 .map(|m| ((m.account_id, m.id), self.receipt_inner_html(m)))
                 .collect()
         });
+        LIVE_CODE.with(|c| {
+            *c.borrow_mut() = self
+                .thread
+                .iter()
+                .map(|m| ((m.account_id, m.id), self.code_inner_html(m)))
+                .filter(|(_, html)| !html.is_empty())
+                .collect()
+        });
         LIVE_READ.with(|r| {
             *r.borrow_mut() = self
                 .thread
@@ -219,6 +236,7 @@ impl MessageView {
                 .collect()
         });
         LIVE_FOLDED.with(|f| *f.borrow_mut() = self.folded_cards());
+        LIVE_SENT.with(|s| *s.borrow_mut() = self.sent.clone());
         LIVE_TEMPLATES.with(|t| {
             *t.borrow_mut() = self
                 .thread
@@ -246,6 +264,7 @@ impl MessageView {
                 .map(|m| ((m.account_id, m.id), self.card_marks_html(m)))
                 .collect()
         });
+        LIVE_PLAIN.with(|p| *p.borrow_mut() = self.plain_text.clone());
         let translation = crate::services::translate::load();
         LIVE_TRANSLATE_ON.with(|on| on.set(translation.enabled()));
         LIVE_TRANSLATE.with(|t| {
@@ -296,6 +315,9 @@ struct BodyStamps {
     /// The newest member of a conversation (none for a single message).
     newest: Option<(u32, u32)>,
     pub(super) read_mark: crate::config::ReadMark,
+    /// Loaded under the pane's still, whose reveal waits for the page to be
+    /// drawn: it reports ready without waiting for frames of its own.
+    covered: bool,
 }
 
 /// The attributes spliced into the wrapper's `<body` tag, in a fixed order.
@@ -339,7 +361,8 @@ fn body_stamps(s: &BodyStamps) -> String {
         " data-hylki-copied=\"{}\"",
         i18n("Copied").replace('"', "&quot;")
     );
-    format!("{noscroll}{pgp_icons}{newest}{readmark}{copied}")
+    let covered = if s.covered { " data-hylki-covered" } else { "" };
+    format!("{noscroll}{pgp_icons}{newest}{readmark}{copied}{covered}")
 }
 
 #[cfg(test)]
@@ -355,6 +378,7 @@ mod tests {
             pgp_labels: true,
             newest: None,
             read_mark: ReadMark::Manual,
+            covered: false,
         }
     }
 
@@ -372,12 +396,14 @@ mod tests {
             pgp_labels: false,
             newest: Some((1, 9)),
             read_mark: ReadMark::Delay,
+            covered: true,
         };
         assert_eq!(
             body_stamps(&s),
             " data-hylki-noscroll=\"1\" data-hylki-anchor=\"1:2:30:g\" \
              data-hylki-pgpicons data-hylki-newest=\"1:9\" \
-             data-hylki-readmark=\"2000\" data-hylki-copied=\"Copied\""
+             data-hylki-readmark=\"2000\" data-hylki-copied=\"Copied\" \
+             data-hylki-covered"
         );
     }
 
