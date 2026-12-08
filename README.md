@@ -224,12 +224,25 @@ cargo run -p letters         # or -p tables, -p decks
 cargo test --workspace
 ```
 
-A [justfile](justfile) wraps the common loops:
+A [justfile](justfile) wraps the common loops. Its recipes build the
+checkout named by `GTK_BUILD_WORKSPACE`, whose default is a maintainer's
+path, so set it to your checkout first. `GTK_BUILD_TOOLBOX` names the
+toolbox container (default `finupdate`).
 
 ```bash
+export GTK_BUILD_WORKSPACE="$PWD"
 just setup        # create the toolbox container with the build dependencies
-just preflight    # check + lint + test, the same gates CI runs
+just preflight    # check + lint + test, a quick local pass
+just setup-gui    # add dogtail and the other GUI test dependencies
 just test-gui-all # the AT-SPI GUI journeys, inside the toolbox
+```
+
+`just preflight` is not the CI gate: its clippy denies only the
+correctness and suspicious lints. CI denies every warning, so run this
+before you push:
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 ### Nix
