@@ -61,23 +61,24 @@ class PublishFlatpakCredentials(unittest.TestCase):
     def test_build_job_holds_no_writes(self):
         self.assertEqual(writes(self.wf["jobs"]["build"].get("permissions")), set())
 
-    def test_shared_index_action_is_pinned_to_a_commit(self):
-        """The index action comes from a checkout of tuna-os/.github; a job
-        holding write scopes and the index deploy key must run a reviewed
-        commit of it, not a branch."""
+    def test_central_index_publish_is_not_reintroduced(self):
+        """Letters, Tables and Decks ship through FlatPark, which repackages
+        the release's /app tarballs; the tuna-os Flatpak remote is no longer
+        used (#2788). A job holding write scopes must not regain the index
+        action's checkout of tuna-os/.github or its deploy key."""
         checkouts = [
             step.get("with") or {} for step in self.publish["steps"]
             if str(step.get("uses", "")).startswith("actions/checkout@")
             and (step.get("with") or {}).get("repository") == "tuna-os/.github"
         ]
-        self.assertTrue(checkouts, "the publish job no longer checks out tuna-os/.github")
-        for checkout in checkouts:
-            ref = str(checkout.get("ref", ""))
-            self.assertTrue(re.fullmatch(r"[0-9a-f]{40}", ref), f"{ref!r} is not a commit")
+        self.assertEqual(checkouts, [], "the publish job checks out tuna-os/.github again")
+        text = yaml.safe_dump(self.publish)
+        self.assertNotIn("publish-flatpak-index", text)
+        self.assertNotIn("FLATPAK_INDEX_DEPLOY_KEY", text)
 
     def test_secrets_are_named_not_inherited(self):
         text = yaml.safe_dump(self.publish)
-        self.assertEqual(set(re.findall(r"secrets\.([A-Z_]+)", text)), {"FLATPAK_INDEX_DEPLOY_KEY"})
+        self.assertEqual(set(re.findall(r"secrets\.([A-Z_]+)", text)), set())
 
 
 class FeatureVerificationCredentials(unittest.TestCase):
