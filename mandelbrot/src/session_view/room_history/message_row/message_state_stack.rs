@@ -27,6 +27,11 @@ mod imp {
         /// default tooltips.
         #[property(get, set = Self::set_error_text, explicit_notify)]
         error_text: std::cell::RefCell<String>,
+        /// The tooltip of the delivered state; empty for the default.
+        #[property(get, set = Self::set_delivered_text, explicit_notify)]
+        delivered_text: std::cell::RefCell<String>,
+        #[template_child]
+        delivered_image: TemplateChild<gtk::Image>,
         #[template_child]
         stack: TemplateChild<gtk::Stack>,
         #[template_child]
@@ -57,6 +62,21 @@ mod imp {
     impl BinImpl for MessageStateStack {}
 
     impl MessageStateStack {
+        /// Set the tooltip of the delivered state.
+        fn set_delivered_text(&self, text: String) {
+            if *self.delivered_text.borrow() == text {
+                return;
+            }
+            let tooltip = if text.is_empty() {
+                gettextrs::gettext("Delivered")
+            } else {
+                text.clone()
+            };
+            self.delivered_image.set_tooltip_text(Some(&tooltip));
+            self.delivered_text.replace(text);
+            self.obj().notify_delivered_text();
+        }
+
         /// Set why the message failed.
         fn set_error_text(&self, text: String) {
             if *self.error_text.borrow() == text {
