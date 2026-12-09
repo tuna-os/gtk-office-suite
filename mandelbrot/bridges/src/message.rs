@@ -13,6 +13,8 @@ use ruma::{OwnedEventId, OwnedMxcUri, events::room::EncryptedFile};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
+use crate::room::{DISAPPEARING_TIMER_EVENT_TYPE, DisappearingTimer, DisappearingType};
+
 /// Message event type of a voice message transcript.
 pub const TRANSCRIPTION_EVENT_TYPE: &str = "com.beeper.transcription";
 /// Message event type saying how many views of view-once media are left. In
@@ -50,6 +52,9 @@ pub struct MessageExtras {
     pub unresolved_media: Option<UnresolvedMedia>,
     /// The view limit of view-once media (`com.beeper.view_limited`).
     pub view_limited: Option<ViewLimited>,
+    /// The timer after which the message disappears
+    /// (`com.beeper.disappearing_timer`).
+    pub disappearing: Option<DisappearingTimer>,
 }
 
 impl MessageExtras {
@@ -80,6 +85,9 @@ impl MessageExtras {
             view_limited: content
                 .get(VIEW_LIMITED_EVENT_TYPE)
                 .and_then(ViewLimited::from_value),
+            disappearing: content
+                .get(DISAPPEARING_TIMER_EVENT_TYPE)
+                .and_then(DisappearingTimer::from_state),
         }
     }
 
@@ -89,8 +97,8 @@ impl MessageExtras {
     ///
     /// The rest is a bridge speaking: whose message this is, that it stands
     /// for a call, that its media is still on the network or may be opened
-    /// once. Any member of a room can write those fields, so from anyone else
-    /// they are dropped.
+    /// once, when it disappears. Any member of a room can write those
+    /// fields, so from anyone else they are dropped.
     #[must_use]
     pub fn kept_from_any_sender(self) -> Self {
         Self {
@@ -106,7 +114,24 @@ impl MessageExtras {
             && self.link_previews.is_empty()
             && self.unresolved_media.is_none()
             && self.view_limited.is_none()
+            && self.disappearing.is_none()
     }
+}
+
+/// How many milliseconds are left before a message with `timer` disappears,
+/// when the timer is known to be running.
+///
+/// Only an `after_send` timer runs from a time the client knows: the
+/// message's `sent_ms` (its `origin_server_ts`). The other kinds start when
+/// somebody reads the message, so there is nothing to count down and this
+/// returns `None`. A timer that has run out gives `Some(0)`.
+pub fn disappearing_remaining_ms(
+    timer: &DisappearingTimer,
+    sent_ms: u64,
+    now_ms: u64,
+) -> Option<u64> {
+    (timer.kind == DisappearingType::AfterSend)
+        .then(|| sent_ms.saturating_add(timer.timer).saturating_sub(now_ms))
 }
 
 fn field<T: DeserializeOwned>(content: &Map<String, Value>, key: &str) -> Option<T> {
@@ -505,6 +530,39 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn message_disappearing_timer_is_read() {
+        let extras = MessageExtras::from_content(&json!({
+            "body": "hi",
+            "com.beeper.disappearing_timer": {"type": "after_send", "timer": 60_000},
+        }));
+        let timer = extras.disappearing.clone().unwrap();
+        assert_eq!(timer.kind, DisappearingType::AfterSend);
+        assert_eq!(timer.timer, 60_000);
+        assert!(!extras.is_empty());
+        // Any sender may write the field, so only a bridge's is believed.
+        assert!(extras.kept_from_any_sender().disappearing.is_none());
+        assert!(MessageExtras::from_content(&json!({"body": "hi"})).is_empty());
+        // `{}` is "off", not a timer.
+        let off = MessageExtras::from_content(&json!({"com.beeper.disappearing_timer": {}}));
+        assert!(off.disappearing.is_none());
+    }
+
+    #[test]
+    fn disappearing_remaining_counts_down_only_after_send() {
+        let after_send = DisappearingTimer {
+            kind: DisappearingType::AfterSend,
+            timer: 60_000,
+        };
+        assert_eq!(disappearing_remaining_ms(&after_send, 1_000, 21_000), Some(40_000));
+        assert_eq!(disappearing_remaining_ms(&after_send, 1_000, 99_000), Some(0));
+        let after_read = DisappearingTimer {
+            kind: DisappearingType::AfterRead,
+            timer: 60_000,
+        };
+        assert_eq!(disappearing_remaining_ms(&after_read, 1_000, 21_000), None);
+    }
 
     fn encrypted_file(url: &str) -> Value {
         json!({
