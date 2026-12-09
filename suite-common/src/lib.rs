@@ -121,7 +121,15 @@ impl SuiteApp {
     }
 
     /// Run the application (calls `app.run()`).
+    ///
+    /// SIGTERM and SIGINT quit the application through its main loop, so the
+    /// process exits normally. A process killed by a signal never flushes its
+    /// LLVM profile counters, which left the GUI journeys (stopped with
+    /// SIGTERM) contributing no coverage data (#2793). Unlike closing a
+    /// window, `quit` does not run the close guard.
     pub fn run(&self) -> glib::ExitCode {
+        #[cfg(unix)]
+        install_quit_on_signal(&self.app);
         self.app.run()
     }
 
@@ -133,6 +141,31 @@ impl SuiteApp {
         gio::Settings::new(&schema_id)
     }
 
+}
+
+/// Quit `app` gracefully on SIGTERM and SIGINT. The sources hold the
+/// application weakly, so they do not keep it alive.
+#[cfg(unix)]
+fn install_quit_on_signal(app: &adw::Application) {
+    for signum in [libc_sigint(), libc_sigterm()] {
+        let weak = app.downgrade();
+        glib::unix_signal_add_local(signum, move || {
+            if let Some(app) = weak.upgrade() {
+                app.quit();
+            }
+            glib::ControlFlow::Break
+        });
+    }
+}
+
+#[cfg(unix)]
+const fn libc_sigint() -> i32 {
+    2
+}
+
+#[cfg(unix)]
+const fn libc_sigterm() -> i32 {
+    15
 }
 
 /// Add the app action `name`, which runs `f` with the application while it
