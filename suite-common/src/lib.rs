@@ -143,29 +143,37 @@ impl SuiteApp {
 
 }
 
-/// Quit `app` gracefully on SIGTERM and SIGINT. The sources hold the
-/// application weakly, so they do not keep it alive.
+/// Quit the default application gracefully on SIGTERM and SIGINT.
+///
+/// glib-rs 0.22 has no safe binding for `g_unix_signal_add`, so call the C
+/// function directly. The handler runs in the main loop (not in signal
+/// context) and only looks up the default application, so it does not keep
+/// it alive.
 #[cfg(unix)]
-fn install_quit_on_signal(app: &adw::Application) {
-    for signum in [libc_sigint(), libc_sigterm()] {
-        let weak = app.downgrade();
-        glib::unix_signal_add_local(signum, move || {
-            if let Some(app) = weak.upgrade() {
-                app.quit();
-            }
-            glib::ControlFlow::Break
-        });
+fn install_quit_on_signal(_app: &adw::Application) {
+    use glib::ffi::{gboolean, gpointer, G_SOURCE_REMOVE};
+
+    extern "C" {
+        fn g_unix_signal_add(
+            signum: std::os::raw::c_int,
+            handler: unsafe extern "C" fn(gpointer) -> gboolean,
+            user_data: gpointer,
+        ) -> std::os::raw::c_uint;
     }
-}
 
-#[cfg(unix)]
-const fn libc_sigint() -> i32 {
-    2
-}
+    unsafe extern "C" fn quit_default_app(_data: gpointer) -> gboolean {
+        if let Some(app) = gtk::gio::Application::default() {
+            app.quit();
+        }
+        G_SOURCE_REMOVE
+    }
 
-#[cfg(unix)]
-const fn libc_sigterm() -> i32 {
-    15
+    for signum in [libc::SIGINT, libc::SIGTERM] {
+        // SAFETY: `quit_default_app` matches GSourceFunc and ignores its data.
+        unsafe {
+            g_unix_signal_add(signum, quit_default_app, std::ptr::null_mut());
+        }
+    }
 }
 
 /// Add the app action `name`, which runs `f` with the application while it
