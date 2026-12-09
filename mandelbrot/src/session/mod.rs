@@ -8,13 +8,7 @@ use matrix_sdk_ui::{
     room_list_service,
     sync_service::{self, SyncService},
 };
-use ruma::api::{
-    client::{
-        profile::{AvatarUrl, DisplayName},
-        search::search_events::v3::UserProfile,
-    },
-    error::ErrorKind,
-};
+use ruma::api::error::ErrorKind;
 use tokio::task::AbortHandle;
 use tracing::{debug, error};
 
@@ -32,6 +26,7 @@ mod global_account_data;
 mod ignored_users;
 mod lifecycle;
 mod notifications;
+mod profile;
 mod recovery_screen;
 mod remote;
 mod room;
@@ -81,8 +76,6 @@ use crate::{
     },
 };
 
-/// The database key for persisting the session's profile.
-const SESSION_PROFILE_KEY: &str = "session_profile";
 /// The number of consecutive missed synchronizations before the session is
 /// marked as offline.
 ///
@@ -315,7 +308,7 @@ mod imp {
         }
 
         /// The user of the session.
-        fn user(&self) -> User {
+        pub(super) fn user(&self) -> User {
             self.user
                 .get_or_init(|| {
                     let obj = self.obj();
@@ -338,7 +331,6 @@ mod imp {
             self.obj().notify_state();
         }
 
-
         /// The settings stored in the global account data for this session.
         pub(super) fn global_account_data(&self) -> &GlobalAccountData {
             self.global_account_data
@@ -356,143 +348,6 @@ mod imp {
             self.remote_cache
                 .get_or_init(|| RemoteCache::new(self.obj().clone()))
         }
-
-
-        /// Load the cached profile of the user of this session.
-        pub(super) async fn init_user_profile(&self) {
-            let client = self.client().clone();
-            let handle = spawn_tokio!(async move {
-                client
-                    .state_store()
-                    .get_custom_value(SESSION_PROFILE_KEY.as_bytes())
-                    .await
-            });
-
-            let profile = match handle.await.expect("task was not aborted") {
-                Ok(Some(bytes)) => match serde_json::from_slice::<UserProfile>(&bytes) {
-                    Ok(profile) => profile,
-                    Err(error) => {
-                        error!(
-                            session = self.obj().session_id(),
-                            "Could not deserialize session profile: {error}"
-                        );
-                        return;
-                    }
-                },
-                Ok(None) => return,
-                Err(error) => {
-                    error!(
-                        session = self.obj().session_id(),
-                        "Could not load cached session profile: {error}"
-                    );
-                    return;
-                }
-            };
-
-            let user = self.user();
-            user.set_name(profile.displayname);
-            user.set_avatar_url(profile.avatar_url);
-        }
-
-        /// Update the profile of this session’s user.
-        ///
-        /// Fetches the updated profile and updates the local data.
-        pub(super) async fn update_user_profile(&self) {
-            let client = self.client().clone();
-            let client_clone = client.clone();
-            let handle =
-                spawn_tokio!(async move { client_clone.account().fetch_user_profile().await });
-
-            let profile = match handle
-                .await
-                .expect("task was not aborted")
-                .and_then(|response| {
-                    let mut profile = UserProfile::new();
-                    profile.displayname = response.get_static::<DisplayName>()?;
-                    profile.avatar_url = response.get_static::<AvatarUrl>()?;
-
-                    Ok(profile)
-                }) {
-                Ok(profile) => profile,
-                Err(error) => {
-                    error!(
-                        session = self.obj().session_id(),
-                        "Could not fetch session profile: {error}"
-                    );
-                    return;
-                }
-            };
-
-            let user = self.user();
-
-            if Some(user.display_name()) == profile.displayname
-                && user
-                    .avatar_data()
-                    .image()
-                    .is_some_and(|i| i.uri() == profile.avatar_url)
-            {
-                // Nothing to update.
-                return;
-            }
-
-            // Serialize first for caching to avoid a clone.
-            let value = serde_json::to_vec(&profile);
-
-            // Update the profile for the UI.
-            user.set_name(profile.displayname);
-            user.set_avatar_url(profile.avatar_url);
-
-            // Update the cache.
-            let value = match value {
-                Ok(value) => value,
-                Err(error) => {
-                    error!(
-                        session = self.obj().session_id(),
-                        "Could not serialize session profile: {error}"
-                    );
-                    return;
-                }
-            };
-
-            let handle = spawn_tokio!(async move {
-                client
-                    .state_store()
-                    .set_custom_value(SESSION_PROFILE_KEY.as_bytes(), value)
-                    .await
-            });
-
-            if let Err(error) = handle.await.expect("task was not aborted") {
-                error!(
-                    session = self.obj().session_id(),
-                    "Could not cache session profile: {error}"
-                );
-            }
-        }
-
-        /// Start listening to notifications.
-        pub(super) fn init_notifications(&self) {
-            let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
-            let client = self.client().clone();
-
-            spawn_tokio!(async move {
-                client
-                    .register_notification_handler(move |notification, room, _| {
-                        let obj_weak = obj_weak.clone();
-                        async move {
-                            let ctx = glib::MainContext::default();
-                            ctx.spawn(async move {
-                                spawn!(async move {
-                                    if let Some(obj) = obj_weak.upgrade() {
-                                        obj.notifications().show_push(notification, room).await;
-                                    }
-                                });
-                            });
-                        }
-                    })
-                    .await;
-            });
-        }
-
     }
 }
 
@@ -586,70 +441,6 @@ impl Session {
     /// The cache for remote data.
     pub(crate) fn remote_cache(&self) -> &RemoteCache {
         self.imp().remote_cache()
-    }
-
-    /// The size on disk of the stores that hold cached data, in bytes.
-    ///
-    /// Returns `(media, event_cache)`; each is `None` if the store cannot
-    /// report its size.
-    pub(crate) async fn store_sizes(&self) -> Result<(Option<u64>, Option<u64>), String> {
-        let client = self.client();
-
-        spawn_tokio!(async move {
-            client
-                .get_store_sizes()
-                .await
-                .map(|sizes| {
-                    (
-                        sizes.media_store.map(|size| size as u64),
-                        sizes.event_cache_store.map(|size| size as u64),
-                    )
-                })
-                .map_err(|error| error.to_string())
-        })
-        .await
-        .expect("task was not aborted")
-    }
-
-    /// Apply the media cache limit of the session settings and trim the media
-    /// cache to it now.
-    pub(crate) async fn apply_media_cache_limit(&self) -> Result<(), String> {
-        let client = self.client();
-        let policy = storage::media_retention_policy(self.settings().media_cache_limit_mib());
-
-        spawn_tokio!(async move {
-            let media = client.media();
-            media
-                .set_media_retention_policy(policy)
-                .await
-                .map_err(|error| error.to_string())?;
-            media.clean().await.map_err(|error| error.to_string())
-        })
-        .await
-        .expect("task was not aborted")
-    }
-
-    /// Remove every cached media, then restore the media cache limit.
-    pub(crate) async fn clear_media_cache(&self) -> Result<(), String> {
-        let client = self.client();
-        let restore = storage::media_retention_policy(self.settings().media_cache_limit_mib());
-
-        spawn_tokio!(async move {
-            let media = client.media();
-            media
-                .set_media_retention_policy(storage::clear_all_policy())
-                .await
-                .map_err(|error| error.to_string())?;
-            let cleaned = media.clean().await.map_err(|error| error.to_string());
-            // Always put the user's limit back, even if the cleanup failed.
-            let restored = media
-                .set_media_retention_policy(restore)
-                .await
-                .map_err(|error| error.to_string());
-            cleaned.and(restored)
-        })
-        .await
-        .expect("task was not aborted")
     }
 
     /// Log out of this session.
