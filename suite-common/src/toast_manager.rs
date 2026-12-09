@@ -21,9 +21,15 @@ pub fn timeout_for(text: &str) -> u32 {
 }
 
 /// Show `text` as a toast on `overlay`.
+///
+/// The text is shown as it is, never read as Pango markup. It often holds a
+/// file name or an error that came from outside, and read as markup a `&` in
+/// it empties the toast and a tag puts a link in it.
+// The one place that builds a toast from text. It uses the builder, which
+// takes the markup switch with the text; the constructor that cannot is
+// disallowed (clippy.toml).
 pub fn show(overlay: &adw::ToastOverlay, text: &str) {
-    let toast = adw::Toast::new(text);
-    toast.set_timeout(timeout_for(text));
+    let toast = adw::Toast::builder().title(text).use_markup(false).timeout(timeout_for(text)).build();
     overlay.add_toast(toast);
 }
 
