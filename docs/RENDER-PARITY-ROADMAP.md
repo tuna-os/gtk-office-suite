@@ -256,6 +256,19 @@ loosening a budget:
   high SSIM. The measurements appear in report.html and summary.json.
   Replaying the CI captures makes tiers A and B green; Tier C remains
   amber until measured.
+- **`tables/paginated-columns`** (2026-12-09, #1935). A screen-versus-print
+  difference, not a drawing defect. The fixture's columns (45, 42 and 60
+  wide) exceed the A4 portrait printable width. LibreOffice prints them
+  down-then-across, so its page 1 holds column A only (pages 3 to 6 hold B
+  and C). Tables shows A, B and C side by side in one continuous grid, and
+  that grid is drawn correctly. `align()` squeezes our three columns into
+  the reference's one-column box, which is where the scale (1.94x), words
+  (6%) and displacement (155.8 pt) misses come from. The print-scale half
+  of this class is tracked in #2384. Left amber rather than loosening a
+  budget; going green needs a reference that does not paginate
+  (fit-to-width, or a page-window match across the pages), which has to be
+  confirmed against a real CI render-lab run. A page-break view in Tables
+  would be a feature, not a parity fix. See `docs/RENDER-REAL-1334.md`.
 
 The two remaining are OCR of very small or non-word glyphs, not
 rendering. They go green when the metric can read them. The named next candidate, a larger
