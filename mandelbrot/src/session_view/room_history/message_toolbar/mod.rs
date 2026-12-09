@@ -120,6 +120,8 @@ mod imp {
         send_button: TemplateChild<gtk::Button>,
         #[template_child]
         bridge_commands_button: TemplateChild<gtk::MenuButton>,
+        /// Bot chats where `help` was already sent on first open (#2590).
+        helped_rooms: std::cell::RefCell<std::collections::HashSet<ruma::OwnedRoomId>>,
         #[template_child]
         record_voice_button: TemplateChild<gtk::Button>,
         #[template_child]
@@ -768,6 +770,37 @@ mod imp {
                         .build(),
                 )
                 .build();
+            // Bridges without a provisioning endpoint (Heisenbridge, legacy
+            // mautrix, appservices) are driven only through the bot: ask it
+            // for its commands the first time the palette opens in a chat.
+            popover.connect_show(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    let Some(room) = imp.timeline.upgrade().map(|timeline| timeline.room()) else {
+                        return;
+                    };
+                    let unmanaged = room
+                        .direct_member()
+                        .and_then(|member| {
+                            room.session()?.bridges().bridge(member.user_id())
+                        })
+                        .is_some_and(|bridge| !bridge.is_managed());
+                    if unmanaged && imp.helped_rooms.borrow_mut().insert(room.room_id().to_owned())
+                    {
+                        let content =
+                            ruma::events::room::message::RoomMessageEventContent::text_plain(
+                                mandelbrot_bridges::commands::body("help", &[], "", true),
+                            );
+                        let matrix_room = room.matrix_room().clone();
+                        spawn_tokio!(async move {
+                            if let Err(error) = matrix_room.send(content).await {
+                                error!("Could not send `help` to the bridge bot: {error}");
+                            }
+                        });
+                    }
+                }
+            ));
             list.connect_row_activated(clone!(
                 #[weak(rename_to = imp)]
                 self,
