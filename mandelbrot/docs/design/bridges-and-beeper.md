@@ -247,6 +247,12 @@ IDs are referenced by the epic's child issues.
   they count only in a room with bridge info, from a sender on the bridge
   bot's server (the bot and its ghosts), and on the user's own events. Bundled
   link previews are the sender's own (MSC4095) and stay.
+* A room's bridge info is room state, so the room's admin can write it. Its
+  word that a chat is one to one (`com.beeper.room_type`) stands in for
+  `m.direct` only when the bot it names sent it and that bot is a managed
+  bridge of the account (provisioning address set by the user, or listed by
+  Beeper). Otherwise a room's admin could make the room the user's direct
+  chat with another member (#2803).
 
 ## 6. Testing
 
