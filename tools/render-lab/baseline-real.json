@@ -300,8 +300,8 @@
     "C": "green"
   },
   "tables/real-2020-deep-sea-stock": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-air-safety-course-application-form-dhasc-fsc-fla": {
@@ -422,8 +422,8 @@
     "C": "green"
   },
   "tables/real-schedule-of-musts-2026": {
-    "A": "green",
-    "B": "green",
+    "A": "amber",
+    "B": "amber",
     "C": "amber"
   },
   "tables/real-service-reservoir-panel-engineers-contact-list": {
