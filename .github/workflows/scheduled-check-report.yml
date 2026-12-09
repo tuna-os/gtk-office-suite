@@ -34,8 +34,12 @@ jobs:
         run: |
           case "$RESULT" in success|failure) ;; *) exit 0 ;; esac
           export TITLE="[sec-check] Scheduled check is failing on the default branch: $WORKFLOW"
-          number=$(gh issue list --state open --author "app/github-actions" --limit 100 \
-            --json number,title --jq 'map(select(.title == env.TITLE))[0].number // empty')
+          # The REST list, not `gh issue list --author`: that flag becomes
+          # the GraphQL `createdBy` filter, which knows a bot only by its
+          # login, so `app/github-actions` matched nothing and the issue was
+          # never found again.
+          number=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq 'map(select(.pull_request == null and .title == env.TITLE))[0].number // empty')
           if [ "$RESULT" = success ]; then
             if [ -n "$number" ]; then
               gh issue close "$number" --comment "Green again: $RUN_URL"
