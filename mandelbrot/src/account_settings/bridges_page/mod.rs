@@ -44,7 +44,13 @@ mod imp {
         #[template_child]
         refresh_button: TemplateChild<gtk::Button>,
         #[template_child]
+        add_button: TemplateChild<gtk::Button>,
+        #[template_child]
         beeper_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        locked_row: TemplateChild<adw::ActionRow>,
+        #[template_child]
+        support_row: TemplateChild<adw::ActionRow>,
         #[template_child]
         self_hosted_group: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
@@ -132,9 +138,46 @@ mod imp {
                 self,
                 move |manager| imp.refresh_button.set_sensitive(!manager.is_loading())
             ));
+            manager.connect_beeper_support_room_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |manager| imp.update_beeper_account(manager)
+            ));
+            manager.connect_changes_locked_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |manager| imp.update_beeper_account(manager)
+            ));
+            self.update_beeper_account(&manager);
             self.update_empty(manager.n_items());
             self.reload_self_hosted();
             self.obj().notify_session();
+        }
+
+        /// Show Beeper's support room and the lock on the account's bridges.
+        fn update_beeper_account(&self, manager: &BridgeManager) {
+            self.support_row
+                .set_visible(manager.beeper_support_room().is_some());
+            self.locked_row.set_visible(manager.changes_locked());
+            self.add_button.set_sensitive(!manager.changes_locked());
+        }
+
+        /// Open the chat with Beeper's support.
+        #[template_callback]
+        fn open_support(&self) {
+            let obj = self.obj();
+            let Some(session) = obj.session() else {
+                return;
+            };
+            let room = session
+                .bridges()
+                .beeper_support_room()
+                .and_then(|id| ruma::RoomId::parse(id).ok())
+                .and_then(|id| session.room_list().get(&id));
+            match room {
+                Some(room) => obj.show_room(room),
+                None => toast!(obj, gettext("Could not find the chat with Beeper support")),
+            }
         }
 
         fn update_empty(&self, n_items: u32) {
@@ -307,6 +350,12 @@ impl BridgesPage {
             .bind_property("is-managed", &add_row, "visible")
             .sync_create()
             .build();
+        // A locked Beeper account can't change its bridges.
+        manager
+            .bind_property("changes-locked", &add_row, "sensitive")
+            .invert_boolean()
+            .sync_create()
+            .build();
         add_row.connect_activated(clone!(
             #[weak(rename_to = obj)]
             self,
@@ -457,6 +506,11 @@ impl BridgesPage {
             login,
             move |_| obj.open_login(&manager, &bridge, Some(login.login_id()))
         ));
+        manager
+            .bind_property("changes-locked", &relogin, "sensitive")
+            .invert_boolean()
+            .sync_create()
+            .build();
         row.add_suffix(&relogin);
 
         let logout = gtk::Button::builder()
@@ -476,6 +530,11 @@ impl BridgesPage {
             login,
             move |_| obj.confirm_logout(&manager, &bridge, &login)
         ));
+        manager
+            .bind_property("changes-locked", &logout, "sensitive")
+            .invert_boolean()
+            .sync_create()
+            .build();
         row.add_suffix(&logout);
         row
     }
