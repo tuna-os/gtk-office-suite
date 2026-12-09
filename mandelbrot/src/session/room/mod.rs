@@ -280,6 +280,9 @@ mod imp {
         disappearing_timer: Cell<u64>,
         /// When the disappearing-message timer starts, if it is set.
         disappearing_timer_kind: RefCell<Option<mandelbrot_bridges::room::DisappearingType>>,
+        /// Who sent the state event the bridge info was read from, if the
+        /// event says.
+        bridge_info_sender: RefCell<Option<OwnedUserId>>,
         /// What the bridged network supports in this room
         /// (`com.beeper.room_features`), if the bridge says.
         bridge_features: RefCell<Option<mandelbrot_bridges::room::RoomFeatures>>,
@@ -746,12 +749,28 @@ mod imp {
 
         /// Whether the room's bridge says it is bridged as a one-to-one
         /// chat.
+        ///
+        /// Only a bridge of the account is believed, speaking for itself:
+        /// any room's admin can write bridge info (see
+        /// `BridgeInfo::says_dm`). A bridge that is only known from room
+        /// state is not one of the account's.
         pub(super) fn is_bridge_dm(&self) -> bool {
-            self.bridge
-                .borrow()
-                .as_ref()
-                .and_then(RoomBridge::info)
-                .is_some_and(|info| info.is_dm())
+            let Some(info) = self.bridge.borrow().as_ref().and_then(RoomBridge::info) else {
+                return false;
+            };
+            let own_bridge = self.session.upgrade().is_some_and(|session| {
+                session
+                    .bridges()
+                    .bridge(&info.bridge_bot)
+                    .is_some_and(|bridge| bridge.is_managed())
+            });
+            info.says_dm(self.bridge_info_sender.borrow().as_deref(), own_bridge)
+        }
+
+        /// Work out again whether the room is direct, and with whom.
+        pub(super) async fn update_direct(&self) {
+            self.update_is_direct().await;
+            self.update_direct_member().await;
         }
 
         /// Watch changes in the members list.
@@ -2178,6 +2197,14 @@ impl Room {
     /// one of its ghosts. `false` in a room that isn't bridged.
     pub(crate) fn is_bridge_sender(&self, user: &UserId) -> bool {
         self.imp().is_bridge_sender(user)
+    }
+
+    /// Work out again whether this room is a direct chat, when the account's
+    /// bridges changed: a bridge's word that a chat is one to one counts only
+    /// from one of them.
+    pub(crate) fn refresh_direct(&self) {
+        let obj = self.clone();
+        spawn!(async move { obj.imp().update_direct().await });
     }
 
     /// Reload what this room is bridged to from the room state.
