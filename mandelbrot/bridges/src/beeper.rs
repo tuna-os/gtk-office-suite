@@ -462,8 +462,38 @@ pub async fn set_inbox_done(
     Ok(())
 }
 
+/// Whether a failed code submission means the login request is spent and the
+/// sign-in must restart from the email step.
+///
+/// A wrong code with attempts left (403 with `retries` above zero) is not
+/// that: the user can type the code again. Any other answer from Beeper means
+/// the request expired, ran out of attempts or is unknown.
+pub fn login_request_expired(error: &crate::Error) -> bool {
+    match error {
+        crate::Error::Api(api) => !(api.status == 403 && api.retries.is_some_and(|n| n > 0)),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::{Error, error::ApiError};
+
+    fn api(status: u16, retries: Option<u32>) -> Error {
+        Error::Api(ApiError { status, retries, ..Default::default() })
+    }
+
+    #[test]
+    fn expiry_restarts_but_a_wrong_code_does_not() {
+        assert!(!login_request_expired(&api(403, Some(2))));
+        assert!(login_request_expired(&api(403, Some(0))));
+        assert!(login_request_expired(&api(403, None)));
+        assert!(login_request_expired(&api(404, None)));
+        assert!(login_request_expired(&api(410, None)));
+        assert!(!login_request_expired(&Error::InvalidEndpoint(String::new())));
+    }
+
     #[test]
     fn short_version_picks_the_bridge_version() {
         assert_eq!(
