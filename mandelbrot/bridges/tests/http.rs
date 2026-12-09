@@ -28,13 +28,13 @@ type Route = (u16, String);
 
 /// Serves `routes` (matched by `METHOD path-without-query`) and records every
 /// request. Unknown routes get a Matrix-style 404.
-async fn serve(routes: Vec<(&'static str, Route)>) -> (String, Arc<Mutex<Vec<Recorded>>>) {
+async fn serve(routes: Vec<(impl Into<String>, Route)>) -> (String, Arc<Mutex<Vec<Recorded>>>) {
     init_tls();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let log = Arc::new(Mutex::new(Vec::new()));
     let routes: Arc<BTreeMap<String, Route>> =
-        Arc::new(routes.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+        Arc::new(routes.into_iter().map(|(k, v)| (k.into(), v)).collect());
     let log2 = log.clone();
     tokio::spawn(async move {
         loop {
@@ -287,7 +287,7 @@ async fn backfill_outcomes() {
     );
 
     // An endpoint the bridge doesn't have (the mock's default 404).
-    let (base, _) = serve(vec![]).await;
+    let (base, _) = serve(Vec::<(&str, Route)>::new()).await;
     assert_eq!(
         client(&base).backfill(room).await.unwrap(),
         Backfill::Unsupported
@@ -348,4 +348,220 @@ async fn beeper_email_code_login() {
     let sent: serde_json::Value = serde_json::from_str(&log[2].body).unwrap();
     assert_eq!(sent["response"], "123456");
     assert_eq!(sent["onlyExistingAccounts"], true);
+}
+
+fn appservice_response() -> String {
+    r#"{
+        "as_token": "as",
+        "hs_token": "hs",
+        "id": "sh-whatsapp",
+        "namespaces": {"user_ids": [{"exclusive": true, "regex": "@whatsapp_.*:beeper.local"}]},
+        "rate_limited": false,
+        "receive_ephemeral": true,
+        "sender_localpart": "whatsappbot",
+        "url": "websocket"
+    }"#
+    .to_owned()
+}
+
+#[tokio::test]
+async fn self_hosted_registration_matches_bbctl() {
+    let (base, log) = serve(vec![
+        (
+            "PUT /_hungryserv/alice/_matrix/asmux/mxauth/appservice/alice/sh-whatsapp",
+            (200, appservice_response()),
+        ),
+        (
+            "POST /bridgebox/alice/bridge/sh-whatsapp/bridge_state",
+            (200, "{}".to_owned()),
+        ),
+    ])
+    .await;
+    let client = BeeperClient::with_base_url(http_client(), &base).unwrap();
+    let homeserver = url::Url::parse(&base).unwrap();
+    let registration = client
+        .register_self_hosted(
+            &homeserver,
+            "alice",
+            "matrix-token",
+            "sh-whatsapp",
+            "whatsapp",
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(registration.as_token(), Some("as"));
+    assert_eq!(registration.hs_token(), Some("hs"));
+    assert_eq!(registration.sender_localpart(), Some("whatsappbot"));
+    assert_eq!(
+        registration.bot_user_id().as_deref(),
+        Some("@whatsappbot:beeper.local")
+    );
+    assert_eq!(
+        registration.websocket_url().as_deref(),
+        Some(
+            format!("{base}/_hungryserv/alice/_matrix/client/unstable/fi.mau.as_sync")
+                .replace("http:", "ws:")
+                .as_str()
+        )
+    );
+
+    let log = log.lock().unwrap();
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[0].method, "PUT");
+    assert_eq!(log[0].headers["authorization"], "Bearer matrix-token");
+    let body: serde_json::Value = serde_json::from_str(&log[0].body).unwrap();
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "push": false,
+            "receive_ephemeral": true,
+            "self_hosted": true,
+        })
+    );
+
+    // The state uses the appservice token and Beeper's cloud bridge type.
+    assert_eq!(log[1].headers["authorization"], "Bearer as");
+    let state: serde_json::Value = serde_json::from_str(&log[1].body).unwrap();
+    assert_eq!(
+        state,
+        serde_json::json!({
+            "stateEvent": "STARTING",
+            "reason": "SELF_HOST_REGISTERED",
+            "isSelfHosted": true,
+            "bridgeType": "whatsapp",
+        })
+    );
+}
+
+#[tokio::test]
+async fn registration_state_and_bridge_type_match_bbctl() {
+    for (bridge, bridge_type, expected_state, expected_type) in [
+        ("sh-custom", "", "RUNNING", None),
+        ("sh-irc", "heisenbridge", "RUNNING", Some("heisenbridge")),
+        ("sh-discord", "discord", "STARTING", Some("discordgo")),
+        ("sh-slack", "slack", "STARTING", Some("slackgo")),
+        ("sh-instagram", "instagram", "STARTING", Some("instagramgo")),
+        ("sh-facebook", "facebook", "STARTING", Some("facebookgo")),
+        ("sh-meta", "meta", "STARTING", Some("facebookgo")),
+        (
+            "sh-googlechat",
+            "googlechat",
+            "STARTING",
+            Some("googlechat"),
+        ),
+        ("sh-gmessages", "gmessages", "STARTING", Some("gmessages")),
+        ("sh-gvoice", "gvoice", "STARTING", Some("gvoice")),
+        ("sh-imessage", "imessage", "STARTING", Some("imessage")),
+        (
+            "sh-imessagego",
+            "imessagego",
+            "STARTING",
+            Some("imessagego"),
+        ),
+        // bbctl's special names match the whole bridge name, which is why
+        // its sh- names start as RUNNING too.
+        ("sh-imessagecloud", "", "RUNNING", None),
+        ("sh-androidsms", "", "RUNNING", None),
+    ] {
+        let (base, log) = serve(vec![
+            (
+                format!("PUT /_hungryserv/alice/_matrix/asmux/mxauth/appservice/alice/{bridge}"),
+                (200, appservice_response()),
+            ),
+            (
+                format!("POST /bridgebox/alice/bridge/{bridge}/bridge_state"),
+                (200, "{}".to_owned()),
+            ),
+        ])
+        .await;
+        let client = BeeperClient::with_base_url(http_client(), &base).unwrap();
+        let homeserver = url::Url::parse(&base).unwrap();
+        client
+            .register_self_hosted(&homeserver, "alice", "matrix-token", bridge, bridge_type)
+            .await
+            .unwrap();
+        let log = log.lock().unwrap();
+        assert_eq!(log[0].method, "PUT");
+        assert!(log[0].target.ends_with(&format!(
+            "/_hungryserv/alice/_matrix/asmux/mxauth/appservice/alice/{bridge}"
+        )));
+        assert_eq!(log[0].headers["authorization"], "Bearer matrix-token");
+        let body: serde_json::Value = serde_json::from_str(&log[0].body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "push": false,
+                "receive_ephemeral": true,
+                "self_hosted": true,
+            }),
+            "{bridge}"
+        );
+
+        // The state call uses the appservice token.
+        assert_eq!(log[1].method, "POST");
+        assert!(
+            log[1]
+                .target
+                .ends_with(&format!("/bridgebox/alice/bridge/{bridge}/bridge_state"))
+        );
+        assert_eq!(log[1].headers["authorization"], "Bearer as", "{bridge}");
+        let state: serde_json::Value = serde_json::from_str(&log[1].body).unwrap();
+        assert_eq!(state["stateEvent"], expected_state, "{bridge}");
+        assert_eq!(
+            state.get("bridgeType").and_then(|v| v.as_str()),
+            expected_type,
+            "{bridge}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn self_hosted_appservice_can_be_read_and_deleted() {
+    let (base, log) = serve(vec![
+        (
+            "GET /_hungryserv/alice/_matrix/asmux/mxauth/appservice/alice/sh-whatsapp",
+            (200, appservice_response()),
+        ),
+        (
+            "DELETE /_hungryserv/alice/_matrix/asmux/mxauth/appservice/alice/sh-whatsapp",
+            (200, "{}".to_owned()),
+        ),
+        ("DELETE /bridge/sh-whatsapp", (200, "{}".to_owned())),
+    ])
+    .await;
+    let client = BeeperClient::with_base_url(http_client(), &base).unwrap();
+    let homeserver = url::Url::parse(&base).unwrap();
+    let registration = client
+        .get_self_hosted(&homeserver, "alice", "matrix-token", "sh-whatsapp")
+        .await
+        .unwrap();
+    assert_eq!(registration.as_token(), Some("as"));
+    client
+        .delete_self_hosted(&homeserver, "alice", "matrix-token", "sh-whatsapp")
+        .await
+        .unwrap();
+
+    let log = log.lock().unwrap();
+    assert_eq!(log[0].method, "GET");
+    assert_eq!(
+        log[0].target,
+        "/_hungryserv/alice/_matrix/asmux/mxauth/appservice/alice/sh-whatsapp"
+    );
+    assert_eq!(log[1].method, "DELETE");
+    assert_eq!(log[2].method, "DELETE");
+    assert_eq!(log[2].target, "/bridge/sh-whatsapp");
+}
+
+#[tokio::test]
+async fn invalid_self_hosted_names_are_rejected_before_requests() {
+    let (base, log) = serve(Vec::<(String, Route)>::new()).await;
+    let client = BeeperClient::with_base_url(http_client(), &base).unwrap();
+    let homeserver = url::Url::parse(&base).unwrap();
+    let err = client
+        .get_self_hosted(&homeserver, "alice", "token", "whatsapp")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::InvalidEndpoint(_)));
+    assert!(log.lock().unwrap().is_empty());
 }
