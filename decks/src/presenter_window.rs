@@ -427,9 +427,7 @@ fn build_presenter(app: &adw::Application, show: &Rc<Show>) -> Presenter {
 
     // Fixed text, shown as it is: markup stays off if the text ever names a
     // display.
-    #[allow(clippy::disallowed_methods)]
-    let banner = adw::Banner::new(DISPLAY_LOST);
-    banner.set_use_markup(false);
+    let banner = adw::Banner::builder().title(DISPLAY_LOST).use_markup(false).build();
     banner.set_button_label(Some("Dismiss"));
     banner.set_visible(false);
     banner.connect_button_clicked(|b| {

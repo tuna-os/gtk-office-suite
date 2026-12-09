@@ -69,8 +69,8 @@ class SuiteApps(unittest.TestCase):
         """A toast's text often holds a file name or an error from outside.
         Read as Pango markup, a `&` in it empties the toast and a tag puts a
         link in it, so each place in suite-common that builds a toast turns
-        markup off, and clippy keeps `Toast::new` out of everywhere else
-        (clippy.toml)."""
+        markup off, and clippy keeps `Toast::new`, which cannot, out of the
+        workspace (clippy.toml)."""
         import glob
         built = 0
         for path in sorted(glob.glob(os.path.join(ROOT, "suite-common", "src", "**", "*.rs"), recursive=True)):
@@ -152,16 +152,21 @@ class Mandelbrot(unittest.TestCase):
         One function builds a toast from text and turns markup off; the
         `toast!` macro and the rest of the app go through it."""
         import glob
-        built = []
+        built = set()
         for path in sorted(glob.glob(os.path.join(ROOT, "mandelbrot", "src", "**", "*.rs"), recursive=True)):
             source = read(path)
-            built += [os.path.relpath(path, ROOT) for _ in re.finditer(r"\bToast::new\b", source)]
-        self.assertEqual([os.path.join("mandelbrot", "src", "utils", "toast.rs")], built)
+            # The constructor cannot turn markup off before the text is set.
+            self.assertNotRegex(source, r"\bToast::new\b", os.path.relpath(path, ROOT))
+            if re.search(r"\bToast::builder\b", source):
+                built.add(os.path.relpath(path, ROOT))
+        self.assertEqual({os.path.join("mandelbrot", "src", "utils", "toast.rs")}, built)
         source = read("mandelbrot", "src", "utils", "toast.rs")
         helper = source[source.index("fn plain_toast("):]
         helper = helper[:helper.index("\n}\n")]
-        self.assertIn("adw::Toast::new(message)", helper)
-        self.assertIn("toast.set_use_markup(false);", helper)
+        self.assertRegex(helper, r"Toast::builder\(\)\s*\.title\(message\)\s*\.use_markup\(false\)\s*\.build\(\)")
+        # The file's other toast is built from a widget, not from text.
+        rest = source.replace(helper, "")
+        self.assertEqual(["custom_title"], re.findall(r"Toast::builder\(\)\s*\.(\w+)", rest))
 
     def test_quit_is_ctrl_q(self):
         self.assertIn("<control>q", accel_for(read("mandelbrot", "src", "application.rs"), "app.quit"))

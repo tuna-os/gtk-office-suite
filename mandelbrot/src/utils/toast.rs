@@ -153,13 +153,14 @@ macro_rules! _toast_accum {
 /// The text is never read as Pango markup. A message often holds text from
 /// outside (an error that a server or a bridge sent, a name), and read as
 /// markup a `&` in it empties the toast and a tag puts a link in it.
-// The one place that may build a toast from text (the clippy.toml at the root
-// of the repository).
-#[allow(clippy::disallowed_methods)]
+// The one place that builds a toast from text. It uses the builder, which
+// takes the markup switch with the text; the constructor that cannot is
+// disallowed (the clippy.toml at the root of the repository).
 pub(crate) fn plain_toast(message: &str) -> adw::Toast {
-    let toast = adw::Toast::new(message);
-    toast.set_use_markup(false);
-    toast
+    adw::Toast::builder()
+        .title(message)
+        .use_markup(false)
+        .build()
 }
 
 /// Add the given `AdwToast` to the ancestor of the given widget.
