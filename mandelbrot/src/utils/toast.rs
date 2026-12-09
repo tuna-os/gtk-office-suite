@@ -82,7 +82,7 @@ macro_rules! toast {
         {
             $crate::utils::toast::add_toast(
                 $widget.upcast_ref(),
-                adw::Toast::new($message.as_ref())
+                $crate::utils::toast::plain_toast($message.as_ref())
             );
         }
     };
@@ -148,6 +148,20 @@ macro_rules! _toast_accum {
     ([$($string_vars:tt)*], [$($pill_vars:tt)*] $(,)?) => { ([$($string_vars)*], [$($pill_vars)*]) };
 }
 
+/// A toast that shows `message` as it is.
+///
+/// The text is never read as Pango markup. A message often holds text from
+/// outside (an error that a server or a bridge sent, a name), and read as
+/// markup a `&` in it empties the toast and a tag puts a link in it.
+// The one place that may build a toast from text (the clippy.toml at the root
+// of the repository).
+#[allow(clippy::disallowed_methods)]
+pub(crate) fn plain_toast(message: &str) -> adw::Toast {
+    let toast = adw::Toast::new(message);
+    toast.set_use_markup(false);
+    toast
+}
+
 /// Add the given `AdwToast` to the ancestor of the given widget.
 ///
 /// The widget must have one of these ancestors that can show toasts:
@@ -203,7 +217,7 @@ pub(crate) fn add_toast_with_vars(
     let message = freplace(message, &string_dict);
 
     let toast = if pill_vars.is_empty() {
-        adw::Toast::new(&message)
+        plain_toast(&message)
     } else {
         let mut swapped_label = String::new();
         let mut widgets = Vec::with_capacity(pill_vars.len());

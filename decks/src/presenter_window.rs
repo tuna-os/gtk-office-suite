@@ -425,7 +425,11 @@ fn build_presenter(app: &adw::Application, show: &Rc<Show>) -> Presenter {
     let end = gtk::Button::with_label("End Show");
     header.pack_end(&end);
 
+    // Fixed text, shown as it is: markup stays off if the text ever names a
+    // display.
+    #[allow(clippy::disallowed_methods)]
     let banner = adw::Banner::new(DISPLAY_LOST);
+    banner.set_use_markup(false);
     banner.set_button_label(Some("Dismiss"));
     banner.set_visible(false);
     banner.connect_button_clicked(|b| {

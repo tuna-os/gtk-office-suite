@@ -65,6 +65,25 @@ class SuiteApps(unittest.TestCase):
         self.assertEqual([], own)
 
 
+    def test_a_toast_shows_its_text_as_it_is(self):
+        """A toast's text often holds a file name or an error from outside.
+        Read as Pango markup, a `&` in it empties the toast and a tag puts a
+        link in it, so each place in suite-common that builds a toast turns
+        markup off, and clippy keeps `Toast::new` out of everywhere else
+        (clippy.toml)."""
+        import glob
+        built = 0
+        for path in sorted(glob.glob(os.path.join(ROOT, "suite-common", "src", "**", "*.rs"), recursive=True)):
+            source = read(path)
+            for m in re.finditer(r"\bToast::(new|builder)\b", source):
+                built += 1
+                # The statement that builds the toast, and the one after it.
+                after = source[m.start():]
+                after = after[:after.index(";", after.index(";") + 1)]
+                self.assertRegex(after, r"use_markup\(false\)", os.path.relpath(path, ROOT))
+        self.assertGreater(built, 0)
+        self.assertIn('path = "libadwaita::Toast::new"', read("clippy.toml"))
+
     def test_every_main_window_is_a_suite_window(self):
         """The header bar, primary menu and narrow breakpoint come from
         suite_common::SuiteWindow: no app builds an application window of
@@ -128,6 +147,22 @@ class Lifafa(unittest.TestCase):
 
 
 class Mandelbrot(unittest.TestCase):
+    def test_a_toast_shows_its_text_as_it_is(self):
+        """Mandelbrot's toasts carry error text from servers and bridges.
+        One function builds a toast from text and turns markup off; the
+        `toast!` macro and the rest of the app go through it."""
+        import glob
+        built = []
+        for path in sorted(glob.glob(os.path.join(ROOT, "mandelbrot", "src", "**", "*.rs"), recursive=True)):
+            source = read(path)
+            built += [os.path.relpath(path, ROOT) for _ in re.finditer(r"\bToast::new\b", source)]
+        self.assertEqual([os.path.join("mandelbrot", "src", "utils", "toast.rs")], built)
+        source = read("mandelbrot", "src", "utils", "toast.rs")
+        helper = source[source.index("fn plain_toast("):]
+        helper = helper[:helper.index("\n}\n")]
+        self.assertIn("adw::Toast::new(message)", helper)
+        self.assertIn("toast.set_use_markup(false);", helper)
+
     def test_quit_is_ctrl_q(self):
         self.assertIn("<control>q", accel_for(read("mandelbrot", "src", "application.rs"), "app.quit"))
 

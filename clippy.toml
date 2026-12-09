@@ -3,5 +3,7 @@
 too-many-lines-threshold = 150
 
 disallowed-methods = [
+    { path = "libadwaita::Toast::new", reason = "reads its text as Pango markup, so a `&` or a tag in a file name or an error empties the toast or puts a link in it; use suite_common::toast_manager (Mandelbrot: utils::toast), which turns markup off (#2805, tuna-os/dualcut#314)" },
+    { path = "libadwaita::Banner::new", reason = "reads its title as Pango markup; build it where set_use_markup(false) follows, and allow the lint there with the reason (#2805, tuna-os/dualcut#314)" },
     { path = "std::env::temp_dir", reason = "a name under the shared temp directory can be created first by another user; use tempfile, suite_common_core::mail::staging_dir or MediaCache (tuna-os/quickcast#82)" },
 ]
