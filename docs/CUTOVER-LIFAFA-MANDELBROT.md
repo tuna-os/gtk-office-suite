@@ -33,8 +33,12 @@ Taken on 2026-11-13; change them here if they turn out wrong.
 - **Code:** this repository is where both apps are maintained from now on.
   The standalone repositories take no new work; anything merged there before
   they are frozen is carried here.
-- **Lifafa's channel:** the TunaOS OCI remote, with the Pages OSTree repository
-  still published until two releases have gone out on both.
+- **Lifafa's channel:** FlatPark, with the Pages OSTree repository still
+  published for existing installs. Changed 2026-12-09: the TunaOS Flatpak remote
+  (`tunaos.org/flatpak`) is retired (#2819, #2820), so the OCI remote this entry
+  named is no longer a channel. `lifafa-flatpak.yml` attaches `lifafa-<arch>.tar.gz`
+  to each `lifafa-v*` release; the registry entry in flatpark/flatpark follows
+  the first release.
 - **Tags:** `lifafa-v<version>` and `mandelbrot-v<version>`, each app keeping its
   own version (Lifafa's follows upstream Hylki's).
 - **Upstream:** Lifafa keeps tracking hyprlab/hylki; Mandelbrot records its

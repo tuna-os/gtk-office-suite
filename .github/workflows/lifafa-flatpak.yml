@@ -167,6 +167,25 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # The built /app tree, `lifafa-<arch>.tar.gz`, as Mandelbrot's release
+      # carries (publish-mandelbrot.yml, app-tarball): FlatPark packages Lifafa
+      # from it (extra-data). The `pages` job attaches it to a lifafa-v* release.
+      - name: Archive the /app tree
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          tar -C "$RUNNER_TEMP/build-dir/files" -czf "lifafa-$ARCH.tar.gz" .
+          test -s "lifafa-$ARCH.tar.gz"
+          sha256sum "lifafa-$ARCH.tar.gz"
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: lifafa-app-tarball-${{ matrix.arch }}
+          path: lifafa/lifafa-${{ matrix.arch }}.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: lifafa-oci-${{ matrix.arch }}
@@ -298,6 +317,12 @@ jobs:
           pattern: lifafa-flatpak-*
           merge-multiple: true
           path: lifafa/bundles
+
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: lifafa-app-tarball-*
+          merge-multiple: true
+          path: lifafa/app-tarballs
 
       - name: Pick the version
         id: version
@@ -443,3 +468,4 @@ jobs:
               --notes "$APP_NAME $VERSION, the TunaOS office suite's email client: Hylki by hyprlab (https://github.com/hyprlab/hylki) with native Tuta and Proton Mail accounts, for x86_64 and aarch64, now built from this repository (lifafa/). Install with \`flatpak install --user $BASE_URL/$APP_ID.flatpakref\` and \`flatpak update\` keeps it current. The bundles below install the same build and update from the signed Pages repository."
           fi
           gh release upload "$TAG" ./*.flatpak SHA256SUMS --clobber
+          gh release upload "$TAG" "$GITHUB_WORKSPACE"/lifafa/app-tarballs/lifafa-*.tar.gz --clobber
