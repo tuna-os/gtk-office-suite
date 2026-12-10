@@ -54,6 +54,7 @@ pub(super) fn reload(page: &BridgesPage, group: &adw::PreferencesGroup, list: &g
                 }
             };
             list.remove_all();
+            let locked = whoami.user_info.bridge_changes_locked;
             let mut count = 0;
             for (name, bridge) in &whoami.user.bridges {
                 if bridge
@@ -61,7 +62,7 @@ pub(super) fn reload(page: &BridgesPage, group: &adw::PreferencesGroup, list: &g
                     .as_ref()
                     .is_some_and(|state| state.is_self_hosted)
                 {
-                    list.append(&row(&page, &group, &list, name, bridge));
+                    list.append(&row(&page, &group, &list, name, bridge, locked));
                     count += 1;
                 }
             }
@@ -77,6 +78,7 @@ fn row(
     list: &gtk::ListBox,
     name: &str,
     bridge: &WhoamiBridge,
+    locked: bool,
 ) -> adw::ActionRow {
     let state = bridge
         .bridge_state
@@ -131,6 +133,8 @@ fn row(
         .tooltip_text(gettext("Delete Bridge"))
         .valign(gtk::Align::Center)
         .css_classes(["flat"])
+        // Beeper can lock an account's bridges against changes.
+        .sensitive(!locked)
         .build();
     let name = name.to_owned();
     delete.connect_clicked(clone!(

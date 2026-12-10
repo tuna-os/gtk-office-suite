@@ -78,6 +78,12 @@ mod imp {
         pub(super) config: RefCell<BridgesConfig>,
         /// The cached `OpenID` token.
         pub(super) openid: RefCell<Option<CachedToken>>,
+        /// On a Beeper account, the room of Beeper's support.
+        #[property(get)]
+        pub(super) beeper_support_room: RefCell<Option<String>>,
+        /// Whether Beeper locked changes to the account's bridges.
+        #[property(get)]
+        pub(super) changes_locked: std::cell::Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -309,10 +315,9 @@ impl BridgeManager {
             .homeserver()
             .host_str()
             .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host);
-        if !is_beeper {
-            return Vec::new();
-        }
-        let Some(access_token) = client.access_token() else {
+        let access_token = client.access_token().filter(|_| is_beeper);
+        let Some(access_token) = access_token else {
+            self.set_beeper_account(None, false);
             return Vec::new();
         };
         let homeserver = client.homeserver();
@@ -360,16 +365,20 @@ impl BridgeManager {
                 .into_iter()
                 .flatten()
                 .collect();
-            Ok::<_, mandelbrot_bridges::Error>(found)
+            Ok::<_, mandelbrot_bridges::Error>((found, whoami.user_info))
         });
 
-        let found = match handle.await.expect("task was not aborted") {
-            Ok(found) => found,
+        let (found, user_info) = match handle.await.expect("task was not aborted") {
+            Ok(result) => result,
             Err(error) => {
                 warn!("Could not list the Beeper account's bridges: {error}");
                 return Vec::new();
             }
         };
+        self.set_beeper_account(
+            user_info.support_room_id.map(|id| id.to_string()),
+            user_info.bridge_changes_locked,
+        );
         let mut bots = Vec::with_capacity(found.len());
         for (name, version, whoami) in found {
             let bridge = self.get_or_add(&whoami.bridge_bot);
@@ -379,6 +388,19 @@ impl BridgeManager {
             bots.push(whoami.bridge_bot);
         }
         bots
+    }
+
+    /// Remember the support room and the lock of a Beeper account.
+    fn set_beeper_account(&self, support_room: Option<String>, locked: bool) {
+        let imp = self.imp();
+        if *imp.beeper_support_room.borrow() != support_room {
+            imp.beeper_support_room.replace(support_room);
+            self.notify_beeper_support_room();
+        }
+        if imp.changes_locked.get() != locked {
+            imp.changes_locked.set(locked);
+            self.notify_changes_locked();
+        }
     }
 
     /// A provisioning client for `bridge`: through Beeper's homeserver for a
