@@ -9,8 +9,12 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
-use mandelbrot_bridges::message::{
-    BridgedImage, LinkPreview, MessageExtras, UnresolvedMedia, ViewLimitType, ViewLimited,
+use mandelbrot_bridges::{
+    message::{
+        BridgedImage, LinkPreview, MessageExtras, UnresolvedMedia, ViewLimitType, ViewLimited,
+        disappearing_remaining_ms,
+    },
+    room::DisappearingTimer,
 };
 use ruma::{
     OwnedEventId,
@@ -23,6 +27,7 @@ use crate::{
     gettext_f, ngettext_f,
     prelude::*,
     session::{BridgeMediaRequest, Event, Room},
+    session_view::room_details::disappearing_label,
     spawn, toast,
     utils::{
         BoundObjectWeakRef,
@@ -68,6 +73,10 @@ mod imp {
         unresolved_label: TemplateChild<gtk::Label>,
         #[template_child]
         unresolved_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        disappearing: TemplateChild<gtk::Box>,
+        #[template_child]
+        disappearing_label: TemplateChild<gtk::Label>,
         #[template_child]
         transcript: TemplateChild<gtk::Box>,
         #[template_child]
@@ -130,6 +139,7 @@ mod imp {
 
             self.update_view_once(event, &room, extras.view_limited, pending);
             self.update_unresolved(extras.unresolved_media, pending);
+            self.update_disappearing(event, extras.disappearing);
             self.update_transcript(event_id.as_deref().and_then(|id| room.transcript(id)));
             self.update_link_previews(&room, extras.link_previews);
 
@@ -137,6 +147,7 @@ mod imp {
             // hidden, and `is_visible` is false for children of hidden widgets.
             let visible = self.view_once.get_visible()
                 || self.unresolved.get_visible()
+                || self.disappearing.get_visible()
                 || self.transcript.get_visible()
                 || self.link_previews.get_visible();
             self.obj().set_visible(visible);
@@ -247,6 +258,43 @@ mod imp {
             self.transcript.set_visible(transcript.is_some());
             self.transcript_label
                 .set_label(transcript.as_deref().unwrap_or_default());
+        }
+
+        /// Show the icon and the time left of a disappearing message.
+        fn update_disappearing(&self, event: &Event, timer: Option<DisappearingTimer>) {
+            self.disappearing.set_visible(timer.is_some());
+            let Some(timer) = timer else {
+                return;
+            };
+            let total = disappearing_label(timer.timer);
+            let sent = event.origin_server_ts().0.into();
+            let now = glib::real_time() as u64 / 1000;
+            let (label, tooltip) = match disappearing_remaining_ms(&timer, sent, now) {
+                Some(0) => (
+                    gettext("Disappearing"),
+                    gettext("This message is about to disappear"),
+                ),
+                Some(left) => (
+                    disappearing_label(round_up_ms(left)),
+                    gettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}', this
+                        // is a variable name.
+                        "This message disappears {time} after it was sent",
+                        &[("time", &total)],
+                    ),
+                ),
+                None => (
+                    total.clone(),
+                    gettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}', this
+                        // is a variable name.
+                        "This message disappears {time} after it is read",
+                        &[("time", &total)],
+                    ),
+                ),
+            };
+            self.disappearing_label.set_label(&label);
+            self.disappearing.set_tooltip_text(Some(&tooltip));
         }
 
         /// Show the link previews the bridge bundled with the message.
@@ -508,4 +556,13 @@ fn load_preview_image(
             }
         }
     ));
+}
+
+/// Round `ms` up to a whole second, minute, hour or day, whichever is the
+/// largest that leaves under a unit's worth of error, so the time left reads
+/// as "3 hours" rather than "10799 seconds".
+fn round_up_ms(ms: u64) -> u64 {
+    const UNITS: [u64; 4] = [86_400_000, 3_600_000, 60_000, 1_000];
+    let unit = UNITS.into_iter().find(|u| ms >= *u).unwrap_or(1_000);
+    ms.div_ceil(unit) * unit
 }

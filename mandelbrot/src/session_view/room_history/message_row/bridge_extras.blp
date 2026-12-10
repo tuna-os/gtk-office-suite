@@ -138,6 +138,31 @@ template $ContentMessageBridgeExtras: Adw.Bin {
       }
     }
 
+    // When the message disappears (com.beeper.disappearing_timer).
+    Gtk.Box disappearing {
+      visible: false;
+      spacing: 6;
+      halign: start;
+
+      Gtk.Image {
+        icon-name: "preferences-system-time-symbolic";
+        accessible-role: presentation;
+
+        styles [
+          "dimmed",
+        ]
+      }
+
+      Gtk.Label disappearing_label {
+        xalign: 0;
+
+        styles [
+          "dimmed",
+          "caption",
+        ]
+      }
+    }
+
     // The transcript of a voice message (com.beeper.transcription).
     Gtk.Box transcript {
       visible: false;
