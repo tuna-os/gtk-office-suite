@@ -69,7 +69,7 @@ impl AppModel {
             return;
         }
         let dialog = dialog.unwrap_or_else(|| {
-            let dialog = adw::MessageDialog::new(Some(&self.window), None, None);
+            let dialog = crate::ui::dialog::message_dialog(Some(&self.window), None, None);
             dialog.add_response("close", &i18n("Close"));
             dialog.set_close_response("close");
             let s = sender.clone();
@@ -97,9 +97,9 @@ impl AppModel {
 
 fn heading(failed: &[(String, String)]) -> String {
     if failed.is_empty() {
-        i18n("Waiting for the keyring")
+        i18n("Waiting for the Keyring")
     } else {
-        i18n("Couldn’t read the password")
+        i18n("Could Not Read the Password")
     }
 }
 
@@ -123,7 +123,7 @@ fn body(silent: &[String], failed: &[(String, String)]) -> String {
         .collect();
     if !silent.is_empty() {
         lines.push(i18n_f(
-            "The keyring hasn’t answered for {accounts}. Mail connects once it does.",
+            "The keyring has not answered for {accounts}. Mail connects once it does.",
             &[("accounts", &silent.join(", "))],
         ));
     }

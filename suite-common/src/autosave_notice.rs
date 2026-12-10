@@ -46,7 +46,9 @@ impl AutosaveNotifier {
         if let Some(message) = message {
             // Longer than the 3s default: this one asks the reader to go and
             // save their work, which takes longer than noticing a "Saved".
-            let toast = adw::Toast::builder().title(&message).timeout(8).build();
+            // The message can hold the system's reason, with a path in it:
+            // plain text, not markup.
+            let toast = adw::Toast::builder().title(&message).use_markup(false).timeout(8).build();
             self.overlay.add_toast(toast);
         }
     }

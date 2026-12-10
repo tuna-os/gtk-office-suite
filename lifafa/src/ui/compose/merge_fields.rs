@@ -32,7 +32,7 @@ const TO_BUTTON: &str = "hylki-merge-field-to";
 pub(super) fn add_to_button(widgets: &ComposeWidgets, sender: &ComponentSender<Compose>) {
     let button = gtk::Button::from_icon_name("hylki-merge-field-symbolic");
     button.set_widget_name(TO_BUTTON);
-    button.set_tooltip_text(Some(i18n("Insert Merge Field").as_str()));
+    button.set_tooltip_text(Some(i18n("Insert merge field").as_str()));
     button.add_css_class("flat");
     button.set_valign(gtk::Align::Center);
     button.set_can_focus(false);
@@ -142,7 +142,7 @@ impl Compose {
                     let p = p.clone();
                     gtk::glib::idle_add_local_once(move || p.unparent());
                 });
-                popover.popup();
+                crate::ui::context_menu::popup(&popover);
                 showcase(&popover, move |log| log(row.text()));
             }
             FieldTarget::Subject => {
@@ -179,7 +179,7 @@ impl Compose {
                     let p = p.clone();
                     gtk::glib::idle_add_local_once(move || p.unparent());
                 });
-                popover.popup();
+                crate::ui::context_menu::popup(&popover);
                 let text = text.clone();
                 showcase(&popover, move |log| log(text.text().to_string()));
             }
@@ -266,7 +266,7 @@ fn palette(put: Rc<dyn Fn(&str)>, choose: Rc<dyn Fn()>, addresses: bool) -> gtk:
         let popover = popover.downgrade();
         button.connect_clicked(move |_| {
             if let Some(p) = popover.upgrade() {
-                p.popdown();
+                crate::ui::context_menu::popdown(&p);
             }
             then();
         });

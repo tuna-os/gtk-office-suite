@@ -3,24 +3,36 @@
 
 use super::*;
 
+/// The unread mail each tag row counts, by the account its section belongs
+/// to (`None` for the unified Tags rows) and the tag's keyword.
+pub(crate) type TagUnread = HashMap<(Option<u32>, String), u32>;
+
 #[derive(Debug, Clone)]
 pub(crate) enum SidebarInput {
     SetContents {
         sections: Vec<SectionData>,
         show_unified: bool,
+        /// More than one account, and Settings → Sidebar → Unified → Show
+        /// unified section on.
+        unified_on: bool,
         /// The unified Starred / Sent / Drafts rows to show (already
         /// narrowed by the app to a multi-account setup).
         unified_kinds: crate::config::UnifiedKinds,
         /// Whether the account sections are shown at all.
         show_accounts: bool,
+        /// The account rail: accounts as circles in a strip, the sidebar
+        /// listing the one picked (or the unified views).
+        account_rail: bool,
         unified_chips: crate::config::UnifiedChips,
         chevrons_left: bool,
         /// A click anywhere on an account's header folds it.
         account_click_folds: bool,
         rail_dots: bool,
-        /// Off, no unread count shows anywhere in the sidebar (Settings →
-        /// Focus Mode → Unread counts).
-        unread_counts: bool,
+        /// How many messages each folder holds, beside its unread chip
+        /// (#720).
+        message_totals: bool,
+        /// The New Message button (#750, Settings → Sidebar).
+        compose_button: bool,
         rail_fold: crate::config::RailFold,
         unified_unread: u32,
         /// Filter-rule folders to list inside All Inboxes (already
@@ -31,8 +43,7 @@ pub(crate) enum SidebarInput {
         /// The tags (#71), for the Tags section.
         tags: Vec<crate::config::Tag>,
         /// Where the Filters, Tags, Favorites and Contacts sections are
-        /// drawn, and how they look.
-        section_style: crate::config::SectionStyle,
+        /// drawn.
         filtered_placement: crate::config::SectionPlacement,
         tags_placement: crate::config::SectionPlacement,
         favorites_placement: crate::config::SectionPlacement,
@@ -40,16 +51,6 @@ pub(crate) enum SidebarInput {
         /// The smart folders (#417) as (id, name).
         smart_folders: Vec<(String, String)>,
     },
-    /// Focus Mode's sidebar parts: hide the accounts, fold the unified
-    /// rows. `animate` slides what goes (or comes back) and rebuilds once it
-    /// has gone; off, the rebuild is immediate (launch).
-    SetFocus {
-        hide_accounts: bool,
-        fold_unified: bool,
-        animate: bool,
-    },
-    /// The Focus Mode slide finished: draw the sidebar as it now is.
-    FocusSettled,
     /// A tag row in a Tags section was chosen.
     TagRowSelected {
         slot: Slot,
@@ -57,6 +58,8 @@ pub(crate) enum SidebarInput {
     },
     /// Toggle a Tags section.
     ToggleTagsExpand(Slot),
+    /// Open or fold an account's own Favorites.
+    ToggleAccountFavorites(u32),
     /// A unified Starred / Sent / Drafts row was chosen (the merged view).
     UnifiedKindRowSelected(FolderKind),
     /// The unified Filtered Folders row was chosen (every rule's folder).
@@ -80,8 +83,16 @@ pub(crate) enum SidebarInput {
     SelectUnifiedRow,
     /// The "Attachments" row was chosen.
     AttachmentsRowSelected,
-    /// The "Contacts" row was clicked (it acts as a launcher, not a selection).
+    /// The "Calendar" row was chosen.
+    CalendarRowSelected,
+    /// An item of the account rail was clicked.
+    RailPick(RailScope),
+    /// The Contacts row over the address books was clicked: every contact.
     ContactsRowClicked,
+    /// The footer's (or the account rail's) Contacts button was clicked.
+    ContactsFooterClicked,
+    /// That button was clicked again, Contacts open: every contact.
+    AllContacts,
     /// The address books and groups the Contacts row lists.
     SetContactTree(crate::ui::contacts_page::ContactTree),
     /// Open or fold the Contacts row's list.
@@ -131,6 +142,8 @@ pub(crate) enum SidebarInput {
     SmartRowSelected(i32),
     /// Each smart folder's unread count, by id.
     SetSmartUnread(HashMap<String, u32>),
+    /// Each tag row's unread count (#717).
+    SetTagUnread(TagUnread),
     ToggleCollapseLocal(u32),
     /// A click on a rail avatar: show that account's inbox, or with a second
     /// click straight after it, open or fold the account.
@@ -168,6 +181,12 @@ pub(crate) enum SidebarInput {
     ToggleCollapsed,
     /// Show/hide the "Attachments" row in the pinned footer.
     SetAttachmentsRow(bool),
+    /// Show/hide the "Calendar" row in the pinned footer.
+    SetCalendarRow(bool),
+    /// Whether this instance is the one on screen beside the account rail,
+    /// and so the one to show the widgets the modules lend both: the
+    /// gallery's controls and the modules' searches.
+    HoldModules(bool),
     /// Whether any account is syncing — spins the refresh button.
     SetBusy(bool),
     /// Whether the network is down: the refresh button turns orange (#442).
@@ -179,6 +198,9 @@ pub(crate) enum SidebarInput {
     /// Update unread badges in place without rebuilding the sidebar.
     SetUnread {
         folders: HashMap<(u32, u32), u32>,
+        /// Each folder's message total (#720); empty while they are not
+        /// shown.
+        totals: HashMap<(u32, u32), u32>,
         unified: u32,
         /// With "Highlight only new unread mail" on (#343): the folders
         /// with mail come in since they were last looked at. Every other
@@ -221,9 +243,11 @@ pub(crate) enum SidebarOutput {
     /// A unified Starred / Sent / Drafts row was chosen: every account's
     /// folder of that kind, merged.
     UnifiedKindSelected(FolderKind),
-    /// An account's row under the unified Starred row, for an account with
-    /// no Starred folder: its starred mail, wherever it is filed (#482).
-    AccountStarredSelected(u32),
+    /// An account's starred mail, wherever it is filed, for an account
+    /// with no Starred folder (#482): picked from its row under the
+    /// unified Starred row, or from the account's own Starred row
+    /// (`own_row`).
+    AccountStarredSelected { account_id: u32, own_row: bool },
     /// The unified Filtered Folders row: every rule's folder, merged.
     UnifiedFilteredSelected,
     /// The Favorites row: every favorite folder, merged.
@@ -300,6 +324,8 @@ pub(crate) enum SidebarOutput {
     },
     /// The attachments gallery was selected.
     AttachmentsSelected,
+    /// The calendar was selected.
+    CalendarSelected,
     /// The "Contacts" row was clicked — open the contacts browser.
     ContactsClicked,
     OutboxSelected,

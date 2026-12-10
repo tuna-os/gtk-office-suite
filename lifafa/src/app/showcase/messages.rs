@@ -45,12 +45,22 @@ impl AppModel {
                     self.message_cache
                         .get(&(account, f))
                         .and_then(|ms| ms.iter().max_by_key(|m| m.timestamp))
-                        .map(|m| (f, m.id, m.from_name.clone(), m.subject.clone()))
+                        .map(|m| crate::desktop::notify::MailNotice {
+                            account_id: account,
+                            folder_id: f,
+                            message_id: m.id,
+                            uid: m.uid,
+                            from: m.from_name.clone(),
+                            from_addr: m.shown_from_addr().to_string(),
+                            subject: m.subject.clone(),
+                            others: 0,
+                            in_place: true,
+                            code: None,
+                            code_only: false,
+                        })
                 });
                 match newest {
-                    Some((folder, id, from, subject)) => {
-                        self.announce_new_mail(account, folder, id, &from, &subject, 0, true);
-                    }
+                    Some(notice) => self.announce_new_mail(notice),
                     None => tracing::warn!(
                         "showcase notify: no Inbox message cached for account {account}"
                     ),

@@ -7,9 +7,11 @@ use super::threading::{
     compute_thread_keys, heads_its_row, latest_elsewhere, nested_members, reader_conversation,
     row_for_reader_key, thread_slot, unasked_threads,
 };
+use super::writers::thread_writers;
 use crate::models::Message;
 use crate::ui::message_row::{
-    row_edits, swap_wanted, swipe_progress_px, DaySection, RowData, RowEdit, SWIPE_ARM, SWIPE_MAX,
+    row_edits, swap_wanted, swipe_progress_px, writers_lines, writers_tip, DaySection, RowData,
+    RowEdit, SWIPE_ARM, SWIPE_MAX,
 };
 use std::rc::Rc;
 
@@ -176,6 +178,7 @@ fn msg(id: u32, message_id: &str, references: &str) -> Message {
         from_name: "X".into(),
         from_addr: "x@example.com".into(),
         reply_to: String::new(),
+        reply_to_name: String::new(),
         to: String::new(),
         cc: String::new(),
         bcc: String::new(),
@@ -240,6 +243,80 @@ fn correspondents_name_each_writer_once() {
     assert_eq!(correspondents(&[&a, &b]), "b@example.com, Ann");
     assert_eq!(correspondents(&[&a]), "Ann");
     assert_eq!(correspondents(&[]), "");
+}
+
+/// #752: a conversation's row names who started it first and who wrote
+/// last at the end, each once, bold where something they wrote is unread.
+#[test]
+fn a_conversation_names_everyone_who_wrote() {
+    let from = |id, name: &str, addr: &str, ts| Message {
+        from_name: name.into(),
+        from_addr: addr.into(),
+        timestamp: ts,
+        ..msg(id, "", "")
+    };
+    let (ann, bob, carol, ann2, dave) = (
+        from(1, "Ann Lee", "a@example.com", 10),
+        from(2, "Bob", "b@example.com", 20),
+        from(3, "", "c@example.com", 30),
+        from(4, "Ann Lee", "A@example.com", 40),
+        from(5, "Smith, Dave", "d@example.com", 50),
+    );
+    let names =
+        |w: &[crate::ui::message_row::Writer]| w.iter().map(|w| w.name.clone()).collect::<Vec<_>>();
+    // Given out of order; Ann started it, and the rest go by when they last
+    // wrote, so Dave, who wrote last, ends the line.
+    let all = thread_writers(&[
+        (&dave, true),
+        (&ann2, false),
+        (&bob, false),
+        (&ann, false),
+        (&carol, true),
+    ]);
+    assert_eq!(
+        names(&all),
+        ["Ann Lee", "Bob", "c@example.com", "Smith, Dave"]
+    );
+    assert_eq!(
+        all.iter().map(|w| w.unread).collect::<Vec<_>>(),
+        [false, false, true, true]
+    );
+    // Longest first, for the row to show the first that fits.
+    let bold = |n: &str| format!("<span weight=\"800\">{n}</span>");
+    assert_eq!(
+        writers_lines(&all, 800),
+        [
+            format!("Ann, Bob, {}, {}", bold("c"), bold("Dave")),
+            format!("Ann … {}, {}", bold("c"), bold("Dave")),
+            format!("Ann … {}", bold("Dave")),
+        ]
+    );
+    assert!(writers_tip(&all).starts_with("Ann Lee, Bob, c@example.com, Smith, Dave\n"));
+    // Three fit whole; one person writing alone is left to the plain line.
+    let three = thread_writers(&[(&ann, false), (&bob, false), (&ann2, false)]);
+    assert_eq!(names(&three), ["Ann Lee", "Bob"]);
+    assert_eq!(writers_lines(&three, 800), ["Ann, Bob"]);
+    assert!(thread_writers(&[(&ann, true), (&ann2, true)]).is_empty());
+    let escaped = thread_writers(&[
+        (&from(6, "R&D Team", "rd@example.com", 1), false),
+        (&bob, false),
+    ]);
+    assert_eq!(writers_lines(&escaped, 700), ["R&amp;D, Bob"]);
+    // Past five, the line always skips the middle.
+    let six: Vec<Message> = (0..6)
+        .map(|i| {
+            from(
+                10 + i,
+                &format!("P{i}"),
+                &format!("p{i}@example.com"),
+                i64::from(i),
+            )
+        })
+        .collect();
+    let six: Vec<(&Message, bool)> = six.iter().map(|m| (m, false)).collect();
+    let lines = writers_lines(&thread_writers(&six), 800);
+    assert_eq!(lines.first().unwrap(), "P0 … P2, P3, P4, P5");
+    assert_eq!(lines.last().unwrap(), "P0 … P5");
 }
 
 /// #309: a conversation opens out into its parts in other folders, but
@@ -694,6 +771,38 @@ fn quick_filters_narrow_together() {
     assert!(!ctx(all.with(QuickFilter::Today, true)).passes(&m));
 }
 
+/// Untagged lets through mail with no tag chip (#717), and Tagged and
+/// Untagged never stay on together, which would let nothing through.
+#[test]
+fn untagged_is_the_opposite_of_tagged() {
+    let tag = crate::config::Tag {
+        keyword: "work".into(),
+        name: "Work".into(),
+        color: "#3584e4".into(),
+    };
+    let ctx = |filters: QuickFilters| QuickFilterContext {
+        filters,
+        own: Default::default(),
+        contacts: None,
+        tags: vec![tag.clone()],
+        today: 0,
+        span: filters.span(),
+    };
+    let plain = msg(1, "a", "");
+    let mut tagged = msg(2, "b", "");
+    tagged.keywords = vec!["Work".into()];
+    let untagged = QuickFilters::default().with(QuickFilter::Untagged, true);
+    assert!(ctx(untagged).passes(&plain));
+    assert!(!ctx(untagged).passes(&tagged));
+    let swapped = untagged.with(QuickFilter::Tagged, true);
+    assert!(swapped.has(QuickFilter::Tagged) && !swapped.has(QuickFilter::Untagged));
+    let back = swapped.with(QuickFilter::Untagged, true);
+    assert!(back.has(QuickFilter::Untagged) && !back.has(QuickFilter::Tagged));
+    assert!(back
+        .with(QuickFilter::Tagged, false)
+        .has(QuickFilter::Untagged));
+}
+
 /// The date range takes in the whole of both days it names, on this
 /// computer's clock, whichever way round they were picked.
 #[test]
@@ -753,6 +862,29 @@ fn search_text_keeps_the_fields_apart() {
     assert!(!text.contains("report ada"));
     assert!(!text.contains("reportada"));
     assert!(!text.contains("REPORT"));
+}
+
+/// #708: a Duck Address relay is found by the address behind it, as a
+/// sender and as a recipient, whichever way the switch is set.
+#[test]
+fn a_duck_relay_is_found_by_the_address_behind_it() {
+    use super::query::Query;
+    use super::search::text_match;
+    let mut m = msg(1, "a", "");
+    m.from_name = "brian_at_gmail.com_jane@duck.com".into();
+    m.from_addr = "brian_at_gmail.com_jane@duck.com".into();
+    m.to = "Ann <ann_at_x.example_jane@duck.com>, bob@y.example".into();
+    let text = super::search_text_of(&m);
+    for (query, found) in [
+        ("brian@gmail.com", true),
+        ("from:brian@gmail.com", true),
+        ("to:ann@x.example", true),
+        ("to:brian@gmail.com", false),
+        ("from:ann@x.example", false),
+        ("from:brian_at_gmail.com_jane@duck.com", true),
+    ] {
+        assert_eq!(text_match(&Query::parse(query), &text) != 0, found, "{query}");
+    }
 }
 
 /// #509: each word may be found in a different place: the list's own

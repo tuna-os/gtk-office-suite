@@ -84,6 +84,7 @@ impl FilterMenu {
         let popover = gtk::Popover::new();
         popover.set_child(Some(&columns));
         button.set_popover(Some(&popover));
+        crate::ui::context_menu::sheet_on_phone(button);
         FilterMenu {
             button: button.clone(),
             sorts,
@@ -127,11 +128,11 @@ impl FilterMenu {
     }
 }
 
-/// The groups and books a selection of several can go to, as (index into
-/// `contacts`, name) and (book UID, name).
+/// The groups a selection of several can go to, as (index into
+/// `contacts`, name), and whether any of them can move to another book.
 pub(super) struct BulkChoices {
     pub(super) groups: Vec<(usize, String)>,
-    pub(super) books: Vec<(String, String)>,
+    pub(super) can_move: bool,
 }
 
 impl BulkChoices {
@@ -144,19 +145,6 @@ impl BulkChoices {
                     let _ = s.send(ContactsPageInput::BulkAddToGroup(g));
                 })
                 .icon("system-users-symbolic")
-            })
-            .collect()
-    }
-
-    pub(super) fn book_entries(&self, s: &crate::relm::Sender<ContactsPageInput>) -> Vec<MenuEntry> {
-        self.books
-            .iter()
-            .map(|(uid, name)| {
-                let (s, uid) = (s.clone(), uid.clone());
-                MenuEntry::new(name.clone(), move || {
-                    let _ = s.send(ContactsPageInput::BulkMoveRequest(uid.clone()));
-                })
-                .icon("x-office-address-book-symbolic")
             })
             .collect()
     }
@@ -173,7 +161,7 @@ pub(super) fn confirm(
     on_yes: impl Fn() + 'static,
 ) {
     let win = widgets.page_stack.root().and_downcast::<gtk::Window>();
-    let dialog = adw::MessageDialog::new(win.as_ref(), Some(heading), Some(body));
+    let dialog = crate::ui::dialog::message_dialog(win.as_ref(), Some(heading), Some(body));
     dialog.add_response("cancel", &i18n("Cancel"));
     dialog.add_response("yes", action);
     dialog.set_response_appearance(
@@ -214,9 +202,42 @@ pub(super) fn new_menu(button: &gtk::Button, sender: &ComponentSender<ContactsPa
     );
 }
 
-/// The address book dropdown's labels; `ellipsize` for its own, which
-/// the pane's width holds.
-pub(super) fn book_label_factory(ellipsize: bool) -> gtk::SignalListItemFactory {
+/// The import button's menu: files, Thunderbird's books (#681), or the
+/// people in the mail (#677).
+pub(super) fn import_menu(button: &gtk::Button, sender: &ComponentSender<ContactsPage>) {
+    let (sf, st, sm) = (
+        sender.input_sender().clone(),
+        sender.input_sender().clone(),
+        sender.input_sender().clone(),
+    );
+    show_context_menu(
+        button,
+        (button.width() / 2) as f64,
+        button.height() as f64,
+        vec![vec![
+            MenuEntry::new(i18n("From Files…"), move || {
+                let _ = sf.send(ContactsPageInput::ImportContacts);
+            })
+            .icon("document-open-symbolic"),
+            MenuEntry::new(i18n("From Thunderbird…"), move || {
+                let _ = st.send(ContactsPageInput::ImportThunderbird);
+            })
+            .icon("x-office-address-book-symbolic"),
+            MenuEntry::new(i18n("From Mail…"), move || {
+                let _ = sm.send(ContactsPageInput::ImportFromMail);
+            })
+            .icon("mail-unread-symbolic"),
+        ]],
+    );
+}
+
+/// The address book dropdown's labels, and the calendar picker's (#685);
+/// `ellipsize` for its own, which the pane's width holds, and which
+/// carries the whole name as a tooltip: two books of one CardDAV account
+/// begin with the same long prefix, and the choice between them lives in
+/// the tail that gets cut off. The popup's lines show the name whole, with
+/// the stock checkmark on the picked one.
+pub(crate) fn book_label_factory(ellipsize: bool) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(move |_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
@@ -226,20 +247,42 @@ pub(super) fn book_label_factory(ellipsize: bool) -> gtk::SignalListItemFactory 
         label.set_xalign(0.0);
         if ellipsize {
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            // The default combo factory's sizes, so a row keeps its width.
+            label.set_max_width_chars(20);
+            label.set_width_chars(1);
+            item.set_child(Some(&label));
+            return;
         }
-        item.set_child(Some(&label));
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        line.append(&label);
+        let check = gtk::Image::from_icon_name("object-select-symbolic");
+        // The popup's own selection follows the dropdown's, so the list
+        // item's flag is the picked book.
+        item.bind_property("selected", &check, "opacity")
+            .transform_to(|_, picked: bool| Some(if picked { 1.0 } else { 0.0 }))
+            .sync_create()
+            .build();
+        line.append(&check);
+        item.set_child(Some(&line));
     });
     factory.connect_bind(|_, item| {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
             return;
         };
-        let (Some(label), Some(text)) = (
-            item.child().and_downcast::<gtk::Label>(),
-            item.item().and_downcast::<gtk::StringObject>(),
-        ) else {
+        let Some(text) = item.item().and_downcast::<gtk::StringObject>() else {
             return;
         };
-        label.set_label(&text.string());
+        let name = text.string();
+        if let Some(label) = item.child().and_downcast::<gtk::Label>() {
+            label.set_label(&name);
+            label.set_tooltip_text(Some(&name));
+        } else if let Some(label) = item
+            .child()
+            .and_then(|line| line.first_child())
+            .and_downcast::<gtk::Label>()
+        {
+            label.set_label(&name);
+        }
     });
     factory
 }
@@ -271,9 +314,9 @@ pub(super) fn names_groups(q: &str) -> bool {
             .any(|w| w.to_lowercase() == q)
 }
 
-/// Ask for `.vcf` files to import into the Hylki book, and hand their paths
-/// to `done` (never called for a cancelled dialog or no files).
-pub(crate) fn choose_vcf_files(
+/// Ask for `.vcf` or CSV files to import into the Hylki book, and hand
+/// their paths to `done` (never called for a cancelled dialog or no files).
+pub(crate) fn choose_contact_files(
     parent: Option<&gtk::Window>,
     done: impl Fn(Vec<std::path::PathBuf>) + 'static,
 ) {
@@ -281,11 +324,20 @@ pub(crate) fn choose_vcf_files(
         .title(i18n("Import Contacts"))
         .build();
     let filter = gtk::FileFilter::new();
-    filter.set_name(Some(&i18n("vCard files")));
-    filter.add_pattern("*.vcf");
-    filter.add_pattern("*.vcard");
-    filter.add_mime_type("text/vcard");
-    filter.add_mime_type("text/x-vcard");
+    filter.set_name(Some(&i18n("Contact files")));
+    // A Thunderbird book (#681): abook.sqlite in its profile.
+    for pattern in ["*.vcf", "*.vcard", "*.csv", "*.tsv", "*.sqlite"] {
+        filter.add_pattern(pattern);
+    }
+    for mime in [
+        "text/vcard",
+        "text/x-vcard",
+        "text/csv",
+        "text/tab-separated-values",
+        "application/vnd.sqlite3",
+    ] {
+        filter.add_mime_type(mime);
+    }
     let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
     let any = gtk::FileFilter::new();

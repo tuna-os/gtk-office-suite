@@ -21,10 +21,29 @@ const SEARCH_OFF_MAIN: usize = 4000;
 /// query never matches across two of them (the layout
 /// [`Query::match_text`] reads).
 pub(crate) fn search_text_of(m: &Message) -> Box<str> {
+    // The Reply-To sender counts as the sender too, so the name a row
+    // shows with Settings → Contacts → Show the Reply-To sender (#641)
+    // finds it, whichever way the switch is set.
+    // So does the address behind a Duck Address relay (#708).
+    let (name, mut addr);
+    let (from_name, from_addr) = if m.reply_to.is_empty() {
+        addr = m.from_addr.clone();
+        (m.from_name.as_str(), &mut addr)
+    } else {
+        name = format!("{} {}", m.from_name, m.reply_to_name);
+        addr = format!("{} {}", m.from_addr, m.reply_to);
+        (name.as_str(), &mut addr)
+    };
+    for relay in [m.from_addr.as_str(), m.reply_to.split(',').next().unwrap_or("")] {
+        if let Some(original) = crate::contacts::duck_original(relay) {
+            from_addr.push(' ');
+            from_addr.push_str(&original);
+        }
+    }
     search_text_parts(
         &m.subject,
-        &m.from_name,
-        &m.from_addr,
+        from_name,
+        from_addr,
         &recipients_of(m),
         &m.preview,
     )
@@ -61,10 +80,10 @@ pub(crate) fn load_address_names() {
         };
         let t = std::time::Instant::now();
         let names: HashMap<String, String> = cache
-            .address_history()
+            .address_history(&Default::default())
             .into_iter()
-            .filter(|(name, email, _)| !name.is_empty() && !name.eq_ignore_ascii_case(email))
-            .map(|(name, email, _)| (email, name))
+            .filter(|a| !a.name.is_empty() && !a.name.eq_ignore_ascii_case(&a.email))
+            .map(|a| (a.email, a.name))
             .collect();
         tracing::debug!("search: {} names read in {:?}", names.len(), t.elapsed());
         if let Ok(mut slot) = ADDRESS_NAMES.write() {
@@ -73,7 +92,8 @@ pub(crate) fn load_address_names() {
     });
 }
 
-/// A message's recipients, To, Cc and Bcc, each as its name and address.
+/// A message's recipients, To, Cc and Bcc, each as its name and address,
+/// and a Duck Address relay with the address behind it (#708).
 fn recipients_of(m: &Message) -> String {
     let names = ADDRESS_NAMES.read().ok().and_then(|n| n.clone());
     [m.to.as_str(), &m.cc, &m.bcc]
@@ -81,12 +101,20 @@ fn recipients_of(m: &Message) -> String {
         .flat_map(|list| list.split(','))
         .map(str::trim)
         .filter(|a| !a.is_empty())
-        .map(
-            |a| match names.as_ref().and_then(|n| n.get(&a.to_lowercase())) {
+        .map(|a| {
+            let mut entry = match names.as_ref().and_then(|n| n.get(&a.to_lowercase())) {
                 Some(name) => format!("{name} {a}"),
                 None => a.to_string(),
-            },
-        )
+            };
+            let bare = a
+                .rsplit_once('<')
+                .map_or(a, |(_, rest)| rest.trim_end_matches('>'));
+            if let Some(original) = crate::contacts::duck_original(bare) {
+                entry.push(' ');
+                entry.push_str(&original);
+            }
+            entry
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -250,13 +278,20 @@ pub(crate) enum SearchScope {
 }
 
 impl SearchScope {
-    /// By place, as the showcase names them; the dropdown puts `Account`
-    /// first.
+    /// By place, as the showcase names them.
     pub(super) const ALL: [SearchScope; 4] = [
         SearchScope::AllFolders,
         SearchScope::Everywhere,
         SearchScope::ThisFolder,
         SearchScope::Account,
+    ];
+
+    /// The picker's order, from the fewest folders to the most (#699).
+    const MENU: [SearchScope; 4] = [
+        SearchScope::ThisFolder,
+        SearchScope::AllFolders,
+        SearchScope::Account,
+        SearchScope::Everywhere,
     ];
 
     /// Whether the scope keeps to the account on show, when there is one.
@@ -268,13 +303,11 @@ impl SearchScope {
     /// "All folders" keeps to (#649).
     pub(super) fn label(self, one_account: bool) -> String {
         match self {
-            SearchScope::AllFolders if one_account => {
-                i18n("This Account (Except Trash & Junk)")
-            }
-            SearchScope::AllFolders => i18n("All folders (except trash & junk)"),
+            SearchScope::AllFolders if one_account => i18n("This account (except Trash and Junk)"),
+            SearchScope::AllFolders => i18n("All folders (except Trash and Junk)"),
             SearchScope::Everywhere => i18n("Everywhere"),
             SearchScope::ThisFolder => i18n("This folder"),
-            SearchScope::Account => i18n("This Account"),
+            SearchScope::Account => i18n("This account"),
         }
     }
 
@@ -287,8 +320,8 @@ impl SearchScope {
         }
     }
 
-    /// What the scope searches, behind the info button beside its name in
-    /// the picker.
+    /// What the scope searches: the tooltip of its name in the picker
+    /// (#699).
     fn description(self, one_account: bool) -> String {
         match self {
             SearchScope::AllFolders if one_account => i18n(
@@ -304,20 +337,18 @@ impl SearchScope {
     }
 }
 
-/// The search scope's button and popover (#374): each scope by name, with
-/// an info button that tells what it searches.
+/// The search scope's button and popover (#374): each scope by name, and
+/// what it searches in the name's tooltip (#699).
 pub(super) struct ScopePicker {
     pub(super) button: gtk::MenuButton,
     label: gtk::Label,
     /// Follows the way the popover opens (#496).
     pub(super) arrow: gtk::Image,
     radios: Vec<(SearchScope, gtk::CheckButton)>,
-    /// Each scope's info button, in the same order.
-    pub(super) infos: Vec<gtk::MenuButton>,
-    /// What each info button tells, in the same order.
-    abouts: Vec<gtk::Label>,
-    /// Each scope's row in the popover, in the same order.
-    rows: Vec<gtk::Box>,
+    /// Set while [`ScopePicker::sync`] moves the choice. A radio it turns
+    /// on must not send the scope back: two scopes sent in a row then
+    /// echoed each other forever and froze the app (#699).
+    syncing: Rc<std::cell::Cell<bool>>,
 }
 
 impl ScopePicker {
@@ -336,82 +367,60 @@ impl ScopePicker {
         let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
         list.add_css_class("search-scope-popover");
         let mut radios: Vec<(SearchScope, gtk::CheckButton)> = Vec::new();
-        let mut infos = Vec::new();
-        let mut abouts = Vec::new();
-        let mut rows = Vec::new();
-        for scope in SearchScope::ALL {
+        let syncing = Rc::new(std::cell::Cell::new(false));
+        for scope in SearchScope::MENU {
             let radio = gtk::CheckButton::with_label(&scope.label(false));
-            radio.set_hexpand(true);
-            // Beside the radio, not in it: a click on it must not pick the
-            // scope.
-            let about = gtk::Label::new(Some(&scope.description(false)));
-            about.set_xalign(0.0);
-            about.set_wrap(true);
-            about.set_max_width_chars(34);
-            about.add_css_class("search-scope-about");
-            let about_popover = gtk::Popover::new();
-            about_popover.set_child(Some(&about));
-            let info = gtk::MenuButton::new();
-            info.set_icon_name("info-outline-symbolic");
-            info.set_valign(gtk::Align::Center);
-            info.add_css_class("flat");
-            info.add_css_class("circular");
-            info.set_tooltip_text(Some(&i18n("What this searches")));
-            info.set_popover(Some(&about_popover));
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-            row.append(&radio);
-            row.append(&info);
-            infos.push(info);
-            abouts.push(about);
+            radio.set_tooltip_text(Some(&scope.description(false)));
             if let Some((_, first)) = radios.first() {
                 radio.set_group(Some(first));
             }
             radio.set_active(scope == SearchScope::AllFolders);
             let input = input.clone();
             let popover = popover.clone();
+            let syncing = syncing.clone();
             radio.connect_toggled(move |r| {
-                if r.is_active() {
+                if r.is_active() && !syncing.get() {
                     input.emit(MessageListInput::SetScope(scope));
-                    popover.popdown();
+                    crate::ui::context_menu::popdown(&popover);
                 }
             });
-            // The whole account heads the list, shown only for one account.
-            if scope == SearchScope::Account {
-                row.set_visible(false);
-                list.prepend(&row);
-            } else {
-                list.append(&row);
-            }
-            rows.push(row);
+            // The whole account is shown only for one account.
+            radio.set_visible(scope != SearchScope::Account);
+            list.append(&radio);
             radios.push((scope, radio));
         }
         popover.set_child(Some(&list));
         button.set_popover(Some(&popover));
+        crate::ui::context_menu::sheet_on_phone(button);
         Self {
             button: button.clone(),
             label,
             arrow,
             radios,
-            infos,
-            abouts,
-            rows,
+            syncing,
         }
     }
 
-    /// Show `scope` as chosen, the names and rows as the list showing a
-    /// single account's folder, or not, has them (#649).
-    pub(super) fn sync(&self, scope: SearchScope, one_account: bool) {
+    /// Show `scope` as chosen, the names and tooltips as the list showing a
+    /// single account's folder, or not, has them (#649). `lone`: Hylki has
+    /// that one account only, where "Everywhere" is "This account" again
+    /// and is not offered (#699).
+    pub(super) fn sync(&self, scope: SearchScope, one_account: bool, lone: bool) {
         self.label.set_label(&scope.button_label(one_account));
-        for (((s, radio), about), row) in self.radios.iter().zip(&self.abouts).zip(&self.rows) {
+        for (s, radio) in &self.radios {
             radio.set_label(Some(&s.label(one_account)));
-            about.set_label(&s.description(one_account));
-            if *s == SearchScope::Account {
-                row.set_visible(one_account);
+            radio.set_tooltip_text(Some(&s.description(one_account)));
+            match s {
+                SearchScope::Account => radio.set_visible(one_account),
+                SearchScope::Everywhere => radio.set_visible(!(one_account && lone)),
+                _ => {}
             }
         }
         if let Some((_, radio)) = self.radios.iter().find(|(s, _)| *s == scope) {
             if !radio.is_active() {
+                self.syncing.set(true);
                 radio.set_active(true);
+                self.syncing.set(false);
             }
         }
     }
@@ -517,7 +526,7 @@ impl MessageList {
                 .contact_addresses
                 .clone()
                 .filter(|_| self.quick.has(QuickFilter::Contacts)),
-            tags: if self.quick.has(QuickFilter::Tagged) {
+            tags: if self.quick.has(QuickFilter::Tagged) || self.quick.has(QuickFilter::Untagged) {
                 self.shared.tags.borrow().clone()
             } else {
                 Vec::new()

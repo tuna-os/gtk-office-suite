@@ -7,11 +7,9 @@ use crate::i18n::i18n_f;
 use crate::models::{Folder, FolderKind};
 use crate::worker::folders::number_folders;
 use crate::worker::graph::chores::emit_graph_body_hits;
-use crate::worker::graph::http::{
-    graph_get_json, graph_paged, graph_send_json, graph_token, GRAPH_BASE,
-};
+use crate::worker::graph::http::{graph_get_json, graph_paged, graph_send_json, graph_token};
 use crate::worker::graph::index::{graph_load_folder, GraphState};
-use crate::worker::{blocking, chip_counts_all, snoozed_counts, WorkerEvent};
+use crate::worker::{blocking, chip_counts_all, moved_sent, snoozed_counts, WorkerEvent};
 
 /// One Graph mail folder, flattened out of the tree.
 pub(super) struct GraphFolder {
@@ -33,7 +31,7 @@ pub(super) fn graph_move_folder(
 ) -> Result<(), String> {
     let mut id = gid.to_string();
     if let Some(dest) = destination {
-        let url = format!("{base}/me/mailFolders/{id}/move");
+        let url = format!("{base}/mailFolders/{id}/move");
         let moved = graph_send_json(
             token,
             "POST",
@@ -46,7 +44,7 @@ pub(super) fn graph_move_folder(
         }
     }
     if let Some(name) = name {
-        let url = format!("{base}/me/mailFolders/{id}");
+        let url = format!("{base}/mailFolders/{id}");
         graph_send_json(
             token,
             "PATCH",
@@ -65,6 +63,7 @@ const DEPTH_MAX: u8 = 64;
 /// sorted and id-numbered exactly like the IMAP path's folder list.
 pub(super) fn graph_list_folders(
     token: &str,
+    mailbox: &str,
     account_id: u32,
     assignments: &std::collections::BTreeMap<String, String>,
 ) -> Result<Vec<GraphFolder>, String> {
@@ -79,10 +78,7 @@ pub(super) fn graph_list_folders(
         ("junkemail", FolderKind::Junk),
         ("archive", FolderKind::Archive),
     ] {
-        if let Ok(v) = graph_get_json(
-            token,
-            &format!("{GRAPH_BASE}/me/mailFolders/{wk}?$select=id"),
-        ) {
+        if let Ok(v) = graph_get_json(token, &format!("{mailbox}/mailFolders/{wk}?$select=id")) {
             if let Some(id) = v["id"].as_str() {
                 roles.insert(id.to_string(), kind);
             }
@@ -92,7 +88,7 @@ pub(super) fn graph_list_folders(
     const SELECT: &str = "$select=id,displayName,childFolderCount,unreadItemCount,totalItemCount";
     let roots = graph_paged(
         token,
-        &format!("{GRAPH_BASE}/me/mailFolders?$top=100&{SELECT}"),
+        &format!("{mailbox}/mailFolders?$top=100&{SELECT}"),
         FOLDERS_MAX,
     )?;
 
@@ -134,7 +130,7 @@ pub(super) fn graph_list_folders(
         {
             if let Ok(children) = graph_paged(
                 token,
-                &format!("{GRAPH_BASE}/me/mailFolders/{gid}/childFolders?$top=100&{SELECT}"),
+                &format!("{mailbox}/mailFolders/{gid}/childFolders?$top=100&{SELECT}"),
                 FOLDERS_MAX,
             ) {
                 queue.extend(children.into_iter().map(|c| (c, path.clone(), depth + 1)));
@@ -155,6 +151,7 @@ pub(super) fn graph_list_folders(
                 path,
                 kind,
                 unread: 0, // filled in below, once the kinds are final,
+                total: count("totalItemCount"),
                 childless: false,
             },
         });
@@ -208,7 +205,11 @@ pub(super) async fn graph_poll_inbox(
             folder_id,
             messages,
         });
-        emit(WorkerEvent::FolderUnread { folder_id, unread });
+        emit(WorkerEvent::FolderUnread {
+            folder_id,
+            unread,
+            total: None,
+        });
     }
     // The poll only re-syncs the inbox; mail filed by server-side rules lands
     // in other folders without passing through it. Re-list for every folder's
@@ -231,9 +232,10 @@ pub(super) async fn graph_refresh_unread(
     state: &mut GraphState,
     emit: &impl Fn(WorkerEvent),
 ) {
-    let t = token.to_string();
+    let (t, mailbox) = (token.to_string(), state.mailbox.clone());
     let roles = state.roles.clone();
-    let Ok(list) = blocking(move || graph_list_folders(&t, account_id, &roles)).await else {
+    let Ok(list) = blocking(move || graph_list_folders(&t, &mailbox, account_id, &roles)).await
+    else {
         return;
     };
     if list.is_empty() {
@@ -241,14 +243,23 @@ pub(super) async fn graph_refresh_unread(
     }
     state.adopt_folders(&list);
     let snoozed = snoozed_counts(&list, |f| (&f.folder, f.total));
+    for moved in moved_sent(&list, |f| (&f.folder, f.total), &mut state.sent_totals) {
+        if !state.sent_due.contains(&moved) {
+            state.sent_due.push(moved);
+        }
+    }
     let folders: Vec<Folder> = list.into_iter().map(|f| f.folder).collect();
     if let Some(c) = cache {
         c.save_folders(account_id, &folders);
     }
-    let counts: Vec<(u32, u32)> = folders.iter().map(|f| (f.id, f.unread)).collect();
+    let counts: Vec<(u32, u32, u32)> = folders.iter().map(|f| (f.id, f.unread, f.total)).collect();
     emit(WorkerEvent::Folders(folders));
-    for (folder_id, unread) in counts {
-        emit(WorkerEvent::FolderUnread { folder_id, unread });
+    for (folder_id, unread, total) in counts {
+        emit(WorkerEvent::FolderUnread {
+            folder_id,
+            unread,
+            total: Some(total),
+        });
     }
     for ev in snoozed {
         emit(ev);
@@ -263,9 +274,9 @@ pub(super) async fn refresh_graph_folders(
     state: &mut GraphState,
     emit: &impl Fn(WorkerEvent),
 ) {
-    let t = token.to_string();
+    let (t, mailbox) = (token.to_string(), state.mailbox.clone());
     let roles = state.roles.clone();
-    let r = blocking(move || graph_list_folders(&t, account_id, &roles)).await;
+    let r = blocking(move || graph_list_folders(&t, &mailbox, account_id, &roles)).await;
     match r {
         Ok(mut list) => {
             // Hidden folders (#239) leave here, before the ids settle.
@@ -304,7 +315,7 @@ pub(super) async fn graph_ensure_folder(
     let Some(token) = graph_token(account, emit).await else {
         return;
     };
-    let (t, url) = (token.clone(), format!("{GRAPH_BASE}/me/mailFolders"));
+    let (t, url) = (token.clone(), format!("{}/mailFolders", state.mailbox));
     let body = serde_json::json!({ "displayName": path });
     match blocking(move || graph_send_json(&t, "POST", &url, &body)).await {
         Ok(_) => refresh_graph_folders(&token, account_id, cache, state, emit).await,

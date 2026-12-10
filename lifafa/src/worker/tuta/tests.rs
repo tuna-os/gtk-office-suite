@@ -357,6 +357,8 @@ fn a_first_page_fills_the_uid_map_and_prunes_by_the_snapshot() {
         apply_first_page(&page, 1, inbox, "Inbox", 2_000, Some(&cache), &mut state);
     assert!(!complete, "l/2 is not in the page");
     assert_eq!(state.uids.get(&hash_uid("l/2")).unwrap(), "l/2");
+    assert_eq!(state.take_total(inbox), Some(2), "the snapshot counts the folder");
+    assert_eq!(state.take_total(inbox), None, "and says so once");
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
     assert_eq!(row.uid, hash_uid("l/1"));

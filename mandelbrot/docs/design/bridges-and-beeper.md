@@ -129,7 +129,7 @@ own sets; the palette shows `help` output for those.
 | Matrix `POST /login` `{type: "org.matrix.login.jwt", token}` on `matrix.<domain>` | — | Normal Matrix session |
 | `GET /whoami` | Matrix access token | `user.bridges{name → {version, bridgeState, remoteState{login → BridgeState}}}`, `user.hungryserv`, `userInfo{username, email, supportRoomId, hungryUrl, isUserBridgeChangesLocked, …}` |
 | `DELETE /bridge/{name}` | access token | Remove a self-hosted bridge |
-| hungryserv `…/_matrix/asmux/mxauth/appservice/{user}/{bridge}` PUT/GET/DELETE | access token | Register / read / remove a self-hosted bridge appservice (`bbctl register`) |
+| hungryserv `…/_matrix/asmux/mxauth/appservice/{user}/{bridge}` PUT/GET/DELETE | access token | Register / read / remove a self-hosted bridge appservice (`bbctl register`). PUT takes `{push, receive_ephemeral, self_hosted}`; POST `api.<domain>/bridgebox/{user}/bridge/{bridge}/bridge_state` with the AS token reports state |
 
 **This is a private Beeper API.** Beeper's own open-source `bbctl` uses it
 with the bearer `BEEPER-PRIVATE-API-PLEASE-DONT-USE`. Decision (2026-12-01):
@@ -223,8 +223,10 @@ IDs are referenced by the epic's child issues.
 ### Phase 4: self-hoster tools
 * **R19 self-hosted bridge registration (Beeper).** `bbctl register`
   equivalent: pick bridge type and name, call hungryserv appservice
-  registration, show the registration/config values to copy; list and
-  delete registrations.
+  registration (`push`, `receive_ephemeral` and `self_hosted`), report the
+  bridge state with `bridgeType` (`RUNNING` for untyped/heisenbridge bridges,
+  `STARTING` otherwise), show the registration/config values to copy; list,
+  read and delete registrations.
 * **R20 bridge admin helpers.** Bridge health (`version`, state timestamps,
   `list-logins`), relay mode (`set-relay`), double puppeting (`login-matrix`),
   via provisioning where possible, otherwise bot commands.
@@ -247,6 +249,12 @@ IDs are referenced by the epic's child issues.
   they count only in a room with bridge info, from a sender on the bridge
   bot's server (the bot and its ghosts), and on the user's own events. Bundled
   link previews are the sender's own (MSC4095) and stay.
+* A room's bridge info is room state, so the room's admin can write it. Its
+  word that a chat is one to one (`com.beeper.room_type`) stands in for
+  `m.direct` only when the bot it names sent it and that bot is a managed
+  bridge of the account (provisioning address set by the user, or listed by
+  Beeper). Otherwise a room's admin could make the room the user's direct
+  chat with another member (#2803).
 
 ## 6. Testing
 

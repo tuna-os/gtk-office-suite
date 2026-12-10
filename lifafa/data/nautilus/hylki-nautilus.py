@@ -48,6 +48,10 @@ _TRANSLATIONS = {
         "label": "Envia amb l'Hylki",
         "tip": "Adjunta els fitxers seleccionats a un missatge nou a l'Hylki",
     },
+    "da": {
+        "label": "Send med Hylki",
+        "tip": "Vedhæft de valgte filer til en ny meddelelse i Hylki",
+    },
     "es": {
         "label": "Enviar con Hylki",
         "tip": "Adjuntar los archivos seleccionados a un nuevo mensaje en Hylki",
@@ -64,6 +68,10 @@ _TRANSLATIONS = {
         "label": "Invia con Hylki",
         "tip": "Allega i file selezionati a un nuovo messaggio in Hylki",
     },
+    "nl": {
+        "label": "Versturen met Hylki",
+        "tip": "De geselecteerde bestanden bijvoegen bij een nieuw bericht in Hylki",
+    },
     "pl": {
         "label": "Wyślij za pomocą aplikacji Hylki",
         "tip": "Załącz zaznaczone pliki do nowej wiadomości w aplikacji Hylki",
@@ -75,6 +83,10 @@ _TRANSLATIONS = {
     "ru": {
         "label": "Отправить через Hylki",
         "tip": "Прикрепить выбранные файлы к новому сообщению в Hylki",
+    },
+    "tr": {
+        "label": "Hylki ile Gönder",
+        "tip": "Seçili dosyaları Hylki'de yeni bir iletiye ekle",
     },
 }
 

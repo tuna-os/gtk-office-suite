@@ -5,24 +5,38 @@
 
 use super::wrapper_css::wrapper_css;
 
+use super::code_banner::code_row_html;
 use super::frame::{
-    message_frame, ThemeColors, CHROME, GROUND, LIVE_ATTS, LIVE_COLORS, LIVE_FOLDBAR, LIVE_FOLDED,
-    LIVE_GROUNDS, LIVE_INVITE, LIVE_MARKS, LIVE_READ, LIVE_RECEIPT, LIVE_TAGS, LIVE_TEMPLATES,
-    LIVE_TRANSLATE, LIVE_UNSUB, PAGE,
+    message_frame, ThemeColors, CHROME, GROUND, LIVE_ATTS, LIVE_CODE, LIVE_COLORS, LIVE_FOLDBAR,
+    LIVE_FOLDED, LIVE_GROUNDS, LIVE_INVITE, LIVE_MARKS, LIVE_PLAIN, LIVE_READ, LIVE_RECEIPT,
+    LIVE_SENT, LIVE_TAGS, LIVE_TEMPLATES, LIVE_TRANSLATE, LIVE_UNSUB, PAGE,
 };
 use super::html::attr_escape;
 use super::invite::invite_row_html;
 use super::receipt_banner::{read_mark_html, receipt_row_html};
 use super::size_script::SIZE_SCRIPT;
 use super::snippets::{
-    att_row_html, inline_icon_svg, paints_own_background, recipient_count, recipients_html,
-    tag_chips_html, template_row_html, unsub_row_html,
+    addr_html, att_row_html, duck_mark_html, inline_icon_svg, paints_own_background,
+    recipient_count, recipients_html, sender_addr_html, sent_from_html, sent_to, tag_chips_html,
+    template_row_html, unsub_row_html, SentTo,
 };
 use super::MessageView;
 use crate::encoding::escape_html;
 use crate::i18n::{i18n, ni18n_f};
 use crate::models::Message;
 use relm4::prelude::*;
+
+thread_local! {
+    /// Settings → Reading → Scale message width to fit reader. Held here
+    /// rather than by each reader, so a pop-out window renders with it too.
+    static FIT_WIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Hand the readers the switch that fits mail a little wider than the pane
+/// to it (#712).
+pub(super) fn set_fit_wide(on: bool) {
+    FIT_WIDE.with(|c| c.set(on));
+}
 
 /// The wrapper's Content-Security-Policy and its one script (the frame
 /// sizer), under a nonce made for this render.
@@ -66,8 +80,10 @@ fn wrapper_scripts() -> (String, String) {
                 i18n("Copy Address"),
                 i18n("Add to Contacts"),
             ]);
+            let fit = FIT_WIDE.with(std::cell::Cell::get);
             format!(
-                "<script nonce=\"{n}\">var vireoQT={qt};var hylkiAM={am};{SIZE_SCRIPT}</script>"
+                "<script nonce=\"{n}\">var vireoQT={qt};var hylkiAM={am};var hylkiFit={fit};\
+                 {SIZE_SCRIPT}</script>"
             )
         }
         None => String::new(),
@@ -272,11 +288,14 @@ fn card_body(cards: &Cards<'_>, m: &Message) -> String {
                 .and_then(|(_, shown)| shown.clone())
         })
         .map_or((None, false), |(html, reader)| (Some(html), reader));
-    let body = if m.body.trim().is_empty() && translated.is_none() {
+    // Or its plain-text version (#747).
+    let shown =
+        translated.or_else(|| LIVE_PLAIN.with(|p| p.borrow().get(&(m.account_id, m.id)).cloned()));
+    let body = if m.body.trim().is_empty() && shown.is_none() {
         "<div class=\"hylki-loading\">Loading…</div>".to_string()
     } else {
         message_frame(
-            translated.as_deref().unwrap_or(&m.body),
+            shown.as_deref().unwrap_or(&m.body),
             restrict,
             dark,
             (m.account_id, m.id),
@@ -309,8 +328,21 @@ fn card_body(cards: &Cards<'_>, m: &Message) -> String {
 /// given (#189), anyone else their photo or icon once one is known (#560),
 /// else tinted initials. Each circle carries its card's key, for the face a
 /// lookup patches in later.
+/// On mail you sent the face is the first recipient's instead (#724).
 fn card_avatar(m: &Message, dark: bool) -> String {
-    let circle = circle_html(m, dark);
+    let sent = LIVE_SENT
+        .with(|s| s.borrow().contains(&(m.account_id, m.id)))
+        .then(|| sent_to(m))
+        .flatten();
+    let circle = match sent.as_ref().and_then(|t| t.people.first()) {
+        Some((name, addr)) => circle_html(
+            &crate::contacts::recipient_name(name, addr),
+            addr,
+            &crate::contacts::shown_addr(addr),
+            dark,
+        ),
+        None => circle_html(&m.shown_from_name(), &m.from_addr, &m.face_addr(), dark),
+    };
     let key = format!(" data-key=\"{}:{}\"", m.account_id, m.id);
     // Both shapes open with the class attribute; the key goes at the end of
     // the opening tag.
@@ -320,19 +352,21 @@ fn card_avatar(m: &Message, dark: bool) -> String {
     }
 }
 
-fn circle_html(m: &Message, dark: bool) -> String {
+/// The circle for `name` at `addr`; `face_addr` is the address its picture
+/// is looked up by (the one behind a Duck Address relay, #708).
+fn circle_html(name: &str, addr: &str, face_addr: &str, dark: bool) -> String {
     // One of your own mailboxes wrote this card (#189):
     // show what its account chose — the sidebar's picture,
     // or its emoji on the account color — so your own
     // replies in a conversation wear the face you gave
     // that mailbox rather than plain initials.
-    let own = crate::services::avatar::own_face(&m.from_addr).and_then(|face| {
+    let own = crate::services::avatar::own_face(addr).and_then(|face| {
         // The account's own Gravatar leads when it asked
         // for one and the address has one; the picture and
         // the emoji are what it falls back to.
         let gravatar = face
             .gravatar
-            .then(|| crate::services::avatar::own_gravatar_data_uri(&m.from_addr, 26))
+            .then(|| crate::services::avatar::own_gravatar_data_uri(addr, 26))
             .flatten();
         if let Some(uri) = gravatar {
             return Some(format!("<img class=\"hylki-ava\" src=\"{uri}\" alt=\"\">"));
@@ -359,18 +393,17 @@ fn circle_html(m: &Message, dark: bool) -> String {
         }
     });
     let face = || {
-        super::faces::known_face(&m.from_addr)
+        super::faces::known_face(face_addr)
             .map(|uri| format!("<img class=\"hylki-ava\" src=\"{uri}\" alt=\"\">"))
     };
     own.or_else(face).unwrap_or_else(|| {
-        let initial = crate::ui::initials::word_initials(&m.shown_from_name())
+        let initial = crate::ui::initials::word_initials(name)
             .first()
             .copied()
-            .or_else(|| m.from_addr.trim().chars().next())
+            .or_else(|| face_addr.trim().chars().next())
             .map(|c| c.to_uppercase().to_string())
             .unwrap_or_else(|| "?".to_string());
-        let hue = m
-            .from_addr
+        let hue = face_addr
             .to_ascii_lowercase()
             .bytes()
             .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32))
@@ -390,6 +423,44 @@ fn circle_html(m: &Message, dark: bool) -> String {
     })
 }
 
+/// A recipient as a sent card's top line names them (#724): by name when
+/// anything gives one, else by address.
+fn shown_recipient(name: &str, addr: &str) -> String {
+    match crate::contacts::recipient_name(name, addr) {
+        n if n.is_empty() => crate::contacts::shown_addr(addr).into_owned(),
+        n => n,
+    }
+}
+
+/// The names a sent card's top line shows (#724): each recipient's saved,
+/// given or last-sent-to name, else the address.
+fn sent_names(top: &SentTo) -> String {
+    top.people
+        .iter()
+        .map(|(name, addr)| shown_recipient(name, addr))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The same names as links (#724): a click writes to that person and a
+/// right click offers New Message, Copy Address and Add to Contacts, as on
+/// the From line.
+fn sent_names_html(top: &SentTo) -> String {
+    top.people
+        .iter()
+        .map(|(name, addr)| {
+            let duck = crate::contacts::shown_duck(addr);
+            format!(
+                "<span class=\"hylki-mail\" data-mail=\"{}\">{}{}</span>",
+                attr_escape(addr),
+                escape_html(&shown_recipient(name, addr)),
+                duck_mark_html(addr, duck.is_some())
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// One conversation card: header, banners, the message and its attachments.
 fn card_html(cards: &Cards<'_>, m: &Message, ava_html: &str, body: String) -> String {
     let Cards {
@@ -400,6 +471,12 @@ fn card_html(cards: &Cards<'_>, m: &Message, ava_html: &str, body: String) -> St
         folder_labels,
         ..
     } = *cards;
+    // On mail you sent the sender is only you, so the top line names who
+    // it went to and your account goes on a From line below (#724).
+    let sent = LIVE_SENT
+        .with(|s| s.borrow().contains(&(m.account_id, m.id)))
+        .then(|| sent_to(m))
+        .flatten();
     // The sender-authentication seal (#88): hidden until a
     // verdict arrives (SenderCheckFor patches it live), then
     // tinted by trust — Bazaar's fixed blue for a pass.
@@ -428,13 +505,13 @@ fn card_html(cards: &Cards<'_>, m: &Message, ava_html: &str, body: String) -> St
                <header class=\"hylki-msg-hdr\" data-key=\"{aid}:{id}\" \
                  title=\"{hdr_title}\">\
                  <div class=\"hylki-hdr-line\">\
-                   {ava}{dot}<span class=\"hylki-from\">{from}</span>{verify}{addr}\
+                   {ava}{dot}{to_label}<span class=\"hylki-from{from_cls}\"{from_title}>{from}</span>{top_verify}{addr}\
                    <span class=\"hylki-tags\" data-key=\"{aid}:{id}\">{tags}</span>\
                    <span class=\"hylki-hdr-meta\">{folder}{rcpt_toggle}{marks}{read}\
                      <span class=\"hylki-date\">{date}</span></span>\
                    {acts_toggle}\
                  </div>{rcpt}\
-               </header>{fbar}{tpl}{invite}{receipt}{unsub}{tr}{body}{atts}</section>",
+               </header>{fbar}{tpl}{code}{invite}{receipt}{unsub}{tr}{body}{atts}</section>",
         aid = m.account_id,
         id = m.id,
         // The message's own attachments beneath its body (#213).
@@ -451,6 +528,17 @@ fn card_html(cards: &Cards<'_>, m: &Message, ava_html: &str, body: String) -> St
         } else {
             String::new()
         },
+        // The verification code banner, right under the template's: a
+        // sign-in code is what the message is for, and it is wanted now.
+        code = LIVE_CODE.with(|c| {
+            code_row_html(
+                (m.account_id, m.id),
+                c.borrow()
+                    .get(&(m.account_id, m.id))
+                    .map(String::as_str)
+                    .unwrap_or(""),
+            )
+        }),
         // The invitation banner (#223) at the top of the card,
         // above the Unsubscribe one and on the same terms: the
         // container is always there, empty (hidden) for a
@@ -554,7 +642,29 @@ fn card_html(cards: &Cards<'_>, m: &Message, ava_html: &str, body: String) -> St
         // display name is attacker-controlled (and RFC 2047-decoded,
         // so any byte sequence can be delivered), and this document
         // is the trusted wrapper — not a sandboxed message frame.
-        from = escape_html(&m.shown_from_name()),
+        from = match &sent {
+            Some(top) => sent_names_html(top),
+            None => escape_html(&m.shown_from_name()),
+        },
+        // Many recipients ellipsize on the top line: the whole list is on
+        // hover.
+        from_title = match &sent {
+            Some(top) if top.people.len() > 1 => {
+                format!(" title=\"{}\"", attr_escape(&sent_names(top)))
+            }
+            _ => String::new(),
+        },
+        from_cls = if sent.is_some() { " hylki-sent-to" } else { "" },
+        to_label = match &sent {
+            Some(top) => format!(
+                "<span class=\"hylki-to-label\">{}</span>",
+                escape_html(&top.label)
+            ),
+            None => String::new(),
+        },
+        // The seal is the sender's: on sent mail it goes with your
+        // account on the From line.
+        top_verify = if sent.is_some() { "" } else { verify.as_str() },
         // An initials circle, tinted per sender address, so who
         // wrote each card — and which cards are your own replies —
         // reads at a glance (#22). Nothing is linked: a picture
@@ -562,19 +672,18 @@ fn card_html(cards: &Cards<'_>, m: &Message, ava_html: &str, body: String) -> St
         // could reach for, and the initial is escaped like every
         // other header field.
         ava = ava_html,
-        addr = if m.from_addr.is_empty() {
-            String::new()
-        } else {
-            // `data-addr` feeds the hover reveal's ::after overlay;
-            // `data-mail` (the bare address) drives click-to-compose
-            // and the copy menu. Fully entity-escaped (&<>"), so an
-            // attacker-controlled address can't smuggle markup
-            // through the attributes.
-            format!(
-                "<span class=\"hylki-addr hylki-mail\" data-mail=\"{0}\" \
-                     data-addr=\"&lt;{0}&gt;\">&lt;{0}&gt;</span>",
-                escape_html(&m.from_addr).replace('"', "&quot;")
-            )
+        addr = match &sent {
+            // Beside a lone recipient's name; one with no name already
+            // shows the address in its place.
+            Some(SentTo { people, .. })
+                if people.len() == 1
+                    && !crate::contacts::recipient_name(&people[0].0, &people[0].1)
+                        .is_empty() =>
+            {
+                addr_html(&people[0].1)
+            }
+            Some(_) => String::new(),
+            None => sender_addr_html(m),
         },
         date = escape_html(&m.datetime_full()),
         // Everyone the message went to, tucked behind a small chip so
@@ -582,6 +691,9 @@ fn card_html(cards: &Cards<'_>, m: &Message, ava_html: &str, body: String) -> St
         // like the sender: recipient headers are attacker-controlled.
         rcpt_toggle = match recipient_count(m) {
             0 => String::new(),
+            // A sent card names its recipients on top, and its block
+            // stays open for the From line.
+            _ if sent.is_some() => String::new(),
             // With the recipients line always visible, a
             // single-recipient chip would only repeat it (#40).
             1 if always_show_recipients => String::new(),
@@ -602,7 +714,10 @@ fn card_html(cards: &Cards<'_>, m: &Message, ava_html: &str, body: String) -> St
                 },
             ),
         },
-        rcpt = recipients_html(m, always_show_recipients),
+        rcpt = match &sent {
+            Some(top) => sent_from_html(m, top, &verify),
+            None => recipients_html(m, always_show_recipients),
+        },
         // Where this message was read from, when that isn't the
         // folder on screen — the reply you sent, pulled in from Sent.
         folder = match folder_labels.get(&(m.account_id, m.id)) {

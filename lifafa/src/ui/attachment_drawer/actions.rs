@@ -1,7 +1,7 @@
 //! What the user does with the files: open, save, save all, the context menu,
 //! the lightbox, and the cells rebuilt to match.
 
-use super::cells::{build_cell, build_list_row, previewable};
+use super::cells::{build_cell, build_list_row, for_previewer, previewable};
 use super::{AttachmentDrawer, AttachmentDrawerInput, DrawerOutput};
 use crate::i18n::i18n;
 use crate::models::Attachment;
@@ -212,9 +212,9 @@ impl AttachmentDrawer {
                 let (title, body) = match r {
                     Ok(s) if s.imported > 0 => (
                         i18n("Key imported"),
-                        i18n("The key is in your keyring now. Trust it under Settings, OpenPGP, once you have checked its fingerprint with its owner."),
+                        i18n("The key is in your keyring now. Trust it under Settings → OpenPGP, once you have checked its fingerprint with its owner."),
                     ),
-                    Ok(_) => (i18n("Already in your keyring"), i18n("That key was imported before.")),
+                    Ok(_) => (i18n("Already in your keyring"), String::new()),
                     Err(e) => (i18n("Could not import the key"), e),
                 };
                 crate::ui::dialog::alert(window.as_ref(), &title, &body);
@@ -273,11 +273,7 @@ impl AttachmentDrawer {
         let Some(att) = self.item_at(i) else {
             return;
         };
-        // An attached message reads best in a window of Hylki's own (#622).
-        if previewable(att)
-            || crate::mail::message_file::is_message(&att.name, &att.data)
-            || !crate::desktop::previewer::available()
-        {
+        if !for_previewer(att) {
             self.activate(i, sender);
             return;
         }

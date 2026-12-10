@@ -173,7 +173,7 @@ on screen while you work, are catching up, and are now measured:
 | App | Single-feature fixtures, Tiers A and B | Real documents | Shipped Flatpak (Tier C) | Status |
 |---|---|---|---|---|
 | **Letters** | 49 / 49 green | 30 / 30 green | 73 / 79 green | Not yet usable for everyday documents |
-| **Tables** | 36 / 44 green; not green: `tables/fit-to-width`, `tables/paginated`, `tables/paginated-columns`, `tables/unheaded-bordered-musts`, `tables/wide-column-no-headings`, `tables/wide-column-right-align`, `tables/wrap-merged`, `tables/wrap-wide-default-font` | 11 / 30 green | 34 / 74 green | Not yet usable for everyday documents |
+| **Tables** | 37 / 44 green; not green: `tables/fit-to-width`, `tables/paginated`, `tables/paginated-columns`, `tables/unheaded-bordered-musts`, `tables/wide-column-right-align`, `tables/wrap-merged`, `tables/wrap-wide-default-font` | 11 / 30 green | 34 / 74 green | Not yet usable for everyday documents |
 | **Decks** | 28 / 29 green; not green: `decks/text-columns` | 13 / 30 green | 28 / 59 green | Not yet usable for everyday documents |
 <!-- render-status:end -->
 
@@ -224,12 +224,25 @@ cargo run -p letters         # or -p tables, -p decks
 cargo test --workspace
 ```
 
-A [justfile](justfile) wraps the common loops:
+A [justfile](justfile) wraps the common loops. Its recipes build the
+checkout named by `GTK_BUILD_WORKSPACE`, whose default is a maintainer's
+path, so set it to your checkout first. `GTK_BUILD_TOOLBOX` names the
+toolbox container (default `finupdate`).
 
 ```bash
+export GTK_BUILD_WORKSPACE="$PWD"
 just setup        # create the toolbox container with the build dependencies
-just preflight    # check + lint + test, the same gates CI runs
+just preflight    # check + lint + test, a quick local pass
+just setup-gui    # add dogtail and the other GUI test dependencies
 just test-gui-all # the AT-SPI GUI journeys, inside the toolbox
+```
+
+`just preflight` is not the CI gate: its clippy denies only the
+correctness and suspicious lints. CI denies every warning, so run this
+before you push:
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 ### Nix

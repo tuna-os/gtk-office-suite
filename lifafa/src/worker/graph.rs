@@ -212,6 +212,7 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
             }
             // Graph reports no mailbox size or limit to the user it signs in.
             MailRequest::Quota => emit(WorkerEvent::Quota(None)),
+            MailRequest::CountFolder { path } => self.on_count_folder(path).await,
             MailRequest::FindKeywords => self.on_find_keywords().await,
             MailRequest::RefreshKeywords { .. } => self.on_refresh_keywords().await,
             // Not checked past the listing's newest page yet (#532).
@@ -262,17 +263,24 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
             } => self.on_load_body(message_id, path, uid).await,
             MailRequest::LoadBodies { items, path } => self.on_load_bodies(items, path).await,
             MailRequest::LoadSource {
-                message_id: _,
+                message_id,
                 path,
                 uid,
             } => match graph_fetch_raw(&self.account, &mut self.state, &path, uid, emit).await {
                 Ok(raw) => emit(WorkerEvent::Source {
-                    text: String::from_utf8_lossy(&raw).into_owned(),
+                    message_id,
+                    text: Some(String::from_utf8_lossy(&raw).into_owned()),
                 }),
-                Err(e) => emit(WorkerEvent::net_error(i18n_f(
-                    "Could not load source: {e}",
-                    &[("e", &(e).to_string())],
-                ))),
+                Err(e) => {
+                    emit(WorkerEvent::net_error(i18n_f(
+                        "Could not load source: {e}",
+                        &[("e", &(e).to_string())],
+                    )));
+                    emit(WorkerEvent::Source {
+                        message_id,
+                        text: None,
+                    });
+                }
             },
             MailRequest::LoadAttachments {
                 message_id,
@@ -284,6 +292,12 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
                     .await
             }
             MailRequest::SetSeen { path, uid, seen } => self.on_set_seen(path, uid, seen).await,
+            MailRequest::SetFlags {
+                path,
+                uids,
+                flag,
+                on,
+            } => self.on_set_flags(path, uids, flag, on).await,
             MailRequest::SetFlagged { path, uid, flagged } => {
                 self.on_set_flagged(path, uid, flagged).await
             }
@@ -400,7 +414,7 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
             MailRequest::ImportRaw { token, .. } => emit(WorkerEvent::RawImported {
                 token,
                 result: Err(i18n(
-                    "A Microsoft account can't receive mail from another account",
+                    "A Microsoft account cannot receive mail from another account",
                 )),
             }),
             MailRequest::DeleteAttachment {

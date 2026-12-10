@@ -1,0 +1,1 @@
+- Release: `tools/release/check_unreleased_security_fixes.py` fails when a merged `fix(security)` commit has waited more than 7 days for a release tag (#2808).

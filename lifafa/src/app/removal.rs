@@ -12,12 +12,13 @@ use crate::models::{FolderKind, Message};
 use crate::ui::message_list::{BulkAction, MessageListInput};
 use crate::ui::message_view::MessageViewInput;
 use crate::ui::notifications::NotifyInput;
-use crate::worker::MailRequest;
+use crate::worker::{MailFlag, MailRequest};
 
 use super::conversation::body_key;
 use super::folders::kind_label;
 use super::model::AppModel;
 use super::msg::AppMsg;
+use super::sweep::SWEEP_FROM;
 use crate::ui::dialog::confirm_destructive;
 
 /// A bulk move per (account, source path): the destination path, the
@@ -74,7 +75,7 @@ impl AppModel {
         sender: &ComponentSender<Self>,
     ) {
         let n = messages.len();
-        let heading = i18n("Delete this conversation?");
+        let heading = i18n("Delete This Conversation?");
         let body = ni18n_f(
             "The message in this conversation will be deleted. You can turn this warning off in Settings.",
             "All {n} messages in this conversation will be deleted. You can turn this warning off in Settings.",
@@ -100,18 +101,17 @@ impl AppModel {
             return;
         }
         let heading = ni18n_f(
-            "Delete this message permanently?",
-            "Delete {n} messages permanently?",
+            "Delete This Message Permanently?",
+            "Delete {n} Messages Permanently?",
             n as u32,
             &[("n", &n.to_string())],
         );
         let binned = messages.iter().all(|m| self.in_trash(m));
         let body = match (binned, n == 1) {
-            (true, true) => i18n("It is already in Trash, so it will be erased from the server. This can’t be undone."),
-            (true, false) => i18n("They are already in Trash, so they will be erased from the server. \
-             This can’t be undone."),
-            (false, true) => i18n("It will be erased from the server instead of going to Trash. This can’t be undone."),
-            (false, false) => i18n("They will be erased from the server instead of going to Trash. This can’t be undone."),
+            (true, true) => i18n("It is already in Trash, so it will be erased from the server. This cannot be undone."),
+            (true, false) => i18n("They are already in Trash, so they will be erased from the server. This cannot be undone."),
+            (false, true) => i18n("It will be erased from the server instead of going to Trash. This cannot be undone."),
+            (false, false) => i18n("They will be erased from the server instead of going to Trash. This cannot be undone."),
         };
         let s = sender.clone();
         confirm_destructive(
@@ -250,7 +250,16 @@ impl AppModel {
         let Some(path) = self.folder_path(account_id, folder_id) else {
             return;
         };
+        // A folder with thousands unread is stored in chunks, the newest
+        // first, with the status bar counting; the one STORE of the whole
+        // folder follows them for the mail the cache does not hold.
+        let unread: Vec<u32> = self
+            .message_cache
+            .get(&(account_id, folder_id))
+            .map(|msgs| msgs.iter().filter(|m| m.unread).map(|m| m.uid).collect())
+            .unwrap_or_default();
         // Optimistic in-memory update so the UI reacts instantly.
+        self.note_folder_read(account_id, folder_id);
         if let Some(msgs) = self.message_cache.get_mut(&(account_id, folder_id)) {
             for m in msgs {
                 m.unread = false;
@@ -262,7 +271,18 @@ impl AppModel {
             }
         }
         self.folder_unread.insert((account_id, folder_id), 0);
-        self.send_to(account_id, MailRequest::MarkAllRead { folder_id, path });
+        if unread.len() >= SWEEP_FROM {
+            self.start_sweep(
+                account_id,
+                path,
+                unread,
+                MailFlag::Seen,
+                true,
+                Some(folder_id),
+            );
+        } else {
+            self.send_to(account_id, MailRequest::MarkAllRead { folder_id, path });
+        }
         // Everything here is read now — the account's new-mail notification
         // included (issue #41).
         crate::desktop::notify::withdraw_mail(account_id);
@@ -471,6 +491,7 @@ impl AppModel {
                 rows.retain(|(p, x)| *p != path || x.uid != m.uid);
             }
         }
+        self.bump_folder_total(m.account_id, m.folder_id, -1);
         // The Drafts chip counts every draft, so leaving that folder always
         // drops it by one; elsewhere only unread mail is counted.
         if m.unread || self.is_drafts_folder(m.account_id, m.folder_id) {

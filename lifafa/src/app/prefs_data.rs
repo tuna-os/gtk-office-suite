@@ -76,10 +76,13 @@ impl AppModel {
             }
             PrefOutput::ImportLocalContacts => {
                 let s = sender.clone();
-                crate::ui::contacts_page::choose_vcf_files(
+                crate::ui::contacts_page::choose_contact_files(
                     self.dialog_parent().as_ref(),
                     move |paths| {
-                        s.input(AppMsg::ImportContacts(paths));
+                        s.input(AppMsg::ImportContacts {
+                            paths,
+                            book: Some(crate::contacts::local::LOCAL_BOOK_UID.to_string()),
+                        });
                     },
                 );
             }
@@ -245,14 +248,13 @@ impl AppModel {
                 let parent = crate::relm::main_application()
                     .active_window()
                     .unwrap_or_else(|| self.window.clone().upcast());
-                let alert = adw::MessageDialog::new(
+                let alert = crate::ui::dialog::message_dialog(
                     Some(&parent),
                     Some(i18n("Settings Imported").as_str()),
-                    Some(&i18n_f(
-                        "{n} mail account(s), the cloud storage accounts and all \
-                                 preferences were imported. Restart Hylki to apply them. \
-                                 Passwords and sign-ins are not part of a backup; re-enter \
-                                 them on first use if this is a new machine.",
+                    Some(&ni18n_f(
+                        "{n} mail account, the cloud storage accounts and all preferences were imported. Restart Hylki to apply them. Passwords and sign-ins are not in a backup: enter them again on a new computer.",
+                        "{n} mail accounts, the cloud storage accounts and all preferences were imported. Restart Hylki to apply them. Passwords and sign-ins are not in a backup: enter them again on a new computer.",
+                        n as u32,
                         &[("n", &n.to_string())],
                     )),
                 );

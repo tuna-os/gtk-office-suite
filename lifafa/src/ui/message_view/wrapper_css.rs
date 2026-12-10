@@ -131,9 +131,10 @@ pub(super) fn wrapper_css(
          color:inherit;font:inherit;font-size:0.95em;font-weight:600;cursor:pointer;}}\
          .hylki-tr-btn:hover{{background:color-mix(in srgb,currentColor 15%,transparent);}}\
          .hylki-tr-btn:active{{background:color-mix(in srgb,currentColor 30%,transparent);}}\
-         .hylki-unsub,.hylki-mdn{{display:flex;align-items:center;gap:10px;padding:8px 14px 9px;\
+         .hylki-unsub,.hylki-mdn,.hylki-otp{{display:flex;align-items:center;gap:10px;padding:8px 14px 9px;\
          font-size:0.9em;border-bottom:1px solid rgba(128,128,128,0.25);}}\
-         .hylki-unsub:empty,.hylki-mdn:empty{{display:none;}}\
+         .hylki-unsub:empty,.hylki-mdn:empty,.hylki-otp:empty{{display:none;}}\
+         .hylki-otp-code{{font-family:monospace;font-size:1.15em;letter-spacing:0.08em;}}\
          .hylki-unsub-text{{flex:1 1 auto;min-width:0;opacity:0.8;}}\
          .hylki-unsub-btn{{flex:none;border:none;border-radius:6px;\
          padding:3px 12px;background:color-mix(in srgb,currentColor 10%,transparent);\
@@ -178,6 +179,13 @@ pub(super) fn wrapper_css(
          background:color-mix(in srgb,currentColor 30%,transparent);}}\
          .hylki-attc{{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;\
          font:inherit;font-size:0.85em;min-width:0;max-width:320px;}}\
+         /* The pair's overflow clips an outline drawn outside a button, so\
+         the focus ring (#625) is drawn inside, libadwaita's: 2px of the\
+         accent at half strength, following the pair's corners. */\
+         .hylki-attc{{border-radius:6px 0 0 6px;}}\
+         .hylki-attsave{{border-radius:0 6px 6px 0;}}\
+         .hylki-attc:focus-visible,.hylki-attsave:focus-visible{{\
+         outline:2px solid color-mix(in srgb,{accent} 50%,transparent);outline-offset:-2px;}}\
          .hylki-attc svg{{width:16px;height:16px;flex:none;display:block;}}\
          .hylki-attc svg,.hylki-attc svg *{{fill:currentColor;}}\
          {ftype_css}\
@@ -267,6 +275,11 @@ pub(super) fn wrapper_css(
          body[data-hylki-pgpicons] .hylki-pgp svg{{width:0.95em;height:0.95em;}}\
          body[data-hylki-pgpicons] .hylki-pgp-text{{display:none;}}\
          .hylki-mail{{cursor:pointer;}}\
+         /* Marks an address shown in place of a Duck Address relay \
+         (#708); the tooltip holds the relay. */\
+         .hylki-duck{{display:inline-block;font-size:0.8em;line-height:1.4;\
+         padding:0 0.5em;border-radius:999px;background:rgba(128,128,128,0.16);\
+         text-decoration:none;}}\
          .hylki-mail:hover{{text-decoration:underline;}}\
          /* Styled after the app's own context menus (context_menu.rs +\
          .context-menu-list in styles.css): same padding, min width,\
@@ -338,6 +351,12 @@ pub(super) fn wrapper_css(
          .hylki-rcpt{{font-size:0.85em;opacity:0.75;\
          user-select:text;overflow-wrap:anywhere;margin:2px 0 0;margin-inline-start:34px;}}\
          .hylki-rcpt div{{margin-top:2px;}}\
+         /* Mail you sent (#724): the top line says who it went to, and\
+         your account and its seal sit on the From line below. */\
+         .hylki-to-label{{font-weight:700;opacity:0.75;flex:none;margin-inline-end:-4px;}}\
+         .hylki-sent-from .hylki-addr{{opacity:1;font-size:1em;}}\
+         .hylki-from.hylki-sent-to{{font-weight:400;}}\
+         .hylki-sent-from .hylki-verify{{vertical-align:-0.12em;transform:none;}}\
          .hylki-loading{{opacity:0.5;padding:16px;}}\
          /* The Copied pill after Ctrl+C: a toast the page draws itself,\
          since the reader has no toast overlay of its own. */\

@@ -437,6 +437,24 @@ class FinalOutcomeTests(unittest.TestCase):
         self.assertFalse(b["all_passed"])
         self.assertTrue(any("duplicate" in p for p in b["bundle_problems"]))
 
+    def test_only_allowlisted_sidecar_fields_are_published(self):
+        """#1809: the bundle is built from a fixed set of keys. A sidecar
+        field the collector doesn't know (an environment dump, a token) is
+        never copied into evidence.json or the summary."""
+        def setup(d):
+            _write_clip(d, "A.t1", env={"GITHUB_TOKEN": "ghs_not_a_real_token"},
+                        home="/home/runner/secret-path")
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            setup(d)
+            b = collect_evidence.collect(d, out, "t", gif=False)
+            with open(os.path.join(out, "evidence.json")) as f:
+                published = f.read()
+            with open(os.path.join(out, "summary.md")) as f:
+                published += f.read()
+        self.assertTrue(b["all_passed"])
+        for leaked in ("ghs_not_a_real_token", "GITHUB_TOKEN", "secret-path"):
+            self.assertNotIn(leaked, published)
+
     def test_failed_beside_passed_is_reported_failed(self):
         def setup(d):
             _write_clip(d, "A.t1")

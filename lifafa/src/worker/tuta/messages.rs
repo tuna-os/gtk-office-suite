@@ -45,6 +45,7 @@ pub(super) fn tuta_message(
         from_name: text(&v["sender"]["name"]),
         from_addr: text(&v["sender"]["address"]),
         reply_to: String::new(),
+        reply_to_name: String::new(),
         // Only the first recipient is listed; the body has them all.
         to: text(&v["recipient"]["address"]),
         cc: String::new(),

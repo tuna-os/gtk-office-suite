@@ -2,9 +2,8 @@ name: Publish Flatpaks
 
 # Letters, Tables and Decks, built once per app and architecture behind the
 # evidence and soak gates, pushed to ghcr.io/tuna-os/<app>, and attached to
-# the tag's release. Users get them from FlatPark, which repackages the
-# release's /app tarballs; nothing is published to the tuna-os Flatpak remote
-# (tunaos.org/flatpak), which TunaOS no longer uses. It used to call
+# the tag's release, from which FlatPark repackages them. Nothing is indexed
+# in the retired tuna-os Flatpak remote (tunaos.org/flatpak). It used to call
 # tuna-os/.github's reusable publish-flatpak.yml once per app; that workflow
 # is made for one app per run, and three in one run mixed their images up
 # (see the `build` job). Mandelbrot, alone in its run, still uses it
@@ -16,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Push to GHCR and publish the release (leave off for a build-only validation run)
+        description: Push to GHCR (leave off for a build-only validation run)
         type: boolean
         default: false
 
@@ -170,8 +169,9 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # Push each image to ghcr.io/tuna-os/<app>: `latest-<arch>`, the tag's
-  # `<tag>-<arch>`, and `latest` following x86_64. No tuna-os index entry. Only a tag, or a dispatch
+  # Push each image to ghcr.io/tuna-os/<app> and update its entry in the
+  # central index, as the reusable workflow did: `latest-<arch>`, the tag's
+  # `<tag>-<arch>`, and `latest` following x86_64. Only a tag, or a dispatch
   # with `publish`, gets here; a build-only dispatch stops at `build`.
   publish:
     needs: [evidence, soak, build]
@@ -232,6 +232,11 @@ jobs:
           if [ "$ARCH" = x86_64 ]; then
             skopeo copy "oci:$dir" "docker://$IMAGE:latest"
           fi
+
+      # No central-index update: the tuna-os Flatpak remote
+      # (tunaos.org/flatpak, its index in tuna-os/docs) is retired. Users
+      # install Letters, Tables and Decks from FlatPark, which repackages the
+      # tarballs the `release` job attaches.
 
   # autorelease.yml creates the release as a draft, so nothing reading
   # `releases/latest` sees it before its downloads are attached. This

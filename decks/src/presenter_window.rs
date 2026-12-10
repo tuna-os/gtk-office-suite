@@ -425,7 +425,9 @@ fn build_presenter(app: &adw::Application, show: &Rc<Show>) -> Presenter {
     let end = gtk::Button::with_label("End Show");
     header.pack_end(&end);
 
-    let banner = adw::Banner::new(DISPLAY_LOST);
+    // Fixed text, shown as it is: markup stays off if the text ever names a
+    // display.
+    let banner = adw::Banner::builder().title(DISPLAY_LOST).use_markup(false).build();
     banner.set_button_label(Some("Dismiss"));
     banner.set_visible(false);
     banner.connect_button_clicked(|b| {

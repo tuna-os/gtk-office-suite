@@ -5,7 +5,7 @@
 //! ([`PRESENT_ACTION`], [`OPEN_MESSAGE_ACTION`]) are registered on the application
 //! in `app/notifications.rs` (they need the app's message channel to navigate).
 
-use crate::i18n::i18n;
+use crate::i18n::{i18n, i18n_f};
 use gtk::gio;
 use gtk::prelude::*;
 
@@ -23,6 +23,10 @@ pub(crate) const DELETE_ACTION: &str = "notify-delete";
 pub(crate) const REPLY_ACTION: &str = "notify-reply";
 pub(crate) const FORWARD_ACTION: &str = "notify-forward";
 pub(crate) const SPAM_ACTION: &str = "notify-spam";
+/// The verification code's button: copies the code from a small window of
+/// its own (`crate::ui::code_copied`), not the main one. Its target is
+/// `(account_id, folder_id, message_id, code)`, `(uuus)`.
+pub(crate) const COPY_CODE_ACTION: &str = "notify-copy-code";
 /// App action (bare name) that raises the window and the newest composer:
 /// the click on a "message ready" alert ([`compose_ready`]).
 pub(crate) const PRESENT_COMPOSE_ACTION: &str = "present-compose";
@@ -83,27 +87,135 @@ fn mail_id(account_id: u32) -> String {
     format!("hylki-mail-{account_id}")
 }
 
-/// Post (or replace) the new-mail notification for an account. Clicking it opens
-/// the newest message (`folder_id` + `message_id`) in the main window.
-///
-/// `in_place` says the anchor message still sits in `folder_id` (as opposed to
-/// having been filed elsewhere by a mail filter, where `folder_id` is only the
-/// folder to show); the action buttons need that to act on the right message.
-pub(crate) fn new_mail(
-    account_id: u32,
-    folder_id: u32,
-    message_id: u32,
-    from: &str,
-    subject: &str,
-    others: usize,
-    in_place: bool,
-) {
-    let (title, body) = compose_new_mail(
-        from,
-        subject,
+/// What a new-mail notification is about: the newest message, and how many
+/// came with it.
+#[derive(Clone, Debug)]
+pub(crate) struct MailNotice {
+    pub(crate) account_id: u32,
+    /// The folder the click opens, and the buttons act in.
+    pub(crate) folder_id: u32,
+    pub(crate) message_id: u32,
+    /// The message's UID in that folder: its body, fetched after the
+    /// notification went up, is matched by it.
+    pub(crate) uid: u32,
+    pub(crate) from: String,
+    pub(crate) from_addr: String,
+    pub(crate) subject: String,
+    /// How many *other* new messages arrived with it.
+    pub(crate) others: usize,
+    /// Whether the message still sits in `folder_id` (as opposed to having
+    /// been filed elsewhere by a mail filter, where `folder_id` is only the
+    /// folder to show); the action buttons need that to act on the right
+    /// message.
+    pub(crate) in_place: bool,
+    /// The verification code it delivers, when one was found.
+    pub(crate) code: Option<String>,
+    /// Posted for its code alone, Desktop notifications being off: no
+    /// sound and none of the user's buttons, which that switch dims.
+    pub(crate) code_only: bool,
+}
+
+thread_local! {
+    /// The notification up for each account, as it was posted: the body
+    /// of its message may still bring a verification code, and the
+    /// notification is then posted again with it.
+    static NOTICES: std::cell::RefCell<std::collections::HashMap<u32, MailNotice>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Post (or replace) the new-mail notification for an account. Clicking it
+/// opens the newest message in the main window.
+pub(crate) fn new_mail(notice: MailNotice) {
+    post_mail(notice, true);
+}
+
+/// The message whose body may still bring a code for the notification up
+/// for this account, as `(folder_id, uid, from_addr, subject)`: only a
+/// notification about one message, that has no code yet.
+pub(crate) fn code_wanted(account_id: u32) -> Option<(u32, u32, String, String)> {
+    NOTICES.with(|n| {
+        n.borrow()
+            .get(&account_id)
+            .filter(|n| n.others == 0 && n.code.is_none())
+            .map(|n| (n.folder_id, n.uid, n.from_addr.clone(), n.subject.clone()))
+    })
+}
+
+/// How long a message waits for its body to bring a code worth a
+/// notification of its own: codes expire within minutes.
+const AWAIT_CODE_FOR: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+thread_local! {
+    /// New mail with no code in what was downloaded yet, Desktop
+    /// notifications being off: a code in its body, when the body comes
+    /// in, is notified then. By (account, folder, UID).
+    static AWAITED: std::cell::RefCell<std::collections::HashMap<(u32, u32, u32), (MailNotice, std::time::Instant)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Keep a new message whose body may yet bring a code (see [`AWAITED`]).
+pub(crate) fn await_code(notice: MailNotice) {
+    AWAITED.with(|a| {
+        let mut a = a.borrow_mut();
+        a.retain(|_, (_, since)| since.elapsed() < AWAIT_CODE_FOR);
+        a.insert(
+            (notice.account_id, notice.folder_id, notice.uid),
+            (notice, std::time::Instant::now()),
+        );
+    });
+}
+
+/// The message whose body just came in, if it was waiting for a code: it
+/// waits no longer either way.
+pub(crate) fn take_awaited(account_id: u32, folder_id: u32, uid: u32) -> Option<MailNotice> {
+    AWAITED
+        .with(|a| a.borrow_mut().remove(&(account_id, folder_id, uid)))
+        .filter(|(_, since)| since.elapsed() < AWAIT_CODE_FOR)
+        .map(|(notice, _)| notice)
+}
+
+/// The body of the notified message brought a verification code: post the
+/// notification again, with the code and its button, and without a second
+/// sound.
+pub(crate) fn add_code(account_id: u32, folder_id: u32, uid: u32, code: String) {
+    let notice = NOTICES.with(|n| {
+        n.borrow()
+            .get(&account_id)
+            .filter(|n| n.folder_id == folder_id && n.uid == uid && n.code.is_none())
+            .cloned()
+    });
+    if let Some(mut notice) = notice {
+        tracing::info!("notification: a verification code turned up in the body");
+        notice.code = Some(code);
+        post_mail(notice, false);
+    }
+}
+
+fn post_mail(notice: MailNotice, with_sound: bool) {
+    let MailNotice {
+        account_id,
+        folder_id,
+        message_id,
         others,
-        crate::config::load_privacy().notification_content,
-    );
+        in_place,
+        ..
+    } = notice;
+    let with_sound = with_sound && !notice.code_only;
+    let show_content = crate::config::load_privacy().notification_content;
+    let (title, mut body) = compose_new_mail(&notice.from, &notice.subject, others, show_content);
+    // Only on a notification about one message: on a summary of several,
+    // which message the code is from would be anybody's guess.
+    let code = notice.code.as_deref().filter(|_| others == 0);
+    if let Some(code) = code.filter(|_| show_content) {
+        // First, where a banner cut short still shows it. Hidden with the
+        // rest of the content: GNOME draws notifications on the lock screen.
+        let line = i18n_f("Verification code: {code}", &[("code", code)]);
+        body = if body.is_empty() {
+            line
+        } else {
+            format!("{line}\n{body}")
+        };
+    }
     let n = gio::Notification::new(&title);
     if !body.is_empty() {
         n.set_body(Some(&body));
@@ -111,17 +223,30 @@ pub(crate) fn new_mail(
     n.set_priority(gio::NotificationPriority::Normal);
     let target = (account_id, folder_id, message_id).to_variant();
     n.set_default_action_and_target_value(&format!("app.{OPEN_MESSAGE_ACTION}"), Some(&target));
+    let mut room = crate::config::NotificationButtons::MAX;
+    // The code's button comes first and takes the place of the last of
+    // the user's three. It needs nothing of where the message is.
+    if let Some(code) = code {
+        let copy_target = (account_id, folder_id, message_id, code.to_string()).to_variant();
+        n.add_button_with_target_value(
+            &i18n("Copy Code"),
+            &format!("app.{COPY_CODE_ACTION}"),
+            Some(&copy_target),
+        );
+        room -= 1;
+    }
     // Action buttons (#38), only when the notification covers exactly one
     // message — on a "3 new messages" summary, "Mark as Read" acting on just
     // the newest would do less than it says — and only when that message is
     // still where the buttons will look for it. Which appear, up to three,
     // is the user's choice (#244).
-    if others == 0 && in_place {
+    if others == 0 && in_place && !notice.code_only {
         use crate::config::NotificationButton;
         let buttons = crate::config::load_notification_buttons();
         for button in NotificationButton::ALL
             .into_iter()
             .filter(|b| buttons.get(*b))
+            .take(room)
         {
             let (label, action) = match button {
                 NotificationButton::MarkRead => (i18n("Mark as Read"), MARK_READ_ACTION),
@@ -134,9 +259,49 @@ pub(crate) fn new_mail(
             n.add_button_with_target_value(&label, &format!("app.{action}"), Some(&target));
         }
     }
-    send(&mail_id(account_id), &n);
-    POSTED.with(|p| p.borrow_mut().insert(account_id, (folder_id, message_id)));
-    sound_for_new_mail();
+    let face_addr = notice.from_addr.clone();
+    NOTICES.with(|m| m.borrow_mut().insert(account_id, notice));
+    let serial = next_mail_serial(account_id);
+    let post = move |icon: Option<gio::Icon>| {
+        // A later batch, or the mail read meanwhile, has the last word.
+        if MAIL_SERIAL.with(|m| m.borrow().get(&account_id) != Some(&serial)) {
+            return;
+        }
+        if let Some(icon) = icon {
+            n.set_icon(&icon);
+        }
+        send(&mail_id(account_id), &n);
+        POSTED.with(|p| p.borrow_mut().insert(account_id, (folder_id, message_id)));
+        if with_sound {
+            sound_for_new_mail();
+        }
+    };
+    // The sender's face (#693), beside the sender's name: hidden content
+    // hides who wrote. A summary of several messages names its newest
+    // sender, so it wears that sender's face: mail waiting at startup comes
+    // as summaries, and was left faceless while the list showed faces.
+    if show_content {
+        crate::desktop::notify_face::with_face(&face_addr, post);
+    } else {
+        post(None);
+    }
+}
+
+thread_local! {
+    /// The newest new-mail notification asked for, by account: one waiting
+    /// for its sender's face must not land over a newer one, nor come back
+    /// once the mail it is about has been read.
+    static MAIL_SERIAL: std::cell::RefCell<std::collections::HashMap<u32, u64>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn next_mail_serial(account_id: u32) -> u64 {
+    MAIL_SERIAL.with(|m| {
+        let mut m = m.borrow_mut();
+        let serial = m.get(&account_id).map_or(0, |s| s.wrapping_add(1));
+        m.insert(account_id, serial);
+        serial
+    })
 }
 
 /// The sound for new mail, if Settings asks for one and the desktop does
@@ -167,16 +332,19 @@ pub(crate) fn posted_for(account_id: u32) -> Option<(u32, u32)> {
 }
 
 thread_local! {
-    /// The sound playing and when it started, held until it ends: a dropped
-    /// `MediaFile` stops mid-play.
-    static SOUND: std::cell::RefCell<Option<(gtk::MediaFile, std::time::Instant)>> =
+    /// The sound playing, its number and when it started, held until it
+    /// ends: a dropped player stops mid-play.
+    static SOUND: std::cell::RefCell<Option<(crate::desktop::sound::Player, u64, std::time::Instant)>> =
         const { std::cell::RefCell::new(None) };
+    /// The number the next sound gets, so a late end cannot let go of the
+    /// sound that replaced it.
+    static SOUND_SERIAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// How long a playing sound holds off the next one. Notifications from
-/// accounts syncing together land within a second or two of each other; an
-/// alert sound that still says "playing" after this has not ended and never
-/// will (#337), and must not silence every sound after it.
+/// accounts syncing together land within a second or two of each other; a
+/// sound that has not ended after this never will (#337), and must not
+/// silence every sound after it.
 const HOLD_OFF: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Play the new-mail sound (#292). The notification itself goes through the
@@ -193,30 +361,30 @@ pub(crate) fn play_sound(sound: &crate::config::SoundSource, restart: bool) {
     SOUND.with(|slot| {
         let mut slot = slot.borrow_mut();
         if !restart {
-            if let Some((m, since)) = slot.as_ref() {
-                if m.is_playing() {
-                    let age = since.elapsed();
-                    if age < HOLD_OFF {
-                        tracing::info!(
-                            "new-mail sound: skipped, the previous one has been playing for {:.1} s",
-                            age.as_secs_f32()
-                        );
-                        return;
-                    }
-                    tracing::warn!(
-                        "new-mail sound: the previous one has said playing for {:.0} s without ending; playing anyway",
+            if let Some((_, _, since)) = slot.as_ref() {
+                let age = since.elapsed();
+                if age < HOLD_OFF {
+                    tracing::info!(
+                        "new-mail sound: skipped, the previous one has been playing for {:.1} s",
                         age.as_secs_f32()
                     );
+                    return;
                 }
+                tracing::warn!(
+                    "new-mail sound: the previous one has said playing for {:.0} s without ending; playing anyway",
+                    age.as_secs_f32()
+                );
             }
         }
-        let (media, what) = match sound {
+        // Stop the old one before the new one opens its audio stream.
+        *slot = None;
+        let (uri, what) = match sound {
             crate::config::SoundSource::Resource(path) => {
                 let name = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".ogg");
-                (gtk::MediaFile::for_resource(path), format!("{name} (built-in)"))
+                (format!("resource://{path}"), format!("{name} (built-in)"))
             }
             crate::config::SoundSource::File(path) => (
-                gtk::MediaFile::for_filename(path),
+                gio::File::for_path(path).uri().to_string(),
                 path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()),
             ),
         };
@@ -225,46 +393,44 @@ pub(crate) fn play_sound(sound: &crate::config::SoundSource, restart: bool) {
             if restart { "from Settings" } else { "for new mail" }
         );
         let started = std::time::Instant::now();
-        media.connect_error_notify(|m| {
-            if let Some(e) = m.error() {
-                tracing::warn!("new-mail sound: {e}");
-            }
+        let serial = SOUND_SERIAL.with(|s| {
+            let n = s.get().wrapping_add(1);
+            s.set(n);
+            n
         });
-        media.connect_prepared_notify(|m| {
-            if m.is_prepared() && m.error().is_none() {
-                tracing::debug!(
-                    "new-mail sound: ready, {} ms, audio: {}",
-                    m.duration() / 1000,
-                    if m.has_audio() { "yes" } else { "no" }
-                );
+        let played = crate::desktop::sound::Player::play(&uri, move |end| {
+            match end {
+                crate::desktop::sound::End::Finished => tracing::info!(
+                    "new-mail sound: finished after {:.1} s",
+                    started.elapsed().as_secs_f32()
+                ),
+                crate::desktop::sound::End::Failed(e) => tracing::warn!("new-mail sound: {e}"),
             }
-        });
-        // Let go of it once it has played, or its audio stream stays open
-        // for as long as the app runs.
-        media.connect_ended_notify(move |m| {
-            if !m.is_ended() {
-                return;
-            }
-            tracing::info!("new-mail sound: finished after {:.1} s", started.elapsed().as_secs_f32());
-            let m = m.clone();
+            // Let go of it once it has played, or its audio stream stays
+            // open for as long as the app runs. Not from inside the bus
+            // signal that is telling us.
             gtk::glib::idle_add_local_once(move || {
                 SOUND.with(|slot| {
                     let mut slot = slot.borrow_mut();
-                    if slot.as_ref().is_some_and(|(held, _)| held == &m) {
+                    if slot.as_ref().is_some_and(|(_, n, _)| *n == serial) {
                         *slot = None;
                     }
                 });
             });
         });
-        media.play();
-        *slot = Some((media, started));
+        match played {
+            Ok(player) => *slot = Some((player, serial, started)),
+            Err(e) => tracing::warn!("new-mail sound: {e}"),
+        }
     });
 }
 
 /// Withdraw an account's new-mail notification (once its mail has been read).
 pub(crate) fn withdraw_mail(account_id: u32) {
+    next_mail_serial(account_id);
     crate::relm::main_application().withdraw_notification(&mail_id(account_id));
     POSTED.with(|p| p.borrow_mut().remove(&account_id));
+    NOTICES.with(|n| n.borrow_mut().remove(&account_id));
 }
 
 /// Post a genuine error alert (e.g. send/auth failure).
@@ -276,6 +442,18 @@ pub(crate) fn error(account_id: u32, title: &str, body: &str) {
     n.set_priority(gio::NotificationPriority::High);
     n.set_default_action(&format!("app.{PRESENT_ACTION}"));
     send(&format!("hylki-error-{account_id}"), &n);
+}
+
+/// An event's alarm (#715): what, and when or where. One per occurrence
+/// and alarm, so a second alarm for the same event replaces the first.
+pub(crate) fn event_reminder(id: &str, title: &str, body: &str) {
+    let n = gio::Notification::new(title);
+    if !body.is_empty() {
+        n.set_body(Some(body));
+    }
+    n.set_priority(gio::NotificationPriority::High);
+    n.set_default_action(&format!("app.{PRESENT_ACTION}"));
+    send(&format!("hylki-event-{id}"), &n);
 }
 
 /// A read receipt came back (#520): who read which message. A click opens

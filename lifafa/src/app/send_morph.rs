@@ -152,6 +152,7 @@ impl AppModel {
             from_name,
             from_addr,
             reply_to: out.reply_to.clone(),
+            reply_to_name: String::new(),
             to: out.to.clone(),
             cc: out.cc.clone(),
             bcc: out.bcc.clone(),
@@ -403,7 +404,7 @@ impl AppModel {
                 let data = std::fs::read(&f.path).ok()?;
                 Some(Attachment {
                     name: f.card.name.clone(),
-                    data,
+                    data: data.into(),
                 })
             })
             .collect()

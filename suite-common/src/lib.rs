@@ -121,7 +121,15 @@ impl SuiteApp {
     }
 
     /// Run the application (calls `app.run()`).
+    ///
+    /// SIGTERM and SIGINT quit the application through its main loop, so the
+    /// process exits normally. A process killed by a signal never flushes its
+    /// LLVM profile counters, which left the GUI journeys (stopped with
+    /// SIGTERM) contributing no coverage data (#2793). Unlike closing a
+    /// window, `quit` does not run the close guard.
     pub fn run(&self) -> glib::ExitCode {
+        #[cfg(unix)]
+        install_quit_on_signal(&self.app);
         self.app.run()
     }
 
@@ -133,6 +141,39 @@ impl SuiteApp {
         gio::Settings::new(&schema_id)
     }
 
+}
+
+/// Quit the default application gracefully on SIGTERM and SIGINT.
+///
+/// glib-rs 0.22 has no safe binding for `g_unix_signal_add`, so call the C
+/// function directly. The handler runs in the main loop (not in signal
+/// context) and only looks up the default application, so it does not keep
+/// it alive.
+#[cfg(unix)]
+fn install_quit_on_signal(_app: &adw::Application) {
+    use glib::ffi::{gboolean, gpointer, G_SOURCE_REMOVE};
+
+    extern "C" {
+        fn g_unix_signal_add(
+            signum: std::os::raw::c_int,
+            handler: unsafe extern "C" fn(gpointer) -> gboolean,
+            user_data: gpointer,
+        ) -> std::os::raw::c_uint;
+    }
+
+    unsafe extern "C" fn quit_default_app(_data: gpointer) -> gboolean {
+        if let Some(app) = gtk::gio::Application::default() {
+            app.quit();
+        }
+        G_SOURCE_REMOVE
+    }
+
+    for signum in [libc::SIGINT, libc::SIGTERM] {
+        // SAFETY: `quit_default_app` matches GSourceFunc and ignores its data.
+        unsafe {
+            g_unix_signal_add(signum, quit_default_app, std::ptr::null_mut());
+        }
+    }
 }
 
 /// Add the app action `name`, which runs `f` with the application while it

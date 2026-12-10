@@ -87,9 +87,6 @@ pub(super) struct TutaCompose {
     pub(super) lookup_token: u64,
     /// A Send waits for the account's answer.
     pub(super) send_waiting: bool,
-    /// The recipient fields report their changes (see
-    /// [`Compose::wire_tuta_rows`]).
-    pub(super) wired: bool,
 }
 
 fn key(address: &str) -> String {
@@ -450,7 +447,8 @@ impl Compose {
         widgets: &ComposeWidgets,
         sender: &ComponentSender<Self>,
     ) {
-        self.wire_tuta_rows(widgets, sender);
+        // The recipient fields report their changes as
+        // [`ComposeInput::RecipientsChanged`] by themselves.
         let idx = widgets.from_row.selected() as usize;
         let Some(account) = self.accounts.get(idx) else {
             return;
@@ -477,20 +475,6 @@ impl Compose {
         self.lookup_soon(sender);
     }
 
-    /// Have the recipient fields report each change as
-    /// [`ComposeInput::RecipientsChanged`], once, beside the composer's own
-    /// handlers: the first [`Self::follow_tuta_account`] runs after the
-    /// fields are filled, so the prefill is not reported.
-    fn wire_tuta_rows(&mut self, widgets: &ComposeWidgets, sender: &ComponentSender<Self>) {
-        if std::mem::replace(&mut self.tuta.wired, true) {
-            return;
-        }
-        for row in [&widgets.to_row, &widgets.cc_row, &widgets.bcc_row] {
-            let s = sender.input_sender().clone();
-            row.connect_changed(move |_| s.emit(ComposeInput::RecipientsChanged));
-        }
-    }
-
     /// Put the toggle in `on` from the composer's side.
     pub(super) fn set_confidential(&mut self, on: bool, widgets: &ComposeWidgets) {
         self.tuta.confidential = on;
@@ -510,9 +494,9 @@ impl Compose {
         self.refresh_tuta(widgets);
     }
 
-    /// Handles [`ComposeInput::RecipientsChanged`]: the marks at once, the
-    /// question once the typing rests.
-    pub(super) fn on_recipients_changed(
+    /// Handles [`ComposeInput::RecipientsChanged`], beside the key lookup:
+    /// the marks at once, the question once the typing rests.
+    pub(super) fn on_tuta_recipients_changed(
         &mut self,
         widgets: &ComposeWidgets,
         sender: &ComponentSender<Self>,

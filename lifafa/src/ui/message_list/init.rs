@@ -45,6 +45,7 @@ impl MessageList {
             server_searching: false,
             scope: SearchScope::AllFolders,
             search_account: None,
+            lone_account: false,
             search_entry: None,
             scope_picker: None,
             search_open: false,
@@ -80,6 +81,7 @@ impl MessageList {
             source_threads: std::cell::RefCell::new(None),
             thread_summaries: std::collections::HashMap::new(),
             thread_row_newest: false,
+            thread_senders: true,
             own_addresses: Default::default(),
             gmail_keys: crate::config::load_privacy().gmail_keys,
             groups: std::collections::HashMap::new(),
@@ -99,6 +101,14 @@ impl MessageList {
             restorable: false,
             snooze_offer: None,
             in_junk: false,
+            hover_actions: {
+                let (on, actions) = crate::config::load_hover_actions();
+                if on {
+                    actions
+                } else {
+                    Vec::new()
+                }
+            },
             in_drafts: false,
             in_templates: false,
             default_expanded: false,
@@ -119,6 +129,7 @@ impl MessageList {
             sort_reversed: false,
             group_by_date: crate::config::load_privacy().list_group_by_date,
             day_headings: false,
+            folded_days: Vec::new(),
             pills_below: crate::config::load_privacy().list_pills_below,
             headings: false,
             headings_bar: gtk::Box::new(gtk::Orientation::Horizontal, 8),
@@ -169,6 +180,7 @@ pub(super) fn watch_heading_menu(area: &gtk::Widget, sender: &ComponentSender<Me
             .icon("view-list-bullet-symbolic");
         crate::ui::context_menu::show_context_menu(&anchor, x, y, vec![vec![entry]]);
     });
+    crate::ui::context_menu::hold_for_menu(area, &click);
     area.add_controller(click);
 }
 
@@ -212,4 +224,21 @@ pub(super) fn watch_bottom(scroller: &gtk::ScrolledWindow, sender: &ComponentSen
     let c = check.clone();
     adj.connect_value_changed(move |a| c(a));
     adj.connect_changed(move |a| check(a));
+}
+
+/// Ctrl+A selects the whole list. GtkListView's own select-all takes only
+/// the rows put on screen so far: an Archive of 20,867 unread, filtered to
+/// Unread, had 5,948 selected.
+pub(super) fn watch_select_all(list_view: &gtk::ListView, sender: &ComponentSender<MessageList>) {
+    let keys = gtk::ShortcutController::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let input = sender.input_sender().clone();
+    keys.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("<Control>a"),
+        Some(gtk::CallbackAction::new(move |_, _| {
+            let _ = input.send(MessageListInput::SelectAllShown);
+            gtk::glib::Propagation::Stop
+        })),
+    ));
+    list_view.add_controller(keys);
 }

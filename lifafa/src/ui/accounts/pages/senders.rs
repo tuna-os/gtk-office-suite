@@ -83,7 +83,7 @@ impl SendersPage {
         let preferences_group_4 = adw::PreferencesGroup::default();
         preferences_group_4.set_title(&i18n("Blocked Senders"));
         preferences_group_4.set_description(Some(
-                        i18n("Their mail is moved to Trash on arrival. Enter an address, or a domain like \"example.com\" to apply to all senders from that domain.").as_str()
+                        i18n("Their mail is moved to Trash on arrival. A domain, such as “example.com”, blocks every address in it.").as_str()
                     ));
         let add_blacklist_row = adw::EntryRow::default();
         add_blacklist_row.set_title(&i18n("Address or domain"));

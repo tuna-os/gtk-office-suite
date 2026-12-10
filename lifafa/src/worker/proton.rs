@@ -319,6 +319,17 @@ impl<E: Fn(WorkerEvent)> ProtonWorker<E> {
             }),
             // The helper reports no mailbox size or limit.
             MailRequest::Quota => (self.emit)(WorkerEvent::Quota(None)),
+            // Nor does it count a folder: the question for Empty Trash is
+            // asked of what the cache holds.
+            MailRequest::CountFolder { path } => {
+                (self.emit)(WorkerEvent::FolderCounted { path, count: None })
+            }
+            MailRequest::SetFlags {
+                path,
+                uids,
+                flag,
+                on,
+            } => self.on_set_flags(path, uids, flag, on).await,
             // Proton's labels are listed as folders, not keywords: every
             // tag is Hylki's own.
             MailRequest::FindKeywords => (self.emit)(WorkerEvent::KeywordsFound(Vec::new())),
@@ -368,14 +379,25 @@ impl<E: Fn(WorkerEvent)> ProtonWorker<E> {
                 uid,
             } => self.on_load_bodies(vec![(message_id, uid)], path).await,
             MailRequest::LoadBodies { items, path } => self.on_load_bodies(items, path).await,
-            MailRequest::LoadSource { path, uid, .. } => match self.raw_of(&path, uid).await {
+            MailRequest::LoadSource {
+                message_id,
+                path,
+                uid,
+            } => match self.raw_of(&path, uid).await {
                 Ok(raw) => (self.emit)(WorkerEvent::Source {
-                    text: String::from_utf8_lossy(&raw).into_owned(),
+                    message_id,
+                    text: Some(String::from_utf8_lossy(&raw).into_owned()),
                 }),
-                Err(e) => (self.emit)(WorkerEvent::net_error(i18n_f(
-                    "Could not load source: {e}",
-                    &[("e", &e)],
-                ))),
+                Err(e) => {
+                    (self.emit)(WorkerEvent::net_error(i18n_f(
+                        "Could not load source: {e}",
+                        &[("e", &e)],
+                    )));
+                    (self.emit)(WorkerEvent::Source {
+                        message_id,
+                        text: None,
+                    });
+                }
             },
             MailRequest::LoadAttachments {
                 message_id,

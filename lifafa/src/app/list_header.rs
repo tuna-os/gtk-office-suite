@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::config;
-use crate::i18n::{i18n, i18n_f, i18n_noop};
+use crate::i18n::{i18n, i18n_c, i18n_f, i18n_noop};
 use crate::ui::message_list::{DateBound, MessageListInput, QuickFilter, QuickFilters};
 use crate::ui::message_view::MessageViewInput;
 
@@ -38,17 +38,32 @@ impl ListHeaderWidgets {
         self.sort.set_state(&key.to_variant());
         self.filter.sort_for_all.set_sensitive(any_kept);
     }
+
+    /// Show whether the open view names the sender or the recipients,
+    /// without taking the move for a choice.
+    pub(super) fn show_names(&self, recipients: bool) {
+        let names = &self.filter.names;
+        names.quiet.set(true);
+        names.radios[usize::from(recipients)].set_active(true);
+        names.quiet.set(false);
+    }
+}
+
+/// The popover's Sender and Recipients radios (#657), in that order.
+struct NamesRadios {
+    radios: [gtk::CheckButton; 2],
+    quiet: Rc<Cell<bool>>,
 }
 
 /// The orders the list header offers, by their keys in `SortOrder`. The
 /// column headings can set more (#443); none of these is ticked then.
 const SORT_ORDERS: [(&str, &str); 6] = [
-    (i18n_noop("Date (Newest first)"), "date_newest"),
-    (i18n_noop("Date (Oldest first)"), "date_oldest"),
+    (i18n_noop("Date (Newest First)"), "date_newest"),
+    (i18n_noop("Date (Oldest First)"), "date_oldest"),
     (i18n_noop("Sender (A–Z)"), "sender"),
     (i18n_noop("Subject (A–Z)"), "subject"),
-    (i18n_noop("Unread first"), "unread"),
-    (i18n_noop("Starred first"), "flagged"),
+    (i18n_noop("Unread First"), "unread"),
+    (i18n_noop("Starred First"), "flagged"),
 ];
 
 /// The list header's sort and filter button (#441): the sort orders in one
@@ -57,6 +72,7 @@ const SORT_ORDERS: [(&str, &str); 6] = [
 struct SortFilterPopover {
     button: gtk::MenuButton,
     sort_for_all: gtk::Button,
+    names: NamesRadios,
     filters: Vec<(QuickFilter, gtk::CheckButton)>,
     dates: Rc<DateRange>,
     clear: gtk::Button,
@@ -275,6 +291,58 @@ fn range_label(filters: QuickFilters) -> Option<String> {
     }
 }
 
+/// On a phone (#728) the button opens the popover's columns in a bottom
+/// sheet instead, one above the next, and puts them back in the popover as
+/// the sheet closes. The same widgets move, so what they show stays in step.
+fn phone_sheet(
+    button: &gtk::MenuButton,
+    popover: gtk::Popover,
+    columns: gtk::Box,
+    rules: [gtk::Separator; 2],
+) {
+    use crate::ui::context_menu::{present_sheet, sheet_wanted};
+    let lay_out = move |columns: &gtk::Box, stacked: bool| {
+        let (along, across) = if stacked {
+            (gtk::Orientation::Vertical, gtk::Orientation::Horizontal)
+        } else {
+            (gtk::Orientation::Horizontal, gtk::Orientation::Vertical)
+        };
+        columns.set_orientation(along);
+        rules.iter().for_each(|r| r.set_orientation(across));
+    };
+    // Called before the popover would open: in the phone layout the button
+    // gives it up for the sheet's time, so it never shows.
+    button.set_create_popup_func(move |b| {
+        if !sheet_wanted(b) {
+            return;
+        }
+        b.set_popover(None::<&gtk::Popover>);
+        popover.set_child(None::<&gtk::Widget>);
+        lay_out(&columns, true);
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .child(&columns)
+            .build();
+        let dialog = adw::Dialog::new();
+        dialog.add_css_class("filter-sheet");
+        present_sheet(&dialog, b, &scroller);
+        let (weak, popover, columns, lay_out) =
+            (b.downgrade(), popover.clone(), columns.clone(), lay_out.clone());
+        dialog.connect_closed(move |_| {
+            scroller.set_child(None::<&gtk::Widget>);
+            lay_out(&columns, false);
+            popover.set_child(Some(&columns));
+            if let Some(b) = weak.upgrade() {
+                b.set_popover(Some(&popover));
+            }
+        });
+        // Left pressed by the click that opened no popover.
+        let b = b.clone();
+        gtk::glib::idle_add_local_once(move || b.set_active(false));
+    });
+}
+
 impl SortFilterPopover {
     /// The popover stays open as rows are clicked, so an order and several
     /// filters can be set in one visit.
@@ -294,7 +362,28 @@ impl SortFilterPopover {
             col
         };
 
-        let sort_col = column(&i18n("Sort by"));
+        // Whom the rows name heads the first column: a folder of mail you
+        // sent that is not your Sent folder reads better by recipient (#657).
+        let sort_col = column(&i18n("Show"));
+        let quiet = Rc::new(Cell::new(false));
+        let radios = [i18n("Sender"), i18n("Recipients")].map(|l| gtk::CheckButton::with_label(&l));
+        radios[1].set_group(Some(&radios[0]));
+        for (recipients, radio) in [false, true].into_iter().zip(&radios) {
+            let (s, quiet) = (sender.clone(), quiet.clone());
+            radio.connect_toggled(move |r| {
+                if r.is_active() && !quiet.get() {
+                    s.emit(AppMsg::ListShowRecipients(recipients));
+                }
+            });
+            sort_col.append(radio);
+        }
+        let names = NamesRadios { radios, quiet };
+        let caption = gtk::Label::new(Some(&i18n("Sort by")));
+        caption.set_xalign(0.0);
+        caption.add_css_class("dim-label");
+        caption.add_css_class("caption-heading");
+        caption.add_css_class("sort-filter-caption-next");
+        sort_col.append(&caption);
         let mut radios: Vec<(&'static str, gtk::CheckButton)> = Vec::new();
         for (label, key) in SORT_ORDERS {
             let radio = gtk::CheckButton::with_label(&i18n(label));
@@ -357,30 +446,34 @@ impl SortFilterPopover {
         let range = DateRange::new(sender);
         for (row, (end, button, _)) in range.ends.iter().enumerate() {
             let label = gtk::Label::new(Some(&match end {
-                DateBound::From => i18n("From"),
-                DateBound::To => i18n("To"),
+                DateBound::From => i18n_c("time range", "From"),
+                DateBound::To => i18n_c("time range", "To"),
             }));
             label.set_xalign(0.0);
             dates.attach(&label, 0, row as i32, 1, 1);
             dates.attach(button, 1, row as i32, 1, 1);
         }
+        crate::ui::flat_calendar::style(&range.calendar);
         dates.attach(&range.calendar, 0, 2, 2, 1);
         dates_col.append(&dates);
         dates_col.append(&range.clear);
 
         let columns = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         columns.add_css_class("sort-filter-popover");
+        let rules = [(); 2].map(|_| gtk::Separator::new(gtk::Orientation::Vertical));
         columns.append(&sort_col);
-        columns.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        columns.append(&rules[0]);
         columns.append(&filter_col);
-        columns.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        columns.append(&rules[1]);
         columns.append(&dates_col);
         let popover = gtk::Popover::new();
         popover.set_child(Some(&columns));
         button.set_popover(Some(&popover));
+        phone_sheet(&button, popover, columns, rules);
         Self {
             button,
             sort_for_all,
+            names,
             filters,
             dates: range,
             clear,
@@ -483,7 +576,17 @@ impl AppModel {
             .collect();
         let sort =
             MenuEntry::submenu(i18n("Sort"), vec![orders]).icon("view-sort-descending-symbolic");
-        let sections = vec![vec![search], vec![filter, sort]];
+        let shown = self.view_names_recipients();
+        let names: Vec<MenuEntry> = [(i18n("Sender"), false), (i18n("Recipients"), true)]
+            .into_iter()
+            .map(|(label, recipients)| {
+                let s = sender.input_sender().clone();
+                MenuEntry::new(label, move || s.emit(AppMsg::ListShowRecipients(recipients)))
+                    .selected(shown == recipients)
+            })
+            .collect();
+        let names = MenuEntry::submenu(i18n("Show"), vec![names]).icon("avatar-default-symbolic");
+        let sections = vec![vec![search], vec![filter, sort, names]];
         // The message count heads the menu, where the header showed it.
         let header = (!self.list_count.is_empty()).then(|| self.list_count.clone());
         let btn = lh.overflow.clone();
@@ -513,7 +616,7 @@ impl AppModel {
             config::ListLayout::Cards => false,
             config::ListLayout::SingleLine => true,
             config::ListLayout::Automatic => {
-                self.list_wide || self.reading_pane != config::ReadingPane::Right
+                self.list_wide || self.pane() != config::ReadingPane::Right
             }
         };
         self.message_list.emit(MessageListInput::SetSingleLine(on));
@@ -630,6 +733,8 @@ impl AppModel {
             }
             AppMsg::ListSortChanged(key, reversed) => self.keep_view_sort(key, reversed),
             AppMsg::ListSortForAll => self.use_view_sort_for_all(),
+            AppMsg::ListShowRecipients(on) => self.keep_view_names(on),
+            AppMsg::ListFoldedDays(days) => self.keep_view_folds(days),
             _ => unreachable!("not routed to on_list_header"),
         }
     }
@@ -663,6 +768,20 @@ impl AppModel {
             .list_filter_btn
             .insert_action_group("sortmenu", Some(&sort_group));
 
+        for revealer in [
+            &widgets.lh_search,
+            &widgets.lh_filter,
+            &widgets.lh_count,
+            &widgets.lh_overflow,
+            &widgets.lh_compose,
+        ] {
+            gone_when_folded(revealer);
+        }
+        widgets.lh_buttons.set_visible(
+            [&widgets.lh_filter, &widgets.lh_compose, &widgets.lh_overflow]
+                .iter()
+                .any(|r| r.get_visible()),
+        );
         let _ = self.list_header_widgets.set(ListHeaderWidgets {
             revealers: vec![
                 widgets.lh_search.clone(),
@@ -677,11 +796,92 @@ impl AppModel {
             ),
             sort: sort_action,
         });
+        // HYLKI_SHOWCASE_FILTER_MENU=1 opens the sort and filter at 5s.
+        if std::env::var("HYLKI_SHOWCASE_FILTER_MENU").is_ok() {
+            let button = widgets.list_filter_btn.clone();
+            gtk::glib::timeout_add_seconds_local_once(5, move || button.set_active(true));
+        }
         self.show_view_sort();
+        self.apply_view_names();
+        self.apply_view_folds();
         // Focus Mode's chrome as saved: nothing is mapped yet, so the
         // revealers jump to their state without animating.
         self.sync_focus_chrome();
         self.reader_overflow_btn
             .set_visible(self.reader_overflow_wanted());
     }
+}
+
+/// Hide a header revealer once it has folded away, and show it again before
+/// it slides out. A folded revealer is still a child of the header, which
+/// puts its spacing on each side of nothing: two of them pushed the sort
+/// and filter button 12px further from the pane's edge than the sidebar
+/// button is from the other.
+fn gone_when_folded(revealer: &gtk::Revealer) {
+    revealer.set_visible(revealer.reveals_child());
+    // GTK notifies the new target before it decides between sliding and
+    // jumping, which it does by whether the revealer is mapped: shown here,
+    // it slides.
+    revealer.connect_reveal_child_notify(|r| {
+        if r.reveals_child() {
+            r.set_visible(true);
+            follow_children(r);
+        }
+    });
+    revealer.connect_child_revealed_notify(|r| {
+        if !r.reveals_child() && !r.is_child_revealed() {
+            r.set_visible(false);
+            follow_children(r);
+        }
+    });
+}
+
+/// A box of header revealers goes with them, for the same reason: empty,
+/// it still took the header's gap.
+fn follow_children(revealer: &gtk::Revealer) {
+    let Some(parent) = revealer
+        .parent()
+        .filter(|p| p.has_css_class("list-header-buttons"))
+    else {
+        return;
+    };
+    let mut child = parent.first_child();
+    let mut any = false;
+    while let Some(c) = child {
+        any |= c.get_visible();
+        child = c.next_sibling();
+    }
+    parent.set_visible(any);
+}
+
+/// The header's + offers what the sidebar's New Message button does on a
+/// right-click or a hold: a blank message or one from a template (#360),
+/// so nothing is lost with that button switched off (#750).
+pub(super) fn compose_button_menu(button: &gtk::Button, sender: &ComponentSender<AppModel>) {
+    use crate::ui::context_menu::{hold_for_menu, show_context_menu, MenuEntry};
+    let click = gtk::GestureClick::new();
+    click.set_button(gtk::gdk::BUTTON_SECONDARY);
+    let sender = sender.clone();
+    click.connect_pressed(move |gesture, _, x, y| {
+        let Some(widget) = gesture.widget() else {
+            return;
+        };
+        gesture.set_state(gtk::EventSequenceState::Claimed);
+        let (blank, from_template) = (sender.clone(), sender.clone());
+        show_context_menu(
+            &widget,
+            x,
+            y,
+            vec![vec![
+                MenuEntry::new(i18n("New Message"), move || blank.input(AppMsg::Compose))
+                    .icon("mail-message-new-symbolic"),
+                MenuEntry::new(i18n("New Message from Template…"), move || {
+                    from_template.input(AppMsg::NewFromTemplate)
+                })
+                .icon("folder-templates-symbolic"),
+            ]],
+        );
+    });
+    hold_for_menu(button, &click);
+    button.add_controller(click);
 }

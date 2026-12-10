@@ -1,0 +1,1 @@
+- Letters, Tables, Decks and Mandelbrot: a toast shows its text as it is. A file name or an error with `&` in it no longer gives an empty toast, and text from outside (a server, a bridge, a shared document) can no longer put a link in an app message (#2805).

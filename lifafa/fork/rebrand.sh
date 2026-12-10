@@ -452,7 +452,6 @@ expected_strings = {
     "src/app/palette.rs": "Quit Hylki entirely",
     "src/app/tray/indicator.rs": "Open Hylki",
     "src/app/hand_off.rs": "Send {n} files with Hylki",
-    "src/ui/preferences/pages/privacy.rs": "Hylki collects no telemetry",
     "src/contacts/contact_sources.rs": "Hylki Address Book",
     "src/services/oauth/flow.rs": "<title>Hylki",
 }

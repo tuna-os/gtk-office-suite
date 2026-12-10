@@ -10,9 +10,12 @@ ship vehicle. Human-oriented docs: `docs/DEVELOPMENT.md`, `docs/TESTING.md`.
 cargo build --bin letters --bin tables --bin decks   # build apps
 xvfb-run -a cargo test --workspace                   # unit tests
 tests/gui/run_gui_tests.sh test_smoke.py             # GUI smoke tests (~10s, needs Xvfb deps)
-cargo clippy --workspace                             # lint (many pre-existing warnings)
+cargo clippy --workspace --all-targets -- -D warnings # lint, as CI runs it
 just verify 'test_smoke.py -k Letters'               # journeys + recorded video evidence
 ```
+
+The `just` recipes act on the checkout named by `GTK_BUILD_WORKSPACE`, and
+its default is a maintainer's path: set `GTK_BUILD_WORKSPACE="$PWD"` first.
 
 `xvfb-run` on the unit tests because the workspace contains GTK widget
 tests, and GTK cannot initialise without a display. With no display they
