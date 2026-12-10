@@ -125,6 +125,21 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                     ))
                     .build()]);
             }
+
+            // Send the message again after the bridge could not deliver it.
+            if event.event_id().is_some() && event.is_bridge_retriable() {
+                action_group.add_action_entries([gio::ActionEntry::builder("retry-send")
+                    .activate(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_, _, _| {
+                            spawn!(async move {
+                                imp.retry_send().await;
+                            });
+                        }
+                    ))
+                    .build()]);
+            }
         }
 
         self.add_message_like_actions(&action_group, &room, &event);
@@ -899,6 +914,40 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         if let Err(error) = handle.await.unwrap() {
             error!("Could not discard local event: {error}");
             toast!(self.obj(), gettext("Could not discard message"));
+        }
+    }
+
+    /// Send the current event again through the send queue, after the bridge
+    /// reported a retriable failure.
+    ///
+    /// Only text messages are resent: media would have to be uploaded again.
+    async fn retry_send(&self)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(event) = self.event() else {
+            error!("Could not retry timeline item that is not an event");
+            return;
+        };
+        let Some(message) = event.message() else {
+            return;
+        };
+        let msgtype = message.msgtype().clone();
+        if !matches!(
+            msgtype,
+            MessageType::Text(_) | MessageType::Notice(_) | MessageType::Emote(_)
+        ) {
+            toast!(self.obj(), gettext("Only text messages can be resent"));
+            return;
+        }
+
+        let content = ruma::events::room::message::RoomMessageEventContent::new(msgtype);
+        let matrix_timeline = event.timeline().matrix_timeline();
+        let handle = spawn_tokio!(async move { matrix_timeline.send(content.into()).await });
+
+        if let Err(error) = handle.await.unwrap() {
+            error!("Could not resend message: {error}");
+            toast!(self.obj(), gettext("Could not resend message"));
         }
     }
 
