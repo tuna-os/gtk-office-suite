@@ -1,0 +1,1 @@
+- Mandelbrot: recorded the first live Beeper compatibility audit in the bridges and Beeper spec, with the working paths, the fixes already made and follow-up issues for backup-key imports, `hashes` deserialization, Beeper sync parameters and MSC4446 (#2595).

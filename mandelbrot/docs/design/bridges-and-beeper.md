@@ -218,7 +218,8 @@ IDs are referenced by the epic's child issues.
   shown only when room features allow it.
 * **R18 Beeper compatibility audit.** On a real Beeper account, check
   sliding sync, encryption/backup, key requests, media (authenticated media),
-  receipts and typing, and file one issue per gap.
+  receipts and typing, and file one issue per gap. The first pass and what it
+  left unchecked are recorded in §8.
 
 ### Phase 4: self-hoster tools
 * **R19 self-hosted bridge registration (Beeper).** `bbctl register`
@@ -284,3 +285,34 @@ IDs are referenced by the epic's child issues.
 * Q2. Should configured endpoints be discoverable via a `.well-known`
   extension so admins can publish them once for all users? Proposal later
   as an MSC-style note if R9 proves the need.
+
+## 8. R18 live audit log
+
+First pass: 2026-12-02, on a Beeper account with Mandelbrot Devel built from
+#2618 (matrix-sdk 0.19 at the time). The account data, room contents and
+keys used during the pass are not recorded here. The code has moved to
+matrix-sdk 0.20 since (#2752), so the gaps below need a fresh look before
+assuming they still reproduce unchanged.
+
+| Area | Result of the first pass | Follow-up |
+|---|---|---|
+| Sign in with Beeper | Works: email code, then `org.matrix.login.jwt` on `matrix.beeper.com`. | Restarting an expired login request is fixed in #2825. |
+| Sliding sync and fallback | The first reading was wrong. Anonymous `/versions` advertises `org.matrix.simplified_msc3575`, `com.beeper.msc4169` and `com.beeper.msc4446`; a signed-in `supported_versions()` does not advertise MSC4186, so classic `/sync` is the right mode, and Beeper's own SDKs use it. | #2855: what `com.beeper.streaming` and `beeper_previews` do, and whether matrix-sdk can send them. |
+| Encryption, key backup and recovery | Recovery and key backup restore work. | #2854: some downloaded backup keys fail to deserialize, leaving their messages undecryptable. |
+| Key requests and UTDs | No explicit live result in the first pass. The app has the SDK UTD hook and a reason per cause (#1968), but that is not proof of Beeper behaviour. | Still to check on a live account: automatic key requests, late decryption, and what the user sees while a key is missing. |
+| Authenticated media | Not exercised, so no live verdict. The SDK media path chooses authenticated media when the server supports it, but that was not checked against Beeper. | Still to check on a live account: images, files, thumbnails and encrypted attachments in bridged rooms. |
+| Read receipts and typing | Not exercised, so no live verdict. | Still to check on a live account, in both directions and on bridged rooms. |
+| Notifications | Not exercised, so no live verdict. | Still to check on a live account: foreground sync notifications and a room that is open or muted. Background notifications are a separate open issue (#1966). |
+| Threads, edits and reactions on bridged rooms | Not exercised, so no live verdict. Room-features gating and the thread UI exist, but they were not checked on Beeper's bridges. | Still to check on a live account, including whether each network accepts the action. |
+| Beeper bridge list and state | Works: `/whoami` lists the account's bridges, and each one's live logins and state come through the Beeper provisioning route for WhatsApp, Signal, Telegram, Messenger, LinkedIn, Google Voice and Muse. | None. |
+| Network badges | Works on bridged chats, read from `m.bridge`. | None. |
+| Stopped self-hosted bridges | A stopped `sh-*` bridge answers 410 `COM.BEEPER.BRIDGE_UNAVAILABLE` or times out, which used to hold up the Bridges page. | Fixed in #2618: parallel queries with a timeout and "The bridge is not running". |
+| Bridge list with classic sync | The list arrived too late on classic sync. | Fixed in #2618. |
+| Startup rate limiting | The first pass found 18 × 429 and 9 failed timeline loads from background timeline preloads. | Fixed in 0267562d: one background preload at a time. Measured on the same account: 0 rate-limit errors and 0 failed loads over the first two minutes. |
+| Fully-read marker | `com.beeper.msc4446` suggests Beeper lets the fully-read marker move backward. Mandelbrot's current room-level unread flag is a different thing. | #2856: investigate "mark unread from here". |
+
+A public, unauthenticated re-check of `/_matrix/client/versions` on
+2026-12-10 still showed `org.matrix.simplified_msc3575`,
+`com.beeper.msc4169` and `com.beeper.msc4446` advertised. The
+signed-in feature set can differ, so this is only evidence about the
+anonymous response, not a replacement for the live checks above.
