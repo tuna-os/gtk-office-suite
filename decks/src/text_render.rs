@@ -9,7 +9,7 @@
 
 use crate::canvas::set_styled_text;
 use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
-use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, ParaStyle, Run, TextBody};
+use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, Run, TextBody};
 use gtk4::{cairo, pango};
 
 /// A layout for slide text on `cr`, its glyphs at their fractional
@@ -252,7 +252,7 @@ fn place_inner(
         layout.set_width((g.text_width * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        set_default_tabs(&layout, st.tab_size.unwrap_or(ParaStyle::DEFAULT_TAB) * scale);
+        set_default_tabs(&layout, st.tab_interval() * scale);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {

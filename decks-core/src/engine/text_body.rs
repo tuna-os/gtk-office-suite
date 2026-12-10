@@ -147,6 +147,23 @@ impl ParaStyle {
     /// as PowerPoint and Impress use (`defTabSz` 914400 EMU), on the
     /// model's ten-inch slide.
     pub const DEFAULT_TAB: f64 = 96.0;
+
+    /// The shortest interval default tab stops are set at, in model units
+    /// (about 0.005 in). Pango finds a tab's stop by counting stops from
+    /// the line's start, so a line costs its width over the interval: at
+    /// the 10 EMU a file may state that was 900,000 steps for a line as
+    /// wide as the slide, and seconds for a box of a few thousand lines.
+    pub const MIN_TAB: f64 = 0.5;
+
+    /// The distance between this paragraph's default tab stops: the
+    /// file's, no shorter than `MIN_TAB`, and one inch where it states
+    /// none.
+    pub fn tab_interval(&self) -> f64 {
+        match self.tab_size {
+            Some(size) if size > 0.0 => size.max(Self::MIN_TAB),
+            _ => Self::DEFAULT_TAB,
+        }
+    }
 }
 
 /// A bullet's own font, size and colour (`a:buFont`, `a:buSzPct` or
@@ -664,6 +681,20 @@ mod tests {
 
     fn run(t: &str, bold: bool) -> Run {
         Run { text: t.into(), style: RunStyle { bold, ..Default::default() } }
+    }
+
+    /// A stated tab interval is kept, but never one so short that a line
+    /// holds a million stops; none stated is one inch.
+    #[test]
+    fn a_tab_interval_is_the_files_but_never_shorter_than_a_stop_can_be() {
+        let tab = |size| ParaStyle { tab_size: size, ..Default::default() }.tab_interval();
+        assert_eq!(tab(None), ParaStyle::DEFAULT_TAB);
+        assert_eq!(tab(Some(48.0)), 48.0);
+        assert_eq!(tab(Some(ParaStyle::MIN_TAB)), ParaStyle::MIN_TAB);
+        // `defTabSz="10"`: 10 EMU is about a thousandth of a model unit.
+        assert_eq!(tab(Some(10.0 / 9525.0)), ParaStyle::MIN_TAB);
+        assert_eq!(tab(Some(0.0)), ParaStyle::DEFAULT_TAB);
+        assert_eq!(tab(Some(f64::NAN)), ParaStyle::DEFAULT_TAB);
     }
 
     #[test]
