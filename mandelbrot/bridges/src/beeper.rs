@@ -477,8 +477,7 @@ pub fn login_request_expired(error: &crate::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{Error, error::ApiError};
+    use crate::error::ApiError;
 
     fn api(status: u16, retries: Option<u32>) -> Error {
         Error::Api(ApiError { status, retries, ..Default::default() })
