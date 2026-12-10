@@ -836,6 +836,12 @@ fn orphan_widow(st: &crate::model::ParaStyle, opts: &LayoutOptions) -> (usize, u
 /// paragraph's own (which keep their places on the grid).
 pub const DEFAULT_TAB_PT: f64 = 36.0;
 
+/// The most default stops one paragraph spells out: 512 inches of grid,
+/// four times the widest page Writer makes (118 in; Word stops at 22).
+/// Pango repeats the last gap past the stops it is given, so a wider box
+/// still tabs on the same grid.
+const MAX_GRID_STOPS: u32 = 1024;
+
 /// A paragraph broken into lines, with the horizontal box it was shaped in.
 struct Shaped {
     lines: Vec<LineBox>,
@@ -972,11 +978,18 @@ fn request_tabs(
         .collect();
     stops.sort_by(|a, b| a.pos_pt.partial_cmp(&b.pos_pt).unwrap_or(std::cmp::Ordering::Equal));
     let last = stops.iter().map(|t| t.pos_pt).fold(0.0f64, f64::max);
-    let mut grid = ((last + box_x) / DEFAULT_TAB_PT).floor() * DEFAULT_TAB_PT + DEFAULT_TAB_PT;
-    while grid - box_x < box_w {
-        stops.push(TabStop::left(grid - box_x));
-        grid += DEFAULT_TAB_PT;
-    }
+    let first = ((last + box_x) / DEFAULT_TAB_PT).floor() * DEFAULT_TAB_PT + DEFAULT_TAB_PT;
+    // Counted, not stepped until the box ends: the indent and the box's
+    // width are the file's to state. Past 2^59 pt a step of 36 pt gives
+    // the same number back, so a stepped grid never reached the box's end
+    // and pushed stops until memory ran out; a box 1e15 pt wide asked for
+    // 3e13 of them.
+    stops.extend(
+        (0..MAX_GRID_STOPS)
+            .map(|i| first + f64::from(i) * DEFAULT_TAB_PT - box_x)
+            .take_while(|pos| *pos < box_w)
+            .map(TabStop::left),
+    );
     stops
 }
 
