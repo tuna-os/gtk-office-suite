@@ -1,0 +1,1 @@
+- Mandelbrot (bridges support, in no released build): tests now pin the network a Signal and a Heisenbridge IRC room show, and that an unbridged room has no bridge info (#2579).

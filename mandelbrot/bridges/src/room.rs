@@ -798,6 +798,37 @@ mod tests {
     }
 
     #[test]
+    fn each_bridge_names_its_own_network() {
+        // mautrix-signal: protocol only, `m.bridge`.
+        let signal = json!({
+            "bridgebot": "@signalbot:example.org",
+            "protocol": {"id": "signal", "displayname": "Signal"},
+            "channel": {"id": "+15550100", "displayname": "Alex"}
+        });
+        // Heisenbridge: `uk.half-shot.bridge` only, the IRC network is the
+        // `network` section and the protocol is plain IRC.
+        let irc = json!({
+            "bridgebot": "@heisenbridge:example.org",
+            "protocol": {"id": "irc", "displayname": "IRC"},
+            "network": {"id": "libera", "displayname": "Libera.Chat"},
+            "channel": {"id": "#rust", "external_url": "https://libera.chat/"}
+        });
+        let signal = BridgeInfo::select([&signal], []).unwrap();
+        assert_eq!(signal.network_name(), "Signal");
+        assert_eq!(signal.channel.name(), "Alex");
+        let irc = BridgeInfo::select([], [&irc]).unwrap();
+        assert_eq!(irc.network_name(), "Libera.Chat");
+        assert_eq!(irc.channel.name(), "#rust");
+        let wa: BridgeInfo = serde_json::from_value(whatsapp_dm()).unwrap();
+        assert_eq!(wa.network_name(), "WhatsApp");
+    }
+
+    #[test]
+    fn an_unbridged_room_has_no_bridge_info() {
+        assert!(BridgeInfo::select([], []).is_none());
+    }
+
+    #[test]
     fn room_features_gate_actions() {
         let features: RoomFeatures = serde_json::from_value(json!({
             "id": "fi.mau.whatsapp.capabilities.2025_01",
