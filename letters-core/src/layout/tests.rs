@@ -369,6 +369,30 @@ fn default_tab_stops_run_from_the_margin_not_the_indent() {
     assert_eq!(stops[..3], [18.0, 54.0, 90.0], "{stops:?}");
 }
 
+/// The indent and the page's width are the file's to state, and the
+/// default grid is a short list whatever they are.
+#[test]
+fn the_default_tab_grid_is_bounded_whatever_the_file_states() {
+    // 6e17 pt is past 2^59, where adding 36 pt gives the same number back.
+    let far = ParaStyle { left_indent_pt: 6e17, ..ParaStyle::default() };
+    let box_x = paragraph_box_x(&Paragraph { style: far.clone(), runs: Vec::new() });
+    assert_eq!(box_x + DEFAULT_TAB_PT, box_x, "the indent this test is about");
+    let stops = request_tabs(&far, box_x, 1.0);
+    assert!(stops.len() <= MAX_GRID_STOPS as usize, "{}", stops.len());
+
+    // A box wider than any page: the first stops are where they were, and
+    // the list ends.
+    let wide: Vec<f64> = request_tabs(&ParaStyle::default(), 0.0, 1e15).iter().map(|t| t.pos_pt).collect();
+    assert_eq!(wide.len(), MAX_GRID_STOPS as usize);
+    assert_eq!(wide[..3], [36.0, 72.0, 108.0]);
+    assert_eq!(wide.last(), Some(&(f64::from(MAX_GRID_STOPS) * DEFAULT_TAB_PT)));
+
+    // An ordinary box is cut at its width, as before.
+    let a4: Vec<f64> = request_tabs(&ParaStyle::default(), 0.0, 451.3).iter().map(|t| t.pos_pt).collect();
+    assert_eq!(a4.len(), 12, "{a4:?}");
+    assert_eq!(a4.last(), Some(&432.0));
+}
+
 /// A "2.1" label at 11pt (15pt in Arial) fits a quarter-inch hanging, so
 /// its text starts at the indent rather than a tab stop past it.
 #[test]
