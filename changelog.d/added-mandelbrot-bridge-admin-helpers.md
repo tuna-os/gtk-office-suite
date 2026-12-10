@@ -1,0 +1,1 @@
+- Mandelbrot: each bridge on the Bridges page has *Check Connection* and *Double Puppeting…* (turn on, check, turn off through the bridge bot), and login rows show when the bridge last reported their state; the bot command list drops `version`, which bridgev2 does not have (#2597).

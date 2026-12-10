@@ -399,6 +399,36 @@ impl BridgesPage {
         ));
         row.add_row(&bot_row);
 
+        // Health check (#2597): reload the bridge and say what it reports.
+        let check_row = adw::ButtonRow::builder()
+            .title(gettext("Check Connection"))
+            .start_icon_name("emblem-synchronizing-symbolic")
+            .build();
+        check_row.connect_activated(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[weak]
+            manager,
+            #[weak]
+            bridge,
+            move |_| obj.check_bridge(&manager, &bridge)
+        ));
+        row.add_row(&check_row);
+
+        // Double puppeting (#2597), through the bridge bot.
+        let puppet_row = adw::ButtonRow::builder()
+            .title(gettext("Double Puppeting…"))
+            .start_icon_name("avatar-default-symbolic")
+            .build();
+        puppet_row.connect_activated(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[weak]
+            bridge,
+            move |_| obj.configure_double_puppeting(&bridge)
+        ));
+        row.add_row(&puppet_row);
+
         // The version, when the bridge's host reports it.
         let version_row = adw::ActionRow::builder()
             .title(gettext("Version"))
@@ -619,6 +649,152 @@ impl BridgesPage {
             self,
             move |_| obj.close_settings()
         ));
+        dialog.present(Some(self));
+    }
+
+    /// Reload `bridge` and report what it says: through the provisioning API
+    /// when it has one, otherwise by asking the bot to `list-logins`.
+    fn check_bridge(&self, manager: &BridgeManager, bridge: &Bridge) {
+        if !bridge.is_managed() {
+            spawn!(clone!(
+                #[weak(rename_to = obj)]
+                self,
+                #[weak]
+                bridge,
+                async move {
+                    if obj.send_bot_command(&bridge, "list-logins", &[]).await {
+                        toast!(
+                            obj,
+                            gettext("Asked the bridge bot. Its answer is in the bot chat.")
+                        );
+                    }
+                }
+            ));
+            return;
+        }
+        spawn!(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            #[weak]
+            manager,
+            #[weak]
+            bridge,
+            async move {
+                manager.reload_bridge(&bridge).await;
+                let accounts = bridge.logins().n_items();
+                let message = match bridge.health() {
+                    BridgeHealth::Error => {
+                        gettext("The bridge reports a problem. See the account rows.")
+                    }
+                    _ if accounts == 0 => gettext("The bridge answers, but you are not logged in"),
+                    _ => gettext("The bridge answers and its accounts are listed"),
+                };
+                toast!(obj, message);
+            }
+        ));
+    }
+
+    /// Send `command args` to the bridge bot in the management room. Returns
+    /// whether it was sent. The arguments are never logged: they can be
+    /// secrets.
+    async fn send_bot_command(&self, bridge: &Bridge, command: &str, args: &[&str]) -> bool {
+        let Some(session) = self.session() else {
+            return false;
+        };
+        let room = match bridge
+            .management_room()
+            .and_then(|id| session.room_list().get(&id))
+        {
+            Some(room) => Some(room),
+            None => User::new(&session, bridge.bot_id().clone())
+                .get_or_create_direct_chat()
+                .await
+                .ok(),
+        };
+        let Some(room) = room else {
+            toast!(self, gettext("Could not open the chat with the bridge bot"));
+            return false;
+        };
+        // The management room needs no prefix.
+        let body = mandelbrot_bridges::commands::body(command, args, "", true);
+        let content = ruma::events::room::message::RoomMessageEventContent::text_plain(body);
+        let matrix_room = room.matrix_room().clone();
+        let handle = spawn_tokio!(async move { matrix_room.send(content).await });
+        if handle.await.expect("task was not aborted").is_err() {
+            error!("Could not send the `{command}` command to the bridge bot");
+            toast!(self, gettext("Could not send the command to the bridge"));
+            return false;
+        }
+        true
+    }
+
+    /// Explain double puppeting and turn it on, check or turn it off with
+    /// the bridge's `login-matrix`, `ping-matrix` and `logout-matrix`.
+    fn configure_double_puppeting(&self, bridge: &Bridge) {
+        let dialog = adw::AlertDialog::builder()
+            .heading(gettext("Double Puppeting"))
+            .body(gettext_f(
+                // Translators: Do NOT translate the content between '{' and '}', this is a
+                // variable name.
+                "With double puppeting, {network} chats show your messages as sent by you, \
+                 not by a bridge account, and read state and typing are shared. Paste an \
+                 access token of your Matrix account to turn it on. The token goes to the \
+                 bridge bot in the bot chat, so use a token made for this, not your \
+                 login here. Leave it empty to check or turn off.",
+                &[("network", &bridge.network_name())],
+            ))
+            .default_response("on")
+            .close_response("cancel")
+            .build();
+        let token = adw::PasswordEntryRow::builder()
+            .title(gettext("Access Token"))
+            .activates_default(true)
+            .build();
+        let group = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        group.append(&token);
+        dialog.set_extra_child(Some(&group));
+        dialog.add_responses(&[
+            ("cancel", &gettext("Cancel")),
+            ("off", &gettext("Turn _Off")),
+            ("ping", &gettext("_Check")),
+            ("on", &gettext("Turn _On")),
+        ]);
+        dialog.set_response_appearance("on", adw::ResponseAppearance::Suggested);
+        dialog.connect_response(
+            None,
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                #[weak]
+                bridge,
+                move |_, response| {
+                    let secret = token.text().trim().to_owned();
+                    token.set_text("");
+                    let (command, args): (&'static str, Vec<String>) = match response {
+                        "on" if secret.is_empty() => {
+                            toast!(obj, gettext("Paste an access token first"));
+                            return;
+                        }
+                        "on" => ("login-matrix", vec![secret]),
+                        "off" => ("logout-matrix", vec![]),
+                        "ping" => ("ping-matrix", vec![]),
+                        _ => return,
+                    };
+                    spawn!(async move {
+                        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                        if obj.send_bot_command(&bridge, command, &args).await {
+                            toast!(
+                                obj,
+                                gettext("Sent. The bridge bot answers in the bot chat.")
+                            );
+                        }
+                    });
+                }
+            ),
+        );
         dialog.present(Some(self));
     }
 

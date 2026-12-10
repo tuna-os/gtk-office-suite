@@ -122,12 +122,6 @@ pub const BRIDGEV2_COMMANDS: &[Command] = &[
         portal_only: true,
     },
     Command {
-        name: "version",
-        args: "",
-        description: "Show the bridge version",
-        portal_only: false,
-    },
-    Command {
         name: "cancel",
         args: "",
         description: "Cancel the command in progress",
@@ -170,7 +164,14 @@ mod tests {
             body("start-chat", &["+15550100"], "!signal", true),
             "start-chat +15550100"
         );
+        assert_eq!(
+            body("login-matrix", &["syt_token"], "", true),
+            "login-matrix syt_token"
+        );
         assert!(find("login").is_some());
+        assert!(find("ping-matrix").is_some());
+        assert!(find("logout-matrix").is_some());
+        assert!(find("version").is_none(), "bridgev2 has no version command");
         assert!(find("rm -rf").is_none());
     }
 
