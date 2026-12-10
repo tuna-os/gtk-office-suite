@@ -5,7 +5,7 @@ Mandelbrot is released from the suite's repository,
 its code lives in `mandelbrot/`. This differs from upstream Fractal: there is
 no GitLab remote, and publishing does not go through a Flathub pull request.
 Releases are OCI Flatpaks pushed to GHCR when a `mandelbrot-v*` tag lands,
-indexed for the TunaOS Flatpak remote, and announced as a GitHub Release.
+with a `/app` tarball for FlatPark, and announced as a GitHub Release.
 Mandelbrot keeps its own version; the suite's plain `v*` tags release Letters,
 Tables and Decks and do not start this. Releases up to v14.x were cut in
 tuna-os/mandelbrot with plain `v*` tags, and their GitHub Releases stay there.
@@ -22,10 +22,14 @@ one that publishes Letters, Tables and Decks, which:
    OCI image;
 2. pushes the images to `ghcr.io/tuna-os/mandelbrot` as `latest-<arch>` and `latest`, plus
    `<tag>-<arch>` (for example `mandelbrot-v14.3.0-x86_64`) when the run is for a tag;
-3. updates the central TunaOS Flatpak index with the `latest` images. The `tuna-os` remote that
-   `README.md` tells users to add (`oci+https://tunaos.org/flatpak`) serves that index, so this is
-   the step that makes `flatpak update` deliver the build;
-4. attaches a `.flatpak` bundle per architecture to the GitHub Release (`attach-bundles`).
+3. attaches a `.flatpak` bundle per architecture to the GitHub Release (`attach-bundles`);
+4. attaches the built `/app` tree per architecture, `mandelbrot-<arch>.tar.gz`, to the GitHub
+   Release (`app-tarball`). FlatPark packages Mandelbrot from this file.
+
+No Flatpak index is updated. The `tuna-os` remote (`oci+https://tunaos.org/flatpak`) is retired
+(#2819), and the reusable workflow skips its index step on tag runs. Mandelbrot is not on FlatPark
+yet (#2820), so no remote delivers a release through `flatpak update`; `README.md` tells users to
+build from source until it is.
 
 Then, for tag runs only, the `github-release` job writes the GitHub Release for the tag:
 
@@ -37,9 +41,9 @@ Then, for tag runs only, the `github-release` job writes the GitHub Release for 
   (`ghcr.io/tuna-os/mandelbrot@sha256:…`), read back from GHCR with `skopeo inspect`;
 * releases whose metainfo `type` is not `stable` are marked as pre-releases.
 
-A manual dispatch builds both architectures and pushes nothing unless `publish` is ticked. With
-`publish` ticked it publishes `latest`, and therefore updates what users get, but creates no
-version tag and no GitHub Release.
+A manual dispatch builds both architectures. It pushes to GHCR only when it runs on a tag with
+`publish` ticked (see Recovery); a dispatch from a branch, such as `main`, never pushes, even with
+`publish` ticked. A manual dispatch creates no version tag and no GitHub Release.
 
 Mandelbrot's release waits on its own CI (`mandelbrot.yml`), not on the suite's soak, which has no
 Mandelbrot journeys yet.
@@ -92,8 +96,7 @@ Mandelbrot journeys yet.
    plain `v*` tag would release the office apps instead.
 5. Watch the **Publish Mandelbrot** run for the tag. When it finishes, the suite's
    [Releases page](https://github.com/tuna-os/gtk-office-suite/releases) shows the new release
-   with the image digests, and `flatpak update` on a machine with the `tuna-os` remote picks up
-   the build.
+   with the image digests, the `.flatpak` bundles and the `/app` tarballs.
 
 ## Recovery
 

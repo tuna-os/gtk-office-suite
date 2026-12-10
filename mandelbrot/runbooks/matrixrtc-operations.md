@@ -198,14 +198,16 @@ Mandelbrot is packaged as Flatpak application `org.tunaos.mandelbrot`.
   ```
 
 * **Publish Trigger Policy**:
-  * Releases are triggered by pushing a version tag (e.g. `v0.1.0`) or via
-    workflow dispatch (`.github/workflows/publish-flatpak.yml`).
-  * Workflow utilizes `tuna-os/.github/.github/workflows/publish-flatpak.yml@main`.
+  * Releases are triggered by pushing a `mandelbrot-v*` tag (e.g. `mandelbrot-v14.3.0`) to
+    tuna-os/gtk-office-suite, or via workflow dispatch on a tag
+    (`.github/workflows/publish-mandelbrot.yml` in that repository).
+  * Workflow calls `tuna-os/.github/.github/workflows/publish-flatpak.yml`, pinned to a reviewed
+    commit.
 
 ### Release Rollback Procedure
 
-Mandelbrot is not on Flathub: users get whatever the publish workflow last pushed as `latest` to
-the TunaOS Flatpak index. If a release fails post-publish validation or causes critical
-regressions, re-publish the last known-good tag (**Actions → Build and Publish Flatpak OCI → Run
-workflow** on that tag), mark the broken GitHub Release as a pre-release, and fix forward with a
+Mandelbrot is not on Flathub or FlatPark yet, and no Flatpak index is updated: the TunaOS Flatpak
+remote is retired. If a release fails post-publish validation or causes critical regressions,
+re-publish the last known-good tag (**Actions → Publish Mandelbrot → Run workflow** on that tag,
+with `publish` ticked), mark the broken GitHub Release as a pre-release, and fix forward with a
 new tag. [RELEASING.md](../RELEASING.md#recovery) has the full recovery procedure.
