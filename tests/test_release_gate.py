@@ -58,6 +58,7 @@ def _make_app_dir(root, app, cargo=True):
 
     metainfo = ('<component type="desktop-application"><id>%s</id>'
                 '<launchable type="desktop-id">%s.desktop</launchable>'
+                '<provides><mediatype>text/plain</mediatype></provides>'
                 '<screenshots><screenshot type="default"></screenshot></screenshots>'
                 '<releases><release version="1.0" date="2026-08-01"/></releases>'
                 '</component>') % (app_id, app)
@@ -352,3 +353,13 @@ def test_no_flatpak_grants_the_whole_session_runtime_dir():
         args = json.loads(manifest.read_text())["finish-args"]
         too_broad = [a for a in args if a.split(":")[0].rstrip("/") in broad or a.startswith("--filesystem=/run/user/")]
         assert not too_broad, f"{manifest.relative_to(root)}: {too_broad}"
+
+
+def test_check_app_metainfo_provides_must_match_desktop(tmp_path, monkeypatch):
+    _install(monkeypatch, tmp_path)
+    _make_app_dir(tmp_path, "letters")
+    meta_path = tmp_path / "flatpak" / "org.tunaos.letters.metainfo.xml"
+    meta_path.write_text(meta_path.read_text().replace(
+        "<mediatype>text/plain</mediatype>", "<mediatype>text/html</mediatype>"))
+    with pytest.raises(AssertionError, match="provides"):
+        rg.check_app("letters")
