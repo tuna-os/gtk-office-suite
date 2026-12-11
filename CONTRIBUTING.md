@@ -33,6 +33,12 @@ direction (ideas from iWork and Google's editors, built with the GNOME HIG
 and libadwaita) is in [docs/DESIGN-UI.md](docs/DESIGN-UI.md). Designs that
 haven't been decided yet are RFCs in [docs/rfc/](docs/rfc/README.md).
 
+Issues name the app they are about with a label: `app:letters`,
+`app:tables`, `app:decks`, `lifafa` or `mandelbrot`. The issue forms ask
+for the app but don't apply the label, so add it when filing or triaging.
+An issue about Lifafa or Mandelbrot without its label is missing from
+every filter on that app's work.
+
 Looking for somewhere to start? Try issues labelled
 [`good first issue`](https://github.com/tuna-os/gtk-office-suite/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
 
