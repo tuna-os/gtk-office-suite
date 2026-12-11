@@ -5,12 +5,11 @@
     "local>tuna-os/.github",
     "docker:pinDigests"
   ],
-  "description": "Runner budget (tuna-os/hive#248): each Renovate pull request starts about 20 workflows here, and on 2026-12-04 the org's jobs waited 40-90 minutes for a runner. So updates are proposed once a week, Cargo minor and patch bumps arrive as one pull request per workspace, the lock files are refreshed by one weekly maintenance pull request, and at most five Renovate pull requests are open at once. Security updates (vulnerabilityAlerts) ignore the schedule.",
+  "description": "Runner budget (tuna-os/hive#248): each Renovate pull request starts about 20 workflows here, and on 2026-12-04 the org's jobs waited 40-90 minutes for a runner. So updates are proposed once a week, Cargo minor and patch bumps arrive as one pull request per workspace, the lock files are refreshed by one weekly maintenance pull request, and at most three Renovate pull requests are open at once (the org preset local>tuna-os/.github:throttle sets prConcurrentLimit 3; this file used to raise it to five). Security updates (vulnerabilityAlerts) ignore the schedule.",
   "timezone": "UTC",
   "schedule": [
     "before 6am on monday"
   ],
-  "prConcurrentLimit": 5,
   "git-submodules": {
     "enabled": true
   },
