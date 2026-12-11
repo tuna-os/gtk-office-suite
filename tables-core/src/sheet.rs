@@ -970,6 +970,27 @@ pub struct SheetPicture {
     pub data: std::sync::Arc<[u8]>,
 }
 
+/// A text box floating over a sheet (`xdr:sp` holding a `txBody` in a
+/// drawing part), as it was read: its fill and paragraphs drawn over the
+/// cells. It isn't written back on save; the package scan still lists
+/// shapes among what isn't kept.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetTextBox {
+    /// The cell its top-left corner sits in, (row, col).
+    pub anchor: (usize, usize),
+    /// Its corner's offset into that cell, in pixels.
+    pub offset_px: (f64, f64),
+    pub width_px: f64,
+    pub height_px: f64,
+    /// A solid fill (`a:solidFill` of an sRGB colour); None draws none.
+    pub fill: Option<crate::style::Rgb>,
+    /// The text's insets from the box's edges in pixels: left, top, right,
+    /// bottom (DrawingML's defaults are 0.1 in across and 0.05 in down).
+    pub insets_px: (f64, f64, f64, f64),
+    /// Its paragraphs, each a run of pieces with their own font.
+    pub paragraphs: Vec<Vec<TextRun>>,
+}
+
 /// One embedded chart: kind, title, series, axes, legend, and placement.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "collab", derive(serde::Serialize, serde::Deserialize))]
@@ -1550,6 +1571,8 @@ pub struct SheetModel {
     pub charts: Vec<ChartSpec>,
     /// Pictures floating over this sheet, as read from xlsx.
     pub pictures: Vec<SheetPicture>,
+    /// Text boxes floating over this sheet, as read from xlsx.
+    pub text_boxes: Vec<SheetTextBox>,
     /// Pivot tables defined on this sheet.
     pub pivot_tables: Vec<PivotTableSpec>,
     /// Sheet protection status.
@@ -1667,6 +1690,7 @@ impl SheetModel {
             fit_rows: std::collections::HashSet::new(),
             grow_rows: std::collections::HashSet::new(),
             pictures: Vec::new(),
+            text_boxes: Vec::new(),
             rich_text: std::collections::HashMap::new(),
             links: std::collections::HashMap::new(),
             pivot_tables: Vec::new(),

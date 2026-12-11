@@ -245,6 +245,48 @@ fn run_attributes(attrs: &pango::AttrList, runs: &[tables_core::sheet::TextRun],
     }
 }
 
+/// A drawing-layer text box at `rect`: its fill (none leaves the cells
+/// showing), then its paragraphs in the sheet's default font with each
+/// run's own, wrapped within the insets and clipped to the box. Text
+/// without a colour of its own is black on a filled box and the grid's
+/// text colour on an unfilled one.
+fn draw_text_box(cr: &Context, sheet: &SheetModel, text_box: &tables_core::sheet::SheetTextBox, rect: CellRect, text_color: (f64, f64, f64)) {
+    let (x, y, w, h) = rect;
+    cr.save().unwrap();
+    cr.rectangle(x, y, w, h);
+    cr.clip();
+    if let Some(fill) = text_box.fill {
+        let (r, g, b) = fill.to_f64();
+        cr.set_source_rgb(r, g, b);
+        cr.paint().unwrap();
+    }
+    let mut runs: Vec<tables_core::sheet::TextRun> = Vec::new();
+    for (i, paragraph) in text_box.paragraphs.iter().enumerate() {
+        if i > 0 {
+            runs.push(tables_core::sheet::TextRun { text: "\n".into(), font: None });
+        }
+        runs.extend(paragraph.iter().cloned());
+    }
+    let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+    let layout = text_layout(cr);
+    let mut font = layout.context().font_description().unwrap_or_default();
+    font.set_family(&sheet.default_font_family);
+    font.set_size((sheet.default_font_size * pango::SCALE as f64) as i32);
+    layout.set_font_description(Some(&font));
+    let attrs = pango::AttrList::new();
+    run_attributes(&attrs, &runs, &font);
+    layout.set_attributes(Some(&attrs));
+    layout.set_text(&text);
+    let (left, top, right, _) = text_box.insets_px;
+    layout.set_width(((w - left - right).max(1.0) * pango::SCALE as f64) as i32);
+    layout.set_wrap(pango::WrapMode::WordChar);
+    let (r, g, b) = if text_box.fill.is_some() { (0.0, 0.0, 0.0) } else { text_color };
+    cr.set_source_rgb(r, g, b);
+    cr.move_to(x + left, y + top);
+    pangocairo::functions::show_layout(cr, &layout);
+    cr.restore().unwrap();
+}
+
 fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str, width: f64) -> pango::Layout {
     use tables_core::style::HAlign;
     let style = &sheet.styles[r][c];
@@ -786,6 +828,19 @@ pub fn draw_grid(
         cr.source().set_filter(gtk4::cairo::Filter::Good);
         cr.paint().unwrap();
         cr.restore().unwrap();
+    }
+    // Text boxes float above the cells and pictures, as Calc draws a
+    // drawing-layer shape: the box's fill, then its paragraphs wrapped
+    // inside its insets, clipped to the box (the air-safety form's yellow
+    // notice, #1338).
+    for text_box in sheet.text_boxes.iter().filter(|b| in_pane(b.anchor.0, b.anchor.1)) {
+        let x = tables_core::sheet::col_x(text_box.anchor.1, scroll_x, sheet) + text_box.offset_px.0;
+        let y = tables_core::sheet::row_y(text_box.anchor.0, scroll_y, sheet) + text_box.offset_px.1;
+        let (w, h) = (text_box.width_px, text_box.height_px);
+        if w < 1.0 || h < 1.0 || x > width || y > height || x + w < ROW_HEADER_WIDTH || y + h < COL_HEADER_HEIGHT {
+            continue;
+        }
+        draw_text_box(cr, sheet, text_box, (x, y, w, h), cell_text);
     }
     // Charts float above the cells at their anchor. They were read from
     // xlsx and saved back, but only ever drawn in the chart dialog's preview
