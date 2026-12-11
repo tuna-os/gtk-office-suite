@@ -333,8 +333,8 @@
     "C": "amber"
   },
   "tables/real-dpas-return-2025-to-2026-data-template-for-refer": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-draft-schedule-4-complaint-log": {
@@ -440,8 +440,8 @@
     "B": "amber"
   },
   "tables/real-ukhsa-government-procurement-card-gpc-transactio": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   }
 }
