@@ -915,6 +915,8 @@ pub fn load_ods_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>), 
         if let Some(setup) = &p.page_setup {
             sheet.page_setup = setup.clone();
         }
+        sheet.print_header = p.print_header.clone();
+        sheet.print_footer = p.print_footer.clone();
         if let Some((family, size)) = &p.default_font {
             (sheet.default_font_family, sheet.default_font_size) = (family.clone(), *size);
         }
