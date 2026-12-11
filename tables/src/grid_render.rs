@@ -50,9 +50,17 @@ const BORDER_LINE: (f64, f64, f64) = (0.0, 0.0, 0.0);
 const BORDER_LINE_DARK: (f64, f64, f64) = (0.85, 0.85, 0.85);
 
 pub fn draw_border_edges(cr: &Context, x: f64, y: f64, w: f64, h: f64, border: &CellBorder, is_dark: bool) {
-    draw_border_line(cr, &border.top, border.color, x, y, x + w, y, is_dark);
+    // An edge is stroked on the pixel just before it, where the gridline
+    // is; for the sheet's first column and row that pixel is the heading's
+    // last, outside the cells' clip, so column A's left border and row 1's
+    // top one were never drawn. The fruit and vegetable aid scheme's tables
+    // start in column A, and Calc boxes them (#1334). At the headings, the
+    // edge's line goes on the cells' first pixel instead.
+    let top = if (y - COL_HEADER_HEIGHT).abs() < 0.5 { y + 1.0 } else { y };
+    let left = if (x - ROW_HEADER_WIDTH).abs() < 0.5 { x + 1.0 } else { x };
+    draw_border_line(cr, &border.top, border.color, x, top, x + w, top, is_dark);
     draw_border_line(cr, &border.bottom, border.color, x, y + h, x + w, y + h, is_dark);
-    draw_border_line(cr, &border.left, border.color, x, y, x, y + h, is_dark);
+    draw_border_line(cr, &border.left, border.color, left, y, left, y + h, is_dark);
     draw_border_line(cr, &border.right, border.color, x + w, y, x + w, y + h, is_dark);
 }
 
@@ -212,8 +220,12 @@ const CELL_PAD_V: f64 = 2.0;
 /// underline and strikethrough, alignment, and wrapping within `width`.
 /// Pango attributes for each run of a rich-text cell that has a font of
 /// its own: the EWCO claim form's title is a bold line over a small italic
-/// version, one cell drawn as one font until runs were read.
-fn run_attributes(attrs: &pango::AttrList, runs: &[tables_core::sheet::TextRun], cell_font: &pango::FontDescription) {
+/// version, one cell drawn as one font until runs were read. Such a run
+/// states its whole font, so one with no colour is in the automatic text
+/// colour `auto`, not the cell's: Calc draws the black first line of the
+/// NBS CHIS template's notice above its red second line, where the cell's
+/// own font is red (#1337).
+fn run_attributes(attrs: &pango::AttrList, runs: &[tables_core::sheet::TextRun], cell_font: &pango::FontDescription, auto: Option<(f64, f64, f64)>) {
     let mut start = 0u32;
     for run in runs {
         let end = start + run.text.len() as u32;
@@ -235,8 +247,7 @@ fn run_attributes(attrs: &pango::AttrList, runs: &[tables_core::sheet::TextRun],
             ranged(pango::AttrFontDesc::new(&font).into());
             ranged(pango::AttrInt::new_underline(if f.underline { pango::Underline::Single } else { pango::Underline::None }).into());
             ranged(pango::AttrInt::new_strikethrough(f.strikethrough).into());
-            if let Some(color) = f.color {
-                let (r, g, b) = color.to_f64();
+            if let Some((r, g, b)) = f.color.map(|c| c.to_f64()).or(auto) {
                 let c16 = |v: f64| (v * 65535.0).round() as u16;
                 ranged(pango::AttrColor::new_foreground(c16(r), c16(g), c16(b)).into());
             }
@@ -245,7 +256,9 @@ fn run_attributes(attrs: &pango::AttrList, runs: &[tables_core::sheet::TextRun],
     }
 }
 
-fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str, width: f64) -> pango::Layout {
+/// `auto` is the automatic text colour, for runs with a font but no colour
+/// of their own; `None` where only the layout's size matters.
+fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str, width: f64, auto: Option<(f64, f64, f64)>) -> pango::Layout {
     use tables_core::style::HAlign;
     let style = &sheet.styles[r][c];
     let layout = text_layout(cr);
@@ -268,7 +281,7 @@ fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str,
         attrs.insert(pango::AttrInt::new_strikethrough(true));
     }
     if let Some(runs) = sheet.rich_runs(r, c, text) {
-        run_attributes(&attrs, runs, &font);
+        run_attributes(&attrs, runs, &font, auto);
     }
     layout.set_attributes(Some(&attrs));
     layout.set_text(text);
@@ -327,12 +340,13 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
     let (red, green, blue) = link.unwrap_or_else(|| style.color.map_or(color, |c| c.to_f64()));
     cr.set_source_rgb(red, green, blue);
     let formatted = sheet.formats[r][c].format(val);
-    let mut layout = cell_layout(cr, sheet, r, c, &formatted, cw);
+    let auto = Some(link.unwrap_or(color));
+    let mut layout = cell_layout(cr, sheet, r, c, &formatted, cw, auto);
     // A number that doesn't fit is never truncated: a clipped "1,234,56…"
     // reads as a different number. Calc shows ### instead (Excel fills the
     // cell with #; Calc's form is the reference here).
     if sheet.aligns_right(r, c) && !style.wrap && layout.is_ellipsized() {
-        layout = cell_layout(cr, sheet, r, c, "###", cw);
+        layout = cell_layout(cr, sheet, r, c, "###", cw, auto);
     }
     // Text that doesn't fit is cut at the cell's edge, as Calc and Excel
     // cut it, not ended with "…": the ellipsis took the place of the last
@@ -416,7 +430,7 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                 None => sheet.col_width(c),
             };
             let text = sheet.formats[r][c].format(sheet.cell(r, c));
-            let layout = cell_layout(&cr, sheet, r, c, &text, width);
+            let layout = cell_layout(&cr, sheet, r, c, &text, width, None);
             // A row at the sheet's own default grows by the grown row's
             // padding only for text that wraps onto more lines: that
             // padding would make every one-line row taller than Calc draws
@@ -994,6 +1008,27 @@ pub fn render_page_png(
 
 #[cfg(test)]
 mod tests {
+    /// A run with a font of its own but no colour is in the automatic
+    /// colour, not left to the cell's (#1337); a run with no font of its own
+    /// gets no attributes, and one with a colour keeps it.
+    #[test]
+    fn a_run_without_a_colour_of_its_own_is_in_the_automatic_colour() {
+        use tables_core::sheet::{RunFont, TextRun};
+        let runs = [
+            TextRun { text: "black ".into(), font: Some(RunFont { size: Some(16.0), ..RunFont::default() }) },
+            TextRun { text: "cell ".into(), font: None },
+            TextRun { text: "red".into(), font: Some(RunFont { color: tables_core::style::Rgb::from_hex("FF0000"), ..RunFont::default() }) },
+        ];
+        let attrs = pango::AttrList::new();
+        run_attributes(&attrs, &runs, &pango::FontDescription::from_string("Sans 10"), Some((0.0, 0.0, 0.0)));
+        let colours: Vec<(u32, u32, u16)> = attrs
+            .attributes()
+            .into_iter()
+            .filter_map(|a| a.downcast_ref::<pango::AttrColor>().map(|c| (a.start_index(), a.end_index(), c.color().red())))
+            .collect();
+        assert_eq!(colours, [(0, 6, 0), (11, 14, 65535)]);
+    }
+
     /// An optimal-height row is fitted once, on open: a height set by hand
     /// afterwards survives the next fit.
     #[test]
@@ -1120,6 +1155,35 @@ mod tests {
         assert!((top - 100.1).abs() < 1e-9, "{top}");
         assert_eq!(cell_text_top(VAlign::Top, 100.0, 20.0, 17.9), 100.0 + CELL_PAD_V);
         assert!((cell_text_top(VAlign::Center, 100.0, 20.0, 18.0) - 101.0).abs() < 1e-9);
+    }
+
+    /// Column A's left border and row 1's top one are drawn on the cells'
+    /// first pixels, inside the clip that keeps the headings clear, not on
+    /// the headings' last pixels where the clip took them (#1334). A border
+    /// anywhere else stays on the pixel before its edge, with the gridline.
+    #[test]
+    fn the_first_columns_and_rows_borders_are_drawn_inside_the_cells() {
+        let all = CellBorder::all(BorderStyle::Solid, (0.0, 0.0, 0.0));
+        let (w, h) = (100, 60);
+        let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::Rgb24, w, h).unwrap();
+        {
+            let cr = Context::new(&surface).unwrap();
+            cr.set_source_rgb(1.0, 1.0, 1.0);
+            cr.paint().unwrap();
+            cr.rectangle(ROW_HEADER_WIDTH, COL_HEADER_HEIGHT, w as f64, h as f64);
+            cr.clip();
+            draw_border_edges(&cr, ROW_HEADER_WIDTH, COL_HEADER_HEIGHT, 30.0, 20.0, &all, false);
+            draw_border_edges(&cr, ROW_HEADER_WIDTH + 30.0, COL_HEADER_HEIGHT + 20.0, 20.0, 10.0, &all, false);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.take_data().unwrap();
+        let dark = |x: f64, y: f64| data[y as usize * stride + x as usize * 4] < 128;
+        let (x0, y0) = (ROW_HEADER_WIDTH, COL_HEADER_HEIGHT);
+        assert!(dark(x0, y0 + 10.0), "column A's left border");
+        assert!(dark(x0 + 15.0, y0), "row 1's top border");
+        assert!(dark(x0 + 29.0, y0 + 25.0), "an inner left border stays before its edge");
+        assert!(!dark(x0 + 30.0, y0 + 25.0));
+        assert!(dark(x0 + 40.0, y0 + 19.0), "an inner top border stays before its edge");
     }
 
     /// Text too wide for its cell is cut at the cell's edge, as Calc and

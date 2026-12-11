@@ -310,8 +310,8 @@
     "C": "amber"
   },
   "tables/real-all-reservoir-panel-engineers-contact-list": {
-    "A": "red",
-    "B": "red"
+    "A": "green",
+    "B": "green"
   },
   "tables/real-available-data-and-their-modes-of-access": {
     "A": "green",

@@ -166,10 +166,51 @@ fn tinted(c: Rgb, tint: f64) -> Rgb {
     Rgb(byte(r), byte(g), byte(b))
 }
 
+/// Excel's legacy indexed palette (`<color indexed="n"/>`, 0–63) as
+/// Calc reads it. 64 and 65 are the system's text and window colours, which
+/// is what no colour at all means here.
+const INDEXED: [u32; 64] = [
+    0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF, //
+    0x000000, 0xFFFFFF, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFF00FF, 0x00FFFF, //
+    0x800000, 0x008000, 0x000080, 0x808000, 0x800080, 0x008080, 0xC0C0C0, 0x808080, //
+    0x9999FF, 0x993366, 0xFFFFCC, 0xCCFFFF, 0x660066, 0xFF8080, 0x0066CC, 0xCCCCFF, //
+    0x000080, 0xFF00FF, 0xFFFF00, 0x00FFFF, 0x800080, 0x800000, 0x008080, 0x0000FF, //
+    0x00CCFF, 0xCCFFFF, 0xCCFFCC, 0xFFFF99, 0x99CCFF, 0xFF99CC, 0xCC99FF, 0xFFCC99, //
+    0x3366FF, 0x33CCCC, 0x99CC00, 0xFFCC00, 0xFF9900, 0xFF6600, 0x666699, 0x969696, //
+    0x003366, 0x339966, 0x003300, 0x333300, 0x993300, 0x993366, 0x333399, 0x333333,
+];
+
+thread_local! {
+    /// The indexed palette of the workbook whose styles are being read: its
+    /// own `<colors><indexedColors>` where it has them, else Excel's.
+    static INDEXED_PALETTE: std::cell::RefCell<Vec<Rgb>> = std::cell::RefCell::new(default_indexed());
+}
+
+fn default_indexed() -> Vec<Rgb> {
+    INDEXED.iter().map(|v| Rgb((v >> 16) as u8, (v >> 8) as u8, *v as u8)).collect()
+}
+
+/// A workbook's own indexed palette (`styles.xml` `<colors><indexedColors>`),
+/// else Excel's default one.
+fn indexed_palette(styles_xml: &str) -> Vec<Rgb> {
+    let own: Vec<Rgb> = elements(block(block(styles_xml, "colors"), "indexedColors"), "rgbColor")
+        .into_iter()
+        .filter_map(|(a, _)| Rgb::from_hex(xml_attr(&format!(" {a}"), "rgb")?))
+        .collect();
+    if own.is_empty() {
+        default_indexed()
+    } else {
+        own
+    }
+}
+
 fn color(attrs: &str) -> Option<Rgb> {
     let attrs = format!(" {attrs}");
     let base = if let Some(rgb) = xml_attr(&attrs, "rgb") {
         Rgb::from_hex(rgb)?
+    } else if let Some(index) = xml_attr(&attrs, "indexed") {
+        let index: usize = index.parse().ok()?;
+        INDEXED_PALETTE.with(|p| p.borrow().get(index).copied())?
     } else {
         let theme: usize = xml_attr(&attrs, "theme")?.parse().ok()?;
         PALETTE.with(|p| p.get()).get(theme).copied()?
@@ -323,6 +364,13 @@ pub fn parse_cell_styles_with_theme(styles_xml: &str, theme_xml: &str) -> Vec<Xf
 }
 
 pub fn parse_cell_styles(styles_xml: &str) -> Vec<XfStyle> {
+    INDEXED_PALETTE.with(|p| *p.borrow_mut() = indexed_palette(styles_xml));
+    let out = parse_cell_styles_in_palette(styles_xml);
+    INDEXED_PALETTE.with(|p| *p.borrow_mut() = default_indexed());
+    out
+}
+
+fn parse_cell_styles_in_palette(styles_xml: &str) -> Vec<XfStyle> {
     let custom: std::collections::HashMap<u32, String> = elements(block(styles_xml, "numFmts"), "numFmt")
         .into_iter()
         .filter_map(|(attrs, _)| {
@@ -505,6 +553,30 @@ mod tests {
         assert!(s.bold && s.italic && s.underline && !s.strikethrough);
         assert_eq!(s.color, Some(Rgb(0xC0, 0, 0)));
         assert_eq!(s.fill, Some(Rgb(0xFF, 0xC7, 0xCE)));
+    }
+
+    /// An indexed colour (`indexed="10"`) is Excel's legacy palette entry,
+    /// or the workbook's own where styles.xml lists one; 64 is the system
+    /// text colour, so none. A run's indexed colour reads the same way.
+    #[test]
+    fn indexed_colours_resolve_through_the_legacy_palette() {
+        let styles = |colors: &str| {
+            format!(
+                r#"<styleSheet><fonts count="3"><font><sz val="10"/><name val="Arial"/></font><font><color indexed="10"/><name val="Arial"/></font><font><color indexed="64"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor indexed="13"/><bgColor indexed="64"/></patternFill></fill></fills><cellXfs count="3"><xf fontId="0" fillId="0"/><xf fontId="1" fillId="2"/><xf fontId="2" fillId="0"/></cellXfs>{colors}</styleSheet>"#
+            )
+        };
+        let xfs = parse_cell_styles(&styles(""));
+        assert_eq!(xfs[1].style.color, Some(Rgb(0xFF, 0, 0)));
+        assert_eq!(xfs[1].style.fill, Some(Rgb(0xFF, 0xFF, 0)));
+        assert_eq!(xfs[2].style.color, None, "64 is the system text colour");
+        let own = r#"<colors><indexedColors><rgbColor rgb="00000000"/><rgbColor rgb="00FFFFFF"/><rgbColor rgb="00FF0000"/><rgbColor rgb="0000FF00"/><rgbColor rgb="000000FF"/><rgbColor rgb="00FFFF00"/><rgbColor rgb="00FF00FF"/><rgbColor rgb="0000FFFF"/><rgbColor rgb="00000000"/><rgbColor rgb="00FFFFFF"/><rgbColor rgb="00123456"/><rgbColor rgb="0000FF00"/><rgbColor rgb="000000FF"/><rgbColor rgb="00ABCDEF"/></indexedColors></colors>"#;
+        let xfs = parse_cell_styles(&styles(own));
+        assert_eq!(xfs[1].style.color, Some(Rgb(0x12, 0x34, 0x56)), "the workbook's own palette");
+        assert_eq!(xfs[1].style.fill, Some(Rgb(0xAB, 0xCD, 0xEF)));
+        let rich = rich_shared_strings(r#"<sst><si><r><rPr><sz val="16"/></rPr><t>black</t></r><r><rPr><color indexed="10"/></rPr><t>red</t></r></si></sst>"#);
+        let runs = rich[0].as_ref().unwrap();
+        assert_eq!(runs[0].font.as_ref().unwrap().color, None, "no colour: the automatic one");
+        assert_eq!(runs[1].font.as_ref().unwrap().color, Some(Rgb(0xFF, 0, 0)));
     }
 
     #[test]
