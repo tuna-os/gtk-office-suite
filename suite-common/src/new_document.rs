@@ -27,12 +27,17 @@ pub fn register_option(app: &adw::Application) {
             eprintln!("{}: {e}", app.application_id().unwrap_or_default());
             return std::ops::ControlFlow::Break(glib::ExitCode::FAILURE);
         }
-        app.activate_action("new", None);
         if app.is_remote() {
-            std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS)
-        } else {
-            // Run as usual; its `activate` finds the window `new` made.
-            std::ops::ControlFlow::Continue(())
+            app.activate_action("new", None);
+            return std::ops::ControlFlow::Break(glib::ExitCode::SUCCESS);
         }
+        // This process is the app. `run` activates it next, which makes its
+        // first window (recovering a crashed session if there is one), and
+        // `new` follows once the loop runs, so it finds that window rather
+        // than racing it: a second activation would open a second window in
+        // an app that decides by `active_window`, which is not set yet.
+        let app = app.clone();
+        glib::idle_add_local_once(move || app.activate_action("new", None));
+        std::ops::ControlFlow::Continue(())
     });
 }

@@ -128,6 +128,27 @@ fn main() {
     // CLI / file-manager launches: `decks talk.pptx` opens the file, in the
     // window in front if that one is an untouched new deck and in a new
     // window otherwise.
+    // "New …" from the desktop file (#2837) reaches `app.new`, which comes
+    // here: one window per deck, so a new deck is a window of its own,
+    // never the one in front cleared. An untouched new deck already open
+    // is shown instead of a second, which is also what a cold
+    // `--new-document` finds once `activate` has made the first window.
+    let ws = windows.clone();
+    let new_win = gio::SimpleAction::new("new-window", None);
+    let app_weak = suite.app.downgrade();
+    new_win.connect_activate(move |_, _| {
+        let Some(app) = app_weak.upgrade() else { return };
+        if ws.borrow().is_empty() {
+            app.activate();
+        }
+        let pristine = ws.borrow().iter().rev().find(|w| w.is_pristine()).cloned();
+        match pristine {
+            Some(win) => win.present(),
+            None => new_window(&app, &ws).present(),
+        }
+    });
+    suite.app.add_action(&new_win);
+
     let ws = windows.clone();
     suite.app.connect_open(move |app, files, _hint| {
         let mut reuse = app.active_window().and_then(|active| {

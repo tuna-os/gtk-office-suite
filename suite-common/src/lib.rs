@@ -196,13 +196,16 @@ fn add_app_action(app: &adw::Application, name: &str, f: impl Fn(&adw::Applicati
 /// The suite's app actions: the File commands, preferences, about, help,
 /// the style toggle and quit.
 fn register_app_actions(app: &adw::Application, app_id: &str) {
-    // Also what the desktop file's "New …" action reaches, over D-Bus on a
-    // desktop that activates the app as a service (DBusActivatable), or
-    // through `--new-document`: either can arrive before any window exists,
-    // and each app's `new-document` acts on its window, so one is made
-    // first. `activate` is the app's own "show the window" path, recovery
-    // of a crashed session included.
+    // Also what the desktop file's "New …" action reaches (#2837), over
+    // D-Bus or through `--new-document`, possibly before any window exists.
+    // An app with a window per document (Tables, Decks) opens a window with
+    // its `new-window`; otherwise (Letters) `new-document` acts on the one
+    // window, so that is made first with the app's own `activate`.
     add_app_action(app, "new", |app| {
+        if app.lookup_action("new-window").is_some() {
+            app.activate_action("new-window", None);
+            return;
+        }
         if app.windows().is_empty() {
             app.activate();
         }
