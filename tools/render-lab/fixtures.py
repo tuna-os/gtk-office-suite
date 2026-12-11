@@ -873,10 +873,11 @@ def tables(img=None):
     # continuous on-screen grid, and compare.py cuts page 1 out of it from
     # the words both sides read once (#1936). Hence the zero-padded item
     # numbers: "Category" and "item" repeat on every row, and the row
-    # number beside "1"-"40" in the headings would repeat too.
+    # number beside "1"-"40" in the headings would repeat too. Column B
+    # keeps short numbers, or each padded one would be read twice on screen.
     for r in range(1, 41):
         ws.cell(r, 1, f"Category item {r:03d}")
-        ws.cell(r, 2, f"Subcategory detail {r:03d}")
+        ws.cell(r, 2, f"Subcategory detail {r}")
         ws.cell(r, 3, r * 100)
     ws.column_dimensions["A"].width = 45
     ws.column_dimensions["B"].width = 42
