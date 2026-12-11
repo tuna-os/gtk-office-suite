@@ -125,6 +125,17 @@ jobs:
             --out evidence --title "Feature verification: $JOURNEY" \
             --junit journeys-junit.xml
 
+      # The collector reports; the ledger validator is where a claim is
+      # admitted (#1809). A recording of a journey a verified capability
+      # cites must say passed, with no problems, at this run's revision.
+      # A missing clip is not an error (recordings are optional), and a
+      # receipt can only refuse a claim, never make one.
+      - name: Hold the capability ledger to the recordings
+        if: always()
+        run: |
+          python3 conformance/validate_capabilities.py \
+            --evidence evidence/evidence.json --evidence-revision "$GITHUB_SHA"
+
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v7.0.2
