@@ -5,4 +5,4 @@
 [submodule "lifafa/native/proton-unofficial-sdk"]
 	path = lifafa/native/proton-unofficial-sdk
 	url = https://github.com/tuna-os/proton-unofficial-sdk.git
-	branch = v0.1.4
+	branch = v0.1.5
