@@ -305,8 +305,8 @@
     "C": "amber"
   },
   "tables/real-air-safety-course-application-form-dhasc-fsc-fla": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-all-reservoir-panel-engineers-contact-list": {
