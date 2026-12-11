@@ -6,6 +6,8 @@ running application for each one.
 - [Letters](letters.md): word processor
 - [Tables](tables.md): spreadsheet
 - [Decks](decks.md): presentations
+- [Lifafa](lifafa.md): email
+- [Mandelbrot](mandelbrot.md): chat and calls
 
 > [!WARNING]
 > The suite is **pre-alpha** (see the [README](../../README.md#project-status)).

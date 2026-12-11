@@ -93,7 +93,8 @@ written to show features that work. Real-world files look worse (see
 **Every feature, with a screenshot of each:** the
 [feature overviews](docs/features/README.md) for
 [Letters](docs/features/letters.md), [Tables](docs/features/tables.md) and
-[Decks](docs/features/decks.md), captured the same way.
+[Decks](docs/features/decks.md), captured the same way. [Lifafa](docs/features/lifafa.md)
+and [Mandelbrot](docs/features/mandelbrot.md) have overviews too, without screenshots yet.
 
 ---
 
