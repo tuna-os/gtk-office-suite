@@ -212,8 +212,12 @@ const CELL_PAD_V: f64 = 2.0;
 /// underline and strikethrough, alignment, and wrapping within `width`.
 /// Pango attributes for each run of a rich-text cell that has a font of
 /// its own: the EWCO claim form's title is a bold line over a small italic
-/// version, one cell drawn as one font until runs were read.
-fn run_attributes(attrs: &pango::AttrList, runs: &[tables_core::sheet::TextRun], cell_font: &pango::FontDescription) {
+/// version, one cell drawn as one font until runs were read. Such a run
+/// states its whole font, so one with no colour is in the automatic text
+/// colour `auto`, not the cell's: Calc draws the black first line of the
+/// NBS CHIS template's notice above its red second line, where the cell's
+/// own font is red (#1337).
+fn run_attributes(attrs: &pango::AttrList, runs: &[tables_core::sheet::TextRun], cell_font: &pango::FontDescription, auto: Option<(f64, f64, f64)>) {
     let mut start = 0u32;
     for run in runs {
         let end = start + run.text.len() as u32;
@@ -235,8 +239,7 @@ fn run_attributes(attrs: &pango::AttrList, runs: &[tables_core::sheet::TextRun],
             ranged(pango::AttrFontDesc::new(&font).into());
             ranged(pango::AttrInt::new_underline(if f.underline { pango::Underline::Single } else { pango::Underline::None }).into());
             ranged(pango::AttrInt::new_strikethrough(f.strikethrough).into());
-            if let Some(color) = f.color {
-                let (r, g, b) = color.to_f64();
+            if let Some((r, g, b)) = f.color.map(|c| c.to_f64()).or(auto) {
                 let c16 = |v: f64| (v * 65535.0).round() as u16;
                 ranged(pango::AttrColor::new_foreground(c16(r), c16(g), c16(b)).into());
             }
@@ -245,7 +248,9 @@ fn run_attributes(attrs: &pango::AttrList, runs: &[tables_core::sheet::TextRun],
     }
 }
 
-fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str, width: f64) -> pango::Layout {
+/// `auto` is the automatic text colour, for runs with a font but no colour
+/// of their own; `None` where only the layout's size matters.
+fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str, width: f64, auto: Option<(f64, f64, f64)>) -> pango::Layout {
     use tables_core::style::HAlign;
     let style = &sheet.styles[r][c];
     let layout = text_layout(cr);
@@ -268,7 +273,7 @@ fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str,
         attrs.insert(pango::AttrInt::new_strikethrough(true));
     }
     if let Some(runs) = sheet.rich_runs(r, c, text) {
-        run_attributes(&attrs, runs, &font);
+        run_attributes(&attrs, runs, &font, auto);
     }
     layout.set_attributes(Some(&attrs));
     layout.set_text(text);
@@ -327,12 +332,13 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
     let (red, green, blue) = link.unwrap_or_else(|| style.color.map_or(color, |c| c.to_f64()));
     cr.set_source_rgb(red, green, blue);
     let formatted = sheet.formats[r][c].format(val);
-    let mut layout = cell_layout(cr, sheet, r, c, &formatted, cw);
+    let auto = Some(link.unwrap_or(color));
+    let mut layout = cell_layout(cr, sheet, r, c, &formatted, cw, auto);
     // A number that doesn't fit is never truncated: a clipped "1,234,56…"
     // reads as a different number. Calc shows ### instead (Excel fills the
     // cell with #; Calc's form is the reference here).
     if sheet.aligns_right(r, c) && !style.wrap && layout.is_ellipsized() {
-        layout = cell_layout(cr, sheet, r, c, "###", cw);
+        layout = cell_layout(cr, sheet, r, c, "###", cw, auto);
     }
     // Text that doesn't fit is cut at the cell's edge, as Calc and Excel
     // cut it, not ended with "…": the ellipsis took the place of the last
@@ -416,7 +422,7 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                 None => sheet.col_width(c),
             };
             let text = sheet.formats[r][c].format(sheet.cell(r, c));
-            let layout = cell_layout(&cr, sheet, r, c, &text, width);
+            let layout = cell_layout(&cr, sheet, r, c, &text, width, None);
             // A row at the sheet's own default grows by the grown row's
             // padding only for text that wraps onto more lines: that
             // padding would make every one-line row taller than Calc draws
@@ -994,6 +1000,27 @@ pub fn render_page_png(
 
 #[cfg(test)]
 mod tests {
+    /// A run with a font of its own but no colour is in the automatic
+    /// colour, not left to the cell's (#1337); a run with no font of its own
+    /// gets no attributes, and one with a colour keeps it.
+    #[test]
+    fn a_run_without_a_colour_of_its_own_is_in_the_automatic_colour() {
+        use tables_core::sheet::{RunFont, TextRun};
+        let runs = [
+            TextRun { text: "black ".into(), font: Some(RunFont { size: Some(16.0), ..RunFont::default() }) },
+            TextRun { text: "cell ".into(), font: None },
+            TextRun { text: "red".into(), font: Some(RunFont { color: tables_core::style::Rgb::from_hex("FF0000"), ..RunFont::default() }) },
+        ];
+        let attrs = pango::AttrList::new();
+        run_attributes(&attrs, &runs, &pango::FontDescription::from_string("Sans 10"), Some((0.0, 0.0, 0.0)));
+        let colours: Vec<(u32, u32, u16)> = attrs
+            .attributes()
+            .into_iter()
+            .filter_map(|a| a.downcast_ref::<pango::AttrColor>().map(|c| (a.start_index(), a.end_index(), c.color().red())))
+            .collect();
+        assert_eq!(colours, [(0, 6, 0), (11, 14, 65535)]);
+    }
+
     /// An optimal-height row is fitted once, on open: a height set by hand
     /// afterwards survives the next fit.
     #[test]
