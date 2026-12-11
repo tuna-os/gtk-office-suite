@@ -34,9 +34,8 @@ one citizen of the desktop, in the order to build them.
 | Recent files list, remote locations staged and uploaded, dark mode, window geometry | `suite-common-core::recent`, `suite-common::locations` |
 | Live collaboration designed around Matrix | `suite-collab`, `collab/` (RFC-0005) |
 
-Not there yet, anywhere: a GNOME Shell search provider, document thumbnails in
-Files, desktop actions ("New Document"), a shared account, any hand-off between
-the office apps and chat, a shared contact picker in the office apps.
+This table is the starting point the plan was written against; the
+[Status](#status) section below is what exists now.
 
 ## A. Hand-offs between the apps
 
@@ -101,16 +100,17 @@ the office apps and chat, a shared contact picker in the office apps.
 
 ## Status
 
-As of 2026-11-10, checked against the tree (not against what was intended).
+As of 2026-12-11, checked against the tree (not against what was intended).
+Re-date this line whenever the table is checked again, so its age shows.
 
 | Item | State | Evidence or what is missing |
 |---|---|---|
-| Foundations | done | Lifafa on the shared toolkit (#1960), Mandelbrot built in CI (#1961); Lifafa builds without the `relm4` crate (#2101-#2110: no macro views left, the runtime is vendored under `lifafa/src/relm`). `lifafa-core` extraction and the shared chrome (C1) are still open (#2025). Moving their publishing, issues and upstream tracking here from tuna-os/lifafa and tuna-os/mandelbrot, before those are archived: [CUTOVER-LIFAFA-MANDELBROT.md](CUTOVER-LIFAFA-MANDELBROT.md). |
+| Foundations | done | Lifafa on the shared toolkit (#1960), Mandelbrot built in CI (#1961); Lifafa builds without the `relm4` crate (#2101-#2110: no macro views left, the runtime is vendored under `lifafa/src/relm`). `lifafa-core` extraction and the shared chrome (C1) are still open (#2025). Lifafa's upstream sync runs weekly here (`lifafa-upstream-sync.yml`). Publishing, issues and archiving the standalone repositories: [CUTOVER-LIFAFA-MANDELBROT.md](CUTOVER-LIFAFA-MANDELBROT.md), the one place the cutover is tracked. |
 | A3, A4 | partial | Mandelbrot has `open-room(target)`, `start-call(target)` (#2111) and `share-file(path, room)` (#2124) actions over a GTK-free, tested `hand_off` contract (`ShareRequest` included). `share-file` selects the named room, or uses the open one, and the composer's own preview asks the person to confirm before anything is sent. `mandelbrot/tests/e2e/run-gui-handoff.sh` drives `open-room` and `share-file` with `gapplication` against the real app (written, not yet run in CI). Missing: a room picker when no room is named and none is open, rooms in another account, and the callers ("Share to Room…" and a Call button) in the office apps and Lifafa. |
 | A8 | partial | The `matrix:` handler and `x-scheme-handler/mailto` / `mid` registrations exist (`mandelbrot/data/*.desktop.in.in`, `lifafa/data/co.hyprlab.Hylki.desktop`). The office apps register no URI schemes, and Letters has no Matrix chips. |
 | B3 | partial | Lifafa has `Actions=new-message`. The office apps and Mandelbrot have no desktop actions, and there are no `xdg-templates`. |
 | B4 | partial | `GNotification` in `lifafa/src/desktop/notify.rs` and Mandelbrot's `session/notifications`. No shared notification module, no Do Not Disturb handling across the suite. |
-| B5 | partial | Lifafa has a "Run in background" setting (`lifafa/src/ui/preferences`). No Background portal request in any app. |
+| B5 | partial | Lifafa asks the Background portal (`RequestBackground`, with autostart) when "Run in background" is switched on in its preferences or an account is added, and sets the status line shown in Background Apps (`lifafa/src/desktop/background.rs`). No test drives the portal, so this is unproven on a real desktop. Mandelbrot makes no request; the office apps make none, as planned. |
 | B6 | mostly the toolkit | No app forces a scheme until the person toggles dark mode (`suite-common` only sets `ForceDark`/`ForceLight` then, and restores the saved choice at startup), so `adw::StyleManager` follows the desktop's colour scheme, accent and high contrast; GTK follows the desktop's text scale (`gtk-xft-dpi`) and animation setting itself. Lifafa adds its own size override (`lifafa/src/desktop/text_scale.rs`, off at 100%). Not covered by any journey: no test changes the desktop setting and watches an app follow. |
 | B8 | partial | The office apps declare their file types, Lifafa `mailto:` and `message/rfc822`, Mandelbrot `x-scheme-handler/matrix`. Nothing offers the default through the standard prompts. |
 | B9 | partial | Lifafa has a Nautilus extension (`lifafa/src/desktop/nautilus_ext.rs`); it is not generalised to the suite. |
