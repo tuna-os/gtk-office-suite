@@ -27,8 +27,12 @@ on:
         required: false
         default: ''
 
+# `labeled` fires for every label, and the hive adds and removes stage labels
+# all day. Only `verify-video` starts a recording; any other label skips every
+# job (no runner) and gets a group of its own, so it cannot cancel a recording
+# in progress for the same pull request. Same pattern as ratchet.yml.
 concurrency:
-  group: feature-verification-${{ github.event.pull_request.number || github.ref }}
+  group: feature-verification-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'verify-video' && format('-other-label-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -44,7 +48,8 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
-       contains(github.event.pull_request.labels.*.name, 'verify-video'))
+       contains(github.event.pull_request.labels.*.name, 'verify-video') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'verify-video'))
     runs-on: ubuntu-24.04
     # Read only. This job used to build the image from the pull request's
     # own Containerfile and push it to the shared `:main` tag when that tag

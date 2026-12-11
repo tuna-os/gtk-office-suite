@@ -14,9 +14,15 @@ or filtered job leaves a required check pending, or counts as passing).
 
 A path is *inert* — it cannot change anything the heavy lanes judge — when it is:
 
-  - under `lifafa/` or `mandelbrot/`: their own workspaces and lock files, built
-    and tested by lifafa.yml and mandelbrot.yml; the root workspace excludes
-    them (Cargo.toml `exclude`) and nothing here links them;
+  - under `lifafa/`, `mandelbrot/`, `collab/`, `tools/collab-spike/` or
+    `tools/crdt-spike/`: their own workspaces and lock files, built and tested
+    by lifafa.yml, mandelbrot.yml, collab-apps.yml and collab-spike.yml; the
+    root workspace excludes them (Cargo.toml `exclude`) and nothing the heavy
+    lanes build links them (letters-core's two-instance test runs collabd only
+    under the `collab` feature, which the `test` job never enables for
+    letters-core). A one-line bump of collab/headless/Cargo.lock (#2633) ran
+    the 32-minute GUI journeys, nextest and three Flatpak builds, all giving
+    main's result;
   - under `.github/`, except the two workflows that run the heavy lanes
     (a workflow change is tested by the python lane, which stays on);
   - `renovate.json` or `codecov.yml`;
@@ -66,7 +72,7 @@ sys.path.insert(0, str(REPO_ROOT / "tools" / "render-lab"))
 import real_scope  # noqa: E402  (the same manifest walk render-real.yml scopes with)
 
 APPS = real_scope.APPS
-OTHER_WORKSPACES = ("lifafa/", "mandelbrot/")
+OTHER_WORKSPACES = ("lifafa/", "mandelbrot/", "collab/", "tools/collab-spike/", "tools/crdt-spike/")
 # The workflows whose heavy lanes this scopes: editing one is not inert.
 HEAVY_WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/gui-tests.yml")
 INERT_FILES = ("renovate.json", "codecov.yml")

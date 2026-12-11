@@ -57,7 +57,9 @@ on:
   push:
     # main too: this workflow first ran on main 7 hours after the merge, and every
     # build job failed on a stale lockfile that Renovate's bumps had broken.
-    branches: [main, spike/collab, 'spike/collab-*']
+    # main only: no spike/collab* branch exists any more, and a pull request
+    # branch is covered by the pull_request trigger.
+    branches: [main]
     paths:
       - 'tools/collab-spike/**'
       - 'docs/collab-spec/**'
@@ -86,10 +88,13 @@ on:
         type: boolean
         default: false
 
-# A newer push to the same ref supersedes the queued or running one.
+# A newer push to the same pull request supersedes the queued or running one.
+# Main, the schedule and a dispatch always finish: unconditional cancelling
+# let a push to main cancel the weekly scheduled run on the same ref
+# (the iso-builder#185 / branding#45 pattern).
 concurrency:
-  group: collab-spike-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

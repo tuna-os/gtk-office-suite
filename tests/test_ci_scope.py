@@ -40,6 +40,8 @@ def repo_with(files):
 class WhatIsInert(unittest.TestCase):
     def test_other_workspaces_and_unrelated_workflows_are_inert(self):
         for path in ("lifafa/src/lib.rs", "mandelbrot/Cargo.lock", "renovate.json",
+                     "collab/headless/Cargo.lock", "collab/collabd/src/main.rs",
+                     "tools/collab-spike/Cargo.lock", "tools/crdt-spike/Cargo.toml",
                      ".github/workflows/publish-flatpak.yml", ".github/workflows/actions.lock"):
             self.assertTrue(ci_scope.is_inert(path), path)
 
@@ -123,6 +125,7 @@ class WhichFlatpaksCanChange(unittest.TestCase):
     def test_inert_paths_add_nothing(self):
         self.assertEqual(ci_scope.apps_reached(["lifafa/src/x.rs", "decks/src/a.rs"]), ["decks"])
         self.assertEqual(ci_scope.apps_reached(["lifafa/src/x.rs"]), [])
+        self.assertEqual(ci_scope.apps_reached(["collab/headless/Cargo.lock"]), [])
 
 
 def steps(workflow, job):
