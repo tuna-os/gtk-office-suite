@@ -256,6 +256,11 @@ IDs are referenced by the epic's child issues.
   bridge of the account (provisioning address set by the user, or listed by
   Beeper). Otherwise a room's admin could make the room the user's direct
   chat with another member (#2803).
+* The Bridges page lists every bot that the bridge info of some room names,
+  so a listed bridge can be anybody's account. A bot command that carries a
+  secret (`login-matrix` with an access token of the account) is sent only
+  to a managed bridge of the account, and only such a bridge has the
+  *Double Puppeting…* row (`commands::may_send`, #2864).
 
 ## 6. Testing
 
