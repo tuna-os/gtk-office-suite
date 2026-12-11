@@ -1,9 +1,17 @@
 [Desktop Entry]
 Name=Decks
+GenericName=Presentation
 Comment=Presentations — TunaOS office suite
 Exec=decks %U
 Icon=org.tunaos.decks
 Terminal=false
 Type=Application
-Categories=Office;
+Categories=Office;Presentation;
+Keywords=Presentation;Slides;Slideshow;Deck;Impress;pptx;odp;
 MimeType=application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.oasis.opendocument.presentation;
+StartupNotify=true
+Actions=new;
+
+[Desktop Action new]
+Name=New Presentation
+Exec=decks --new-document

@@ -259,6 +259,42 @@ class LettersOpenedTextIsDrawnSmoke(LettersTextIsDrawnMixin, BaseGUITestCase):
         print(f"page ink: {ink}", flush=True)
 
 
+class LettersNewDocumentLauncherSmoke(BaseGUITestCase):
+    """#2837: the desktop file's "New Document" action runs
+    `letters --new-document`. With Letters closed it starts with an empty
+    document rather than the start page; with Letters open, the running
+    instance opens one and the second process exits."""
+
+    app_name = "letters"
+
+    def setUp(self):
+        self.isolate_autosave_state()
+        if self._testMethodName == "test_a_running_letters_opens_another_document":
+            d = self.temp_dir(prefix="letters-new-doc-")
+            self._doc = os.path.join(d, "agenda.txt")
+            with open(self._doc, "w") as f:
+                f.write("Agenda\n")
+            self.launch_args = [self._doc]
+        else:
+            self.launch_args = ["--new-document"]
+        super().setUp()
+
+    def test_a_closed_letters_starts_with_a_new_document(self):
+        # The page view exists only inside a document's tab: the start page
+        # has none.
+        self.wait_for_node(name="Print Layout", roleName="text")
+
+    def test_a_running_letters_opens_another_document(self):
+        import subprocess
+        self.wait_for_node(roleName="frame", name="agenda.txt — Letters")
+        env = {**os.environ, "GDK_BACKEND": "x11", **self.launch_env}
+        second = subprocess.run([self.bin_path, "--new-document"], env=env,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.wait_for_node(roleName="frame", name="Untitled Document — Letters")
+        self.assertIsNone(self.process.poll(), "the running Letters exited")
+
+
 class LettersRecentDocumentsMixin:
     """ADR 0017: a document opened from the command line, not through a
     file chooser, reaches the desktop's recent list

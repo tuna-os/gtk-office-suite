@@ -33,6 +33,7 @@ pub mod online_accounts;
 pub mod page_setup;
 pub mod menus;
 pub mod recent_files;
+pub mod new_document;
 pub use recent_files::{clear_recent_files, get_recent_files, push_recent_file};
 pub use suite_common_core::{actions, palette, format, undo, events, string_pool, units, props, style, search, print, atomic_save, autosave, interop, carry, recent, templates, session, report};
 
@@ -118,6 +119,7 @@ impl SuiteApp {
 
         register_app_actions(&app, app_id);
         register_accels_and_labels(&app);
+        new_document::register_option(&app);
 
         SuiteApp { app }
     }
@@ -194,7 +196,18 @@ fn add_app_action(app: &adw::Application, name: &str, f: impl Fn(&adw::Applicati
 /// The suite's app actions: the File commands, preferences, about, help,
 /// the style toggle and quit.
 fn register_app_actions(app: &adw::Application, app_id: &str) {
-    add_app_action(app, "new", |app| app.activate_action("new-document", None));
+    // Also what the desktop file's "New …" action reaches, over D-Bus on a
+    // desktop that activates the app as a service (DBusActivatable), or
+    // through `--new-document`: either can arrive before any window exists,
+    // and each app's `new-document` acts on its window, so one is made
+    // first. `activate` is the app's own "show the window" path, recovery
+    // of a crashed session included.
+    add_app_action(app, "new", |app| {
+        if app.windows().is_empty() {
+            app.activate();
+        }
+        app.activate_action("new-document", None);
+    });
     add_app_action(app, "open", |app| app.activate_action("open-file", None));
     add_app_action(app, "save", |app| app.activate_action("save-file", None));
     add_app_action(app, "save-as", |app| app.activate_action("save-file-as", None));
