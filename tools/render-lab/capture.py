@@ -343,7 +343,10 @@ def app_argv(app, doc):
 # LibreOffice's row heights and column splits on real documents, so a
 # page-for-page comparison there scored 10 real documents worse (#1619);
 # they keep the single used-range image until the model catches up.
-PAGED_DUMP = {"tables/paginated"}
+# tables/paginated-columns prints its three wide columns down then across
+# (#2829): scored as one continuous grid against Calc's first page it can
+# only be red, so it is compared page for page, which is what it tests.
+PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
 
 
 def tier_a(app, doc, dest, env, paged=False):

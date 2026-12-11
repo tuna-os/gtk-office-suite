@@ -498,8 +498,8 @@
     "B": "green"
   },
   "tables/paginated-columns": {
-    "A": "red",
-    "B": "red",
+    "A": "green",
+    "B": "green",
     "C": "red"
   },
   "tables/pivot-crosstab": {
