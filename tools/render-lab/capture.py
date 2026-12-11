@@ -200,12 +200,72 @@ def locate(template_path, screen_path, size=None, hint=None):
 GTK_ICON_RACE = "object_ref: assertion '!object_already_finalized' failed"
 
 
+# The fix for that race: the GUI test image (the render lab's base) carries
+# a GTK built with tests/gui/container/gtk-icon-cache-race.patch and writes
+# its name here (#2226, #2237). Every Decks `green -> missing` on main
+# (#1673: runs 39006881687, 39011012669, 39014086725, 39395587288) predates
+# it; with it, no capture has come back empty since.
+GTK_PATCHES = "/etc/gtk-office-suite/gtk-patches"
+GTK_ICON_RACE_PATCH = "gtk-icon-cache-race"
+
+
+def check_gtk_patched(path=GTK_PATCHES, required=None):
+    """Whether the GTK the apps load carries the icon cache race fix.
+    Without it a random fixture loses its capture now and then (#1673), so
+    under CI (GITHUB_ACTIONS, passed in by run.sh) that is an error before
+    anything is captured, not a flake to retry. A local image without the
+    patch only gets a warning: its captures are still worth having."""
+    if required is None:
+        required = os.environ.get("GITHUB_ACTIONS") == "true"
+    try:
+        with open(path) as f:
+            if GTK_ICON_RACE_PATCH in f.read():
+                return True
+    except OSError:
+        pass
+    msg = (
+        f"this image's GTK lacks {GTK_ICON_RACE_PATCH}.patch ({path}); captures will be lost "
+        "to GTK's icon cache race (#2226, #1673). Build on the GUI test image (tests/gui/container)."
+    )
+    if required:
+        print(f"::error::render-lab: {msg}")
+        sys.exit(2)
+    print(f"render-lab: warning: {msg}", file=sys.stderr)
+    return False
+
+
 # A capture that produced nothing is run again, up to this many extra times.
-# The icon cache race above is the known cause, but the same fixtures were
-# lost (`green -> missing`, #1673) on runs whose log did not carry its
-# signature, so any empty capture is retried: the ratchet still fails a
-# fixture that stays empty, and every attempt's log is kept.
+# The icon cache race above was the cause; the retry is the safety net
+# behind the patched GTK, not the fix. Every empty attempt is announced
+# (a GitHub warning, with the app's exit and the end of its log) so a
+# capture the net catches is visible in the run, not absorbed silently.
+# The ratchet still fails a fixture that stays empty, and every attempt's
+# log is kept.
 EMPTY_CAPTURE_RETRIES = 2
+# How much of an empty attempt's log goes into the job log. The artifacts
+# that hold the whole log expire after 14 days; #1673's first losses could
+# not be diagnosed afterwards because the job log said only "A=0".
+LOG_TAIL_LINES = 15
+# Empty attempts this process has seen: [retried, stayed empty].
+EMPTY_CAPTURES = [0, 0]
+
+
+def describe_exit(returncode, timed_out=False):
+    """How the app's process ended, for its capture log."""
+    if timed_out:
+        return f"did not quit within {TIMEOUT}s"
+    if returncode is None:
+        return "was still running"
+    if returncode < 0:
+        try:
+            return f"was killed by {signal.Signals(-returncode).name}"
+        except ValueError:
+            return f"was killed by signal {-returncode}"
+    return f"exited with status {returncode}"
+
+
+def log_tail(text, lines=LOG_TAIL_LINES):
+    return "\n".join(f"    | {line}" for line in text.rstrip("\n").splitlines()[-lines:])
 
 
 def retry_gtk_icon_race(run, log_path):
@@ -215,19 +275,27 @@ def retry_gtk_icon_race(run, log_path):
     cache race (#1648) is also kept as <log>.race. A capture that stays empty
     still counts as missing."""
     n = run()
-    for attempt in range(1, EMPTY_CAPTURE_RETRIES + 1):
+    for attempt in range(1, EMPTY_CAPTURE_RETRIES + 2):
         if n:
             return n
         try:
             with open(log_path, errors="replace") as f:
-                raced = GTK_ICON_RACE in f.read()
+                text = f.read()
         except OSError:
             return n
+        raced = GTK_ICON_RACE in text
+        why = "GTK icon cache race (#1648)" if raced else "no capture"
+        if attempt > EMPTY_CAPTURE_RETRIES:
+            EMPTY_CAPTURES[1] += 1
+            print(f"render-lab: {log_path}: {why}; still empty after {EMPTY_CAPTURE_RETRIES} retries\n{log_tail(text)}", file=sys.stderr)
+            return n
+        EMPTY_CAPTURES[0] += 1
         if raced:
             shutil.copyfile(log_path, log_path + ".race")
         os.replace(log_path, f"{log_path}.attempt{attempt}")
-        why = "GTK icon cache race (#1648)" if raced else "no capture"
-        print(f"render-lab: {log_path}: {why}; running it again ({attempt}/{EMPTY_CAPTURE_RETRIES})", file=sys.stderr)
+        # A workflow command on stdout: the run's summary lists it.
+        print(f"::warning::render-lab: {log_path}: {why}; running it again ({attempt}/{EMPTY_CAPTURE_RETRIES})", flush=True)
+        print(f"render-lab: {log_path}.attempt{attempt} ends:\n{log_tail(text)}", file=sys.stderr, flush=True)
         n = run()
     return n
 
@@ -300,15 +368,23 @@ def tier_a(app, doc, dest, env, paged=False):
         e["GTK_OFFICE_RENDER_PAGES"] = "1"
     with open(os.path.join(dest, "A.log"), "w") as log:
         p = start(app_argv(app, doc), e, log)
+        timed_out = False
         try:
             p.wait(TIMEOUT)
         except subprocess.TimeoutExpired:
+            timed_out = True
             log.write("render-lab: timed out\n")
         finally:
             stop(p)
             stop(xvfb)
+    n = len(glob.glob(os.path.join(dest, "A-*.png")))
+    if not n:
+        # Say how the app ended: a crash (a signal), a quit without a
+        # dump, or a hang read the same from "A=0" alone.
+        with open(os.path.join(dest, "A.log"), "a") as log:
+            log.write(f"render-lab: no A-*.png; the app {describe_exit(p.returncode, timed_out)}\n")
     rasterize_print(dest)
-    return len(glob.glob(os.path.join(dest, "A-*.png")))
+    return n
 
 
 def rasterize_print(dest):
@@ -353,10 +429,11 @@ def tier_b(app, doc, dest, env, browser):
             p = start(app_argv(app, doc), e, log)
             geom_path = os.path.join(gdir, "geom.json")
             deadline = time.time() + TIMEOUT
-            while not os.path.exists(geom_path) and time.time() < deadline:
+            # An app that died is not waited on for the rest of TIMEOUT.
+            while not os.path.exists(geom_path) and time.time() < deadline and p.poll() is None:
                 time.sleep(0.5)
             if not os.path.exists(geom_path):
-                log.write("render-lab: app never wrote geom.json\n")
+                log.write(f"render-lab: app never wrote geom.json; it {describe_exit(p.poll())}\n")
                 return 0
             time.sleep(1.5)  # let the last frame reach the browser
             full = os.path.join(dest, "B-full.png")
@@ -420,6 +497,7 @@ def main():
     ap.add_argument("--tier", action="append", choices=["A", "B"])
     args = ap.parse_args()
     tiers = args.tier or ["A", "B"]
+    check_gtk_patched()
 
     manifest = json.load(open(os.path.join(args.fixtures, "manifest.json")))
     home = tempfile.mkdtemp(prefix="render-lab-home-")
@@ -448,7 +526,10 @@ def main():
             res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
         if "B" in tiers:
             res.append(f"B={retry_gtk_icon_race(lambda: tier_b(fx['app'], doc, dest, env, browser), os.path.join(dest, 'B.log'))}")
-        print(f"cap {fx['app']}/{fx['feature']}: {' '.join(res)} page(s)")
+        print(f"cap {fx['app']}/{fx['feature']}: {' '.join(res)} page(s)", flush=True)
+
+    retried, lost = EMPTY_CAPTURES
+    print(f"render-lab: {retried} empty capture attempt(s) run again, {lost} capture(s) still empty")
 
     if browser:
         browser.close()
