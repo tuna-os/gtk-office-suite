@@ -658,6 +658,9 @@ mod imp {
                 SessionIntent::ShowRoomCall(room_uri) => {
                     self.show_room_call(&room_uri);
                 }
+                SessionIntent::CreateRoom => {
+                    self.create_room();
+                }
             }
         }
 

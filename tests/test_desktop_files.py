@@ -35,10 +35,7 @@ DBUS_EXCEPTIONS = {
     "lifafa": 2538,
 }
 # Apps with no desktop actions yet.
-ACTION_EXCEPTIONS = {
-    # "New Room" needs an app-level action in Mandelbrot first.
-    "mandelbrot": 2837,
-}
+ACTION_EXCEPTIONS: dict[str, int] = {}
 NEW_ACTION_NAMES = {"letters": "New Document", "tables": "New Spreadsheet", "decks": "New Presentation"}
 
 
@@ -107,6 +104,17 @@ class DesktopFileStandard(unittest.TestCase):
                 main_exec = parser["Desktop Entry"]["Exec"]
                 self.assertEqual(section["Exec"].split()[0], main_exec.split()[0],
                                  "the action runs a different binary from the app")
+
+    def test_mandelbrots_new_room_action_exists(self):
+        # Mandelbrot is DBusActivatable, so the launcher calls `app.new-room`
+        # over ActivateAction rather than running the Exec line.
+        parser = entry("mandelbrot")
+        self.assertEqual(parser["Desktop Entry"]["Actions"], "new-room;")
+        self.assertEqual(parser["Desktop Action new-room"]["Name"], "New Room")
+        with open(os.path.join(ROOT, "mandelbrot/src/intent.rs"), encoding="utf-8") as f:
+            self.assertIn('CREATE_ROOM_APP_ACTION_NAME: &str = "app.new-room"', f.read())
+        with open(os.path.join(ROOT, "mandelbrot/src/application.rs"), encoding="utf-8") as f:
+            self.assertIn("gio::ActionEntry::builder(SessionIntent::CREATE_ROOM_ACTION_NAME)", f.read())
 
     def test_the_office_apps_name_a_specific_category(self):
         expected = {"letters": "WordProcessor", "tables": "Spreadsheet", "decks": "Presentation"}
