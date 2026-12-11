@@ -36,6 +36,7 @@ if [ -z "${RENDER_LAB:-}" ]; then
         -e RENDER_LAB_SKIP_BUILD="${RENDER_LAB_SKIP_BUILD:-}" \
         -e RENDER_LAB_CORPUS="${RENDER_LAB_CORPUS:-}" \
         -e RENDER_LAB_CORPUS_CACHE="${RENDER_LAB_CORPUS_CACHE:+/workspace/$(realpath --relative-to="$REPO" "${RENDER_LAB_CORPUS_CACHE}")}" \
+        -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
         -w /workspace "$IMAGE" tools/render-lab/run.sh "$@"
 fi
 
