@@ -22,6 +22,13 @@ Files the crates embed from outside their own directories with
 `include_str!` or `include_bytes!` (suite-common's About reads the office
 apps' metainfo from `../../flatpak/`) are copied to the same place relative
 to the tree, so those paths resolve in the copy as they do in the suite.
+
+The suite's shared settings schema, `org.tunaos.suite` (the welcome's
+"shown" flag among them), is copied in too, and the app module of the
+Flatpak manifest installs and compiles it as Letters, Tables and Decks do.
+Without it the welcome Lifafa calls is silent in the Flatpak (#2848). The
+manifest is upstream's file, but this edits the throwaway copy only, so
+it is no new upstream touchpoint.
 """
 
 import re
@@ -31,6 +38,14 @@ import tomllib
 from pathlib import Path
 
 CRATES = ("suite-common", "suite-common-core")
+SUITE_SCHEMA = Path("flatpak/org.tunaos.suite.gschema.xml")
+FLATPAK_MANIFEST = "co.hyprlab.Hylki.yml"
+# The app module's binary install, which the schema lines follow.
+APP_INSTALL = "      - install -Dm755 target/release/hylki /app/bin/hylki\n"
+SCHEMA_LINES = (
+    f"      - install -Dm644 {SUITE_SCHEMA} /app/share/glib-2.0/schemas/{SUITE_SCHEMA.name}\n"
+    "      - glib-compile-schemas /app/share/glib-2.0/schemas/\n"
+)
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)')
 
 
@@ -119,6 +134,25 @@ def bring_out_of_crate_includes(suite: Path, tree: Path) -> list[Path]:
     return copied
 
 
+def install_suite_schema(suite: Path, tree: Path) -> None:
+    """Copy the shared schema into the tree and have the Flatpak install it."""
+    source = suite / SUITE_SCHEMA
+    if not source.is_file():
+        fail(f"{source}: not found")
+    dest = tree / SUITE_SCHEMA
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, dest)
+    manifest = tree / FLATPAK_MANIFEST
+    if not manifest.is_file():
+        fail(f"{manifest}: not found")
+    text = manifest.read_text()
+    if SCHEMA_LINES in text:
+        return
+    if text.count(APP_INSTALL) != 1:
+        fail(f"{manifest}: expected one `{APP_INSTALL.strip()}` to install the schema after")
+    manifest.write_text(text.replace(APP_INSTALL, APP_INSTALL + SCHEMA_LINES))
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         fail("usage: with-suite-common.py <lifafa tree>")
@@ -140,6 +174,7 @@ def main() -> None:
         shutil.copytree(source, dest, ignore=shutil.ignore_patterns("target"))
         inline_workspace_deps(dest / "Cargo.toml", workspace_deps, workspace_lints)
     bring_out_of_crate_includes(suite.resolve(), tree)
+    install_suite_schema(suite, tree)
 
     manifest = tree / "Cargo.toml"
     text = manifest.read_text()

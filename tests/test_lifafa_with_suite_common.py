@@ -26,6 +26,7 @@ class WithSuiteCommonTest(unittest.TestCase):
         shutil.copy(ROOT / "Cargo.toml", self.dir / "Cargo.toml")
         (self.dir / "lifafa").mkdir()
         shutil.copy(ROOT / "lifafa" / "Cargo.toml", self.dir / "lifafa" / "Cargo.toml")
+        shutil.copy(ROOT / "lifafa" / "co.hyprlab.Hylki.yml", self.dir / "lifafa" / "co.hyprlab.Hylki.yml")
         for crate in ("suite-common", "suite-common-core"):
             shutil.copytree(ROOT / crate, self.dir / crate, ignore=shutil.ignore_patterns("target"))
         shutil.copytree(ROOT / "flatpak", self.dir / "flatpak")
@@ -95,6 +96,35 @@ class WithSuiteCommonTest(unittest.TestCase):
             name = f"org.tunaos.{app}.metainfo.xml"
             self.assertEqual((self.tree / "flatpak" / name).read_bytes(),
                              (ROOT / "flatpak" / name).read_bytes())
+
+    def test_the_flatpak_installs_the_suite_schema(self):
+        """The welcome Lifafa calls reads org.tunaos.suite; without the schema
+        it is silent (#2848)."""
+        self.assertEqual(self.run_script().returncode, 0)
+        schema = "flatpak/org.tunaos.suite.gschema.xml"
+        self.assertEqual((self.tree / schema).read_bytes(), (ROOT / schema).read_bytes())
+        text = (self.tree / "co.hyprlab.Hylki.yml").read_text()
+        app = text.split("  - name: hylki\n", 1)[1].split("\n  - name: ", 1)[0]
+        self.assertIn(f"- install -Dm644 {schema} /app/share/glib-2.0/schemas/org.tunaos.suite.gschema.xml", app)
+        self.assertIn("- glib-compile-schemas /app/share/glib-2.0/schemas/", app)
+        # A second run (a rebuilt checkout) does not add the lines twice.
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual((self.tree / "co.hyprlab.Hylki.yml").read_text(), text)
+
+    def test_the_schema_is_installed_after_the_app_binary(self):
+        """After the line fork/rebrand.sh rewrites to its CARGO_TARGET_DIR
+        form, so its anchor (the line's start) is unchanged."""
+        self.assertEqual(self.run_script().returncode, 0)
+        text = (self.tree / "co.hyprlab.Hylki.yml").read_text()
+        install = text.index("- install -Dm755 target/release/hylki /app/bin/hylki")
+        self.assertLess(install, text.index("org.tunaos.suite.gschema.xml /app/share/glib-2.0"))
+
+    def test_refuses_a_manifest_it_cannot_place_the_schema_in(self):
+        manifest = self.tree / "co.hyprlab.Hylki.yml"
+        manifest.write_text(manifest.read_text().replace("target/release/hylki /app/bin/hylki", "elsewhere"))
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("co.hyprlab.Hylki.yml", result.stderr)
 
     def test_refuses_an_embedded_file_that_is_missing(self):
         (self.dir / "flatpak" / "org.tunaos.tables.metainfo.xml").unlink()

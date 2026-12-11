@@ -31,7 +31,7 @@ choosing Lifafa as the app.
 | `touchpoints.txt`, `check-touchpoints.sh` | The upstream files the fork modifies, and the check that keeps that list honest |
 | `flatpak-repo.sh`, `flatpak-repo.asc` | Adds a release to the signed Flatpak repository, and the key it is signed with |
 | `sync-upstream.sh`, `UPSTREAM_BASE` | Applies upstream Hylki's changes to `lifafa/`, and the upstream commit last applied |
-| `with-suite-common.py` | Copies the suite's shared crates into a build tree, for the Flatpak build |
+| `with-suite-common.py` | Copies the suite's shared crates and settings schema into a build tree, for the Flatpak build |
 | `upstream-candidates.md` | Provider-neutral changes drafted for hyprlab/hylki, and their state |
 | `ACCOUNTS.md` | The user documentation for Tuta and Proton Mail accounts |
 | `HELPERS.md` | Building, packaging and licences of the two helpers |
@@ -166,7 +166,10 @@ breaks Lifafa's Flatpak build is found before a release needs it.
 Lifafa links the suite's `suite-common` and `suite-common-core` crates by
 relative path, and flatpak-builder copies only `lifafa/` into its sandbox. So
 before building, `fork/with-suite-common.py` copies those crates into the tree
-being built (never into the repository's own checkout).
+being built (never into the repository's own checkout). It also copies the
+suite's shared settings schema, `org.tunaos.suite`, and adds its install to
+the app module of that tree's manifest. That is the schema Letters, Tables and
+Decks ship, and the suite welcome reads it.
 
 A local build follows the same steps as `lifafa-flatpak.yml`. It needs
 `flatpak-builder`, the GNOME 50 SDK, and the `rust-stable` and `golang`
