@@ -1067,11 +1067,12 @@ mod tests {
         let path = protection_fixture(styles, &[("Compact", body), ("Plain", plain)]);
         let (_, sheets) = load_workbook(path.to_str().unwrap()).unwrap();
         let compact = &sheets[0];
-        assert_eq!(compact.row_height(0), 19.33);
-        assert_eq!(compact.row_height(1), 19.33, "absent row inherits the default");
+        // 14.5 pt in Calc's whole pixels, rounded down: 19, not 19.33.
+        assert_eq!(compact.row_height(0), 19.0);
+        assert_eq!(compact.row_height(1), 19.0, "absent row inherits the default");
         assert_eq!(compact.row_height(2), 48.0, "explicit height wins");
         assert!(compact.is_row_hidden(3));
-        assert_eq!(compact.row_height(compact.rows - 1), 19.33);
+        assert_eq!(compact.row_height(compact.rows - 1), 19.0);
         assert_eq!(sheets[1].row_height(0), crate::sheet::ROW_HEIGHT);
         // Rows at the sheet's default have no height of their own: the grid
         // grows them to wrapped text on open. The sized row keeps its own.

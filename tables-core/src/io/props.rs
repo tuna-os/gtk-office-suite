@@ -475,8 +475,16 @@ fn max_digit_width(font: Option<&(String, f64)>) -> f64 {
     (size * 20.0 * digit_em).round().clamp(60.0, 400.0)
 }
 
+/// A row height in points as Calc lays it out: in whole pixels, rounded
+/// down. Calc prints a 14.5 pt default row 19 px tall (not 19.33), a 20 pt
+/// one 26 and a 23.5 pt custom one 31 (LibreOffice 24.2, measured from
+/// its PDF at 96 dpi), so a sheet of 14.5 pt rows drifted a third of a
+/// pixel a row from Calc's page (fruit-and-vegetable-aid's 40 rows, 13 px).
 fn height_points_to_pixels(points: f64) -> f64 {
-    (points / POINTS_PER_PIXEL * 100.0).round() / 100.0
+    // To hundredths first, so 15 pt (exactly 20 px) never floors to 19 on
+    // a rounding error, and an absurd height still overflows to infinity
+    // for the caller to refuse.
+    ((points / POINTS_PER_PIXEL * 100.0).round() / 100.0).floor()
 }
 
 fn xml_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
@@ -1572,6 +1580,15 @@ const MAX_STYLED_EMPTY_RUN: usize = 16;
 #[cfg(test)]
 mod odf_tests {
     use super::*;
+
+    #[test]
+    fn xlsx_row_heights_are_calcs_whole_pixels() {
+        // Measured from LibreOffice 24.2's PDF of sheets with these heights.
+        for (points, px) in [(15.0, 20.0), (14.5, 19.0), (20.0, 26.0), (23.5, 31.0), (36.0, 48.0)] {
+            assert_eq!(height_points_to_pixels(points), px, "{points} pt");
+        }
+        assert!(!height_points_to_pixels(1e308).is_finite(), "an absurd height is refused by the caller");
+    }
 
     #[test]
     fn lengths_convert_from_every_unit_odf_uses() {
