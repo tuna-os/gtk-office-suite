@@ -552,8 +552,8 @@
     "C": "amber"
   },
   "tables/wide-column-right-align": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "red"
   },
   "tables/wide-unheaded-complaint-log": {

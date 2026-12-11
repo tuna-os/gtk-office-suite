@@ -283,7 +283,12 @@ def align(app, lo_path, ours_path, page_window=False):
             ours = cells.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
             scale = (ours.width / ref.width + ours.height / ref.height) / 2
         elif v_complete and not ruled and ref_h_clipped and ours_h_clipped:
-            ours_ink = cells.crop((xs_c.min(), ys_c.min(), xs_c.max() + 1, ys_c.max() + 1))
+            # Start at the same cell as the reference's box, whose left edge
+            # is ink with fills included: dark ink alone starts ours at the
+            # first text, inside a filled band LibreOffice's box starts at
+            # (#1949: every word 42 px off). Only the left edge: on screen,
+            # the top row can hold light chrome that is not the sheet's.
+            ours_ink = cells.crop((min(xs.min(), xs_c.min()), ys_c.min(), xs_c.max() + 1, ys_c.max() + 1))
             shared_w = min(ref.width, ours_ink.width)
             ref = ref.crop((0, 0, shared_w, ref.height))
             ours = ours_ink.crop((0, 0, shared_w, ours_ink.height))

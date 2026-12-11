@@ -138,3 +138,53 @@ def test_align_cuts_our_whole_column_where_the_page_cut_it(tmp_path):
     ref_aligned, ours_aligned, scale = compare.align("tables", str(ref_path), str(ours_path))
     assert abs(scale - k) < 0.02, scale
     assert compare.ssim(ref_aligned, ours_aligned) >= 0.9
+
+
+def test_align_starts_both_at_the_filled_cell_when_both_reach_the_edge(tmp_path):
+    """#1949 again: our whole column is about as wide as a screen and its
+    right-aligned heading touches our capture's right edge, so both sides
+    look clipped. LibreOffice's box starts at the filled band's left edge;
+    ours must too, not at the first dark text inside the band, or every
+    word is off by the band's indent."""
+    import numpy as np
+    from PIL import Image
+
+    compare = _load_module("render_compare", "tools/render-lab/compare.py")
+
+    # The page: a heading at the paper's right edge, a filled band from the
+    # margin to the edge, and an indented line below it.
+    ref_img = np.full((1123, 794, 3), 255, dtype=np.uint8)
+    ref_img[100:115, 720:794] = 20
+    ref_img[160:190, 72:794] = (245, 208, 169)
+    ref_img[170:180, 360:500] = 20
+    ref_img[200:212, 93:220] = 20
+    # Ours, same size: the band's column runs on past the page to 986 px,
+    # with the heading right-aligned at its end and the lines as above.
+    ours_img = np.full((156, 986, 3), 255, dtype=np.uint8)
+    ours_img[:20, :] = 242
+    ours_img[:, :40] = 242
+
+    def y(py):
+        return 20 + 10 + (py - 100)
+
+    def x(px):
+        return 40 + (px - 72)
+
+    ours_img[y(100) : y(115), 900:986] = 20
+    ours_img[y(160) : y(190), 40:986] = (245, 208, 169)
+    ours_img[y(170) : y(180), x(360) : x(500)] = 20
+    ours_img[y(200) : y(212), x(93) : x(220)] = 20
+
+    ref_path = tmp_path / "lo-edge.png"
+    ours_path = tmp_path / "A-edge.png"
+    Image.fromarray(ref_img).save(ref_path)
+    Image.fromarray(ours_img).save(ours_path)
+
+    ref_aligned, ours_aligned, scale = compare.align("tables", str(ref_path), str(ours_path))
+    assert abs(scale - 1.0) < 0.02, scale
+
+    def dark(im):
+        return np.nonzero((np.asarray(im.convert("L")) < 128).any(axis=0))[0]
+
+    assert abs(int(dark(ref_aligned).min()) - int(dark(ours_aligned).min())) <= 2
+    assert compare.ssim(ref_aligned, ours_aligned) >= 0.9
