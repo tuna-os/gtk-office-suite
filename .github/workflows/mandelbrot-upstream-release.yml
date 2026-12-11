@@ -1,0 +1,100 @@
+name: Mandelbrot upstream release
+
+# Report when GNOME Fractal publishes a stable release that mandelbrot/ is not
+# synced to (#2850). Lifafa follows Hylki through a weekly sync pull request
+# (lifafa-upstream-sync.yml); Mandelbrot's sync stays manual
+# (mandelbrot/build-aux/sync-upstream.sh, docs/UPSTREAM.md), so without this a
+# Fractal security release could sit unnoticed.
+#
+# A release is "in" when its tag's commit is an ancestor of
+# mandelbrot/build-aux/UPSTREAM_BASE. Only stable tags count (`14.3`, not
+# `15.beta` or `15.rc`): the sync script takes stable branches only. When a
+# newer one is out, one issue says so; it is retitled when a newer release
+# follows, and closes itself once UPSTREAM_BASE includes the release.
+
+on:
+  schedule:
+    - cron: '41 5 * * 2'   # Tuesdays
+  # No workflow_dispatch: a manual run can pick any branch, and this job
+  # writes issues (tests/test_workflow_credentials.py).
+
+permissions: {}
+
+concurrency:
+  group: mandelbrot-upstream-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Compare Fractal's releases with UPSTREAM_BASE
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write  # opens, retitles and closes the one tracking issue
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the newest stable release not in UPSTREAM_BASE
+        id: compare
+        run: |
+          set -euo pipefail
+          base=$(cat mandelbrot/build-aux/UPSTREAM_BASE)
+          git init -q "$RUNNER_TEMP/fractal"
+          cd "$RUNNER_TEMP/fractal"
+          # Commits only (tree:0): ancestry is all this needs.
+          git fetch --quiet --filter=tree:0 https://gitlab.gnome.org/World/fractal.git \
+            '+refs/heads/fractal-*:refs/remotes/upstream/fractal-*' '+refs/tags/*:refs/tags/*'
+          if ! git cat-file -e "$base^{commit}"; then
+            echo "::error::UPSTREAM_BASE $base is not on a Fractal stable branch"
+            exit 1
+          fi
+          newest=$(git tag | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -V | tail -n 1)
+          echo "Newest stable Fractal release: $newest; UPSTREAM_BASE: $base"
+          if git merge-base --is-ancestor "$newest^{commit}" "$base"; then
+            echo "behind=false" >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "behind=true"
+              echo "release=$newest"
+              echo "base=$base"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open, retitle or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BEHIND: ${{ steps.compare.outputs.behind }}
+          RELEASE: ${{ steps.compare.outputs.release }}
+          BASE: ${{ steps.compare.outputs.base }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          prefix='[upstream] Mandelbrot is behind Fractal'
+          # The REST list, not `gh issue list --author`: that GraphQL filter
+          # does not find issues opened by github-actions[bot] (see
+          # scheduled-check-report.yml).
+          number=$(gh api "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq "map(select(.pull_request == null and (.title | startswith(\"$prefix\"))))[0].number // empty")
+          if [ "$BEHIND" != true ]; then
+            if [ -n "$number" ]; then
+              gh api -X POST "repos/$GH_REPO/issues/$number/comments" -f body="UPSTREAM_BASE now includes the newest stable Fractal release: $RUN_URL" >/dev/null
+              gh api -X PATCH "repos/$GH_REPO/issues/$number" -f state=closed -f state_reason=completed >/dev/null
+            fi
+            exit 0
+          fi
+          title="$prefix $RELEASE"
+          body="GNOME Fractal $RELEASE is released, and mandelbrot/ is synced to ${BASE:0:12}, which does not include it.
+
+          Run \`mandelbrot/build-aux/sync-upstream.sh\` and follow docs/UPSTREAM.md (\`mandelbrot/docs/UPSTREAM.md\`): review the release's changes first, security fixes before anything else. This issue closes itself on the first scheduled check after UPSTREAM_BASE includes the release.
+
+          Found by $RUN_URL"
+          if [ -z "$number" ]; then
+            gh api -X POST "repos/$GH_REPO/issues" -f title="$title" -f body="$body" -f 'labels[]=mandelbrot' >/dev/null
+          elif [ "$(gh api "repos/$GH_REPO/issues/$number" --jq .title)" != "$title" ]; then
+            gh api -X PATCH "repos/$GH_REPO/issues/$number" -f title="$title" >/dev/null
+            gh api -X POST "repos/$GH_REPO/issues/$number/comments" -f body="$body" >/dev/null
+          fi

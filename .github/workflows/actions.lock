@@ -74,6 +74,8 @@ workflows:
         - 'dtolnay/rust-toolchain@master'
         - 'embarkstudios/cargo-deny-action@v2.1.5'
         - 'swatinem/rust-cache@v2.9.3'
+    '.github/workflows/mandelbrot-upstream-release.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/mandelbrot.yml':
         - 'actions/checkout@v7.0.1'
         - 'embarkstudios/cargo-deny-action@v2.1.5'
