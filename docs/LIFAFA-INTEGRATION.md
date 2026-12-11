@@ -1,9 +1,12 @@
 # Lifafa integration
 
-Lifafa ([tuna-os/lifafa](https://github.com/tuna-os/lifafa)) is the suite's
-email client. It lives in its own repository, a soft fork of Hylki, and is
-not built from this workspace (see `README.md`). This page records how the
-suite and Lifafa meet.
+Lifafa is the suite's email client, a soft fork of Hylki. Its source lives
+in this repository under `lifafa/` (imported in #1957), as its own Cargo
+workspace beside the office apps'. Until the cutover, the app is still
+published from [tuna-os/lifafa](https://github.com/tuna-os/lifafa); what is
+left of that move is tracked in one place,
+[CUTOVER-LIFAFA-MANDELBROT.md](CUTOVER-LIFAFA-MANDELBROT.md). This page records
+how the suite and Lifafa meet.
 
 ## Send by Email (this repository)
 
@@ -52,8 +55,9 @@ are declared in the root `.gitmodules` at the commits Lifafa pinned.
 Where it stands:
 
 - **Toolkit.** Lifafa is on the suite's toolkit versions: gtk4 0.11, libadwaita
-  0.9, webkit6 0.6, poppler-rs 0.26, cairo-rs 0.22 and relm4 0.11 (the last
-  until the port below replaces it). It stays its own Cargo workspace with its
+  0.9, webkit6 0.6, poppler-rs 0.26 and cairo-rs 0.22. It no longer depends on
+  the `relm4` crate: the component runtime it uses is vendored from relm4
+  under `lifafa/src/relm`, with no macro views left (#2101-#2110). It stays its own Cargo workspace with its
   own lockfile: it needs libadwaita 1.7 or later and WebKitGTK 6, which the
   Ubuntu runner behind the root `test` job does not have, so joining the root
   workspace would break that job.
@@ -62,10 +66,12 @@ Where it stands:
   container, and checks its lockfile against RustSec. It runs only for changes
   under `lifafa/`, so a Renovate bump of one of its dependencies is compiled and
   tested before it merges.
-- **Upstream sync has ended.** `fork/MAINTAINING.md`'s daily merge from
-  hyprlab/hylki does not apply to a vendored copy; the fork workflows were not
-  imported. Changes to Lifafa are made here.
-- **Next:** bump its other dependencies to their latest majors, then replace
-  relm4 (236 files, about 96,000 lines, 41 components) with plain
-  gtk4/libadwaita as the other apps use, moving logic that needs no widget into
-  a GTK-free `lifafa-core` crate (AGENTS.md's architecture rule).
+- **Upstream sync is weekly.** `.github/workflows/lifafa-upstream-sync.yml`
+  runs `lifafa/fork/sync-upstream.sh` every Monday: it applies hyprlab/hylki's
+  diff since `lifafa/fork/UPSTREAM_BASE` three-way and opens a pull request,
+  which `lifafa.yml` builds and tests (the first one end to end was #2213).
+  Changes to Lifafa are made here; sending one upstream is described in
+  `lifafa/fork/MAINTAINING.md`.
+- **Next:** move logic that needs no widget into a GTK-free `lifafa-core`
+  crate (AGENTS.md's architecture rule) and adopt `suite-common`'s chrome
+  (INTEGRATION-PLAN C1), both tracked in #2025.
