@@ -25,8 +25,8 @@
     </ul>
   </description>
   <branding>
-    <color type="primary" scheme_preference="light">#bdfbff</color>
-    <color type="primary" scheme_preference="dark">#1a5fb4</color>
+    <color type="primary" scheme_preference="light">#dc8add</color>
+    <color type="primary" scheme_preference="dark">#613583</color>
   </branding>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0+</project_license>
