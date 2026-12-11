@@ -12030,6 +12030,56 @@ class DecksSendAsPdfByEmailSmoke(DecksSendByEmailSmoke):
     magic = b"%PDF-"
 
 
+class PrintSpoolMixin:
+    """Print in Tables and Decks (#2839): the document as Export as PDF lays
+    it out, handed to GtkPrintDialog. SUITE_PRINT_SPOOL points the hand-over
+    at a directory, so the test reads the PDF the printer would be sent."""
+
+    aid = ""
+    job = ""
+
+    def _prepare_print(self):
+        self._print_spool = os.path.join(self.temp_dir(prefix=f"{self.app_name}-print-"), "spool")
+        self.launch_env = {**getattr(self, "launch_env", {}), "SUITE_PRINT_SPOOL": self._print_spool}
+
+    def test_print_hands_the_pdf_to_the_printer(self):
+        self.gapplication_action(self.aid, "print")
+        job = os.path.join(self._print_spool, self.job + ".pdf")
+        self.wait_until(lambda: os.path.exists(job) and os.path.getsize(job) > 0, bool,
+                        description="the print job's PDF to be handed over")
+        with open(job, "rb") as f:
+            self.assertTrue(f.read().startswith(b"%PDF-"), "the print job is a PDF")
+        self.assertIsNone(self.process.poll(), f"{self.app_name} crashed printing")
+
+
+class TablesPrintSmoke(PrintSpoolMixin, BaseGUITestCase):
+    app_name = "tables"
+    aid = "org.tunaos.tables"
+    job = "budget"
+
+    def setUp(self):
+        self._prepare_print()
+        path = os.path.join(self.temp_dir(prefix="tables-print-doc-"), "budget.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("Item,Cost\nRent,1200\nFood,300\n")
+        self.launch_args = [path]
+        super().setUp()
+
+    def test_print_hands_the_pdf_to_the_printer(self):
+        self.wait_for_node(roleName="frame", name="budget.csv — Tables")
+        super().test_print_hands_the_pdf_to_the_printer()
+
+
+class DecksPrintSmoke(PrintSpoolMixin, BaseGUITestCase):
+    app_name = "decks"
+    aid = "org.tunaos.decks"
+    job = "Presentation"
+
+    def setUp(self):
+        self._prepare_print()
+        super().setUp()
+
+
 class LettersWelcomeSmoke(BaseGUITestCase):
     """The first-run welcome (INTEGRATION-PLAN C5): a fresh profile opens
     Letters, which says once which other suite apps are not installed. Every

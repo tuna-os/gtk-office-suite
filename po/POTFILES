@@ -2,6 +2,7 @@
 # Regenerate the template: scripts/update-pot.sh
 suite-common/src/lib.rs
 suite-common/src/new_document.rs
+suite-common/src/print_file.rs
 letters/src/chips_ui.rs
 letters/src/collab_actions.rs
 letters/src/collab_dialogs.rs

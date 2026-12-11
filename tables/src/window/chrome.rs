@@ -73,6 +73,7 @@ pub(super) fn assemble(
         refresh_sel.clone(),
     );
     crate::mail_ui::install(app, &controller, &suite_win.window);
+    crate::print_ui::install(app, &controller, &suite_win.window);
     suite_common::bind_window_geometry(&suite_win.window, &settings);
     *win_ref.borrow_mut() = Some(suite_win.window.clone());
     // A dropped file opens the way one from the file manager does,

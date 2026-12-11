@@ -76,6 +76,17 @@ pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, 
         });
         app.add_action(&act);
     }
+    // Print: the slides as Export as PDF writes them, one per page, through
+    // the desktop's print dialog (#2839).
+    {
+        let (ctl, win) = (ctl.clone(), window.clone());
+        let act = gio::SimpleAction::new("print", None);
+        act.connect_activate(move |_, _| {
+            let deck = ctl.deck();
+            suite_common::print_file::print_pdf(&win, &stem(&ctl), move |p| crate::export::export_pdf(&deck, p, None));
+        });
+        app.add_action(&act);
+    }
     {
         let (ctl, win) = (ctl.clone(), window.clone());
         let act = gio::SimpleAction::new("export-handouts", Some(glib::VariantTy::UINT32));
