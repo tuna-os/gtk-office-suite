@@ -721,3 +721,138 @@ fn size_bombs_child() {
 fn a_count_or_range_that_multiplies_stays_in_the_sheet() {
     run_child("size_bombs_child", SIZE_BOMBS_CHILD, "size bombs", Some(4 << 20), std::time::Duration::from_secs(120));
 }
+
+// ── .ods: the same treatment for the ODF readers (#2906) ─────────────
+
+const ODS_NS: &str = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+     xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" \
+     xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" \
+     xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" \
+     xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"";
+
+/// A sheet with a coloured cell, on a master page with a header in three
+/// regions and a plain footer: every part of the .ods readers that takes
+/// text or a colour from the file has something to read.
+fn ods_content() -> String {
+    format!(
+        "<office:document-content {ODS_NS}><office:automatic-styles>\
+         <style:style style:name=\"ta1\" style:family=\"table\" style:master-page-name=\"Default\"/>\
+         <style:style style:name=\"ce1\" style:family=\"table-cell\"><style:table-cell-properties fo:background-color=\"#ffcc00\"/>\
+         <style:text-properties fo:color=\"#003366\" fo:font-weight=\"bold\"/></style:style>\
+         </office:automatic-styles><office:body><office:spreadsheet><table:table table:name=\"S\" table:style-name=\"ta1\">\
+         <table:table-row><table:table-cell table:style-name=\"ce1\" office:value-type=\"string\"><text:p>x</text:p></table:table-cell></table:table-row>\
+         </table:table></office:spreadsheet></office:body></office:document-content>"
+    )
+}
+
+fn ods_styles(master_page_body: &str) -> String {
+    format!(
+        "<office:document-styles {ODS_NS}><office:automatic-styles>\
+         <style:page-layout style:name=\"pm1\"><style:page-layout-properties fo:page-width=\"21cm\" fo:page-height=\"29.7cm\"/></style:page-layout>\
+         </office:automatic-styles><office:master-styles>\
+         <style:master-page style:name=\"Default\" style:page-layout-name=\"pm1\">{master_page_body}</style:master-page>\
+         </office:master-styles></office:document-styles>"
+    )
+}
+
+const ODS_FURNITURE: &str = "<style:header><style:region-left><text:p>Left</text:p></style:region-left>\
+     <style:region-center><text:p><text:sheet-name>???</text:sheet-name></text:p></style:region-center>\
+     <style:region-right><text:p>Page <text:page-number>1</text:page-number></text:p></style:region-right></style:header>\
+     <style:footer><text:p>Footer &amp; more</text:p></style:footer>";
+
+fn ods_package(content: &str, styles: &str) -> Vec<u8> {
+    let manifest = "<manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">\
+                    <manifest:file-entry manifest:full-path=\"/\" manifest:media-type=\"application/vnd.oasis.opendocument.spreadsheet\"/>\
+                    <manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>\
+                    <manifest:file-entry manifest:full-path=\"styles.xml\" manifest:media-type=\"text/xml\"/></manifest:manifest>";
+    package(&[
+        ("mimetype", "application/vnd.oasis.opendocument.spreadsheet".to_string()),
+        ("META-INF/manifest.xml", manifest.to_string()),
+        ("content.xml", content.to_string()),
+        ("styles.xml", styles.to_string()),
+    ])
+}
+
+/// Every .ods reader that takes a path, run under `catch_unwind`.
+fn read_ods_without_unwinding(bytes: &[u8]) -> Result<(), String> {
+    let file = temp_file(bytes, ".ods");
+    let path = file.path().to_str().unwrap().to_string();
+    let mut panicked = Vec::new();
+    for (which, outcome) in [
+        ("load_workbook", catch_unwind(AssertUnwindSafe(|| {
+            let _ = tables_core::io::load_workbook(&path);
+        }))),
+        ("read_sheet_props_from_ods", catch_unwind(AssertUnwindSafe(|| {
+            tables_core::io::read_sheet_props_from_ods(&path);
+        }))),
+    ] {
+        if outcome.is_err() {
+            panicked.push(which);
+        }
+    }
+    if panicked.is_empty() { Ok(()) } else { Err(panicked.join(", ")) }
+}
+
+/// The two inputs #2906 reported, plus their neighbours: a header, footer
+/// or region whose start tag never closes, and colours whose eight bytes
+/// are not eight characters.
+#[test]
+fn a_hostile_ods_does_not_crash_any_reader() {
+    let comment = |inner: &str| format!("<!-- {inner} </style:master-page> -->");
+    let cases: Vec<(&str, String, String)> = vec![
+        ("the valid package", ods_content(), ods_styles(ODS_FURNITURE)),
+        ("a header tag inside a comment", ods_content(), ods_styles(&comment("<style:header"))),
+        ("a footer tag inside a comment", ods_content(), ods_styles(&comment("<style:footer"))),
+        ("a region tag that never closes", ods_content(), ods_styles(&format!("<style:footer>{}</style:footer>", comment("<style:region-left ")))),
+        ("a header cut at its tag", ods_content(), ods_styles("<style:header")),
+        ("an eight-byte cell fill with a multi-byte character", ods_content().replace("#ffcc00", "#a€1234"), ods_styles(ODS_FURNITURE)),
+        ("an eight-byte text colour with a multi-byte character", ods_content().replace("#003366", "€12345"), ods_styles(ODS_FURNITURE)),
+    ];
+    let mut panicked = Vec::new();
+    for (name, content, styles) in cases {
+        if let Err(which) = read_ods_without_unwinding(&ods_package(&content, &styles)) {
+            panicked.push(format!("{name} → {which}"));
+        }
+    }
+    assert!(panicked.is_empty(), "panics: {panicked:?}");
+}
+
+/// The xlsx side of the colour case: `rgb="€12345"` is eight bytes, in
+/// the workbook's own palette and a font, which every load reads.
+#[test]
+fn an_xlsx_colour_of_eight_bytes_but_fewer_characters_does_not_crash_any_reader() {
+    let styles = "<styleSheet><colors><indexedColors><rgbColor rgb=\"€12345\"/></indexedColors></colors>\
+                  <fonts count=\"1\"><font><color rgb=\"€12345\"/></font></fonts>\
+                  <cellXfs count=\"1\"><xf fontId=\"0\"/></cellXfs></styleSheet>"
+        .to_string();
+    let rebuilt: Vec<(&str, String)> = parts()
+        .into_iter()
+        .map(|(name, content)| (name, if name == "xl/styles.xml" { styles.clone() } else { content.to_string() }))
+        .collect();
+    assert_eq!(read_all_without_unwinding(&package(&rebuilt)), Ok(()));
+}
+
+/// One of `content.xml` or `styles.xml` mutated per seed, as
+/// `a_mutated_part_does_not_crash_any_reader` does for the xlsx parts.
+#[test]
+fn a_mutated_ods_part_does_not_crash_any_reader() {
+    let (content, styles) = (ods_content(), ods_styles(ODS_FURNITURE));
+    let mut panicked = Vec::new();
+    for seed in 1..=FIXED_SEEDS {
+        let mut s = seed | 1;
+        let (part, bytes) = if next(&mut s).is_multiple_of(2) {
+            let mutated = String::from_utf8_lossy(&mutate(seed, content.as_bytes())).to_string();
+            ("content.xml", ods_package(&mutated, &styles))
+        } else {
+            let mutated = String::from_utf8_lossy(&mutate(seed, styles.as_bytes())).to_string();
+            ("styles.xml", ods_package(&content, &mutated))
+        };
+        if let Err(which) = read_ods_without_unwinding(&bytes) {
+            panicked.push(format!("seed {seed} ({part}) → {which}"));
+            if panicked.len() > 4 {
+                break;
+            }
+        }
+    }
+    assert!(panicked.is_empty(), "panics: {panicked:?}");
+}
