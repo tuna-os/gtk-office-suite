@@ -37,6 +37,7 @@ Building the trace found one path writing around the boundary: **the Decks close
 | letters | The same, after Save Anyway | `letters/src/window/saving.rs` | `save_page_to_path` | 2 | asks | `tests/gui/test_smoke.py::LettersLossWarningCancelSmoke` |
 | letters | The writer, inside the save transaction | `letters/src/window/saving.rs` | `save_buffer_to_file` | 1 | helper | `tests/gui/test_smoke.py::LettersSaveFormatSmoke` |
 | tables | The writer, behind every save | `tables/src/persistence.rs` | `save_sheets_to_xlsx_with_engine` | 1 | helper | `tests/gui/test_smoke.py::TablesLossQuestionSmoke` |
+| tables | Print: the active sheet's PDF export, handed to the print dialog | `tables/src/print_ui.rs` | `to_pdf_for_sheet` | 1 | export | `tests/gui/test_smoke.py::TablesPrintSmoke` |
 | tables | Export as PDF | `tables/src/window/toolbar_actions.rs` | `to_pdf_for_sheet` | 1 | export | `tables-core/src/export.rs::to_pdf_for_sheet` |
 | tables | Save (Ctrl+S) through the shared save contract (`request_save`: one loss question, one writer call) | `tables/src/persistence.rs` | `save_engine_to_xlsx` | 1 | asks | `tests/gui/test_smoke.py::TablesLossQuestionSmoke` |
 | tables | Save As through the shared save contract | `tables/src/persistence.rs` | `save_engine_to_xlsx` | 1 | asks | `tests/gui/test_smoke.py::TablesXlsSaveSmoke` |
@@ -46,10 +47,11 @@ Building the trace found one path writing around the boundary: **the Decks close
 | tables | Autosave timer | `tables/src/window/autosave.rs` | `slot.write` | 2 | snapshot | `tests/gui/test_smoke.py::TablesUnattendedAutosaveSmoke` |
 | tables | Open from the command line, a file manager or a drop (`GApplication::open`), and recovery | `tables/src/window.rs` | `load_workbook` | 1 | read | `tests/gui/test_smoke.py::TablesDropGuardSmoke` |
 | decks | Export as PDF | `decks/src/export_ui.rs` | `export_pdf` | 1 | export | `tests/gui/test_smoke.py::DecksExportSmoke` |
-| decks | Export Handouts | `decks/src/export_ui.rs` | `export_pdf` | 2 | export | `tests/gui/test_smoke.py::DecksExportSmoke` |
+| decks | Print: the deck's PDF export, handed to the print dialog | `decks/src/export_ui.rs` | `export_pdf` | 2 | export | `tests/gui/test_smoke.py::DecksPrintSmoke` |
+| decks | Export Handouts | `decks/src/export_ui.rs` | `export_pdf` | 3 | export | `tests/gui/test_smoke.py::DecksExportSmoke` |
 | decks | Export Slide as PNG | `decks/src/export_ui.rs` | `export_png` | 1 | export | `tests/gui/test_smoke.py::DecksExportSmoke` |
 | decks | Send by Email: the deck, as a temporary attachment | `decks/src/export_ui.rs` | `write_deck` | 1 | export | `tests/gui/test_smoke.py::DecksSendByEmailSmoke` |
-| decks | Send as PDF by Email: the deck's PDF export, as a temporary attachment | `decks/src/export_ui.rs` | `export_pdf` | 3 | export | `tests/gui/test_smoke.py::DecksSendAsPdfByEmailSmoke` |
+| decks | Send as PDF by Email: the deck's PDF export, as a temporary attachment | `decks/src/export_ui.rs` | `export_pdf` | 4 | export | `tests/gui/test_smoke.py::DecksSendAsPdfByEmailSmoke` |
 | letters | Send by Email: the tab as a temporary .docx attachment | `letters/src/mail_ui.rs` | `save_buffer_to_file` | 1 | export | `tests/gui/test_smoke.py::LettersSendByEmailSmoke` |
 | letters | Send as PDF by Email: the tab's PDF export, as a temporary attachment | `letters/src/mail_ui.rs` | `engine::export_pdf` | 1 | export | `tests/gui/test_smoke.py::LettersSendAsPdfByEmailSmoke` |
 | tables | Send by Email: the workbook as a temporary .xlsx attachment | `tables/src/mail_ui.rs` | `save_engine_to_xlsx` | 1 | export | `tests/gui/test_smoke.py::TablesSendByEmailSmoke` |
