@@ -867,12 +867,16 @@ def tables(img=None):
     # (#1334): wide columns (widths 45, 42, 60) exceed standard A4 portrait
     # printable width (~17.4 cm) and span across multiple vertical pages
     # (40 rows). LibreOffice Calc's default print order paginates in "Down,
-    # then across" sequence, placing column A on pages 1-2, column B on pages
-    # 3-4, and column C on pages 5-6. Tables captures the continuous on-screen
-    # grid with all columns visible in the viewport.
+    # then across" sequence: beside the printed row numbers no two columns
+    # fit, so column A is page 1, B page 2 and C page 3. Tier A dumps one
+    # image per printed page (capture.py PAGED_DUMP, #2829); Tier B sees the
+    # continuous on-screen grid, and compare.py cuts page 1 out of it from
+    # the words both sides read once (#1936). Hence the zero-padded item
+    # numbers: "Category" and "item" repeat on every row, and the row
+    # number beside "1"-"40" in the headings would repeat too.
     for r in range(1, 41):
-        ws.cell(r, 1, f"Category item {r}")
-        ws.cell(r, 2, f"Subcategory detail {r}")
+        ws.cell(r, 1, f"Category item {r:03d}")
+        ws.cell(r, 2, f"Subcategory detail {r:03d}")
         ws.cell(r, 3, r * 100)
     ws.column_dimensions["A"].width = 45
     ws.column_dimensions["B"].width = 42
