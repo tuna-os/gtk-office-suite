@@ -12,7 +12,7 @@ import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
-WATCHED = ["lifafa.yml", "mandelbrot.yml", "collab-apps.yml"]
+WATCHED = ["lifafa.yml", "mandelbrot.yml", "collab-apps.yml", "unreleased-security-fixes.yml"]
 
 
 def load(name):

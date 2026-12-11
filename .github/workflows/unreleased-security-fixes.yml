@@ -1,0 +1,48 @@
+name: unreleased-fixes
+
+# A security fix that is merged and in no release protects nobody who
+# installs a published build, and nothing else says that a release is due
+# (#2808). This runs tools/release/check_unreleased_security_fixes.py once a
+# day. A red run means a fix has waited more than 7 days for a `v*` tag;
+# scheduled-check-report.yml then opens the one tracking issue, and closes it
+# on the next green run.
+#
+# autorelease.yml cuts a `v*` release every day, so this stays green unless
+# releases have stopped for a week with a fix waiting.
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unreleased-fixes
+  cancel-in-progress: false
+
+jobs:
+  suite:
+    name: Letters, Tables and Decks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          # The check reads the history and every tag (release commits are
+          # not on main); it refuses a shallow clone.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fail when a merged security fix has waited over 7 days for a release
+        # A fix counts when its title starts with `fix(security)`, or starts
+        # with `fix`, `deps` or `build` and names an advisory (RUSTSEC-,
+        # GHSA-, CVE-). A waiver (`chore(deny): ...`) changes no shipped code
+        # and does not count. Mandelbrot and Lifafa have tags of their own
+        # (`mandelbrot-v*`, `lifafa-v*`), so their directories are left out
+        # here: a `v*` tag contains their commits and ships neither app.
+        run: |
+          python3 tools/release/check_unreleased_security_fixes.py \
+            --subject '^fix\(security\)|^(fix|deps|build)(\([^)]*\))?!?:.*(RUSTSEC|GHSA|CVE)-' \
+            --path . --path ':(exclude)mandelbrot' --path ':(exclude)lifafa'

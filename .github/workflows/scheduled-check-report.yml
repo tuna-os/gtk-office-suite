@@ -1,12 +1,13 @@
 name: Scheduled check report
 
 # Opens one issue when a scheduled security check fails on the default
-# branch, and closes it on the next green scheduled run. A new advisory
-# changes no file, so without this the red run is the only sign.
+# branch, and closes it on the next green scheduled run. A new advisory or
+# a fix that waits for a release changes no file, so without this the red
+# run is the only sign.
 
 on:
   workflow_run:  # zizmor: ignore[dangerous-triggers] the job if: accepts only a scheduled run of this repository; nothing is checked out and no artifact is read
-    workflows: [lifafa, Mandelbrot, collab-apps]  # the names of this repository's scheduled security workflows
+    workflows: [lifafa, Mandelbrot, collab-apps, unreleased-fixes]  # the names of this repository's scheduled security workflows
     types: [completed]
 
 permissions: {}
@@ -49,5 +50,5 @@ jobs:
           if [ -z "$number" ]; then
             gh issue create --title "$TITLE" --body "The scheduled run failed: $RUN_URL
 
-          A new advisory changes no file here, so no pull request shows it. Read the failed job, then fix the lock or record a waiver. This issue closes itself on the next green scheduled run of the same workflow."
+          What it found changes no file here (a new advisory, or a fix that waits for a release), so no pull request shows it. Read the failed job: it names the lock to fix or waive, or the release that is due. This issue closes itself on the next green scheduled run of the same workflow."
           fi
