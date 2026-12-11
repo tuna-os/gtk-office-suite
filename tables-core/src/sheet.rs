@@ -1608,6 +1608,11 @@ pub struct SheetModel {
     /// headings="1">`). Each printed page then gives a row to the column
     /// letters, as Calc and Excel print it.
     pub print_headings: bool,
+    /// The printed page header and footer, in Excel's `&`-code form
+    /// (`&L…&C…&R…` sections, `&P &N &D &T &A &F` fields; see
+    /// [`crate::header_footer`]): empty prints none (#2901).
+    pub print_header: String,
+    pub print_footer: String,
     /// Stable IronCalc worksheet identity. Unlike the sheet's position in
     /// `WorkbookState::sheets`, this never changes when other sheets are
     /// added, deleted, or reordered — undo commands key off this instead of
@@ -1682,6 +1687,8 @@ impl SheetModel {
             print_area: None,
             page_setup: suite_common_core::print::PageSetup::default(),
             print_headings: false,
+            print_header: String::new(),
+            print_footer: String::new(),
             sheet_id,
             geometry: GeometryCache::default(),
         }
