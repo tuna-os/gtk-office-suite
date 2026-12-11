@@ -125,9 +125,6 @@ fn main() {
         }
     });
 
-    // CLI / file-manager launches: `decks talk.pptx` opens the file, in the
-    // window in front if that one is an untouched new deck and in a new
-    // window otherwise.
     // "New …" from the desktop file (#2837) reaches `app.new`, which comes
     // here: one window per deck, so a new deck is a window of its own,
     // never the one in front cleared. An untouched new deck already open
@@ -149,6 +146,9 @@ fn main() {
     });
     suite.app.add_action(&new_win);
 
+    // CLI / file-manager launches: `decks talk.pptx` opens the file, in the
+    // window in front if that one is an untouched new deck and in a new
+    // window otherwise.
     let ws = windows.clone();
     suite.app.connect_open(move |app, files, _hint| {
         let mut reuse = app.active_window().and_then(|active| {

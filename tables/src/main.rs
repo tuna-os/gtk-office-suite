@@ -120,9 +120,6 @@ fn main() {
         }
     });
 
-    // CLI / file-manager launches: `tables budget.xlsx` opens the file, in
-    // the window in front if that one is an untouched new workbook and in a
-    // new window otherwise.
     // "New …" from the desktop file (#2837) reaches `app.new`, which comes
     // here: one window per workbook, so a new workbook is a window of its own,
     // never the one in front cleared. An untouched new workbook already open
@@ -144,6 +141,9 @@ fn main() {
     });
     suite.app.add_action(&new_win);
 
+    // CLI / file-manager launches: `tables budget.xlsx` opens the file, in
+    // the window in front if that one is an untouched new workbook and in a
+    // new window otherwise.
     let ws = windows.clone();
     suite.app.connect_open(move |app, files, _hint| {
         let mut reuse = app.active_window().and_then(|active| {
