@@ -15,3 +15,8 @@ Keywords=Matrix;matrix.org;chat;irc;communications;talk;riot;element;
 X-Purism-FormFactor=Workstation;Mobile;
 DBusActivatable=true
 MimeType=x-scheme-handler/matrix;
+Actions=new-room;
+
+[Desktop Action new-room]
+Name=New Room
+Exec=fractal

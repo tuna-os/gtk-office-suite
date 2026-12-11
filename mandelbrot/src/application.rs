@@ -303,6 +303,15 @@ mod imp {
                         }
                     })
                     .build(),
+                // `new-room`: the desktop file's "New Room" action. The dialog
+                // needs a ready session, so it goes through the intent path,
+                // which waits for one at a cold start (#2837).
+                gio::ActionEntry::builder(SessionIntent::CREATE_ROOM_ACTION_NAME)
+                    .activate(|obj: &super::Application, _, _| {
+                        obj.imp().present_main_window();
+                        obj.imp().select_session_for_intent(SessionIntent::CreateRoom);
+                    })
+                    .build(),
                 // `share-screen`: share a screen or window into the call that is going on;
                 // the desktop's picker asks what. Decks' "Present in Call…" calls it over
                 // `org.freedesktop.Application.ActivateAction` (INTEGRATION-PLAN A5, ADR 0016).
