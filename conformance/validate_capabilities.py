@@ -50,8 +50,8 @@ claims are real:
       so a cited journey with no clip is not an error, but a clip that is
       there for a cited `gui` or `a11y` test must say passed with no
       problems, a bundle with problems or another schema version is
-      refused, and with --head or --candidate every clip must come from
-      that revision. A receipt can only refuse: it never stands in for a
+      refused, and with --evidence-revision (or --candidate, or --head)
+      every clip must come from that revision. A receipt can only refuse: it never stands in for a
       result (#1809).
 
 Exit code is non-zero on any violation, so CI can gate on it.
@@ -918,6 +918,10 @@ def main(argv=None) -> int:
     parser.add_argument("--evidence", type=Path,
                         help="C10: a GUI evidence bundle (collect_evidence.py's "
                              "evidence.json) whose clips may not contradict a claim")
+    parser.add_argument("--evidence-revision",
+                        help="with --evidence: the revision every clip must come from "
+                             "(defaults to --candidate, then --head); unlike --head it "
+                             "does not also judge the ledger's own revisions")
     args = parser.parse_args(argv)
     if args.lane and (args.lanes is None or args.collected is None):
         parser.error("--lane needs --lanes and --collected: a lane judged without its map "
@@ -925,6 +929,8 @@ def main(argv=None) -> int:
     if args.candidate and args.collected is None:
         parser.error("--candidate needs --collected: it is the inventory's revision that "
                      "is checked")
+    if args.evidence_revision and args.evidence is None:
+        parser.error("--evidence-revision needs --evidence")
     if args.every_release_critical_result and not (args.release_critical and args.results):
         parser.error("--every-release-critical-result needs --release-critical and --results")
 
@@ -972,7 +978,8 @@ def main(argv=None) -> int:
     if args.evidence:
         bundle = load_report(args.evidence, lambda p: json.loads(Path(p).read_text()), errors)
         if bundle is not None:
-            errors += check_evidence(ledger, bundle, args.candidate or args.head)
+            errors += check_evidence(ledger, bundle,
+                                     args.evidence_revision or args.candidate or args.head)
 
     if inventory is not None:
         unrun = deselected_citations(ledger, inventory)

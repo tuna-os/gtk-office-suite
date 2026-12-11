@@ -1217,6 +1217,13 @@ class EvidenceReceipts(unittest.TestCase):
             code = vc.main(["--ledger", str(ledger_path), "--gui-test-dir", str(empty),
                             "--evidence", str(Path(out) / "missing.json")])
             self.assertEqual(code, 1)
+            # Only the passing clip, at the right and at the wrong revision.
+            bundle["entries"] = [e for e in bundle["entries"] if e["outcome"] == "passed"]
+            evidence.write_text(json.dumps(bundle))
+            args = ["--ledger", str(ledger_path), "--gui-test-dir", str(empty),
+                    "--evidence", str(evidence), "--evidence-revision"]
+            self.assertEqual(vc.main(args + ["a" * 40]), 0)
+            self.assertEqual(vc.main(args + ["b" * 40]), 1)
 
 
 class TheWorkflowsWireTheChecks(unittest.TestCase):
