@@ -333,6 +333,33 @@ class FinalOutcomeTests(unittest.TestCase):
         self.assertEqual(b["revision"], "r1")
         self.assertIn("all recorded journeys passed", collect_evidence.render_markdown(b))
 
+    #: Everything a published entry may carry. The collector builds each
+    #: entry from these keys and never copies a sidecar through, so a field
+    #: a future producer adds (a path, an environment variable) is not
+    #: published until it is added here on purpose (#1809).
+    PUBLISHED_ENTRY_KEYS = {
+        "test", "app", "outcome", "declared_outcome", "ledger_result", "problems",
+        "revision", "run_id", "attempt", "video_sha256", "trust", "video",
+        "video_bytes", "duration_seconds", "poster", "gif", "gif_bytes",
+        "attempts", "junit_outcome",
+    }
+
+    def test_published_entries_are_allowlisted(self):
+        def setup(d):
+            _write_clip(d, "A.t1", home="/home/someone/private",
+                        env={"GITHUB_TOKEN": "ghs_not_for_publishing"})
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            setup(d)
+            b = collect_evidence.collect(d, out, "t", gif=False)
+            with open(os.path.join(out, "evidence.json")) as f:
+                written = f.read()
+            with open(os.path.join(out, "summary.md")) as f:
+                written += f.read()
+        for entry in b["entries"]:
+            self.assertLessEqual(set(entry), self.PUBLISHED_ENTRY_KEYS)
+        self.assertNotIn("ghs_not_for_publishing", written)
+        self.assertNotIn("/home/someone", written)
+
     def test_collector_environment_sha_is_not_the_revision(self):
         os.environ["GITHUB_SHA"] = "collector-sha"
         try:
