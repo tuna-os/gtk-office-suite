@@ -37,13 +37,19 @@ fn unprefix(xml: &str) -> String {
     out
 }
 
-/// `name="value"` inside one already-isolated tag.
+/// `name="value"` inside one already-isolated tag (or the rest of one,
+/// after its element name). The name must start the attribute, so `i`
+/// does not match the tail of `kumimoji="0"`.
 fn attr(tag: &str, name: &str) -> Option<String> {
-    tag.split(&format!("{name}=\""))
-        .nth(1)?
-        .split('"')
-        .next()
-        .map(str::to_string)
+    let needle = format!("{name}=\"");
+    let mut from = 0;
+    while let Some(at) = tag[from..].find(&needle).map(|i| from + i) {
+        if at == 0 || tag[..at].ends_with(|c: char| c.is_whitespace()) {
+            return tag[at + needle.len()..].split('"').next().map(str::to_string);
+        }
+        from = at + needle.len();
+    }
+    None
 }
 
 /// XML text to plain text: the five named entities plus numeric references
@@ -1237,6 +1243,14 @@ mod chart_tests {
     /// A sheet's text box comes back placed and sized like a picture, with
     /// its fill, insets and runs; a hidden one and an empty one are left out,
     /// and the outline's colour isn't taken for the fill.
+    #[test]
+    fn an_attribute_name_does_not_match_the_tail_of_a_longer_one() {
+        let tag = r#"<a:rPr lang="en-GB" kumimoji="0" i="1" b="0">"#;
+        assert_eq!(attr(tag, "i").as_deref(), Some("1"));
+        assert_eq!(attr(tag, "b").as_deref(), Some("0"));
+        assert_eq!(attr(tag, "u"), None);
+    }
+
     #[test]
     fn a_sheets_text_box_reads_back_with_its_fill_and_runs() {
         use std::io::Write;
