@@ -735,7 +735,21 @@ def main():
         if any(totals[t][k] for k in ("green", "amber", "red")):
             print(f"Tier {t}: " + ", ".join(f"{totals[t][k]} {k}" for k in VERDICT_RANK))
 
-    ratchet(args, manifest, card, agreement, printed)
+    ratchet(args, ratchet_fixtures(args.fixtures, manifest, args.app), card, agreement, printed)
+
+
+def ratchet_fixtures(fixtures_dir, manifest, apps=None):
+    """The fixtures the ratchet walks: the ones scored, plus the real-corpus
+    documents fetch_real_corpus.py could not fetch (its `skipped.json`). A
+    withdrawn document used to drop out of the run without a word, so its
+    baseline verdict was never checked and its issue never moved (#2900);
+    walked with no measurement, it reports `missing` against that verdict."""
+    path = os.path.join(fixtures_dir, "skipped.json")
+    if not os.path.exists(path):
+        return manifest
+    skipped = [fx for fx in json.load(open(path)) if not apps or fx["app"] in apps]
+    scored = {(fx["app"], fx["feature"]) for fx in manifest}
+    return manifest + [fx for fx in skipped if (fx["app"], fx["feature"]) not in scored]
 
 
 if __name__ == "__main__":
