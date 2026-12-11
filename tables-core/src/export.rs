@@ -326,9 +326,9 @@ mod tests {
     fn a_sheets_header_and_footer_print_on_its_pages() {
         let mut e = TablesEngine::new(120, 1).unwrap();
         let mut sheet = SheetModel::new("Claims", 120, 1, 0);
-        for r in 0..120 {
+        for (r, row) in sheet.data.iter_mut().enumerate().take(120) {
             e.set_cell_text(r, 0, &format!("row {r}")).unwrap();
-            sheet.data[r][0] = format!("row {r}");
+            row[0] = format!("row {r}");
         }
         let ctx = crate::header_footer::PrintContext { sheet_name: "Claims".into(), date: "11/12/2026".into(), ..Default::default() };
         assert!(!to_typst_for_sheet_in(&e, &sheet, &ctx).contains("header:"), "no header or footer set");
