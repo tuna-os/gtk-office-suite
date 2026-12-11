@@ -268,6 +268,9 @@ impl HelperError {
                 "Mail to an address outside Tuta is not end-to-end encrypted, and sending it that way was not confirmed.",
             ),
             "message_too_large" => i18n("The message is too large to send."),
+            "own_crypto_unsupported" => i18n(
+                "This account can't send a message signed or encrypted with OpenPGP or S/MIME. Open the message, turn that off, and send it again.",
+            ),
             "confidential_send_unsupported" => i18n(
                 "A recipient has no key for end-to-end encryption, so the message can't be sent encrypted.",
             ),

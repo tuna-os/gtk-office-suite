@@ -1067,6 +1067,75 @@ async fn an_uncertain_outbox_message_is_never_sent_again() {
     assert_eq!(ops(&asked), ["send"], "it was not sent again");
 }
 
+/// Proton builds the mail from its parts, which leaves a signature or
+/// encryption Hylki made itself behind. An Outbox row keeps only the built
+/// bytes, so the refusal the composer's send makes has to hold there too.
+#[tokio::test]
+async fn a_queued_message_hylki_signed_or_encrypted_is_never_sent() {
+    let (transport, asked) = fake(|_, _| ok(json!({"message_id": "x", "sent_mail": "s"})));
+    let mut state = state_with(transport);
+    let account = account();
+    let cache = Cache::in_memory().unwrap();
+    for kind in [
+        "multipart/signed; protocol=\"application/pgp-signature\"",
+        "multipart/signed; protocol=\"application/pkcs7-signature\"",
+        "multipart/encrypted; protocol=\"application/pgp-encrypted\"",
+    ] {
+        let raw = format!(
+            "From: Me <me@proton.me>\r\nTo: Ann <ann@example.com>\r\nSubject: Plans\r\n\
+             MIME-Version: 1.0\r\nContent-Type: {kind}; boundary=\"b1\"\r\n\r\n\
+             --b1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSee you soon\r\n\
+             --b1\r\nContent-Type: application/octet-stream; name=\"second\"\r\n\r\nAAAA\r\n\
+             --b1--\r\n"
+        );
+        match send_parameters(raw.as_bytes(), &["ann@example.com".into()], "") {
+            Err(e) => assert_eq!(e.code, "own_crypto_unsupported", "{kind}"),
+            Ok(_) => panic!("{kind}: built a send request"),
+        }
+        let id = cache
+            .queue_outbox(
+                1,
+                EMAIL,
+                &["ann@example.com".into()],
+                "",
+                "Plans",
+                "",
+                raw.as_bytes(),
+                None,
+                "",
+                None,
+            )
+            .unwrap();
+        proton_flush_outbox(Some(&cache), 1, &account, Some(id), &mut state, &|_| {}).await;
+        assert!(ops(&asked).is_empty(), "{kind}: the Outbox sent nothing");
+        let rows = cache.outbox_items(1);
+        let row = rows.iter().find(|r| r.id == id).expect("still queued");
+        assert!(
+            row.last_error.contains("OpenPGP or S/MIME"),
+            "{kind}: {}",
+            row.last_error
+        );
+    }
+    // Other mail still goes.
+    let plain = cache
+        .queue_outbox(
+            1,
+            EMAIL,
+            &["ann@example.com".into()],
+            "",
+            "Plans",
+            "",
+            RAW,
+            None,
+            "",
+            None,
+        )
+        .unwrap();
+    proton_flush_outbox(Some(&cache), 1, &account, Some(plain), &mut state, &|_| {}).await;
+    assert_eq!(ops(&asked)[0], "send");
+    assert_eq!(cache.outbox_items(1).len(), 3);
+}
+
 /// The ids of the mail among the newest in `folder` whose subject holds
 /// `token`.
 fn token_mail(
