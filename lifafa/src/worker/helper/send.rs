@@ -54,6 +54,7 @@ pub(in crate::worker) fn send_outcome(error: &HelperError) -> SendOutcome {
         | "invalid_recipient"
         | "sender_unknown"
         | "body_too_large"
+        | "own_crypto_unsupported"
         | "invalid_request"
         | "invalid_thread"
         | "message_too_large"
@@ -273,16 +274,38 @@ pub(in crate::worker) fn parse(raw: &[u8]) -> Result<mail_parser::Message<'_>, H
         .ok_or_else(|| HelperError::new("invalid_request"))
 }
 
+/// Whether Hylki signed or encrypted this built message itself, with
+/// OpenPGP or S/MIME: `build_email` then makes the whole message one
+/// `multipart/signed` or `multipart/encrypted`. A signed message someone
+/// else wrote, forwarded as an attachment, sits inside another multipart
+/// and is not one.
+fn signed_or_encrypted(message: &mail_parser::Message<'_>) -> bool {
+    message.content_type().is_some_and(|kind| {
+        kind.c_type.eq_ignore_ascii_case("multipart")
+            && kind.c_subtype.as_deref().is_some_and(|sub| {
+                sub.eq_ignore_ascii_case("signed") || sub.eq_ignore_ascii_case("encrypted")
+            })
+    })
+}
+
 /// The `send` parameters both helpers take for a built message and its
 /// envelope; how it is to go is each provider's to add. Bcc is only in the
 /// envelope, so it is the envelope less To and Cc. `forwards` is
 /// [`exact_forwards`] of the message's `forwards`.
+///
+/// A message Hylki signed or encrypted itself is refused: each provider
+/// builds the mail from these parts, which would leave the signature or
+/// the encryption behind. Every send passes here, the Outbox's included,
+/// whose rows keep the built bytes and not what the composer asked for.
 pub(in crate::worker) fn send_parameters(
     raw: &[u8],
     envelope: &[String],
     forwards: &str,
 ) -> Result<Object, HelperError> {
     let message = parse(raw)?;
+    if signed_or_encrypted(&message) {
+        return Err(HelperError::new("own_crypto_unsupported"));
+    }
     let mut parameters = message_parts(&message, |named| {
         envelope
             .iter()

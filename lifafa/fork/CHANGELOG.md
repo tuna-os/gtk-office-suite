@@ -7,6 +7,17 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Fixed: a message could leave a Tuta or Proton account without the
+  signature or encryption you asked for.** OpenPGP signing and encryption
+  and S/MIME signing do not work on these accounts, because the provider
+  builds the mail itself. Send refused an OpenPGP message, but its copy
+  stayed in the Outbox and went out the next time the Outbox was sent:
+  the text with the signature as a loose file, or an empty message with
+  the encrypted text attached. Send Later and quitting during Undo Send
+  queued such a message with no refusal, and an S/MIME signature was
+  dropped on every send. All of these are now refused. The message stays
+  in the Outbox with the reason until you open it and turn signing or
+  encryption off.
 - **Fixed: Proton mail went to a key other than the one you pinned.** When
   a Proton contact pins a key and Proton's key server offers only another
   key for that address, the helper encrypted to the server's key and

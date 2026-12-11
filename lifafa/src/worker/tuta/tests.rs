@@ -693,6 +693,94 @@ async fn each_way_a_send_ends_is_told_apart() {
     ));
 }
 
+/// A built message whose outermost content type is `kind`, in the layout
+/// `build_email` gives a message it signed or encrypted.
+fn wrapped_raw(kind: &str) -> Vec<u8> {
+    format!(
+        "From: Me <me@tuta.com>\r\nTo: Ann <ann@example.com>\r\nSubject: Plans\r\n\
+         MIME-Version: 1.0\r\nContent-Type: {kind}; boundary=\"b1\"\r\n\r\n\
+         --b1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nSee you soon\r\n\
+         --b1\r\nContent-Type: application/octet-stream; name=\"second\"\r\n\r\nAAAA\r\n\
+         --b1--\r\n"
+    )
+    .into_bytes()
+}
+
+/// Tuta builds the mail from its parts, which leaves a signature or
+/// encryption Hylki made itself behind. Such a message is refused wherever
+/// it is sent from: an Outbox row keeps only the built bytes, so the check
+/// the composer's send makes on its OpenPGP switches never sees one.
+#[tokio::test]
+async fn a_message_hylki_signed_or_encrypted_is_never_sent() {
+    let (transport, asked) = fake(|op, _| match op {
+        "send" => Ok(json!({"message_id": "x", "sent_mail": "s/1"})),
+        _ => Err("unsupported_operation"),
+    });
+    let own = [
+        "multipart/signed; protocol=\"application/pgp-signature\"; micalg=\"pgp-sha512\"",
+        "multipart/signed; protocol=\"application/pkcs7-signature\"; micalg=\"sha-256\"",
+        "multipart/encrypted; protocol=\"application/pgp-encrypted\"",
+        "Multipart/Signed; protocol=\"application/pgp-signature\"",
+    ];
+    for kind in own {
+        let outcome = tuta_send_raw(
+            client_for(transport.clone()),
+            wrapped_raw(kind),
+            vec!["ann@example.com".into()],
+            String::new(),
+            Default::default(),
+        )
+        .await;
+        match outcome {
+            SendOutcome::Refused(why) => assert!(why.contains("OpenPGP or S/MIME"), "{why}"),
+            other => panic!("{kind}: {other:?}"),
+        }
+    }
+    assert!(ops(&asked).is_empty(), "nothing reached the helper");
+
+    // From the Outbox: the row stays, with the reason, and nothing is sent.
+    let mut state = state_with(transport.clone());
+    let account = account();
+    let cache = Cache::in_memory().unwrap();
+    let id = cache
+        .queue_outbox(
+            1,
+            "me@tuta.com",
+            &["ann@example.com".into()],
+            "",
+            "Plans",
+            "",
+            &wrapped_raw(own[0]),
+            None,
+            "",
+            None,
+        )
+        .unwrap();
+    cache.set_outbox_delivery(id, "ordinary");
+    tuta_flush_outbox(Some(&cache), 1, &account, None, &mut state, &|_| {}).await;
+    assert!(ops(&asked).is_empty(), "the Outbox sent nothing");
+    let rows = cache.outbox_items(1);
+    assert_eq!(rows.len(), 1);
+    assert!(
+        rows[0].last_error.contains("OpenPGP or S/MIME"),
+        "{}",
+        rows[0].last_error
+    );
+
+    // Any other multipart goes: a message with an attachment, signed mail
+    // someone else wrote included.
+    let outcome = tuta_send_raw(
+        client_for(transport),
+        wrapped_raw("multipart/mixed"),
+        vec!["ann@example.com".into()],
+        String::new(),
+        Default::default(),
+    )
+    .await;
+    assert_eq!(outcome, SendOutcome::Sent);
+    assert_eq!(ops(&asked), ["send"]);
+}
+
 /// A built reply to `rcpts`, its threading headers as a client wrote them:
 /// one References id is malformed.
 fn reply_raw(rcpts: &[&str], in_reply_to: &str) -> Vec<u8> {
