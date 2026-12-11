@@ -417,11 +417,19 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             };
             let text = sheet.formats[r][c].format(sheet.cell(r, c));
             let layout = cell_layout(&cr, sheet, r, c, &text, width);
-            // A row at the sheet's own default grows only for text that
-            // wraps onto more lines: one line already sits in it, and the
-            // grown row's padding would make every such row taller than
-            // Calc draws it (planning-inspectorate, ukhsa-gpc).
+            // A row at the sheet's own default grows by the grown row's
+            // padding only for text that wraps onto more lines: that
+            // padding would make every one-line row taller than Calc draws
+            // it (planning-inspectorate, ukhsa-gpc). One line in a larger
+            // font than the default still doesn't fit, so Calc fits that
+            // row to the line with its own small pad: ukhsa-gpc's 12 pt
+            // Arial rows are 20 px in Calc, where its 14.5 pt default is
+            // 19.3 (#2430). Never shorter than the row already is.
             if grow && !fit && layout.line_count() <= 1 {
+                if style.font_size.is_some_and(|s| s > sheet.default_font_size) {
+                    let line = layout.size().1 as f64 / pango::SCALE as f64;
+                    need = need.max(line + FIT_ROW_PAD);
+                }
                 continue;
             }
             need = need.max(layout.pixel_size().1 as f64 + if fit { FIT_ROW_PAD } else { GROW_ROW_PAD });
@@ -1039,6 +1047,28 @@ mod tests {
         assert_eq!(sheet.row_heights[1], 18.7, "a height of its own stays");
         assert_eq!(sheet.row_heights[2], 18.7, "one line already sits in the row");
         assert!(sheet.grow_rows.is_empty(), "read once, on open");
+    }
+
+    /// A row at the sheet's own default (xlsx `defaultRowHeight` 14.5 pt,
+    /// no `customHeight`) holding one line in a larger font grows to that
+    /// line with Calc's small pad, not the wrapped row's: ukhsa-gpc's 12 pt
+    /// Arial rows are 20 px in Calc (#2430). Default-size text leaves it.
+    #[test]
+    fn a_default_height_row_fits_one_larger_line_with_the_small_pad() {
+        let mut sheet = SheetModel::new("S", 2, 1, 0);
+        sheet.set_col_width(0, 300.0);
+        sheet.data[0][0] = "05-08-2026".into();
+        sheet.styles[0][0].font_family = Some("Liberation Sans".into());
+        sheet.styles[0][0].font_size = Some(12.0);
+        sheet.data[1][0] = "plain".into();
+        sheet.default_font_size = 11.0;
+        let default = 14.5 * 96.0 / 72.0;
+        sheet.row_heights.fill(default);
+        sheet.grow_rows.extend([0, 1]);
+        fit_rows_to_content(&mut sheet);
+        let h = sheet.row_heights[0];
+        assert!(h > default && h < default + 3.0, "one 12 pt line, small pad: {h}");
+        assert_eq!(sheet.row_heights[1], default, "default-size text fits already");
     }
 
     /// A picture's size is read from its header, and a huge one is refused
