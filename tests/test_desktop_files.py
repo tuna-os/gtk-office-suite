@@ -124,6 +124,28 @@ class DesktopFileStandard(unittest.TestCase):
                 self.assertIn("Office", categories)
                 self.assertIn(category, categories)
 
+    def test_every_office_type_has_a_default_decision(self):
+        # docs/MIME-DEFAULTS.md decides, per type, whether an app may become
+        # its default handler (#2843). A type added to a desktop entry
+        # without a decision there would be flipped, or not, by accident.
+        with open(os.path.join(ROOT, "docs/MIME-DEFAULTS.md"), encoding="utf-8") as f:
+            doc = f.read()
+        block = doc.split("<!-- mime-defaults:begin", 1)[1].split("<!-- mime-defaults:end -->", 1)[0]
+        decided = {}
+        for line in block.splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) == 3 and cells[1].startswith("`"):
+                decided[(cells[0], cells[1].strip("`"))] = cells[2]
+        for app in OFFICE:
+            with self.subTest(app=app):
+                claimed = {m for m in entry(app)["Desktop Entry"]["MimeType"].split(";") if m}
+                listed = {mime for (a, mime) in decided if a == app}
+                self.assertEqual(listed, claimed, f"docs/MIME-DEFAULTS.md and {APPS[app]} list different types")
+                for mime in claimed:
+                    decision = decided[(app, mime)]
+                    self.assertTrue(decision == "flip" or decision.startswith(("never:", "not until", "default since")),
+                                    f"{app} {mime}: unknown decision {decision!r}")
+
 
 if __name__ == "__main__":
     unittest.main()

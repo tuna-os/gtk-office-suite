@@ -199,6 +199,8 @@ when the table disagrees. Non-green real documents are tracked by
 [render-real issues](https://github.com/tuna-os/gtk-office-suite/issues?q=is%3Aissue+is%3Aopen+label%3Arender-real).
 A release also needs a green Tier C run on the release candidate and a
 documented gap list; see the [Phase 4 exit](docs/RENDER-PARITY-ROADMAP.md#phase-4-earn-usable).
+An app becomes the default handler for its file types only once it is usable
+and has met the rest of the [defaults checklist](docs/MIME-DEFAULTS.md).
 
 **Measured file compatibility** (file content, *not* on-screen rendering).
 Four corpora are ratcheted in CI. The pass count may climb but never fall:
