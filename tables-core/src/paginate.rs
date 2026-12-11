@@ -6,7 +6,7 @@
 // PDF has, instead of one used-range rectangle standing in for page 1.
 
 use crate::export::{print_scale, printed_range};
-use crate::sheet::{SheetModel, ROW_HEIGHT};
+use crate::sheet::{SheetModel, ROW_HEADER_WIDTH, ROW_HEIGHT};
 
 /// Grid pixels (1/96 in) per millimetre.
 const PX_PER_MM: f64 = 96.0 / 25.4;
@@ -55,11 +55,15 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
     let (area_w_mm, area_h_mm) = sheet.page_setup.content_area_mm();
     // The area in grid pixels at 100%: content is drawn `scale` times as big
     // on paper, so `1/scale` as much of it fits.
-    let (area_w, mut area_h) = (area_w_mm * PX_PER_MM / scale, area_h_mm * PX_PER_MM / scale);
+    let (mut area_w, mut area_h) = (area_w_mm * PX_PER_MM / scale, area_h_mm * PX_PER_MM / scale);
     // Printed headings repeat the column letters at the top of every
-    // page, a standard-height row, so a page holds one row fewer (#2749).
+    // page, a standard-height row, so a page holds one row fewer (#2749),
+    // and the row numbers down its left, the row-header column the page
+    // image draws (grid_render::render_page_png), so it holds that much
+    // less width: two columns that just fit without it print apart (#2829).
     if sheet.print_headings {
         area_h -= ROW_HEIGHT;
+        area_w -= ROW_HEADER_WIDTH;
     }
     if !(area_w > 0.0 && area_h > 0.0) {
         return vec![PageTile { row_start: top, row_end: bottom, col_start: left, col_end: right }];
@@ -130,6 +134,21 @@ mod tests {
         assert_eq!(rows(&s), vec![(0, 45), (46, 91), (92, 119)]);
         s.print_headings = true;
         assert_eq!(rows(&s), vec![(0, 44), (45, 89), (90, 119)]);
+    }
+
+    #[test]
+    fn printed_headings_take_the_row_numbers_width_from_every_page() {
+        // #2829, the paginated-columns fixture: columns 320, 299 and 425 px
+        // wide on A4 portrait with openpyxl's 0.75 in side margins (about
+        // 650 px across). A and B fit together, but not beside the printed
+        // row numbers, so Calc prints A, B and C on a page each.
+        let setup = PageSetup { margin_left_mm: 19.05, margin_right_mm: 19.05, ..PageSetup::default() };
+        let mut s = sheet(40, 3, setup);
+        s.col_widths[..3].copy_from_slice(&[320.0, 299.0, 425.0]);
+        let cols = |s: &SheetModel| pages(s).iter().map(|t| (t.col_start, t.col_end)).collect::<Vec<_>>();
+        assert_eq!(cols(&s), vec![(0, 1), (2, 2)]);
+        s.print_headings = true;
+        assert_eq!(cols(&s), vec![(0, 0), (1, 1), (2, 2)]);
     }
 
     #[test]
