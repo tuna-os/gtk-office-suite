@@ -28,6 +28,9 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORPUS = os.path.join(HERE, "real_corpus", "manifest.json")
+# Beside the fixtures manifest: the corpus documents that could not be
+# fetched (compare.py's `ratchet_fixtures`).
+SKIPPED = "skipped.json"
 
 
 def sha256(path):
@@ -70,7 +73,7 @@ def main():
     args = ap.parse_args()
 
     corpus = json.load(open(CORPUS))
-    manifest, failures = [], 0
+    manifest, skipped = [], []
     for entry in corpus:
         if args.app and entry["app"] != args.app:
             continue
@@ -80,14 +83,17 @@ def main():
         except Exception as e:  # keep going; the ratchet reports what is missing
             ok = False
             print(f"real {entry['app']}/{entry['feature']}: {e}", file=sys.stderr)
-        if not ok:
-            failures += 1
-            continue
-        manifest.append({k: entry[k] for k in ("app", "feature", "file", "expect", "needs")})
+        fixture = {k: entry[k] for k in ("app", "feature", "file", "expect", "needs")}
+        (manifest if ok else skipped).append(fixture)
     os.makedirs(args.fixtures, exist_ok=True)
     with open(os.path.join(args.fixtures, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=2)
-    print(f"{len(manifest)} real documents -> {args.fixtures} ({failures} not fetched)")
+    # The documents left out, for the ratchet: compare.py walks them with the
+    # rest, so one with a baseline verdict reports `missing` and fails the
+    # run instead of dropping out of it (#2900).
+    with open(os.path.join(args.fixtures, SKIPPED), "w") as f:
+        json.dump(skipped, f, indent=2)
+    print(f"{len(manifest)} real documents -> {args.fixtures} ({len(skipped)} not fetched)")
 
 
 if __name__ == "__main__":
