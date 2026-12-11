@@ -353,6 +353,12 @@ pub fn save_sheets_to_xlsx_bytes(
             }
         }
 
+        if !sh.print_header.is_empty() {
+            sheet.set_header(&sh.print_header);
+        }
+        if !sh.print_footer.is_empty() {
+            sheet.set_footer(&sh.print_footer);
+        }
         if sh.print_headings {
             sheet.set_print_headings(true);
         }
@@ -1237,6 +1243,25 @@ mod tests {
         let by_name = |n: &str| sheets.iter().find(|s| s.name == n).unwrap();
         assert!(by_name("Sheet1").print_headings);
         assert!(!by_name("Sheet2").print_headings, "Sheet2 never asked for headings");
+    }
+
+    /// A sheet's header and footer survive a save and reload as the file
+    /// wrote them, `&` codes and XML specials included (#2901).
+    #[test]
+    fn headers_and_footers_round_trip_per_sheet() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("furniture.xlsx");
+        let mut s1 = SheetModel::new("Sheet1", 3, 3, 0);
+        s1.print_header = "&C&\"Arial,Bold\"Q&&A <draft>".into();
+        s1.print_footer = "&L&D&RPage &P of &N".into();
+        let s2 = SheetModel::new("Sheet2", 3, 3, 1);
+        save_sheets_to_xlsx(path.to_str().unwrap(), &[s1, s2]).unwrap();
+
+        let (_engine, sheets) = load_xlsx_workbook(path.to_str().unwrap()).unwrap();
+        let by_name = |n: &str| sheets.iter().find(|s| s.name == n).unwrap();
+        assert_eq!(by_name("Sheet1").print_header, "&C&\"Arial,Bold\"Q&&A <draft>");
+        assert_eq!(by_name("Sheet1").print_footer, "&L&D&RPage &P of &N");
+        assert_eq!((by_name("Sheet2").print_header.as_str(), by_name("Sheet2").print_footer.as_str()), ("", ""));
     }
 
     /// Print scale and fit-to-page survive a save and reload; they used to

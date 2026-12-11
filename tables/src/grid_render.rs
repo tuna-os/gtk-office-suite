@@ -50,9 +50,17 @@ const BORDER_LINE: (f64, f64, f64) = (0.0, 0.0, 0.0);
 const BORDER_LINE_DARK: (f64, f64, f64) = (0.85, 0.85, 0.85);
 
 pub fn draw_border_edges(cr: &Context, x: f64, y: f64, w: f64, h: f64, border: &CellBorder, is_dark: bool) {
-    draw_border_line(cr, &border.top, border.color, x, y, x + w, y, is_dark);
+    // An edge is stroked on the pixel just before it, where the gridline
+    // is; for the sheet's first column and row that pixel is the heading's
+    // last, outside the cells' clip, so column A's left border and row 1's
+    // top one were never drawn. The fruit and vegetable aid scheme's tables
+    // start in column A, and Calc boxes them (#1334). At the headings, the
+    // edge's line goes on the cells' first pixel instead.
+    let top = if (y - COL_HEADER_HEIGHT).abs() < 0.5 { y + 1.0 } else { y };
+    let left = if (x - ROW_HEADER_WIDTH).abs() < 0.5 { x + 1.0 } else { x };
+    draw_border_line(cr, &border.top, border.color, x, top, x + w, top, is_dark);
     draw_border_line(cr, &border.bottom, border.color, x, y + h, x + w, y + h, is_dark);
-    draw_border_line(cr, &border.left, border.color, x, y, x, y + h, is_dark);
+    draw_border_line(cr, &border.left, border.color, left, y, left, y + h, is_dark);
     draw_border_line(cr, &border.right, border.color, x + w, y, x + w, y + h, is_dark);
 }
 
@@ -1202,6 +1210,35 @@ mod tests {
         assert!((top - 100.1).abs() < 1e-9, "{top}");
         assert_eq!(cell_text_top(VAlign::Top, 100.0, 20.0, 17.9), 100.0 + CELL_PAD_V);
         assert!((cell_text_top(VAlign::Center, 100.0, 20.0, 18.0) - 101.0).abs() < 1e-9);
+    }
+
+    /// Column A's left border and row 1's top one are drawn on the cells'
+    /// first pixels, inside the clip that keeps the headings clear, not on
+    /// the headings' last pixels where the clip took them (#1334). A border
+    /// anywhere else stays on the pixel before its edge, with the gridline.
+    #[test]
+    fn the_first_columns_and_rows_borders_are_drawn_inside_the_cells() {
+        let all = CellBorder::all(BorderStyle::Solid, (0.0, 0.0, 0.0));
+        let (w, h) = (100, 60);
+        let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::Rgb24, w, h).unwrap();
+        {
+            let cr = Context::new(&surface).unwrap();
+            cr.set_source_rgb(1.0, 1.0, 1.0);
+            cr.paint().unwrap();
+            cr.rectangle(ROW_HEADER_WIDTH, COL_HEADER_HEIGHT, w as f64, h as f64);
+            cr.clip();
+            draw_border_edges(&cr, ROW_HEADER_WIDTH, COL_HEADER_HEIGHT, 30.0, 20.0, &all, false);
+            draw_border_edges(&cr, ROW_HEADER_WIDTH + 30.0, COL_HEADER_HEIGHT + 20.0, 20.0, 10.0, &all, false);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.take_data().unwrap();
+        let dark = |x: f64, y: f64| data[y as usize * stride + x as usize * 4] < 128;
+        let (x0, y0) = (ROW_HEADER_WIDTH, COL_HEADER_HEIGHT);
+        assert!(dark(x0, y0 + 10.0), "column A's left border");
+        assert!(dark(x0 + 15.0, y0), "row 1's top border");
+        assert!(dark(x0 + 29.0, y0 + 25.0), "an inner left border stays before its edge");
+        assert!(!dark(x0 + 30.0, y0 + 25.0));
+        assert!(dark(x0 + 40.0, y0 + 19.0), "an inner top border stays before its edge");
     }
 
     /// Text too wide for its cell is cut at the cell's edge, as Calc and
