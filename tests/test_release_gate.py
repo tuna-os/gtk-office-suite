@@ -388,14 +388,21 @@ def test_check_app_requires_the_symbolic_icon_installed(tmp_path, monkeypatch):
         rg.check_app("letters")
 
 
-def test_lifafa_icon_has_one_source_of_truth():
-    """Lifafa's icon is packaged twice: `flatpak/icons/` beside the trio's,
-    and `lifafa/fork/icons/`, where rebrand.sh installs it from. The fork's
-    copy is the source; the suite's must stay identical to it (#2849)."""
+def test_lifafa_and_mandelbrot_icons_have_one_source_of_truth():
+    """Lifafa's and Mandelbrot's icons sit in `flatpak/icons/` beside the
+    trio's, and again where each app's own build installs them from:
+    `lifafa/fork/icons/` (rebrand.sh) and Mandelbrot's `data/icons/` and
+    resource bundle. The app's copy is the source; every other copy must
+    stay identical to it (#2849)."""
     repo = Path(__file__).resolve().parents[1]
-    for name in ("org.tunaos.lifafa.svg",):
-        suite = repo / "flatpak" / "icons" / name
-        fork = repo / "lifafa" / "fork" / "icons" / name
-        assert suite.read_bytes() == fork.read_bytes(), (
-            f"{suite.relative_to(repo)} differs from {fork.relative_to(repo)}; "
-            "copy the fork's icon over the suite's")
+    copies = {
+        "lifafa/fork/icons/org.tunaos.lifafa.svg": ["flatpak/icons/org.tunaos.lifafa.svg"],
+        "mandelbrot/data/icons/org.tunaos.mandelbrot.svg": [
+            "flatpak/icons/org.tunaos.mandelbrot.svg",
+            "mandelbrot/data/resources/icons/scalable/apps/org.tunaos.mandelbrot.svg",
+        ],
+    }
+    for source, others in copies.items():
+        for other in others:
+            assert (repo / other).read_bytes() == (repo / source).read_bytes(), (
+                f"{other} differs from {source}; copy {source} over it")
