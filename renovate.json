@@ -5,12 +5,11 @@
     "local>tuna-os/.github",
     "docker:pinDigests"
   ],
-  "description": "Runner budget (tuna-os/hive#248): each Renovate pull request starts about 20 workflows here, and on 2026-12-04 the org's jobs waited 40-90 minutes for a runner. So updates are proposed once a week, Cargo minor and patch bumps arrive as one pull request per workspace, the lock files are refreshed by one weekly maintenance pull request, and at most five Renovate pull requests are open at once. Security updates (vulnerabilityAlerts) ignore the schedule.",
+  "description": "Runner budget (tuna-os/hive#248): each Renovate pull request starts about 20 workflows here, and on 2026-12-04 the org's jobs waited 40-90 minutes for a runner. So updates are proposed once a week, Cargo minor and patch bumps arrive as one pull request per workspace, the lock files are refreshed by one weekly maintenance pull request, and at most three Renovate pull requests are open at once (the org preset local>tuna-os/.github:throttle sets prConcurrentLimit 3; this file used to raise it to five). Security updates (vulnerabilityAlerts) ignore the schedule.",
   "timezone": "UTC",
   "schedule": [
     "before 6am on monday"
   ],
-  "prConcurrentLimit": 5,
   "git-submodules": {
     "enabled": true
   },
@@ -78,6 +77,14 @@
       ],
       "groupName": "collab and spikes cargo minor and patch",
       "groupSlug": "collab-cargo-minor-patch"
+    },
+    {
+      "description": "The spikes (tools/collab-spike, tools/crdt-spike) are research prototypes the product no longer builds; the shipping collaboration code lives in collab/ (RFC-0005). Bumps there started collab-spike.yml at about 36 jobs a run, about 576 jobs in the week to 2026-12-11, almost all of them Renovate or RustSec bumps. Update the spikes by hand if they are revived.",
+      "matchFileNames": [
+        "tools/collab-spike/**",
+        "tools/crdt-spike/**"
+      ],
+      "enabled": false
     },
     {
       "description": "third_party/ holds unpacked crates.io releases patched for collaboration (#1043; third_party/README.md). Their manifests mirror the upstream release, and their dev-dependencies are never built by the workspace, so a bump there proves nothing and drifts the vendored copy from the release it names. Update them by re-vendoring.",
