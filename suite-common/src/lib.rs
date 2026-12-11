@@ -32,6 +32,8 @@ pub mod contacts;
 pub mod online_accounts;
 pub mod page_setup;
 pub mod menus;
+pub mod recent_files;
+pub use recent_files::{clear_recent_files, get_recent_files, push_recent_file};
 pub use suite_common_core::{actions, palette, format, undo, events, string_pool, units, props, style, search, print, atomic_save, autosave, interop, carry, recent, templates, session, report};
 
 pub use file_dialogs::FileDialogHelper;
@@ -416,32 +418,6 @@ where
     dialog.present(parent.map(|w| w.upcast_ref::<gtk::Widget>()));
 }
 
-/// Read recent files from GSettings, pruning non-existent files.
-pub fn get_recent_files(settings: &gio::Settings) -> Vec<String> {
-    let files: Vec<String> = settings
-        .strv("recent-files")
-        .iter()
-        .map(|s| s.to_string())
-        .filter(|p| std::path::Path::new(p).exists())
-        .collect();
-    files
-}
-
-/// Push a file to the recent-files GSettings list (most recent first, up to 10).
-pub fn push_recent_file(settings: &gio::Settings, path: &str) {
-    let mut files = get_recent_files(settings);
-    files.retain(|p| p != path);
-    files.insert(0, path.to_string());
-    files.truncate(10);
-    let strv: Vec<&str> = files.iter().map(|s| s.as_str()).collect();
-    let _ = settings.set_strv("recent-files", strv.as_slice());
-}
-
-/// Clear recent files in GSettings (privacy wipe).
-pub fn clear_recent_files(settings: &gio::Settings) {
-    let empty: [&str; 0] = [];
-    let _ = settings.set_strv("recent-files", empty.as_slice());
-}
 
 
 // ---------------------------------------------------------------------------

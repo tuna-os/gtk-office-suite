@@ -259,6 +259,79 @@ class LettersOpenedTextIsDrawnSmoke(LettersTextIsDrawnMixin, BaseGUITestCase):
         print(f"page ink: {ink}", flush=True)
 
 
+class LettersRecentDocumentsMixin:
+    """ADR 0017: a document opened from the command line, not through a
+    file chooser, reaches the desktop's recent list
+    (`$XDG_DATA_HOME/recently-used.xbel`, what Files' Recent reads), and
+    with the desktop's File History off nothing is recorded anywhere: not
+    there, and not in the app's own `recent-files`.
+
+    File History is turned off the way GTK reads it without a settings
+    daemon: `gtk-recent-files-enabled=false` in `gtk-4.0/settings.ini`
+    under the journey's own XDG_CONFIG_HOME."""
+
+    app_name = "letters"
+    history_enabled = True
+
+    def setUp(self):
+        d = self.temp_dir(prefix="letters-recent-")
+        self._doc = os.path.join(d, "minutes.txt")
+        with open(self._doc, "w") as f:
+            f.write("Minutes of the meeting.\n")
+        self.launch_args = [self._doc]
+        self.isolate_autosave_state()
+        if not self.history_enabled:
+            self.launch_env = {**getattr(self, "launch_env", {}),
+                               "XDG_CONFIG_HOME": self.temp_dir(prefix="letters-recent-config-")}
+            gtk_dir = os.path.join(self.launch_env["XDG_CONFIG_HOME"], "gtk-4.0")
+            os.makedirs(gtk_dir)
+            with open(os.path.join(gtk_dir, "settings.ini"), "w") as f:
+                f.write("[Settings]\ngtk-recent-files-enabled=false\n")
+        super().setUp()
+
+    def _xbel(self):
+        path = os.path.join(self.launch_env["XDG_DATA_HOME"], "recently-used.xbel")
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        except FileNotFoundError:
+            return ""
+
+    def _app_recents(self):
+        path = os.path.join(self.launch_env["XDG_CONFIG_HOME"], "glib-2.0", "settings", "keyfile")
+        try:
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        except FileNotFoundError:
+            return ""
+
+    def _uri(self):
+        import pathlib
+        return pathlib.Path(self._doc).as_uri()
+
+
+
+class LettersRecentDocumentsSmoke(LettersRecentDocumentsMixin, BaseGUITestCase):
+    def test_an_opened_document_is_in_the_desktops_recent_list(self):
+        self.wait_for_node(name="Print Layout", roleName="text")
+        self.wait_until(self._xbel, lambda text: self._uri() in text,
+                        description="the opened document in recently-used.xbel")
+        self.wait_until(self._app_recents, lambda text: self._doc in text,
+                        description="the opened document in the app's own recent-files")
+
+
+class LettersRecentDocumentsHistoryOffSmoke(LettersRecentDocumentsMixin, BaseGUITestCase):
+    history_enabled = False
+
+    def test_with_file_history_off_nothing_is_recorded(self):
+        self.wait_for_node(name="Print Layout", roleName="text")
+        # GtkRecentManager writes about 250 ms after a change, and this
+        # checks that no write comes, so it waits several times that first.
+        time.sleep(2.0)  # settling: a write that must not happen
+        self.assertNotIn(self._uri(), self._xbel())
+        self.assertNotIn(self._doc, self._app_recents())
+
+
 class LettersAccessibleGeometrySmoke(BaseGUITestCase):
     """The page view's accessible node follows zoom and scrolling (#1283).
     Letters shows a document as one text box (Print Layout's page view,
