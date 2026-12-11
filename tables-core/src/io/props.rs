@@ -26,6 +26,9 @@ pub struct SheetXlsxProps {
     pub page_setup: Option<suite_common_core::print::PageSetup>,
     /// `<printOptions headings="1">`: the row and column headings print.
     pub print_headings: bool,
+    /// `<headerFooter>`'s `<oddHeader>` and `<oddFooter>`, unescaped.
+    pub print_header: String,
+    pub print_footer: String,
     /// Explicitly-sized columns and rows, in pixels, 0-based — only the
     /// ones the file marks as custom, so a sheet of default-width columns
     /// produces an empty map rather than a row of defaults.
@@ -820,6 +823,19 @@ pub fn read_sheet_props_from_xlsx(
             .nth(1)
             .is_some_and(|tag| xml_bool_attr(tag.split('>').next().unwrap_or(""), "headings"));
 
+        if let Some(hf) = xml.split("<headerFooter").nth(1) {
+            let hf = hf.split("</headerFooter>").next().unwrap_or(hf);
+            let part = |name: &str| {
+                hf.split(&format!("<{name}>"))
+                    .nth(1)
+                    .and_then(|t| t.split(&format!("</{name}>")).next())
+                    .map(unescape)
+                    .unwrap_or_default()
+            };
+            props.print_header = part("oddHeader");
+            props.print_footer = part("oddFooter");
+        }
+
         props.validations = parse_xlsx_validations(&xml);
         props.auto_filter = parse_auto_filter(&xml);
 
@@ -1325,6 +1341,122 @@ fn odf_page_setup(tag: &str) -> suite_common_core::print::PageSetup {
 struct OdfPageSetups {
     by_table_style: std::collections::HashMap<String, suite_common_core::print::PageSetup>,
     default: Option<suite_common_core::print::PageSetup>,
+    /// Each master page's header and footer as Excel `&` codes, by the
+    /// table styles that print with it (#2901).
+    furniture_by_table_style: std::collections::HashMap<String, (String, String)>,
+    default_furniture: (String, String),
+}
+
+/// An ODF header or footer's text (the inside of `<style:header>` or
+/// `<style:footer>`) as an Excel header/footer string: its
+/// `<style:region-left|center|right>` as the `&L`, `&C` and `&R` sections
+/// (paragraphs with no region are the centre's), its page number, page
+/// count, date, time, sheet and file name fields as `&P &N &D &T &A &F`,
+/// and a literal `&` doubled. Calc prints a sheet with the Default master
+/// page's "Sheet1" header and "Page 1" footer when the file sets nothing
+/// else, so these are real content, not decoration.
+fn odf_furniture_code(body: &str) -> String {
+    let regions = [("style:region-left", "&L"), ("style:region-center", "&C"), ("style:region-right", "&R")];
+    let mut out = String::new();
+    let mut any_region = false;
+    for (name, code) in regions {
+        let Some(region) = split_elements(body, name).into_iter().next() else { continue };
+        any_region = true;
+        let head = region.split('>').next().unwrap_or("");
+        if head.ends_with('/') {
+            continue;
+        }
+        let inner = region[head.len() + 1..].split(&format!("</{name}>")).next().unwrap_or("");
+        let text = odf_text_code(inner);
+        if !text.is_empty() {
+            out.push_str(code);
+            out.push_str(&text);
+        }
+    }
+    if any_region {
+        return out;
+    }
+    let text = odf_text_code(body);
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!("&C{text}")
+    }
+}
+
+/// The paragraphs of ODF text as one Excel header/footer section.
+fn odf_text_code(xml: &str) -> String {
+    let mut out = String::new();
+    let mut paragraphs = 0;
+    let mut rest = xml;
+    // Inside a field's element its displayed value is skipped: the field
+    // stands for it.
+    let mut skip_until: Option<&str> = None;
+    while !rest.is_empty() {
+        let Some(lt) = rest.find('<') else {
+            if skip_until.is_none() {
+                out.push_str(&unescape(rest).replace('&', "&&"));
+            }
+            break;
+        };
+        if skip_until.is_none() && lt > 0 {
+            out.push_str(&unescape(&rest[..lt]).replace('&', "&&"));
+        }
+        let Some(gt) = rest[lt..].find('>') else { break };
+        let tag = &rest[lt + 1..lt + gt];
+        rest = &rest[lt + gt + 1..];
+        if let Some(end) = skip_until {
+            if tag == end {
+                skip_until = None;
+            }
+            continue;
+        }
+        let name = tag.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
+        let closed = tag.ends_with('/');
+        let field = match name {
+            "text:page-number" => Some("&P"),
+            "text:page-count" => Some("&N"),
+            "text:date" => Some("&D"),
+            "text:time" => Some("&T"),
+            "text:sheet-name" => Some("&A"),
+            "text:file-name" => Some(match xml_attr(tag, "text:display") {
+                Some("full") => "&Z&F",
+                Some("path") => "&Z",
+                _ => "&F",
+            }),
+            _ => None,
+        };
+        if let Some(code) = field {
+            out.push_str(code);
+            if !closed {
+                skip_until = Some(match name {
+                    "text:page-number" => "/text:page-number",
+                    "text:page-count" => "/text:page-count",
+                    "text:date" => "/text:date",
+                    "text:time" => "/text:time",
+                    "text:sheet-name" => "/text:sheet-name",
+                    _ => "/text:file-name",
+                });
+            }
+            continue;
+        }
+        match name {
+            "text:p" | "text:h" => {
+                if paragraphs > 0 {
+                    out.push('\n');
+                }
+                paragraphs += 1;
+            }
+            "text:s" => {
+                let n = xml_attr(tag, "text:c").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).min(100);
+                out.push_str(&" ".repeat(n));
+            }
+            "text:tab" => out.push('\t'),
+            "text:line-break" => out.push('\n'),
+            _ => {}
+        }
+    }
+    out.trim_end_matches('\n').to_string()
 }
 
 impl OdfPageSetups {
@@ -1341,6 +1473,7 @@ impl OdfPageSetups {
             }
         }
         let mut masters = std::collections::HashMap::new();
+        let mut furniture = std::collections::HashMap::new();
         for block in split_elements(styles, "style:master-page") {
             let head = block.split('>').next().unwrap_or("");
             if let (Some(name), Some(layout)) = (xml_attr(head, "style:name"), xml_attr(head, "style:page-layout-name")) {
@@ -1348,8 +1481,21 @@ impl OdfPageSetups {
                     masters.insert(name.to_string(), setup.clone());
                 }
             }
+            let Some(name) = xml_attr(head, "style:name") else { continue };
+            let body = if head.ends_with('/') { "" } else { block.split("</style:master-page>").next().unwrap_or("") };
+            // `<style:header>` and `<style:footer>`, not `-left`/`-first`.
+            let part = |tag: &str| {
+                let Some(el) = split_elements(body, tag).into_iter().next() else { return String::new() };
+                let el_head = el.split('>').next().unwrap_or("");
+                if el_head.ends_with('/') || xml_attr(el_head, "style:display") == Some("false") {
+                    return String::new();
+                }
+                odf_furniture_code(el[el_head.len() + 1..].split(&format!("</{tag}>")).next().unwrap_or(""))
+            };
+            furniture.insert(name.to_string(), (part("style:header"), part("style:footer")));
         }
         let mut by_table_style = std::collections::HashMap::new();
+        let mut furniture_by_table_style = std::collections::HashMap::new();
         for block in split_elements(content, "style:style") {
             let head = block.split('>').next().unwrap_or("");
             if xml_attr(head, "style:family") != Some("table") {
@@ -1360,9 +1506,20 @@ impl OdfPageSetups {
             if let Some(setup) = masters.get(master) {
                 by_table_style.insert(name.to_string(), setup.clone());
             }
+            if let Some(f) = furniture.get(master) {
+                furniture_by_table_style.insert(name.to_string(), f.clone());
+            }
         }
         let default = masters.get("Default").cloned();
-        OdfPageSetups { by_table_style, default }
+        let default_furniture = furniture.get("Default").cloned().unwrap_or_default();
+        OdfPageSetups { by_table_style, default, furniture_by_table_style, default_furniture }
+    }
+
+    /// The header and footer a table prints with, as Excel `&` codes.
+    fn furniture_for_table(&self, head: &str) -> (String, String) {
+        xml_attr(head, "table:style-name")
+            .and_then(|style| self.furniture_by_table_style.get(style).cloned())
+            .unwrap_or_else(|| self.default_furniture.clone())
     }
 
     /// The setup a table prints with, from its `<table:table>` start tag.
@@ -1453,6 +1610,7 @@ pub(super) fn read_sheet_props_from_ods_within(
         let mut props = SheetXlsxProps { default_font: default_font.clone(), ..SheetXlsxProps::default() };
         props.protection = odf_sheet_protection(head, body);
         props.page_setup = page_setups.for_table(head);
+        (props.print_header, props.print_footer) = page_setups.furniture_for_table(head);
         let mut col_cell_style: std::collections::HashMap<usize, &str> = std::collections::HashMap::new();
 
         // Columns: each element covers `number-columns-repeated` of them.
@@ -1939,6 +2097,37 @@ Due &lt;Friday&gt;</t></r></text></comment>
              <style:master-page style:name=\"PM2\" style:page-layout-name=\"Mpm2\"/>\
              </office:master-styles>"
         )
+    }
+
+    /// A master page's header and footer reach each table that prints with
+    /// it as Excel `&` codes: Calc's own Default ("Sheet1" header, "Page 1"
+    /// footer) and a PM2 with regions, fields, a hidden header and a
+    /// literal ampersand (#2901).
+    #[test]
+    fn ods_headers_and_footers_read_as_excel_codes() {
+        let styles = "<office:automatic-styles>\
+             <style:page-layout style:name=\"Mpm1\"><style:page-layout-properties fo:page-width=\"21.001cm\" fo:page-height=\"29.7cm\"/></style:page-layout>\
+             </office:automatic-styles><office:master-styles>\
+             <style:master-page style:name=\"Default\" style:page-layout-name=\"Mpm1\">\
+             <style:header><text:p><text:sheet-name>???</text:sheet-name></text:p></style:header>\
+             <style:header-left style:display=\"false\"/>\
+             <style:footer><text:p>Page <text:page-number>1</text:page-number></text:p></style:footer>\
+             <style:footer-left style:display=\"false\"/></style:master-page>\
+             <style:master-page style:name=\"PM2\" style:page-layout-name=\"Mpm1\">\
+             <style:header style:display=\"false\"><text:p>hidden</text:p></style:header>\
+             <style:footer><style:region-left><text:p><text:date style:data-style-name=\"N2\" text:date-value=\"2026-12-11\">11/12/26</text:date></text:p></style:region-left>\
+             <style:region-center><text:p>Q&amp;A<text:s text:c=\"2\"/><text:file-name text:display=\"full\">a.ods</text:file-name></text:p><text:p>line two</text:p></style:region-center>\
+             <style:region-right><text:p>Page <text:page-number>1</text:page-number> of <text:page-count>9</text:page-count></text:p></style:region-right></style:footer>\
+             </style:master-page></office:master-styles>";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("furniture.ods");
+        write_ods_with_styles(&path, TWO_TABLES, styles);
+        let props = read_sheet_props_from_ods(path.to_str().unwrap());
+        let plain = &props["Plain"];
+        assert_eq!((plain.print_header.as_str(), plain.print_footer.as_str()), ("&C&A", "&CPage &P"));
+        let scaled = &props["Scaled"];
+        assert_eq!(scaled.print_header, "", "a header with display=false prints nothing");
+        assert_eq!(scaled.print_footer, "&L&D&CQ&&A  &Z&F\nline two&RPage &P of &N");
     }
 
     /// Two tables, "Scaled" printed through master page PM2 and "Plain"

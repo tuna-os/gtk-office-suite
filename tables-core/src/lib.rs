@@ -10,6 +10,7 @@ pub mod engine;
 pub mod export;
 pub mod fill;
 pub mod formula_edit;
+pub mod header_footer;
 pub mod fragment;
 pub mod io;
 pub mod paginate;

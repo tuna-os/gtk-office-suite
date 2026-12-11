@@ -94,8 +94,23 @@ pub fn print_scale(sheet: &SheetModel) -> f64 {
 /// sheet's print scale, under its page setup. Hidden rows and columns are
 /// left out, as a print leaves them out.
 pub fn to_typst_for_sheet(ss: &TablesEngine, sheet: &SheetModel) -> String {
+    to_typst_for_sheet_in(ss, sheet, &crate::header_footer::PrintContext::now(&sheet.name))
+}
+
+/// [`to_typst_for_sheet`] with the header and footer fields (date, time,
+/// sheet and file name) given.
+pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate::header_footer::PrintContext) -> String {
     let setup = &sheet.page_setup;
     let mut out = typst_page_directive(setup);
+    // The sheet's header and footer, in the page's top and bottom margins
+    // on every page (#2901).
+    let furniture: Vec<String> = [("header", &sheet.print_header), ("footer", &sheet.print_footer)]
+        .into_iter()
+        .filter_map(|(slot, code)| crate::header_footer::to_typst(code, ctx).map(|t| format!("{slot}: {t}")))
+        .collect();
+    if !furniture.is_empty() {
+        out.push_str(&format!("#set page({})\n", furniture.join(", ")));
+    }
     let Some(range) = printed_range(sheet) else {
         return out;
     };
@@ -302,6 +317,29 @@ mod tests {
             .expect("Typst PDF compilation must succeed with escaped cell content");
         assert!(pdf.starts_with(b"%PDF-"), "output is not a valid PDF");
         assert!(pdf.len() > 500, "suspiciously small PDF");
+    }
+
+    /// A sheet's header and footer go on every page of its PDF, with
+    /// Typst counting the pages (#2901); a sheet with neither sets no
+    /// header or footer.
+    #[test]
+    fn a_sheets_header_and_footer_print_on_its_pages() {
+        let mut e = TablesEngine::new(120, 1).unwrap();
+        let mut sheet = SheetModel::new("Claims", 120, 1, 0);
+        for (r, row) in sheet.data.iter_mut().enumerate().take(120) {
+            e.set_cell_text(r, 0, &format!("row {r}")).unwrap();
+            row[0] = format!("row {r}");
+        }
+        let ctx = crate::header_footer::PrintContext { sheet_name: "Claims".into(), date: "11/12/2026".into(), ..Default::default() };
+        assert!(!to_typst_for_sheet_in(&e, &sheet, &ctx).contains("header:"), "no header or footer set");
+        sheet.print_header = "&CQuarterly *claims*".into();
+        sheet.print_footer = "&L&D&C&A&RPage &P of &N".into();
+        let out = to_typst_for_sheet_in(&e, &sheet, &ctx);
+        assert!(out.contains(r##"header: { set text(size: 10pt); grid("##), "{out}");
+        assert!(out.contains(r##"align(center, [#"Quarterly *claims*"])"##), "{out}");
+        assert!(out.contains(r##"align(left, [#"11/12/2026"]), align(center, [#"Claims"])"##), "{out}");
+        let pdf = suite_export::compile_pdf(&out).expect("the header and footer compile");
+        assert!(pdf.starts_with(b"%PDF-"));
     }
 
     use crate::sheet::{COL_WIDTH, ROW_HEIGHT};
