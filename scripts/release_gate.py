@@ -30,7 +30,8 @@ def check_app(app: str) -> list[Path]:
     schema_path = ROOT / "flatpak" / f"{app_id}.gschema.xml"
     metainfo_path = ROOT / "flatpak" / f"{app_id}.metainfo.xml"
     icon_path = ROOT / "flatpak" / "icons" / f"{app_id}.svg"
-    for path in (manifest_path, desktop_path, schema_path, metainfo_path, icon_path):
+    symbolic_path = ROOT / "flatpak" / "icons" / f"{app_id}-symbolic.svg"
+    for path in (manifest_path, desktop_path, schema_path, metainfo_path, icon_path, symbolic_path):
         if not path.is_file():
             fail(f"{app}: missing release asset {path.relative_to(ROOT)}")
 
@@ -84,7 +85,11 @@ def check_app(app: str) -> list[Path]:
     provided = {node.text for node in component.findall("provides/mediatype")}
     if provided != desktop_types:
         fail(f"{app}: metainfo <provides> mediatypes differ from desktop MimeType")
-    return [manifest_path, desktop_path, schema_path, metainfo_path, icon_path]
+    # The symbolic icon is what GNOME Shell draws at small sizes and in
+    # high contrast (#2849); packaged beside the full-colour one.
+    if f"{app_id}-symbolic.svg /app/share/icons/hicolor/symbolic/apps/" not in " ".join(commands):
+        fail(f"{app}: manifest does not install the symbolic icon")
+    return [manifest_path, desktop_path, schema_path, metainfo_path, icon_path, symbolic_path]
 
 
 def main() -> int:

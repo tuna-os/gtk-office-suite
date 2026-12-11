@@ -37,6 +37,9 @@ def _make_app_dir(root, app, cargo=True):
         "modules": [
             {"name": app, "buildsystem": "simple", "sources": [
                 {"type": "dir", "path": ".."},
+            ], "build-commands": [
+                f"install -Dm644 flatpak/icons/{app_id}-symbolic.svg "
+                f"/app/share/icons/hicolor/symbolic/apps/{app_id}-symbolic.svg",
             ]},
         ],
     }
@@ -65,6 +68,7 @@ def _make_app_dir(root, app, cargo=True):
     (d / f"{app_id}.metainfo.xml").write_text(metainfo)
 
     (icons / f"{app_id}.svg").write_text("<svg></svg>")
+    (icons / f"{app_id}-symbolic.svg").write_text("<svg></svg>")
     return d
 
 
@@ -78,7 +82,7 @@ def test_check_app_valid(tmp_path, monkeypatch):
     _install(monkeypatch, tmp_path)
     _make_app_dir(tmp_path, "letters")
     assets = rg.check_app("letters")
-    assert len(assets) == 5
+    assert len(assets) == 6
 
 
 def test_check_app_missing_asset(tmp_path, monkeypatch):
@@ -363,3 +367,35 @@ def test_check_app_metainfo_provides_must_match_desktop(tmp_path, monkeypatch):
         "<mediatype>text/plain</mediatype>", "<mediatype>text/html</mediatype>"))
     with pytest.raises(AssertionError, match="provides"):
         rg.check_app("letters")
+
+
+def test_check_app_requires_the_symbolic_icon(tmp_path, monkeypatch):
+    _install(monkeypatch, tmp_path)
+    _make_app_dir(tmp_path, "letters")
+    (tmp_path / "flatpak" / "icons" / "org.tunaos.letters-symbolic.svg").unlink()
+    with pytest.raises(AssertionError, match="symbolic"):
+        rg.check_app("letters")
+
+
+def test_check_app_requires_the_symbolic_icon_installed(tmp_path, monkeypatch):
+    _install(monkeypatch, tmp_path)
+    _make_app_dir(tmp_path, "letters")
+    manifest = tmp_path / "flatpak" / "org.tunaos.letters.json"
+    data = json.loads(manifest.read_text())
+    data["modules"][0]["build-commands"] = []
+    manifest.write_text(json.dumps(data))
+    with pytest.raises(AssertionError, match="symbolic icon"):
+        rg.check_app("letters")
+
+
+def test_lifafa_icon_has_one_source_of_truth():
+    """Lifafa's icon is packaged twice: `flatpak/icons/` beside the trio's,
+    and `lifafa/fork/icons/`, where rebrand.sh installs it from. The fork's
+    copy is the source; the suite's must stay identical to it (#2849)."""
+    repo = Path(__file__).resolve().parents[1]
+    for name in ("org.tunaos.lifafa.svg",):
+        suite = repo / "flatpak" / "icons" / name
+        fork = repo / "lifafa" / "fork" / "icons" / name
+        assert suite.read_bytes() == fork.read_bytes(), (
+            f"{suite.relative_to(repo)} differs from {fork.relative_to(repo)}; "
+            "copy the fork's icon over the suite's")
