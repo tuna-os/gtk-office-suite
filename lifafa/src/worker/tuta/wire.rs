@@ -248,6 +248,41 @@ pub(super) fn message(client: &HelperClient, id: &str) -> Result<Object, HelperE
     client.request("message", parameters)
 }
 
+/// Several messages on one helper sign-in (the `messages` op, SDK 0.3.2):
+/// each as [`message`] gives it, in the order of `ids`, or the error code
+/// of one that failed. Blocking.
+pub(super) fn messages(
+    client: &HelperClient,
+    ids: &[String],
+) -> Result<Vec<Result<Object, HelperError>>, HelperError> {
+    let mut parameters = Object::new();
+    parameters.insert("ids".into(), Value::from(ids.to_vec()));
+    let reply = client.request("messages", parameters)?;
+    let Some(Value::Array(items)) = reply.get("messages") else {
+        return Err(invalid());
+    };
+    if items.len() != ids.len() {
+        return Err(invalid());
+    }
+    Ok(items
+        .iter()
+        .map(|item| {
+            let Value::Object(item) = item else {
+                return Err(invalid());
+            };
+            match item.get("error") {
+                Some(error) => Err(HelperError::new(
+                    error
+                        .get("code")
+                        .and_then(Value::as_str)
+                        .unwrap_or("helper_failed"),
+                )),
+                None => Ok(item.clone()),
+            }
+        })
+        .collect())
+}
+
 /// One id's part of a mutation reply.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Outcome {

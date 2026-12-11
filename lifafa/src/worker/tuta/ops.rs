@@ -11,7 +11,7 @@ use crate::worker::tuta::index::{
     apply_first_page, run, take_folders, tuta_load_folder, TutaState, TUTA_FIRST_PAGE,
 };
 use crate::worker::tuta::mime::mime_message;
-use crate::worker::tuta::wire::{create_folder, mark_read, message, move_ids, sync};
+use crate::worker::tuta::wire::{create_folder, mark_read, message, messages, move_ids, sync};
 use crate::worker::WorkerEvent;
 
 /// A message uid's compound id, listing the folder once when the uid map
@@ -52,21 +52,85 @@ pub(super) async fn tuta_fetch_raw(
 ) -> Result<Vec<u8>, HelperError> {
     let id = tuta_resolve(account, account_id, state, path, uid, cache, emit).await?;
     let client = state.client(account)?;
-    let (raw, conversation) = run(move || {
-        let reply = message(&client, &id)?;
-        let conversation = reply
-            .get("header")
-            .and_then(|h| h.get("conversation"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        Ok((mime_message(&reply)?, conversation))
-    })
-    .await?;
+    let (raw, conversation) = run(move || raw_of(&message(&client, &id)?)).await?;
     if let Some(c) = cache {
         note_threading(c, account_id, path, uid, &raw, &conversation);
     }
     Ok(raw)
+}
+
+/// How many messages one `messages` request asks for: the helper's batch
+/// limit (`MAIL_BATCH_LIMIT`).
+const TUTA_BODY_BATCH: usize = 50;
+
+/// The MIME of each of `uids`, as [`tuta_fetch_raw`] gives one, up to
+/// [`TUTA_BODY_BATCH`] to a helper run (#2535). Each run signs in again,
+/// which costs 2-3 s, so a conversation of N uncached messages fetched one
+/// at a time cost N sign-ins. A helper without the `messages` op (older
+/// than SDK 0.3.2) is asked one message at a time, as before.
+pub(super) async fn tuta_fetch_raws(
+    account: &AccountConfig,
+    account_id: u32,
+    state: &mut TutaState,
+    path: &str,
+    uids: &[u32],
+    cache: Option<&Cache>,
+    emit: &impl Fn(WorkerEvent),
+) -> Vec<(u32, Result<Vec<u8>, HelperError>)> {
+    let mut out = Vec::with_capacity(uids.len());
+    let mut wanted = Vec::with_capacity(uids.len());
+    for &uid in uids {
+        match tuta_resolve(account, account_id, state, path, uid, cache, emit).await {
+            Ok(id) => wanted.push((uid, id)),
+            Err(e) => out.push((uid, Err(e))),
+        }
+    }
+    let client = match state.client(account) {
+        Ok(client) => client,
+        Err(e) => {
+            out.extend(wanted.into_iter().map(|(uid, _)| (uid, Err(e.clone()))));
+            return out;
+        }
+    };
+    for chunk in wanted.chunks(TUTA_BODY_BATCH) {
+        let ids: Vec<String> = chunk.iter().map(|(_, id)| id.clone()).collect();
+        let batch = client.clone();
+        match run(move || messages(&batch, &ids)).await {
+            Ok(replies) => {
+                for ((uid, _), reply) in chunk.iter().zip(replies) {
+                    let fetched = reply.and_then(|r| raw_of(&r)).map(|(raw, conversation)| {
+                        if let Some(c) = cache {
+                            note_threading(c, account_id, path, *uid, &raw, &conversation);
+                        }
+                        raw
+                    });
+                    out.push((*uid, fetched));
+                }
+            }
+            Err(e) if matches!(e.code.as_str(), "invalid_request" | "unsupported_operation") => {
+                for (uid, _) in chunk {
+                    let fetched =
+                        tuta_fetch_raw(account, account_id, state, path, *uid, cache, emit).await;
+                    out.push((*uid, fetched));
+                }
+            }
+            Err(e) => out.extend(chunk.iter().map(|(uid, _)| (*uid, Err(e.clone())))),
+        }
+    }
+    out
+}
+
+/// A `message` reply's MIME and its conversation token.
+fn raw_of(
+    reply: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(Vec<u8>, String), HelperError> {
+    let conversation = reply
+        .get("header")
+        .and_then(|h| h.get("conversation"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    Ok((mime_message(reply)?, conversation))
 }
 
 /// The row's Message-ID and References from its MIME, with the

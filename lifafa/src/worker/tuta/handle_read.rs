@@ -7,7 +7,7 @@ use crate::worker::index_queue::IndexQueue;
 use crate::worker::render::attachments::extract_attachments;
 use crate::worker::render::body_cacheable;
 use crate::worker::tuta::index::tuta_sync_folder;
-use crate::worker::tuta::ops::{emit_folder, tuta_fetch_raw, tuta_poll};
+use crate::worker::tuta::ops::{emit_folder, tuta_fetch_raw, tuta_fetch_raws, tuta_poll};
 use crate::worker::{render_raw, WorkerEvent};
 
 impl<E: Fn(WorkerEvent)> TutaWorker<E> {
@@ -68,30 +68,67 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
         let cache = &self.cache;
         let state = &mut self.state;
         let emit = &self.emit;
+        let mut uncached = Vec::new();
         for (message_id, uid) in items {
-            if let Some(body) = cache
+            let Some(body) = cache
                 .as_ref()
                 .and_then(|c| c.load_body(account_id, &path, uid))
-            {
-                let check = cache
-                    .as_ref()
-                    .and_then(|c| c.load_sender_check(account_id, &path, uid));
-                emit(WorkerEvent::Body {
-                    message_id,
-                    path: path.clone(),
-                    body,
-                });
-                if let Some(check) = check {
-                    emit(WorkerEvent::SenderChecked {
-                        path: path.clone(),
-                        message_id,
-                        check,
-                    });
-                }
+            else {
+                uncached.push((message_id, uid));
                 continue;
+            };
+            let check = cache
+                .as_ref()
+                .and_then(|c| c.load_sender_check(account_id, &path, uid));
+            emit(WorkerEvent::Body {
+                message_id,
+                path: path.clone(),
+                body,
+            });
+            if let Some(check) = check {
+                emit(WorkerEvent::SenderChecked {
+                    path: path.clone(),
+                    message_id,
+                    check,
+                });
             }
-            match tuta_fetch_raw(account, account_id, state, &path, uid, cache.as_ref(), emit).await
-            {
+        }
+        // One sign-in for the whole conversation, not one per message
+        // (#2535); a lone message keeps the single-message request.
+        let fetched = match uncached.as_slice() {
+            [] => return,
+            [(_, uid)] => vec![(
+                *uid,
+                tuta_fetch_raw(
+                    account,
+                    account_id,
+                    state,
+                    &path,
+                    *uid,
+                    cache.as_ref(),
+                    emit,
+                )
+                .await,
+            )],
+            _ => {
+                let uids: Vec<u32> = uncached.iter().map(|(_, uid)| *uid).collect();
+                tuta_fetch_raws(
+                    account,
+                    account_id,
+                    state,
+                    &path,
+                    &uids,
+                    cache.as_ref(),
+                    emit,
+                )
+                .await
+            }
+        };
+        for (uid, result) in fetched {
+            let Some(&(message_id, _)) = uncached.iter().find(|(_, u)| *u == uid) else {
+                continue;
+            };
+            match result {
                 Ok(raw) => {
                     let (body, check, has_attachments) = render_raw(&raw);
                     if let Some(c) = cache.as_ref() {

@@ -989,3 +989,89 @@ async fn a_clicked_message_is_fetched_before_the_list_syncs_queued_ahead_of_it()
         .expect("the message was asked for");
     assert!(first_read < first_sync, "ops in order: {ops:?}");
 }
+
+/// A `message` reply for the Tuta id `id`, as the helper gives it.
+fn message_reply(id: &str) -> Value {
+    json!({
+        "header": header(id, 1_000_000, false),
+        "html": format!("<p>Body of {id}</p>"),
+        "headers": "", "to": [], "cc": [], "reply_to": [], "attachments": []
+    })
+}
+
+/// The message ids that got a body, in order.
+fn bodies(events: &Events) -> Vec<u32> {
+    events
+        .borrow()
+        .iter()
+        .filter_map(|e| match e {
+            WorkerEvent::Body { message_id, .. } => Some(*message_id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #2535: a conversation's uncached messages come on one helper run (one
+/// sign-in), not one run each.
+#[tokio::test(flavor = "current_thread")]
+async fn a_conversations_uncached_bodies_come_on_one_helper_sign_in() {
+    let (transport, asked) = fake(|op, request| match op {
+        "messages" => {
+            let ids = request["ids"].as_array().unwrap();
+            Ok(json!({"messages": ids.iter()
+                .map(|id| message_reply(id.as_str().unwrap()))
+                .collect::<Vec<_>>()}))
+        }
+        _ => Err("unsupported_operation"),
+    });
+    let (mut w, events) = worker(transport);
+    let a = cache_row(&w, "Work", "m1");
+    let b = cache_row(&w, "Work", "m2");
+    w.state.uids.insert(a, "m1".into());
+    w.state.uids.insert(b, "m2".into());
+    w.on_load_bodies(vec![(1, a), (2, b)], "Work".into()).await;
+    assert_eq!(ops(&asked), vec!["messages"], "one request for both");
+    assert_eq!(request(&asked, "messages")["ids"], json!(["m1", "m2"]));
+    assert_eq!(bodies(&events), vec![1, 2]);
+    assert!(errors(&events).is_empty(), "{:?}", errors(&events));
+}
+
+/// A helper older than the `messages` op answers it `invalid_request`; the
+/// bodies still come, one request each, as before.
+#[tokio::test(flavor = "current_thread")]
+async fn an_older_helper_gets_one_message_request_each() {
+    let (transport, asked) = fake(|op, request| match op {
+        "messages" => Err("invalid_request"),
+        "message" => Ok(message_reply(request["id"].as_str().unwrap())),
+        _ => Err("unsupported_operation"),
+    });
+    let (mut w, events) = worker(transport);
+    let a = cache_row(&w, "Work", "m1");
+    let b = cache_row(&w, "Work", "m2");
+    w.state.uids.insert(a, "m1".into());
+    w.state.uids.insert(b, "m2".into());
+    w.on_load_bodies(vec![(1, a), (2, b)], "Work".into()).await;
+    assert_eq!(ops(&asked), vec!["messages", "message", "message"]);
+    assert_eq!(bodies(&events), vec![1, 2]);
+}
+
+/// One message gone from the server costs only its own body: the rest of
+/// the batch still loads.
+#[tokio::test(flavor = "current_thread")]
+async fn one_failed_message_in_a_batch_leaves_the_others() {
+    let (transport, _) = fake(|op, _| match op {
+        "messages" => Ok(json!({"messages": [
+            {"id": "m1", "error": {"code": "message_not_found"}},
+            message_reply("m2"),
+        ]})),
+        _ => Err("unsupported_operation"),
+    });
+    let (mut w, events) = worker(transport);
+    let a = cache_row(&w, "Work", "m1");
+    let b = cache_row(&w, "Work", "m2");
+    w.state.uids.insert(a, "m1".into());
+    w.state.uids.insert(b, "m2".into());
+    w.on_load_bodies(vec![(1, a), (2, b)], "Work".into()).await;
+    assert_eq!(bodies(&events), vec![2]);
+    assert_eq!(errors(&events).len(), 1, "{:?}", errors(&events));
+}
