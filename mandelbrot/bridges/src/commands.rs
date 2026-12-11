@@ -152,6 +152,23 @@ pub fn find(name: &str) -> Option<&'static Command> {
     BRIDGEV2_COMMANDS.iter().find(|c| c.name == name)
 }
 
+/// Whether `command` carries a secret of the user in its arguments: the
+/// access token of their Matrix account, for `login-matrix`.
+pub fn carries_secret(command: &str) -> bool {
+    command == "login-matrix"
+}
+
+/// Whether the app may send `command` to a bridge's bot for the user.
+///
+/// A bridge is listed as soon as the state of one room names its bot, and
+/// whoever may send state in a room can write that. A bot that is only known
+/// from room state can therefore be anybody's account. So a command that
+/// carries a secret goes only to a bridge of the user's account
+/// (`own_bridge`): one the user set up, or that their server lists for them.
+pub fn may_send(command: &str, own_bridge: bool) -> bool {
+    own_bridge || !carries_secret(command)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,5 +198,27 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), BRIDGEV2_COMMANDS.len());
+    }
+
+    #[test]
+    fn a_secret_goes_only_to_a_bridge_of_the_account() {
+        assert!(may_send("login-matrix", true));
+        assert!(!may_send("login-matrix", false));
+        // A command without a secret goes to any bridge's bot.
+        for command in ["list-logins", "ping-matrix", "logout-matrix"] {
+            assert!(may_send(command, false), "{command}");
+        }
+    }
+
+    #[test]
+    fn every_command_that_takes_a_token_carries_a_secret() {
+        for command in BRIDGEV2_COMMANDS {
+            assert_eq!(
+                carries_secret(command.name),
+                command.args.contains("token"),
+                "{}",
+                command.name
+            );
+        }
     }
 }

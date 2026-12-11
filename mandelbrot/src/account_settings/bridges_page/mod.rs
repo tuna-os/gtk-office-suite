@@ -250,7 +250,9 @@ mod imp {
         /// The row of one bridge.
         fn bridge_row(&self, manager: &BridgeManager, bridge: &Bridge) -> adw::ExpanderRow {
             let obj = self.obj();
-            let row = adw::ExpanderRow::new();
+            // The name can come from the state of any room, so it is shown
+            // as it is, not read as markup.
+            let row = adw::ExpanderRow::builder().use_markup(false).build();
             bridge
                 .bind_property("network-name", &row, "title")
                 .sync_create()
@@ -419,6 +421,13 @@ impl BridgesPage {
         let puppet_row = adw::ButtonRow::builder()
             .title(gettext("Double Puppeting…"))
             .start_icon_name("avatar-default-symbolic")
+            .build();
+        // It asks for an access token of the account and sends it to the bot,
+        // so only a bridge of the account offers it: a bridge that is only
+        // known from the state of a room can be anybody's account.
+        bridge
+            .bind_property("is-managed", &puppet_row, "visible")
+            .sync_create()
             .build();
         puppet_row.connect_activated(clone!(
             #[weak(rename_to = obj)]
@@ -701,6 +710,13 @@ impl BridgesPage {
         let Some(session) = self.session() else {
             return false;
         };
+        if !mandelbrot_bridges::commands::may_send(command, bridge.is_managed()) {
+            toast!(
+                self,
+                gettext("Set the bridge’s management address before you send it a token")
+            );
+            return false;
+        }
         let room = match bridge
             .management_room()
             .and_then(|id| session.room_list().get(&id))
