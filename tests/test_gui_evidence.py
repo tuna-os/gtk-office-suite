@@ -302,10 +302,6 @@ class SpliceIntoPullRequestBody(unittest.TestCase):
         self.assertIn(pr_comment.END_MARKER, body)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def _write_clip(directory, name, outcome="passed", **over):
     """A clip plus the sidecar the producer writes, at schema v2."""
     video = os.path.join(directory, name + ".mp4")
@@ -522,3 +518,7 @@ class ProducerCollectorAgreementTests(unittest.TestCase):
         self.assertLess(tear.index("_check_gtk_diagnostics()"),
                         tear.index("self._finish_recording(outcome)"))
         self.assertIn("finally:", tear)
+
+
+if __name__ == "__main__":
+    unittest.main()
