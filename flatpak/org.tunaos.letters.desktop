@@ -1,9 +1,17 @@
 [Desktop Entry]
 Name=Letters
+GenericName=Word Processor
 Comment=Word processor — TunaOS office suite
 Exec=letters %U
 Icon=org.tunaos.letters
 Terminal=false
 Type=Application
-Categories=Office;
+Categories=Office;WordProcessor;
+Keywords=Word;Document;Writer;Text;Letter;Report;Essay;docx;odt;Markdown;
 MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;text/markdown;text/plain;text/html;application/vnd.oasis.opendocument.text;
+StartupNotify=true
+Actions=new;
+
+[Desktop Action new]
+Name=New Document
+Exec=letters --new-document

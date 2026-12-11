@@ -1,9 +1,17 @@
 [Desktop Entry]
 Name=Tables
+GenericName=Spreadsheet
 Comment=Spreadsheet — TunaOS office suite
 Exec=tables %U
 Icon=org.tunaos.tables
 Terminal=false
 Type=Application
-Categories=Office;
+Categories=Office;Spreadsheet;
+Keywords=Spreadsheet;Sheet;Calc;Table;Workbook;Budget;Formula;xlsx;ods;csv;
 MimeType=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-excel.sheet.macroEnabled.12;application/vnd.ms-excel;application/vnd.oasis.opendocument.spreadsheet;text/csv;text/tab-separated-values;
+StartupNotify=true
+Actions=new;
+
+[Desktop Action new]
+Name=New Spreadsheet
+Exec=tables --new-document

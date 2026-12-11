@@ -259,6 +259,106 @@ class LettersOpenedTextIsDrawnSmoke(LettersTextIsDrawnMixin, BaseGUITestCase):
         print(f"page ink: {ink}", flush=True)
 
 
+class LettersNewDocumentLauncherSmoke(BaseGUITestCase):
+    """#2837: the desktop file's "New Document" action runs
+    `letters --new-document`. With Letters closed it starts with an empty
+    document rather than the start page; with Letters open, the running
+    instance opens one and the second process exits."""
+
+    app_name = "letters"
+
+    def setUp(self):
+        self.isolate_autosave_state()
+        if self._testMethodName == "test_a_running_letters_opens_another_document":
+            d = self.temp_dir(prefix="letters-new-doc-")
+            self._doc = os.path.join(d, "agenda.txt")
+            with open(self._doc, "w") as f:
+                f.write("Agenda\n")
+            self.launch_args = [self._doc]
+        else:
+            self.launch_args = ["--new-document"]
+        super().setUp()
+
+    def test_a_closed_letters_starts_with_a_new_document(self):
+        # The page view exists only inside a document's tab: the start page
+        # has none.
+        self.wait_for_node(name="Print Layout", roleName="text")
+
+    def test_a_running_letters_opens_another_document(self):
+        import subprocess
+        self.wait_for_node(roleName="frame", name="agenda.txt — Letters")
+        env = {**os.environ, "GDK_BACKEND": "x11", **self.launch_env}
+        second = subprocess.run([self.bin_path, "--new-document"], env=env,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.wait_for_node(roleName="frame", name="Untitled Document — Letters")
+        self.assertIsNone(self.process.poll(), "the running Letters exited")
+
+
+class WindowPerDocumentNewLauncherMixin:
+    """#2837 for the apps with a window per document (Tables, Decks): the
+    desktop file's "New …" action, `<app> --new-document`, opens exactly one
+    window when the app is closed, and never clears the document in an
+    existing window."""
+
+    def setUp(self):
+        self.isolate_autosave_state()
+        self.launch_args = ["--new-document"] if self._testMethodName.startswith("test_a_closed") else []
+        super().setUp()
+
+    def _frames(self):
+        return [c for c in self.app.children if c.roleName == "frame"]
+
+    def _new_document(self):
+        import subprocess
+        env = {**os.environ, "GDK_BACKEND": "x11", **self.launch_env}
+        second = subprocess.run([self.bin_path, "--new-document"], env=env,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(second.returncode, 0, second.stderr)
+
+    def test_a_closed_app_starts_with_one_new_window(self):
+        self.wait_until(self._frames, lambda frames: len(frames) >= 1,
+                        description="the app's first window")
+        time.sleep(2.0)  # settling: a second window that must not open
+        self.assertEqual(len(self._frames()), 1, [f.name for f in self._frames()])
+
+    def test_an_untouched_new_window_is_reused(self):
+        self.wait_until(self._frames, lambda frames: len(frames) == 1,
+                        description="the app's first window")
+        self._new_document()
+        time.sleep(2.0)  # settling: a second window that must not open
+        self.assertEqual(len(self._frames()), 1, [f.name for f in self._frames()])
+        self.assertIsNone(self.process.poll(), "the running app exited")
+
+
+class TablesNewDocumentLauncherSmoke(WindowPerDocumentNewLauncherMixin, BaseGUITestCase):
+    app_name = "tables"
+
+    def setUp(self):
+        if self._testMethodName == "test_an_open_workbook_keeps_its_window":
+            import shutil
+            fixtures = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+            self._doc = os.path.join(self.temp_dir(prefix="tables-new-doc-"), "budget.csv")
+            shutil.copyfile(os.path.join(fixtures, "budget.csv"), self._doc)
+            self.isolate_autosave_state()
+            self.launch_args = [self._doc]
+            BaseGUITestCase.setUp(self)
+            return
+        super().setUp()
+
+    def test_an_open_workbook_keeps_its_window(self):
+        self.wait_for_node(roleName="frame", name="budget.csv — Tables")
+        self._new_document()
+        self.wait_until(self._frames, lambda frames: len(frames) == 2,
+                        description="a second window for the new workbook")
+        self.assertTrue(any(f.name == "budget.csv — Tables" for f in self._frames()),
+                        "the open workbook's window lost its document")
+
+
+class DecksNewDocumentLauncherSmoke(WindowPerDocumentNewLauncherMixin, BaseGUITestCase):
+    app_name = "decks"
+
+
 class LettersRecentDocumentsMixin:
     """ADR 0017: a document opened from the command line, not through a
     file chooser, reaches the desktop's recent list

@@ -120,6 +120,27 @@ fn main() {
         }
     });
 
+    // "New …" from the desktop file (#2837) reaches `app.new`, which comes
+    // here: one window per workbook, so a new workbook is a window of its own,
+    // never the one in front cleared. An untouched new workbook already open
+    // is shown instead of a second, which is also what a cold
+    // `--new-document` finds once `activate` has made the first window.
+    let ws = windows.clone();
+    let new_win = gio::SimpleAction::new("new-window", None);
+    let app_weak = suite.app.downgrade();
+    new_win.connect_activate(move |_, _| {
+        let Some(app) = app_weak.upgrade() else { return };
+        if ws.borrow().is_empty() {
+            app.activate();
+        }
+        let pristine = ws.borrow().iter().rev().find(|w| w.is_pristine()).cloned();
+        match pristine {
+            Some(win) => win.present(),
+            None => new_window(&app, &ws).present(),
+        }
+    });
+    suite.app.add_action(&new_win);
+
     // CLI / file-manager launches: `tables budget.xlsx` opens the file, in
     // the window in front if that one is an untouched new workbook and in a
     // new window otherwise.

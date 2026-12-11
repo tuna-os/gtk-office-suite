@@ -22,6 +22,7 @@ calls them with more than one; they keep their unit tests
 | Action | Changes | Proved by |
 |---|---|---|
 | `app.new-document` | replaces the deck with one blank slide | `DecksUndoSelectionSmoke` |
+| `app.new-window` | none in an open deck: shows an untouched new deck's window or opens a window with a new one (the desktop file's "New Presentation"); the reuse and single-window cases are proved here, the open-document case for the same code in Tables (`TablesNewDocumentLauncherSmoke`) | `DecksNewDocumentLauncherSmoke` |
 | `app.new-from-template` | replaces the deck with a theme's slides and masters | `DecksTemplateChooserSmoke` |
 | `app.open-file` | replaces the deck with the chosen file's | `DecksAdvertisedActionsSmoke` |
 | `app.save-file` | writes the deck to its file | `DecksSaveFailureSmoke` |
