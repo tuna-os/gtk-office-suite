@@ -12,6 +12,7 @@ Dependency-free: no display, no GUI packages, no cargo.
 """
 
 import copy
+import hashlib
 import json
 import os
 import subprocess
@@ -1113,6 +1114,109 @@ class MainWithLaneReports(unittest.TestCase):
     def test_a_lane_without_its_inventory_is_a_usage_error(self):
         with self.assertRaises(SystemExit):
             vc.main(["--ledger", self.ledger, "--lanes", self.lanes, "--lane", "test"])
+
+
+class EvidenceReceipts(unittest.TestCase):
+    """C10 (#1809): a GUI evidence bundle can refuse a claim, never make one."""
+
+    TEST = "tests/gui/test_smoke.py::Class::test_name"
+
+    def bundle(self, *entries, **over):
+        base = {"schema_version": vc.EVIDENCE_SCHEMA_VERSION, "bundle_problems": [],
+                "entries": list(entries)}
+        base.update(over)
+        return base
+
+    def clip(self, outcome="passed", ledger_result=None, **over):
+        entry = {"test": "Class.test_name", "outcome": outcome,
+                 "ledger_result": ledger_result or {"passed": "pass", "failed": "fail",
+                                                    "skipped": "not-run"}.get(outcome,
+                                                                              "unknown"),
+                 "problems": [], "revision": "a" * 40}
+        entry.update(over)
+        return entry
+
+    def test_a_passing_receipt_passes(self):
+        self.assertEqual(vc.check_evidence(ledger(feature()), self.bundle(self.clip())), [])
+
+    def test_a_cited_journey_with_no_clip_is_not_an_error(self):
+        """Recordings are optional attachments; their absence proves nothing
+        either way, and C4 still requires the test's own result."""
+        self.assertEqual(vc.check_evidence(ledger(feature()), self.bundle()), [])
+
+    def test_a_receipt_that_contradicts_the_claim_is_refused(self):
+        for outcome in ("failed", "skipped", "flaky", "invalid", "unknown"):
+            with self.subTest(outcome=outcome):
+                errors = vc.check_evidence(ledger(feature()), self.bundle(self.clip(outcome)))
+                self.assertIn("cannot support a verified claim", messages(errors))
+                self.assertIn(self.TEST, messages(errors))
+
+    def test_a_pass_with_problems_is_refused(self):
+        clip = self.clip(problems=["video does not match its recorded hash"])
+        errors = vc.check_evidence(ledger(feature()), self.bundle(clip))
+        self.assertIn("recorded hash", messages(errors))
+
+    def test_bundle_problems_are_refused(self):
+        bundle = self.bundle(self.clip(), bundle_problems=["duplicate journey id 'X.y'"])
+        self.assertIn("duplicate journey id", messages(vc.check_evidence(ledger(feature()),
+                                                                         bundle)))
+
+    def test_another_schema_version_is_refused(self):
+        bundle = self.bundle(self.clip(), schema_version=vc.EVIDENCE_SCHEMA_VERSION + 1)
+        self.assertIn("schema_version", messages(vc.check_evidence(ledger(feature()), bundle)))
+
+    def test_not_a_bundle_is_refused(self):
+        self.assertTrue(vc.check_evidence(ledger(feature()), {"tests": []}))
+
+    def test_a_clip_from_another_revision_is_stale(self):
+        bundle = self.bundle(self.clip(revision="b" * 40))
+        errors = vc.check_evidence(ledger(feature()), bundle, "a" * 40)
+        self.assertIn("recorded at bbbbbbbbbbbb", messages(errors))
+        self.assertEqual(vc.check_evidence(ledger(feature()), bundle), [])
+
+    def test_unverified_and_core_layer_claims_are_not_judged(self):
+        unverified = feature(status="implemented-unverified")
+        self.assertEqual(vc.check_evidence(ledger(unverified),
+                                           self.bundle(self.clip("failed"))), [])
+        core_only = feature(requires=["model"],
+                            evidence={"model": ["letters-core::mod::tests::name"]})
+        self.assertEqual(vc.check_evidence(ledger(core_only),
+                                           self.bundle(self.clip("failed",
+                                                                 test="tests.name"))), [])
+
+    def test_the_schema_versions_agree(self):
+        sys.path.insert(0, str(REPO_ROOT / "tests" / "gui"))
+        import collect_evidence  # noqa: E402
+        self.assertEqual(vc.EVIDENCE_SCHEMA_VERSION, collect_evidence.EVIDENCE_SCHEMA_VERSION)
+
+    def test_the_collectors_own_bundle_is_read(self):
+        """The producer, the collector and this check agree end to end."""
+        sys.path.insert(0, str(REPO_ROOT / "tests" / "gui"))
+        import collect_evidence  # noqa: E402
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            for name, outcome in (("Class.test_name", "failed"), ("Other.test_x", "passed")):
+                with open(os.path.join(d, name + ".mp4"), "wb") as f:
+                    f.write(name.encode())
+                with open(os.path.join(d, name + ".json"), "w") as f:
+                    json.dump({"schema_version": collect_evidence.EVIDENCE_SCHEMA_VERSION,
+                               "test": name, "app": "letters", "outcome": outcome,
+                               "video_sha256": hashlib.sha256(name.encode()).hexdigest(),
+                               "revision": "a" * 40, "run_id": "1", "attempt": "1"}, f)
+            collect_evidence.collect(d, out, "t", gif=False)
+            evidence = Path(out) / "evidence.json"
+            bundle = json.loads(evidence.read_text())
+            errors = vc.check_evidence(ledger(feature()), bundle, "a" * 40)
+            self.assertIn("'failed'", messages(errors))
+            ledger_path = Path(out) / "ledger.json"
+            ledger_path.write_text(json.dumps(ledger(feature())))
+            empty = Path(out) / "gui"
+            empty.mkdir()
+            code = vc.main(["--ledger", str(ledger_path), "--gui-test-dir", str(empty),
+                            "--evidence", str(evidence)])
+            self.assertEqual(code, 1)
+            code = vc.main(["--ledger", str(ledger_path), "--gui-test-dir", str(empty),
+                            "--evidence", str(Path(out) / "missing.json")])
+            self.assertEqual(code, 1)
 
 
 class TheWorkflowsWireTheChecks(unittest.TestCase):

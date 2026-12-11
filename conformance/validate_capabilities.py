@@ -45,6 +45,14 @@ claims are real:
       change-based selection and the inventory lists it as deselected), and
       with --candidate it must have been recorded at that revision. Missing,
       empty and stale inventories are errors, not successful empty sets.
+  C10 (with --evidence) A GUI evidence bundle (tests/gui/collect_evidence.py's
+      evidence.json) may not contradict a claim. A recording is optional,
+      so a cited journey with no clip is not an error, but a clip that is
+      there for a cited `gui` or `a11y` test must say passed with no
+      problems, a bundle with problems or another schema version is
+      refused, and with --head or --candidate every clip must come from
+      that revision. A receipt can only refuse: it never stands in for a
+      result (#1809).
 
 Exit code is non-zero on any violation, so CI can gate on it.
 
@@ -60,6 +68,7 @@ Usage:
   python3 conformance/validate_capabilities.py --lanes conformance/lanes.json \\
       --lane test --collected inventory.json --results results.json \\
       --candidate SHA                                                  # + C9
+  python3 conformance/validate_capabilities.py --evidence evidence.json  # + C10
 """
 
 import argparse
@@ -679,6 +688,53 @@ def check_results(ledger: dict, results: dict, layers: set, covers=(),
     return errors
 
 
+#: tests/gui/collect_evidence.py EVIDENCE_SCHEMA_VERSION; a bundle written
+#: under another version is refused rather than half-read (pinned by
+#: tests/test_validate_capabilities.py, which reads both).
+EVIDENCE_SCHEMA_VERSION = 2
+
+
+def journey_key(test: str) -> str:
+    """`tests/gui/x.py::Class::test` as a clip names it: `Class.test`."""
+    return ".".join(test.split("::")[-2:])
+
+
+def check_evidence(ledger: dict, bundle: dict, revision: str | None = None) -> list:
+    """C10: a GUI evidence receipt may refuse a claim, never make one."""
+    if not isinstance(bundle, dict) or not isinstance(bundle.get("entries"), list):
+        return ["evidence bundle: not a collect_evidence.py bundle (no entries list)"]
+    if bundle.get("schema_version") != EVIDENCE_SCHEMA_VERSION:
+        return [f"evidence bundle: schema_version {bundle.get('schema_version')!r}, "
+                f"expected {EVIDENCE_SCHEMA_VERSION} — the collector and this validator "
+                "disagree on what a receipt says"]
+    errors = [f"evidence bundle: {p}" for p in bundle.get("bundle_problems") or []]
+    clips = {}
+    for entry in bundle["entries"]:
+        clips.setdefault(str(entry.get("test", "")), []).append(entry)
+    if revision:
+        for entry in bundle["entries"]:
+            if not _same_revision(str(entry.get("revision", "")), revision):
+                errors.append(f"evidence bundle: {entry.get('test')!r} was recorded at "
+                              f"{str(entry.get('revision', ''))[:12] or 'no revision'}, "
+                              f"validating {revision[:12]}")
+    for feature in ledger.get("features", []):
+        if feature.get("status") != "verified":
+            continue
+        for layer, tests in (feature.get("evidence") or {}).items():
+            if layer not in UI_LAYERS:
+                continue
+            for test in tests:
+                for entry in clips.get(journey_key(test), []):
+                    outcome = entry.get("outcome")
+                    if outcome != "passed" or entry.get("ledger_result") != "pass":
+                        errors.append(f"{feature.get('id')}: the recording of {test} says "
+                                      f"{outcome!r} — that cannot support a verified claim")
+                    elif entry.get("problems"):
+                        errors.append(f"{feature.get('id')}: the recording of {test} has "
+                                      f"problems: {'; '.join(map(str, entry['problems']))}")
+    return errors
+
+
 def check_waivers(ledger: dict, today: date) -> list:
     """C5: deferring something is a dated, owned decision."""
     errors = []
@@ -859,6 +915,9 @@ def main(argv=None) -> int:
                         help="with --lanes: refuse to certify this revision with claims "
                              "whose evidence comes from a lane that does not run on "
                              "pull requests unless it was recorded at this revision")
+    parser.add_argument("--evidence", type=Path,
+                        help="C10: a GUI evidence bundle (collect_evidence.py's "
+                             "evidence.json) whose clips may not contradict a claim")
     args = parser.parse_args(argv)
     if args.lane and (args.lanes is None or args.collected is None):
         parser.error("--lane needs --lanes and --collected: a lane judged without its map "
@@ -910,6 +969,10 @@ def main(argv=None) -> int:
     if args.release_critical:
         errors += check_release_critical(ledger, results, covers, excluded, scope,
                                          complete=args.every_release_critical_result)
+    if args.evidence:
+        bundle = load_report(args.evidence, lambda p: json.loads(Path(p).read_text()), errors)
+        if bundle is not None:
+            errors += check_evidence(ledger, bundle, args.candidate or args.head)
 
     if inventory is not None:
         unrun = deselected_citations(ledger, inventory)
@@ -943,6 +1006,8 @@ def main(argv=None) -> int:
         checked += f" at {args.candidate[:12]}"
     if args.results:
         checked += ", results"
+    if args.evidence:
+        checked += ", evidence receipts"
     if args.release_critical:
         critical = sum(1 for f in features if f.get("release_critical") is True)
         checked += f", {critical} release-critical"
