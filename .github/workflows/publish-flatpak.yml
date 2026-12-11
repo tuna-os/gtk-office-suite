@@ -1,12 +1,13 @@
 name: Publish Flatpaks
 
 # Letters, Tables and Decks, built once per app and architecture behind the
-# evidence and soak gates, pushed to ghcr.io/tuna-os/<app>, indexed in the
-# TunaOS remote, and attached to the tag's release. It used to call
+# evidence and soak gates, pushed to ghcr.io/tuna-os/<app>, and attached to
+# the tag's release, from which FlatPark repackages them. Nothing is indexed
+# in the retired tuna-os Flatpak remote (tunaos.org/flatpak). It used to call
 # tuna-os/.github's reusable publish-flatpak.yml once per app; that workflow
 # is made for one app per run, and three in one run mixed their images up
 # (see the `build` job). Mandelbrot, alone in its run, still uses it
-# (publish-mandelbrot.yml); the central-index action is still the org's.
+# (publish-mandelbrot.yml).
 
 on:
   push:
@@ -14,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Push to GHCR and update the central index (leave off for a build-only validation run)
+        description: Push to GHCR (leave off for a build-only validation run)
         type: boolean
         default: false
 
@@ -232,25 +233,10 @@ jobs:
             skopeo copy "oci:$dir" "docker://$IMAGE:latest"
           fi
 
-      # The reusable workflow's index action, from the reviewed commit of
-      # tuna-os/.github that lifafa-flatpak.yml checks out (#286, #1007).
-      # Checked out rather than named in `uses:`, so actions.lock pins it
-      # through actions/checkout. Keep the two commits in step.
-      - uses: actions/checkout@v7.0.1
-        with:
-          repository: tuna-os/.github
-          ref: 25a52be5190f45c8b5d9c2a31c4131b50f9e4d0f
-          path: tuna-os-github
-          persist-credentials: false
-
-      - name: Update the central index
-        uses: ./tuna-os-github/.github/actions/publish-flatpak-index  # zizmor: ignore[self-repository] a checkout of tuna-os/.github, not this repository
-        with:
-          oci-dir: oci-${{ matrix.app }}-${{ matrix.arch }}
-          repo-name: tuna-os/${{ matrix.app }}
-          registry: ghcr.io
-          tags: latest
-          ssh-key: ${{ secrets.FLATPAK_INDEX_DEPLOY_KEY }}
+      # No central-index update: the tuna-os Flatpak remote
+      # (tunaos.org/flatpak, its index in tuna-os/docs) is retired. Users
+      # install Letters, Tables and Decks from FlatPark, which repackages the
+      # tarballs the `release` job attaches.
 
   # autorelease.yml creates the release as a draft, so nothing reading
   # `releases/latest` sees it before its downloads are attached. This

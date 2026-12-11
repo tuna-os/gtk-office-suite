@@ -42,15 +42,17 @@ suite fits together.
 | App | Released by | Tags | Channel |
 |---|---|---|---|
 | Letters, Tables, Decks | [`publish-flatpak.yml`](.github/workflows/publish-flatpak.yml), after the release evidence, soak and display-matrix gates | `vX.Y.Z`, cut automatically from `main` | [FlatPark](https://flatpark.org), which repackages the release tarballs, and bundles on this repository's [releases](https://github.com/tuna-os/gtk-office-suite/releases) |
-| Mandelbrot | [`publish-mandelbrot.yml`](.github/workflows/publish-mandelbrot.yml), after its CI ([`mandelbrot/RELEASING.md`](mandelbrot/RELEASING.md)) | `mandelbrot-vX.Y.Z` | TunaOS remote, from the first `mandelbrot-v*` tag here; earlier releases came from [tuna-os/mandelbrot](https://github.com/tuna-os/mandelbrot/releases) |
-| Lifafa | [`lifafa-flatpak.yml`](.github/workflows/lifafa-flatpak.yml) | `lifafa-vX.Y.Z` | TunaOS remote, from the first `lifafa-v*` tag here; until then, and until its signing key moves here, its signed Flatpak repository and bundles come from [tuna-os/lifafa](https://github.com/tuna-os/lifafa) (see [Install](#install)) |
+| Mandelbrot | [`publish-mandelbrot.yml`](.github/workflows/publish-mandelbrot.yml), after its CI ([`mandelbrot/RELEASING.md`](mandelbrot/RELEASING.md)) | `mandelbrot-vX.Y.Z` | Bundles on this repository's releases, from which FlatPark packages it once listed (not on FlatPark yet); earlier releases came from [tuna-os/mandelbrot](https://github.com/tuna-os/mandelbrot/releases) |
+| Lifafa | [`lifafa-flatpak.yml`](.github/workflows/lifafa-flatpak.yml) | `lifafa-vX.Y.Z` | Bundles on this repository's releases from the first `lifafa-v*` tag, from which FlatPark packages it once listed (not on FlatPark yet); until then, and until its signing key moves here, its signed Flatpak repository and bundles come from [tuna-os/lifafa](https://github.com/tuna-os/lifafa) (see [Install](#install)) |
 
 Report problems with any of the five apps in
 [this repository's issues](https://github.com/tuna-os/gtk-office-suite/issues).
 
 The three apps can send the open document by email from the main menu (see
 [docs/LIFAFA-INTEGRATION.md](docs/LIFAFA-INTEGRATION.md)).
-Everything below this section is about Letters, Tables and Decks.
+The sections below describe Letters, Tables and Decks in depth; Lifafa and
+Mandelbrot keep their details in their own READMEs ([`lifafa/`](lifafa/),
+[`mandelbrot/`](mandelbrot/)), and [Install](#install) covers all five.
 
 They are not a LibreOffice port. Each app has its own document model in a
 GTK-free `*-core` crate, and compatibility with other office software is
@@ -123,9 +125,11 @@ Then launch them from your application menu, or:
 flatpak run org.tunaos.letters
 ```
 
-Lifafa is not in the TunaOS repository; it has a signed Flatpak repository of
-its own (coming with its first release published there, v1.47.1-tuna6), which
-`flatpak update` follows:
+Lifafa and Mandelbrot are not on FlatPark yet. Neither is in the old TunaOS
+remote either.
+
+Lifafa has a signed Flatpak repository of its own (coming with its first
+release published there, v1.47.1-tuna6), which `flatpak update` follows:
 
 ```bash
 flatpak install --user https://tuna-os.github.io/lifafa/org.tunaos.lifafa.flatpakref
@@ -137,6 +141,17 @@ and install it with `flatpak install --user org.tunaos.lifafa-<version>.flatpak`
 The signing key, the bundles and moving an older bundle install over to the
 repository are in
 [Lifafa's install instructions](https://github.com/tuna-os/lifafa#install).
+
+Mandelbrot has no remote to install from yet. Build the Flatpak from source
+(it needs the Flathub remote above for the GNOME runtime):
+
+```bash
+git clone https://github.com/tuna-os/gtk-office-suite && cd gtk-office-suite/mandelbrot
+flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub --force-clean build org.tunaos.mandelbrot.json
+flatpak run org.tunaos.mandelbrot
+```
+
+See [Mandelbrot's installation notes](mandelbrot/README.md#installation).
 
 Something not working? See [docs/USER-TROUBLESHOOTING.md](docs/USER-TROUBLESHOOTING.md).
 
@@ -173,7 +188,7 @@ on screen while you work, are catching up, and are now measured:
 | App | Single-feature fixtures, Tiers A and B | Real documents | Shipped Flatpak (Tier C) | Status |
 |---|---|---|---|---|
 | **Letters** | 49 / 49 green | 30 / 30 green | 73 / 79 green | Not yet usable for everyday documents |
-| **Tables** | 36 / 44 green; not green: `tables/fit-to-width`, `tables/paginated`, `tables/paginated-columns`, `tables/unheaded-bordered-musts`, `tables/wide-column-no-headings`, `tables/wide-column-right-align`, `tables/wrap-merged`, `tables/wrap-wide-default-font` | 11 / 30 green | 34 / 74 green | Not yet usable for everyday documents |
+| **Tables** | 37 / 44 green; not green: `tables/fit-to-width`, `tables/paginated`, `tables/paginated-columns`, `tables/unheaded-bordered-musts`, `tables/wide-column-right-align`, `tables/wrap-merged`, `tables/wrap-wide-default-font` | 11 / 30 green | 34 / 74 green | Not yet usable for everyday documents |
 | **Decks** | 28 / 29 green; not green: `decks/text-columns` | 13 / 30 green | 28 / 59 green | Not yet usable for everyday documents |
 <!-- render-status:end -->
 
@@ -224,12 +239,25 @@ cargo run -p letters         # or -p tables, -p decks
 cargo test --workspace
 ```
 
-A [justfile](justfile) wraps the common loops:
+A [justfile](justfile) wraps the common loops. Its recipes build the
+checkout named by `GTK_BUILD_WORKSPACE`, whose default is a maintainer's
+path, so set it to your checkout first. `GTK_BUILD_TOOLBOX` names the
+toolbox container (default `finupdate`).
 
 ```bash
+export GTK_BUILD_WORKSPACE="$PWD"
 just setup        # create the toolbox container with the build dependencies
-just preflight    # check + lint + test, the same gates CI runs
+just preflight    # check + lint + test, a quick local pass
+just setup-gui    # add dogtail and the other GUI test dependencies
 just test-gui-all # the AT-SPI GUI journeys, inside the toolbox
+```
+
+`just preflight` is not the CI gate: its clippy denies only the
+correctness and suspicious lints. CI denies every warning, so run this
+before you push:
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 ### Nix

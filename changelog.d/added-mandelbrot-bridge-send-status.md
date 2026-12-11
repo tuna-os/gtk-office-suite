@@ -1,0 +1,1 @@
+- Mandelbrot: a delivered bridged message names its network, and a message the bridge rejected with a retriable failure gets a Retry action that sends it again (#2582).

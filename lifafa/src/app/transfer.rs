@@ -15,6 +15,7 @@ use super::demo::demo_mode;
 use super::model::AppModel;
 use super::msg::AppMsg;
 use super::undo::{UndoEntry, UndoStep};
+use super::uri_queue::FILE_FOLDER;
 
 /// One message being moved to another account (#265): copied out of its
 /// folder, into the destination, and only then taken out of the source.
@@ -231,8 +232,8 @@ impl AppModel {
         dest: String,
     ) {
         for m in messages {
-            if let Some(raw) = self.file_raw(&m).cloned() {
-                self.import_file_message(&m, raw, dest_account, &dest);
+            if self.file_message(&m).is_some() {
+                self.import_file_message((m.account_id, m.id), dest_account, &dest);
                 continue;
             }
             let Some(src) = self.resolve_folder_path(&m) else {
@@ -277,22 +278,45 @@ impl AppModel {
         self.transfer_step();
     }
 
+    /// Copy messages open from a file into `dest` on `dest_account` (#398):
+    /// Copy To on one, or every message of a file at once.
+    pub(super) fn copy_file_messages(
+        &mut self,
+        keys: Vec<(u32, u32)>,
+        dest_account: u32,
+        dest: String,
+    ) {
+        for key in keys {
+            self.import_file_message(key, dest_account, &dest);
+        }
+        self.transfer_tally.dest_accounts.insert(dest_account);
+        self.transfer_tally
+            .dest_folders
+            .insert((dest_account, dest));
+        self.transfer_step();
+    }
+
     /// Copy To for a message open from a file (#398): the bytes are here
-    /// already, so it goes straight to the receiving account, read.
-    fn import_file_message(&mut self, m: &Message, raw: Vec<u8>, dest_account: u32, dest: &str) {
+    /// already, so they go straight to the receiving account, read and
+    /// starred as the file had them.
+    fn import_file_message(&mut self, key: (u32, u32), dest_account: u32, dest: &str) {
+        let Some(file) = self.file_raws.get(&key) else {
+            return;
+        };
+        let (raw, seen, flagged) = (file.raw.clone(), file.seen, file.flagged);
         let token = self.next_transfer;
         self.next_transfer += 1;
         self.transfers.insert(
             token,
             Transfer {
-                src_account: m.account_id,
-                src_folder: m.folder_id,
+                src_account: key.0,
+                src_folder: FILE_FOLDER,
                 src_path: String::new(),
-                uid: m.uid,
+                uid: key.1,
                 dest_account,
                 dest_path: dest.to_string(),
-                seen: true,
-                flagged: false,
+                seen,
+                flagged,
                 row: None,
                 copy: true,
             },
@@ -305,8 +329,8 @@ impl AppModel {
                 token,
                 path: dest.to_string(),
                 raw,
-                seen: true,
-                flagged: false,
+                seen,
+                flagged,
             },
         );
     }
@@ -365,6 +389,9 @@ impl AppModel {
             return;
         }
         self.pending_moves
+            .borrow_mut()
+            .remove(&(t.src_account, t.src_path.clone(), t.uid));
+        self.pending_into
             .borrow_mut()
             .remove(&(t.src_account, t.src_path.clone(), t.uid));
         self.send_to(
@@ -616,10 +643,10 @@ impl AppModel {
         }
         if foreign > 0 {
             self.notice_error(if foreign == 1 {
-                i18n("One message stayed put: this account can't take mail from another")
+                i18n("One message was not moved: this account cannot take mail from another")
             } else {
                 i18n_f(
-                    "{foreign} messages stayed put: this account can't take mail from another",
+                    "{foreign} messages were not moved: this account cannot take mail from another",
                     &[("foreign", &foreign.to_string())],
                 )
             });
@@ -654,12 +681,10 @@ impl AppModel {
                 if self.keep_fetched_draft(token, &raw) {
                     return;
                 }
-                if let Some(name) = self.pending_saves.remove(&token) {
-                    match raw {
-                        Ok(raw) => self.save_message_file(name, raw, None),
-                        Err(e) => self
-                            .notice_error(i18n_f("Could not save the message: {e}", &[("e", &e)])),
-                    }
+                if self.take_saved_raw(token, &raw) {
+                    return;
+                }
+                if self.take_plain_raw(token, &raw) {
                     return;
                 }
                 if self.pending_draft_token == Some(token) {
@@ -713,6 +738,29 @@ impl AppModel {
                 Ok(()) => self.transfer_landed(token),
                 Err(e) => self.transfer_failed(token, e),
             },
+            AppMsg::DraftDecrypted { token, raw } => {
+                let Some((t, m, inline, extra)) = self.pending_sealed_draft.take() else {
+                    return;
+                };
+                // Another draft was opened since: this one is not wanted.
+                if t != token {
+                    self.pending_sealed_draft = Some((t, m, inline, extra));
+                    return;
+                }
+                match raw {
+                    Ok(plain) => {
+                        let mut e = crate::worker::editable_from_raw(&plain, &[]);
+                        // It was encrypted, so it goes out encrypted, whatever
+                        // wrote it and whether or not it said so.
+                        e.encrypt = true;
+                        self.compose_from_editable(m, e, inline, extra, &sender);
+                    }
+                    Err(e) => {
+                        tracing::warn!("draft {} could not be decrypted: {e}", m.uid);
+                        self.notice_error(i18n_f("Could not decrypt the draft: {e}", &[("e", &e)]));
+                    }
+                }
+            }
             _ => unreachable!("not routed to on_transfer"),
         }
     }

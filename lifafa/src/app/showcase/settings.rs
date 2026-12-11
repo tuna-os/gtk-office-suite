@@ -136,25 +136,77 @@ pub(super) fn stage_dialog() {
 }
 
 impl AppModel {
-    /// HYLKI_SHOWCASE_CONTACTS=list|new|group|search:<text>[@<n>]|filter:<n>|multi:<n>
+    /// HYLKI_SHOWCASE_CONTACTS=list|open|new|group|search:<text>|filter:<n>|multi:<n>|import:<files>|mail
     /// opens Contacts at 3s, and with "new" its editor for a new
     /// contact at 5s ("group": for a new group), or with "search:"
     /// types the text into its search
-    /// then, so the directories are asked too (#307), and with
-    /// "@<n>" shows only book n of the filter at 6s; "filter:"
+    /// then, so the directories are asked too (#307); "filter:"
     /// turns on its nth "Show only" filter at 5s; "multi:"
-    /// selects the first n entries at 5s.
+    /// selects the first n entries at 5s; "import:" imports the files,
+    /// split by commas, at 5s (see `ui::contact_import`); "mail" opens
+    /// Import from Mail at 5s.
+    /// HYLKI_SHOWCASE_CALENDAR=<view>[,<step>…] opens the calendar (#715)
+    /// on a view (day, week, month, year, agenda); `new` opens the editor,
+    /// `edit` the first event, `calendars` the Calendars popover, `search:<words>`, `quick:<sentence>`.
+    pub(super) fn stage_calendar(&self, sender: &ComponentSender<AppModel>) {
+        use crate::calendar::prefs::View;
+        use crate::ui::calendar_page::CalendarInput;
+        // HYLKI_SHOWCASE_DAY_PANEL=1: the day panel beside the mail.
+        if std::env::var_os("HYLKI_SHOWCASE_DAY_PANEL").is_some() {
+            input_after(sender, 2, AppMsg::ToggleDayPanel);
+        }
+        let Some(steps) = std::env::var("HYLKI_SHOWCASE_CALENDAR")
+            .ok()
+            .filter(|s| !s.is_empty())
+        else {
+            return;
+        };
+        input_after(sender, 2, AppMsg::ShowCalendar);
+        let page = self.calendar_page.sender().clone();
+        gtk::glib::timeout_add_seconds_local_once(3, move || {
+            for step in steps.split(',') {
+                let msg = match step {
+                    "day" => CalendarInput::View(View::Day),
+                    "week" => CalendarInput::View(View::Week),
+                    "month" => CalendarInput::View(View::Month),
+                    "year" => CalendarInput::View(View::Year),
+                    "agenda" => CalendarInput::View(View::Agenda),
+                    "new" => CalendarInput::NewEvent,
+                    "edit" | "inspect" | "calendars" | "calendar-menu" => CalendarInput::Showcase(step.to_string()),
+                    s if s.starts_with("search:") => CalendarInput::Search(s[7..].to_string()),
+                    s if s.starts_with("quick:") => CalendarInput::QuickAdd(s[6..].to_string()),
+                    _ => continue,
+                };
+                let _ = page.send(msg);
+            }
+        });
+    }
+
     pub(super) fn stage_contacts(&self, sender: &ComponentSender<AppModel>) {
         if let Ok(which) = std::env::var("HYLKI_SHOWCASE_CONTACTS") {
             input_after(sender, 3, AppMsg::OpenContacts);
             let page = self.contacts_page.sender().clone();
-            if which == "new" || which == "group" {
+            if which == "mail" {
+                input_after(sender, 5, AppMsg::ImportFromMail { book: None });
+            } else if let Some(files) = which.strip_prefix("import:") {
+                let paths = files.split(',').map(std::path::PathBuf::from).collect();
+                input_after(sender, 5, AppMsg::ImportContacts { paths, book: None });
+            } else if which == "new" || which == "group" {
                 gtk::glib::timeout_add_seconds_local_once(5, move || {
                     let _ = page.send(if which == "group" {
                         ContactsPageInput::NewGroup
                     } else {
                         ContactsPageInput::NewContact
                     });
+                });
+            } else if which == "open" {
+                // The first contact, opened as a tap opens it on a phone.
+                let p = page.clone();
+                gtk::glib::timeout_add_seconds_local_once(5, move || {
+                    let _ = p.send(ContactsPageInput::SelectFirst(1));
+                });
+                gtk::glib::timeout_add_seconds_local_once(6, move || {
+                    let _ = page.send(ContactsPageInput::PhonePage(true));
                 });
             } else if let Some(filter) = which
                 .strip_prefix("filter:")
@@ -171,22 +223,11 @@ impl AppModel {
                 gtk::glib::timeout_add_seconds_local_once(5, move || {
                     let _ = page.send(ContactsPageInput::SelectFirst(n));
                 });
-            } else if let Some(spec) = which.strip_prefix("search:") {
-                let (text, book) = match spec.rsplit_once('@') {
-                    Some((t, n)) if n.parse::<u32>().is_ok() => {
-                        (t.to_string(), n.parse::<u32>().ok())
-                    }
-                    _ => (spec.to_string(), None),
-                };
-                let p = page.clone();
+            } else if let Some(text) = which.strip_prefix("search:") {
+                let text = text.to_string();
                 gtk::glib::timeout_add_seconds_local_once(5, move || {
-                    let _ = p.send(ContactsPageInput::SetSearch(text));
+                    let _ = page.send(ContactsPageInput::SetSearch(text));
                 });
-                if let Some(n) = book {
-                    gtk::glib::timeout_add_seconds_local_once(6, move || {
-                        let _ = page.send(ContactsPageInput::PickBook(n));
-                    });
-                }
             }
         }
     }

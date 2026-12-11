@@ -1,0 +1,1 @@
+- Mandelbrot (bridges support, in no released build): a room's admin can no longer make their room your direct chat with another member by writing bridge info that says so. A bridge's word that a chat is one to one now counts only from a bridge you set up or that Beeper lists for your account (#2803).

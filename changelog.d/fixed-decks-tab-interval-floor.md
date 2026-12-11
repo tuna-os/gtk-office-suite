@@ -1,0 +1,1 @@
+- Decks: a `.pptx` that states a tab interval of a few EMU (`defTabSz="10"`) no longer makes a text box slow to draw. Tab stops are set no closer than half a model unit; at 10 EMU Pango counted about a million stops for each line with a tab, and a box of 3,000 such lines took ten seconds to lay out. (#2831)

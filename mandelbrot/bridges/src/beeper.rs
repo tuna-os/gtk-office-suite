@@ -308,14 +308,112 @@ impl SelfHostedRegistration {
     pub fn as_token(&self) -> Option<&str> {
         self.registration.get("as_token").and_then(|v| v.as_str())
     }
+
+    /// The homeserver token from the registration.
+    pub fn hs_token(&self) -> Option<&str> {
+        self.registration.get("hs_token").and_then(|v| v.as_str())
+    }
+
+    /// The localpart of the bridge bot (`sh-whatsappbot`).
+    pub fn sender_localpart(&self) -> Option<&str> {
+        self.registration
+            .get("sender_localpart")
+            .and_then(|v| v.as_str())
+    }
+
+    /// The bridge bot's Matrix user ID.
+    pub fn bot_user_id(&self) -> Option<String> {
+        Some(format!(
+            "@{}:{}",
+            self.sender_localpart()?,
+            self.homeserver_domain
+        ))
+    }
+
+    /// The websocket address for a bridge that connects to Beeper instead of
+    /// receiving pushes at a public URL.
+    pub fn websocket_url(&self) -> Option<String> {
+        let mut url = Url::parse(&self.homeserver_url).ok()?;
+        let scheme = match url.scheme() {
+            "https" => "wss",
+            "http" => "ws",
+            _ => return None,
+        };
+        url.set_scheme(scheme).ok()?;
+        let path = format!(
+            "{}/_matrix/client/unstable/fi.mau.as_sync",
+            url.path().trim_end_matches('/')
+        );
+        url.set_path(&path);
+        Some(url.to_string())
+    }
+}
+
+/// The bridge types `bbctl` recognises, in the order it guesses them from a
+/// bridge name, with the names that imply each type.
+pub const SELF_HOSTED_BRIDGE_TYPES: &[(&str, &[&str])] = &[
+    ("discord", &["discord"]),
+    ("meta", &["meta", "facebook"]),
+    ("instagram", &["instagram"]),
+    ("googlechat", &["googlechat", "gchat"]),
+    ("imessagego", &["imessagego"]),
+    ("imessage", &["imessage"]),
+    ("linkedin", &["linkedin"]),
+    ("signal", &["signal"]),
+    ("slack", &["slack"]),
+    ("telegram", &["telegram"]),
+    ("twitter", &["twitter"]),
+    ("whatsapp", &["whatsapp"]),
+    ("heisenbridge", &["heisenbridge", "irc"]),
+    ("gmessages", &["gmessages", "googlemessages", "rcs", "sms"]),
+    ("gvoice", &["gvoice", "googlevoice"]),
+    ("bluesky", &["bluesky", "bsky"]),
+    // A custom bridge built on mautrix-go's bridgev2, which `bbctl config
+    // --type bridgev2` supports. Not guessed from a name.
+    ("bridgev2", &[]),
+];
+
+/// The bridge type a self-hosted bridge name implies, like `bbctl`'s
+/// `guessOrAskBridgeType` (`sh-mywhatsappbridge` → `whatsapp`).
+pub fn self_hosted_bridge_type_for_name(name: &str) -> Option<&'static str> {
+    let name = name.strip_prefix("sh-").unwrap_or(name);
+    SELF_HOSTED_BRIDGE_TYPES
+        .iter()
+        .find(|(_, aliases)| aliases.iter().any(|alias| name.contains(alias)))
+        .map(|(bridge_type, _)| *bridge_type)
+}
+
+/// Beeper's name for a bridge type in the bridge state.
+pub fn cloud_bridge_type(bridge_type: &str) -> &str {
+    match bridge_type {
+        "slack" => "slackgo",
+        "discord" => "discordgo",
+        "instagram" => "instagramgo",
+        "facebook" | "meta" => "facebookgo",
+        other => other,
+    }
+}
+
+/// The state a newly registered self-hosted bridge reports, like `bbctl`:
+/// bridges that manage their own state start as `RUNNING`; bridges Beeper
+/// tracks by type start as `STARTING`.
+pub fn self_hosted_bridge_state(bridge: &str, bridge_type: &str) -> BridgeStateEvent {
+    let bridge_type = cloud_bridge_type(bridge_type);
+    if (!bridge_type.is_empty() && bridge_type != "heisenbridge")
+        || matches!(bridge, "androidsms" | "imessagecloud" | "imessage")
+    {
+        BridgeStateEvent::Starting
+    } else {
+        BridgeStateEvent::Running
+    }
 }
 
 /// Whether `name` is a valid self-hosted bridge name: `sh-` and then
-/// lowercase letters, digits and dashes.
+/// lowercase letters, digits and dashes, 32 characters in all like `bbctl`.
 pub fn is_valid_self_hosted_name(name: &str) -> bool {
     name.strip_prefix("sh-").is_some_and(|rest| {
         !rest.is_empty()
-            && rest.len() <= 32
+            && rest.len() <= 29
             && rest
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
@@ -323,18 +421,12 @@ pub fn is_valid_self_hosted_name(name: &str) -> bool {
 }
 
 impl BeeperClient {
-    /// Register (or get, if it exists) the self-hosted bridge `bridge` of
-    /// `username`'s account with Beeper's homeserver, like `bbctl register`,
-    /// and mark it as starting so Beeper waits for it.
-    ///
-    /// `homeserver` is the account's homeserver (`https://matrix.beeper.com`).
-    pub async fn register_self_hosted(
-        &self,
+    /// The URL of `bridge`'s appservice registration on Beeper's homeserver.
+    fn self_hosted_appservice_url(
         homeserver: &Url,
         username: &str,
-        access_token: &str,
         bridge: &str,
-    ) -> Result<SelfHostedRegistration> {
+    ) -> Result<(Url, Url)> {
         if !is_valid_self_hosted_name(bridge) {
             return Err(Error::InvalidEndpoint(
                 "self-hosted bridge names start with sh-".to_owned(),
@@ -348,21 +440,127 @@ impl BeeperClient {
             &hungry,
             &["_matrix", "asmux", "mxauth", "appservice", username, bridge],
         );
+        Ok((hungry, url))
+    }
+
+    fn self_hosted_registration(
+        hungry: &Url,
+        registration: serde_json::Value,
+    ) -> SelfHostedRegistration {
+        SelfHostedRegistration {
+            registration,
+            homeserver_url: hungry.to_string(),
+            homeserver_domain: "beeper.local".to_owned(),
+        }
+    }
+
+    /// Read the existing appservice registration of the self-hosted `bridge`,
+    /// like `bbctl register --get`. This is also how a stopped bridge's
+    /// registration can be recovered.
+    ///
+    /// `homeserver` is the account's homeserver (`https://matrix.beeper.com`).
+    pub async fn get_self_hosted(
+        &self,
+        homeserver: &Url,
+        username: &str,
+        access_token: &str,
+        bridge: &str,
+    ) -> Result<SelfHostedRegistration> {
+        let (hungry, url) = Self::self_hosted_appservice_url(homeserver, username, bridge)?;
+        let registration: serde_json::Value = self
+            .send(
+                self.http
+                    .get(url)
+                    .bearer_auth(access_token)
+                    .timeout(REQUEST_TIMEOUT),
+            )
+            .await?;
+        Ok(Self::self_hosted_registration(&hungry, registration))
+    }
+
+    /// Remove only the self-hosted bridge's appservice registration.
+    pub async fn delete_self_hosted_appservice(
+        &self,
+        homeserver: &Url,
+        username: &str,
+        access_token: &str,
+        bridge: &str,
+    ) -> Result<()> {
+        let (_, url) = Self::self_hosted_appservice_url(homeserver, username, bridge)?;
+        let _: serde_json::Value = self
+            .send(
+                self.http
+                    .delete(url)
+                    .bearer_auth(access_token)
+                    .timeout(REQUEST_TIMEOUT),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Remove a self-hosted bridge from the account: its appservice
+    /// registration and the bridge itself (`DELETE /bridge/{name}`), like
+    /// `bbctl delete`.
+    pub async fn delete_self_hosted(
+        &self,
+        homeserver: &Url,
+        username: &str,
+        access_token: &str,
+        bridge: &str,
+    ) -> Result<()> {
+        match self
+            .delete_self_hosted_appservice(homeserver, username, access_token, bridge)
+            .await
+        {
+            // The registration may already be gone; the bridge can still be.
+            Err(Error::Api(api)) if api.status == 404 => {}
+            result => result?,
+        }
+        self.delete_bridge(access_token, bridge).await
+    }
+
+    /// Register (or get, if it exists) the self-hosted bridge `bridge` of
+    /// `username`'s account with Beeper's homeserver, like `bbctl register`,
+    /// and report its initial state.
+    ///
+    /// `homeserver` is the account's homeserver (`https://matrix.beeper.com`).
+    /// `bridge_type` is the type the user picked (empty for an untyped bridge,
+    /// or e.g. `whatsapp`/`heisenbridge`), which Beeper uses to show the
+    /// bridge and its state.
+    pub async fn register_self_hosted(
+        &self,
+        homeserver: &Url,
+        username: &str,
+        access_token: &str,
+        bridge: &str,
+        bridge_type: &str,
+    ) -> Result<SelfHostedRegistration> {
+        let (hungry, url) = Self::self_hosted_appservice_url(homeserver, username, bridge)?;
         let registration: serde_json::Value = self
             .send(
                 self.http
                     .put(url)
                     .bearer_auth(access_token)
                     .timeout(REQUEST_TIMEOUT)
-                    .json(&serde_json::json!({ "push": false, "self_hosted": true })),
+                    .json(&serde_json::json!({
+                        "push": false,
+                        "receive_ephemeral": true,
+                        "self_hosted": true,
+                    })),
             )
             .await?;
-        let result = SelfHostedRegistration {
-            registration,
-            homeserver_url: hungry.to_string(),
-            homeserver_domain: "beeper.local".to_owned(),
-        };
+        let result = Self::self_hosted_registration(&hungry, registration);
         if let Some(as_token) = result.as_token() {
+            let cloud_type = cloud_bridge_type(bridge_type);
+            let mut state = serde_json::json!({
+                "stateEvent": self_hosted_bridge_state(bridge, bridge_type).as_str(),
+                "reason": "SELF_HOST_REGISTERED",
+                "isSelfHosted": true,
+            });
+            // bbctl omits an empty bridgeType.
+            if !cloud_type.is_empty() {
+                state["bridgeType"] = serde_json::json!(cloud_type);
+            }
             let _: serde_json::Value = self
                 .send(
                     self.request(
@@ -370,11 +568,7 @@ impl BeeperClient {
                         &["bridgebox", username, "bridge", bridge, "bridge_state"],
                         as_token,
                     )
-                    .json(&serde_json::json!({
-                        "stateEvent": "STARTING",
-                        "reason": "SELF_HOST_REGISTERED",
-                        "isSelfHosted": true,
-                    })),
+                    .json(&state),
                 )
                 .await?;
         }
@@ -462,8 +656,37 @@ pub async fn set_inbox_done(
     Ok(())
 }
 
+/// Whether a failed code submission means the login request is spent and the
+/// sign-in must restart from the email step.
+///
+/// A wrong code with attempts left (403 with `retries` above zero) is not
+/// that: the user can type the code again. Any other answer from Beeper means
+/// the request expired, ran out of attempts or is unknown.
+pub fn login_request_expired(error: &crate::Error) -> bool {
+    match error {
+        crate::Error::Api(api) => !(api.status == 403 && api.retries.is_some_and(|n| n > 0)),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::error::ApiError;
+
+    fn api(status: u16, retries: Option<u32>) -> Error {
+        Error::Api(ApiError { status, retries, ..Default::default() })
+    }
+
+    #[test]
+    fn expiry_restarts_but_a_wrong_code_does_not() {
+        assert!(!login_request_expired(&api(403, Some(2))));
+        assert!(login_request_expired(&api(403, Some(0))));
+        assert!(login_request_expired(&api(403, None)));
+        assert!(login_request_expired(&api(404, None)));
+        assert!(login_request_expired(&api(410, None)));
+        assert!(!login_request_expired(&Error::InvalidEndpoint(String::new())));
+    }
+
     #[test]
     fn short_version_picks_the_bridge_version() {
         assert_eq!(
@@ -553,6 +776,84 @@ mod tests {
         assert!(!is_valid_self_hosted_name("sh-"));
         assert!(!is_valid_self_hosted_name("sh-Bad"));
         assert!(!is_valid_self_hosted_name("sh-../x"));
+        assert!(is_valid_self_hosted_name(
+            "sh-12345678901234567890123456789"
+        ));
+        assert!(!is_valid_self_hosted_name(
+            "sh-123456789012345678901234567890"
+        ));
+    }
+
+    #[test]
+    fn self_hosted_bridge_type_is_guessed_from_the_name() {
+        assert_eq!(
+            self_hosted_bridge_type_for_name("sh-mywhatsappbridge"),
+            Some("whatsapp")
+        );
+        assert_eq!(
+            self_hosted_bridge_type_for_name("sh-irc"),
+            Some("heisenbridge")
+        );
+        assert_eq!(self_hosted_bridge_type_for_name("sh-custom"), None);
+        assert_eq!(cloud_bridge_type("discord"), "discordgo");
+        assert_eq!(cloud_bridge_type("meta"), "facebookgo");
+        assert_eq!(cloud_bridge_type("heisenbridge"), "heisenbridge");
+        assert_eq!(cloud_bridge_type("custom"), "custom");
+    }
+
+    #[test]
+    fn self_hosted_initial_state_matches_bbctl() {
+        assert_eq!(
+            self_hosted_bridge_state("sh-whatsapp", "whatsapp"),
+            BridgeStateEvent::Starting
+        );
+        assert_eq!(
+            self_hosted_bridge_state("sh-irc", "heisenbridge"),
+            BridgeStateEvent::Running
+        );
+        assert_eq!(
+            self_hosted_bridge_state("sh-custom", ""),
+            BridgeStateEvent::Running
+        );
+        // bbctl's special names are the whole name, before the sh- prefix.
+        assert_eq!(
+            self_hosted_bridge_state("androidsms", ""),
+            BridgeStateEvent::Starting
+        );
+        assert_eq!(
+            self_hosted_bridge_state("imessage", ""),
+            BridgeStateEvent::Starting
+        );
+        assert_eq!(
+            self_hosted_bridge_state("sh-imessage", ""),
+            BridgeStateEvent::Running
+        );
+    }
+
+    #[test]
+    fn self_hosted_registration_details() {
+        let registration = SelfHostedRegistration {
+            registration: serde_json::json!({
+                "as_token": "as",
+                "hs_token": "hs",
+                "sender_localpart": "whatsappbot",
+            }),
+            homeserver_url: "https://matrix.beeper.com/_hungryserv/alice".to_owned(),
+            homeserver_domain: "beeper.local".to_owned(),
+        };
+        assert_eq!(registration.as_token(), Some("as"));
+        assert_eq!(registration.hs_token(), Some("hs"));
+        assert_eq!(registration.sender_localpart(), Some("whatsappbot"));
+        assert_eq!(
+            registration.bot_user_id().as_deref(),
+            Some("@whatsappbot:beeper.local")
+        );
+        assert_eq!(
+            registration.websocket_url().as_deref(),
+            Some(
+                "wss://matrix.beeper.com/_hungryserv/alice/_matrix/client/unstable/fi.mau.as_sync"
+            )
+        );
     }
 
     #[test]

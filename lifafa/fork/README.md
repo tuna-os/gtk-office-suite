@@ -147,8 +147,8 @@ Tables and Decks. Tags from before the move, in tuna-os/lifafa, were
 which builds Lifafa for x86_64 and aarch64 in Flathub's GNOME builder image and
 publishes it three ways:
 
-- as OCI images on `ghcr.io/tuna-os/lifafa`, indexed in the TunaOS remote
-  (`oci+https://tunaos.org/flatpak`) with the other apps of the suite;
+- as OCI images on `ghcr.io/tuna-os/lifafa`. They are not indexed in any
+  remote: the TunaOS remote (`oci+https://tunaos.org/flatpak`) is retired;
 - into the signed Flatpak repository on GitHub Pages, which existing installs
   follow (see [Updates](#updates)); the site stays on tuna-os/lifafa's
   `gh-pages` branch, because every install names that URL;
@@ -218,8 +218,8 @@ flatpak remote-add --user --if-not-exists lifafa \
 flatpak install --user lifafa org.tunaos.lifafa
 ```
 
-Releases made from the suite are also indexed in the old `tuna-os` remote,
-which TunaOS no longer uses or recommends. An install keeps following whichever
+Releases are no longer indexed in the old `tuna-os` remote, which TunaOS no
+longer uses or recommends. An install keeps following whichever
 remote it came from (docs/CUTOVER-LIFAFA-MANDELBROT.md); use the signed
 repository above for new installs.
 

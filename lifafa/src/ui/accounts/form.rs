@@ -43,13 +43,15 @@ pub(super) fn wrap_subtitle(row: &impl IsA<gtk::Widget>, chars: i32) {
 /// which already says "a copy": the originals are the Sent row's business.
 /// Declared once because the row is rebuilt whenever an editor opens, and the
 /// two copies drifting apart is how a hint goes stale.
+///
+/// Marked with `i18n_noop` because the extractor only sees literals inside a
+/// helper's call, and these are translated where the row is built (#656).
 pub(super) const SENT_COPY_HINT: &str =
-    "Any folder, inbox included. Only applies to mail sent from this Hylki client \
-     going forward. Not recursive.";
+    i18n_noop("Any folder, the Inbox included. Applies only to mail sent from here, starting now.");
 
-pub(super) const REPLY_COPIES_HINT: &str =
-    "Where the message replied to is when the reply is sent. Replies to mail in Sent, \
-     Drafts, Trash or Junk go with sent mail.";
+pub(super) const REPLY_COPIES_HINT: &str = i18n_noop(
+    "Uses the original’s folder at the time the reply is sent. Replies to mail in Sent, Drafts, Trash or Junk go with sent mail.",
+);
 
 /// Whether a list row survives the page's search text (#141): matched
 /// against the row's title and, for an action row, its subtitle.
@@ -275,14 +277,19 @@ pub(super) fn read_account(
             .checked_sub(1)
             .and_then(|i| crate::config::FolderSort::ALL.get(i as usize).copied()),
         sign_by_default: widgets.form.sign_default_row.is_active(),
+        smime_sign: widgets.form.smime_sign_row.is_active(),
         plain_subject: !widgets.form.hide_subject_row.is_active(),
         unconfidential_by_default: protocol == Protocol::Tuta
             && !widgets.form.confidential_default_row.is_active(),
+        autocrypt: widgets.form.autocrypt_row.is_active(),
+        autocrypt_mutual: widgets.form.autocrypt_mutual_row.is_active(),
         graph_directory: protocol == Protocol::Graph
             && widgets.form.graph_directory_row.is_active(),
         graph_directory_only: protocol == Protocol::Graph
             && widgets.form.directory_only_row.is_active(),
         graph_label_names: protocol == Protocol::Graph && widgets.form.graph_labels_row.is_active(),
+        // Kept from the account as it was (`keep_from_original`).
+        shared_mailbox: false,
     };
     if protocol.uses_helper() {
         drop_server_fields(&mut account);
@@ -543,6 +550,12 @@ pub(super) fn fill_editor(widgets: &AccountsWindowWidgets, acc: &AccountConfig) 
         .sign_default_row
         .set_active(acc.sign_by_default);
     widgets.form.hide_subject_row.set_active(!acc.plain_subject);
+    widgets.form.autocrypt_row.set_active(acc.autocrypt);
+    widgets
+        .form
+        .autocrypt_mutual_row
+        .set_active(acc.autocrypt_mutual);
+    widgets.form.smime_sign_row.set_active(acc.smime_sign);
     widgets
         .form
         .confidential_default_row
@@ -658,6 +671,9 @@ pub(super) fn set_connection_editable(widgets: &AccountsWindowWidgets, editable:
 }
 
 pub(super) fn clear_editor(widgets: &AccountsWindowWidgets) {
+    // An account not yet saved has no server to ask; the row would
+    // otherwise still hold the last account opened.
+    show_quota(widgets, None);
     widgets.form.name_row.set_text("");
     widgets.form.email_row.set_text("");
     widgets.form.provider_row.set_selected(manual_index());
@@ -685,6 +701,9 @@ pub(super) fn clear_editor(widgets: &AccountsWindowWidgets) {
     widgets.form.sign_default_row.set_active(false);
     widgets.form.hide_subject_row.set_active(true);
     widgets.form.confidential_default_row.set_active(true);
+    widgets.form.autocrypt_row.set_active(false);
+    widgets.form.autocrypt_mutual_row.set_active(false);
+    widgets.form.smime_sign_row.set_active(false);
     widgets.form.reply_copies_row.set_selected(0);
     widgets.form.graph_directory_row.set_active(false);
     widgets.form.directory_only_row.set_active(false);
@@ -757,7 +776,9 @@ pub(super) fn apply_protocol(widgets: &AccountsWindowWidgets) {
     // Confidential mail and its passwords are Tuta's own.
     widgets.form.tuta_group.set_visible(protocol == Protocol::Tuta);
     // Only where the servers are shown at all (OAuth providers hide them).
-    let servers_shown = widgets.form.host_row.is_visible();
+    // The rows' own flags: Settings hides the whole panel while another
+    // page is shown.
+    let servers_shown = widgets.form.host_row.get_visible();
     widgets.form.smtp_row.set_visible(servers_shown && !jmap);
     widgets
         .form
@@ -766,15 +787,15 @@ pub(super) fn apply_protocol(widgets: &AccountsWindowWidgets) {
     widgets
         .form
         .smtp_separate_row
-        .set_visible(widgets.form.protocol_row.is_visible() && !jmap);
+        .set_visible(widgets.form.protocol_row.get_visible() && !jmap);
     // JMAP runs over a different TLS stack (rustls), which offers no such waiver.
     widgets
         .form
         .tls_mismatch_row
-        .set_visible(widgets.form.protocol_row.is_visible() && !jmap);
+        .set_visible(widgets.form.protocol_row.get_visible() && !jmap);
     // A token stands in for the username and password (#356); the rows
     // only change where the password is asked for at all.
-    let password_shown = widgets.form.pass_row.is_visible();
+    let password_shown = widgets.form.pass_row.get_visible();
     widgets
         .form
         .jmap_token_row
@@ -796,7 +817,7 @@ pub(super) fn apply_protocol(widgets: &AccountsWindowWidgets) {
             .set_title(&i18n("Server (host name or URL)"));
         widgets.form.port_row.set_title(&i18n("Port (default 443)"));
     } else {
-        widgets.form.host_row.set_title(&i18n("Incoming Server"));
+        widgets.form.host_row.set_title(&i18n("Incoming server"));
         widgets
             .form
             .port_row

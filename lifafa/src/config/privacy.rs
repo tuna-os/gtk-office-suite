@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use super::hover_actions::default_hover_actions;
 use super::look::{
     default_list_columns, default_text_scale, AppTheme, ClockStyle, DateStyle, ListLayout,
     MessageTheme, ReadingPane, TrayIcon,
@@ -13,12 +14,15 @@ use super::prefs::{
     default_files_limit_mb, default_reader_zoom, default_swipe_sensitivity, default_undo_send_secs,
     ComposeFormat, FilesAction, FilesLarge, FoldMessages, LauncherBadge, NotificationButtons,
     PrintOptions, ReadMark, ReaderDefault, ReceiptPolicy, ReplyPosition, ReturnedReceipts,
-    SignaturePosition,
+    SearchStart, SignaturePosition, VerificationCodes,
 };
 use super::sections::{
     FolderSort, RailFold, SectionPlacement, SectionStyle, StartView, UnifiedChips, UnifiedKinds,
 };
 use super::{config_file, default_on, is_zero, save_private_toml, write_private};
+
+mod upgrade;
+pub(super) use upgrade::{apply_new_defaults, LegacySwitches};
 
 /// A sort a view keeps for itself: `SortOrder`'s key, and whether a heading
 /// turned it the other way.
@@ -114,6 +118,10 @@ pub(crate) struct PrivacyFile {
     /// default, so the row goes on describing the last mail that arrived.
     #[serde(default)]
     pub(crate) thread_row_newest: bool,
+    /// Whether a conversation's row names everyone who wrote in it, as
+    /// "Ann … Carol, me", rather than only who wrote last (#752).
+    #[serde(default = "default_on")]
+    pub(crate) thread_senders: bool,
     /// Whether the reading pane shows a conversation newest-message-first.
     #[serde(default)]
     pub(crate) thread_newest_first: bool,
@@ -123,10 +131,24 @@ pub(crate) struct PrivacyFile {
     /// Whether the reader always shows the recipients line under the sender.
     #[serde(default)]
     pub(crate) always_show_recipients: bool,
+    /// Whether mail a little wider than the reader is scaled down to fit it,
+    /// and wider mail has its text wrapped at the reader's width (#712).
+    #[serde(default = "default_on")]
+    pub(crate) fit_wide_mail: bool,
     /// Whether the OpenPGP chip beside a sender's name says its verdict in
     /// words (#300); off, the default, shows the lock and shield icons alone.
     #[serde(default)]
     pub(crate) pgp_labels: bool,
+    /// The composer looks each recipient's OpenPGP key up by WKD, on their
+    /// own domain's server, while the message is addressed. Off by default:
+    /// it tells that domain that someone is writing to the address.
+    #[serde(default)]
+    pub(crate) key_lookup: bool,
+    /// Recipients WKD has no key for are also looked up on a keyserver
+    /// (keys.openpgp.org). Off by default: that tells a third party who
+    /// the user writes to.
+    #[serde(default)]
+    pub(crate) keyserver_lookup: bool,
     /// The reader's find bar opens under the message instead of above it
     /// (#392). Off by default.
     #[serde(default)]
@@ -174,6 +196,10 @@ pub(crate) struct PrivacyFile {
     /// in the open conversation (#213).
     #[serde(default = "default_on")]
     pub(crate) attachment_drawer: bool,
+    /// Space sends pictures and PDFs to the GNOME file previewer too (#625).
+    /// Off, Space shows them in the full-window preview, as a click does.
+    #[serde(default)]
+    pub(crate) previewer_pictures: bool,
     /// Whether deleting a whole selected conversation asks for confirmation
     /// first.
     #[serde(default = "default_on")]
@@ -195,6 +221,9 @@ pub(crate) struct PrivacyFile {
     /// Show plain-text messages in a monospace font (#181).
     #[serde(default)]
     pub(crate) plain_monospace: bool,
+    /// Show mail sent with a plain-text version as that version (#747).
+    #[serde(default)]
+    pub(crate) prefer_plain: bool,
     /// That font, as a Pango description; empty = the desktop's monospace font.
     #[serde(default)]
     pub(crate) plain_font: String,
@@ -211,10 +240,17 @@ pub(crate) struct PrivacyFile {
     /// at most three count. Absent = mark_read, archive, delete.
     #[serde(default = "default_notification_buttons")]
     pub(crate) notification_buttons: Vec<String>,
+    /// Verification codes in new mail: offered for copying in the
+    /// notification and above the message.
+    #[serde(default)]
+    pub(crate) verification_codes: VerificationCodes,
     /// Whether the sidebar's pinned footer shows the "Attachments" row (the
     /// gallery of every account's attachments).
     #[serde(default = "default_on")]
     pub(crate) show_attachments: bool,
+    /// Whether the sidebar's pinned footer shows the "Calendar" row (#715).
+    #[serde(default = "default_on")]
+    pub(crate) show_calendar: bool,
     /// Whether the combined Accounts & Preferences window opens showing the
     /// Accounts view instead of Preferences (the default).
     #[serde(default)]
@@ -226,6 +262,15 @@ pub(crate) struct PrivacyFile {
     /// left to delete and right to archive, on reverses them.
     #[serde(default)]
     pub(crate) swipe_reversed: bool,
+    /// Whether a message row shows buttons under its text while the pointer
+    /// is on it. On for a new install; a file from before the key keeps the
+    /// rows as they were.
+    #[serde(default)]
+    pub(crate) hover_actions: bool,
+    /// Those buttons, in order, by name: names, not the enum, so a button a
+    /// later version adds does not make an older one throw the file away.
+    #[serde(default = "default_hover_actions")]
+    pub(crate) hover_action_buttons: Vec<String>,
     /// How far a trackpad's two-finger swipe has to travel before a row
     /// commits (higher = shorter swipe). Trackpads differ enough that one
     /// fixed figure suits nobody, hence the knob; mouse and touchscreen
@@ -236,6 +281,10 @@ pub(crate) struct PrivacyFile {
     /// reply) rather than in its own window.
     #[serde(default = "default_on")]
     pub(crate) compose_inline: bool,
+    /// A compose window stays above the main window, as a transient window
+    /// does (#729). Off, it stacks like any other window.
+    #[serde(default = "default_on")]
+    pub(crate) compose_window_above: bool,
     /// Whether Reply, Reply All and Forward open in the reading pane (#86)
     /// rather than in a window of their own (#295).
     #[serde(default = "default_on")]
@@ -281,6 +330,10 @@ pub(crate) struct PrivacyFile {
     /// reader's `reader_zoom` (#535).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) compose_zoom: u32,
+    /// Light or dark for the editor of a new message, or the system's
+    /// (#746). The message sent carries no scheme either way.
+    #[serde(default)]
+    pub(crate) composer_theme: MessageTheme,
     /// New messages start as plain text, without formatting (#180). Kept
     /// written so a version that predates `compose_format` still opens its
     /// composer the way this one was left.
@@ -328,6 +381,13 @@ pub(crate) struct PrivacyFile {
     /// before it is handed to the server. 0 sends at once.
     #[serde(default = "default_undo_send_secs")]
     pub(crate) undo_send_secs: u32,
+    /// A notice with Undo after a written message is discarded (#678). Off,
+    /// it is still taken back with Undo in the main menu or Ctrl+Z.
+    #[serde(default)]
+    pub(crate) discard_notice: bool,
+    /// Send asks first when the subject is empty (#726).
+    #[serde(default = "default_on")]
+    pub(crate) ask_empty_subject: bool,
     /// The words, comma-separated, that make Send ask when nothing is
     /// attached. Empty never asks. Absent is the default list, left out of
     /// the file so that a list grown in a later version reaches it.
@@ -340,8 +400,10 @@ pub(crate) struct PrivacyFile {
     /// Empty = follow the session locale (WebKit's own default).
     #[serde(default)]
     pub(crate) spellcheck_langs: String,
-    /// Hovering the icon rail (narrow-window or user-collapsed) floats the
-    /// full sidebar out over the panes without needing the expand button.
+    /// Resting the pointer on the sidebar button while the sidebar is
+    /// folded (narrow window or user-collapsed) floats the full sidebar
+    /// out over the panes without a click. On for everyone since 2.0 (see
+    /// `apply_new_defaults`).
     #[serde(default)]
     pub(crate) sidebar_hover_expand: bool,
     /// Reopen with the accounts, folders and sections as they were left.
@@ -361,6 +423,14 @@ pub(crate) struct PrivacyFile {
     /// default.
     #[serde(default)]
     pub(crate) seen_counts: bool,
+    /// Each folder's message total beside its unread count (#720). Off
+    /// by default.
+    #[serde(default)]
+    pub(crate) message_totals: bool,
+    /// The sidebar's New Message button (#750). Off, the + in the message
+    /// list header stands in for it all the time.
+    #[serde(default = "default_on")]
+    pub(crate) compose_button: bool,
     /// Icon rail: the sections folded up by themselves when the sidebar
     /// collapses, one switch each.
     #[serde(default)]
@@ -422,6 +492,14 @@ pub(crate) struct PrivacyFile {
     /// A view not named here uses `list_sort`.
     #[serde(default)]
     pub(crate) list_sorts: std::collections::BTreeMap<String, ListSort>,
+    /// The views whose rows name the recipients (`true`) or the sender
+    /// (`false`) against their default, by the view's name (#657).
+    #[serde(default)]
+    pub(crate) list_recipients: std::collections::BTreeMap<String, bool>,
+    /// The date sections each view keeps folded (#659), by the view's name
+    /// as in `list_sorts`. A view not named here has none folded.
+    #[serde(default)]
+    pub(crate) list_folded_days: std::collections::BTreeMap<String, Vec<String>>,
     /// Grouping by date was turned on once for an install from before it
     /// became the default: every save writes every key, so those files
     /// carry the old `false` without anyone having chosen it. A new
@@ -440,12 +518,23 @@ pub(crate) struct PrivacyFile {
     /// its mail gives (#541). Off by default.
     #[serde(default)]
     pub(crate) contact_names: bool,
+    /// Mail is named by its first Reply-To mailbox, not From, when it has
+    /// one (#641). Off by default.
+    #[serde(default)]
+    pub(crate) reply_to_sender: bool,
+    /// A Duck Address relay (`brian_at_gmail.com_jane@duck.com`) shows the
+    /// address behind it (#708). Off by default.
+    #[serde(default)]
+    pub(crate) duck_addresses: bool,
     /// The search field and the bulk bar open under the list instead of
     /// above it (#496). Off by default.
     #[serde(default)]
     pub(crate) list_search_bottom: bool,
     #[serde(default)]
     pub(crate) list_bulk_bar_bottom: bool,
+    /// Where a search starts when a folder or view opens (#699).
+    #[serde(default)]
+    pub(crate) list_search_start: SearchStart,
     /// The reader toolbar's right group stays in the ⋯ menu at every
     /// width. On for a new install; a file from before the key keeps the
     /// group on the bar while it fits.
@@ -516,6 +605,10 @@ pub(crate) struct PrivacyFile {
     /// (it only ever appears with more than one enabled account).
     #[serde(default = "default_on")]
     pub(crate) show_unified: bool,
+    /// Whether the sidebar has a unified section at all (Settings →
+    /// Sidebar → Unified): off, its rows are left out as with one account.
+    #[serde(default = "default_on")]
+    pub(crate) unified_enabled: bool,
     /// The old single switch for All Inboxes' unread chip, kept so a file
     /// written before `unified_chips` still reads as it was set.
     #[serde(default = "default_on")]
@@ -534,6 +627,20 @@ pub(crate) struct PrivacyFile {
     /// section alone, for those who only ever work from it.
     #[serde(default = "default_on")]
     pub(crate) show_accounts: bool,
+    /// The account rail: a fixed strip of account circles beside the
+    /// sidebar, which then lists one account (or the unified views) at a
+    /// time. Attachments, Calendars and Contacts move to the strip. The
+    /// layout for everyone since it came (see `apply_new_defaults`).
+    #[serde(default)]
+    pub(crate) account_rail: bool,
+    /// Whether the account rail has been turned on once for a file from
+    /// before it. A new install starts with this set.
+    #[serde(default)]
+    pub(crate) account_rail_default_applied: bool,
+    /// Whether the sidebar button's hover has been turned on once for a
+    /// file from before it. A new install starts with this set.
+    #[serde(default)]
+    pub(crate) hover_button_default_applied: bool,
     /// How Filters, Tags, Favorites and Contacts are drawn wherever they sit.
     #[serde(default)]
     pub(crate) section_style: SectionStyle,
@@ -547,9 +654,26 @@ pub(crate) struct PrivacyFile {
     /// Where Favorites sit, the same choices.
     #[serde(default)]
     pub(crate) favorites_placement: SectionPlacement,
-    /// Where Contacts sits, the same choices or the footer.
+    /// Whether Favorites, Filters and Tags are in the sidebar (Settings →
+    /// Sidebar → Unified). Off was once a placement: a file from then is
+    /// switched off here, its placement back above the accounts (see
+    /// `apply_new_defaults`).
+    #[serde(default = "default_on")]
+    pub(crate) favorites_enabled: bool,
+    #[serde(default = "default_on")]
+    pub(crate) filters_enabled: bool,
+    #[serde(default = "default_on")]
+    pub(crate) tags_enabled: bool,
+    /// Where Contacts sat, once a choice: always the footer now (a button
+    /// of the sidebar's foot or the account rail's). Kept so a file from
+    /// when it could be Off is read as Contacts switched off.
     #[serde(default)]
     pub(crate) contacts_placement: SectionPlacement,
+    /// Whether Contacts is in the app at all (Settings → Contacts' switch).
+    /// Off was once a placement: a file from then is switched off here,
+    /// its placement back in the footer (see `apply_new_defaults`).
+    #[serde(default = "default_on")]
+    pub(crate) contacts_enabled: bool,
     /// Whether the footer, Contacts' default since 1.45, has been applied
     /// once to a file that placed it above the accounts without anyone
     /// choosing that. A new install starts with this set.
@@ -660,15 +784,23 @@ impl Default for PrivacyFile {
             show_remote_banner: true,
             show_spoof_banner: true,
             show_unified: true,
+            unified_enabled: true,
             unified_chip: true,
             unified_chips: UnifiedChips::default(),
             unified_kinds: UnifiedKinds::default(),
             show_accounts: true,
+            account_rail: true,
+            account_rail_default_applied: true,
+            hover_button_default_applied: true,
             section_style: SectionStyle::default(),
             filtered_placement: SectionPlacement::AboveAccounts,
             tags_placement: SectionPlacement::AboveAccounts,
             favorites_placement: SectionPlacement::AboveAccounts,
+            favorites_enabled: true,
+            filters_enabled: true,
+            tags_enabled: true,
             contacts_placement: SectionPlacement::Footer,
+            contacts_enabled: true,
             contacts_footer_default_applied: true,
             chevrons_left: default_chevrons_left(),
             account_click_folds: false,
@@ -702,10 +834,14 @@ impl Default for PrivacyFile {
             threads_expanded: false,
             thread_expansion: default_thread_expansion(),
             thread_row_newest: false,
+            thread_senders: true,
             thread_newest_first: false,
             fold_messages: FoldMessages::Never,
             always_show_recipients: false,
+            fit_wide_mail: true,
             pgp_labels: false,
+            key_lookup: false,
+            keyserver_lookup: false,
             reader_find_bottom: false,
             single_message_card: default_single_message_card(),
             reader_mode: false,
@@ -717,22 +853,29 @@ impl Default for PrivacyFile {
             reader_zoom: default_reader_zoom(),
             card_attachments: true,
             attachment_drawer: true,
+            previewer_pictures: false,
             confirm_thread_delete: true,
             message_theme: MessageTheme::default(),
             override_fonts: false,
             reader_font: String::new(),
             override_colors: false,
             plain_monospace: false,
+            prefer_plain: false,
             plain_font: String::new(),
             notifications: true,
             notification_content: true,
             notification_buttons: default_notification_buttons(),
+            verification_codes: VerificationCodes::default(),
             show_attachments: true,
+            show_calendar: true,
             settings_open_accounts: false,
             swipe_enabled: true,
+            hover_actions: true,
+            hover_action_buttons: default_hover_actions(),
             swipe_reversed: false,
             swipe_sensitivity: default_swipe_sensitivity(),
             compose_inline: true,
+            compose_window_above: true,
             reply_inline: true,
             reply_fields: false,
             compose_default_from: String::new(),
@@ -743,6 +886,7 @@ impl Default for PrivacyFile {
             compose_font: String::new(),
             compose_font_size: 0,
             compose_zoom: 0,
+            composer_theme: MessageTheme::default(),
             compose_plain: false,
             compose_format: None,
             follow_plain: false,
@@ -753,14 +897,18 @@ impl Default for PrivacyFile {
             fold_quote: true,
             reply_header: String::new(),
             undo_send_secs: default_undo_send_secs(),
+            discard_notice: false,
+            ask_empty_subject: true,
             attachment_keywords: None,
             spellcheck: true,
             spellcheck_langs: String::new(),
-            sidebar_hover_expand: false,
+            sidebar_hover_expand: true,
             remember_sidebar: true,
             remember_rail: true,
             rail_dots: true,
             seen_counts: false,
+            message_totals: false,
+            compose_button: true,
             rail_fold: RailFold::default(),
             app_theme: AppTheme::default(),
             text_scale: default_text_scale(),
@@ -776,12 +924,17 @@ impl Default for PrivacyFile {
             list_sort: String::new(),
             list_sort_reversed: false,
             list_sorts: Default::default(),
+            list_recipients: Default::default(),
+            list_folded_days: Default::default(),
             date_groups_default_applied: true,
             list_search_open: false,
             contacts_search_open: false,
             contact_names: false,
+            reply_to_sender: false,
+            duck_addresses: false,
             list_search_bottom: false,
             list_bulk_bar_bottom: false,
+            list_search_start: SearchStart::Everywhere,
             toolbar_fold_right: true,
             list_column_widths: Default::default(),
             single_key_shortcuts: true,
@@ -820,75 +973,6 @@ pub(crate) fn load_privacy() -> PrivacyFile {
         }
     }
     file
-}
-
-/// The switches that once kept Filters, Tags, Favorites and Contacts in
-/// the unified section. That section no longer holds them: a file from
-/// then has them placed above the accounts where their switch was on, and
-/// off where it was off.
-#[derive(serde::Deserialize)]
-pub(super) struct LegacySwitches {
-    #[serde(default = "default_on")]
-    unified_filtered: bool,
-    #[serde(default = "default_on")]
-    unified_tags: bool,
-    #[serde(default = "default_on")]
-    unified_favorites: bool,
-    #[serde(default = "default_on")]
-    show_contacts: bool,
-}
-
-impl LegacySwitches {
-    /// Whether any placement moved.
-    pub(super) fn place(&self, file: &mut PrivacyFile) -> bool {
-        let mut moved = false;
-        for (at, on) in [
-            (&mut file.filtered_placement, self.unified_filtered),
-            (&mut file.tags_placement, self.unified_tags),
-            (&mut file.favorites_placement, self.unified_favorites),
-            (&mut file.contacts_placement, self.show_contacts),
-        ] {
-            if *at == SectionPlacement::AllInboxes {
-                *at = if on {
-                    SectionPlacement::AboveAccounts
-                } else {
-                    SectionPlacement::Off
-                };
-                moved = true;
-            }
-        }
-        moved
-    }
-}
-
-/// Bring a file from before a default changed up to it, once: every save
-/// writes every key, so an older install carries the old value without
-/// anyone having chosen it. Whether anything changed.
-pub(super) fn apply_new_defaults(file: &mut PrivacyFile) -> bool {
-    let mut changed = false;
-    // The inset card for a lone message became the default on 2026-08-31
-    // (#153).
-    if !file.single_card_default_applied {
-        file.single_card_default_applied = true;
-        file.single_message_card = true;
-        changed = true;
-    }
-    // Grouping the list by date, the default since 1.44 (#435).
-    if !file.date_groups_default_applied {
-        file.date_groups_default_applied = true;
-        file.list_group_by_date = true;
-        changed = true;
-    }
-    // Contacts back in the footer, the default since 1.45; switched off
-    // stays off.
-    if !file.contacts_footer_default_applied {
-        file.contacts_footer_default_applied = true;
-        if file.contacts_placement != SectionPlacement::Off {
-            file.contacts_placement = SectionPlacement::Footer;
-        }
-        changed = true;
-    }
-    changed
 }
 
 impl PrivacyFile {

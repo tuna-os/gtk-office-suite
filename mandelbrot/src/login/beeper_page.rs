@@ -228,6 +228,17 @@ mod imp {
                 Err(error) => {
                     self.set_busy(false);
                     warn!("Beeper rejected the login code: {error}");
+                    if beeper::login_request_expired(&error) {
+                        // The request is spent: start over from the email.
+                        self.request.replace(None);
+                        self.code_row.get().unwrap().set_text("");
+                        self.stack.get().unwrap().set_visible_child_name("email");
+                        toast!(
+                            self.obj(),
+                            gettext("The sign-in request expired. Request a new code.")
+                        );
+                        return;
+                    }
                     toast!(self.obj(), beeper_error_message(&error));
                     return;
                 }

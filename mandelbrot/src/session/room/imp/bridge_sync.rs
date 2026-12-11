@@ -308,7 +308,9 @@ impl Room {
                     .get_state_events(StateEventType::from(event_type))
                     .await?;
                 // Sort by state key so the choice is stable across reloads.
-                let mut typed: Vec<(String, JsonValue)> = events
+                // The sender is kept: what the info says about the chat
+                // counts only from the bridge itself.
+                let mut typed: Vec<(String, Option<OwnedUserId>, JsonValue)> = events
                     .into_iter()
                     .filter_map(|raw| {
                         let value = match raw {
@@ -320,12 +322,21 @@ impl Room {
                             }
                         };
                         let state_key = value.get("state_key")?.as_str()?.to_owned();
+                        let sender = value
+                            .get("sender")
+                            .and_then(JsonValue::as_str)
+                            .and_then(|sender| UserId::parse(sender).ok());
                         let content = value.get("content")?.clone();
-                        Some((state_key, content))
+                        Some((state_key, sender, content))
                     })
                     .collect();
                 typed.sort_by(|a, b| a.0.cmp(&b.0));
-                contents.push(typed.into_iter().map(|(_, c)| c).collect::<Vec<_>>());
+                contents.push(
+                    typed
+                        .into_iter()
+                        .map(|(_, sender, content)| (sender, content))
+                        .collect::<Vec<_>>(),
+                );
             }
             Ok::<_, matrix_sdk::Error>((contents, features, disappearing))
         });
@@ -337,7 +348,17 @@ impl Room {
                 return;
             }
         };
-        let info = BridgeInfo::select(&contents[0], &contents[1]);
+        let (info, info_sender) = BridgeInfo::select_with_sender(
+            contents[0]
+                .iter()
+                .map(|(sender, content)| (sender, content)),
+            contents[1]
+                .iter()
+                .map(|(sender, content)| (sender, content)),
+        )
+        .map(|(info, sender)| (info, sender.clone()))
+        .unzip();
+        self.bridge_info_sender.replace(info_sender.flatten());
         // Features only count in bridged rooms.
         let features = features.filter(|_| info.is_some());
         let features_changed = *self.bridge_features.borrow() != features;

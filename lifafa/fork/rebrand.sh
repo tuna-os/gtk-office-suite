@@ -452,7 +452,6 @@ expected_strings = {
     "src/app/palette.rs": "Quit Hylki entirely",
     "src/app/tray/indicator.rs": "Open Hylki",
     "src/app/hand_off.rs": "Send {n} files with Hylki",
-    "src/ui/preferences/pages/privacy.rs": "Hylki collects no telemetry",
     "src/contacts/contact_sources.rs": "Hylki Address Book",
     "src/services/oauth/flow.rs": "<title>Hylki",
 }
@@ -570,14 +569,24 @@ if os.environ.get("HYLKI_REBRAND_FAST_PROFILE"):
     app_env = ("        CARGO_TARGET_DIR: /run/ccache/cargo-target/hylki-fast\n"
                "        CARGO_PROFILE_RELEASE_LTO: 'off'\n"
                "        CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'\n")
-sub(MANIFEST, r"^  - name: hylki\n    buildsystem: simple\n",
-    literal("  - name: hylki\n    buildsystem: simple\n    build-options:\n      env:\n" + app_env), count=1)
+# Upstream's module has build-options of its own (no-debuginfo), so the
+# environment goes inside them: a second build-options key would replace the
+# first, and the install line would then find no CARGO_TARGET_DIR.
+sub(MANIFEST, r"^(  - name: hylki\n    buildsystem: simple\n(?:    #.*\n)*    build-options:\n)",
+    lambda m: m.group(1) + "      env:\n" + app_env, count=1)
 APPLY_MTIMES = ('      - python3 "$FLATPAK_BUILDER_BUILDDIR"/fork/ci-mtimes.py apply'
                 ' "$FLATPAK_BUILDER_BUILDDIR" "$CARGO_HOME"/vendor\n')
 for first in ("cargo --offline build --locked --release --verbose -p tuta-helper",
               "cargo --offline fetch --manifest-path Cargo.toml --verbose"):
     sub(MANIFEST, rf"^    build-commands:\n      - {re.escape(first)}\n",
         literal(f"    build-commands:\n{APPLY_MTIMES}      - {first}\n"), count=1)
+# A key written twice in one module is not an error to flatpak-builder: the
+# last one wins and what the first one set is gone. Stop here instead of
+# after a full compile.
+for module in re.split(r"^  - name: ", MANIFEST.read_text(), flags=re.M)[1:]:
+    keys = re.findall(r"^    ([\w-]+):", module, flags=re.M)
+    for key in sorted({k for k in keys if keys.count(k) > 1}):
+        fail(f"{MANIFEST}: module {module.splitlines()[0]} has two {key} keys")
 
 sweep_check()
 STAMP.write_text(f"{APP_ID}\n")

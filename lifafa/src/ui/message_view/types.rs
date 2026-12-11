@@ -11,6 +11,20 @@ pub(crate) struct CardAttachment {
     pub(crate) size: u64,
 }
 
+/// What a card's attachment chip asks for (#213, #625).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ChipAction {
+    /// A click, or Return: the lightbox for pictures and PDFs, the default
+    /// app for the rest.
+    Open,
+    /// The chip's save button.
+    Save,
+    /// Space: as `Open`, except that a file the lightbox does not show goes
+    /// to the GNOME file previewer when there is one. The time is the key
+    /// press's, for the previewer's focus token.
+    Preview(u32),
+}
+
 #[derive(Debug)]
 pub(crate) enum MessageViewInput {
     /// Whether the blocked-remote-content banner is shown. It doesn't change
@@ -21,6 +35,8 @@ pub(crate) enum MessageViewInput {
     SetUnderSplit(bool),
     /// The "always show recipients" preference changed (re-render follows).
     SetAlwaysShowRecipients(bool),
+    /// Mail a little wider than the reader is fitted to it (#712).
+    SetFitWide(bool),
     /// The "single messages as cards" preference changed (re-render follows).
     SetSingleMessageCard(bool),
     /// Which messages of a conversation open folded (#326).
@@ -46,6 +62,8 @@ pub(crate) enum MessageViewInput {
     },
     /// The view came on screen (#332).
     Mapped,
+    /// The window was hidden to run in the background (#727).
+    Backgrounded,
     /// The OpenPGP chip's words on or off (#300), applied to the open
     /// document at once.
     SetPgpLabels(bool),
@@ -61,12 +79,16 @@ pub(crate) enum MessageViewInput {
         account_id: u32,
         id: u32,
     },
-    /// A card's attachment chip was clicked (open) or its save button (#213).
+    /// A picture in a message body was clicked: its address as the page
+    /// loaded it (`data:`, a lifted inline picture, or a cached remote one).
+    ShowImage(String),
+    /// A card's attachment chip was clicked (open), its save button, or
+    /// Space was pressed on it (#213, #625).
     AttachmentAction {
         account_id: u32,
         id: u32,
         index: usize,
-        save: bool,
+        action: ChipAction,
     },
     Show {
         /// The conversation, newest first. A single message for a normal open;
@@ -128,6 +150,17 @@ pub(crate) enum MessageViewInput {
         account_id: u32,
         id: u32,
     },
+    /// The card's Show Plain Text (#747): the message's plain-text version
+    /// to show in place of its HTML, or `None` to go back to the HTML.
+    ShowPlainText {
+        key: (u32, u32),
+        body: Option<String>,
+    },
+    /// Always display in plain text changed: every card goes back to its own body.
+    ForgetPlainText,
+    /// Ctrl+Shift+T: a card's other version, as its menu offers it; with
+    /// no key, the card selected or the newest.
+    TogglePlainText(Option<(u32, u32)>),
     /// Reader View on or off (the header's toggle): re-renders the whole
     /// conversation stripped to its content, or back as sent.
     SetReaderMode(bool),
@@ -347,6 +380,16 @@ pub(crate) enum MessageViewInput {
     SetTags(Vec<crate::config::Tag>),
     /// Read-marking policy changed (#100).
     SetReadMark(crate::config::ReadMark),
+    /// The source of this (account, message) was asked for (#658): show
+    /// the reader waiting for it.
+    SourceLoading((u32, u32)),
+    /// It arrived, `None` when it could not be loaded.
+    ShowSource {
+        key: (u32, u32),
+        text: Option<String>,
+    },
+    /// Back from the source to the message.
+    CloseSource,
     /// In-message find (#103): open/close the bar, run/step the search.
     OpenFind,
     CloseFind,
@@ -446,13 +489,13 @@ pub(crate) enum MessageViewOutput {
         id: u32,
         show: bool,
     },
-    /// A card's attachment chip (#213): open the file at `index` of that
-    /// message's attachments, or save it.
+    /// A card's attachment chip (#213): open, save or preview the file at
+    /// `index` of that message's attachments.
     AttachmentAction {
         account_id: u32,
         id: u32,
         index: usize,
-        save: bool,
+        action: ChipAction,
     },
     /// A right-click on a card: the app shows the message's full menu (the
     /// list row's) at window point (x, y), with `hit`'s entries first.
@@ -462,6 +505,14 @@ pub(crate) enum MessageViewOutput {
         y: f64,
         hit: MenuHit,
     },
+    /// Ctrl+Shift+T on a card with another version: the app fetches it,
+    /// as the card menu's entry does.
+    PlainText {
+        message: Box<Message>,
+        entry: super::menu::PlainTextEntry,
+    },
+    /// Show this picture from a message body in the app's lightbox.
+    ShowImage(crate::models::Attachment),
     /// An email address in a card header was clicked — open a composer to it.
     ComposeTo(String),
     /// "Add to Contacts" picked on an address's right-click menu.

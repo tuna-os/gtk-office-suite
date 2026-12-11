@@ -16,11 +16,13 @@ use crate::ui::message_row::{RowData, RowShared};
 
 mod component;
 mod conversations;
+mod day_fold;
 mod filters;
 mod init;
 mod layout;
 mod menus;
 mod nav;
+mod on_flags;
 mod on_look;
 mod on_paging;
 mod on_remove;
@@ -36,9 +38,11 @@ mod sort;
 mod threading;
 mod types;
 mod views;
+mod writers;
 
 pub(crate) use filters::{CheckFilter, DateBound, QuickFilter, QuickFilters};
 pub(crate) use layout::after_next_paint;
+pub(crate) use on_flags::RowFlag;
 pub(crate) use query::Query;
 pub(crate) use search::search_text_of;
 pub(crate) use search::{load_address_names, HitSet, PoolFolder, SearchScope, ServerScope};
@@ -123,6 +127,9 @@ pub(crate) struct MessageList {
     /// The account of the folder or view on show, which the "This Account"
     /// scopes keep to (#649); `None` from a view across accounts.
     search_account: Option<u32>,
+    /// Hylki has one account only, whose own folders then make up
+    /// "Everywhere" (#699).
+    lone_account: bool,
     /// The search scope's button and popover.
     scope_picker: Option<ScopePicker>,
     /// The search field widget, kept so a folder switch can clear its text.
@@ -196,6 +203,9 @@ pub(crate) struct MessageList {
     /// Off by default: the row describes the newest message this folder holds,
     /// as it always has. The sizes on the badges are not affected either way.
     thread_row_newest: bool,
+    /// Whether a conversation's row names everyone who wrote in it rather
+    /// than only who wrote last (#752). On by default.
+    thread_senders: bool,
     /// Every address you send from, lower case: with `thread_row_newest`
     /// off, the mail you sent is not nested under a conversation's row
     /// either (#388).
@@ -258,6 +268,8 @@ pub(crate) struct MessageList {
     snooze_offer: Option<bool>,
     /// The list shows Junk: "Not Spam" stands where "Mark as Spam" would.
     in_junk: bool,
+    /// The buttons rows show on hover, none when the setting is off.
+    hover_actions: Vec<crate::config::HoverAction>,
     /// The list shows Drafts (a folder or the unified row): drafts are
     /// neither read nor unread, so the toggles are not offered.
     in_drafts: bool,
@@ -333,6 +345,8 @@ pub(crate) struct MessageList {
     /// has them.
     group_by_date: bool,
     day_headings: bool,
+    /// The date sections the view on show keeps folded (#659).
+    folded_days: Vec<crate::ui::message_row::DaySection>,
     /// A card's pills on a line under its text (#374).
     pills_below: bool,
     /// Show the column headings over a single-line list (#334).

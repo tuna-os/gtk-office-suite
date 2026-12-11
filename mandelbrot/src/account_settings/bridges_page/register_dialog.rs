@@ -6,7 +6,10 @@ use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gio, glib, glib::clone};
 use mandelbrot_bridges::{
-    beeper::{self, BeeperClient, SelfHostedRegistration, is_valid_self_hosted_name},
+    beeper::{
+        self, BeeperClient, SELF_HOSTED_BRIDGE_TYPES, SelfHostedRegistration,
+        is_valid_self_hosted_name, self_hosted_bridge_type_for_name,
+    },
     provisioning::http_client,
 };
 use tracing::warn;
@@ -119,7 +122,16 @@ impl RegisterBridgeDialog {
             .title(gettext("Bridge Name"))
             .activates_default(true)
             .build();
+        let type_labels = Self::type_labels();
+        let type_model =
+            gtk::StringList::new(&type_labels.iter().map(String::as_str).collect::<Vec<_>>());
+        let type_row = adw::ComboRow::builder()
+            .title(gettext("Bridge Type"))
+            .subtitle(gettext("Used by Beeper to show the bridge"))
+            .model(&type_model)
+            .build();
         list.append(&name_row);
+        list.append(&type_row);
         content.append(&list);
         content.append(
             &gtk::Label::builder()
@@ -136,7 +148,9 @@ impl RegisterBridgeDialog {
         name_row.connect_changed(clone!(
             #[weak]
             register,
-            move |row| register.set_sensitive(is_valid_self_hosted_name(&bridge_name(&row.text())))
+            move |row| {
+                register.set_sensitive(is_valid_self_hosted_name(&bridge_name(&row.text())));
+            }
         ));
         name_row.connect_entry_activated(clone!(
             #[weak]
@@ -148,14 +162,17 @@ impl RegisterBridgeDialog {
             self,
             #[weak]
             name_row,
+            #[weak]
+            type_row,
             move |button| {
                 let name = bridge_name(&name_row.text());
                 if !is_valid_self_hosted_name(&name) {
                     return;
                 }
+                let bridge_type = Self::selected_bridge_type(&type_row, &name);
                 button.set_sensitive(false);
                 spawn!(async move {
-                    obj.register(name).await;
+                    obj.register(name, bridge_type).await;
                 });
             }
         ));
@@ -164,7 +181,33 @@ impl RegisterBridgeDialog {
         name_row.grab_focus();
     }
 
-    async fn register(&self, name: String) {
+    /// The choices in the bridge type row. The first one detects the type
+    /// from the name, like `bbctl`.
+    fn type_labels() -> Vec<String> {
+        std::iter::once(gettext("Detect from Name"))
+            .chain(
+                SELF_HOSTED_BRIDGE_TYPES
+                    .iter()
+                    .map(|(bridge_type, _)| (*bridge_type).to_owned()),
+            )
+            .collect()
+    }
+
+    fn selected_bridge_type(type_row: &adw::ComboRow, name: &str) -> String {
+        let selected = type_row.selected() as usize;
+        match selected.checked_sub(1) {
+            Some(index) => SELF_HOSTED_BRIDGE_TYPES
+                .get(index)
+                .map(|(bridge_type, _)| (*bridge_type).to_owned())
+                .unwrap_or_default(),
+            // "Detect from Name", like bbctl.
+            None => self_hosted_bridge_type_for_name(name)
+                .unwrap_or_default()
+                .to_owned(),
+        }
+    }
+
+    async fn register(&self, name: String, bridge_type: String) {
         let session = self.imp().session.get().unwrap().clone();
         let client = session.client();
         let Some(access_token) = client.access_token() else {
@@ -175,7 +218,7 @@ impl RegisterBridgeDialog {
         let bridge = name;
         let handle = spawn_tokio!(async move {
             let api = BeeperClient::new(http_client(), beeper::DEFAULT_DOMAIN)?;
-            api.register_self_hosted(&homeserver, &username, &access_token, &bridge)
+            api.register_self_hosted(&homeserver, &username, &access_token, &bridge, &bridge_type)
                 .await
         });
         match handle.await.expect("task was not aborted") {
@@ -207,7 +250,7 @@ impl RegisterBridgeDialog {
 
         let group = adw::PreferencesGroup::new();
         let session = self.imp().session.get().unwrap();
-        for (title, value) in [
+        let mut values = vec![
             (
                 gettext("Homeserver URL"),
                 registration.homeserver_url.clone(),
@@ -216,8 +259,31 @@ impl RegisterBridgeDialog {
                 gettext("Homeserver Domain"),
                 registration.homeserver_domain.clone(),
             ),
+            (
+                gettext("Bridge Bot Username"),
+                registration
+                    .sender_localpart()
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            (
+                gettext("AS Token"),
+                registration.as_token().unwrap_or_default().to_owned(),
+            ),
+            (
+                gettext("HS Token"),
+                registration.hs_token().unwrap_or_default().to_owned(),
+            ),
+            (
+                gettext("Websocket URL"),
+                registration.websocket_url().unwrap_or_default(),
+            ),
             (gettext("Your User ID"), session.user_id().to_string()),
-        ] {
+        ];
+        if let Some(bot) = registration.bot_user_id() {
+            values.push((gettext("Bridge Bot User ID"), bot));
+        }
+        for (title, value) in values {
             let row = adw::ActionRow::builder()
                 .title(title)
                 .subtitle(glib::markup_escape_text(&value))
@@ -254,6 +320,25 @@ impl RegisterBridgeDialog {
             }
         ));
         content.append(&save);
+        let copy_all = gtk::Button::builder()
+            .label(gettext("Copy All Values"))
+            .halign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        copy_all.connect_clicked(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| {
+                if let Some(registration) = obj.imp().registration.borrow().as_ref() {
+                    let session = obj.imp().session.get().unwrap();
+                    let user_id = session.user_id().to_string();
+                    obj.clipboard()
+                        .set_text(&registration_config(registration, &user_id));
+                    toast!(obj, gettext("Copied to clipboard"));
+                }
+            }
+        ));
+        content.append(&copy_all);
         self.set_content(&scrolled);
     }
 
@@ -298,4 +383,36 @@ fn bridge_name(text: &str) -> String {
     } else {
         format!("sh-{text}")
     }
+}
+
+/// The values to put in the bridge's config, for pasting into its settings.
+fn registration_config(registration: &SelfHostedRegistration, user_id: &str) -> String {
+    let mut values = vec![
+        (
+            gettext("Homeserver URL"),
+            registration.homeserver_url.clone(),
+        ),
+        (
+            gettext("Homeserver Domain"),
+            registration.homeserver_domain.clone(),
+        ),
+    ];
+    if let Some(value) = registration.sender_localpart() {
+        values.push((gettext("Bridge Bot Username"), value.to_owned()));
+    }
+    if let Some(value) = registration.as_token() {
+        values.push((gettext("AS Token"), value.to_owned()));
+    }
+    if let Some(value) = registration.hs_token() {
+        values.push((gettext("HS Token"), value.to_owned()));
+    }
+    if let Some(value) = registration.websocket_url() {
+        values.push((gettext("Websocket URL"), value));
+    }
+    values.push((gettext("Your User ID"), user_id.to_owned()));
+    values
+        .into_iter()
+        .map(|(label, value)| format!("{label}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }

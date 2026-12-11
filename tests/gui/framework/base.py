@@ -281,8 +281,11 @@ class BaseGUITestCase(unittest.TestCase):
         to a process from an earlier test.
 
         `crash=True` kills instead of asking politely, which is what the
-        recovery journeys want: SIGTERM runs the close guard and clears the
-        autosave snapshots that those journeys exist to find.
+        recovery journeys want: a polite stop makes the app quit
+        through its main loop (SIGTERM calls `app.quit()` since #2793, so
+        the process exits normally and flushes coverage). `quit` does not
+        run the window close guard; do not rely on this path to clear
+        autosave snapshots that the recovery journeys exist to find.
         """
         previous = getattr(self, "process", None)
         if previous is not None:

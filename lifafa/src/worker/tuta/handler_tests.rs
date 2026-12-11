@@ -47,6 +47,7 @@ fn worker(transport: Transport) -> (TutaWorker<impl Fn(WorkerEvent)>, Events) {
             kind: state.kinds[&path],
             path,
             unread: 0,
+            total: 0,
             childless: false,
         })
         .collect();

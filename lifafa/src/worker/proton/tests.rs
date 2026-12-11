@@ -274,6 +274,8 @@ fn a_first_page_prunes_by_the_snapshot_and_keeps_what_a_body_showed() {
         apply_first_page(&page, 1, inbox, "Inbox", 2_000, Some(&cache), &mut state);
     assert!(!complete, "m2 is not in the page");
     assert_eq!(state.uids.get(&hash_uid("m2")).unwrap(), "m2");
+    assert_eq!(state.take_total(inbox), Some(2), "the snapshot counts the folder");
+    assert_eq!(state.take_total(inbox), None, "and says so once");
     assert_eq!(rows.len(), 1, "the old row is gone");
     let row = &rows[0];
     assert!(!row.unread, "the server's read state wins");

@@ -44,6 +44,7 @@ mod preview;
 mod proton;
 mod reconcile;
 mod render;
+pub(crate) mod send_journal;
 mod smtp;
 mod strip;
 mod summary;
@@ -53,19 +54,19 @@ mod tls;
 mod tuta;
 
 pub(crate) use api::{
-    begin_text_search, text_search_is_current, CalendarPart, KeyringRead, MailRequest,
+    begin_text_search, text_search_is_current, CalendarPart, KeyringRead, MailFlag, MailRequest,
     OutgoingMessage, WorkerEvent, TEXT_SEARCH_LIMIT,
 };
 pub(crate) use api::{ServerFound, ServerSearch};
 pub(crate) use auth::{forget_access_token, oauth_token_blocking};
 pub(crate) use compose::build::sent_body_preview;
-pub(crate) use compose::editable::editable_from_raw;
+pub(crate) use compose::editable::{decrypt_draft, editable_from_raw, EditableMessage};
 pub(crate) use compose::recipients::{
     clean_recipient_field, format_recipient, invalid_recipient, parse_recipients,
 };
 pub(crate) use conn_test::{basic_auth_disabled, test_alias_smtp_blocking, test_connection_blocking, ConnTest};
 pub(crate) use folders::folder_order;
-pub(crate) use folders::{chip_counts_all, snoozed_counts};
+pub(crate) use folders::{chip_counts_all, moved_sent, snoozed_counts};
 use graph::run_graph;
 pub(crate) use headers::{clean_display_name, decode_header, unescape_quoted_str};
 pub(crate) use helper::{
@@ -78,12 +79,12 @@ pub(crate) use imap::keywords::is_system_keyword;
 use imap::run_imap;
 use lane::cache_lane;
 use mock::run_mock;
-pub(crate) use outbox::{answered_copies, park_for_next_launch, reply_copy_path};
+pub(crate) use outbox::{answered_copies, keep_after_stop, park_for_next_launch, reply_copy_path};
 use pop3::run_pop3;
 pub(crate) use render::attachments::{extract_attachments_of, guess_mime};
-pub(crate) use render::body::extract_body;
-pub(crate) use render::body::wrap_plain;
-pub(crate) use render::render_raw;
+pub(crate) use render::body::{extract_body, extract_plain, plain_document, wrap_plain};
+pub(crate) use render::body::{is_plain_version, PLAIN_VERSION_MARK};
+pub(crate) use render::{render_raw, set_prefer_plain};
 pub(crate) use summary::summary_from_raw;
 pub(crate) use tls::is_hostname_mismatch;
 pub(crate) use tuta::{ask_recipients, TutaRecipientsAsk};
@@ -155,7 +156,16 @@ pub(crate) fn spawn(
             // be spawned as (non-Send) local tasks sharing this thread; they
             // are cancelled with it when the worker winds down.
             let local = tokio::task::LocalSet::new();
-            local.block_on(&rt, run(account_id, account, rx, emit));
+            let stopped = emit.clone();
+            // A panic would otherwise end the thread unseen, and every
+            // request after it, a Send included, would wait forever (#684).
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                local.block_on(&rt, run(account_id, account, rx, emit))
+            }));
+            if ran.is_err() {
+                tracing::error!("[account {account_id}] the mail worker panicked");
+                stopped(WorkerEvent::Stopped);
+            }
         })
         .expect("failed to spawn mail worker thread");
 

@@ -32,9 +32,14 @@ on:
         type: boolean
         default: false
 
+# A newer push to main supersedes a render of an older main commit: the newer
+# run renders every app and syncs the issues itself. Week to 2026-12-09: 22
+# of 37 completed main push runs were still running when the next push
+# landed (~1,400 runner-minutes). The group carries the event, so a push never
+# cancels the nightly or a dispatch.
 concurrency:
   group: render-parity-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 permissions:
   contents: read

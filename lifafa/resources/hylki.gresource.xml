@@ -36,6 +36,7 @@
     <file>icons/scalable/actions/caps-lock-symbolic.svg</file>
     <file>icons/scalable/actions/changes-allow-symbolic.svg</file>
     <file>icons/scalable/actions/changes-prevent-symbolic.svg</file>
+    <file>icons/scalable/actions/channel-insecure-symbolic.svg</file>
     <file>icons/scalable/actions/channel-secure-symbolic.svg</file>
     <file>icons/scalable/actions/chat-bubbles-text-symbolic.svg</file>
     <file>icons/scalable/actions/cloud-symbolic.svg</file>
@@ -80,7 +81,6 @@
     <file>icons/scalable/actions/eye-open-negative-filled-symbolic.svg</file>
     <file>icons/scalable/actions/face-smile-big-symbolic.svg</file>
     <file>icons/scalable/actions/face-smile-symbolic.svg</file>
-    <file>icons/scalable/actions/filter-folder-symbolic.svg</file>
     <file>icons/scalable/actions/filter-symbolic.svg</file>
     <file>icons/scalable/actions/find-location-symbolic.svg</file>
     <file>icons/scalable/actions/folder-documents-symbolic.svg</file>

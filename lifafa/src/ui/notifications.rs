@@ -341,7 +341,7 @@ fn build_widgets(
     // Interactive children (the buttons) still receive their clicks.
     let bar_icon = gtk::Image::new();
     let bar_label = gtk::Label::builder().hexpand(true).halign(gtk::Align::Start).xalign(0.0).build();
-    let clear_btn = bar_button(sender, BarFace::Label(i18n("Clear all")), None, || NotifyInput::ClearAll);
+    let clear_btn = bar_button(sender, BarFace::Label(i18n("Clear All")), None, || NotifyInput::ClearAll);
     // While the console is open: save its log to a file.
     let export_btn = bar_button(sender, BarFace::Icon("document-save-symbolic"), Some(i18n("Export log")), || NotifyInput::ExportLog);
     // Console mode: the verbose live log.

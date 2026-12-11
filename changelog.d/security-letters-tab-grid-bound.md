@@ -1,0 +1,1 @@
+- Letters: a document that states a paragraph indent or a page width too large to be real no longer makes the app use up memory until it is stopped. A paragraph's default tab stops are now a counted list of at most 1,024; a 2 KB `.odt` with an indent of 6e17 pt used to reach an 8 GB memory limit in six seconds. (#2830)

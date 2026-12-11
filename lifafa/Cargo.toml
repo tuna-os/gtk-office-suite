@@ -1,6 +1,6 @@
 [package]
 name = "hylki"
-version = "1.48.0"
+version = "2.0.0"
 edition = "2021"
 description = "A clean, fast GNOME-native email client"
 license = "AGPL-3.0-or-later"
@@ -18,6 +18,10 @@ homepage = "https://hylki.hyprlab.co"
 # stable app's data dirs, so beta testers share their accounts and mail cache
 # with the stable install instead of setting everything up twice.
 beta = []
+
+# Tests that need a real mail account, a sealed EDS rig, a display or an
+# audio output. They are compiled only on demand, never run by default.
+live-tests = []
 
 [dependencies]
 # The office suite's shared GTK pieces (INTEGRATION-PLAN C1, C5): Lifafa is on
@@ -102,6 +106,10 @@ rusqlite = { version = "0.43", features = ["bundled-sqlcipher"] }
 # ids are stored in the cache, and std may change its algorithm in any
 # release; this crate won't. Already in the graph via phf.
 siphasher = "1"
+# WKD names a key by the SHA-1 of its address's local part. Already in
+# Cargo.lock as another crate's dependency, so nothing new is downloaded.
+# (Upstream pins 0.10; this lock has 0.11 next to sha2 0.11.)
+sha1 = "0.11"
 
 # Configuration
 serde = { version = "1", features = ["derive"] }
@@ -142,6 +150,10 @@ wayland-scanner = "0.31"
 # Message translation (#327): which language a message is in is found here,
 # offline, so a Translate offer sends nothing until it is clicked.
 whatlang = "0.18"
+# Verification codes in new mail: the labels and the contexts that rule a
+# number out are regular expressions. Already in the graph (gettext-rs's
+# locale_config uses it), so nothing new is downloaded.
+regex = "1"
 cfb = "0.16"
 # Whether an X server can attach this process's shared memory, before GTK
 # picks a renderer (#547): libxcb is opened at run time, and the segment made
@@ -171,4 +183,7 @@ opt-level = 1
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = true
+# The symbol table stays, so a crash report's backtrace names functions
+# (#449): 8 MB on the binary, under 1 MB compressed. Line tables would add
+# 170 MB.
+strip = "debuginfo"

@@ -16,11 +16,12 @@ use crate::contacts::carddav::{self, Account, Status};
 use crate::contacts::contact_sources::{self as sources, Source};
 use crate::contacts::directory::Directory;
 use crate::i18n::{i18n, i18n_f, i18n_noop};
+use crate::ui::contacts_page::book_label_factory;
 
 mod forms;
 mod pages;
 
-use pages::{report_carddav, save_ldap};
+use pages::{report_carddav, save_ldap, watch_editor};
 
 /// What the editor page shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,15 +51,15 @@ struct AddKind {
     what: AddWhat,
 }
 
-const APP_PW: &str = i18n_noop("Use an app-specific password, not your usual one.");
+const APP_PW: &str = i18n_noop("Needs an app password, not your login password.");
 
 const ADD_KINDS: &[AddKind] = &[
     AddKind {
-        label: i18n_noop("CardDAV Server"),
-        mark: "folder-remote-symbolic",
+        label: i18n_noop("CalDAV and CardDAV Server"),
+        mark: "dav",
         what: AddWhat::CardDav {
             server: None,
-            hint: i18n_noop("The server's address is usually enough. Two-step sign-in needs an app password."),
+            hint: i18n_noop("The server’s address is usually enough. Two-step verification needs an app password."),
         },
     },
     AddKind { label: "iCloud", mark: "icloud", what: AddWhat::CardDav { server: Some("https://contacts.icloud.com"), hint: APP_PW } },
@@ -67,7 +68,7 @@ const ADD_KINDS: &[AddKind] = &[
         mark: "nextcloud",
         what: AddWhat::CardDav {
             server: None,
-            hint: i18n_noop("Such as cloud.example.org. With two-factor sign-in, make an app password in Nextcloud under Settings → Security."),
+            hint: i18n_noop("Such as cloud.example.org. With two-step verification, make an app password in Nextcloud under Settings → Security."),
         },
     },
     AddKind {
@@ -75,7 +76,7 @@ const ADD_KINDS: &[AddKind] = &[
         mark: "fastmail",
         what: AddWhat::CardDav {
             server: Some("https://carddav.fastmail.com"),
-            hint: i18n_noop("Use an app password with access to contacts, made in Fastmail under Settings → Privacy & Security."),
+            hint: i18n_noop("Use an app password with access to contacts and calendars, made in Fastmail under Settings → Privacy & Security."),
         },
     },
     AddKind { label: "Yahoo", mark: "yahoo", what: AddWhat::CardDav { server: Some("https://carddav.address.yahoo.com"), hint: APP_PW } },
@@ -104,14 +105,16 @@ pub(super) struct ContactSources {
     book_row: adw::ComboRow,
     /// Set while the book row's model is replaced, which fires its notify.
     book_guard: Rc<std::cell::Cell<bool>>,
-    placement_row: adw::ComboRow,
-    placement_guard: Rc<std::cell::Cell<bool>>,
     toasts: adw::ToastOverlay,
     nav: adw::NavigationView,
     editor_page: adw::NavigationPage,
     editor_slot: adw::Bin,
     save_btn: gtk::Button,
     remove_btn: gtk::Button,
+    /// The list of address books.
+    books_group: adw::PreferencesGroup,
+    /// The switch for the whole of Contacts.
+    enabled_row: adw::SwitchRow,
     editing: Option<Editing>,
     /// What the editor's Save does: reads the form and sends the save;
     /// answers whether it accepted the form. `None` on a page with nothing
@@ -121,6 +124,9 @@ pub(super) struct ContactSources {
 
 #[derive(Debug)]
 pub(super) enum ContactSourcesInput {
+    /// Its page came up or went, by any way in or out (Save, back,
+    /// swipe).
+    EditorShown(bool),
     /// Ask EDS, GNOME Online Accounts and the keyring again.
     Load,
     Loaded {
@@ -174,12 +180,12 @@ pub(super) enum ContactSourcesInput {
     ImportLocal,
     ExportLocal,
     DeleteAllLocal,
-    /// Settings → Sidebar's Contacts placement changed.
-    SetPlacement(crate::config::SectionPlacement),
 }
 
 #[derive(Debug)]
 pub(crate) enum ContactSourcesOutput {
+    /// The switch at the top: Contacts on or off.
+    SetEnabled(bool),
     /// A page is pushed over the list (or gone); `form` when it holds
     /// changes Save keeps, so leaving it asks first.
     PageOpen {
@@ -198,16 +204,23 @@ pub(crate) enum ContactSourcesOutput {
     SetSearchOpen(bool),
     /// Saved contacts go by their address-book names in mail (#541).
     SetContactNames(bool),
-    /// Where Contacts sits in the sidebar.
-    SetPlacement(crate::config::SectionPlacement),
+    /// Mail is named by its Reply-To sender (#641).
+    SetReplyToSender(bool),
+    /// Addresses behind Duck Address relays are shown (#708).
+    SetDuckAddresses(bool),
 }
 
 pub(super) struct ContactSourcesInit {
     /// Whether the Contacts search field is kept open.
     pub(super) search_open: bool,
-    pub(super) placement: crate::config::SectionPlacement,
     /// Whether saved contacts go by their address-book names in mail.
     pub(super) contact_names: bool,
+    /// Whether mail is named by its Reply-To sender.
+    pub(super) reply_to_sender: bool,
+    /// Whether the addresses behind Duck Address relays are shown.
+    pub(super) duck_addresses: bool,
+    /// Whether Contacts is on at all.
+    pub(super) enabled: bool,
 }
 
 /// The widgets `init` reads back out of the page it builds. Nothing in the
@@ -220,11 +233,13 @@ pub(crate) struct ContactSourcesWidgets {
     add_btn: gtk::Button,
     no_eds: gtk::Label,
     book_row: adw::ComboRow,
-    placement_row: adw::ComboRow,
     editor_page: adw::NavigationPage,
     save_btn: gtk::Button,
     remove_btn: gtk::Button,
     editor_slot: adw::Bin,
+    books_group: adw::PreferencesGroup,
+    enabled_row: adw::SwitchRow,
+    layout_group: adw::PreferencesGroup,
 }
 
 fn build_widgets(root: &adw::Bin, sender: &ComponentSender<ContactSources>, init: &ContactSourcesInit) -> ContactSourcesWidgets {
@@ -253,6 +268,22 @@ fn build_widgets(root: &adw::Bin, sender: &ComponentSender<ContactSources>, init
     suffix.append(&refresh);
     suffix.append(&add_btn);
 
+    // As Settings → Calendars' first: the whole of Contacts on or off.
+    // Settings → Sidebar → Footer shows the same switch.
+    let enabled_row = adw::SwitchRow::builder()
+        .title(i18n("Contacts"))
+        .subtitle(i18n("Off removes it from the sidebar."))
+        .active(init.enabled)
+        .build();
+    {
+        let sender = sender.clone();
+        enabled_row.connect_active_notify(move |row| {
+            let _ = sender.output(ContactSourcesOutput::SetEnabled(row.is_active()));
+        });
+    }
+    let enabled = adw::PreferencesGroup::new();
+    enabled.add(&enabled_row);
+
     let list = gtk::ListBox::builder()
         .css_classes(["boxed-list"])
         .selection_mode(gtk::SelectionMode::None)
@@ -271,17 +302,19 @@ fn build_widgets(root: &adw::Bin, sender: &ComponentSender<ContactSources>, init
         .margin_top(12)
         .visible(false)
         .build();
-    let books = adw::PreferencesGroup::builder()
-        .title(i18n("Address Books"))
-        .description(i18n("Where contacts come from for Contacts, suggestions, sender pictures and filters. Switching one off leaves it out of Hylki."))
+    // Shown on Settings → Accounts (see `ContactSources::rehome`).
+    let books_group = adw::PreferencesGroup::builder()
+        .title(i18n("Contacts"))
         .header_suffix(&suffix)
         .build();
-    books.add(&list);
-    books.add(&no_eds);
+    books_group.add(&list);
+    books_group.add(&no_eds);
 
     let book_row = adw::ComboRow::builder()
         .title(i18n("Save new contacts in"))
         .subtitle(i18n("Unless another is picked when the contact is made."))
+        .factory(&book_label_factory(true))
+        .list_factory(&book_label_factory(false))
         .build();
     {
         let sender = sender.clone();
@@ -294,7 +327,7 @@ fn build_widgets(root: &adw::Bin, sender: &ComponentSender<ContactSources>, init
     // book".
     let names = adw::SwitchRow::builder()
         .title(i18n("Show names from Contacts"))
-        .subtitle(i18n("Saved addresses show the contact's name, not the mail's."))
+        .subtitle(i18n("Saved addresses show the contact’s name, not the mail’s."))
         .active(init.contact_names)
         .build();
     {
@@ -303,16 +336,35 @@ fn build_widgets(root: &adw::Bin, sender: &ComponentSender<ContactSources>, init
             let _ = sender.output(ContactSourcesOutput::SetContactNames(row.is_active()));
         });
     }
+    // #641: a web form sends from its own address, with whoever filled it
+    // in under Reply-To.
+    let reply_to = adw::SwitchRow::builder()
+        .title(i18n("Show the Reply-To sender"))
+        .active(init.reply_to_sender)
+        .build();
+    {
+        let sender = sender.clone();
+        reply_to.connect_active_notify(move |row| {
+            let _ = sender.output(ContactSourcesOutput::SetReplyToSender(row.is_active()));
+        });
+    }
+    // #708: mail through a Duck Address carries the other side's address
+    // spelled out in a relay address.
+    let duck = adw::SwitchRow::builder()
+        .title(i18n("Show the address behind a Duck Address"))
+        .active(init.duck_addresses)
+        .build();
+    {
+        let sender = sender.clone();
+        duck.connect_active_notify(move |row| {
+            let _ = sender.output(ContactSourcesOutput::SetDuckAddresses(row.is_active()));
+        });
+    }
     let in_mail = adw::PreferencesGroup::builder().title(i18n("In Mail")).build();
     in_mail.add(&names);
+    in_mail.add(&reply_to);
+    in_mail.add(&duck);
 
-    // The same row as Settings → Sidebar's.
-    let placement_row = adw::ComboRow::builder()
-        .title(i18n("Contacts placement"))
-        .subtitle(i18n("'In the footer' disables expand/collapse."))
-        .model(&crate::ui::preferences::contacts_placement_model())
-        .selected(crate::ui::preferences::contacts_placement_index(init.placement))
-        .build();
     let search = adw::SwitchRow::builder()
         .title(i18n("Keep the search field open"))
         .active(init.search_open)
@@ -323,15 +375,19 @@ fn build_widgets(root: &adw::Bin, sender: &ComponentSender<ContactSources>, init
             let _ = sender.output(ContactSourcesOutput::SetSearchOpen(row.is_active()));
         });
     }
-    let layout = adw::PreferencesGroup::builder().title(i18n("Layout")).build();
-    layout.add(&placement_row);
-    layout.add(&search);
+    // Only matters with Contacts on.
+    let layout_group = adw::PreferencesGroup::builder()
+        .title(i18n("Layout"))
+        .sensitive(init.enabled)
+        .build();
+    layout_group.add(&search);
 
     let prefs = adw::PreferencesPage::new();
-    prefs.add(&books);
+    prefs.add(&enabled);
+    prefs.add(&books_group);
     prefs.add(&new_contacts);
     prefs.add(&in_mail);
-    prefs.add(&layout);
+    prefs.add(&layout_group);
     let toasts = adw::ToastOverlay::new();
     toasts.set_child(Some(&prefs));
     let list_toolbar = adw::ToolbarView::new();
@@ -384,7 +440,7 @@ fn build_widgets(root: &adw::Bin, sender: &ComponentSender<ContactSources>, init
     editor_toolbar.set_content(Some(&scrolled));
     let editor_page = adw::NavigationPage::builder()
         .title(i18n("Address Book"))
-        .tag("editor")
+        .tag(crate::ui::preferences::CONTACTS_EDITOR)
         .child(&editor_toolbar)
         .build();
 
@@ -393,7 +449,7 @@ fn build_widgets(root: &adw::Bin, sender: &ComponentSender<ContactSources>, init
     nav.add(&editor_page);
     root.set_child(Some(&nav));
 
-    ContactSourcesWidgets { nav, toasts, list, add_btn, no_eds, book_row, placement_row, editor_page, save_btn, remove_btn, editor_slot }
+    ContactSourcesWidgets { nav, toasts, list, add_btn, no_eds, book_row, editor_page, save_btn, remove_btn, editor_slot, books_group, enabled_row, layout_group }
 }
 
 impl SimpleComponent for ContactSources {
@@ -413,19 +469,6 @@ impl SimpleComponent for ContactSources {
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
         let widgets = build_widgets(&root, &sender, &init);
-        // Connected once its choice is set, and quiet while the Sidebar
-        // page's row sets it.
-        let placement_guard = Rc::new(std::cell::Cell::new(false));
-        {
-            let (out, guard) = (sender.output_sender().clone(), placement_guard.clone());
-            widgets.placement_row.connect_selected_notify(move |row| {
-                if !guard.get() {
-                    let _ = out.send(ContactSourcesOutput::SetPlacement(
-                        crate::ui::preferences::contacts_placement_from_index(row.selected()),
-                    ));
-                }
-            });
-        }
         let model = ContactSources {
             sources: Vec::new(),
             books: Vec::new(),
@@ -435,33 +478,23 @@ impl SimpleComponent for ContactSources {
             no_eds: widgets.no_eds.clone(),
             book_row: widgets.book_row.clone(),
             book_guard: Rc::new(std::cell::Cell::new(false)),
-            placement_row: widgets.placement_row.clone(),
-            placement_guard,
             toasts: widgets.toasts.clone(),
             nav: widgets.nav.clone(),
             editor_page: widgets.editor_page.clone(),
             editor_slot: widgets.editor_slot.clone(),
             save_btn: widgets.save_btn.clone(),
             remove_btn: widgets.remove_btn.clone(),
+            books_group: widgets.books_group.clone(),
+            enabled_row: widgets.enabled_row.clone(),
             editing: None,
             save_action: Rc::new(RefCell::new(None)),
         };
+        watch_editor(&widgets.nav, sender.input_sender().clone());
         {
-            let s = sender.output_sender().clone();
-            let save_action = model.save_action.clone();
-            let slot = widgets.editor_slot.clone();
-            widgets.nav.connect_visible_page_notify(move |nav| {
-                let open = nav
-                    .visible_page()
-                    .and_then(|p| p.tag())
-                    .is_some_and(|t| t == "editor");
-                let form = open && save_action.borrow().is_some();
-                if !open {
-                    *save_action.borrow_mut() = None;
-                    slot.set_child(None::<&gtk::Widget>);
-                }
-                let _ = s.send(ContactSourcesOutput::PageOpen { open, form });
-            });
+            let layout = widgets.layout_group.clone();
+            widgets
+                .enabled_row
+                .connect_active_notify(move |row| layout.set_sensitive(row.is_active()));
         }
         // Read each time the page is shown: an account may have been added
         // in GNOME Settings, or a sign-in gone through, since.
@@ -470,10 +503,14 @@ impl SimpleComponent for ContactSources {
                 sender.input_sender().clone(),
                 sender.output_sender().clone(),
             );
-            root.connect_map(move |_| {
+            let load = move || {
                 let _ = s.send(ContactSourcesInput::Load);
                 let _ = out.send(ContactSourcesOutput::LoadBooks);
-            });
+            };
+            let again = load.clone();
+            root.connect_map(move |_| load());
+            // The list itself is on Settings → Accounts.
+            widgets.books_group.connect_map(move |_| again());
         }
         // HYLKI_SHOWCASE_EDIT_CONTACTS=<index>|add|add<kind> opens that
         // source's page or the add page (on a kind), for a capture (demo
@@ -498,6 +535,14 @@ impl SimpleComponent for ContactSources {
 
     fn update(&mut self, message: Self::Input, sender: ComponentSender<Self>) {
         match message {
+            ContactSourcesInput::EditorShown(open) => {
+                let form = open && self.save_action.borrow().is_some();
+                if !open {
+                    *self.save_action.borrow_mut() = None;
+                    self.editor_slot.set_child(None::<&gtk::Widget>);
+                }
+                let _ = sender.output(ContactSourcesOutput::PageOpen { open, form });
+            }
             ContactSourcesInput::Load => {
                 let s = sender.input_sender().clone();
                 std::thread::spawn(move || {
@@ -533,14 +578,6 @@ impl SimpleComponent for ContactSources {
                 self.book_guard.set(false);
             }
             ContactSourcesInput::SetLocalCount(n) => self.local_count = n,
-            ContactSourcesInput::SetPlacement(placement) => {
-                let idx = crate::ui::preferences::contacts_placement_index(placement);
-                if self.placement_row.selected() != idx {
-                    self.placement_guard.set(true);
-                    self.placement_row.set_selected(idx);
-                    self.placement_guard.set(false);
-                }
-            }
             ContactSourcesInput::ChangeBook(i) => {
                 if self.book_guard.get() {
                     return;

@@ -43,7 +43,7 @@ mod header_fold;
 mod motion;
 mod setup;
 
-pub(crate) use cells::previewable;
+pub(crate) use cells::{for_previewer, previewable};
 use header_fold::header_fold;
 use setup::{
     activate_on_keys, grab_pill, remove_paned_gestures, showcase_clicks, wire_drawer_edge,
@@ -126,6 +126,9 @@ pub(crate) struct AttachmentDrawer {
     /// The header is too narrow for the size slider, which then hides: a
     /// narrow reader would otherwise be pushed past the window's edge.
     narrow: bool,
+    /// The window is in the phone layout (#728): "Save All…" is an icon,
+    /// the header being too wide for a phone with its label.
+    phone: bool,
     /// Applies below the width the header needs with the slider showing.
     header_fold: Option<adw::Breakpoint>,
 }
@@ -215,6 +218,8 @@ pub(crate) enum AttachmentDrawerInput {
     SettleEmpty(u64),
     /// The header became too narrow for the size slider, or wide enough.
     SetNarrow(bool),
+    /// The window went into the phone layout, or out of it.
+    SetPhone(bool),
 }
 
 /// The drawer's widgets: the ones `init` wires afterwards (`drawer_body`,
@@ -235,6 +240,8 @@ pub(crate) struct AttachmentDrawerWidgets {
     large_icon: gtk::Image,
     sort_btn: gtk::Button,
     view_btn: gtk::Button,
+    save_all: gtk::Button,
+    save_all_icon: gtk::Button,
     scroller: gtk::ScrolledWindow,
     flow: gtk::FlowBox,
 }
@@ -264,13 +271,15 @@ impl AttachmentDrawerWidgets {
         self.sort_btn.set_visible(!model.collapsed && model.list_view);
         self.sort_btn.set_icon_name(if model.sort_desc { "view-sort-descending-symbolic" } else { "view-sort-ascending-symbolic" });
         self.sort_btn.set_tooltip_text(Some(&if model.sort_desc {
-            i18n("Sorted Z to A — switch to A to Z")
+            i18n("Sort A to Z")
         } else {
-            i18n("Sorted A to Z — switch to Z to A")
+            i18n("Sort Z to A")
         }));
         self.view_btn.set_visible(!model.collapsed);
         self.view_btn.set_icon_name(if model.list_view { "view-grid-symbolic" } else { "view-list-bullet-symbolic" });
         self.view_btn.set_tooltip_text(Some(&if model.list_view { i18n("Show as thumbnails") } else { i18n("Show as a list") }));
+        self.save_all.set_visible(!model.phone);
+        self.save_all_icon.set_visible(model.phone);
         self.scroller.set_visible(!model.collapsed);
         self.flow.set_max_children_per_line(if model.list_view { 1 } else { 40 });
     }
@@ -377,11 +386,21 @@ fn build_widgets(
         .label(i18n("Save All…"))
         .valign(gtk::Align::Center)
         .margin_end(3)
-        .tooltip_text(i18n("Save every attachment to a folder"))
         .build();
     {
         let sender = sender.clone();
         save_all.connect_clicked(move |_| sender.input_sender().emit(AttachmentDrawerInput::SaveAll));
+    }
+    // On a phone the label gives way to an icon (#728).
+    let save_all_icon = gtk::Button::builder()
+        .icon_name("folder-download-symbolic")
+        .tooltip_text(i18n("Save All…"))
+        .valign(gtk::Align::Center)
+        .margin_end(3)
+        .build();
+    {
+        let sender = sender.clone();
+        save_all_icon.connect_clicked(move |_| sender.input_sender().emit(AttachmentDrawerInput::SaveAll));
     }
 
     let header = gtk::Box::builder()
@@ -397,6 +416,7 @@ fn build_widgets(
     header.append(&sort_btn);
     header.append(&view_btn);
     header.append(&save_all);
+    header.append(&save_all_icon);
 
     scroller.set_vexpand(true);
     scroller.set_hscrollbar_policy(gtk::PolicyType::Never);
@@ -445,6 +465,8 @@ fn build_widgets(
         large_icon,
         sort_btn,
         view_btn,
+        save_all,
+        save_all_icon,
         scroller: scroller.clone(),
         flow: flow.clone(),
     };
@@ -504,6 +526,7 @@ impl SimpleComponent for AttachmentDrawer {
             drawer_body: None,
             empty_gen: 0,
             narrow: false,
+            phone: false,
             header_fold: None,
         };
 
@@ -551,6 +574,7 @@ impl SimpleComponent for AttachmentDrawer {
             }
             AttachmentDrawerInput::SetItems(items) => self.set_items(items, &sender),
             AttachmentDrawerInput::SetNarrow(narrow) => self.narrow = narrow,
+            AttachmentDrawerInput::SetPhone(phone) => self.phone = phone,
             AttachmentDrawerInput::SettleEmpty(gen) => {
                 if gen == self.empty_gen {
                     self.apply_items(Vec::new(), &sender);

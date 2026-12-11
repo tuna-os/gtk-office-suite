@@ -191,6 +191,36 @@ impl BridgeInfo {
             .chain(half_shot)
             .find_map(|content| Self::deserialize(content).ok())
     }
+
+    /// Like [`Self::select`], for events given as sender and content: also
+    /// returns who sent the event that was picked.
+    pub fn select_with_sender<'a, S>(
+        m_bridge: impl IntoIterator<Item = (S, &'a serde_json::Value)>,
+        half_shot: impl IntoIterator<Item = (S, &'a serde_json::Value)>,
+    ) -> Option<(Self, S)> {
+        m_bridge
+            .into_iter()
+            .chain(half_shot)
+            .find_map(|(sender, content)| Some((Self::deserialize(content).ok()?, sender)))
+    }
+
+    /// Whether to believe this info when it says the chat is one to one
+    /// ([`Self::is_dm`]) and the user's own `m.direct` does not.
+    ///
+    /// Bridge info is room state: whoever may send state in a room can write
+    /// it, and whoever makes a room may. Believed from anybody, it lets a
+    /// room's admin name themself as the bot and turn the room into the
+    /// user's direct chat with another member. The user then finds that room
+    /// when they open a chat with that person, and writes where the admin
+    /// reads.
+    ///
+    /// So it counts only when the bot it names sent it (`sender` is who sent
+    /// the state event), and that bot is a bridge of the user's account
+    /// (`own_bridge`): one the user set up or that their server lists for
+    /// them, not one that is only known from room state.
+    pub fn says_dm(&self, sender: Option<&UserId>, own_bridge: bool) -> bool {
+        own_bridge && self.is_dm() && sender.is_some_and(|sender| self.bridge_bot == sender)
+    }
 }
 
 /// The other person of a chat that is meant to be one to one, the bridge's
@@ -200,8 +230,8 @@ impl BridgeInfo {
 /// person has three members, and a client that counts members (or names the
 /// room after them) takes it for a group. `members` are the room's active
 /// members, `direct_targets` the users `m.direct` lists for it, and
-/// `bridge_dm` whether the bridge says the chat is a DM
-/// ([`BridgeInfo::is_dm`]), which stands in for `m.direct` when no bridge
+/// `bridge_dm` whether the user's bridge says the chat is a DM
+/// ([`BridgeInfo::says_dm`]), which stands in for `m.direct` when no bridge
 /// wrote it. `is_bridge_account` says whether a user is a bridge's bot or
 /// the ghost of the user's own account on the network
 /// ([`BridgeInfo::is_own_ghost`]).
@@ -768,6 +798,37 @@ mod tests {
     }
 
     #[test]
+    fn each_bridge_names_its_own_network() {
+        // mautrix-signal: protocol only, `m.bridge`.
+        let signal = json!({
+            "bridgebot": "@signalbot:example.org",
+            "protocol": {"id": "signal", "displayname": "Signal"},
+            "channel": {"id": "+15550100", "displayname": "Alex"}
+        });
+        // Heisenbridge: `uk.half-shot.bridge` only, the IRC network is the
+        // `network` section and the protocol is plain IRC.
+        let irc = json!({
+            "bridgebot": "@heisenbridge:example.org",
+            "protocol": {"id": "irc", "displayname": "IRC"},
+            "network": {"id": "libera", "displayname": "Libera.Chat"},
+            "channel": {"id": "#rust", "external_url": "https://libera.chat/"}
+        });
+        let signal = BridgeInfo::select([&signal], []).unwrap();
+        assert_eq!(signal.network_name(), "Signal");
+        assert_eq!(signal.channel.name(), "Alex");
+        let irc = BridgeInfo::select([], [&irc]).unwrap();
+        assert_eq!(irc.network_name(), "Libera.Chat");
+        assert_eq!(irc.channel.name(), "#rust");
+        let wa: BridgeInfo = serde_json::from_value(whatsapp_dm()).unwrap();
+        assert_eq!(wa.network_name(), "WhatsApp");
+    }
+
+    #[test]
+    fn an_unbridged_room_has_no_bridge_info() {
+        assert!(BridgeInfo::select([], []).is_none());
+    }
+
+    #[test]
     fn room_features_gate_actions() {
         let features: RoomFeatures = serde_json::from_value(json!({
             "id": "fi.mau.whatsapp.capabilities.2025_01",
@@ -959,6 +1020,76 @@ mod tests {
         let mut other = info.clone();
         other.channel.receiver = None;
         assert!(!other.is_own_ghost(&user("@whatsapp_15550199:example.org")));
+    }
+
+    #[test]
+    fn a_dm_claim_counts_only_from_the_users_own_bridge() {
+        let info: BridgeInfo = serde_json::from_value(whatsapp_dm()).unwrap();
+        let user = |id: &str| UserId::parse(id).unwrap();
+        let bot = user("@whatsappbot:example.org");
+        assert!(info.says_dm(Some(&bot), true));
+        // A bridge that is only known from room state.
+        assert!(!info.says_dm(Some(&bot), false));
+        // Someone else wrote the state event that names the user's bridge:
+        // a ghost of that bridge, another member, or nobody we know of.
+        assert!(!info.says_dm(Some(&user("@whatsapp_15550100:example.org")), true));
+        assert!(!info.says_dm(Some(&user("@mallory:elsewhere.example")), true));
+        assert!(!info.says_dm(None, true));
+        // The bridge says it is a group.
+        let mut group = info.clone();
+        group.room_type = Some("group_dm".to_owned());
+        group.room_type_v2 = None;
+        assert!(!group.says_dm(Some(&bot), true));
+    }
+
+    #[test]
+    fn a_room_admin_cannot_make_the_room_a_dm_with_another_member() {
+        // Mallory made the room, invited us and Alice, and wrote bridge info
+        // that names herself as the bot of a DM.
+        let own = UserId::parse("@me:example.org").unwrap();
+        let mallory = UserId::parse("@mallory:elsewhere.example").unwrap();
+        let alice = UserId::parse("@alice:example.org").unwrap();
+        let members = ids(&[own.as_str(), mallory.as_str(), alice.as_str()]);
+        let info: BridgeInfo = serde_json::from_value(json!({
+            "bridgebot": mallory,
+            "protocol": { "id": "x" },
+            "channel": { "id": "x" },
+            "com.beeper.room_type": "dm",
+        }))
+        .unwrap();
+        let is_bridge_account = |user: &UserId| info.bridge_bot == user || info.is_own_ghost(user);
+
+        // Taken at its word, the info leaves Mallory out and makes the room
+        // our chat with Alice.
+        assert_eq!(
+            dm_counterpart(&own, &[], &members, info.is_dm(), is_bridge_account),
+            Some(alice)
+        );
+        // Mallory is not a bridge of ours, so her word does not count, and
+        // the room is the group it is.
+        let bridge_dm = info.says_dm(Some(&mallory), false);
+        assert_eq!(
+            dm_counterpart(&own, &[], &members, bridge_dm, is_bridge_account),
+            None
+        );
+    }
+
+    #[test]
+    fn the_sender_of_the_picked_bridge_info_is_kept() {
+        let dm = whatsapp_dm();
+        let bad = json!({ "protocol": { "id": "x" } });
+        let picked = BridgeInfo::select_with_sender(
+            [("@first:example.org", &bad), ("@second:example.org", &dm)],
+            [("@third:example.org", &dm)],
+        );
+        // The first event that parses, as `select` picks it.
+        let (info, sender) = picked.unwrap();
+        assert_eq!(Some(info), BridgeInfo::select([&bad, &dm], [&dm]));
+        assert_eq!(sender, "@second:example.org");
+        // The older event type is used when there is no `m.bridge`.
+        let picked = BridgeInfo::select_with_sender([], [("@third:example.org", &dm)]);
+        assert_eq!(picked.unwrap().1, "@third:example.org");
+        assert!(BridgeInfo::select_with_sender([("@first:example.org", &bad)], []).is_none());
     }
 
     #[test]

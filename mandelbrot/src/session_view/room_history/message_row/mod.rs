@@ -65,6 +65,7 @@ mod imp {
         binding: RefCell<Option<glib::Binding>>,
         /// The binding of the bridge delivery failure (#2582).
         bridge_failure_binding: RefCell<Option<glib::Binding>>,
+        bridge_delivered_binding: RefCell<Option<glib::Binding>>,
         /// The event that is presented.
         #[property(get, set = Self::set_event, explicit_notify)]
         event: BoundObject<Event>,
@@ -151,6 +152,10 @@ mod imp {
                 binding.unbind();
             }
 
+            if let Some(binding) = self.bridge_delivered_binding.take() {
+                binding.unbind();
+            }
+
             let sender = event.sender();
             self.update_avatar(&event, &sender);
             self.display_name.set_sender(Some(sender));
@@ -166,6 +171,13 @@ mod imp {
             self.bridge_failure_binding.replace(Some(
                 event
                     .bind_property("bridge-failure", &*self.message_state, "error-text")
+                    .sync_create()
+                    .build(),
+            ));
+
+            self.bridge_delivered_binding.replace(Some(
+                event
+                    .bind_property("bridge-delivered", &*self.message_state, "delivered-text")
                     .sync_create()
                     .build(),
             ));

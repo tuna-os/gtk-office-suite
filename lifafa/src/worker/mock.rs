@@ -25,22 +25,28 @@ fn demo_attachment_files(message_id: u32) -> Vec<crate::models::Attachment> {
     let first = match message_id {
         23 => crate::models::Attachment {
             name: "Q3-roadmap-draft.pdf".into(),
-            data: include_bytes!("../../data/demo/q3-roadmap-draft.pdf").to_vec(),
+            data: include_bytes!("../../data/demo/q3-roadmap-draft.pdf")
+                .as_slice()
+                .into(),
         },
         21 => crate::models::Attachment {
             name: "migration-timeline.pdf".into(),
-            data: include_bytes!("../../data/demo/migration-timeline.pdf").to_vec(),
+            data: include_bytes!("../../data/demo/migration-timeline.pdf")
+                .as_slice()
+                .into(),
         },
         _ => crate::models::Attachment {
             name: "palette-hover.png".into(),
-            data: PNG_1X1.to_vec(),
+            data: PNG_1X1.into(),
         },
     };
     vec![
         first,
         crate::models::Attachment {
             name: "notes.txt".into(),
-            data: b"Hover palette: reserved-space fade vs. layout shift.\n".to_vec(),
+            data: b"Hover palette: reserved-space fade vs. layout shift.\n"
+                .as_slice()
+                .into(),
         },
     ]
 }
@@ -158,6 +164,14 @@ pub(super) async fn run_mock(
                     summaries: backend.thread_summaries(account_id, &groups),
                 });
             }
+            MailRequest::CountFolder { path } => {
+                let count = backend
+                    .folders(account_id)
+                    .into_iter()
+                    .find(|f| f.path == path)
+                    .map(|f| backend.messages(f.id).len() as u32);
+                emit(WorkerEvent::FolderCounted { path, count });
+            }
             MailRequest::LoadMessages { folder_id, .. }
             | MailRequest::SyncFolder { folder_id, .. } => {
                 let messages = backend.messages(folder_id);
@@ -233,7 +247,10 @@ pub(super) async fn run_mock(
                     .message(message_id)
                     .map(|m| m.body)
                     .unwrap_or_default();
-                emit(WorkerEvent::Source { text });
+                emit(WorkerEvent::Source {
+                    message_id,
+                    text: Some(text),
+                });
             }
             MailRequest::LoadAttachments {
                 message_id,
@@ -250,7 +267,7 @@ pub(super) async fn run_mock(
                 let items = if let Some(inv) = invite {
                     vec![crate::models::Attachment {
                         name: "invite.ics".to_string(),
-                        data: inv.ics.into_bytes(),
+                        data: inv.ics.into_bytes().into(),
                     }]
                 } else if backend
                     .message(message_id)
@@ -266,6 +283,15 @@ pub(super) async fn run_mock(
                     items,
                 });
             }
+            // Settled at once, or the sweep would wait for it forever.
+            MailRequest::SetFlags {
+                path, uids, flag, ..
+            } => emit(WorkerEvent::FlagsSettled {
+                path,
+                uids,
+                flag,
+                ok: true,
+            }),
             // Mutations are no-ops offline; the UI updates optimistically.
             MailRequest::SetSeen { .. }
             | MailRequest::SetFlagged { .. }
@@ -293,6 +319,7 @@ pub(super) async fn run_mock(
                 emit(WorkerEvent::FolderUnread {
                     folder_id,
                     unread: 0,
+                    total: Some(0),
                 });
             }
             // The demo backend sends nothing, so its Outbox is always empty.
@@ -324,8 +351,14 @@ pub(super) async fn run_mock(
                 raw: crate::backend::demo_raw(uid)
                     .or_else(|| {
                         crate::backend::MockBackend::new().message(uid).map(|m| {
+                            let kind = if crate::mail::quote::body_is_plain_text(&m.body) {
+                                "plain"
+                            } else {
+                                "html"
+                            };
                             format!(
-                                "From: {} <{}>\r\nSubject: {}\r\nDate: {}\r\n\r\n{}\r\n",
+                                "From: {} <{}>\r\nSubject: {}\r\nDate: {}\r\n\
+                                 Content-Type: text/{kind}; charset=utf-8\r\n\r\n{}\r\n",
                                 m.from_name, m.from_addr, m.subject, m.date, m.body
                             )
                         })

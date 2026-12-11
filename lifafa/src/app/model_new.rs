@@ -77,6 +77,7 @@ impl AppModel {
             gallery,
             contacts_compose_revealer,
             contacts_page,
+            calendar_page,
             notifications,
         } = children;
         let MainMenu {
@@ -84,10 +85,14 @@ impl AppModel {
             help: help_menu,
             undo: model_undo_menu,
             show_accounts_action,
+            compose_button_action,
+            account_rail_action,
             focus_action,
             reading_pane_action,
+            sidebar_section,
         } = main_menu;
         crate::ui::keymap::set_key_mode(prefs.single_key_shortcuts, prefs.gmail_keys);
+        crate::worker::set_prefer_plain(prefs.prefer_plain);
         let launcher_badge = prefs.launcher_badge();
         let remember_sidebar = prefs.remember_sidebar;
         let remember_rail = prefs.remember_rail;
@@ -101,6 +106,8 @@ impl AppModel {
             mid_searches: HashMap::new(),
             tag_scan: None,
             tag_scan_gen: 0,
+            empty_ask: None,
+            empty_ask_gen: 0,
             demo_config: if demo_mode() && config.is_empty() {
                 demo_account_configs_saved()
             } else {
@@ -147,6 +154,7 @@ impl AppModel {
             outgoing: Default::default(),
             merges: Default::default(),
             send_ticket: 0,
+            worker_stops: HashMap::new(),
             reader_split: {
                 let p = gtk::Paned::new(gtk::Orientation::Vertical);
                 // The separator itself is styled invisible — painted the
@@ -157,13 +165,7 @@ impl AppModel {
                 p
             },
             window_drop_zones: None,
-            reader_compose_revealer: {
-                let r = gtk::Revealer::new();
-                r.set_transition_type(gtk::RevealerTransitionType::SlideDown);
-                r.set_transition_duration(300);
-                r.set_reveal_child(false);
-                r
-            },
+            reader_compose_revealer: crate::ui::cover_slot::new(),
             contacts_compose_revealer,
             next_compose_id: 1,
             menu,
@@ -182,6 +184,7 @@ impl AppModel {
             attachments: Vec::new(),
             lightbox,
             attachments_loading: false,
+            attachments_asked: Default::default(),
             reader_actions_collapsed: false,
             reader_compact: false,
             list_actions_collapsed: false,
@@ -220,6 +223,7 @@ impl AppModel {
             unified: false,
             unified_view: UnifiedView::Kind(FolderKind::Inbox),
             unified_account: None,
+            starred_own_row: false,
             unified_slices: HashMap::new(),
             unified_boot_requested: HashSet::new(),
             sent_index_requested: HashSet::new(),
@@ -232,6 +236,7 @@ impl AppModel {
             vouchers: Default::default(),
             pending_draft: None,
             pending_draft_token: None,
+            pending_sealed_draft: None,
             draft_fetches: Default::default(),
             pending_reply: None,
             pending_draft_pick: None,
@@ -250,6 +255,7 @@ impl AppModel {
                 choice
             },
             popouts: HashMap::new(),
+            sources_wanted: Vec::new(),
             current_thread: Vec::new(),
             listed_thread: Vec::new(),
             reader_focus_pending: false,
@@ -269,6 +275,7 @@ impl AppModel {
             undo_action: None,
             redo_action: None,
             bulk_pending: 0,
+            sweeps: Vec::new(),
             related_id_seq: u32::MAX,
             related_ids: HashMap::new(),
             folder_unread: HashMap::new(),
@@ -277,19 +284,24 @@ impl AppModel {
             pending_answers: HashMap::new(),
             dropped_unread: Default::default(),
             pending_moves: std::cell::RefCell::new(HashMap::new()),
+            pending_into: std::cell::RefCell::new(HashMap::new()),
             transfers: HashMap::new(),
             next_transfer: 0,
             next_local_id: u32::MAX - 1,
             file_raws: HashMap::new(),
+            file_lists: HashMap::new(),
             pending_saves: HashMap::new(),
+            save_tokens: HashMap::new(),
+            plain_tokens: HashMap::new(),
             transfer_tally: TransferTally::default(),
             sidebar_split: None,
-            app_title: None,
+            sidebar_title: super::focus_title::sidebar_title(),
+            peek_title: super::focus_title::sidebar_title(),
             sidebar_menu: None,
             sidebar_header: None,
             sidebar_refresh: {
                 let b = gtk::Button::new();
-                b.set_tooltip_text(Some(i18n("Refresh or long-press for Status Bar").as_str()));
+                b.set_tooltip_text(Some(i18n("Refresh, or long-press for the status bar").as_str()));
                 b.add_css_class("flat");
                 b.set_valign(gtk::Align::Center);
                 b
@@ -300,6 +312,7 @@ impl AppModel {
                 s
             },
             sidebar_refresh_spinner: gtk::Spinner::new(),
+            sidebar_rail_head: super::account_rail::rail_head(),
             sidebar_collapsed: icon_only,
             sidebar_anim: None,
             auto_rail: false,
@@ -307,12 +320,19 @@ impl AppModel {
             sidebar_peek: false,
             peek_transition: std::rc::Rc::new(std::cell::Cell::new(false)),
             peek_split: None,
+            phone: super::phone::Phone::new(sender),
             peek_refresh_stack: {
                 let s = gtk::Stack::new();
                 s.set_transition_type(gtk::StackTransitionType::Crossfade);
                 s
             },
             peek_refresh_spinner: gtk::Spinner::new(),
+            peek_header: None,
+            peek_rail_head: super::account_rail::rail_head(),
+            peek_button: gtk::Button::from_icon_name("sidebar-show-symbolic"),
+            peek_button_at: std::rc::Rc::default(),
+            peek_by_hover: false,
+            peek_hover_at: None,
             sidebar_hover_expand: prefs.sidebar_hover_expand,
             remember_sidebar,
             remember_rail,
@@ -335,6 +355,9 @@ impl AppModel {
             tags_expanded_accounts,
             rail_dots: prefs.rail_dots,
             seen_counts: prefs.seen_counts,
+            message_totals: prefs.message_totals,
+            compose_button: prefs.compose_button,
+            compose_button_action,
             unread_seen: std::cell::RefCell::new(config::load_unread_seen()),
             rail_fold: prefs.rail_fold,
             app_theme: prefs.app_theme,
@@ -371,7 +394,9 @@ impl AppModel {
             notifications_enabled: prefs.notifications,
             notification_content: prefs.notification_content,
             notification_buttons: config::load_notification_buttons(),
+            verification_codes: prefs.verification_codes.clone(),
             show_attachments,
+            show_calendar: prefs.show_calendar,
             settings_open_accounts: prefs.settings_open_accounts,
             last_settings_page: None,
             list_count: String::new(),
@@ -387,11 +412,16 @@ impl AppModel {
                 prefs.list_sort_reversed,
             ),
             list_sorts: prefs.list_sorts.clone(),
+            list_recipients: prefs.list_recipients.clone(),
+            list_folded_days: prefs.list_folded_days.clone(),
             list_search_open: prefs.list_search_open,
             contacts_search_open: prefs.contacts_search_open,
             contact_names: prefs.contact_names,
+            reply_to_sender: prefs.reply_to_sender,
+            duck_addresses: prefs.duck_addresses,
             list_search_bottom: prefs.list_search_bottom,
             list_bulk_bar_bottom: prefs.list_bulk_bar_bottom,
+            list_search_start: prefs.list_search_start,
             toolbar_fold_right: prefs.toolbar_fold_right,
             list_column_widths: config::load_list_column_widths(),
             list_wide: config::load_list_pane_width() >= LIST_WIDE_ON,
@@ -429,21 +459,26 @@ impl AppModel {
             thread_newest_first: prefs.thread_newest_first,
             fold_messages: prefs.fold_messages,
             always_show_recipients: prefs.always_show_recipients,
+            fit_wide_mail: prefs.fit_wide_mail,
             pgp_labels: prefs.pgp_labels,
             reader_find_bottom: prefs.reader_find_bottom,
             show_unified_pref: prefs.show_unified,
+            unified_enabled: prefs.unified_enabled,
             unified_chips: config::load_unified_chips(),
-            section_style: prefs.section_style,
-            filtered_placement: prefs.filtered_placement,
-            tags_placement: prefs.tags_placement,
-            favorites_placement: prefs.favorites_placement,
-            contacts_placement: prefs.contacts_placement,
+            favorites_enabled: prefs.favorites_enabled,
+            filters_enabled: prefs.filters_enabled,
+            tags_enabled: prefs.tags_enabled,
+            contacts_enabled: prefs.contacts_enabled,
             unified_kinds: prefs.unified_kinds,
             show_accounts,
             show_accounts_action,
+            account_rail: prefs.account_rail,
+            account_rail_action,
             focus,
             focus_action,
             reading_pane_action,
+            sidebar_section,
+            sidebar_menu_folded: None,
             list_header_widgets: std::cell::OnceCell::new(),
             chevrons_left: prefs.chevrons_left,
             account_click_folds: prefs.account_click_folds,
@@ -493,6 +528,7 @@ impl AppModel {
             prebuild_due: false,
             smart_counts_due: false,
             smart_counts_running: false,
+            view_counts: Default::default(),
             keyword_sync_at: HashMap::new(),
             flag_sync_at: HashMap::new(),
             tag_provider: crate::ui::DisplayCss::new(),
@@ -529,14 +565,19 @@ impl AppModel {
             reader_default: prefs.reader_default,
             card_attachments: prefs.card_attachments,
             drawer_enabled: prefs.attachment_drawer,
+            previewer_pictures: prefs.previewer_pictures,
             thread_expansion: prefs.thread_expansion,
             thread_row_newest: prefs.thread_row_newest,
+            thread_senders: prefs.thread_senders,
             confirm_thread_delete: prefs.confirm_thread_delete,
             selection_from_cards: false,
             swipe_enabled: prefs.swipe_enabled,
+            hover_actions: prefs.hover_actions,
+            hover_action_buttons: config::HoverAction::from_keys(&prefs.hover_action_buttons),
             swipe_reversed: prefs.swipe_reversed,
             swipe_sensitivity: config::load_swipe_sensitivity(),
             compose_inline: prefs.compose_inline,
+            compose_window_above: prefs.compose_window_above,
             reply_inline: prefs.reply_inline,
             reply_fields: prefs.reply_fields,
             compose_default_from: prefs.compose_default_from,
@@ -546,6 +587,7 @@ impl AppModel {
             compose_font: prefs.compose_font,
             compose_font_size: prefs.compose_font_size,
             compose_zoom: prefs.compose_zoom,
+            composer_theme: prefs.composer_theme,
             print_options: prefs.print,
             compose_format: config::load_compose_format(),
             follow_plain: prefs.follow_plain,
@@ -556,6 +598,9 @@ impl AppModel {
             fold_quote: prefs.fold_quote,
             reply_header: prefs.reply_header,
             undo_send_secs: prefs.undo_send_secs,
+            discard_notice: prefs.discard_notice,
+            discarded: Vec::new(),
+            ask_empty_subject: prefs.ask_empty_subject,
             attachment_keywords: prefs.attachment_keywords,
             spellcheck: prefs.spellcheck,
             spellcheck_langs: prefs.spellcheck_langs,
@@ -565,6 +610,7 @@ impl AppModel {
             override_colors: reader_override.2,
             plain_monospace: plain_style.0,
             plain_font: plain_style.1,
+            prefer_plain: prefs.prefer_plain,
             auto_fetch_source: None,
             last_wake: None,
             notifications,
@@ -582,6 +628,13 @@ impl AppModel {
             showing_gallery: false,
             contacts_page,
             showing_contacts: false,
+            controls_headers: std::cell::OnceCell::new(),
+            panel_controls: std::cell::Cell::new(None),
+            calendar_page,
+            showing_calendar: false,
+            day_panel: crate::calendar::prefs::CalendarPrefs::load().day_panel,
+            day_panel_float: false,
+            day_panel_peek: false,
             showing_outbox: false,
             outbox_by_account: HashMap::new(),
             snoozed: super::snooze::load_snoozed(),

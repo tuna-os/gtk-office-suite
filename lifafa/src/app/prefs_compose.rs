@@ -33,6 +33,11 @@ impl AppModel {
             PrefOutput::SetComposeInline(on) => {
                 pref!(self.compose_inline = on);
             }
+            PrefOutput::SetComposeWindowAbove(on) => {
+                if pref!(self.compose_window_above = on) {
+                    self.restack_compose_windows();
+                }
+            }
 
             PrefOutput::SetReplyInline(on) => {
                 pref!(self.reply_inline = on);
@@ -83,6 +88,16 @@ impl AppModel {
                     // The next composer opens at the new default, not at
                     // the size the last one was left at.
                     crate::ui::compose::forget_zoom();
+                }
+            }
+
+            PrefOutput::SetComposerTheme(theme) => {
+                if pref!(self.composer_theme = theme) {
+                    let pick = theme.dark_override();
+                    let composers = self.reader_compose.iter().map(|r| &r.controller);
+                    for c in composers.chain(self.composers.iter().map(|h| &h.controller)) {
+                        c.emit(crate::ui::compose::ComposeInput::SetEditorTheme(pick));
+                    }
                 }
             }
 
@@ -148,6 +163,13 @@ impl AppModel {
             PrefOutput::SetUndoSend(secs) => {
                 // A message already waiting keeps the delay it was sent with.
                 pref!(self.undo_send_secs = secs);
+            }
+            PrefOutput::SetDiscardNotice(on) => {
+                pref!(self.discard_notice = on);
+            }
+            PrefOutput::SetAskEmptySubject(on) => {
+                // Read again at each Send, so open composers follow it.
+                pref!(self.ask_empty_subject = on);
             }
             PrefOutput::SetRequestReceipts(on) => {
                 // Open composers keep the check they opened with.

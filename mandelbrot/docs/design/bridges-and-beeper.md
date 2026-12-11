@@ -129,7 +129,7 @@ own sets; the palette shows `help` output for those.
 | Matrix `POST /login` `{type: "org.matrix.login.jwt", token}` on `matrix.<domain>` | — | Normal Matrix session |
 | `GET /whoami` | Matrix access token | `user.bridges{name → {version, bridgeState, remoteState{login → BridgeState}}}`, `user.hungryserv`, `userInfo{username, email, supportRoomId, hungryUrl, isUserBridgeChangesLocked, …}` |
 | `DELETE /bridge/{name}` | access token | Remove a self-hosted bridge |
-| hungryserv `…/_matrix/asmux/mxauth/appservice/{user}/{bridge}` PUT/GET/DELETE | access token | Register / read / remove a self-hosted bridge appservice (`bbctl register`) |
+| hungryserv `…/_matrix/asmux/mxauth/appservice/{user}/{bridge}` PUT/GET/DELETE | access token | Register / read / remove a self-hosted bridge appservice (`bbctl register`). PUT takes `{push, receive_ephemeral, self_hosted}`; POST `api.<domain>/bridgebox/{user}/bridge/{bridge}/bridge_state` with the AS token reports state |
 
 **This is a private Beeper API.** Beeper's own open-source `bbctl` uses it
 with the bearer `BEEPER-PRIVATE-API-PLEASE-DONT-USE`. Decision (2026-12-01):
@@ -218,13 +218,16 @@ IDs are referenced by the epic's child issues.
   shown only when room features allow it.
 * **R18 Beeper compatibility audit.** On a real Beeper account, check
   sliding sync, encryption/backup, key requests, media (authenticated media),
-  receipts and typing, and file one issue per gap.
+  receipts and typing, and file one issue per gap. The first pass and what it
+  left unchecked are recorded in §8.
 
 ### Phase 4: self-hoster tools
 * **R19 self-hosted bridge registration (Beeper).** `bbctl register`
   equivalent: pick bridge type and name, call hungryserv appservice
-  registration, show the registration/config values to copy; list and
-  delete registrations.
+  registration (`push`, `receive_ephemeral` and `self_hosted`), report the
+  bridge state with `bridgeType` (`RUNNING` for untyped/heisenbridge bridges,
+  `STARTING` otherwise), show the registration/config values to copy; list,
+  read and delete registrations.
 * **R20 bridge admin helpers.** Bridge health (`version`, state timestamps,
   `list-logins`), relay mode (`set-relay`), double puppeting (`login-matrix`),
   via provisioning where possible, otherwise bot commands.
@@ -247,6 +250,12 @@ IDs are referenced by the epic's child issues.
   they count only in a room with bridge info, from a sender on the bridge
   bot's server (the bot and its ghosts), and on the user's own events. Bundled
   link previews are the sender's own (MSC4095) and stay.
+* A room's bridge info is room state, so the room's admin can write it. Its
+  word that a chat is one to one (`com.beeper.room_type`) stands in for
+  `m.direct` only when the bot it names sent it and that bot is a managed
+  bridge of the account (provisioning address set by the user, or listed by
+  Beeper). Otherwise a room's admin could make the room the user's direct
+  chat with another member (#2803).
 
 ## 6. Testing
 
@@ -276,3 +285,34 @@ IDs are referenced by the epic's child issues.
 * Q2. Should configured endpoints be discoverable via a `.well-known`
   extension so admins can publish them once for all users? Proposal later
   as an MSC-style note if R9 proves the need.
+
+## 8. R18 live audit log
+
+First pass: 2026-12-02, on a Beeper account with Mandelbrot Devel built from
+#2618 (matrix-sdk 0.19 at the time). The account data, room contents and
+keys used during the pass are not recorded here. The code has moved to
+matrix-sdk 0.20 since (#2752), so the gaps below need a fresh look before
+assuming they still reproduce unchanged.
+
+| Area | Result of the first pass | Follow-up |
+|---|---|---|
+| Sign in with Beeper | Works: email code, then `org.matrix.login.jwt` on `matrix.beeper.com`. | Restarting an expired login request is fixed in #2825. |
+| Sliding sync and fallback | The first reading was wrong. Anonymous `/versions` advertises `org.matrix.simplified_msc3575`, `com.beeper.msc4169` and `com.beeper.msc4446`; a signed-in `supported_versions()` does not advertise MSC4186, so classic `/sync` is the right mode, and Beeper's own SDKs use it. | #2855: what `com.beeper.streaming` and `beeper_previews` do, and whether matrix-sdk can send them. |
+| Encryption, key backup and recovery | Recovery and key backup restore work. | #2854: some downloaded backup keys fail to deserialize, leaving their messages undecryptable. |
+| Key requests and UTDs | No explicit live result in the first pass. The app has the SDK UTD hook and a reason per cause (#1968), but that is not proof of Beeper behaviour. | Still to check on a live account: automatic key requests, late decryption, and what the user sees while a key is missing. |
+| Authenticated media | Not exercised, so no live verdict. The SDK media path chooses authenticated media when the server supports it, but that was not checked against Beeper. | Still to check on a live account: images, files, thumbnails and encrypted attachments in bridged rooms. |
+| Read receipts and typing | Not exercised, so no live verdict. | Still to check on a live account, in both directions and on bridged rooms. |
+| Notifications | Not exercised, so no live verdict. | Still to check on a live account: foreground sync notifications and a room that is open or muted. Background notifications are a separate open issue (#1966). |
+| Threads, edits and reactions on bridged rooms | Not exercised, so no live verdict. Room-features gating and the thread UI exist, but they were not checked on Beeper's bridges. | Still to check on a live account, including whether each network accepts the action. |
+| Beeper bridge list and state | Works: `/whoami` lists the account's bridges, and each one's live logins and state come through the Beeper provisioning route for WhatsApp, Signal, Telegram, Messenger, LinkedIn, Google Voice and Muse. | None. |
+| Network badges | Works on bridged chats, read from `m.bridge`. | None. |
+| Stopped self-hosted bridges | A stopped `sh-*` bridge answers 410 `COM.BEEPER.BRIDGE_UNAVAILABLE` or times out, which used to hold up the Bridges page. | Fixed in #2618: parallel queries with a timeout and "The bridge is not running". |
+| Bridge list with classic sync | The list arrived too late on classic sync. | Fixed in #2618. |
+| Startup rate limiting | The first pass found 18 × 429 and 9 failed timeline loads from background timeline preloads. | Fixed in 0267562d: one background preload at a time. Measured on the same account: 0 rate-limit errors and 0 failed loads over the first two minutes. |
+| Fully-read marker | `com.beeper.msc4446` suggests Beeper lets the fully-read marker move backward. Mandelbrot's current room-level unread flag is a different thing. | #2856: investigate "mark unread from here". |
+
+A public, unauthenticated re-check of `/_matrix/client/versions` on
+2026-12-10 still showed `org.matrix.simplified_msc3575`,
+`com.beeper.msc4169` and `com.beeper.msc4446` advertised. The
+signed-in feature set can differ, so this is only evidence about the
+anonymous response, not a replacement for the live checks above.

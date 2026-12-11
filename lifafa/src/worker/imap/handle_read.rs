@@ -21,7 +21,7 @@ use crate::worker::imap::retry::{
     load_bodies_retry, load_body_retry, load_messages_retry, load_raw_retry, load_source_retry,
 };
 use crate::worker::imap::structure::structure_attachments;
-use crate::worker::imap::sweep::{emit_body_hits, selected_chip_count};
+use crate::worker::imap::sweep::{emit_body_hits, selected_chip_count, selected_total};
 use crate::worker::imap::watch::{watch_active_folder, watchable};
 use crate::worker::imap::wire::{exam, fetch_uids, search_uids, sel, uid_set};
 use crate::worker::imap::{BODY_FETCH_BATCH, FIRST_PAGE, SCAN_CHUNK, SCAN_SPLIT_BUDGET};
@@ -148,10 +148,18 @@ impl<E: Emit> ImapWorker<E> {
         if let Some(sess) = session.as_mut() {
             let kind = cached_folder_kind(cache.as_ref(), account_id, path);
             if let Some(unread) = selected_chip_count(sess, kind).await {
+                let total = selected_total(sess).await;
                 if let Some(c) = cache.as_ref() {
                     c.set_folder_unread(account_id, path, unread);
+                    if let Some(n) = total {
+                        c.set_folder_total(account_id, path, n);
+                    }
                 }
-                emit(WorkerEvent::FolderUnread { folder_id, unread });
+                emit(WorkerEvent::FolderUnread {
+                    folder_id,
+                    unread,
+                    total,
+                });
             }
         }
     }
@@ -320,17 +328,24 @@ impl<E: Emit> ImapWorker<E> {
     }
 
     /// A message's raw source for the source view.
-    pub(super) async fn on_load_source(&mut self, path: String, uid: u32) -> After {
+    pub(super) async fn on_load_source(&mut self, message_id: u32, path: String, uid: u32) -> After {
         let account = &self.account;
         let session = &mut self.session;
         let emit = &self.emit;
         match load_source_retry(session, account, &path, uid).await {
-            Ok(text) => emit(WorkerEvent::Source { text }),
+            Ok(text) => emit(WorkerEvent::Source {
+                message_id,
+                text: Some(text),
+            }),
             Err(e) => {
                 emit(WorkerEvent::net_error(i18n_f(
                     "Could not load source: {e}",
                     &[("e", &(e).to_string())],
                 )));
+                emit(WorkerEvent::Source {
+                    message_id,
+                    text: None,
+                });
             }
         }
         After::Done
@@ -374,14 +389,37 @@ impl<E: Emit> ImapWorker<E> {
     }
 
     /// A message's raw bytes, for Save As or for the reader.
-    pub(super) async fn on_export_raw(&mut self, token: u64, path: String, uid: u32) -> After {
-        let account = &self.account;
-        let session = &mut self.session;
-        let emit = &self.emit;
-        let raw = load_raw_retry(session, account, &path, uid)
-            .await
-            .map_err(|e| e.to_string());
-        emit(WorkerEvent::RawExported { token, raw });
+    pub(super) async fn on_export_raw(
+        &mut self,
+        token: u64,
+        path: String,
+        uid: u32,
+        for_reader: bool,
+    ) -> After {
+        let fetch = load_raw_retry(&mut self.session, &self.account, &path, uid);
+        let raw = if for_reader {
+            fetch.await
+        } else {
+            // A draft fetched ahead can run to tens of megabytes; the
+            // message clicked meanwhile does not wait for it (#680). It goes
+            // again first thing after the reader, in its place in the queue.
+            let Some(raw) = interrupt_read_for_reader(fetch, &mut self.rx, &mut self.backlog).await
+            else {
+                tracing::debug!("raw export of {uid} yielded to the reader: {path}");
+                self.backlog.push_front(MailRequest::ExportRaw {
+                    token,
+                    path,
+                    uid,
+                    for_reader,
+                });
+                return After::Skip;
+            };
+            raw
+        };
+        (self.emit)(WorkerEvent::RawExported {
+            token,
+            raw: raw.map_err(|e| e.to_string()),
+        });
         After::Done
     }
 
@@ -638,6 +676,22 @@ impl<E: Emit> ImapWorker<E> {
         };
         tracing::debug!(target: "hylki::imap", "quota: {quota:?} (server {} QUOTA)", if offered { "offers" } else { "lacks" });
         emit(WorkerEvent::Quota(quota));
+        After::Done
+    }
+
+    /// How many messages a folder holds (#676). EXAMINE, not STATUS, which
+    /// lags behind on some servers (see the sweep); read-only, so the
+    /// folder's flags are left alone.
+    pub(super) async fn on_count_folder(&mut self, path: String) -> After {
+        let sess = ensured(&mut self.session);
+        let count = match exam(sess, &path).await {
+            Ok(mb) => Some(mb.exists),
+            Err(e) => {
+                tracing::debug!("count: cannot examine {path}: {e}");
+                None
+            }
+        };
+        (self.emit)(WorkerEvent::FolderCounted { path, count });
         After::Done
     }
 

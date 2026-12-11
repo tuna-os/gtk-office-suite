@@ -142,9 +142,26 @@ pub(crate) fn state_text(state: &BridgeState) -> String {
         E::Unconfigured => gettext("Bridge not configured"),
         E::UnknownError | E::Other(_) => gettext("Error"),
     };
-    match state.message.as_deref().filter(|m| !m.is_empty()) {
+    let text = match state.message.as_deref().filter(|m| !m.is_empty()) {
         Some(message) => format!("{base} — {message}"),
         None => base,
+    };
+    // When the bridge reported it (#2597).
+    match state
+        .timestamp
+        .and_then(|ts| gtk::glib::DateTime::from_unix_local(ts).ok())
+        .and_then(|time| time.format("%x %R").ok())
+    {
+        Some(time) => format!(
+            "{text}\n{}",
+            crate::gettext_f(
+                // Translators: Do NOT translate the content between '{' and '}', this is a
+                // variable name.
+                "Reported {time}",
+                &[("time", time.as_str())],
+            )
+        ),
+        None => text,
     }
 }
 

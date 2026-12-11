@@ -243,6 +243,7 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
                 self.on_find_text(gen, terms, paths).await
             }
             MailRequest::Quota => self.on_quota().await,
+            MailRequest::CountFolder { path } => self.on_count_folder(path).await,
             MailRequest::FindKeywords => self.on_find_keywords().await,
             MailRequest::RefreshKeywords { .. } => self.on_refresh_keywords().await,
             // Not checked past the listing's newest page yet (#532).
@@ -285,10 +286,10 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
             } => self.on_load_body(message_id, path, uid).await,
             MailRequest::LoadBodies { items, path } => self.on_load_bodies(items, path).await,
             MailRequest::LoadSource {
-                message_id: _,
+                message_id,
                 path,
                 uid,
-            } => self.on_load_source(path, uid).await,
+            } => self.on_load_source(message_id, path, uid).await,
             MailRequest::LoadAttachments {
                 message_id,
                 path,
@@ -299,6 +300,12 @@ impl<E: Fn(WorkerEvent)> JmapWorker<E> {
                     .await
             }
             MailRequest::SetSeen { path, uid, seen } => self.on_set_seen(path, uid, seen).await,
+            MailRequest::SetFlags {
+                path,
+                uids,
+                flag,
+                on,
+            } => self.on_set_flags(path, uids, flag, on).await,
             MailRequest::SetFlagged { path, uid, flagged } => {
                 self.on_set_flagged(path, uid, flagged).await
             }

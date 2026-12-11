@@ -41,15 +41,12 @@ pub(super) fn graph_message(
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .map(|dt| dt.timestamp())
         .unwrap_or(0);
-    let preview: String = v["bodyPreview"]
-        .as_str()
-        .unwrap_or("")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(200)
-        .collect();
+    // The server builds this from the text part, entities and all (#683).
+    let preview: String =
+        crate::mail::preview_text::one_line(v["bodyPreview"].as_str().unwrap_or(""))
+            .chars()
+            .take(200)
+            .collect();
     let preview = pgp_preview(&preview).unwrap_or(preview);
     let from_addr = v["from"]["emailAddress"]["address"]
         .as_str()
@@ -61,6 +58,10 @@ pub(super) fn graph_message(
     } else {
         reply_to
     };
+    let reply_to_name = crate::worker::headers::reply_to_display_name(
+        &reply_to,
+        v["replyTo"][0]["emailAddress"]["name"].as_str(),
+    );
     let last_verb = v["singleValueExtendedProperties"]
         .as_array()
         .and_then(|props| {
@@ -82,6 +83,7 @@ pub(super) fn graph_message(
             .to_string(),
         from_addr,
         reply_to,
+        reply_to_name,
         to: graph_addrs(&v["toRecipients"]),
         cc: graph_addrs(&v["ccRecipients"]),
         bcc: graph_addrs(&v["bccRecipients"]),
@@ -163,7 +165,7 @@ pub(super) fn graph_list_messages(
     folder_id: u32,
 ) -> Result<(Vec<(Message, String)>, bool), String> {
     let url = format!(
-        "{base}/me/mailFolders/{folder_graph_id}/messages\
+        "{base}/mailFolders/{folder_graph_id}/messages\
          ?$top=100&$orderby=receivedDateTime%20desc&{GRAPH_MSG_SELECT}"
     );
     let (items, more) = graph_paged_more(token, &url, GRAPH_FIRST_PAGE)?;
@@ -180,7 +182,7 @@ pub(super) fn graph_list_messages(
 /// and arrival time, newest first, a thousand to a page.
 pub(super) fn graph_ids_url(base: &str, folder_graph_id: &str) -> String {
     format!(
-        "{base}/me/mailFolders/{folder_graph_id}/messages\
+        "{base}/mailFolders/{folder_graph_id}/messages\
          ?$top={GRAPH_ID_PAGE}&$orderby=receivedDateTime%20desc&$select=id,receivedDateTime"
     )
 }
@@ -233,7 +235,7 @@ pub(super) fn graph_find_by_msgid(
 ) -> Result<Vec<(Message, String)>, String> {
     let literal = format!("'<{}>'", exact.replace('\'', "''"));
     let url = format!(
-        "{base}/me/mailFolders/{folder_graph_id}/messages\
+        "{base}/mailFolders/{folder_graph_id}/messages\
          ?$filter=internetMessageId%20eq%20{}&$top=10&{GRAPH_MSG_SELECT}",
         crate::encoding::percent::encode(&literal)
     );

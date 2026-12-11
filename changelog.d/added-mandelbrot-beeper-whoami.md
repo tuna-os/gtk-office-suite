@@ -1,0 +1,1 @@
+- Mandelbrot: on a Beeper account the Bridges page links Beeper support from `/whoami` and goes read-only (add, log in again, log out and delete bridge disabled) when Beeper locks the account's bridges (#2593).

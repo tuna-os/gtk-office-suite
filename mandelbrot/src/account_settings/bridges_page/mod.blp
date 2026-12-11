@@ -25,7 +25,7 @@ template $BridgesPage: Adw.PreferencesPage {
         ]
       }
 
-      Gtk.Button {
+      Gtk.Button add_button {
         icon-name: "add-symbolic";
         tooltip-text: _("Add Bridge");
         clicked => $add_bridge() swapped;
@@ -76,6 +76,32 @@ template $BridgesPage: Adw.PreferencesPage {
     title: _("Beeper");
     description: _("Mandelbrot is an independent Matrix client, not made by Beeper. Beeper’s own apps have more, and a Beeper Plus subscription supports the service your bridges run on.");
     visible: false;
+
+    Adw.ActionRow locked_row {
+      title: _("Bridge Changes Locked");
+      subtitle: _("Beeper locked changes to this account’s bridges, so they can be viewed but not changed");
+      visible: false;
+
+      [prefix]
+      Gtk.Image {
+        icon-name: "changes-prevent-symbolic";
+        accessible-role: presentation;
+      }
+    }
+
+    Adw.ActionRow support_row {
+      title: _("Beeper Support");
+      subtitle: _("Open the chat with Beeper’s support");
+      visible: false;
+      activatable: true;
+      activated => $open_support() swapped;
+
+      [suffix]
+      Gtk.Image {
+        icon-name: "go-next-symbolic";
+        accessible-role: presentation;
+      }
+    }
 
     Adw.ActionRow {
       title: _("Beeper Plus");

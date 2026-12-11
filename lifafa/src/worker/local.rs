@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 
 use crate::cache::Cache;
 use crate::config::{AccountConfig, OfflineMail};
-use crate::i18n::{i18n, i18n_f};
+use crate::i18n::{i18n, i18n_f, ni18n_f};
 use crate::models::{Folder, FolderKind, Message};
 use crate::worker::chores::{auto_empty_due, auto_empty_roles, role_folder_path};
 use crate::worker::folders::{
@@ -31,6 +31,7 @@ mod handle;
 mod import;
 mod maildir;
 mod ops;
+pub(super) mod sent;
 
 use maildir::{Entry, Maildir, INBOX};
 
@@ -218,6 +219,7 @@ impl<E: Fn(WorkerEvent)> LocalWorker<E> {
                     path,
                     kind,
                     unread: 0,
+                    total: 0,
                     childless: false,
                 };
                 (folder, 0)
@@ -230,6 +232,7 @@ impl<E: Fn(WorkerEvent)> LocalWorker<E> {
             f.kind = assigned.kind;
             let (all, unseen) = self.store.counts(&f.path);
             *total = all;
+            f.total = all;
             f.unread = if chip_counts_all(f.kind) { all } else { unseen };
         }
         // The Inbox is the tree's top, which Maildir always has, but mail
@@ -284,8 +287,10 @@ impl<E: Fn(WorkerEvent)> LocalWorker<E> {
             .filter(|e| !known.contains_key(&e.uid))
             .count();
         if fresh > QUIET_READ {
-            (self.emit)(WorkerEvent::Status(i18n_f(
+            (self.emit)(WorkerEvent::Status(ni18n_f(
+                "Reading {n} message…",
                 "Reading {n} messages…",
+                fresh as u32,
                 &[("n", &fresh.to_string())],
             )));
         }
@@ -347,6 +352,7 @@ impl<E: Fn(WorkerEvent)> LocalWorker<E> {
             Ok(messages) => {
                 let kind = self.folder(&path).map_or(FolderKind::Custom, |f| f.kind);
                 let unread = chip_count_of(kind, &messages);
+                let total = Some(messages.len() as u32);
                 let same = shown
                     && messages.len() == cached.len()
                     && messages.iter().all(|m| {
@@ -363,7 +369,11 @@ impl<E: Fn(WorkerEvent)> LocalWorker<E> {
                         messages,
                     });
                 }
-                (self.emit)(WorkerEvent::FolderUnread { folder_id, unread });
+                (self.emit)(WorkerEvent::FolderUnread {
+                    folder_id,
+                    unread,
+                    total,
+                });
             }
             Err(e) => (self.emit)(WorkerEvent::error(i18n_f(
                 "Could not fetch mail: {e}",
@@ -417,6 +427,7 @@ impl<E: Fn(WorkerEvent)> LocalWorker<E> {
             (self.emit)(WorkerEvent::FolderUnread {
                 folder_id: f.id,
                 unread: f.unread,
+                total: Some(f.total),
             });
         }
         let Some(c) = self.cache.as_ref() else {

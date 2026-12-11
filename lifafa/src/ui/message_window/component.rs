@@ -90,6 +90,7 @@ impl Component for MessageWindow {
         view.emit(MessageViewInput::SetThemeSwitchShown(init.theme_switch));
         view.emit(MessageViewInput::SetAccountChipShown(init.account_chip));
         view.emit(MessageViewInput::SetPgpLabels(init.pgp_labels));
+        view.emit(MessageViewInput::SetFitWide(init.fit_wide));
         view.emit(MessageViewInput::SetFindBottom(init.find_bottom));
         view.emit(MessageViewInput::SetReaderDefault(init.reader_default));
         view.emit(MessageViewInput::SetTags(init.tags.clone()));
@@ -114,6 +115,13 @@ impl Component for MessageWindow {
         swap.set_pane(drawer.widget());
         let lightbox = Lightbox::builder().launch(()).detach();
 
+        let copy_label = init.from_file.then(|| {
+            if init.thread.len() > 1 {
+                crate::i18n::i18n("Copy All To…")
+            } else {
+                crate::i18n::i18n("Copy To…")
+            }
+        });
         let thread = if init.thread.is_empty() {
             vec![init.message.clone()]
         } else {
@@ -137,6 +145,7 @@ impl Component for MessageWindow {
             toolbar: init.toolbar,
             in_junk: init.in_junk,
             restorable: init.restorable,
+            copy_label,
             snooze: init.snooze,
             collapsed: false,
             fold_right: init.toolbar_fold_right,
@@ -158,6 +167,10 @@ impl Component for MessageWindow {
 
         let widgets = build_widgets(&root, &sender, &model);
         model.bar = build_toolbar(&widgets.header, &sender);
+        let move_to = model.button(crate::config::ToolbarItem::MoveTo);
+        if let (Some(label), Some(b)) = (&model.copy_label, move_to) {
+            b.set_tooltip_text(Some(label));
+        }
         model.content = widgets.content.clone();
         {
             let s = sender.input_sender().clone();
@@ -211,6 +224,15 @@ impl Component for MessageWindow {
             MessageWindowInput::SetReaderMode(on) => {
                 self.view.emit(MessageViewInput::SetReaderMode(on));
             }
+            MessageWindowInput::ForgetPlainText => {
+                self.view.emit(MessageViewInput::ForgetPlainText);
+            }
+            MessageWindowInput::TogglePlainText => {
+                self.view.emit(MessageViewInput::TogglePlainText(None));
+            }
+            MessageWindowInput::PlainText { message, entry } => {
+                let _ = sender.output(MessageWindowOutput::PlainText { message, entry });
+            }
             MessageWindowInput::SetReaderSwitchShown(on) => {
                 self.view.emit(MessageViewInput::SetReaderSwitchShown(on));
             }
@@ -263,6 +285,7 @@ impl Component for MessageWindow {
             MessageWindowInput::SetPgpLabels(on) => {
                 self.view.emit(MessageViewInput::SetPgpLabels(on))
             }
+            MessageWindowInput::SetFitWide(on) => self.view.emit(MessageViewInput::SetFitWide(on)),
             MessageWindowInput::SetFindBottom(on) => {
                 self.view.emit(MessageViewInput::SetFindBottom(on))
             }
@@ -328,8 +351,8 @@ impl Component for MessageWindow {
                 account_id,
                 id,
                 index,
-                save,
-            } => self.on_card_attachment(account_id, id, index, save, root),
+                action,
+            } => self.on_card_attachment(account_id, id, index, action, root),
             MessageWindowInput::DeleteAttachment(att) => self.on_delete_attachment(att, &sender),
             MessageWindowInput::ShowAttachment(att) => {
                 if let Some(m) = self.owner(&att) {
@@ -356,6 +379,12 @@ impl Component for MessageWindow {
             MessageWindowInput::Print => self.view.emit(MessageViewInput::Print),
             MessageWindowInput::PrintPreview => self.view.emit(MessageViewInput::PrintPreview),
             MessageWindowInput::Find => self.view.emit(MessageViewInput::OpenFind),
+            MessageWindowInput::SourceLoading(key) => {
+                self.view.emit(MessageViewInput::SourceLoading(key))
+            }
+            MessageWindowInput::ShowSource { key, text } => {
+                self.view.emit(MessageViewInput::ShowSource { key, text })
+            }
             // Moving the message away: let the app handle it, then close.
             MessageWindowInput::Delete => {
                 self.emit_action(RowAction::Delete, &sender);
@@ -424,17 +453,20 @@ fn from_reader(out: MessageViewOutput) -> MessageWindowInput {
         MessageViewOutput::CardMenu { message, x, y, hit } => {
             MessageWindowInput::CardMenu { message, x, y, hit }
         }
+        MessageViewOutput::PlainText { message, entry } => {
+            MessageWindowInput::PlainText { message, entry }
+        }
         MessageViewOutput::SelectCards(_) => MessageWindowInput::Ignore,
         MessageViewOutput::AttachmentAction {
             account_id,
             id,
             index,
-            save,
+            action,
         } => MessageWindowInput::CardAttachment {
             account_id,
             id,
             index,
-            save,
+            action,
         },
         // The pop-out keeps its own view's state; the main window's
         // per-message record is not its to write.
@@ -460,5 +492,9 @@ fn from_reader(out: MessageViewOutput) -> MessageWindowInput {
             action,
         },
         MessageViewOutput::AddContactAddr(addr) => MessageWindowInput::AddContactAddr(addr),
+        MessageViewOutput::ShowImage(att) => MessageWindowInput::Lightbox {
+            items: vec![att],
+            start: 0,
+        },
     }
 }

@@ -10,8 +10,10 @@ use crate::ui::context_menu::show_context_menu;
 
 use super::detail::member_for;
 use super::member_editor::collect_edit;
-use super::menus::{choose_vcf_files, confirm};
-use super::types::{ContactsPage, ContactsPageInput, ContactsPageOutput, Editor, DIRECTORY};
+use super::menus::{choose_contact_files, confirm};
+use super::types::{
+    ContactScope, ContactsPage, ContactsPageInput, ContactsPageOutput, Editor, DIRECTORY,
+};
 use super::{ContactsPageWidgets, Flow};
 
 impl ContactsPage {
@@ -128,10 +130,22 @@ impl ContactsPage {
     pub(super) fn on_import_contacts(&mut self, sender: ComponentSender<Self>) -> Flow {
         let parent = crate::relm::main_application().active_window();
         let s = sender.clone();
-        choose_vcf_files(parent.as_ref(), move |paths| {
-            let _ = s.output(ContactsPageOutput::ImportContacts(paths));
+        let book = self.import_book();
+        choose_contact_files(parent.as_ref(), move |paths| {
+            let _ = s.output(ContactsPageOutput::ImportContacts {
+                paths,
+                book: book.clone(),
+            });
         });
         Flow::Continue(())
+    }
+
+    /// The book being looked at, for an import to offer first.
+    pub(super) fn import_book(&self) -> Option<String> {
+        match &self.scope {
+            ContactScope::Book(uid) | ContactScope::Group { book: uid, .. } => Some(uid.clone()),
+            ContactScope::All | ContactScope::Account(_) => None,
+        }
     }
 
     pub(super) fn on_cancel_edit(

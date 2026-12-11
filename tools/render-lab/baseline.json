@@ -547,8 +547,8 @@
     "C": "green"
   },
   "tables/wide-column-no-headings": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/wide-column-right-align": {

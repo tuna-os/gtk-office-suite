@@ -145,6 +145,10 @@ mod imp {
         /// or an empty string.
         #[property(get)]
         bridge_failure: RefCell<String>,
+        /// The tooltip of the delivered state, naming the remote network, or an
+        /// empty string.
+        #[property(get)]
+        bridge_delivered: RefCell<String>,
         /// Whether this event was edited.
         #[property(get = Self::is_edited)]
         is_edited: PhantomData<bool>,
@@ -421,7 +425,33 @@ mod imp {
                 self.bridge_failure.replace(failure);
                 self.obj().notify_bridge_failure();
             }
+            let delivered = self
+                .bridge_status()
+                .filter(|status| status.is_delivered())
+                .map(
+                    |status| match status.network.as_deref().filter(|n| !n.is_empty()) {
+                        Some(network) => gettextrs::gettext("Delivered to {network}")
+                            .replace("{network}", network),
+                        None => gettextrs::gettext("Delivered"),
+                    },
+                )
+                .unwrap_or_default();
+            if *self.bridge_delivered.borrow() != delivered {
+                self.bridge_delivered.replace(delivered);
+                self.obj().notify_bridge_delivered();
+            }
             self.update_state();
+        }
+
+        /// Whether the bridge rejected this event with a failure that can be
+        /// retried.
+        pub(super) fn is_bridge_retriable(&self) -> bool {
+            self.bridge_status().is_some_and(|s| {
+                matches!(
+                    s.status,
+                    mandelbrot_bridges::room::MessageSendStatusKind::FailRetriable
+                )
+            })
         }
 
         /// Update the state of this event.
@@ -619,6 +649,12 @@ impl Event {
     }
 
     /// Refresh this event from its bridge delivery status.
+    /// Whether the bridge rejected this event with a failure that can be
+    /// retried by sending the message again.
+    pub(crate) fn is_bridge_retriable(&self) -> bool {
+        self.imp().is_bridge_retriable()
+    }
+
     pub(crate) fn update_bridge_status(&self) {
         self.imp().update_bridge_status();
     }

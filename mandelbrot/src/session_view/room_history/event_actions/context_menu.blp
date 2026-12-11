@@ -102,6 +102,12 @@ menu event-actions-menu {
 
   section {
     item {
+      label: _("_Retry");
+      action: "event.retry-send";
+      hidden-when: "action-missing";
+    }
+
+    item {
       label: _("_Discard");
       action: "event.cancel-send";
       hidden-when: "action-missing";

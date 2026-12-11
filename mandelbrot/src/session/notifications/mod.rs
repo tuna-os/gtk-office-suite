@@ -26,7 +26,7 @@ use crate::{
     Application, Window, gettext_f,
     intent::SessionIntent,
     prelude::*,
-    spawn_tokio,
+    spawn, spawn_tokio,
     utils::{
         OneshotNotifier,
         matrix::{AnySyncOrStrippedTimelineEvent, MatrixEventIdUri, MatrixIdUri, MatrixRoomIdUri},
@@ -97,6 +97,32 @@ mod imp {
 glib::wrapper! {
     /// The notifications of a `Session`.
     pub struct Notifications(ObjectSubclass<imp::Notifications>);
+}
+
+impl super::imp::Session {
+    /// Start listening to notifications.
+    pub(super) fn init_notifications(&self) {
+        let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
+        let client = self.client().clone();
+
+        spawn_tokio!(async move {
+            client
+                .register_notification_handler(move |notification, room, _| {
+                    let obj_weak = obj_weak.clone();
+                    async move {
+                        let ctx = glib::MainContext::default();
+                        ctx.spawn(async move {
+                            spawn!(async move {
+                                if let Some(obj) = obj_weak.upgrade() {
+                                    obj.notifications().show_push(notification, room).await;
+                                }
+                            });
+                        });
+                    }
+                })
+                .await;
+        });
+    }
 }
 
 impl Notifications {

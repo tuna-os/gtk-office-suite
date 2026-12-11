@@ -1,0 +1,1 @@
+- Lifafa: Tuta and Proton folders now show a message total beside the unread chip, like the other account types, counted from each folder's id list at its latest listing.

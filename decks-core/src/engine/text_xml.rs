@@ -737,6 +737,16 @@ mod tests {
         assert_eq!(got[1].paras[0].tab_size, Some(24.0), "from the box's own list style");
     }
 
+    /// A file may state any interval. It is read as written, and the one a
+    /// renderer sets its stops by is never shorter than `ParaStyle::MIN_TAB`.
+    #[test]
+    fn a_ten_emu_tab_interval_is_read_but_not_drawn_that_short() {
+        let got = resolve(&sp("", r#"<a:p><a:pPr defTabSz="10"/><a:r><a:t>a	b</a:t></a:r></a:p>"#));
+        let p = &got[0].paras[0];
+        assert!(p.tab_size.is_some_and(|size| size > 0.0 && size < 0.01), "{:?}", p.tab_size);
+        assert_eq!(p.tab_interval(), ParaStyle::MIN_TAB);
+    }
+
     #[test]
     fn a_subtitle_is_centred_grey_body_text_without_a_bullet() {
         let got = resolve(&sp(r#"<p:ph type="subTitle" idx="1"/>"#, "<a:p><a:r><a:t>Sub</a:t></a:r></a:p>"));
