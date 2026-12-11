@@ -77,6 +77,13 @@ def check_app(app: str) -> list[Path]:
         fail(f"{app}: metainfo has no desktop launchable")
     if component.find("screenshots/screenshot") is None or component.find("releases/release") is None:
         fail(f"{app}: metainfo lacks screenshot or release data")
+    # Software centres offer an app for a file type from <provides>, the
+    # desktop from MimeType; the two lists drifting apart made an app the
+    # file manager opens invisible when searching for that format (#2842).
+    desktop_types = {m for m in entry.get("mimetype").split(";") if m}
+    provided = {node.text for node in component.findall("provides/mediatype")}
+    if provided != desktop_types:
+        fail(f"{app}: metainfo <provides> mediatypes differ from desktop MimeType")
     return [manifest_path, desktop_path, schema_path, metainfo_path, icon_path]
 
 

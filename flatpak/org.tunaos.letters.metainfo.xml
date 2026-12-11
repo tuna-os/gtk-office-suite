@@ -19,6 +19,17 @@
     <category>Office</category>
     <category>WordProcessor</category>
   </categories>
+  <provides>
+    <mediatype>application/vnd.openxmlformats-officedocument.wordprocessingml.document</mediatype>
+    <mediatype>text/markdown</mediatype>
+    <mediatype>text/plain</mediatype>
+    <mediatype>text/html</mediatype>
+    <mediatype>application/vnd.oasis.opendocument.text</mediatype>
+  </provides>
+  <branding>
+    <color type="primary" scheme_preference="light">#99c1f1</color>
+    <color type="primary" scheme_preference="dark">#1a5fb4</color>
+  </branding>
   <screenshots>
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/tuna-os/gtk-office-suite/main/docs/screenshots/letters.png</image>

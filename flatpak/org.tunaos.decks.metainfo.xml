@@ -19,6 +19,14 @@
     <category>Office</category>
     <category>Presentation</category>
   </categories>
+  <provides>
+    <mediatype>application/vnd.openxmlformats-officedocument.presentationml.presentation</mediatype>
+    <mediatype>application/vnd.oasis.opendocument.presentation</mediatype>
+  </provides>
+  <branding>
+    <color type="primary" scheme_preference="light">#ffbe6f</color>
+    <color type="primary" scheme_preference="dark">#c64600</color>
+  </branding>
   <screenshots>
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/tuna-os/gtk-office-suite/main/docs/screenshots/decks.png</image>
