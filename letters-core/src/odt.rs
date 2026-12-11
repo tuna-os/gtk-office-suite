@@ -2658,14 +2658,20 @@ fn section_style_columns(xml: &str) -> std::collections::HashMap<String, (u8, Op
 /// A boolean `config:config-item` of settings.xml: true where the item is
 /// there and says "true".
 fn config_flag(settings: &str, name: &str) -> bool {
+    config_value(settings, name).unwrap_or(false)
+}
+
+/// A boolean `config:config-item` of settings.xml, or None where the item
+/// is not there.
+fn config_value(settings: &str, name: &str) -> Option<bool> {
     let mut reader = Reader::from_str(settings);
     let mut found = false;
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) if e.name().as_ref() == "config:config-item" => found = attr_val(&e, "config:name").as_deref() == Some(name),
-            Ok(Event::Text(t)) if found => return unescape_text(&t).trim() == "true",
+            Ok(Event::Text(t)) if found => return Some(unescape_text(&t).trim() == "true"),
             Ok(Event::End(e)) if e.name().as_ref() == "config:config-item" => found = false,
-            Ok(Event::Eof) | Err(_) => return false,
+            Ok(Event::Eof) | Err(_) => return None,
             _ => {}
         }
     }
@@ -2915,6 +2921,12 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
     };
     let mut doc = Document { paragraphs: Vec::new(), footnotes: Vec::new(), header: None, footer: None, header_pictures: Vec::new(), footer_pictures: Vec::new(), header_alignment: Default::default(), footer_alignment: Default::default(), header_lines: Vec::new(), footer_lines: Vec::new(), page: None, base_font: read_base_font(&styles), heading_styles: read_heading_styles(&styles), comments: Vec::new(), table_columns: Default::default(), table_rows: Default::default(), table_spans: Default::default(), table_fills: Default::default(), sections: Vec::new(), next_section_id: 0, table_padding: Default::default(), table_unruled: Default::default(), table_rule_colors: Default::default(), table_rule_widths: Default::default(), table_rule_double: Default::default(), table_relative: Default::default(), table_open_edges: Default::default(), table_valign: Default::default(), table_whole_rows: Default::default(), table_header_rows: Default::default(), table_indent: Default::default(), first_header: None, first_footer: None, space_adds: true, justify_shrinks: false };
     doc.justify_shrinks = config_flag(&settings, "JustifyLinesWithShrinking");
+    // Writer's "Add spacing between paragraphs and tables": on unless a
+    // document turns it off, and off the larger of the space after one
+    // paragraph and the space before the next applies (measured: a 12pt
+    // margin each side of an empty paragraph stands 24pt off its
+    // neighbours with it on, 12pt with it off).
+    doc.space_adds = config_value(&settings, "AddParaTableSpacing").unwrap_or(true);
     let mut reader = Reader::from_str(&content);
     let mut in_body = false;
     let mut para: Option<Paragraph> = None;
@@ -6464,13 +6476,43 @@ mod tests {
     }
 
     /// An ODF document's paragraph spacing adds up between paragraphs, as
-    /// Writer spaces every one (measured: 30pt after and 40pt before stand
-    /// 70pt apart, whatever its settings say); a Word file's does not.
+    /// Writer spaces one by default (measured: 30pt after and 40pt before
+    /// stand 70pt apart); a Word file's does not.
     #[test]
     fn an_odf_documents_spacing_adds_up() {
         let content = "<office:document-content><office:body><office:text><text:p>body</text:p></office:text></office:body></office:document-content>";
         assert!(read_package(content, "<office:document-styles/>").space_adds);
         assert!(round_trip(&Document::from_plain_text("body")).space_adds, "a document saved as ODF is spaced as one");
+    }
+
+    /// An ODF document that turns off Writer's "Add spacing between
+    /// paragraphs and tables" (`AddParaTableSpacing`) spaces paragraphs by
+    /// the larger of the two, as Writer lays it out; one that says nothing
+    /// adds them up.
+    #[test]
+    fn an_odf_document_can_turn_its_adding_spacing_off() {
+        let settings = |v: &str| format!("<office:document-settings><office:settings><config:config-item-set config:name=\"ooo:configuration-settings\">\
+             <config:config-item config:name=\"AddParaTableSpacing\" config:type=\"boolean\">{v}</config:config-item>\
+             </config:config-item-set></office:settings></office:document-settings>");
+        let read_with = |settings: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("t.odt");
+            let mut out = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for (name, data) in [
+                ("mimetype", "application/vnd.oasis.opendocument.text"),
+                ("content.xml", "<office:document-content><office:body><office:text><text:p>body</text:p></office:text></office:body></office:document-content>"),
+                ("styles.xml", "<office:document-styles/>"),
+                ("settings.xml", settings),
+            ] {
+                out.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                out.write_all(data.as_bytes()).unwrap();
+            }
+            out.finish().unwrap();
+            read(path.to_str().unwrap()).unwrap()
+        };
+        assert!(!read_with(&settings("false")).space_adds);
+        assert!(read_with(&settings("true")).space_adds);
+        assert!(read_with("<office:document-settings/>").space_adds);
     }
 
     /// The first page's own header: the screening committee's form has
