@@ -2674,10 +2674,12 @@ fn an_inline_pictures_room_beside_it_survives_writer_both_ways() {
     assert_eq!(sides, Some(None), "odt → Writer → docx: Writer's own .docx keeps no room");
 }
 
-/// Paragraph spacing adds up in an ODF document and takes the larger in a
-/// Word one, through Writer both ways: Writer spaces 30pt after and 40pt
-/// before 70pt apart in an odt, whatever its settings, and 40pt in a
-/// docx.
+/// Paragraph spacing takes the larger in a Word file, and keeps doing so
+/// through Writer both ways: Writer saves our .docx as an odt that turns
+/// "Add spacing between paragraphs and tables" off
+/// (`AddParaTableSpacing` false), and lays that odt out with 30pt after
+/// and 40pt before standing 40pt apart (measured: the two lines' tops
+/// 53.8pt apart, one 13.8pt line and 40pt), not 70pt.
 #[test]
 fn paragraph_spacing_follows_the_format_through_writer() {
     let Some(bin) = require_or_skip() else { return };
@@ -2692,7 +2694,7 @@ fn paragraph_spacing_follows_the_format_through_writer() {
     let odt_path = dir.path().join("spacing.odt");
     assert!(odt_path.exists(), "soffice did not convert docx to odt");
     let odt = letters_core::odt::read(odt_path.to_str().unwrap()).expect("read converted odt");
-    assert!(odt.space_adds, "docx → Writer → odt adds up");
+    assert!(!odt.space_adds, "docx → Writer → odt keeps the larger, as Writer lays it out");
     let (after, before) = (odt.paragraphs[0].style.space_after_pt, odt.paragraphs[1].style.space_before_pt);
     assert!((after - 30.0).abs() < 0.1 && (before - 40.0).abs() < 0.1, "the spacing itself: {after} {before}");
     let Some(rt) = through_lo_to_docx(&d, "spacing") else { return };
