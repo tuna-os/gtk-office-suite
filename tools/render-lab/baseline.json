@@ -499,7 +499,7 @@
   },
   "tables/paginated-columns": {
     "A": "green",
-    "B": "red",
+    "B": "green",
     "C": "red"
   },
   "tables/pivot-crosstab": {
