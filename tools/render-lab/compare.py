@@ -221,7 +221,19 @@ def window_to_page(ref, ours, scale):
     overflow = PAGE_WINDOW_OVERFLOW_SAME_SIZE if abs(k - 1.0) <= GREEN_SCALE else PAGE_WINDOW_OVERFLOW
     if ours.width <= (right - left) * overflow and ours.height <= (bottom - top) * overflow:
         return ref, ours, scale
-    return ref, ours.crop((left, top, right, bottom)), k
+    # Where the page runs past our capture (a capture cut at the screen's
+    # height, a page holding more rows), the window keeps the page's size
+    # and that part stays blank: what our capture doesn't show counts as
+    # missing. Cut to the capture instead, the window came out shorter than
+    # the page and was stretched onto it (ewco-claim-form: 1.38 times as
+    # tall, every line below the first off by up to 75 pt).
+    x0, y0 = int(round(found[0])), int(round(found[1]))
+    x1, y1 = int(round(found[2])), int(round(found[3]))
+    if (x0, y0, x1, y1) == (left, top, right, bottom):
+        return ref, ours.crop((left, top, right, bottom)), k
+    window = Image.new(ours.mode, (x1 - x0, y1 - y0), "white")
+    window.paste(ours.crop((left, top, right, bottom)), (left - x0, top - y0))
+    return ref, window, k
 
 
 def align(app, lo_path, ours_path, page_window=False):

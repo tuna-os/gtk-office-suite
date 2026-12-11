@@ -30,6 +30,23 @@ def test_capture_holding_more_than_the_page_is_cut_to_it(monkeypatch):
     assert scale == pytest.approx(1.05)
 
 
+def test_a_page_running_past_the_capture_is_not_stretched_onto_it(monkeypatch):
+    """ewco-claim-form: our capture is wider than the page but stops at the
+    screen's height, short of the page's last rows. The window keeps the
+    page's size, the part our capture lacks blank, so our rows stay where
+    they are instead of being stretched down the page."""
+    compare = _compare()
+    ref = Image.new("RGB", (745, 995), "white")
+    ours = Image.new("RGB", (1060, 748), "white")
+    ours.paste((0, 0, 0), (100, 700, 200, 710))
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (1, 27, 746, 1022, 1.0))
+    _, cut, scale = compare.window_to_page(ref, ours, 1.2)
+    assert cut.size == (745, 995)
+    assert scale == pytest.approx(1.0)
+    assert cut.getpixel((150, 700 - 27 + 5)) == (0, 0, 0), "a row stays at its own height"
+    assert cut.getpixel((150, 900)) == (255, 255, 255), "past our capture is blank"
+
+
 def test_capture_no_larger_than_the_page_is_scored_whole(monkeypatch):
     compare = _compare()
     ref = Image.new("RGB", (500, 400), "white")
