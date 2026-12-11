@@ -79,6 +79,14 @@
       "groupSlug": "collab-cargo-minor-patch"
     },
     {
+      "description": "The spikes (tools/collab-spike, tools/crdt-spike) are research prototypes the product no longer builds; the shipping collaboration code lives in collab/ (RFC-0005). Bumps there started collab-spike.yml at about 36 jobs a run, about 576 jobs in the week to 2026-12-11, almost all of them Renovate or RustSec bumps. Update the spikes by hand if they are revived.",
+      "matchFileNames": [
+        "tools/collab-spike/**",
+        "tools/crdt-spike/**"
+      ],
+      "enabled": false
+    },
+    {
       "description": "third_party/ holds unpacked crates.io releases patched for collaboration (#1043; third_party/README.md). Their manifests mirror the upstream release, and their dev-dependencies are never built by the workspace, so a bump there proves nothing and drifts the vendored copy from the release it names. Update them by re-vendoring.",
       "matchFileNames": [
         "third_party/**"
