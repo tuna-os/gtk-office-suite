@@ -37,13 +37,19 @@ fn unprefix(xml: &str) -> String {
     out
 }
 
-/// `name="value"` inside one already-isolated tag.
+/// `name="value"` inside one already-isolated tag (or the rest of one,
+/// after its element name). The name must start the attribute, so `i`
+/// does not match the tail of `kumimoji="0"`.
 fn attr(tag: &str, name: &str) -> Option<String> {
-    tag.split(&format!("{name}=\""))
-        .nth(1)?
-        .split('"')
-        .next()
-        .map(str::to_string)
+    let needle = format!("{name}=\"");
+    let mut from = 0;
+    while let Some(at) = tag[from..].find(&needle).map(|i| from + i) {
+        if at == 0 || tag[..at].ends_with(|c: char| c.is_whitespace()) {
+            return tag[at + needle.len()..].split('"').next().map(str::to_string);
+        }
+        from = at + needle.len();
+    }
+    None
 }
 
 /// XML text to plain text: the five named entities plus numeric references
@@ -982,6 +988,163 @@ pub fn read_pictures(path: &str, sheets: &[crate::sheet::SheetModel]) -> Vec<(St
     out
 }
 
+/// One `a:p` paragraph of a text body as runs: each `a:r` (and `a:fld`)
+/// with the font its `a:rPr` states over the paragraph's `a:endParaRPr`-free
+/// defaults; a `a:br` is a line break inside the paragraph.
+fn text_box_paragraph(p_xml: &str) -> Vec<crate::sheet::TextRun> {
+    use crate::sheet::{RunFont, TextRun};
+    let mut runs = Vec::new();
+    let mut rest = p_xml;
+    loop {
+        let next = [("<r>", false), ("<fld ", false), ("<fld>", false), ("<br/>", true), ("<br>", true), ("<br ", true)]
+            .iter()
+            .filter_map(|(tag, br)| rest.find(tag).map(|i| (i, *tag, *br)))
+            .min_by_key(|(i, _, _)| *i);
+        let Some((i, tag, br)) = next else { break };
+        if br {
+            runs.push(TextRun { text: "\n".into(), font: None });
+            rest = &rest[i + tag.len()..];
+            continue;
+        }
+        let body = &rest[i + tag.len()..];
+        let close = if tag == "<r>" { "</r>" } else { "</fld>" };
+        let end = body.find(close).unwrap_or(body.len());
+        let run = &body[..end];
+        rest = &body[end..];
+        let text: String = run
+            .split("<t>")
+            .skip(1)
+            .map(|t| unescape(t.split("</t>").next().unwrap_or("")))
+            .collect();
+        if text.is_empty() {
+            continue;
+        }
+        let rpr = run.split("<rPr").nth(1).map(|t| {
+            let tag_end = t.find('>').unwrap_or(t.len());
+            let whole_end = if t[..tag_end].ends_with('/') { tag_end } else { t.find("</rPr>").unwrap_or(tag_end) };
+            (&t[..tag_end], &t[..whole_end])
+        });
+        let font = rpr.map(|(tag, whole)| {
+            let on = |name: &str| attr(tag, name).is_some_and(|v| v == "1" || v == "true");
+            RunFont {
+                family: whole.split("<latin ").nth(1).and_then(|l| attr(l.split('>').next().unwrap_or(""), "typeface")).filter(|f| !f.starts_with('+')),
+                size: attr(tag, "sz").and_then(|v| v.parse::<f64>().ok()).map(|v| v / 100.0).filter(|v| *v > 0.0 && *v <= 400.0),
+                bold: on("b"),
+                italic: on("i"),
+                underline: attr(tag, "u").is_some_and(|v| v != "none"),
+                strikethrough: attr(tag, "strike").is_some_and(|v| v != "noStrike"),
+                color: solid_fill_rgb(whole),
+            }
+        });
+        runs.push(TextRun { text, font });
+    }
+    runs
+}
+
+/// The colour of the first `a:solidFill` of sRGB in `xml`, if any.
+fn solid_fill_rgb(xml: &str) -> Option<crate::style::Rgb> {
+    let fill = xml.split("<solidFill>").nth(1)?;
+    let fill = fill.split("</solidFill>").next().unwrap_or(fill);
+    let clr = fill.split("<srgbClr ").nth(1)?;
+    attr(clr.split('>').next().unwrap_or(""), "val").and_then(|v| crate::style::Rgb::from_hex(&v))
+}
+
+/// Visible text boxes (`xdr:sp` holding a `txBody` with text) on each
+/// sheet, placed as pictures are: Tables draws them over the cells. A box
+/// in a group, hidden, with an unusable anchor or with no text is left out.
+pub fn read_text_boxes(path: &str, sheets: &[crate::sheet::SheetModel]) -> Vec<(String, crate::sheet::SheetTextBox)> {
+    let mut out = Vec::new();
+    let Ok(f) = std::fs::File::open(path) else {
+        return out;
+    };
+    let Ok(mut zip) = zip::ZipArchive::new(f) else {
+        return out;
+    };
+    let mut budget = suite_common_core::zip_guard::ZipBudget::default();
+    if budget.check_entry_count(zip.len()).is_err() {
+        return out;
+    }
+    let mut ignored = Vec::new();
+    for (sheet_name, sheet_part) in resolve_sheet_parts(&mut zip, &mut budget) {
+        let Some(drawing_part) = drawing_part_for_sheet(&mut zip, &sheet_part, &mut budget) else {
+            continue;
+        };
+        let Some(drawing_xml) = read_part(&mut zip, &drawing_part, &mut budget) else {
+            continue;
+        };
+        if !drawing_xml.contains("txBody") {
+            continue;
+        }
+        let drawing_xml = unprefix(&drawing_xml);
+        let (widths, heights) = sheet_geometry(sheets, &sheet_name);
+        for kind in ["oneCellAnchor", "twoCellAnchor"] {
+            for anchor_xml in drawing_xml.split(&format!("<{kind}")).skip(1) {
+                let anchor_xml = anchor_xml.split(&format!("</{kind}>")).next().unwrap_or(anchor_xml);
+                if anchor_xml.contains("<grpSp") {
+                    continue;
+                }
+                let Some(sp) = anchor_xml.split("<sp>").nth(1).or_else(|| anchor_xml.split("<sp ").nth(1)) else {
+                    continue;
+                };
+                let Some(body) = sp.split("<txBody>").nth(1) else {
+                    continue;
+                };
+                let body = body.split("</txBody>").next().unwrap_or(body);
+                let hidden = sp
+                    .split("<cNvPr")
+                    .nth(1)
+                    .and_then(|t| attr(t.split('>').next().unwrap_or(""), "hidden"))
+                    .is_some_and(|v| v == "1" || v == "true");
+                if hidden {
+                    continue;
+                }
+                let paragraphs: Vec<_> = body
+                    .split("<p>")
+                    .skip(1)
+                    .map(|p| text_box_paragraph(p.split("</p>").next().unwrap_or(p)))
+                    .collect();
+                if paragraphs.iter().all(|p| p.iter().all(|r| r.text.trim().is_empty())) {
+                    continue;
+                }
+                let before = ignored.len();
+                let Some(Anchor::Placed { cell, size_px }) = resolve_anchor(anchor_xml, kind, &widths, &heights, "", &mut ignored, 1.0) else {
+                    continue;
+                };
+                if ignored.len() > before {
+                    continue;
+                }
+                let offset_px = anchor_xml
+                    .split("<from>")
+                    .nth(1)
+                    .and_then(|f| anchor_cell(f.split("</from>").next().unwrap_or(f)))
+                    .map(|(_, _, co, ro)| (co / 9525.0, ro / 9525.0))
+                    .unwrap_or((0.0, 0.0));
+                let sp_pr = sp.split("<spPr>").nth(1).map(|t| t.split("</spPr>").next().unwrap_or(t)).unwrap_or("");
+                // Only the shape's own fill: a solidFill inside its outline
+                // (`a:ln`) is the line's colour.
+                let fill = solid_fill_rgb(sp_pr.split("<ln").next().unwrap_or(sp_pr));
+                let body_pr = body.split("<bodyPr").nth(1).map(|t| t.split('>').next().unwrap_or(t)).unwrap_or("");
+                let inset = |name: &str, default: f64| {
+                    attr(body_pr, name).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default) / 9525.0
+                };
+                out.push((
+                    sheet_name.clone(),
+                    crate::sheet::SheetTextBox {
+                        anchor: cell,
+                        offset_px,
+                        width_px: size_px.0,
+                        height_px: size_px.1,
+                        fill,
+                        insets_px: (inset("lIns", 91440.0), inset("tIns", 45720.0), inset("rIns", 91440.0), inset("bIns", 45720.0)),
+                        paragraphs,
+                    },
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// A sheet's column widths and row heights in pixels, a hidden line taking
 /// none, as a drawing's two-cell anchors are laid out over them.
 fn sheet_geometry(sheets: &[crate::sheet::SheetModel], name: &str) -> (Vec<f64>, Vec<f64>) {
@@ -1075,6 +1238,70 @@ mod chart_tests {
         assert_eq!(p.offset_px, (10.0, 5.0));
         assert_eq!((p.width_px, p.height_px), (100.0, 40.0));
         assert_eq!(&*p.data, png);
+    }
+
+    /// A sheet's text box comes back placed and sized like a picture, with
+    /// its fill, insets and runs; a hidden one and an empty one are left out,
+    /// and the outline's colour isn't taken for the fill.
+    #[test]
+    fn an_attribute_name_does_not_match_the_tail_of_a_longer_one() {
+        let tag = r#"<a:rPr lang="en-GB" kumimoji="0" i="1" b="0">"#;
+        assert_eq!(attr(tag, "i").as_deref(), Some("1"));
+        assert_eq!(attr(tag, "b").as_deref(), Some("0"));
+        assert_eq!(attr(tag, "u"), None);
+    }
+
+    #[test]
+    fn a_sheets_text_box_reads_back_with_its_fill_and_runs() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("box.xlsx");
+        let shape = |hidden: &str, fill: &str, body: &str| {
+            format!(
+                r#"<xdr:oneCellAnchor><xdr:from><xdr:col>2</xdr:col><xdr:colOff>95250</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>47625</xdr:rowOff></xdr:from><xdr:ext cx="1905000" cy="476250"/><xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="2" name="TextBox 1"{hidden}/><xdr:cNvSpPr txBox="1"/></xdr:nvSpPr><xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{fill}<a:ln w="9525"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></xdr:spPr><xdr:txBody><a:bodyPr wrap="square" lIns="0" tIns="19050"/><a:lstStyle/>{body}</xdr:txBody></xdr:sp><xdr:clientData/></xdr:oneCellAnchor>"#
+            )
+        };
+        let body = r#"<a:p><a:r><a:rPr lang="en-GB" sz="1400" b="1"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:latin typeface="Arial"/></a:rPr><a:t>Read &amp; sign</a:t></a:r><a:br><a:rPr lang="en-GB"/></a:br><a:r><a:t>below</a:t></a:r></a:p><a:p><a:r><a:rPr lang="en-GB" i="1"/><a:t>Thanks</a:t></a:r></a:p>"#;
+        let yellow = r#"<a:solidFill><a:srgbClr val="FFFF00"/></a:solidFill>"#;
+        let shown = shape("", yellow, body);
+        let unfilled = shape("", "<a:noFill/>", r#"<a:p><a:r><a:t>Plain</a:t></a:r></a:p>"#);
+        let hidden = shape(r#" hidden="1""#, yellow, body);
+        let empty = shape("", yellow, r#"<a:p><a:endParaRPr lang="en-GB"/></a:p>"#);
+        let drawing = format!(r#"<xdr:wsDr xmlns:xdr="x" xmlns:a="a">{shown}{hidden}{empty}{unfilled}</xdr:wsDr>"#);
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let parts: Vec<(&str, String)> = vec![
+            ("xl/workbook.xml", workbook_xml(&[("Form", "rId1")])),
+            ("xl/_rels/workbook.xml.rels", workbook_rels(&[("rId1", "worksheets/sheet1.xml")])),
+            ("xl/worksheets/sheet1.xml", sheet_xml("rId1")),
+            ("xl/worksheets/_rels/sheet1.xml.rels", workbook_rels(&[("rId1", "../drawings/drawing1.xml")])),
+            ("xl/drawings/drawing1.xml", drawing),
+        ];
+        for (name, data) in parts {
+            z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(data.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+        let boxes = read_text_boxes(path.to_str().unwrap(), &[]);
+        assert_eq!(boxes.len(), 2, "the hidden and the empty boxes are left out: {boxes:?}");
+        let (sheet, b) = &boxes[0];
+        assert_eq!(sheet, "Form");
+        assert_eq!(b.anchor, (1, 2));
+        assert_eq!(b.offset_px, (10.0, 5.0));
+        assert_eq!((b.width_px, b.height_px), (200.0, 50.0));
+        assert_eq!(b.fill, crate::style::Rgb::from_hex("FFFF00"));
+        assert_eq!(b.insets_px, (0.0, 2.0, 9.6, 4.8));
+        assert_eq!(b.paragraphs.len(), 2);
+        let first = &b.paragraphs[0];
+        let texts: Vec<&str> = first.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["Read & sign", "\n", "below"]);
+        let font = first[0].font.as_ref().unwrap();
+        assert!(font.bold && !font.italic);
+        assert_eq!(font.size, Some(14.0));
+        assert_eq!(font.family.as_deref(), Some("Arial"));
+        assert_eq!(font.color, crate::style::Rgb::from_hex("FF0000"));
+        assert!(first[2].font.is_none());
+        assert!(b.paragraphs[1][0].font.as_ref().unwrap().italic);
+        assert_eq!(boxes[1].1.fill, None, "the black outline isn't the fill");
     }
 
     fn workbook_xml(sheets: &[(&str, &str)]) -> String {

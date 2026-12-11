@@ -718,6 +718,11 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
             sheet.pictures.push(picture);
         }
     }
+    for (owner, text_box) in super::read_text_boxes(path, &sheets) {
+        if let Some(sheet) = sheets.iter_mut().find(|s| s.name == owner) {
+            sheet.text_boxes.push(text_box);
+        }
+    }
     for (owner, rule) in super::read_cond_rules_detailed(path).0 {
         if let Some(sheet) = sheets.iter_mut().find(|s| s.name == owner) {
             sheet.cond_rules.push(rule);
