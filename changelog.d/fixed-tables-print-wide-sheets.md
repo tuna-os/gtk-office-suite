@@ -1,0 +1,1 @@
+- Tables: a sheet wider than the paper prints and exports to PDF down, then across, as Calc prints it. Each run of columns that fits across the page starts on a page of its own; before, the columns past the right margin ran off the paper and were lost (#2839).

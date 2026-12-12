@@ -116,20 +116,11 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
     };
     let scale = print_scale(sheet);
     let (rows, cols) = printed_rows_cols(sheet, range);
-    let widths: Vec<String> = cols
-        .iter()
-        .map(|&c| typst_pt(sheet.col_width(c) * PT_PER_PX * scale))
-        .collect();
     out.push_str(&format!(
-        "#set text(size: {})\n#set table(inset: {})\n#table(\n  columns: ({},),\n",
+        "#set text(size: {})\n#set table(inset: {})\n",
         typst_pt(sheet.default_font_size * scale),
         typst_pt(5.0 * scale),
-        widths.join(", "),
     ));
-    let row_cells = |r: usize| {
-        let cells: Vec<String> = cols.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
-        format!("[{}],", cells.join("], ["))
-    };
     // Print title rows (#2922) repeat at the top of every page, as a
     // repeating table header: in their place when the printed rows hold
     // them (Typst repeats a header from where it stands onwards), or
@@ -138,23 +129,49 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
         .print_title_rows
         .map(|(t0, t1)| (t0..=t1).filter(|&r| !sheet.is_row_hidden(r)).collect())
         .unwrap_or_default();
-    let header = |rows: &[usize]| format!("  table.header(repeat: true,\n{}  ),\n", rows.iter().map(|&r| format!("    {}\n", row_cells(r))).collect::<String>());
     let in_place = !titles.is_empty() && titles.iter().all(|t| rows.contains(t));
-    if !in_place && !titles.is_empty() && titles.iter().all(|&t| t < range.0) {
-        out.push_str(&header(&titles));
-    }
-    for &r in &rows {
-        if in_place && titles.contains(&r) {
-            if r == titles[0] {
-                out.push_str(&header(&titles));
-            }
+    let above = !in_place && !titles.is_empty() && titles.iter().all(|&t| t < range.0);
+    // Down, then across, as Calc prints (#2839): each run of columns the
+    // page model fits across a page is a table of its own, starting on a
+    // new page, and Typst flows its rows down the pages. One table for the
+    // whole range would run off the right edge of the paper and lose every
+    // column past it.
+    let mut first = true;
+    for (col_start, col_end) in crate::paginate::column_runs(sheet) {
+        let run: Vec<usize> = cols.iter().copied().filter(|c| (col_start..=col_end).contains(c)).collect();
+        if run.is_empty() {
             continue;
         }
-        out.push_str("  ");
-        out.push_str(&row_cells(r));
-        out.push('\n');
+        if !first {
+            out.push_str("#pagebreak()\n");
+        }
+        first = false;
+        let row_cells = |r: usize| {
+            let cells: Vec<String> = run.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
+            format!("[{}],", cells.join("], ["))
+        };
+        let header = |rows: &[usize]| format!("  table.header(repeat: true,\n{}  ),\n", rows.iter().map(|&r| format!("    {}\n", row_cells(r))).collect::<String>());
+        let widths: Vec<String> = run
+            .iter()
+            .map(|&c| typst_pt(sheet.col_width(c) * PT_PER_PX * scale))
+            .collect();
+        out.push_str(&format!("#table(\n  columns: ({},),\n", widths.join(", ")));
+        if above {
+            out.push_str(&header(&titles));
+        }
+        for &r in &rows {
+            if in_place && titles.contains(&r) {
+                if r == titles[0] {
+                    out.push_str(&header(&titles));
+                }
+                continue;
+            }
+            out.push_str("  ");
+            out.push_str(&row_cells(r));
+            out.push('\n');
+        }
+        out.push_str(")\n");
     }
-    out.push_str(")\n");
     out
 }
 
@@ -470,6 +487,7 @@ mod tests {
         assert!(scale < 0.62, "fit, not the stored scale: {scale}");
         let out = to_typst_for_sheet(&e, &sheet);
         assert!(out.contains(&format!("columns: ({},", typst_pt(400.0 * 0.75 * scale))), "{out}");
+        assert_eq!(out.matches("#table(").count(), 1, "the columns fill one page across: {out}");
     }
 
     #[test]
@@ -491,5 +509,45 @@ mod tests {
         let pdf = suite_export::compile_pdf(&to_typst_for_sheet(&TablesEngine::new(1, 1).unwrap(), &empty))
             .expect("empty sheet compiles");
         assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    /// A sheet wider than the paper prints down, then across (#2839): each
+    /// run of columns that fits across the page is a table starting on a
+    /// page of its own, and every column prints once. Eight 200 px columns
+    /// on A4 portrait with 1 in margins (about 602 px across) fit three to
+    /// a page.
+    #[test]
+    fn a_sheet_wider_than_the_page_prints_its_columns_down_then_across() {
+        let mut e = TablesEngine::new(3, 8).unwrap();
+        for r in 0..3 {
+            for c in 0..8 {
+                e.set_cell_text(r, c, &format!("{}", (r + 1) * 10 + c + 1)).unwrap();
+            }
+        }
+        let mut sheet = SheetModel::new("S", 30, 10, 0);
+        sheet.sync_from_engine(&e);
+        sheet.col_widths[..8].fill(200.0);
+        assert_eq!(crate::paginate::column_runs(&sheet), vec![(0, 2), (3, 5), (6, 7)]);
+        let out = to_typst_for_sheet(&e, &sheet);
+        assert_eq!(out.matches("#table(").count(), 3, "{out}");
+        assert_eq!(out.matches("#pagebreak()").count(), 2, "{out}");
+        assert!(out.contains("columns: (150pt, 150pt, 150pt,)"), "{out}");
+        assert!(out.contains("columns: (150pt, 150pt,)"), "{out}");
+        assert!(out.contains("[11], [12], [13],\n  [21], [22], [23],"), "first run, down the rows: {out}");
+        assert!(out.contains("[14], [15], [16],"), "{out}");
+        assert!(out.contains("[37], [38],\n)"), "last run: {out}");
+        for v in (1..=3).flat_map(|r| (1..=8).map(move |c| r * 10 + c)) {
+            assert_eq!(out.matches(&format!("[{v}]")).count(), 1, "{v} prints once: {out}");
+        }
+        let pdf = suite_export::compile_pdf(&out).expect("the column runs compile");
+        assert_eq!(pdf_page_count(&pdf), 3, "a page per column run");
+    }
+
+    /// The number of pages in a PDF Typst wrote.
+    fn pdf_page_count(pdf: &[u8]) -> usize {
+        let marker = b"/Type/Page";
+        pdf.windows(marker.len() + 1)
+            .filter(|w| w.starts_with(marker) && w[marker.len()] != b's')
+            .count()
     }
 }
