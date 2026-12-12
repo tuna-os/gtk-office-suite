@@ -37,7 +37,7 @@ pub use condrules::read_cond_rules_from_xlsx;
 pub use condrules::{read_cond_rules_detailed, CondRuleIssue};
 pub use load::{is_delimited_text, load_file_into_engine, load_ods_workbook, load_workbook, load_xls_workbook,
     load_xlsx_workbook, load_xlsx_workbook_with_report};
-pub use props::{first_printed_sheet, opening_sheet, read_sheet_props_from_ods, read_sheet_props_from_xlsx, SheetXlsxProps};
+pub use props::{first_printed_sheet, opening_sheet, read_sheet_props_from_ods, read_sheet_props_from_xlsx, set_digit_width_measurer, DigitMeasurer, SheetXlsxProps};
 pub use save::{
     save_sheets_to_xlsx, save_sheets_to_xlsx_bytes, save_sheets_to_xlsx_with_engine,
     save_sheets_to_xlsx_with_opaque,
