@@ -34,7 +34,9 @@ use crate::{
     prelude::*,
     session::Member,
     spawn_tokio,
-    utils::matrix::{MediaMessage, raw_eq, timestamp_to_date},
+    utils::matrix::{
+        MediaMessage, failed_message::should_show_failed_message, raw_eq, timestamp_to_date,
+    },
 };
 
 /// What a bridge's event adds to another event.
@@ -762,16 +764,34 @@ impl Event {
     }
 
     /// Whether this event is kept out of the visible timeline: bridges'
-    /// annotations of other events, and events bridges exclude.
+    /// annotations of other events, events bridges exclude, and unparseable
+    /// events that are not displayable room messages.
     pub(crate) fn is_hidden_in_timeline(&self) -> bool {
         let item = self.item();
-        if let TimelineItemContent::MsgLike(msg_like) = item.content()
-            && let MsgLikeKind::Other(other) = &msg_like.kind
-        {
-            let event_type = other.event_type().to_string();
-            if event_type == TRANSCRIPTION_EVENT_TYPE || event_type == VIEW_LIMITED_EVENT_TYPE {
+        match item.content() {
+            TimelineItemContent::MsgLike(msg_like) => {
+                if let MsgLikeKind::Other(other) = &msg_like.kind {
+                    let event_type = other.event_type().to_string();
+                    if event_type == TRANSCRIPTION_EVENT_TYPE
+                        || event_type == VIEW_LIMITED_EVENT_TYPE
+                    {
+                        return true;
+                    }
+                }
+            }
+            TimelineItemContent::FailedToParseMessageLike { event_type, .. } => {
+                if !should_show_failed_message(
+                    event_type,
+                    self.raw().as_ref(),
+                    self.timeline().is_thread(),
+                ) {
+                    return true;
+                }
+            }
+            TimelineItemContent::FailedToParseState { .. } => {
                 return true;
             }
+            _ => {}
         }
         self.is_excluded_from_timeline()
     }
