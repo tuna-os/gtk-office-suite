@@ -172,6 +172,10 @@ fn write_body_pr<W: std::io::Write>(writer: &mut Writer<W>, body: &TextBody) -> 
     if body.anchor != Anchor::Top || body.placeholder.is_some() {
         b.push_attribute(("anchor", body.anchor.to_drawingml()));
     }
+    // Placeholders can inherit an enabled setting from their layout/master.
+    if body.space_at_edges || body.placeholder.is_some() {
+        b.push_attribute(("spcFirstLastPara", if body.space_at_edges { "1" } else { "0" }));
+    }
     if let Some(cols) = body.columns {
         b.push_attribute(("numCol", cols.count.to_string().as_str()));
         if cols.gap > 0.0 {

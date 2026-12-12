@@ -225,6 +225,7 @@ impl ListStyle {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct BodyProps {
     anchor: Option<Anchor>,
+    space_at_edges: Option<bool>,
     /// lIns, tIns, rIns, bIns in EMU.
     ins: [Option<f64>; 4],
     /// `a:normAutofit` (Some) or `a:noAutofit`/`a:spAutoFit` (None), when
@@ -241,6 +242,11 @@ impl BodyProps {
         let num = |k: &str| b.attr(k).and_then(crate::engine::file_number);
         BodyProps {
             anchor: b.attr("anchor").and_then(Anchor::from_drawingml),
+            space_at_edges: match b.attr("spcFirstLastPara") {
+                Some("1" | "true") => Some(true),
+                Some("0" | "false") => Some(false),
+                _ => None,
+            },
             ins: [num("lIns"), num("tIns"), num("rIns"), num("bIns")],
             autofit: if let Some(n) = b.child("a:normAutofit") {
                 let frac = |k: &str| n.attr(k).and_then(crate::engine::file_number).map(|v| v / 100_000.0);
@@ -266,6 +272,9 @@ impl BodyProps {
         }
         if top.anchor.is_some() {
             self.anchor = top.anchor;
+        }
+        if top.space_at_edges.is_some() {
+            self.space_at_edges = top.space_at_edges;
         }
         if top.autofit.is_some() {
             self.autofit = top.autofit;
@@ -385,6 +394,7 @@ pub(crate) struct SpText {
     /// defaults under its own properties.
     pub runs: Vec<RunProps>,
     pub anchor: Anchor,
+    pub space_at_edges: bool,
     pub insets: Option<Insets>,
     pub columns: Option<super::text_body::Columns>,
     pub autofit: Option<Autofit>,
@@ -397,6 +407,7 @@ impl SpText {
         TextBody {
             paras: line_paras.iter().map(|&p| self.paras.get(p).cloned().unwrap_or_default()).collect(),
             anchor: self.anchor,
+            space_at_edges: self.space_at_edges,
             insets: self.insets,
             columns: self.columns,
             autofit: self.autofit,
@@ -477,6 +488,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
     let emu = |v: f64| v * scale.x;
     let mut out = SpText {
         anchor: body.anchor.unwrap_or_default(),
+        space_at_edges: body.space_at_edges.unwrap_or_default(),
         // A plain `a:normAutofit` (the slide's, or inherited) says "shrink
         // if needed": the canvas measures the fit, so a box whose text
         // overflows shrinks as PowerPoint and Impress shrink it, whether or

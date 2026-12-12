@@ -8,8 +8,8 @@
 //! marker, and the anchor needs the block's height before anything is drawn.
 
 use crate::canvas::set_styled_text;
-use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
-use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, Run, TextBody};
+use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs, ParaGeometry};
+use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, ParaStyle, Run, TextBody};
 use gtk4::{cairo, pango};
 
 /// A layout for slide text on `cr`, its glyphs at their fractional
@@ -196,6 +196,28 @@ fn first_line_size_px(
     }
 }
 
+fn paragraph_layout(
+    cr: &cairo::Context,
+    desc: &pango::FontDescription,
+    g: &ParaGeometry,
+    st: &ParaStyle,
+    scale: f64,
+) -> pango::Layout {
+    let layout = text_layout(cr);
+    layout.set_font_description(Some(desc));
+    layout.set_width((g.text_width * pango::SCALE as f64) as i32);
+    layout.set_wrap(pango::WrapMode::WordChar);
+    layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
+    set_default_tabs(&layout, st.tab_interval() * scale);
+    match st.align {
+        ParaAlign::Left => layout.set_alignment(pango::Alignment::Left),
+        ParaAlign::Center => layout.set_alignment(pango::Alignment::Center),
+        ParaAlign::Right => layout.set_alignment(pango::Alignment::Right),
+        ParaAlign::Justify => layout.set_justify(true),
+    }
+    layout
+}
+
 #[allow(clippy::too_many_arguments)]
 fn place_inner(
     cr: &cairo::Context,
@@ -247,24 +269,13 @@ fn place_inner(
     for (i, (para, st)) in paras.iter().zip(&styles).enumerate() {
         let para_text: String = para.iter().map(|r| r.text.as_str()).collect();
         let g = st.geometry(inner_w, scale, marks[i].is_some());
-        let layout = text_layout(cr);
-        layout.set_font_description(Some(desc));
-        layout.set_width((g.text_width * pango::SCALE as f64) as i32);
-        layout.set_wrap(pango::WrapMode::WordChar);
-        layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        set_default_tabs(&layout, st.tab_interval() * scale);
+        let layout = paragraph_layout(cr, desc, &g, st, scale);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {
             Some(decks_core::engine::Spacing::Lines(f)) => Some(f),
             _ => None,
         };
-        match st.align {
-            ParaAlign::Left => layout.set_alignment(pango::Alignment::Left),
-            ParaAlign::Center => layout.set_alignment(pango::Alignment::Center),
-            ParaAlign::Right => layout.set_alignment(pango::Alignment::Right),
-            ParaAlign::Justify => layout.set_justify(true),
-        }
         // An empty paragraph still has its runs' height: give it a space,
         // in the run its break was written in.
         if para_text.is_empty() {
@@ -350,9 +361,9 @@ fn place_inner(
             let baseline = whole - (single - single_base);
             (baseline - ascent, whole)
         };
-        // Space above the first paragraph is not drawn: the inset is the
-        // box's top margin, as PowerPoint lays it out.
-        if i > 0 {
+        // Slide paragraphs reserve outer spacing only if the body opts in.
+        // The first inset is otherwise the text block's top margin.
+        if i > 0 || body.space_at_edges {
             y += st.space_before.resolve(line_h / scale) * scale;
         }
         // The marker takes the first run's font, size and colour unless it
@@ -404,7 +415,10 @@ fn place_inner(
             m
         });
         placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
-        y += h + st.space_after.resolve(line_h / scale) * scale;
+        y += h;
+        if i + 1 < paras.len() || body.space_at_edges || pitch == Pitch::Font {
+            y += st.space_after.resolve(line_h / scale) * scale;
+        }
     }
     let content_h = y.max(tallest);
     let dy = body.anchor.offset(inner_h, content_h);
@@ -585,7 +599,7 @@ pub fn offset_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use decks_core::engine::{Anchor, Bullet, ParaStyle, RunStyle};
+    use decks_core::engine::{Anchor, Bullet, RunStyle};
 
     fn ctx() -> cairo::Context {
         let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 400, 400).unwrap();
@@ -883,6 +897,28 @@ mod tests {
         // A 12 px line is 14.4 tall, its baseline 12 down.
         let baseline = placed[0].y + placed[0].layout.baseline() as f64 / pango::SCALE as f64;
         assert!((baseline - ((200.0 - 14.4) / 2.0 + 12.0)).abs() < 1e-6, "{baseline}");
+    }
+
+    #[test]
+    fn paragraph_spacing_at_the_edges_only_moves_centred_text_when_enabled() {
+        use decks_core::engine::Spacing;
+        let text = "First heading\nSecond heading";
+        let mut body = TextBody { anchor: Anchor::Middle, ..Default::default() };
+        let rect = (0.0, 0.0, 300.0, 200.0);
+        let positions = |body: &TextBody| {
+            let placed = place(&ctx(), text, &runs(text), body, rect, 1.0, &desc());
+            (placed[0].y, placed[1].y)
+        };
+        let (first, second) = positions(&body);
+        body.paras = vec![
+            ParaStyle { space_before: Spacing::Units(10.0), space_after: Spacing::Units(12.0), ..Default::default() },
+            ParaStyle { space_after: Spacing::Units(30.0), ..Default::default() },
+        ];
+        let (a, b) = positions(&body);
+        assert!((a - (first - 6.0)).abs() < 1e-6 && (b - (second + 6.0)).abs() < 1e-6, "only the inner gap: {a}, {b}");
+        body.space_at_edges = true;
+        let (c, d) = positions(&body);
+        assert!((c - (a - 10.0)).abs() < 1e-6 && (d - (b - 10.0)).abs() < 1e-6, "outer spacing shifts the block: {c}, {d}");
     }
 
     #[test]

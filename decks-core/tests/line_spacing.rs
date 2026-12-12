@@ -83,3 +83,23 @@ fn no_stated_spacing_writes_none() {
     write_pptx(path.to_str().unwrap(), &d).unwrap();
     assert_eq!(line_spacing(&read_pptx(path.to_str().unwrap()).unwrap()), [None; 2]);
 }
+
+#[test]
+fn pptx_preserves_the_outer_spacing_flag_and_the_paragraph_spacing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("outer-spacing.pptx");
+    let path = path.to_str().unwrap();
+    for space_at_edges in [false, true] {
+        let mut d = deck(Spacing::Lines(0.9));
+        let SlideObject::TextBox { body, .. } = &mut d.slides[0].objects[0] else { unreachable!() };
+        body.space_at_edges = space_at_edges;
+        body.paras[0].space_before = Spacing::Lines(0.2);
+        body.paras[1].space_after = Spacing::Lines(0.35);
+        write_pptx(path, &d).unwrap();
+        let saved = read_pptx(path).unwrap();
+        let SlideObject::TextBox { body, .. } = &saved.slides[0].objects[0] else { panic!("expected slide text") };
+        assert_eq!(body.space_at_edges, space_at_edges);
+        assert_eq!(body.paras[0].space_before, Spacing::Lines(0.2));
+        assert_eq!(body.paras[1].space_after, Spacing::Lines(0.35));
+    }
+}

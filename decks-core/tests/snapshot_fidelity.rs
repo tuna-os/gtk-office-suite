@@ -1527,11 +1527,7 @@ fn paragraph_styles_survive_a_snapshot() {
         anchor: Anchor::Middle,
         insets: Some(Insets { left: 12.0, top: 6.0, right: 12.0, bottom: 6.0 }),
         autofit: Some(decks_core::engine::Autofit { font_scale: 0.625, line_reduction: 0.2 }),
-        placeholder: None,
-        placeholder_key: None,
-        frame: None,
-        columns: None,
-        text_factor: Default::default(),
+        ..Default::default()
     };
     let deck = deck_of(vec![slide_of(
         vec![SlideObject::TextBox {

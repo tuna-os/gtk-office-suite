@@ -418,6 +418,10 @@ impl std::fmt::Debug for FileTextFactor {
 pub struct TextBody {
     pub paras: Vec<ParaStyle>,
     pub anchor: Anchor,
+    /// PowerPoint's `spcFirstLastPara`: also apply paragraph spacing at
+    /// the top and bottom of the text block, not just between paragraphs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub space_at_edges: bool,
     /// `None`: the canvas's default inset.
     pub insets: Option<Insets>,
     /// `Some` when the box shrinks text on overflow.
@@ -472,6 +476,7 @@ impl TextBody {
     pub fn is_plain(&self) -> bool {
         self.anchor == Anchor::Top
             && self.insets.is_none()
+            && !self.space_at_edges
             && self.autofit.is_none()
             && self.columns.is_none()
             && self.paras.iter().all(|p| *p == ParaStyle::default())
