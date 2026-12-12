@@ -1070,10 +1070,40 @@ mod imp {
                 return;
             }
 
-            if let Err(failure) =
+            // The network keeps the text but drops formatting it doesn't
+            // support; say so once the message is sent.
+            let formatted = match &content.msgtype {
+                MessageType::Text(message) => message.formatted.as_ref(),
+                MessageType::Emote(message) => message.formatted.as_ref(),
+                MessageType::Notice(message) => message.formatted.as_ref(),
+                _ => None,
+            };
+            let drops_formatting = formatted.is_some_and(|formatted| {
+                !features
+                    .as_ref()
+                    .unsupported_formatting(&formatted.body)
+                    .is_empty()
+            });
+
+            let result =
                 outgoing_content::send_message(&timeline, content, composer_state.related_to())
-                    .await
-            {
+                    .await;
+            if result.is_ok() && drops_formatting {
+                let network = room
+                    .bridge()
+                    .map(|bridge| bridge.network_name())
+                    .unwrap_or_default();
+                toast!(
+                    self.obj(),
+                    crate::gettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}', this
+                        // is a variable name.
+                        "Some formatting won’t show on {network}",
+                        &[("network", &network)],
+                    )
+                );
+            }
+            if let Err(failure) = result {
                 let message = match failure {
                     SendFailure::Reply => gettext("Could not send reply"),
                     SendFailure::Edit => gettext("Could not send edit"),
