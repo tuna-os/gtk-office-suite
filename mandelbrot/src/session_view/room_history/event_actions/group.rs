@@ -986,8 +986,6 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
     }
 }
 
-/// How long ago `event` was sent.
-
 /// A popover offering only the reactions in `allowed`, for a bridged network
 /// that accepts no others.
 fn allowed_reactions_popover(allowed: &[String]) -> gtk::Popover {

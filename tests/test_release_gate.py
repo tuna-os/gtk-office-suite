@@ -6,6 +6,7 @@ Tests build a minimal fake flatpak/ tree in a temp dir and assert the
 contract checks fire — no real Flatpak build needed.
 """
 
+import configparser
 import json
 import os
 import re
@@ -418,3 +419,59 @@ def test_lifafa_and_mandelbrot_icons_have_one_source_of_truth():
         for other in others:
             assert (repo / other).read_bytes() == (repo / source).read_bytes(), (
                 f"{other} differs from {source}; copy {source} over it")
+
+
+def test_office_and_mandelbrot_metainfo_align_provides_licence_and_branding():
+    """Letters, Tables, Decks and Mandelbrot share canonical SPDX licence
+    spelling, desktop-matched <provides> mediatypes, light/dark <branding>,
+    OARS content rating and AppStream 1.0 <developer id="org.tunaos"> (#2842)."""
+    repo = Path(__file__).resolve().parents[1]
+    apps = [
+        (
+            "flatpak/org.tunaos.letters.desktop",
+            "flatpak/org.tunaos.letters.metainfo.xml",
+        ),
+        (
+            "flatpak/org.tunaos.tables.desktop",
+            "flatpak/org.tunaos.tables.metainfo.xml",
+        ),
+        (
+            "flatpak/org.tunaos.decks.desktop",
+            "flatpak/org.tunaos.decks.metainfo.xml",
+        ),
+        (
+            "mandelbrot/data/org.tunaos.mandelbrot.desktop.in.in",
+            "mandelbrot/data/org.tunaos.mandelbrot.metainfo.xml.in.in",
+        ),
+    ]
+    for desktop_rel, meta_rel in apps:
+        desktop = configparser.ConfigParser(interpolation=None, strict=False)
+        desktop.read_string((repo / desktop_rel).read_text())
+        desktop_types = {
+            m for m in desktop["Desktop Entry"].get("MimeType", "").split(";") if m
+        }
+        assert desktop_types, f"{desktop_rel} has no MimeType"
+
+        root = ET.fromstring((repo / meta_rel).read_text())
+        assert root.findtext("project_license") == "GPL-3.0-or-later", meta_rel
+        assert root.findtext("metadata_license") == "CC0-1.0", meta_rel
+        provided = {node.text for node in root.findall("provides/mediatype")}
+        assert provided == desktop_types, f"{meta_rel}: provides {provided} != {desktop_types}"
+        schemes = {
+            c.get("scheme_preference")
+            for c in root.findall("branding/color[@type='primary']")
+        }
+        assert {"light", "dark"} <= schemes, f"{meta_rel}: missing light/dark branding"
+        oars = root.find("content_rating")
+        assert oars is not None and oars.get("type") == "oars-1.1", meta_rel
+        assert root.find("developer_name") is None, f"{meta_rel}: deprecated <developer_name>"
+        dev = root.find("developer")
+        assert dev is not None and dev.get("id") == "org.tunaos", meta_rel
+        assert (dev.findtext("name") or "").strip() == "TunaOS", (
+            f"{meta_rel}: developer name must be TunaOS (#2842)")
+        # Mandelbrot credits Fractal in its description instead of pointing
+        # users at Fractal's donation, translation and contact pages (#2842).
+        for kind in ("donation", "translate", "contact"):
+            for url in root.findall(f"url[@type='{kind}']"):
+                assert "gnome.org" not in (url.text or ""), (
+                    f"{meta_rel}: {kind} URL points at upstream: {url.text}")

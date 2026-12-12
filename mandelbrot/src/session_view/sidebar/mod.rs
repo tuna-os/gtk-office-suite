@@ -25,7 +25,8 @@ use crate::{
     prelude::*,
     session::{
         CryptoIdentityState, RecoveryBannerAction, RecoveryState, Room, RoomCategory, Session,
-        SessionVerificationState, SidebarListModel, SidebarSection, SidebarSpaceList, TargetRoomCategory, User, banner_action,
+        SessionVerificationState, SidebarListModel, SidebarSection, SidebarSpaceList,
+        TargetRoomCategory, User, banner_action,
     },
     utils::{BoundObjectWeakRef, FixedSelection},
 };

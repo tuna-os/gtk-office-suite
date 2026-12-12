@@ -849,43 +849,50 @@ impl ProvisioningClient {
         })
     }
 
-    /// A client for a bridge served on the same host as the user's
-    /// homeserver (any port), authenticating with the access token. The
-    /// bridge checks it with the homeserver (`provisioning.allow_matrix_auth`).
+    /// A client for a bridge served under the user's homeserver's own
+    /// origin (same scheme, host and port, as behind the homeserver's
+    /// reverse proxy), authenticating with the access token, which that
+    /// origin already receives. The bridge checks it with the homeserver
+    /// (`provisioning.allow_matrix_auth`).
     ///
-    /// Use this when the homeserver isn't reachable over federation from the
-    /// bridge (a LAN-only server), where OpenID tokens can't be verified.
-    /// Fails unless `endpoint`'s host is `homeserver`'s host, so the token
-    /// never leaves the homeserver's machine.
-    pub fn same_host(
+    /// Fails unless `endpoint` has `homeserver`'s exact origin: another
+    /// service on the same host but another port never gets the token.
+    pub fn same_origin(
         http: reqwest::Client,
         endpoint: &str,
         homeserver: &Url,
         user_id: &UserId,
         access_token: impl Into<String>,
     ) -> Result<Self> {
-        let mut client = Self::new(http, endpoint, user_id, "")?;
-        let same = client
-            .base
-            .host_str()
-            .zip(homeserver.host_str())
-            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
-        if !same {
+        if !Self::is_same_origin(endpoint, homeserver) {
             return Err(crate::Error::InvalidEndpoint(
-                "the bridge is not on the homeserver's host".to_owned(),
+                "the bridge is not at the homeserver's address".to_owned(),
             ));
         }
+        Self::with_access_token(http, endpoint, user_id, access_token)
+    }
+
+    /// A client for a bridge the user chose to trust with their access
+    /// token, for when the bridge can't check OpenID tokens (a homeserver
+    /// that isn't reachable over federation, like a LAN-only one).
+    ///
+    /// Only call this after the user agreed for this bridge: the bridge
+    /// receives a token with full access to the account.
+    pub fn with_access_token(
+        http: reqwest::Client,
+        endpoint: &str,
+        user_id: &UserId,
+        access_token: impl Into<String>,
+    ) -> Result<Self> {
+        let mut client = Self::new(http, endpoint, user_id, "")?;
         client.auth = Auth::AccessToken(access_token.into());
         Ok(client)
     }
 
-    /// Whether `endpoint` is on the same host as `homeserver`.
-    pub fn is_same_host(endpoint: &str, homeserver: &Url) -> bool {
-        endpoint::validate(endpoint)
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
-            .zip(homeserver.host_str())
-            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+    /// Whether `endpoint` has `homeserver`'s origin: the same scheme, host
+    /// and port.
+    pub fn is_same_origin(endpoint: &str, homeserver: &Url) -> bool {
+        endpoint::validate(endpoint).is_ok_and(|url| url.origin() == homeserver.origin())
     }
 
     /// The resolved `…/_matrix/provision` base URL.
@@ -1399,37 +1406,39 @@ mod tests {
     }
 
     #[test]
-    fn same_host_client_requires_the_homeserver_host() {
+    fn same_origin_client_requires_the_homeserver_origin() {
         crate::init_test_tls();
         let user = ruma::user_id!("@alice:example.org");
         let hs = Url::parse("https://matrix.example.org/").unwrap();
-        assert!(
-            ProvisioningClient::same_host(
-                http_client(),
-                "https://matrix.example.org/whatsapp",
-                &hs,
-                user,
-                "t"
-            )
-            .is_ok()
-        );
-        assert!(
-            ProvisioningClient::same_host(
-                http_client(),
-                "https://bridge.evil.example",
-                &hs,
-                user,
-                "t"
-            )
-            .is_err()
-        );
-        assert!(ProvisioningClient::is_same_host(
-            "https://MATRIX.example.org:29318",
+        let same_origin = |endpoint| {
+            ProvisioningClient::same_origin(http_client(), endpoint, &hs, user, "secret")
+        };
+        assert!(same_origin("https://matrix.example.org/whatsapp").is_ok());
+        assert!(same_origin("https://MATRIX.example.org:443/whatsapp").is_ok());
+        // The same host on another port, or over plain HTTP, is another
+        // service: it never gets the access token.
+        assert!(same_origin("https://matrix.example.org:29318").is_err());
+        assert!(same_origin("http://matrix.example.org").is_err());
+        assert!(same_origin("https://bridge.evil.example").is_err());
+        assert!(same_origin("https://example.org").is_err());
+
+        assert!(ProvisioningClient::is_same_origin(
+            "https://MATRIX.example.org/",
             &hs
         ));
-        assert!(!ProvisioningClient::is_same_host(
-            "https://example.org",
+        assert!(!ProvisioningClient::is_same_origin(
+            "https://matrix.example.org:29318",
             &hs
+        ));
+
+        let lan = Url::parse("http://127.0.0.1:8008/").unwrap();
+        assert!(ProvisioningClient::is_same_origin(
+            "http://127.0.0.1:8008/bridge",
+            &lan
+        ));
+        assert!(!ProvisioningClient::is_same_origin(
+            "http://127.0.0.1:29318",
+            &lan
         ));
     }
 
@@ -1737,7 +1746,12 @@ mod tests {
         }))
         .unwrap();
         let attachments = input.attachments.unwrap();
-        assert!(attachments[0].image_bytes().unwrap().starts_with(b"\x89PNG"));
+        assert!(
+            attachments[0]
+                .image_bytes()
+                .unwrap()
+                .starts_with(b"\x89PNG")
+        );
         assert_eq!(attachments[1].image_bytes(), None);
         assert_eq!(attachments[2].image_bytes(), None);
     }

@@ -202,6 +202,69 @@ class MagnifierFallbackTest(unittest.TestCase):
         self.assertEqual(lost, 0)
 
 
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class LineRescueTest(unittest.TestCase):
+    """A word both the page-wide pass and the magnifier's single-word read
+    miss gets one more read as a line at a larger scale (#2759:
+    tables/paginated's light "5" read as "s"). It only adds a match when
+    both renderings agree, so no budget moves."""
+
+    def setUp(self):
+        import compare
+        import compare_ocr
+
+        self.compare = compare
+        self.ocr = compare_ocr
+
+    def crops(self):
+        # The same crop on both sides, distinguishable to the fake readers.
+        ref = np.full((18, 45), 255, dtype=np.uint8)
+        ours = np.full((18, 45), 250, dtype=np.uint8)
+        return ref, ours
+
+    @staticmethod
+    def side(ref_text, ours_text):
+        def read(grey):
+            return ref_text if int(np.asarray(grey)[0, 0]) == 255 else ours_text
+
+        return read
+
+    def test_a_line_read_rescues_a_word_the_single_word_read_misreads(self):
+        from unittest import mock
+
+        ref, ours = self.crops()
+        with mock.patch.object(self.ocr, "ocr_crop_text", side_effect=self.side("r57c2", "rs7c2")), mock.patch.object(
+            self.ocr, "ocr_line_text", side_effect=self.side("r57c2", "r57c2")
+        ):
+            self.assertEqual(self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (0, 0, 10, 8)), "r57c2")
+
+    def test_a_line_read_still_needs_both_sides_to_agree(self):
+        from unittest import mock
+
+        ref, ours = self.crops()
+        with mock.patch.object(self.ocr, "ocr_crop_text", return_value=""), mock.patch.object(
+            self.ocr, "ocr_line_text", side_effect=self.side("r57c2", "rs7c2")
+        ):
+            self.assertIsNone(self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (0, 0, 10, 8)))
+
+    def test_a_single_word_agreement_skips_the_line_read(self):
+        from unittest import mock
+
+        ref, ours = self.crops()
+        with mock.patch.object(self.ocr, "ocr_crop_text", return_value="r57c2"), mock.patch.object(
+            self.ocr, "ocr_line_text"
+        ) as line:
+            self.assertEqual(self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (0, 0, 10, 8)), "r57c2")
+        line.assert_not_called()
+
+    def test_the_line_read_is_one_line_at_four_times(self):
+        from unittest import mock
+
+        img = Image.fromarray(np.full((4, 4), 255, dtype=np.uint8))
+        with mock.patch.object(self.ocr, "_ocr_crop_text", return_value="r57c2") as read:
+            self.assertEqual(self.ocr.ocr_line_text(img), "r57c2")
+        self.assertEqual(read.call_args.args[1:], ("6", self.ocr.RESCUE_LINE_K))
+
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class OpeningSheetPageTest(unittest.TestCase):
