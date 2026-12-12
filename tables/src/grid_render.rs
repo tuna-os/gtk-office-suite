@@ -594,6 +594,22 @@ pub fn restore_saved_view(state: &Rc<RefCell<crate::window::AppState>>, h: &gtk4
     v.set_value(y);
 }
 
+/// Scroll the active sheet to where its print starts
+/// (`sheet::print_origin_scroll`), for the captures the render lab scores
+/// against LibreOffice's print. The saved view is dropped, so a later draw
+/// does not scroll back to it.
+pub fn scroll_to_print_origin(state: &Rc<RefCell<crate::window::AppState>>, h: &gtk4::Adjustment, v: &gtk4::Adjustment) {
+    let (x, y) = {
+        let st = state.borrow();
+        let mut sheet = st.sheet_mut();
+        sheet.view_top_left = None;
+        tables_core::sheet::print_origin_scroll(&sheet)
+    };
+    use gtk4::prelude::AdjustmentExt;
+    h.set_value(x);
+    v.set_value(y);
+}
+
 #[allow(clippy::too_many_arguments)]
 #[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
 pub fn draw_grid(

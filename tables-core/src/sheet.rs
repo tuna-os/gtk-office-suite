@@ -487,6 +487,15 @@ pub fn scroll_to_top_left(row: usize, col: usize, sheet: &SheetModel) -> (f64, f
     (x.max(0.0), y.max(0.0))
 }
 
+/// The scroll offsets that start the scrolling pane where a print of the
+/// sheet starts: the print area's top-left, or A1 without one. A print
+/// cannot scroll, so a file saved scrolled (`<pane topLeftCell>`) prints
+/// from there all the same; the render lab compares against that print.
+pub fn print_origin_scroll(sheet: &SheetModel) -> (f64, f64) {
+    let (row, col) = sheet.print_area.map_or((0, 0), |(r, c, _, _)| (r, c));
+    scroll_to_top_left(row, col, sheet)
+}
+
 /// Screen x-coordinate of the left edge of `col`, in widget-local
 /// (scroll-adjusted) space — column analog of [[row_y]]: sums each
 /// preceding visible column's own width, hidden columns collapsing to
@@ -2546,6 +2555,22 @@ mod selection_tests {
         // A resize handle sits on the drawn edge, not the unscrolled one.
         assert_eq!(hit_col_divider(scrolled_left(&s) + COL_WIDTH, 5.0, sx, &s), Some(4));
         assert_eq!(hit_row_divider(5.0, scrolled_top(&s) + ROW_HEIGHT, sy, &s), Some(19));
+    }
+
+    /// A print starts at the print area, whatever view the file was saved
+    /// in; without a print area it starts at A1, above a frozen header
+    /// included (avian-influenza, #1332: saved at A1058 below three frozen
+    /// rows, printed from row 1).
+    #[test]
+    fn a_print_starts_at_the_print_area_or_else_at_a1() {
+        let mut s = SheetModel::new("p", 40, 10, 0);
+        s.frozen_rows = 3;
+        s.view_top_left = Some((30, 0));
+        assert_eq!(print_origin_scroll(&s), (0.0, 0.0));
+        s.frozen_rows = 1;
+        s.frozen_cols = 1;
+        s.print_area = Some((19, 4, 38, 8));
+        assert_eq!(print_origin_scroll(&s), (3.0 * COL_WIDTH, 18.0 * ROW_HEIGHT));
     }
 
     /// Arrowing past the bottom-right of the view scrolls just far enough to
