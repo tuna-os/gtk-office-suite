@@ -3,8 +3,11 @@ use std::{borrow::Cow, time::Duration};
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, prelude::*, subclass::prelude::*};
 use matrix_sdk::{Room as MatrixRoom, sync::Notification};
+use matrix_sdk_ui::notification_client::{
+    NotificationClient, NotificationEvent, NotificationProcessSetup, NotificationStatus,
+};
 use ruma::{
-    OwnedRoomId, RoomId, UserId,
+    EventId, OwnedRoomId, RoomId, UserId,
     api::client::device::get_device,
     events::{
         AnyMessageLikeEventContent, AnyStrippedStateEvent, AnySyncStateEvent, AnySyncTimelineEvent,
@@ -21,7 +24,7 @@ mod notifications_settings;
 pub(crate) use self::notifications_settings::{
     NotificationsGlobalSetting, NotificationsRoomSetting, NotificationsSettings,
 };
-use super::{IdentityVerification, Session, VerificationKey};
+use super::{IdentityVerification, Room, Session, VerificationKey};
 use crate::{
     Application, Window, gettext_f,
     intent::SessionIntent,
@@ -196,11 +199,50 @@ impl Notifications {
         Application::default().send_notification(Some(id), &notification);
     }
 
+    /// Whether the room is currently displayed in an active window for this
+    /// session.
+    fn is_room_currently_active(session_id: &str, room_id: &RoomId) -> bool {
+        let app = Application::default();
+        let window = app.active_window().and_downcast::<Window>();
+
+        window.is_some_and(|w| {
+            w.is_active()
+                && w.current_session_id().as_deref() == Some(session_id)
+                && w.session_view()
+                    .selected_room()
+                    .is_some_and(|r| r.room_id() == room_id)
+        })
+    }
+
+    /// Draw and track a resolved push notification.
+    fn present_resolved_notification(
+        &self,
+        session_id: &str,
+        resolved: ResolvedPushNotification,
+        icon: Option<&gdk::Texture>,
+    ) {
+        Self::send_notification(
+            &resolved.id,
+            &resolved.title,
+            &resolved.body,
+            session_id,
+            &resolved.intent,
+            icon,
+            resolved.accept_call_intent.as_ref(),
+        );
+
+        self.imp()
+            .push
+            .borrow_mut()
+            .entry(resolved.room_id)
+            .or_default()
+            .insert(resolved.id);
+    }
+
     /// Ask the system to show the given push notification, if applicable.
     ///
     /// The notification will not be shown if the application is active and the
     /// room of the event is displayed.
-    #[allow(clippy::too_many_lines)]
     pub(crate) async fn show_push(
         &self,
         matrix_notification: Notification,
@@ -215,20 +257,10 @@ impl Notifications {
             return;
         };
 
-        let app = Application::default();
-        let window = app.active_window().and_downcast::<Window>();
         let session_id = session.session_id();
         let room_id = matrix_room.room_id();
 
-        // Do not show notifications for the current room in the current session if the
-        // window is active.
-        if window.is_some_and(|w| {
-            w.is_active()
-                && w.current_session_id().as_deref() == Some(session_id)
-                && w.session_view()
-                    .selected_room()
-                    .is_some_and(|r| r.room_id() == room_id)
-        }) {
+        if Self::is_room_currently_active(session_id, room_id) {
             return;
         }
 
@@ -237,7 +269,7 @@ impl Notifications {
             .get_wait(room_id, Some(Duration::from_secs(10)))
             .await
         else {
-            warn!("Could not display notification for missing room {room_id}",);
+            warn!("Could not display notification for missing room {room_id}");
             return;
         };
 
@@ -259,7 +291,7 @@ impl Notifications {
             Ok(event) => event,
             Err(error) => {
                 warn!(
-                    "Could not display notification for unrecognized event in room {room_id}: {error}",
+                    "Could not display notification for unrecognized event in room {room_id}: {error}"
                 );
                 return;
             }
@@ -292,75 +324,127 @@ impl Notifications {
             },
         );
 
-        let (body, is_invite, is_call) =
-            // These are ordered by the likelihood of an event being of the type to reduce checking
-            // in the common case.
-            if let Some(body) =
-                message_notification_body(&event, &sender_name, !is_direct)
-            {
-                (body, false, false)
-            } else if let Some(body) =
-                incoming_call_notification_body(&event, &sender_name, is_direct)
-            {
-                (body, false, true)
-            } else if let Some(body) =
-                own_invite_notification_body(&event, &sender_name, session.user_id())
-            {
-                (body, true, false)
-            } else {
-                debug!("Received notification for event of unexpected type {event:?}",);
-                return;
-            };
-
-        let room_id = room.room_id().to_owned();
-        let event_id = event.event_id();
-
-        let room_uri = MatrixRoomIdUri {
-            id: room_id.clone().into(),
-            via: vec![],
-        };
-        let matrix_uri = if let Some(event_id) = event_id {
-            MatrixIdUri::Event(MatrixEventIdUri {
-                event_id: event_id.to_owned(),
-                room_uri,
-            })
-        } else {
-            MatrixIdUri::Room(room_uri)
+        let Some(resolved) = resolve_push_notification(PushNotificationInput {
+            session_id,
+            own_user_id: session.user_id(),
+            room_id: room.room_id(),
+            room_display_name: room.display_name(),
+            is_direct,
+            sender_name: &sender_name,
+            event: &event,
+            fallback_id: None,
+        }) else {
+            return;
         };
 
-        let id = if event_id.is_some() {
-            format!("{session_id}//{matrix_uri}")
-        } else {
-            let random_id = glib::uuid_string_random();
-            format!("{session_id}//{matrix_uri}//{random_id}")
-        };
-
-        let inhibit_image = is_invite && !session.global_account_data().invite_avatars_enabled();
+        let inhibit_image =
+            resolved.is_invite && !session.global_account_data().invite_avatars_enabled();
         let icon = room.avatar_data().as_notification_icon(inhibit_image).await;
 
-        let accept_call_intent = is_call.then(|| {
-            SessionIntent::ShowRoomCall(MatrixIdUri::Room(MatrixRoomIdUri {
-                id: room_id.clone().into(),
-                via: vec![],
-            }))
+        self.present_resolved_notification(session_id, resolved, icon.as_ref());
+    }
+
+    /// Resolve and show a notification for an incoming push `(room_id, event_id)`
+    /// through the SDK's `NotificationClient`.
+    pub(crate) async fn show_push_for_event(&self, room_id: &RoomId, event_id: &EventId) {
+        if !self.enabled() {
+            return;
+        }
+
+        let Some(session) = self.session() else {
+            return;
+        };
+
+        let session_id = session.session_id();
+        if Self::is_room_currently_active(session_id, room_id) {
+            return;
+        }
+
+        let client = session.client();
+        let process_setup = match session.sync_service() {
+            Some(sync_service) => NotificationProcessSetup::SingleProcess { sync_service },
+            None => NotificationProcessSetup::MultipleProcesses,
+        };
+        let owned_room_id = room_id.to_owned();
+        let owned_event_id = event_id.to_owned();
+
+        let handle = spawn_tokio!(async move {
+            let notification_client = NotificationClient::new(client, process_setup).await?;
+            notification_client
+                .get_notification(&owned_room_id, &owned_event_id)
+                .await
         });
 
-        Self::send_notification(
-            &id,
-            &room.display_name(),
-            &body,
-            session_id,
-            &SessionIntent::ShowMatrixId(matrix_uri),
-            icon.as_ref(),
-            accept_call_intent.as_ref(),
+        let status = match handle.await.expect("task was not aborted") {
+            Ok(status) => status,
+            Err(error) => {
+                warn!("Could not resolve push notification for {event_id} in {room_id}: {error}");
+                return;
+            }
+        };
+
+        let item = match status {
+            NotificationStatus::Event(item) => item,
+            NotificationStatus::EventFilteredOut => {
+                debug!("Push notification for {event_id} in {room_id} was filtered out");
+                return;
+            }
+            NotificationStatus::EventRedacted => {
+                debug!("Push notification for {event_id} in {room_id} was redacted");
+                return;
+            }
+            NotificationStatus::EventNotFound => {
+                warn!("Could not find event {event_id} in room {room_id} for push notification");
+                return;
+            }
+        };
+
+        let event = match item.event {
+            NotificationEvent::Timeline(event) => AnySyncOrStrippedTimelineEvent::Sync(event),
+            NotificationEvent::Invite(event) => AnySyncOrStrippedTimelineEvent::Stripped(
+                Box::new(AnyStrippedStateEvent::RoomMember(*event)),
+            ),
+        };
+
+        let sender_id = event.sender();
+        let sender_name = item.sender_display_name.as_deref().map_or_else(
+            || sender_id.localpart().to_owned(),
+            |name| {
+                if item.is_sender_name_ambiguous {
+                    format!("{name} ({sender_id})")
+                } else {
+                    name.to_owned()
+                }
+            },
         );
 
-        self.imp()
-            .push
-            .borrow_mut()
-            .entry(room_id)
-            .or_default()
-            .insert(id);
+        let room = session.room_list().get(room_id);
+        let room_display_name = room
+            .as_ref()
+            .map_or_else(|| item.room_computed_display_name, Room::display_name);
+
+        let Some(resolved) = resolve_push_notification(PushNotificationInput {
+            session_id,
+            own_user_id: session.user_id(),
+            room_id,
+            room_display_name,
+            is_direct: item.is_direct_message_room,
+            sender_name: &sender_name,
+            event: &event,
+            fallback_id: None,
+        }) else {
+            return;
+        };
+
+        let inhibit_image =
+            resolved.is_invite && !session.global_account_data().invite_avatars_enabled();
+        let icon = if let Some(room) = &room {
+            room.avatar_data().as_notification_icon(inhibit_image).await
+        } else {
+            None
+        };
+
+        self.present_resolved_notification(session_id, resolved, icon.as_ref());
     }
 
     /// Show a notification for the given in-room identity verification.
@@ -523,6 +607,109 @@ impl Default for Notifications {
     }
 }
 
+/// Input needed to resolve a push notification into displayable fields.
+#[derive(Debug)]
+pub(crate) struct PushNotificationInput<'a> {
+    pub(crate) session_id: &'a str,
+    pub(crate) own_user_id: &'a UserId,
+    pub(crate) room_id: &'a RoomId,
+    pub(crate) room_display_name: String,
+    pub(crate) is_direct: bool,
+    pub(crate) sender_name: &'a str,
+    pub(crate) event: &'a AnySyncOrStrippedTimelineEvent,
+    /// Fallback unique suffix used only when an event has no event ID (such as
+    /// a stripped invite event).
+    pub(crate) fallback_id: Option<&'a str>,
+}
+
+/// Plain data resolved from a Matrix notification event, ready to draw as a
+/// `gio::Notification`.
+#[derive(Debug)]
+pub(crate) struct ResolvedPushNotification {
+    pub(crate) id: String,
+    pub(crate) room_id: OwnedRoomId,
+    pub(crate) title: String,
+    pub(crate) body: String,
+    pub(crate) is_invite: bool,
+    pub(crate) intent: SessionIntent,
+    pub(crate) accept_call_intent: Option<SessionIntent>,
+}
+
+/// Resolve a Matrix notification event into plain notification fields.
+///
+/// Always derives the notification ID from the event ID when present, never
+/// from whether the event came from sync or `NotificationClient`, so duplicate
+/// deliveries replace each other cleanly.
+pub(crate) fn resolve_push_notification(
+    input: PushNotificationInput<'_>,
+) -> Option<ResolvedPushNotification> {
+    let (body, is_invite, is_call) =
+        // These are ordered by the likelihood of an event being of the type to reduce checking
+        // in the common case.
+        if let Some(body) =
+            message_notification_body(input.event, input.sender_name, !input.is_direct)
+        {
+            (body, false, false)
+        } else if let Some(body) =
+            incoming_call_notification_body(input.event, input.sender_name, input.is_direct)
+        {
+            (body, false, true)
+        } else if let Some(body) =
+            own_invite_notification_body(input.event, input.sender_name, input.own_user_id)
+        {
+            (body, true, false)
+        } else {
+            debug!(
+                "Received notification for event of unexpected type {:?}",
+                input.event
+            );
+            return None;
+        };
+
+    let room_id = input.room_id.to_owned();
+    let event_id = input.event.event_id();
+
+    let room_uri = MatrixRoomIdUri {
+        id: room_id.clone().into(),
+        via: vec![],
+    };
+    let matrix_uri = if let Some(event_id) = event_id {
+        MatrixIdUri::Event(MatrixEventIdUri {
+            event_id: event_id.to_owned(),
+            room_uri,
+        })
+    } else {
+        MatrixIdUri::Room(room_uri)
+    };
+
+    let session_id = input.session_id;
+    let id = if event_id.is_some() {
+        format!("{session_id}//{matrix_uri}")
+    } else if let Some(fallback_id) = input.fallback_id {
+        format!("{session_id}//{matrix_uri}//{fallback_id}")
+    } else {
+        let random_id = glib::uuid_string_random();
+        format!("{session_id}//{matrix_uri}//{random_id}")
+    };
+
+    let accept_call_intent = is_call.then(|| {
+        SessionIntent::ShowRoomCall(MatrixIdUri::Room(MatrixRoomIdUri {
+            id: room_id.clone().into(),
+            via: vec![],
+        }))
+    });
+
+    Some(ResolvedPushNotification {
+        id,
+        room_id,
+        title: input.room_display_name,
+        body,
+        is_invite,
+        intent: SessionIntent::ShowMatrixId(matrix_uri),
+        accept_call_intent,
+    })
+}
+
 /// Generate the notification body for the given event, if it is a message-like
 /// event.
 ///
@@ -578,6 +765,7 @@ pub(crate) fn message_notification_body(
             "{user} sent a sticker.",
             &[("user", sender_name)],
         )),
+        AnyMessageLikeEventContent::RoomEncrypted(_) => Some(gettext("New message")),
         _ => None,
     }
 }
@@ -676,5 +864,139 @@ pub(crate) fn incoming_call_notification_body(
             Some(body)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ruma::{
+        events::{AnyStrippedStateEvent, AnySyncTimelineEvent},
+        room_id,
+        serde::Raw,
+        user_id,
+    };
+    use serde_json::json;
+
+    use super::*;
+
+    fn sync_event(value: serde_json::Value) -> AnySyncOrStrippedTimelineEvent {
+        let raw: Raw<AnySyncTimelineEvent> = serde_json::from_value(value).unwrap();
+        AnySyncOrStrippedTimelineEvent::Sync(Box::new(raw.deserialize().unwrap()))
+    }
+
+    fn stripped_event(value: serde_json::Value) -> AnySyncOrStrippedTimelineEvent {
+        let raw: Raw<AnyStrippedStateEvent> = serde_json::from_value(value).unwrap();
+        AnySyncOrStrippedTimelineEvent::Stripped(Box::new(raw.deserialize().unwrap()))
+    }
+
+    #[test]
+    fn resolve_dm_and_group_messages_and_dedup_id() {
+        let event = sync_event(json!({
+            "event_id": "$ev1",
+            "origin_server_ts": 1000,
+            "sender": "@alice:example.org",
+            "type": "m.room.message",
+            "content": {
+                "msgtype": "m.text",
+                "body": "Hello there"
+            }
+        }));
+
+        let dm = resolve_push_notification(PushNotificationInput {
+            session_id: "sess1",
+            own_user_id: user_id!("@bob:example.org"),
+            room_id: room_id!("!room:example.org"),
+            room_display_name: "Alice".to_owned(),
+            is_direct: true,
+            sender_name: "Alice",
+            event: &event,
+            fallback_id: Some("unused"),
+        })
+        .expect("DM message should resolve");
+
+        assert_eq!(dm.title, "Alice");
+        assert_eq!(dm.body, "Hello there");
+        assert!(!dm.is_invite);
+        assert!(dm.accept_call_intent.is_none());
+        assert!(matches!(dm.intent, SessionIntent::ShowMatrixId(_)));
+
+        let group = resolve_push_notification(PushNotificationInput {
+            session_id: "sess1",
+            own_user_id: user_id!("@bob:example.org"),
+            room_id: room_id!("!room:example.org"),
+            room_display_name: "General".to_owned(),
+            is_direct: false,
+            sender_name: "Alice",
+            event: &event,
+            fallback_id: Some("other-source"),
+        })
+        .expect("group message should resolve");
+
+        assert_eq!(group.body, "Alice: Hello there");
+        // Both paths with the same session, room and event ID share the exact
+        // same GIO notification ID so duplicates replace rather than stack.
+        assert_eq!(dm.id, group.id);
+        assert!(dm.id.starts_with("sess1//matrix:"));
+    }
+
+    #[test]
+    fn resolve_undecrypted_message_shows_generic_body() {
+        let event = sync_event(json!({
+            "event_id": "$enc1",
+            "origin_server_ts": 1000,
+            "sender": "@alice:example.org",
+            "type": "m.room.encrypted",
+            "content": {
+                "algorithm": "m.megolm.v1.aes-sha2",
+                "ciphertext": "cipher",
+                "device_id": "DEV1",
+                "sender_key": "key",
+                "session_id": "sess"
+            }
+        }));
+
+        let resolved = resolve_push_notification(PushNotificationInput {
+            session_id: "sess1",
+            own_user_id: user_id!("@bob:example.org"),
+            room_id: room_id!("!room:example.org"),
+            room_display_name: "Encrypted Room".to_owned(),
+            is_direct: false,
+            sender_name: "Alice",
+            event: &event,
+            fallback_id: None,
+        })
+        .expect("undecrypted message should resolve to generic fallback");
+
+        assert_eq!(resolved.title, "Encrypted Room");
+        assert_eq!(resolved.body, "New message");
+        assert!(!resolved.is_invite);
+    }
+
+    #[test]
+    fn resolve_invite_uses_fallback_id_without_event_id() {
+        let event = stripped_event(json!({
+            "sender": "@alice:example.org",
+            "state_key": "@bob:example.org",
+            "type": "m.room.member",
+            "content": {
+                "membership": "invite"
+            }
+        }));
+
+        let resolved = resolve_push_notification(PushNotificationInput {
+            session_id: "sess1",
+            own_user_id: user_id!("@bob:example.org"),
+            room_id: room_id!("!invite:example.org"),
+            room_display_name: "Alice".to_owned(),
+            is_direct: true,
+            sender_name: "Alice",
+            event: &event,
+            fallback_id: Some("fixed-suffix"),
+        })
+        .expect("invite should resolve");
+
+        assert!(resolved.is_invite);
+        assert_eq!(resolved.body, "Alice invited you");
+        assert!(resolved.id.ends_with("//fixed-suffix"));
     }
 }

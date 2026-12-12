@@ -1,8 +1,10 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gio, glib, glib::clone};
+use tracing::warn;
 
 use crate::{
+    Application, SETTINGS_KEY_RUN_IN_BACKGROUND,
     components::{CheckLoadingRow, EntryAddRow, RemovableRow, SwitchLoadingRow},
     i18n::gettext_f,
     session::{NotificationsGlobalSetting, NotificationsSettings},
@@ -11,7 +13,10 @@ use crate::{
 };
 
 mod imp {
-    use std::{cell::Cell, marker::PhantomData};
+    use std::{
+        cell::{Cell, RefCell},
+        marker::PhantomData,
+    };
 
     use glib::subclass::InitializingObject;
 
@@ -25,6 +30,8 @@ mod imp {
         account_row: TemplateChild<SwitchLoadingRow>,
         #[template_child]
         session_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
+        background_row: TemplateChild<SwitchLoadingRow>,
         #[template_child]
         global: TemplateChild<adw::PreferencesGroup>,
         #[template_child]
@@ -43,12 +50,16 @@ mod imp {
         /// Whether the account section is busy.
         #[property(get)]
         account_loading: Cell<bool>,
+        /// Whether the background section is busy.
+        #[property(get)]
+        background_loading: Cell<bool>,
         /// Whether the global section is busy.
         #[property(get)]
         global_loading: Cell<bool>,
         /// The global notifications setting, as a string.
         #[property(get = Self::global_setting, set = Self::set_global_setting)]
         global_setting: PhantomData<String>,
+        background_setting_handler: RefCell<Option<glib::SignalHandlerId>>,
     }
 
     #[glib::object_subclass]
@@ -70,7 +81,30 @@ mod imp {
     }
 
     #[glib::derived_properties]
-    impl ObjectImpl for NotificationsPage {}
+    impl ObjectImpl for NotificationsPage {
+        fn constructed(&self) {
+            self.parent_constructed();
+
+            self.update_background();
+            let handler = Application::default().settings().connect_changed(
+                Some(SETTINGS_KEY_RUN_IN_BACKGROUND),
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, _| {
+                        imp.update_background();
+                    }
+                ),
+            );
+            self.background_setting_handler.replace(Some(handler));
+        }
+
+        fn dispose(&self) {
+            if let Some(handler) = self.background_setting_handler.take() {
+                Application::default().settings().disconnect(handler);
+            }
+        }
+    }
 
     impl WidgetImpl for NotificationsPage {}
     impl PreferencesPageImpl for NotificationsPage {}
@@ -225,6 +259,67 @@ mod imp {
             };
 
             settings.set_session_enabled(self.session_row.is_active());
+        }
+
+        /// Update the background running row.
+        fn update_background(&self) {
+            let enabled = Application::default().run_in_background();
+            self.background_row.set_is_active(enabled);
+            self.background_row
+                .set_sensitive(!self.background_loading.get());
+        }
+
+        /// Set the loading state of the background row.
+        fn set_background_loading(&self, loading: bool) {
+            self.background_loading.set(loading);
+            self.obj().notify_background_loading();
+        }
+
+        /// Toggle running in the background through the Background portal.
+        #[template_callback]
+        async fn set_run_in_background(&self) {
+            let app = Application::default();
+            let enabled = self.background_row.is_active();
+            if enabled == app.run_in_background() {
+                return;
+            }
+
+            if !enabled {
+                if let Err(error) = app.settings().set_boolean(SETTINGS_KEY_RUN_IN_BACKGROUND, false)
+                {
+                    warn!("Could not save background running setting: {error}");
+                }
+                self.update_background();
+                return;
+            }
+
+            self.background_row.set_sensitive(false);
+            self.set_background_loading(true);
+
+            match app.request_background(true).await {
+                Ok(true) => {
+                    if let Err(error) = app
+                        .settings()
+                        .set_boolean(SETTINGS_KEY_RUN_IN_BACKGROUND, true)
+                    {
+                        warn!("Could not save background running setting: {error}");
+                        toast!(self.obj(), gettext("Could not save background setting"));
+                    }
+                }
+                Ok(false) => {
+                    toast!(
+                        self.obj(),
+                        gettext("Background running permission was denied")
+                    );
+                }
+                Err(error) => {
+                    warn!("Could not request background running permission: {error}");
+                    toast!(self.obj(), gettext("Could not enable background running"));
+                }
+            }
+
+            self.set_background_loading(false);
+            self.update_background();
         }
 
         /// The global notifications setting, as a string.

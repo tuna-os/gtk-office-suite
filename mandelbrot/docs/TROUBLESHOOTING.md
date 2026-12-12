@@ -124,8 +124,11 @@ rooms, only in private rooms, or in no rooms.
   switched off per account in **Account Settings → Notifications**, and for the whole app in
   GNOME Settings → Notifications. Incoming-call notifications use the `call.incoming` category,
   which some notification servers do not know; those show a normal notification with buttons.
-* **Running in the background**: like Fractal, Mandelbrot does not keep running with the window
-  closed, so it cannot notify you while closed.
+* **Running in the background**: **Account Settings → Notifications → Run in Background** (off by
+  default) asks the Background portal to keep Mandelbrot running with the window closed (and
+  autostart with `--gapplication-service`) so sync and notifications stay active. In encrypted
+  rooms, if a room key is missing when a notification arrives, Mandelbrot shows "New message" with
+  the room name (see [PRIVACY.md](PRIVACY.md#notifications-and-background-running)).
 * **Camera and location** go through XDG portals; access is managed in GNOME Settings → Apps →
   Mandelbrot.
 
