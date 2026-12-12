@@ -20,6 +20,12 @@ pub struct PageTile {
     pub col_end: usize,
 }
 
+/// How far past the printable area, in grid pixels, a run still counts as
+/// fitting. A sheet fitted to a page fills its area exactly, and the scale
+/// is a division, so the sum of its lines can land a rounding error past
+/// the limit (#2839).
+const FIT_SLACK_PX: f64 = 1e-6;
+
 /// Cut a run of lines (index `first + i`, length `lens[i]`, a hidden line
 /// has length 0) into spans that each fit `limit(start)`, the room a span
 /// starting at line `start` has; a line longer than that gets a span of
@@ -30,7 +36,7 @@ fn runs(first: usize, lens: &[f64], limit: impl Fn(usize) -> f64) -> Vec<(usize,
     let mut used = 0.0;
     for (i, &len) in lens.iter().enumerate() {
         let at = first + i;
-        if at > start && used + len > limit(start) {
+        if at > start && used + len > limit(start) + FIT_SLACK_PX {
             out.push((start, at - 1));
             start = at;
             used = 0.0;
@@ -98,6 +104,20 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
 /// nothing.
 pub fn title_rows(sheet: &SheetModel, row_start: usize) -> Option<(usize, usize)> {
     sheet.print_title_rows.filter(|&(_, last)| last < row_start)
+}
+
+/// The runs of columns the pages of `sheet` print, `(first, last)`
+/// inclusive, left to right: one per run of pages down the sheet. Print
+/// and PDF export start each run on a page of its own (#2839).
+pub fn column_runs(sheet: &SheetModel) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for tile in pages(sheet) {
+        let run = (tile.col_start, tile.col_end);
+        if out.last() != Some(&run) {
+            out.push(run);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -210,6 +230,20 @@ mod tests {
     fn fit_to_one_page_is_one_page() {
         let setup = PageSetup { fit_to_pages: Some((1, 1)), ..PageSetup::default() };
         assert_eq!(pages(&sheet(200, 12, setup)).len(), 1);
+    }
+
+    /// Fit to one page wide fills the printable width exactly; rounding in
+    /// the scale must not push the last column onto a page of its own.
+    #[test]
+    fn fit_to_one_page_wide_is_one_column_run() {
+        let setup = PageSetup { fit_to_pages: Some((1, 0)), ..PageSetup::default() };
+        // Up to the smallest scale a print allows: past it, the sheet
+        // can't fit and does need more pages.
+        for width in [97.0, 113.0, 251.3, 400.0] {
+            let mut s = sheet(200, 7, setup.clone());
+            s.col_widths[..7].fill(width);
+            assert_eq!(column_runs(&s), vec![(0, 6)], "columns {width} px wide");
+        }
     }
 
     #[test]
