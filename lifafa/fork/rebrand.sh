@@ -409,9 +409,27 @@ sub(metainfo, r'<url type="bugtracker">https://github\.com/hyprlab/hylki/issues<
 sub(metainfo, r'<url type="vcs-browser">https://github\.com/hyprlab/hylki</url>',
     literal(f'<url type="vcs-browser">{x(SOURCE_URL)}</url>'), count=1)
 sub(metainfo, r'<developer id="co\.hyprlab">\n    <name>Hyprlab</name>\n  </developer>\n  <update_contact>.*</update_contact>',
-    literal(f"<developer_name>{x(os.environ['DEVELOPER_NAME'])}</developer_name>"), count=1)
+    literal(f'<developer id="org.tunaos">\n    <name>{x(os.environ["DEVELOPER_NAME"])}</name>\n  </developer>'), count=1)
 sub(metainfo, r"raw\.githubusercontent\.com/hyprlab/hylki/main/",
     "raw.githubusercontent.com/tuna-os/gtk-office-suite/main/lifafa/")
+# Mirror MimeType= from the desktop entry into <provides> so software centres
+# match the formats the launcher claims (#2842).
+desktop_mimes = re.search(r"^MimeType=(.*)$", Path(desktop).read_text(), re.M)
+if not desktop_mimes:
+    fail(f"{desktop}: expected MimeType=")
+mediatypes = [m for m in desktop_mimes.group(1).split(";") if m]
+if not mediatypes:
+    fail(f"{desktop}: empty MimeType=")
+provides_xml = (
+    "  <provides>\n"
+    + "".join(f"    <mediatype>{x(m)}</mediatype>\n" for m in mediatypes)
+    + "  </provides>\n"
+)
+metainfo_text = Path(metainfo).read_text()
+if re.search(r"^  <provides>\n(?:.*\n)*?  </provides>\n", metainfo_text, re.M):
+    sub(metainfo, r"^  <provides>\n(?:.*\n)*?  </provides>\n", literal(provides_xml), count=1)
+else:
+    sub(metainfo, r"^(  <branding>\n)", lambda m: provides_xml + "\n" + m.group(1), count=1)
 
 # --- Directories ------------------------------------------------------------
 # Config, data and cache all join "hylki" onto an XDG base; the MCP socket

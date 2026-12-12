@@ -93,10 +93,11 @@ nothing else; `lifafa-flatpak.yml` and `import-from-hylki.sh` read them through
 - **Directories** under the XDG config, data, cache and runtime bases are
   `lifafa` instead of `hylki`, so a native build does not share state with
   upstream either. The Files extension gets its own file name.
-- **Metainfo** follows the suite's: its summary, `developer_name`, a first
-  paragraph naming the Hanthor Office Suite and one crediting Hylki, then
-  upstream's description under the app's name. The releases stay as upstream
-  wrote them: they are the history of the code being built, renames included.
+- **Metainfo** follows the suite's: its summary, `<developer id="org.tunaos">`,
+  `<provides>` mediatypes mirrored from the desktop entry, a first paragraph
+  naming the Hanthor Office Suite and one crediting Hylki, then upstream's
+  description under the app's name. The releases stay as upstream wrote them:
+  they are the history of the code being built, renames included.
 - **Links**: the About window's website and the metainfo homepage point at
   the suite; the About window's and the metainfo's bug tracker and the
   welcome page's link point at this repository's issues; the source link

@@ -24,12 +24,15 @@
       <li>Fast startup with simplified sliding sync on supported homeservers</li>
     </ul>
   </description>
+  <provides>
+    <mediatype>x-scheme-handler/matrix</mediatype>
+  </provides>
   <branding>
     <color type="primary" scheme_preference="light">#dc8add</color>
     <color type="primary" scheme_preference="dark">#613583</color>
   </branding>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>GPL-3.0+</project_license>
+  <project_license>GPL-3.0-or-later</project_license>
   <developer id="org.tunaos">
     <name>TunaOS (based on Fractal by The Fractal Team)</name>
   </developer>
