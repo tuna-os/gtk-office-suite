@@ -395,6 +395,20 @@ impl BridgeLoginDialog {
             content.append(&label);
         }
 
+        // Images the bridge sends with the form, such as a captcha.
+        for attachment in params.attachments.iter().flatten() {
+            let label = attachment
+                .filename
+                .clone()
+                .unwrap_or_else(|| gettext("Image from the bridge"));
+            if let Some(image) = attachment
+                .image_bytes()
+                .and_then(|bytes| Self::login_image(bytes, &label))
+            {
+                content.append(&image);
+            }
+        }
+
         let group = adw::PreferencesGroup::new();
         // (field ID, getter, required, pattern)
         let mut getters: Vec<FieldGetter> = Vec::new();
@@ -499,6 +513,20 @@ impl BridgeLoginDialog {
         ));
     }
 
+    /// A picture of an image the bridge sent inline, or `None` if it isn't
+    /// an image GTK can load.
+    fn login_image(bytes: Vec<u8>, label: &str) -> Option<gtk::Picture> {
+        let texture = gtk::gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes))
+            .inspect_err(|error| warn!("Could not load an image from the bridge: {error}"))
+            .ok()?;
+        let picture = gtk::Picture::for_paintable(&texture);
+        picture.set_content_fit(gtk::ContentFit::ScaleDown);
+        picture.set_halign(gtk::Align::Center);
+        picture.set_alternative_text(Some(label));
+        picture.add_css_class("card");
+        Some(picture)
+    }
+
     fn show_display_and_wait(&self, step: &LoginStep) {
         let Some(params) = step.display_and_wait.clone() else {
             self.show_error(&gettext("The bridge sent an incomplete login step"));
@@ -509,33 +537,49 @@ impl BridgeLoginDialog {
             content.append(&label);
         }
 
-        match (&params.kind, params.data.as_deref()) {
-            (DisplayType::Qr, Some(data)) => {
-                let qr = QRCode::from_bytes(data.as_bytes());
-                qr.set_halign(gtk::Align::Center);
-                qr.set_size_request(240, 240);
-                qr.add_css_class("card");
-                qr.update_property(&[gtk::accessible::Property::Label(&gettext("Login QR code"))]);
-                content.append(&qr);
+        // The bridge's own image of the code is preferred over drawing `data`.
+        let image = params.image_bytes().and_then(|bytes| {
+            let label = if params.kind == DisplayType::Qr {
+                gettext("Login QR code")
+            } else {
+                gettext("Login code")
+            };
+            Self::login_image(bytes, &label)
+        });
+        if let Some(image) = image {
+            image.set_size_request(240, 240);
+            content.append(&image);
+        } else {
+            match (&params.kind, params.data.as_deref()) {
+                (DisplayType::Qr, Some(data)) => {
+                    let qr = QRCode::from_bytes(data.as_bytes());
+                    qr.set_halign(gtk::Align::Center);
+                    qr.set_size_request(240, 240);
+                    qr.add_css_class("card");
+                    qr.update_property(&[gtk::accessible::Property::Label(&gettext(
+                        "Login QR code",
+                    ))]);
+                    content.append(&qr);
+                }
+                (DisplayType::Emoji, Some(data)) => {
+                    content.append(
+                        &gtk::Label::builder()
+                            .label(data)
+                            .css_classes(["title-1"])
+                            .build(),
+                    );
+                }
+                (DisplayType::Code, Some(data)) => {
+                    content.append(
+                        &gtk::Label::builder()
+                            .label(data)
+                            .selectable(true)
+                            .css_classes(["title-1", "monospace"])
+                            .build(),
+                    );
+                }
+                _ => {}
             }
-            (DisplayType::Emoji, Some(data)) => {
-                content.append(
-                    &gtk::Label::builder()
-                        .label(data)
-                        .css_classes(["title-1"])
-                        .build(),
-                );
-            }
-            (DisplayType::Code, Some(data)) => {
-                content.append(
-                    &gtk::Label::builder()
-                        .label(data)
-                        .selectable(true)
-                        .css_classes(["title-1", "monospace"])
-                        .build(),
-                );
-            }
-            _ => {}
         }
 
         let waiting = gtk::Box::builder()
