@@ -1205,7 +1205,8 @@ mod rtc_transport_tests {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = listener.local_addr().unwrap().port();
 
-            // Minimal homeserver: only serves the RTC transports endpoint.
+            // Minimal homeserver: serves the versions the SDK checks before
+            // picking an endpoint path, and the RTC transports endpoint.
             tokio::spawn(async move {
                 loop {
                     let Ok((mut stream, _)) = listener.accept().await else {
@@ -1218,6 +1219,11 @@ mod rtc_transport_tests {
                         (
                             "200 OK",
                             r#"{"rtc_transports":[{"type":"livekit","livekit_service_url":"https://rtc.base.example/livekit/jwt"}]}"#,
+                        )
+                    } else if request.contains("/_matrix/client/versions") {
+                        (
+                            "200 OK",
+                            r#"{"versions":["v1.11"],"unstable_features":{"org.matrix.msc4143":true}}"#,
                         )
                     } else {
                         ("404 Not Found", r#"{"errcode":"M_NOT_FOUND","error":"no"}"#)

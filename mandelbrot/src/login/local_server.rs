@@ -79,11 +79,17 @@ fn svg_icon() -> String {
     let icon = String::from_utf8(bytes.to_vec())
         .expect("Application SVG icon content should be a UTF-8 string");
 
-    // Remove the XML prologue, to inline the SVG directly into the HTML.
-    icon.trim()
+    // Remove the XML prologue, if any, to inline the SVG directly into the
+    // HTML.
+    let icon = icon.trim();
+    let icon = icon
         .strip_prefix(r#"<?xml version="1.0" encoding="UTF-8"?>"#)
-        .expect("Application SVG icon should start with an XML prologue")
-        .to_owned()
+        .map_or(icon, str::trim_start);
+    assert!(
+        icon.starts_with("<svg"),
+        "Application SVG icon should be an <svg> element"
+    );
+    icon.to_owned()
 }
 
 #[cfg(test)]
