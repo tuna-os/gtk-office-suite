@@ -40,6 +40,13 @@ pub struct SheetXlsxProps {
     /// Worksheet default row height in pixels, including rows absent from
     /// sheetData. Explicit row heights override this value.
     pub default_row_height: Option<f64>,
+    /// Worksheet default column width in pixels (`<sheetFormatPr
+    /// defaultColWidth="...">`). Explicit column widths override this value.
+    pub default_col_width: Option<f64>,
+    /// Manual row and column page breaks (0-based indices *before* which a
+    /// new printed page starts).
+    pub row_breaks: std::collections::BTreeSet<usize>,
+    pub col_breaks: std::collections::BTreeSet<usize>,
     /// `(frozen_rows, frozen_cols)` from a frozen `<pane>`, absent when
     /// the sheet has no split or a merely *split* (draggable) one, which
     /// this app has no model for and must not silently read as frozen.
@@ -639,6 +646,7 @@ pub fn read_sheet_props_from_xlsx(
             ..SheetXlsxProps::default()
         };
 
+        let mut default_col_width_chars = None;
         if let Some(tag) = xml.split("<sheetFormatPr ").nth(1) {
             let tag = tag.split('>').next().unwrap_or("");
             props.default_row_height = xml_attr(tag, "defaultRowHeight")
@@ -646,9 +654,15 @@ pub fn read_sheet_props_from_xlsx(
                 .filter(|h| h.is_finite() && *h >= 0.0)
                 .map(height_points_to_pixels)
                 .filter(|h| h.is_finite());
+            default_col_width_chars = xml_attr(tag, "defaultColWidth")
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|w| w.is_finite() && *w > 0.0);
         }
 
         let mdw = max_digit_width(default_font.as_ref());
+        props.default_col_width = default_col_width_chars
+            .map(|w| width_chars_to_pixels_with(w, mdw))
+            .filter(|w| w.is_finite() && *w > 0.0);
         if let Some(cols_block) = xml.split("<cols>").nth(1) {
             let cols_block = cols_block.split("</cols>").next().unwrap_or("");
             for tag in cols_block.split("<col ").skip(1) {
@@ -792,55 +806,9 @@ pub fn read_sheet_props_from_xlsx(
         // printing at `<pageSetup scale>` to fitting fitToWidth × fitToHeight
         // pages. A sheet can set it with no `<pageSetup>` at all.
         // `<pageSetUpPr>` is only legal inside `<sheetPr>`.
-        let fit_to_page = xml
-            .split("<pageSetUpPr")
-            .nth(1)
-            .map(|tag| xml_bool_attr(tag.split('>').next().unwrap_or(""), "fitToPage"))
-            .unwrap_or(false);
-        let page_setup_tag = xml.split("<pageSetup ").nth(1).map(|tag| tag.split('>').next().unwrap_or(""));
-        if page_setup_tag.is_some() || fit_to_page {
-            let tag = page_setup_tag.unwrap_or("");
-            use suite_common_core::print::{Orientation, PageSetup, PageSize};
-            let mut setup = PageSetup {
-                size: match xml_attr(tag, "paperSize") {
-                    Some("1") => PageSize::Letter,
-                    Some("5") => PageSize::Legal,
-                    Some("8") => PageSize::A3,
-                    _ => PageSize::A4,
-                },
-                orientation: match xml_attr(tag, "orientation") {
-                    Some("landscape") => Orientation::Landscape,
-                    _ => Orientation::Portrait,
-                },
-                // Excel's legal range is 10–400%; anything else prints at 100%.
-                scale: xml_attr(tag, "scale")
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .filter(|pct| (10..=400).contains(pct))
-                    .map_or(1.0, |pct| f64::from(pct) / 100.0),
-                fit_to_pages: fit_to_page.then(|| {
-                    let pages = |attr| xml_attr(tag, attr).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
-                    (pages("fitToWidth"), pages("fitToHeight"))
-                }),
-                ..PageSetup::default()
-            };
-            if let Some(m) = xml.split("<pageMargins ").nth(1) {
-                let m = m.split('>').next().unwrap_or("");
-                let in_to_mm = |v: &str| v.parse::<f64>().ok().map(|inches| inches * 25.4);
-                if let Some(mm) = xml_attr(m, "left").and_then(in_to_mm) {
-                    setup.margin_left_mm = mm;
-                }
-                if let Some(mm) = xml_attr(m, "right").and_then(in_to_mm) {
-                    setup.margin_right_mm = mm;
-                }
-                if let Some(mm) = xml_attr(m, "top").and_then(in_to_mm) {
-                    setup.margin_top_mm = mm;
-                }
-                if let Some(mm) = xml_attr(m, "bottom").and_then(in_to_mm) {
-                    setup.margin_bottom_mm = mm;
-                }
-            }
-            props.page_setup = Some(setup);
-        }
+        props.page_setup = parse_xlsx_page_setup(&xml);
+        props.row_breaks = parse_xlsx_breaks(&xml, "rowBreaks");
+        props.col_breaks = parse_xlsx_breaks(&xml, "colBreaks");
 
         props.print_headings = xml
             .split("<printOptions")
@@ -898,6 +866,90 @@ pub fn read_sheet_props_from_xlsx(
         }
 
         out.insert(name.clone(), props);
+    }
+    out
+}
+
+/// Worksheet `<pageSetup>`, `<pageSetUpPr fitToPage="..."/>`, and
+/// `<pageMargins>` into [`PageSetup`]. Returns `None` only when all three
+/// are absent; when `<pageMargins>` appears without `<pageSetup>`, margins
+/// still apply onto `PageSetup::default()` (A4); when `<pageSetup>` is
+/// present without `paperSize`, ECMA-376 §18.3.1.64 defaults it to Letter
+/// (`1`), matching Calc (#2922).
+fn parse_xlsx_page_setup(xml: &str) -> Option<suite_common_core::print::PageSetup> {
+    let fit_to_page = xml
+        .split("<pageSetUpPr")
+        .nth(1)
+        .map(|tag| xml_bool_attr(tag.split('>').next().unwrap_or(""), "fitToPage"))
+        .unwrap_or(false);
+    let page_setup_tag = xml.split("<pageSetup ").nth(1).map(|tag| tag.split('>').next().unwrap_or(""));
+    let page_margins_tag = xml.split("<pageMargins ").nth(1).map(|tag| tag.split('>').next().unwrap_or(""));
+    if page_setup_tag.is_none() && !fit_to_page && page_margins_tag.is_none() {
+        return None;
+    }
+    let tag = page_setup_tag.unwrap_or("");
+    use suite_common_core::print::{Orientation, PageSetup, PageSize};
+    let mut setup = PageSetup {
+        size: match xml_attr(tag, "paperSize") {
+            Some("1") => PageSize::Letter,
+            Some("5") => PageSize::Legal,
+            Some("8") => PageSize::A3,
+            Some(_) => PageSize::A4,
+            None if page_setup_tag.is_some() => PageSize::Letter,
+            None => PageSize::A4,
+        },
+        orientation: match xml_attr(tag, "orientation") {
+            Some("landscape") => Orientation::Landscape,
+            _ => Orientation::Portrait,
+        },
+        // Excel's legal range is 10–400%; anything else prints at 100%.
+        scale: xml_attr(tag, "scale")
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|pct| (10..=400).contains(pct))
+            .map_or(1.0, |pct| f64::from(pct) / 100.0),
+        fit_to_pages: fit_to_page.then(|| {
+            let pages = |attr| xml_attr(tag, attr).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1);
+            (pages("fitToWidth"), pages("fitToHeight"))
+        }),
+        ..PageSetup::default()
+    };
+    if let Some(m) = page_margins_tag {
+        let in_to_mm = |v: &str| v.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).map(|inches| inches * 25.4);
+        if let Some(mm) = xml_attr(m, "left").and_then(in_to_mm) {
+            setup.margin_left_mm = mm;
+        }
+        if let Some(mm) = xml_attr(m, "right").and_then(in_to_mm) {
+            setup.margin_right_mm = mm;
+        }
+        if let Some(mm) = xml_attr(m, "top").and_then(in_to_mm) {
+            setup.margin_top_mm = mm;
+        }
+        if let Some(mm) = xml_attr(m, "bottom").and_then(in_to_mm) {
+            setup.margin_bottom_mm = mm;
+        }
+    }
+    Some(setup)
+}
+
+/// Manual `<brk id="..." man="1"/>` indices from `<rowBreaks>` or `<colBreaks>`.
+fn parse_xlsx_breaks(xml: &str, block_tag: &str) -> std::collections::BTreeSet<usize> {
+    let mut out = std::collections::BTreeSet::new();
+    let Some(block) = xml.split(&format!("<{block_tag}")).nth(1) else {
+        return out;
+    };
+    let head = block.split('>').next().unwrap_or("");
+    if head.ends_with('/') {
+        return out;
+    }
+    let body = block.split(&format!("</{block_tag}>")).next().unwrap_or("");
+    for tag in body.split("<brk ").skip(1) {
+        let tag = tag.split('>').next().unwrap_or("");
+        if !xml_bool_attr(tag, "man") {
+            continue;
+        }
+        if let Some(id) = xml_attr(tag, "id").and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 0) {
+            out.insert(id);
+        }
     }
     out
 }
@@ -1168,6 +1220,68 @@ mod sheet_props_tests {
             parse_sheet_qualified_range("Sheet1!$B$2:$B$2"),
             Some(("Sheet1".to_string(), 1, 1, 1, 1))
         );
+    }
+
+    #[test]
+    fn page_margins_without_page_setup_are_not_dropped() {
+        let setup = parse_xlsx_page_setup(
+            r#"<worksheet><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75"/></worksheet>"#,
+        )
+        .expect("pageMargins present");
+        assert_eq!(setup.size, suite_common_core::print::PageSize::A4);
+        assert!((setup.margin_left_mm - 0.7 * 25.4).abs() < 1e-6);
+        assert!((setup.margin_top_mm - 0.75 * 25.4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn page_setup_without_paper_size_defaults_to_letter() {
+        let setup = parse_xlsx_page_setup(
+            r#"<worksheet><pageSetup orientation="portrait" r:id="rId1"/></worksheet>"#,
+        )
+        .expect("pageSetup present");
+        assert_eq!(setup.size, suite_common_core::print::PageSize::Letter);
+    }
+
+    #[test]
+    fn manual_xlsx_breaks_keep_only_manual_positive_ids() {
+        let xml = r#"<worksheet>
+            <rowBreaks count="3" manualBreakCount="2">
+                <brk id="0" max="16383" man="1"/>
+                <brk id="26" max="16383" man="1"/>
+                <brk id="52" max="16383"/>
+            </rowBreaks>
+            <colBreaks count="1" manualBreakCount="1">
+                <brk id="4" max="1048575" man="1"/>
+            </colBreaks>
+        </worksheet>"#;
+        assert_eq!(parse_xlsx_breaks(xml, "rowBreaks"), [26].into_iter().collect());
+        assert_eq!(parse_xlsx_breaks(xml, "colBreaks"), [4].into_iter().collect());
+    }
+
+    #[test]
+    fn default_col_width_is_read_and_zero_ignored() {
+        let write_xlsx = |path: &std::path::Path, col_width: &str| {
+            use std::io::Write;
+            let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+            w.start_file("xl/workbook.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(br#"<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>"#).unwrap();
+            w.start_file("xl/_rels/workbook.xml.rels", zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#).unwrap();
+            w.start_file("xl/worksheets/sheet1.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(format!(r#"<worksheet><sheetFormatPr defaultColWidth="{col_width}" defaultRowHeight="15"/></worksheet>"#).as_bytes()).unwrap();
+            w.finish().unwrap();
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let nonzero = dir.path().join("w.xlsx");
+        write_xlsx(&nonzero, "12.5");
+        let props = read_sheet_props_from_xlsx(nonzero.to_str().unwrap(), &["S".to_string()]);
+        let px = props["S"].default_col_width.expect("default_col_width");
+        assert!((px - width_chars_to_pixels(12.5)).abs() < 1e-6, "{px}");
+
+        let zero = dir.path().join("z.xlsx");
+        write_xlsx(&zero, "0");
+        let zprops = read_sheet_props_from_xlsx(zero.to_str().unwrap(), &["S".to_string()]);
+        assert_eq!(zprops["S"].default_col_width, None);
     }
 }
 
@@ -1545,6 +1659,70 @@ fn odf_text_code(xml: &str) -> String {
     out.trim_end_matches('\n').to_string()
 }
 
+/// Page height reserved in mm by `<style:header-style>` or
+/// `<style:footer-style>` inside a `<style:page-layout>`: Calc subtracts
+/// `fo:min-height` plus the inner gap (`fo:margin-bottom` for header,
+/// `fo:margin-top` for footer) from the printable body height whenever
+/// `<style:header>` / `<style:footer>` on the master page is active (#2922).
+fn odf_header_footer_reserve_mm(layout_body: &str, style_tag: &str, gap_attr: &str) -> f64 {
+    let Some(block) = split_elements(layout_body, style_tag).into_iter().next() else {
+        return 0.0;
+    };
+    let head = block.split('>').next().unwrap_or("");
+    if head.ends_with('/') {
+        return 0.0;
+    }
+    let inner = block.split(&format!("</{style_tag}>")).next().unwrap_or("");
+    let Some(props) = split_elements(inner, "style:header-footer-properties").into_iter().next() else {
+        return 0.0;
+    };
+    let props_tag = props.split('>').next().unwrap_or("");
+    let min_h = xml_attr(props_tag, "fo:min-height").and_then(odf_length_to_mm).unwrap_or(0.0);
+    let gap = xml_attr(props_tag, gap_attr)
+        .or_else(|| xml_attr(props_tag, "fo:margin"))
+        .and_then(odf_length_to_mm)
+        .unwrap_or(0.0);
+    (min_h + gap).max(0.0)
+}
+
+/// Style names of `family` (`"table-row"` or `"table-column"`) that force a
+/// page break (`(break_before, break_after)`), ignoring `"auto"`/`"inherit"`.
+fn odf_break_styles(xml: &str, family: &str) -> std::collections::HashMap<String, (bool, bool)> {
+    let mut out = std::collections::HashMap::new();
+    for block in split_elements(xml, "style:style") {
+        let head = block.split('>').next().unwrap_or("");
+        if xml_attr(head, "style:family") != Some(family) {
+            continue;
+        }
+        let Some(name) = xml_attr(head, "style:name") else { continue };
+        let body = block.split("</style:style>").next().unwrap_or("");
+        let before = xml_attr(body, "fo:break-before") == Some("page");
+        let after = xml_attr(body, "fo:break-after") == Some("page");
+        if before || after {
+            out.insert(name.to_string(), (before, after));
+        }
+    }
+    out
+}
+
+fn record_odf_breaks(
+    out: &mut std::collections::BTreeSet<usize>,
+    style: Option<&str>,
+    styles: &std::collections::HashMap<String, (bool, bool)>,
+    start: usize,
+    repeat: usize,
+    max: usize,
+) {
+    let Some(&(before, after)) = style.and_then(|s| styles.get(s)) else { return };
+    let end = (start + repeat).min(max);
+    if before {
+        out.extend((start..end).filter(|&i| i > 0));
+    }
+    if after {
+        out.extend((start..end).filter_map(|i| (i + 1 < max).then_some(i + 1)));
+    }
+}
+
 impl OdfPageSetups {
     fn parse(content: &str, styles: &str) -> Self {
         let mut layouts = std::collections::HashMap::new();
@@ -1554,7 +1732,10 @@ impl OdfPageSetups {
                 let Some(name) = xml_attr(head, "style:name") else { continue };
                 let body = block.split("</style:page-layout>").next().unwrap_or("");
                 if let Some(props) = split_elements(body, "style:page-layout-properties").first() {
-                    layouts.insert(name.to_string(), odf_page_setup(props.split('>').next().unwrap_or("")));
+                    let setup = odf_page_setup(props.split('>').next().unwrap_or(""));
+                    let header_mm = odf_header_footer_reserve_mm(body, "style:header-style", "fo:margin-bottom");
+                    let footer_mm = odf_header_footer_reserve_mm(body, "style:footer-style", "fo:margin-top");
+                    layouts.insert(name.to_string(), (setup, header_mm, footer_mm));
                 }
             }
         }
@@ -1562,13 +1743,26 @@ impl OdfPageSetups {
         let mut furniture = std::collections::HashMap::new();
         for block in split_elements(styles, "style:master-page") {
             let head = block.split('>').next().unwrap_or("");
-            if let (Some(name), Some(layout)) = (xml_attr(head, "style:name"), xml_attr(head, "style:page-layout-name")) {
-                if let Some(setup) = layouts.get(layout) {
-                    masters.insert(name.to_string(), setup.clone());
-                }
-            }
             let Some(name) = xml_attr(head, "style:name") else { continue };
             let body = if head.ends_with('/') { "" } else { block.split("</style:master-page>").next().unwrap_or("") };
+            let part_active = |tag: &str| {
+                split_elements(body, tag)
+                    .into_iter()
+                    .next()
+                    .is_some_and(|el| xml_attr(el.split('>').next().unwrap_or(""), "style:display") != Some("false"))
+            };
+            if let Some((setup, header_mm, footer_mm)) =
+                xml_attr(head, "style:page-layout-name").and_then(|l| layouts.get(l))
+            {
+                let mut setup = setup.clone();
+                if part_active("style:header") {
+                    setup.margin_top_mm += header_mm;
+                }
+                if part_active("style:footer") {
+                    setup.margin_bottom_mm += footer_mm;
+                }
+                masters.insert(name.to_string(), setup);
+            }
             // `<style:header>` and `<style:footer>`, not `-left`/`-first`.
             let part = |tag: &str| {
                 let Some(el) = split_elements(body, tag).into_iter().next() else { return String::new() };
@@ -1664,6 +1858,8 @@ pub(super) fn read_sheet_props_from_ods_within(
     // stored 12.75 pt in Calc).
     let row_styles = odf_styles_by_family(&xml, "table-row", "style:row-height");
     let optimal: std::collections::HashSet<String> = odf_optimal_row_styles(&xml).into_iter().collect();
+    let col_break_styles = odf_break_styles(&xml, "table-column");
+    let row_break_styles = odf_break_styles(&xml, "table-row");
     // Data styles live in content.xml's automatic styles, and a named one
     // can be in styles.xml.
     let styles_xml = zip.optional_part_to_string("styles.xml", &mut budget);
@@ -1721,6 +1917,14 @@ pub(super) fn read_sheet_props_from_ods_within(
             if odf_hidden(tag) {
                 props.hidden_cols.extend(within);
             }
+            record_odf_breaks(
+                &mut props.col_breaks,
+                xml_attr(tag, "table:style-name"),
+                &col_break_styles,
+                col,
+                repeat,
+                max_cols,
+            );
             col += repeat;
         }
 
@@ -1748,6 +1952,14 @@ pub(super) fn read_sheet_props_from_ods_within(
             if odf_hidden(head) {
                 props.hidden_rows.extend(rows_within.clone());
             }
+            record_odf_breaks(
+                &mut props.row_breaks,
+                xml_attr(head, "table:style-name"),
+                &row_break_styles,
+                row,
+                repeat,
+                max_rows,
+            );
             let cells = row_block.split("</table:table-row>").next().unwrap_or("");
             let mut c = 0usize;
             for cell in cells.split("<table:").skip(1) {
@@ -2330,6 +2542,58 @@ Due &lt;Friday&gt;</t></r></text></comment>
         w.start_file("content.xml", zip::write::SimpleFileOptions::default()).unwrap();
         w.write_all(xml.as_bytes()).unwrap();
         w.finish().unwrap();
+    }
+
+    #[test]
+    fn active_ods_header_and_footer_reserve_add_to_page_margins() {
+        let styles = "<office:automatic-styles>\
+             <style:page-layout style:name=\"Mpm1\">\
+             <style:page-layout-properties fo:page-width=\"21.001cm\" fo:page-height=\"29.7cm\" fo:margin-top=\"0.3in\" fo:margin-bottom=\"0.3in\"/>\
+             <style:header-style><style:header-footer-properties fo:min-height=\"0.45in\" fo:margin-bottom=\"0.1in\"/></style:header-style>\
+             <style:footer-style><style:header-footer-properties fo:min-height=\"0.45in\" fo:margin-top=\"0in\"/></style:footer-style>\
+             </style:page-layout></office:automatic-styles>\
+             <office:master-styles>\
+             <style:master-page style:name=\"Default\" style:page-layout-name=\"Mpm1\">\
+             <style:header><text:p>H</text:p></style:header><style:footer><text:p>F</text:p></style:footer>\
+             </style:master-page>\
+             <style:master-page style:name=\"PM2\" style:page-layout-name=\"Mpm1\">\
+             <style:header style:display=\"false\"/><style:footer style:display=\"false\"/>\
+             </style:master-page></office:master-styles>";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hf_margin.ods");
+        write_ods_with_styles(&path, TWO_TABLES, styles);
+        let props = read_sheet_props_from_ods(path.to_str().unwrap());
+        let plain = props["Plain"].page_setup.as_ref().unwrap();
+        let scaled = props["Scaled"].page_setup.as_ref().unwrap();
+        assert!((plain.margin_top_mm - 0.85 * 25.4).abs() < 0.05, "{}", plain.margin_top_mm);
+        assert!((plain.margin_bottom_mm - 0.75 * 25.4).abs() < 0.05, "{}", plain.margin_bottom_mm);
+        assert!((scaled.margin_top_mm - 0.3 * 25.4).abs() < 0.05, "{}", scaled.margin_top_mm);
+        assert!((scaled.margin_bottom_mm - 0.3 * 25.4).abs() < 0.05, "{}", scaled.margin_bottom_mm);
+    }
+
+    #[test]
+    fn ods_row_and_column_break_styles_populate_breaks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("breaks.ods");
+        write_ods_fixture(
+            &path,
+            "<office:automatic-styles>\
+             <style:style style:name=\"coBrk\" style:family=\"table-column\"><style:table-column-properties fo:break-before=\"page\"/></style:style>\
+             <style:style style:name=\"roBrk\" style:family=\"table-row\"><style:table-row-properties fo:break-before=\"page\"/></style:style>\
+             <style:style style:name=\"roAfter\" style:family=\"table-row\"><style:table-row-properties fo:break-after=\"page\"/></style:style>\
+             </office:automatic-styles><office:body><office:spreadsheet>\
+             <table:table table:name=\"S\">\
+             <table:table-column/><table:table-column table:style-name=\"coBrk\"/>\
+             <table:table-row><table:table-cell/></table:table-row>\
+             <table:table-row table:style-name=\"roAfter\"><table:table-cell/></table:table-row>\
+             <table:table-row><table:table-cell/></table:table-row>\
+             <table:table-row table:style-name=\"roBrk\"><table:table-cell/></table:table-row>\
+             </table:table></office:spreadsheet></office:body>",
+        );
+        let props = read_sheet_props_from_ods(path.to_str().unwrap());
+        let s = &props["S"];
+        assert_eq!(s.row_breaks, [2, 3].into_iter().collect());
+        assert_eq!(s.col_breaks, [1].into_iter().collect());
     }
 }
 

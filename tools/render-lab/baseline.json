@@ -502,6 +502,26 @@
     "B": "green",
     "C": "red"
   },
+  "tables/paginated-default-col-width": {
+    "A": "green",
+    "B": "green"
+  },
+  "tables/paginated-letter": {
+    "A": "green",
+    "B": "green"
+  },
+  "tables/paginated-manual-breaks": {
+    "A": "green",
+    "B": "green"
+  },
+  "tables/paginated-margins": {
+    "A": "green",
+    "B": "green"
+  },
+  "tables/paginated-ods-header-margin": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/pivot-crosstab": {
     "A": "green",
     "B": "green",

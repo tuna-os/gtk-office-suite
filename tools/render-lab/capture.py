@@ -339,14 +339,22 @@ def app_argv(app, doc):
 
 
 # Fixtures whose Tier A dump is split into one image per printed page
-# (GTK_OFFICE_RENDER_PAGES). The Tables page model does not yet match
-# LibreOffice's row heights and column splits on real documents, so a
-# page-for-page comparison there scored 10 real documents worse (#1619);
-# they keep the single used-range image until the model catches up.
-# tables/paginated-columns prints its three wide columns down then across
-# (#2829): scored as one continuous grid against Calc's first page it can
-# only be red, so it is compared page for page, which is what it tests.
-PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
+# (GTK_OFFICE_RENDER_PAGES). Multi-sheet and scaled workbooks still keep the
+# single-image dump while Tables dumps only the first printed sheet.
+PAGED_DUMP = {
+    "tables/paginated",
+    "tables/paginated-columns",
+    "tables/paginated-margins",
+    "tables/paginated-letter",
+    "tables/paginated-default-col-width",
+    "tables/paginated-manual-breaks",
+    "tables/paginated-ods-header-margin",
+    "tables/real-hampshire-public-review-additional-postcodes",
+    "tables/real-hmt-annual-report-and-accounts-core-tables-2025",
+    "tables/real-insolvency-service-transactions-april-2026",
+    "tables/real-norfolk-public-review-annex-c-additional-postcod",
+    "tables/real-ukhsa-government-procurement-card-gpc-transactio",
+}
 
 
 def tier_a(app, doc, dest, env, paged=False):

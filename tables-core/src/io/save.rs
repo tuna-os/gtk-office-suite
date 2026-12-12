@@ -376,6 +376,25 @@ pub fn save_sheets_to_xlsx_bytes(
         if let Some((c0, c1)) = sh.print_title_cols {
             sheet.set_repeat_columns(c0 as u16, c1 as u16).map_err(|e| format!("Print titles error: {}", e))?;
         }
+        // Manual page breaks (#2922): 0-based indices before which a page starts.
+        let row_breaks: Vec<u32> = sh
+            .row_breaks
+            .iter()
+            .copied()
+            .filter(|&r| r > 0 && r < crate::sheet::SHEET_MAX_ROWS)
+            .filter_map(|r| u32::try_from(r).ok())
+            .take(1023)
+            .collect();
+        sheet.set_page_breaks(&row_breaks).map_err(|e| format!("Page break error: {}", e))?;
+        let col_breaks: Vec<u32> = sh
+            .col_breaks
+            .iter()
+            .copied()
+            .filter(|&c| c > 0 && c < crate::sheet::SHEET_MAX_COLS)
+            .filter_map(|c| u32::try_from(c).ok())
+            .take(1023)
+            .collect();
+        sheet.set_vertical_page_breaks(&col_breaks).map_err(|e| format!("Page break error: {}", e))?;
 
         // Page setup (#113): the page-setup dialog only ever offers these
         // four sizes (see tables/src/window.rs's size_names), so Custom
@@ -1240,6 +1259,8 @@ mod tests {
         s1.hidden_cols.insert(4);
         s1.page_setup.size = PageSize::A3;
         s1.page_setup.orientation = Orientation::Landscape;
+        s1.row_breaks.insert(2);
+        s1.col_breaks.insert(1);
         let s2 = SheetModel::new("Sheet2", 4, 4, 1);
         save_sheets_to_xlsx(path.to_str().unwrap(), &[s1, s2]).unwrap();
 
@@ -1252,10 +1273,14 @@ mod tests {
         assert!(loaded_s1.is_col_hidden(4));
         assert_eq!(loaded_s1.page_setup.size, PageSize::A3);
         assert_eq!(loaded_s1.page_setup.orientation, Orientation::Landscape);
+        assert!(loaded_s1.row_breaks.contains(&2));
+        assert!(loaded_s1.col_breaks.contains(&1));
 
         assert_eq!(loaded_s2.print_area, None, "Sheet2 must not inherit Sheet1's print area");
         assert!(!loaded_s2.is_row_hidden(3));
         assert!(!loaded_s2.is_col_hidden(4));
+        assert!(loaded_s2.row_breaks.is_empty());
+        assert!(loaded_s2.col_breaks.is_empty());
     }
 
     #[test]
