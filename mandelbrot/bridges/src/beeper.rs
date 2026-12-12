@@ -608,6 +608,22 @@ pub fn short_version(version: &str) -> &str {
 /// than `at_ts` arrives.
 pub const INBOX_DONE_TYPE: &str = "com.beeper.inbox.done";
 
+/// Feature flag in Matrix `/versions` `unstable_features` advertising
+/// Beeper's `com.beeper.inbox` endpoints.
+pub const INBOX_STATE_FEATURE: &str = "com.beeper.inbox_state";
+
+/// Path of the `batch_archive` endpoint.
+pub const BATCH_ARCHIVE_PATH: &str = "/_matrix/client/unstable/com.beeper.inbox/batch_archive";
+
+/// Whether a `/versions` `unstable_features` JSON map advertises Beeper
+/// inbox-state support.
+pub fn server_supports_inbox_state(unstable_features: &serde_json::Value) -> bool {
+    unstable_features
+        .get(INBOX_STATE_FEATURE)
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
 /// When a `com.beeper.inbox.done` content archived the chat (milliseconds),
 /// or `None` if it doesn't.
 pub fn inbox_done_at(content: &serde_json::Value) -> Option<i64> {
@@ -615,6 +631,103 @@ pub fn inbox_done_at(content: &serde_json::Value) -> Option<i64> {
         .get("at_ts")
         .and_then(serde_json::Value::as_i64)
         .filter(|ts| *ts > 0)
+}
+
+/// Whether a room is archived in Beeper's inbox: it has a done marker
+/// (`done_at > 0`) and no activity newer than it.
+pub fn is_inbox_archived(done_at: Option<i64>, latest_event_ts: u64) -> bool {
+    done_at
+        .is_some_and(|done| done > 0 && u64::try_from(done).is_ok_and(|ts| ts >= latest_event_ts))
+}
+
+/// URL of the `inbox_state` endpoint on `homeserver` for `user_id` and
+/// `room_id`.
+pub fn inbox_state_url(homeserver: &Url, user_id: &str, room_id: &str) -> Url {
+    endpoint::join(
+        homeserver,
+        &[
+            "_matrix",
+            "client",
+            "unstable",
+            "com.beeper.inbox",
+            "user",
+            user_id,
+            "rooms",
+            room_id,
+            "inbox_state",
+        ],
+    )
+}
+
+/// URL of the `batch_archive` endpoint on `homeserver`.
+pub fn batch_archive_url(homeserver: &Url) -> Url {
+    endpoint::join(
+        homeserver,
+        &[
+            "_matrix",
+            "client",
+            "unstable",
+            "com.beeper.inbox",
+            "batch_archive",
+        ],
+    )
+}
+
+/// Fields to update via `PUT .../inbox_state`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InboxStateUpdate {
+    /// `Some(true)` archives as of server now (`at_delta: 0`); `Some(false)`
+    /// unarchives (`at_delta: -now_ms`); `None` leaves done unchanged.
+    pub done: Option<bool>,
+    /// `Some(unread)` sets `marked_unread`; `None` leaves it unchanged.
+    pub marked_unread: Option<bool>,
+    /// Client timestamp in milliseconds, used to move `at_ts` to the epoch
+    /// when unarchiving.
+    pub now_ms: i64,
+}
+
+/// JSON request body for `PUT .../inbox_state`.
+pub fn inbox_state_body(update: InboxStateUpdate) -> serde_json::Value {
+    let mut body = serde_json::Map::new();
+    if let Some(done) = update.done {
+        let at_delta = if done { 0 } else { -update.now_ms.max(0) };
+        body.insert(
+            "done".to_owned(),
+            serde_json::json!({ "at_delta": at_delta }),
+        );
+    }
+    if let Some(unread) = update.marked_unread {
+        body.insert("marked_unread".to_owned(), serde_json::json!(unread));
+    }
+    serde_json::Value::Object(body)
+}
+
+/// JSON request body for `POST .../batch_archive`: archive each room as of
+/// `at_ts`.
+pub fn batch_archive_body(room_ids: &[&str], at_ts: u64) -> serde_json::Value {
+    serde_json::json!({ "rooms": room_ids, "done": { "at_ts": at_ts } })
+}
+
+/// Update a room's Beeper inbox state (`done` and/or `marked_unread`) through
+/// the `com.beeper.inbox` `inbox_state` endpoint.
+pub async fn set_inbox_state(
+    http: &reqwest::Client,
+    homeserver: &Url,
+    user_id: &str,
+    room_id: &str,
+    access_token: &str,
+    update: InboxStateUpdate,
+) -> Result<()> {
+    let url = inbox_state_url(homeserver, user_id, room_id);
+    let response = http
+        .put(url)
+        .bearer_auth(access_token)
+        .timeout(REQUEST_TIMEOUT)
+        .json(&inbox_state_body(update))
+        .send()
+        .await?;
+    let _: serde_json::Value = decode(response).await?;
+    Ok(())
 }
 
 /// Archive (`done`) or unarchive a chat in Beeper's inbox, through the
@@ -630,26 +743,35 @@ pub async fn set_inbox_done(
     done: bool,
     now_ms: i64,
 ) -> Result<()> {
-    let url = endpoint::join(
+    set_inbox_state(
+        http,
         homeserver,
-        &[
-            "_matrix",
-            "client",
-            "unstable",
-            "com.beeper.inbox",
-            "user",
-            user_id,
-            "rooms",
-            room_id,
-            "inbox_state",
-        ],
-    );
-    let at_delta = if done { 0 } else { -now_ms };
+        user_id,
+        room_id,
+        access_token,
+        InboxStateUpdate {
+            done: Some(done),
+            marked_unread: None,
+            now_ms,
+        },
+    )
+    .await
+}
+
+/// Archive multiple rooms as of `at_ts` via `POST .../batch_archive`.
+pub async fn batch_archive(
+    http: &reqwest::Client,
+    homeserver: &Url,
+    room_ids: &[&str],
+    access_token: &str,
+    at_ts: u64,
+) -> Result<()> {
+    let url = batch_archive_url(homeserver);
     let response = http
-        .put(url)
+        .post(url)
         .bearer_auth(access_token)
         .timeout(REQUEST_TIMEOUT)
-        .json(&serde_json::json!({ "done": { "at_delta": at_delta } }))
+        .json(&batch_archive_body(room_ids, at_ts))
         .send()
         .await?;
     let _: serde_json::Value = decode(response).await?;
@@ -702,11 +824,77 @@ mod tests {
 
     #[test]
     fn inbox_done_at_reads_at_ts() {
-        assert_eq!(inbox_done_at(&serde_json::json!({})), None);
-        assert_eq!(inbox_done_at(&serde_json::json!({"at_ts": 0})), None);
+        assert_eq!(inbox_done_at(&json!({})), None);
+        assert_eq!(inbox_done_at(&json!({"at_ts": 0})), None);
+        assert_eq!(inbox_done_at(&json!({"at_ts": -5})), None);
+        assert_eq!(inbox_done_at(&json!({"at_ts": "x"})), None);
         assert_eq!(
-            inbox_done_at(&serde_json::json!({"updated_ts": 5, "at_ts": 1234})),
+            inbox_done_at(&json!({"updated_ts": 5, "at_ts": 1234})),
             Some(1234)
+        );
+    }
+
+    #[test]
+    fn inbox_state_feature_detection() {
+        assert!(server_supports_inbox_state(&json!({
+            "com.beeper.inbox_state": true
+        })));
+        assert!(!server_supports_inbox_state(&json!({
+            "com.beeper.inbox_state": false
+        })));
+        assert!(!server_supports_inbox_state(&json!({})));
+    }
+
+    #[test]
+    fn newer_message_brings_chat_back() {
+        assert!(!is_inbox_archived(None, 5));
+        assert!(!is_inbox_archived(Some(0), 5));
+        assert!(is_inbox_archived(Some(10), 10));
+        assert!(is_inbox_archived(Some(10), 3));
+        assert!(!is_inbox_archived(Some(10), 11));
+        assert!(is_inbox_archived(Some(10), 0));
+    }
+
+    #[test]
+    fn inbox_state_urls_and_bodies() {
+        assert_eq!(INBOX_DONE_TYPE, "com.beeper.inbox.done");
+        assert_eq!(INBOX_STATE_FEATURE, "com.beeper.inbox_state");
+        assert!(BATCH_ARCHIVE_PATH.ends_with("/batch_archive"));
+
+        let base = Url::parse("https://matrix.beeper.com").unwrap();
+        assert_eq!(
+            inbox_state_url(&base, "@a:beeper.com", "!r:beeper.com").path(),
+            "/_matrix/client/unstable/com.beeper.inbox/user/%40a%3Abeeper.com/rooms/%21r%3Abeeper.com/inbox_state"
+        );
+        assert_eq!(batch_archive_url(&base).path(), BATCH_ARCHIVE_PATH);
+
+        assert_eq!(
+            inbox_state_body(InboxStateUpdate {
+                done: Some(true),
+                marked_unread: Some(false),
+                now_ms: 5000,
+            }),
+            json!({"done": {"at_delta": 0}, "marked_unread": false})
+        );
+        assert_eq!(
+            inbox_state_body(InboxStateUpdate {
+                done: Some(false),
+                marked_unread: None,
+                now_ms: 5000,
+            }),
+            json!({"done": {"at_delta": -5000}})
+        );
+        assert_eq!(
+            inbox_state_body(InboxStateUpdate {
+                done: None,
+                marked_unread: Some(true),
+                now_ms: 5000,
+            }),
+            json!({"marked_unread": true})
+        );
+        assert_eq!(
+            batch_archive_body(&["!a:x", "!b:x"], 9),
+            json!({"rooms": ["!a:x", "!b:x"], "done": {"at_ts": 9}})
         );
     }
 

@@ -118,7 +118,8 @@ impl Room {
             .expect("bridge status handler is set once");
     }
 
-    /// Follow `com.beeper.mute` in this room's account data.
+    /// Follow `com.beeper.mute` and `com.beeper.inbox.done` in this room's
+    /// account data.
     pub(super) fn watch_network_mute(&self) {
         let matrix_room = self.matrix_room();
         let obj_weak = SendWeakRef::from(self.obj().downgrade());
@@ -167,14 +168,18 @@ impl Room {
                 ))
                 .await
         });
-        if let Ok(Some(raw)) = handle.await.expect("task was not aborted") {
-            let done_at = raw
-                .get_field::<JsonValue>("content")
-                .ok()
-                .flatten()
-                .and_then(|content| mandelbrot_bridges::beeper::inbox_done_at(&content))
-                .unwrap_or(0);
-            self.set_inbox_done_at(done_at);
+        match handle.await.expect("task was not aborted") {
+            Ok(Some(raw)) => {
+                let done_at = raw
+                    .get_field::<JsonValue>("content")
+                    .ok()
+                    .flatten()
+                    .and_then(|content| mandelbrot_bridges::beeper::inbox_done_at(&content))
+                    .unwrap_or(0);
+                self.inbox_done_at.set(done_at);
+            }
+            Ok(None) => {}
+            Err(error) => warn!("Could not load the Beeper inbox state of a room: {error}"),
         }
     }
 

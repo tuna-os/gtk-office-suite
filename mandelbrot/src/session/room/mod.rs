@@ -18,6 +18,7 @@ use matrix_sdk::{
 use ruma::{
     EventId, MatrixToUri, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
     api::{
+        FeatureFlag,
         client::receipt::create_receipt::v3::ReceiptType as ApiReceiptType,
         error::{ErrorKind, LimitExceededErrorData, RetryAfter},
     },
@@ -356,11 +357,11 @@ mod imp {
                     #[weak(rename_to = imp)]
                     self,
                     async move {
+                        imp.load_inbox_done().await;
                         imp.update_with_room_info(imp.matrix_room().clone_info())
                             .await;
                         imp.load_bridge_info().await;
                         imp.load_network_mute().await;
-                        imp.load_inbox_done().await;
                         imp.watch_room_info();
 
                         imp.is_room_info_initialized.set(true);
@@ -1230,7 +1231,10 @@ mod imp {
         /// message.
         pub(super) fn is_inbox_done(&self) -> bool {
             let done_at = self.inbox_done_at.get();
-            done_at > 0 && u64::try_from(done_at).is_ok_and(|ts| ts >= self.latest_activity.get())
+            mandelbrot_bridges::beeper::is_inbox_archived(
+                (done_at > 0).then_some(done_at),
+                self.latest_activity.get(),
+            )
         }
 
         /// Set when the chat was marked done in Beeper's inbox.
@@ -1613,68 +1617,37 @@ mod imp {
             self.set_category(category.into());
 
             let matrix_room = self.matrix_room().clone();
+            let had_inbox_done = self.inbox_done_at.get() > 0;
+            let unarchive_inbox = previous_category == RoomCategory::LowPriority || had_inbox_done;
+            let was_marked_unread = self.is_marked_unread.get();
+            let now_ms = i64::try_from(glib::real_time() / 1000).unwrap_or(i64::MAX);
             let handle = spawn_tokio!(async move {
-                let room_state = matrix_room.state();
-
-                match category {
-                    TargetRoomCategory::Favorite => {
-                        if previous_category == RoomCategory::LowPriority {
-                            set_beeper_inbox_done(&matrix_room, false).await;
-                        }
-                        if !matrix_room.is_favourite() {
-                            // This method handles removing the low priority tag.
-                            matrix_room.set_is_favourite(true, None).await?;
-                        } else if matrix_room.is_low_priority() {
-                            matrix_room.set_is_low_priority(false, None).await?;
-                        }
-
-                        if matches!(room_state, RoomState::Invited | RoomState::Left) {
-                            matrix_room.join().await?;
-                        }
-                    }
-                    TargetRoomCategory::Normal => {
-                        if previous_category == RoomCategory::LowPriority {
-                            set_beeper_inbox_done(&matrix_room, false).await;
-                        }
-                        if matrix_room.is_favourite() {
-                            matrix_room.set_is_favourite(false, None).await?;
-                        }
-                        if matrix_room.is_low_priority() {
-                            matrix_room.set_is_low_priority(false, None).await?;
-                        }
-
-                        if matches!(room_state, RoomState::Invited | RoomState::Left) {
-                            matrix_room.join().await?;
-                        }
-                    }
-                    TargetRoomCategory::LowPriority => {
-                        set_beeper_inbox_done(&matrix_room, true).await;
-                        if !matrix_room.is_low_priority() {
-                            // This method handles removing the favourite tag.
-                            matrix_room.set_is_low_priority(true, None).await?;
-                        } else if matrix_room.is_favourite() {
-                            matrix_room.set_is_favourite(false, None).await?;
-                        }
-
-                        if matches!(room_state, RoomState::Invited | RoomState::Left) {
-                            matrix_room.join().await?;
-                        }
-                    }
-                    TargetRoomCategory::Left => {
-                        if matches!(
-                            room_state,
-                            RoomState::Knocked | RoomState::Invited | RoomState::Joined
-                        ) {
-                            matrix_room.leave().await?;
-                        }
-                    }
-                }
-
-                Result::<_, matrix_sdk::Error>::Ok(())
+                apply_room_category(
+                    &matrix_room,
+                    category,
+                    unarchive_inbox,
+                    was_marked_unread,
+                    now_ms,
+                )
+                .await
             });
 
             match handle.await.expect("task was not aborted") {
-                Ok(()) => Ok(()),
+                Ok(uses_inbox_state) => {
+                    if uses_inbox_state {
+                        if category == TargetRoomCategory::LowPriority {
+                            let latest =
+                                i64::try_from(self.latest_activity.get()).unwrap_or(i64::MAX);
+                            self.inbox_done_at.set(now_ms.max(latest).max(1));
+                        } else if unarchive_inbox {
+                            self.inbox_done_at.set(0);
+                        }
+                    }
+                    if category == TargetRoomCategory::Normal && self.is_bridge_bot_chat() {
+                        self.set_category(RoomCategory::Bridges);
+                    }
+                    Ok(())
+                }
                 Err(error) => {
                     error!("Could not set the room category: {error}");
 
@@ -2385,33 +2358,129 @@ struct RoomMemberMembershipContent {
     membership: MembershipState,
 }
 
-/// On Beeper's homeserver, mark the chat done (archived) or not in Beeper's
-/// inbox too, so Beeper's apps agree. Failures only get logged: the room
-/// tag, which bridges also follow, is still set.
-async fn set_beeper_inbox_done(matrix_room: &MatrixRoom, done: bool) {
+/// Propagate a room category change to the homeserver, using Beeper's
+/// `inbox_state` when `/versions` advertises `com.beeper.inbox_state` and
+/// falling back to `m.lowpriority` otherwise. Returns whether `inbox_state`
+/// was used.
+async fn apply_room_category(
+    matrix_room: &MatrixRoom,
+    category: TargetRoomCategory,
+    unarchive_inbox: bool,
+    was_marked_unread: bool,
+    now_ms: i64,
+) -> MatrixResult<bool> {
+    let room_state = matrix_room.state();
     let client = matrix_room.client();
-    let homeserver = client.homeserver();
-    if !homeserver
-        .host_str()
-        .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+    let uses_inbox_state = matches!(
+        category,
+        TargetRoomCategory::Favorite | TargetRoomCategory::Normal | TargetRoomCategory::LowPriority
+    ) && supports_beeper_inbox_state(&client).await;
+
+    if uses_inbox_state
+        && unarchive_inbox
+        && matches!(
+            category,
+            TargetRoomCategory::Favorite | TargetRoomCategory::Normal
+        )
     {
-        return;
+        set_beeper_inbox_state(
+            matrix_room,
+            mandelbrot_bridges::beeper::InboxStateUpdate {
+                done: Some(false),
+                marked_unread: None,
+                now_ms,
+            },
+        )
+        .await?;
     }
+
+    match category {
+        TargetRoomCategory::Favorite => {
+            if !matrix_room.is_favourite() {
+                // This method handles removing the low priority tag.
+                matrix_room.set_is_favourite(true, None).await?;
+            } else if matrix_room.is_low_priority() {
+                matrix_room.set_is_low_priority(false, None).await?;
+            }
+        }
+        TargetRoomCategory::Normal => {
+            if matrix_room.is_favourite() {
+                matrix_room.set_is_favourite(false, None).await?;
+            }
+            if matrix_room.is_low_priority() {
+                matrix_room.set_is_low_priority(false, None).await?;
+            }
+        }
+        TargetRoomCategory::LowPriority => {
+            if uses_inbox_state {
+                set_beeper_inbox_state(
+                    matrix_room,
+                    mandelbrot_bridges::beeper::InboxStateUpdate {
+                        done: Some(true),
+                        marked_unread: was_marked_unread.then_some(false),
+                        now_ms,
+                    },
+                )
+                .await?;
+                if matrix_room.is_favourite() {
+                    matrix_room.set_is_favourite(false, None).await?;
+                }
+            } else if !matrix_room.is_low_priority() {
+                // This method handles removing the favourite tag.
+                matrix_room.set_is_low_priority(true, None).await?;
+            } else if matrix_room.is_favourite() {
+                matrix_room.set_is_favourite(false, None).await?;
+            }
+        }
+        TargetRoomCategory::Left => {
+            if matches!(
+                room_state,
+                RoomState::Knocked | RoomState::Invited | RoomState::Joined
+            ) {
+                matrix_room.leave().await?;
+            }
+            return Ok(false);
+        }
+    }
+
+    if matches!(room_state, RoomState::Invited | RoomState::Left) {
+        matrix_room.join().await?;
+    }
+
+    Ok(uses_inbox_state)
+}
+
+/// Whether the signed-in homeserver advertises `com.beeper.inbox_state` in
+/// `/versions`.
+async fn supports_beeper_inbox_state(client: &matrix_sdk::Client) -> bool {
+    let feature = FeatureFlag::from(mandelbrot_bridges::beeper::INBOX_STATE_FEATURE);
+    match client.unstable_features().await {
+        Ok(features) => features.contains(&feature),
+        Err(error) => {
+            warn!("Could not check server unstable features for Beeper inbox state: {error}");
+            false
+        }
+    }
+}
+
+/// Update the room's Beeper inbox state (`done` / `marked_unread`).
+async fn set_beeper_inbox_state(
+    matrix_room: &MatrixRoom,
+    update: mandelbrot_bridges::beeper::InboxStateUpdate,
+) -> MatrixResult<()> {
+    let client = matrix_room.client();
     let (Some(access_token), Some(user_id)) = (client.access_token(), client.user_id()) else {
-        return;
+        return Err(matrix_sdk::Error::AuthenticationRequired);
     };
-    let now_ms = i64::try_from(glib::real_time() / 1000).unwrap_or(i64::MAX);
-    if let Err(error) = mandelbrot_bridges::beeper::set_inbox_done(
+    let homeserver = client.homeserver();
+    mandelbrot_bridges::beeper::set_inbox_state(
         &mandelbrot_bridges::provisioning::http_client(),
         &homeserver,
         user_id.as_str(),
         matrix_room.room_id().as_str(),
         &access_token,
-        done,
-        now_ms,
+        update,
     )
     .await
-    {
-        warn!("Could not update the Beeper inbox state: {error}");
-    }
+    .map_err(|error| matrix_sdk::Error::UnknownError(Box::new(error)))
 }

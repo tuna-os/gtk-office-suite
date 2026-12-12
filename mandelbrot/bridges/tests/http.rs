@@ -8,7 +8,10 @@ use std::{
 
 use mandelbrot_bridges::{
     Error,
-    beeper::BeeperClient,
+    beeper::{
+        BATCH_ARCHIVE_PATH, BeeperClient, InboxStateUpdate, batch_archive, set_inbox_done,
+        set_inbox_state,
+    },
     provisioning::{Backfill, LoginStepType, ProvisioningClient, http_client},
 };
 use tokio::{
@@ -672,4 +675,104 @@ async fn submit_step_without_txn_id_is_not_resent() {
         .unwrap_err();
     assert!(matches!(err, Error::Http(_)), "{err:?}");
     assert_eq!(targets.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn inbox_state_and_batch_archive_round_trip() {
+    let inbox_route = "PUT /_matrix/client/unstable/com.beeper.inbox/user/%40alice%3Abeeper.com/rooms/%21r1%3Abeeper.com/inbox_state";
+    let batch_route = format!("POST {BATCH_ARCHIVE_PATH}");
+    let (base, log) = serve(vec![
+        (inbox_route.to_owned(), (200, "{}".to_owned())),
+        (batch_route, (200, "{}".to_owned())),
+    ])
+    .await;
+    let homeserver = url::Url::parse(&base).unwrap();
+    let http = http_client();
+
+    set_inbox_state(
+        &http,
+        &homeserver,
+        "@alice:beeper.com",
+        "!r1:beeper.com",
+        "tok",
+        InboxStateUpdate {
+            done: Some(true),
+            marked_unread: Some(false),
+            now_ms: 1700,
+        },
+    )
+    .await
+    .unwrap();
+
+    set_inbox_done(
+        &http,
+        &homeserver,
+        "@alice:beeper.com",
+        "!r1:beeper.com",
+        "tok",
+        false,
+        1700,
+    )
+    .await
+    .unwrap();
+
+    batch_archive(
+        &http,
+        &homeserver,
+        &["!r1:beeper.com", "!r2:beeper.com"],
+        "tok",
+        1700,
+    )
+    .await
+    .unwrap();
+
+    let log = log.lock().unwrap();
+    assert_eq!(log.len(), 3);
+    assert_eq!(log[0].method, "PUT");
+    assert_eq!(log[0].headers["authorization"], "Bearer tok");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&log[0].body).unwrap(),
+        serde_json::json!({"done": {"at_delta": 0}, "marked_unread": false})
+    );
+
+    assert_eq!(log[1].method, "PUT");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&log[1].body).unwrap(),
+        serde_json::json!({"done": {"at_delta": -1700}})
+    );
+
+    assert_eq!(log[2].method, "POST");
+    assert_eq!(log[2].target, BATCH_ARCHIVE_PATH);
+    assert_eq!(log[2].headers["authorization"], "Bearer tok");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&log[2].body).unwrap(),
+        serde_json::json!({"rooms": ["!r1:beeper.com", "!r2:beeper.com"], "done": {"at_ts": 1700}})
+    );
+}
+
+#[tokio::test]
+async fn inbox_state_propagates_api_error() {
+    let inbox_route = "PUT /_matrix/client/unstable/com.beeper.inbox/user/%40alice%3Abeeper.com/rooms/%21r1%3Abeeper.com/inbox_state";
+    let (base, _log) = serve(vec![(
+        inbox_route,
+        (
+            403,
+            r#"{"errcode":"M_FORBIDDEN","error":"not allowed"}"#.to_owned(),
+        ),
+    )])
+    .await;
+    let homeserver = url::Url::parse(&base).unwrap();
+    let err = set_inbox_done(
+        &http_client(),
+        &homeserver,
+        "@alice:beeper.com",
+        "!r1:beeper.com",
+        "tok",
+        true,
+        1700,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.status(), Some(403));
+    assert_eq!(err.errcode(), Some("M_FORBIDDEN"));
 }
