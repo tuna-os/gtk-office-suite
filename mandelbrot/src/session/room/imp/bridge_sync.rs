@@ -263,6 +263,31 @@ impl Room {
         self.bridge_features.borrow().clone()
     }
 
+    /// The room features, when they may take away what the room's power
+    /// levels give the user: changing the name, picture or topic, and
+    /// inviting, removing or banning a member.
+    ///
+    /// Features are room state, like the bridge info: whoever may send state
+    /// in the room can write them. So here they count only from a bridge of
+    /// the account (see `BridgeInfo::limits_room_powers`); from any other
+    /// bridge the power levels decide alone. A bridge that is only known
+    /// from room state is not one of the account's.
+    pub(crate) fn bridge_power_limits(&self) -> Option<RoomFeatures> {
+        let info = self.bridge.borrow().as_ref().and_then(RoomBridge::info)?;
+        let own_bridge = self.session.upgrade().is_some_and(|session| {
+            session
+                .bridges()
+                .bridge(&info.bridge_bot)
+                .is_some_and(|bridge| bridge.is_managed())
+        });
+        let believed = info.limits_room_powers(
+            self.bridge_info_sender.borrow().as_deref(),
+            self.bridge_features_sender.borrow().as_deref(),
+            own_bridge,
+        );
+        self.bridge_features().filter(|_| believed)
+    }
+
     /// Read the bridge info from the room state in the store.
     pub(crate) async fn load_bridge_info(&self) {
         let matrix_room = self.matrix_room().clone();
@@ -277,12 +302,15 @@ impl Room {
                     RawAnySyncOrStrippedState::Sync(raw) => {
                         let key = raw.get_field::<String>("state_key").ok().flatten()?;
                         let content = raw.get_field::<RoomFeatures>("content").ok().flatten()?;
-                        Some((key, content))
+                        // The sender is kept: what the features take away
+                        // counts only from the bridge itself.
+                        let sender = raw.get_field::<OwnedUserId>("sender").ok().flatten();
+                        Some((key, sender, content))
                     }
                     RawAnySyncOrStrippedState::Stripped(_) => None,
                 })
                 .min_by(|a, b| a.0.cmp(&b.0))
-                .map(|(_, content)| content);
+                .map(|(_, sender, content)| (sender, content));
             let disappearing = matrix_room
                 .get_state_events(StateEventType::from(DISAPPEARING_TIMER_EVENT_TYPE))
                 .await?
@@ -342,11 +370,14 @@ impl Room {
         .unzip();
         self.bridge_info_sender.replace(info_sender.flatten());
         // Features only count in bridged rooms.
-        let features = features.filter(|_| info.is_some());
-        let features_changed = *self.bridge_features.borrow() != features;
+        let (features_sender, features) = features.filter(|_| info.is_some()).unzip();
+        let features_sender = features_sender.flatten();
+        let features_changed = *self.bridge_features.borrow() != features
+            || *self.bridge_features_sender.borrow() != features_sender;
         let had_bridge = self.bridge.borrow().is_some();
         let bridged = info.is_some();
         self.bridge_features.replace(features);
+        self.bridge_features_sender.replace(features_sender);
         self.set_disappearing_timer(disappearing);
         self.set_bridge_info(info);
         // Users of the features follow `bridge`; it only notifies when the

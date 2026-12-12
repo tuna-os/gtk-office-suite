@@ -276,10 +276,12 @@ impl BridgeManager {
 
         // Chats with the bots just found move to the Bridges section, and a
         // chat that a bridge of the account says is one to one becomes one
-        // now that the account's bridges are known.
+        // now that the account's bridges are known. What such a bridge takes
+        // away from the room's power levels starts to count too.
         for room in session.room_list().iter::<crate::session::Room>().flatten() {
             if room.is_bridged() {
                 room.refresh_direct();
+                room.permissions().refresh_bridge_limits();
             }
             room.refresh_category();
         }

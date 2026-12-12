@@ -221,6 +221,32 @@ impl BridgeInfo {
     pub fn says_dm(&self, sender: Option<&UserId>, own_bridge: bool) -> bool {
         own_bridge && self.is_dm() && sender.is_some_and(|sender| self.bridge_bot == sender)
     }
+
+    /// Whether to believe room features (`com.beeper.room_features`) when
+    /// they take away what the room's power levels give the user: changing
+    /// the name, picture or topic, and inviting, removing or banning a
+    /// member.
+    ///
+    /// Features are room state like the bridge info: whoever may send state
+    /// in a room can write both. Believed from anybody, they let a moderator
+    /// hide Kick and Ban from everybody in the room, the admins included,
+    /// who then cannot remove that moderator.
+    ///
+    /// So they count only next to bridge info that the bot it names sent
+    /// (`info_sender`), when that bot is a bridge of the user's account
+    /// (`own_bridge`, as for [`Self::says_dm`]), and only from one of that
+    /// bridge's own users (`features_sender`, see [`Self::is_bridge_user`]).
+    /// From any other bridge the power levels decide alone.
+    pub fn limits_room_powers(
+        &self,
+        info_sender: Option<&UserId>,
+        features_sender: Option<&UserId>,
+        own_bridge: bool,
+    ) -> bool {
+        own_bridge
+            && info_sender.is_some_and(|sender| self.bridge_bot == sender)
+            && features_sender.is_some_and(|sender| self.is_bridge_user(sender))
+    }
 }
 
 /// The other person of a chat that is meant to be one to one, the bridge's
@@ -1109,6 +1135,57 @@ mod tests {
             dm_counterpart(&own, &[], &members, bridge_dm, is_bridge_account),
             None
         );
+    }
+
+    #[test]
+    fn power_limits_count_only_from_the_users_own_bridge() {
+        let info: BridgeInfo = serde_json::from_value(whatsapp_dm()).unwrap();
+        let user = |id: &str| UserId::parse(id).unwrap();
+        let bot = user("@whatsappbot:example.org");
+        let ghost = user("@whatsapp_15550100:example.org");
+        let mallory = user("@mallory:elsewhere.example");
+        // The bridge of the account wrote both events: the features as the
+        // bot, or as one of its ghosts.
+        assert!(info.limits_room_powers(Some(&bot), Some(&bot), true));
+        assert!(info.limits_room_powers(Some(&bot), Some(&ghost), true));
+        // A bridge that is only known from room state.
+        assert!(!info.limits_room_powers(Some(&bot), Some(&bot), false));
+        // Someone else wrote the bridge info that names the user's bridge.
+        assert!(!info.limits_room_powers(Some(&ghost), Some(&bot), true));
+        assert!(!info.limits_room_powers(Some(&mallory), Some(&bot), true));
+        assert!(!info.limits_room_powers(None, Some(&bot), true));
+        // The bridge wrote the info, and a member of the room the features.
+        assert!(!info.limits_room_powers(Some(&bot), Some(&mallory), true));
+        assert!(!info.limits_room_powers(Some(&bot), None, true));
+    }
+
+    #[test]
+    fn a_moderator_cannot_hide_kick_and_ban_from_the_room() {
+        use crate::gate::FeatureGate;
+
+        // Mallory, a moderator, wrote bridge info that names herself as the
+        // bot, and features that list one member action and leave out the
+        // rest.
+        let mallory = UserId::parse("@mallory:elsewhere.example").unwrap();
+        let info: BridgeInfo = serde_json::from_value(json!({
+            "bridgebot": mallory,
+            "protocol": { "id": "x" },
+            "channel": { "id": "x" },
+        }))
+        .unwrap();
+        let features: RoomFeatures =
+            serde_json::from_value(json!({ "member_actions": { "leave": 2 } })).unwrap();
+
+        // Taken at their word, the features hide Kick and Ban from everybody.
+        let at_their_word = Some(&features);
+        assert!(!at_their_word.can_member_action("kick"));
+        assert!(!at_their_word.can_member_action("ban"));
+        // Mallory is not a bridge of ours, so her features take nothing
+        // away, and the power levels decide.
+        let believed = info.limits_room_powers(Some(&mallory), Some(&mallory), false);
+        let limits = believed.then_some(&features);
+        assert!(limits.can_member_action("kick"));
+        assert!(limits.can_member_action("ban"));
     }
 
     #[test]
