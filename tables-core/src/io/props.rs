@@ -473,9 +473,33 @@ fn max_digit_width(font: Option<&(String, f64)>) -> f64 {
         // LibreOffice draws 557.
         "verdana" | "dejavu sans" | "tahoma" | "aptos" | "aptos narrow" | "aptos display" => 1303.0 / 2048.0,
         "times new roman" | "liberation serif" => 0.5,
-        _ => return TWIPS_PER_CHAR,
+        _ => {
+            return DIGIT_MEASURER
+                .get()
+                .and_then(|measure| measure(family, *size))
+                .filter(|twips| twips.is_finite() && *twips > 0.0)
+                .map_or(TWIPS_PER_CHAR, |twips| twips.round().clamp(60.0, 400.0))
+        }
     };
     (size * 20.0 * digit_em).round().clamp(60.0, 400.0)
+}
+
+/// Measures a font's "0" in twips as the font system draws it, falling
+/// back as it does for a family it doesn't have.
+pub type DigitMeasurer = fn(&str, f64) -> Option<f64>;
+
+static DIGIT_MEASURER: std::sync::OnceLock<DigitMeasurer> = std::sync::OnceLock::new();
+
+/// Let the app measure the default fonts the table in
+/// [`max_digit_width`] doesn't know. LibreOffice measures a column's unit
+/// in whatever face it draws the default font in, so a workbook whose
+/// default is a font nobody has (the OBR's Futura Bk BT) is measured in
+/// the fallback face: Noto Sans's "0" is 126 twips at 11 pt, so a
+/// 119-character column is 1000 px, where counting it as Calibri drew
+/// 881 (#1333). Without a measurer (tests, tools) such fonts count as
+/// Calibri 11. The first measurer set is kept.
+pub fn set_digit_width_measurer(measure: DigitMeasurer) {
+    let _ = DIGIT_MEASURER.set(measure);
 }
 
 /// A row height in points as Calc lays it out: in whole pixels, rounded

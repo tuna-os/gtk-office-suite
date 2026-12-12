@@ -86,6 +86,28 @@ fn text_layout(cr: &Context) -> pango::Layout {
     layout
 }
 
+/// A font's "0" in twips as the grid draws it: in the face the font
+/// system falls back to for a family it doesn't have, which is the face
+/// LibreOffice measures a workbook's column unit in (#1333). Measured at a
+/// hundred times the size, so no hinting rounds it.
+pub fn digit_twips(family: &str, size: f64) -> Option<f64> {
+    if !size.is_finite() || size <= 0.0 || size > 4000.0 {
+        return None;
+    }
+    let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).ok()?;
+    let cr = Context::new(&surface).ok()?;
+    let layout = text_layout(&cr);
+    let mut font = pango::FontDescription::new();
+    font.set_family(family);
+    font.set_size((size * 100.0 * pango::SCALE as f64) as i32);
+    layout.set_font_description(Some(&font));
+    layout.set_text("0");
+    // Pango's cairo font map lays out at 96 dpi, so the width is in pixels;
+    // a pixel is 15 twips.
+    let (width, _) = layout.size();
+    (width > 0).then(|| width as f64 / pango::SCALE as f64 * 15.0 / 100.0)
+}
+
 /// A header label (column letter or row number) in the UI font at 9 pt,
 /// small enough for a 20 px header.
 fn header_layout(cr: &Context, text: &str) -> pango::Layout {
@@ -1063,6 +1085,31 @@ pub fn render_page_png(
 
 #[cfg(test)]
 mod tests {
+    /// The grid measures a font's "0" as LibreOffice does, unhinted, in
+    /// twips, so it scales with the size exactly: whatever face the font
+    /// system draws "Sans" in, its "0" at 22 pt is twice its "0" at 11 pt,
+    /// and between a third and two thirds of an em (#1333). Where the
+    /// metric-compatible faces are installed, as in the render lab, their
+    /// outline advances: Carlito's 1038/2048 em is 111.5 twips at 11 pt,
+    /// Liberation Sans's 1139/2048 is 133.5 at 12 pt.
+    #[test]
+    fn a_digit_is_measured_in_twips() {
+        use pango::prelude::{FontFamilyExt, FontMapExt};
+        let sans = super::digit_twips("Sans", 11.0).unwrap();
+        let double = super::digit_twips("Sans", 22.0).unwrap();
+        assert!((double - 2.0 * sans).abs() < 0.2, "{sans} {double}");
+        assert!(sans > 220.0 / 3.0 && sans < 440.0 / 3.0, "{sans}");
+        let installed: Vec<String> = pangocairo::FontMap::default().list_families().iter().map(|f| f.name().to_string()).collect();
+        for (family, size, twips) in [("Carlito", 11.0, 111.5), ("Liberation Sans", 12.0, 133.5)] {
+            if installed.iter().any(|name| name == family) {
+                let measured = super::digit_twips(family, size).unwrap();
+                assert!((measured - twips).abs() < 0.2, "{family}: {measured}");
+            }
+        }
+        assert_eq!(super::digit_twips("Sans", 0.0), None);
+        assert_eq!(super::digit_twips("Sans", f64::NAN), None);
+    }
+
     /// A run with a font of its own but no colour is in the automatic
     /// colour, not left to the cell's (#1337); a run with no font of its own
     /// gets no attributes, and one with a colour keeps it.

@@ -28,6 +28,9 @@ pub mod grid_area;
 
 fn main() {
     let suite = suite_common::SuiteApp::new("org.tunaos.tables");
+    // A workbook's column unit is its default font's "0" as the grid draws
+    // it, fallback face and all (#1333).
+    tables_core::io::set_digit_width_measurer(grid_render::digit_twips);
 
     // Shell search (INTEGRATION-PLAN B1); path matches the ini in flatpak/.
     suite_common::shell_search::export(
