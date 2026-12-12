@@ -88,9 +88,15 @@ fn text_layout(cr: &Context) -> pango::Layout {
 
 /// A font's "0" in twips as the grid draws it: in the face the font
 /// system falls back to for a family it doesn't have, which is the face
-/// LibreOffice measures a workbook's column unit in (#1333). Measured at a
-/// hundred times the size, so no hinting rounds it.
+/// LibreOffice measures a workbook's column unit in (#1333).
 pub fn digit_twips(family: &str, size: f64) -> Option<f64> {
+    advance_twips(family, size, "0")
+}
+
+/// The advance of `text` in twips, in the face the font system draws
+/// `family` in (its fallback for a family it doesn't have). Measured at a
+/// hundred times the size, so no hinting rounds it.
+fn advance_twips(family: &str, size: f64, text: &str) -> Option<f64> {
     if !size.is_finite() || size <= 0.0 || size > 4000.0 {
         return None;
     }
@@ -101,11 +107,45 @@ pub fn digit_twips(family: &str, size: f64) -> Option<f64> {
     font.set_family(family);
     font.set_size((size * 100.0 * pango::SCALE as f64) as i32);
     layout.set_font_description(Some(&font));
-    layout.set_text("0");
+    layout.set_text(text);
     // Pango's cairo font map lays out at 96 dpi, so the width is in pixels;
     // a pixel is 15 twips.
     let (width, _) = layout.size();
     (width > 0).then(|| width as f64 / pango::SCALE as f64 * 15.0 / 100.0)
+}
+
+/// Pixels per indent level, as LibreOffice indents an xlsx cell: three
+/// spaces of the workbook's default font, the space measured in whole
+/// twips in the face that font is drawn in (oox `Alignment::finalizeImport`
+/// and `UnitConverter`'s space unit). Calibri 11 (Carlito) has a 50-twip
+/// space, 10 px a level; the OBR's Futura Bk BT falls back to Noto Sans,
+/// 57 twips, 11.4 px. The grid used Excel's three 7 px digits, 21 px a
+/// level, so the OBR's indent-2 contents links sat 42 px in where Calc
+/// puts them 23 (#1333). Measured once per default font.
+fn indent_px(sheet: &SheetModel) -> f64 {
+    thread_local! {
+        static MEASURED: RefCell<Option<(String, u64, f64)>> = const { RefCell::new(None) };
+    }
+    let (family, size) = (&sheet.default_font_family, sheet.default_font_size);
+    MEASURED.with(|measured| {
+        let mut measured = measured.borrow_mut();
+        if let Some(&(_, _, px)) = measured.as_ref().filter(|(f, s, _)| f == family && *s == size.to_bits()) {
+            return px;
+        }
+        // An unmeasurable size counts as Calibri 11's 50-twip space.
+        let space = advance_twips(family, size, " ").map_or(50.0, f64::round);
+        let px = 3.0 * space / 15.0;
+        *measured = Some((family.clone(), size.to_bits(), px));
+        px
+    })
+}
+
+/// How far `style` indents its text, in pixels.
+fn cell_indent(sheet: &SheetModel, style: &tables_core::style::CellStyle) -> f64 {
+    if style.indent == 0 {
+        return 0.0;
+    }
+    f64::from(style.indent) * indent_px(sheet)
 }
 
 /// A header label (column letter or row number) in the UI font at 9 pt,
@@ -221,11 +261,6 @@ fn draw_sort_arrow(cr: &Context, cx: f64, cy: f64, dir: SortDirection, color: (f
 }
 
 
-/// A cell's value through its number format, in a bounded Pango layout
-/// clipped to `rect` (x, y, w, h). Clipping and ellipsizing keep long values
-/// inside their cell; the text sits at the top, as the grid always drew it.
-/// Pixels per indent level: three characters, as in Excel.
-const INDENT_PX: f64 = 21.0;
 /// Space between a cell's left edge and left-aligned text, and between
 /// right-aligned text and its right edge. Measured on Calc's print of the
 /// render lab's fixtures (tables/values, tables/fills): left-aligned text
@@ -350,7 +385,7 @@ fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str,
     layout.set_attributes(Some(&attrs));
     layout.set_text(text);
     layout.set_width(
-        ((width - CELL_PAD_LEFT - CELL_PAD_RIGHT - style.indent as f64 * INDENT_PX).max(1.0) * pango::SCALE as f64) as i32,
+        ((width - CELL_PAD_LEFT - CELL_PAD_RIGHT - cell_indent(sheet, style)).max(1.0) * pango::SCALE as f64) as i32,
     );
     if style.wrap {
         layout.set_wrap(pango::WrapMode::WordChar);
@@ -425,13 +460,13 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
         placed = Some(match sheet.resolved_h_align(r, c) {
             HAlign::Center => cx + (cw - text_w) / 2.0,
             HAlign::Right => cx + cw - CELL_PAD_RIGHT - text_w,
-            _ => cx + CELL_PAD_LEFT + style.indent as f64 * INDENT_PX,
+            _ => cx + CELL_PAD_LEFT + cell_indent(sheet, style),
         });
     }
     // The layout's exact logical height, not rounded up to whole pixels.
     let text_h = layout.size().1 as f64 / pango::SCALE as f64;
     let y = cell_text_top(style.v_align, cy, rh, text_h);
-    let indent = style.indent as f64 * INDENT_PX;
+    let indent = cell_indent(sheet, style);
     let x = placed.unwrap_or(if sheet.resolved_h_align(r, c) == HAlign::Right { cx + CELL_PAD_LEFT } else { cx + CELL_PAD_LEFT + indent });
     cr.save().unwrap();
     cr.rectangle(cx + 1.0, cy + 1.0, (cw - 2.0).max(1.0), (rh - 2.0).max(1.0));
@@ -441,16 +476,17 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
     cr.restore().unwrap();
 }
 
-/// What a row Calc refits (an ods optimal-height row) adds to its text's
-/// line height, in pixels. Calc fits an 11 pt row to 13.78 pt (18.4 px) and
-/// a 20 pt one to 24.44 pt (32.6 px), whatever the face (LibreOffice 24.2,
-/// Liberation Sans, Serif and Carlito alike): Pango's lines for those sizes
-/// are 16.9 and 30.6 px.
+/// What a row Calc fits adds to its text's height, in pixels: an ods
+/// optimal-height row, and an xlsx row without `customHeight`, which
+/// LibreOffice refits on open whatever height it stores. Calc fits an
+/// 11 pt row to 13.78 pt (18.4 px) and a 20 pt one to 24.44 pt (32.6 px),
+/// whatever the face (LibreOffice 24.2, Liberation Sans, Serif and Carlito
+/// alike): Pango's lines for those sizes are 16.9 and 30.6 px. The xlsx
+/// rows it grows agree: the OBR forecast evaluation report's three wrapped
+/// Calibri 12 lines are 59 px and its one 12 pt line 21 (#1333), the
+/// wrap-text fixture's three Calibri 11 lines 56, and July 2026 fiscal
+/// risks' 16 pt title 27, where a 6 px pad drew them 65, 26, 60 and 33.
 const FIT_ROW_PAD: f64 = 2.0;
-/// What any other grown row adds (an xlsx row with no height of its own
-/// holding wrapped or resized text). Taking Calc's 2 here too turned
-/// july-2026-fiscal-risks' Tier A red in CI.
-const GROW_ROW_PAD: f64 = 6.0;
 
 /// Grow each row to fit cells that need more than the default height (a
 /// wrapped cell, or a font size of its own), unless the row already has a
@@ -503,14 +539,10 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             if !fit && layout.line_count() <= 1 && !style.font_size.is_some_and(|s| s > sheet.default_font_size) {
                 continue;
             }
-            // A row at the sheet's own default grows by the grown row's
-            // padding only for text that wraps onto more lines: that
-            // padding would make every one-line row taller than Calc draws
-            // it (planning-inspectorate, ukhsa-gpc). One line in a larger
-            // font than the default still doesn't fit, so Calc fits that
-            // row to the line with its own small pad: ukhsa-gpc's 12 pt
-            // Arial rows are 20 px in Calc, where its 14.5 pt default is
-            // 19.3 (#2430). Never shorter than the row already is.
+            // A row at the sheet's own default fits one line in a larger
+            // font to the line's unrounded height and the pad: ukhsa-gpc's
+            // 12 pt Arial rows are 20 px in Calc, where its 14.5 pt default
+            // is 19.3 (#2430). Never shorter than the row already is.
             if grow && !fit && layout.line_count() <= 1 {
                 if style.font_size.is_some_and(|s| s > sheet.default_font_size) {
                     let line = layout.size().1 as f64 / pango::SCALE as f64;
@@ -518,7 +550,7 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                 }
                 continue;
             }
-            need = need.max(layout.pixel_size().1 as f64 + if fit { FIT_ROW_PAD } else { GROW_ROW_PAD });
+            need = need.max(layout.pixel_size().1 as f64 + FIT_ROW_PAD);
         }
         if need > 0.0 {
             sheet.row_heights[r] = need;
@@ -1176,6 +1208,29 @@ mod tests {
         }
         assert_eq!(super::digit_twips("Sans", 0.0), None);
         assert_eq!(super::digit_twips("Sans", f64::NAN), None);
+    }
+
+    /// An indent level is three spaces of the workbook's default font, in
+    /// whole twips, as LibreOffice indents an xlsx cell (#1333), not
+    /// Excel's 21 px. Where the metric-compatible faces are installed:
+    /// Carlito 11's 463/2048 em space is 50 twips, 10 px a level, and
+    /// Liberation Sans 12's 569/2048 is 67, 13.4 px. Unindented text has
+    /// none, whatever the font.
+    #[test]
+    fn an_indent_level_is_three_spaces_of_the_default_font() {
+        use pango::prelude::{FontFamilyExt, FontMapExt};
+        let installed: Vec<String> = pangocairo::FontMap::default().list_families().iter().map(|f| f.name().to_string()).collect();
+        let mut sheet = SheetModel::new("S", 1, 1, 0);
+        sheet.styles[0][0].indent = 2;
+        for (family, size, level) in [("Carlito", 11.0, 10.0), ("Liberation Sans", 12.0, 13.4)] {
+            if installed.iter().any(|name| name == family) {
+                (sheet.default_font_family, sheet.default_font_size) = (family.into(), size);
+                let indent = super::cell_indent(&sheet, &sheet.styles[0][0]);
+                assert!((indent - 2.0 * level).abs() < 1e-9, "{family}: {indent}");
+            }
+        }
+        sheet.styles[0][0].indent = 0;
+        assert_eq!(super::cell_indent(&sheet, &sheet.styles[0][0]), 0.0);
     }
 
     /// A run with a font of its own but no colour is in the automatic

@@ -1,0 +1,1 @@
+- Tables: indented cells and rows that grow to fit their text are drawn closer to how Calc draws them. An indent level is now three spaces of the workbook's default font, 10 px under Calibri 11, instead of 21 px. A row with no height of its own adds 2 px to its text instead of 6, so three wrapped Calibri 12 lines take 61 px where Calc draws 59; they took 65 before (#1333).
