@@ -163,6 +163,8 @@
     {"workflow": ".github/workflows/actions-security.yml", "job": "pinned-installs", "policy": "optional",
      "reason": "Report-only (continue-on-error): lists run-time package installs with no hash pin (#2297). It cannot tell a read-only job (exact version is enough) from a credentialed one (hash needed), so it cannot be required until the shared org check replaces it. Path-filtered like `lockfile`."},
     {"workflow": ".github/workflows/ratchet.yml", "job": "ratchet", "policy": "optional",
-     "reason": "New: count ratchet over .ratchet.toml (#[ignore] tests, #[allow] attributes, undated deny.toml ignores). It reports on every pull request; whether to require it is for the administrator."}
+     "reason": "New: count ratchet over .ratchet.toml (#[ignore] tests, #[allow] attributes, undated deny.toml ignores). It reports on every pull request; whether to require it is for the administrator."},
+    {"workflow": ".github/workflows/appearance.yml", "job": "appearance", "policy": "optional",
+     "reason": "New five-app appearance journey (#2840): builds all five apps in Fedora 45 and runs under nested Wayland with xdg-desktop-portal-gtk. It reports on every pull request; whether to require it is for the administrator."}
   ]
 }

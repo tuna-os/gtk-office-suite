@@ -167,7 +167,12 @@ mod imp_grid {
     }
 
     impl ObjectImpl for GridArea {}
-    impl WidgetImpl for GridArea {}
+    impl WidgetImpl for GridArea {
+        fn css_changed(&self, change: &gtk::CssStyleChange) {
+            self.parent_css_changed(change);
+            self.obj().queue_draw();
+        }
+    }
     impl DrawingAreaImpl for GridArea {}
 
     impl AccessibleImpl for GridArea {

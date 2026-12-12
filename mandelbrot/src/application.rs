@@ -129,6 +129,10 @@ mod imp {
             // Set icons for shell
             gtk::Window::set_default_icon_name(crate::APP_ID);
 
+            // Restore the user's chosen light/dark override, matching
+            // suite-common's `style` / `dark-mode` persistence.
+            self.apply_saved_color_scheme();
+
             // Rooms in GNOME Shell's overview search (INTEGRATION-PLAN B1).
             crate::search_provider::export(&self.obj(), crate::APP_ID);
         }
@@ -360,6 +364,50 @@ mod imp {
             ]);
 
             self.set_up_matrix_account_action();
+            self.set_up_style_action();
+        }
+
+        /// Restore the saved `style` / `dark-mode` choice at startup when set,
+        /// leaving `adw::StyleManager` at `Default` otherwise.
+        fn apply_saved_color_scheme(&self) {
+            if self
+                .settings
+                .settings_schema()
+                .is_some_and(|schema| schema.has_key("style") && schema.has_key("dark-mode"))
+            {
+                let style = self.settings.string("style");
+                let dark_mode = self.settings.boolean("dark-mode");
+                if let Some(scheme) = saved_scheme(&style, dark_mode) {
+                    adw::StyleManager::default().set_color_scheme(scheme);
+                }
+            }
+        }
+
+        /// Register `app.toggle-dark-mode` matching `suite-common` persistence.
+        fn set_up_style_action(&self) {
+            let toggle = gio::SimpleAction::new("toggle-dark-mode", None);
+            let obj_weak = self.obj().downgrade();
+            toggle.connect_activate(move |_, _| {
+                let Some(obj) = obj_weak.upgrade() else {
+                    return;
+                };
+                let sm = adw::StyleManager::default();
+                let dark = !sm.is_dark();
+                sm.set_color_scheme(if dark {
+                    adw::ColorScheme::ForceDark
+                } else {
+                    adw::ColorScheme::ForceLight
+                });
+                let settings = obj.settings();
+                if settings
+                    .settings_schema()
+                    .is_some_and(|schema| schema.has_key("style") && schema.has_key("dark-mode"))
+                {
+                    let _ = settings.set_string("style", if dark { "dark" } else { "light" });
+                    let _ = settings.set_boolean("dark-mode", dark);
+                }
+            });
+            self.obj().add_action(&toggle);
         }
 
         /// `matrix-account`: the signed-in Matrix user ID as the state of an
@@ -833,5 +881,31 @@ impl NetworkState {
 impl Default for NetworkState {
     fn default() -> Self {
         Self::Available(gio::NetworkConnectivity::Full)
+    }
+}
+
+/// The colour scheme a saved `style` asks for at startup, or `None` to follow
+/// the system (`dark_mode` is honoured while `style` is still `"default"`,
+/// matching `suite-common`).
+fn saved_scheme(style: &str, dark_mode: bool) -> Option<adw::ColorScheme> {
+    match style {
+        "dark" => Some(adw::ColorScheme::ForceDark),
+        "light" => Some(adw::ColorScheme::ForceLight),
+        _ => dark_mode.then_some(adw::ColorScheme::ForceDark),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_scheme_matches_suite_common() {
+        assert_eq!(saved_scheme("default", false), None);
+        assert_eq!(saved_scheme("default", true), Some(adw::ColorScheme::ForceDark));
+        assert_eq!(saved_scheme("light", false), Some(adw::ColorScheme::ForceLight));
+        assert_eq!(saved_scheme("light", true), Some(adw::ColorScheme::ForceLight));
+        assert_eq!(saved_scheme("dark", false), Some(adw::ColorScheme::ForceDark));
+        assert_eq!(saved_scheme("dark", true), Some(adw::ColorScheme::ForceDark));
     }
 }
