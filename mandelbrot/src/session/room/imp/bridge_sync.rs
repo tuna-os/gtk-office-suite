@@ -264,7 +264,6 @@ impl Room {
     }
 
     /// Read the bridge info from the room state in the store.
-    #[allow(clippy::too_many_lines)]
     pub(crate) async fn load_bridge_info(&self) {
         let matrix_room = self.matrix_room().clone();
         let handle = spawn_tokio!(async move {
@@ -311,26 +310,8 @@ impl Room {
                 // Sort by state key so the choice is stable across reloads.
                 // The sender is kept: what the info says about the chat
                 // counts only from the bridge itself.
-                let mut typed: Vec<(String, Option<OwnedUserId>, JsonValue)> = events
-                    .into_iter()
-                    .filter_map(|raw| {
-                        let value = match raw {
-                            RawAnySyncOrStrippedState::Sync(raw) => {
-                                raw.deserialize_as::<JsonValue>().ok()?
-                            }
-                            RawAnySyncOrStrippedState::Stripped(raw) => {
-                                raw.deserialize_as::<JsonValue>().ok()?
-                            }
-                        };
-                        let state_key = value.get("state_key")?.as_str()?.to_owned();
-                        let sender = value
-                            .get("sender")
-                            .and_then(JsonValue::as_str)
-                            .and_then(|sender| UserId::parse(sender).ok());
-                        let content = value.get("content")?.clone();
-                        Some((state_key, sender, content))
-                    })
-                    .collect();
+                let mut typed: Vec<(String, Option<OwnedUserId>, JsonValue)> =
+                    events.into_iter().filter_map(bridge_state_entry).collect();
                 typed.sort_by(|a, b| a.0.cmp(&b.0));
                 contents.push(
                     typed
@@ -415,4 +396,21 @@ impl Room {
             (None, None) => {}
         }
     }
+}
+
+/// The state key, sender and content of a bridge info state event.
+fn bridge_state_entry(
+    raw: RawAnySyncOrStrippedState,
+) -> Option<(String, Option<OwnedUserId>, JsonValue)> {
+    let value = match raw {
+        RawAnySyncOrStrippedState::Sync(raw) => raw.deserialize_as::<JsonValue>().ok()?,
+        RawAnySyncOrStrippedState::Stripped(raw) => raw.deserialize_as::<JsonValue>().ok()?,
+    };
+    let state_key = value.get("state_key")?.as_str()?.to_owned();
+    let sender = value
+        .get("sender")
+        .and_then(JsonValue::as_str)
+        .and_then(|sender| UserId::parse(sender).ok());
+    let content = value.get("content")?.clone();
+    Some((state_key, sender, content))
 }

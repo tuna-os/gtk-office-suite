@@ -342,7 +342,6 @@ impl BridgesPage {
     }
 
     /// Add the action rows of `bridge` to its expander row.
-    #[allow(clippy::too_many_lines)]
     fn add_action_rows(&self, row: &adw::ExpanderRow, manager: &BridgeManager, bridge: &Bridge) {
         // Add an account.
         let add_row = adw::ButtonRow::builder()
@@ -439,6 +438,11 @@ impl BridgesPage {
         ));
         row.add_row(&puppet_row);
 
+        self.add_info_rows(row, bridge);
+    }
+
+    /// Add the version and management address rows of `bridge`.
+    fn add_info_rows(&self, row: &adw::ExpanderRow, bridge: &Bridge) {
         // The version, when the bridge's host reports it.
         let version_row = adw::ActionRow::builder()
             .title(gettext("Version"))

@@ -169,8 +169,8 @@ mod imp {
         }
 
         /// Set up the application actions.
-        #[allow(clippy::too_many_lines)]
         fn set_up_gactions(&self) {
+            self.set_up_suite_gactions();
             self.obj().add_action_entries([
                 // Quit
                 gio::ActionEntry::builder("quit")
@@ -236,6 +236,48 @@ mod imp {
                         obj.imp().process_session_intent(session_id, intent);
                     })
                     .build(),
+                // Withdraw a notification. This is the action triggered by the decline button
+                // of a notification about an incoming call.
+                gio::ActionEntry::builder("withdraw-notification")
+                    .parameter_type(Some(glib::VariantTy::STRING))
+                    .activate(|obj: &super::Application, _, variant| {
+                        if let Some(id) = variant.and_then(glib::Variant::str) {
+                            obj.withdraw_notification(id);
+                        }
+                    })
+                    .build(),
+                // Show an identity verification. This is the action triggered when clicking a
+                // notification about a new verification.
+                gio::ActionEntry::builder(SessionIntent::SHOW_IDENTITY_VERIFICATION_ACTION_NAME)
+                    .parameter_type(Some(&SessionIntent::static_variant_type()))
+                    .activate(|obj: &super::Application, _, variant| {
+                        debug!(
+                            "`{}` action activated",
+                            SessionIntent::SHOW_IDENTITY_VERIFICATION_APP_ACTION_NAME
+                        );
+
+                        let Some((session_id, intent)) = variant
+                            .and_then(SessionIntent::show_identity_verification_from_variant)
+                        else {
+                            error!(
+                                "Activated `{}` action without the proper payload",
+                                SessionIntent::SHOW_IDENTITY_VERIFICATION_APP_ACTION_NAME
+                            );
+                            return;
+                        };
+
+                        obj.imp().process_session_intent(session_id, intent);
+                    })
+                    .build(),
+            ]);
+
+            self.set_up_matrix_account_action();
+        }
+
+        /// Set up the actions that the other suite apps and the desktop file
+        /// call.
+        fn set_up_suite_gactions(&self) {
+            self.obj().add_action_entries([
                 // `open-room(target)`: show a room, user or event named by an ID, an
                 // alias, a `matrix:` URI or a matrix.to link. This is the entry point
                 // for the other suite apps (see `hand_off`), so it also works as
@@ -323,42 +365,7 @@ mod imp {
                         }
                     })
                     .build(),
-                // Withdraw a notification. This is the action triggered by the decline button
-                // of a notification about an incoming call.
-                gio::ActionEntry::builder("withdraw-notification")
-                    .parameter_type(Some(glib::VariantTy::STRING))
-                    .activate(|obj: &super::Application, _, variant| {
-                        if let Some(id) = variant.and_then(glib::Variant::str) {
-                            obj.withdraw_notification(id);
-                        }
-                    })
-                    .build(),
-                // Show an identity verification. This is the action triggered when clicking a
-                // notification about a new verification.
-                gio::ActionEntry::builder(SessionIntent::SHOW_IDENTITY_VERIFICATION_ACTION_NAME)
-                    .parameter_type(Some(&SessionIntent::static_variant_type()))
-                    .activate(|obj: &super::Application, _, variant| {
-                        debug!(
-                            "`{}` action activated",
-                            SessionIntent::SHOW_IDENTITY_VERIFICATION_APP_ACTION_NAME
-                        );
-
-                        let Some((session_id, intent)) = variant
-                            .and_then(SessionIntent::show_identity_verification_from_variant)
-                        else {
-                            error!(
-                                "Activated `{}` action without the proper payload",
-                                SessionIntent::SHOW_IDENTITY_VERIFICATION_APP_ACTION_NAME
-                            );
-                            return;
-                        };
-
-                        obj.imp().process_session_intent(session_id, intent);
-                    })
-                    .build(),
             ]);
-
-            self.set_up_matrix_account_action();
         }
 
         /// `matrix-account`: the signed-in Matrix user ID as the state of an
