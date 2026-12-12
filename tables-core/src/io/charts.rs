@@ -988,6 +988,29 @@ pub fn read_pictures(path: &str, sheets: &[crate::sheet::SheetModel]) -> Vec<(St
     out
 }
 
+/// The tags a text box's paragraph is cut at, and whether each is a line
+/// break: a run, a field, and the three spellings of `a:br`.
+const PARAGRAPH_PIECES: [(&str, bool); 6] =
+    [("<r>", false), ("<fld ", false), ("<fld>", false), ("<br/>", true), ("<br>", true), ("<br ", true)];
+
+/// The first of [`PARAGRAPH_PIECES`] in `rest`: where it starts, the tag,
+/// and whether it is a line break. It walks the `<` of `rest` once and
+/// stops at the first that opens a piece, so a paragraph costs its length
+/// however many runs it has. Searching for each tag in turn read to the
+/// end of the paragraph for every tag it does not hold, once per run:
+/// a 7 KB workbook whose text box has one paragraph of 40,000 runs took
+/// 10 seconds to open, and four times that for each doubling.
+fn next_piece(rest: &str) -> Option<(usize, &'static str, bool)> {
+    let mut from = 0;
+    while let Some(at) = rest[from..].find('<').map(|i| from + i) {
+        if let Some((tag, br)) = PARAGRAPH_PIECES.iter().find(|(tag, _)| rest[at..].starts_with(tag)) {
+            return Some((at, tag, *br));
+        }
+        from = at + 1;
+    }
+    None
+}
+
 /// One `a:p` paragraph of a text body as runs: each `a:r` (and `a:fld`)
 /// with the font its `a:rPr` states over the paragraph's `a:endParaRPr`-free
 /// defaults; a `a:br` is a line break inside the paragraph.
@@ -995,12 +1018,7 @@ fn text_box_paragraph(p_xml: &str) -> Vec<crate::sheet::TextRun> {
     use crate::sheet::{RunFont, TextRun};
     let mut runs = Vec::new();
     let mut rest = p_xml;
-    loop {
-        let next = [("<r>", false), ("<fld ", false), ("<fld>", false), ("<br/>", true), ("<br>", true), ("<br ", true)]
-            .iter()
-            .filter_map(|(tag, br)| rest.find(tag).map(|i| (i, *tag, *br)))
-            .min_by_key(|(i, _, _)| *i);
-        let Some((i, tag, br)) = next else { break };
+    while let Some((i, tag, br)) = next_piece(rest) {
         if br {
             runs.push(TextRun { text: "\n".into(), font: None });
             rest = &rest[i + tag.len()..];
@@ -1249,6 +1267,57 @@ mod chart_tests {
         assert_eq!(attr(tag, "i").as_deref(), Some("1"));
         assert_eq!(attr(tag, "b").as_deref(), Some("0"));
         assert_eq!(attr(tag, "u"), None);
+    }
+
+    /// The one walk picks the piece the six searches picked: the same
+    /// place, tag and kind, for paragraphs mixed from every piece, their
+    /// closings, near misses and text.
+    #[test]
+    fn the_one_walk_finds_the_piece_the_six_searches_found() {
+        let searched = |rest: &str| PARAGRAPH_PIECES.iter().filter_map(|(tag, br)| rest.find(tag).map(|i| (i, *tag, *br))).min_by_key(|(i, _, _)| *i);
+        let bits = [
+            "<r>", "</r>", "<fld ", "<fld>", "</fld>", "<br/>", "<br>", "<br ", "<t>", "</t>", "<rPr b=\"1\"/>", "<", "<b", "<f", "<r", ">", "é", "x ",
+        ];
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..4000 {
+            let text: String = (0..next() % 12).map(|_| bits[(next() % bits.len() as u64) as usize]).collect();
+            // Every place a paragraph is read on from, not only its start.
+            for from in (0..=text.len()).filter(|i| text.is_char_boundary(*i)) {
+                assert_eq!(next_piece(&text[from..]), searched(&text[from..]), "in {:?}", &text[from..]);
+            }
+        }
+        assert_eq!(next_piece(""), None);
+        assert_eq!(next_piece("no tag here"), None);
+    }
+
+    /// A paragraph of very many runs, of breaks, or of tags that are no
+    /// piece at all is read in one pass. The searches read the rest of the
+    /// paragraph again for every run: 64,000 runs took 27 seconds in a
+    /// release build and three minutes in a test build.
+    #[test]
+    fn a_text_box_paragraph_of_one_repeated_thing_does_not_crawl() {
+        const REPEATS: usize = 64_000;
+        const BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+        for (what, piece, runs) in [
+            ("runs", "<r><t>x</t></r>", REPEATS),
+            ("runs with a font", r#"<r><rPr lang="en-GB" b="1"/><t>x</t></r>"#, REPEATS),
+            ("fields", r#"<fld id="{1}" type="slidenum"><t>1</t></fld>"#, REPEATS),
+            ("runs and breaks", "<r><t>x</t></r><br/>", 2 * REPEATS),
+            ("tags that are no piece", "<pPr/>", 0),
+        ] {
+            let paragraph = piece.repeat(REPEATS);
+            let started = std::time::Instant::now();
+            let read = text_box_paragraph(&paragraph);
+            let took = started.elapsed();
+            assert_eq!(read.len(), runs, "{what}");
+            assert!(took < BUDGET, "a paragraph of {REPEATS} {what} took {took:?}, over {BUDGET:?}");
+        }
     }
 
     #[test]

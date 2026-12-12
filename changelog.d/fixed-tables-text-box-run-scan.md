@@ -1,0 +1,1 @@
+- Tables: a workbook whose text box holds one paragraph of many thousands of runs no longer stops the window when it is opened. The paragraph is read in one pass now; a 7 KB .xlsx with 40,000 runs in one paragraph took 10 seconds to open, and four times that for each doubling. (#2914)
