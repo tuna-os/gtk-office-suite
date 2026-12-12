@@ -36,9 +36,11 @@ Mandelbrot maintains full feature parity with Fractal while developing downstrea
    * MSC3245 voice message recording.
    * Spaces hierarchy browsing and spaces navigation (space switcher rail, per-space room list).
 
-5. **Bridges and Beeper (`bridges/` crate, `src/session/bridges/`, `src/account_settings/bridges_page/`, `src/login/beeper_page.rs`)**:
+5. **Bridges and Beeper** (`bridges/` crate, `src/session/bridges/`,
+   `src/account_settings/bridges_page/`, `src/login/beeper_page.rs`):
    * Bridged-room awareness (`m.bridge`, `com.beeper.room_features`, delivery status).
-   * Bridge management over the mautrix bridgev2 provisioning API, with native and WebKitGTK cookie logins.
+   * Bridge management over the mautrix bridgev2 provisioning API, with native and WebKitGTK
+     cookie logins.
    * Beeper account sign-in (unofficial email-code flow) and Beeper bridge discovery.
    * See `docs/design/bridges-and-beeper.md`.
 
@@ -61,8 +63,9 @@ Upstream has two kinds of branches:
   only uses released crates, so `main` is **not synced**: bug fixes and translations from it are
   taken one at a time, by applying the upstream commit's diff under `mandelbrot/`
   (`git -C <fractal clone> format-patch -1 <sha> --stdout | git am -3 --directory=mandelbrot`)
-  and naming the upstream commit in the commit message, as `git cherry-pick -x` did. Skip dependency bumps (our own dependency updates
-  supersede them) and anything that needs unreleased SDK APIs.
+  and naming the upstream commit in the commit message, as `git cherry-pick -x` did. Skip
+  dependency bumps (our own dependency updates supersede them) and anything that needs
+  unreleased SDK APIs.
 
 Since Mandelbrot moved into gtk-office-suite (as a squashed tree, #1961), upstream's history is
 not this repository's, so a sync is not a `git merge`: it is upstream's own diff applied under
