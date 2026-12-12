@@ -40,7 +40,7 @@ DATA_DIR_NAME=lifafa
 KEYRING_SERVICE=org.tunaos.lifafa
 DESKTOP_COMMENT='Email client — TunaOS office suite'
 SUMMARY='Email client for the GNOME desktop'
-DEVELOPER_NAME='Hanthor Contributors'
+DEVELOPER_NAME='TunaOS'
 SUITE_NAME='Hanthor Office Suite'
 HOMEPAGE=https://github.com/tuna-os/gtk-office-suite
 # Lifafa's code, issues and releases live in the suite's repository (the
