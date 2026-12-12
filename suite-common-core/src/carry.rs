@@ -229,7 +229,14 @@ impl Carried {
             return Ok(None);
         }
         let add: Vec<&Part> = self.parts.iter().filter(|p| !names.contains(&p.name)).collect();
-        if add.is_empty() {
+        // ODF settings the writer wrote itself are merged into the source's,
+        // which keep the view settings (zoom, cursor, printer) the writer
+        // doesn't know about.
+        let source_settings = match family {
+            Family::Odf if names.contains(SETTINGS) => self.parts.iter().find(|p| p.name == SETTINGS),
+            _ => None,
+        };
+        if add.is_empty() && source_settings.is_none() {
             return Ok(None);
         }
         let mut buffer = Vec::new();
@@ -249,6 +256,10 @@ impl Carried {
                     (Family::Ooxml, "[Content_Types].xml") => with_content_types(&bytes, &add),
                     (Family::Ooxml, "_rels/.rels") => with_package_rels(&bytes, &add),
                     (Family::Odf, "META-INF/manifest.xml") => with_manifest_entries(&bytes, &add),
+                    (Family::Odf, SETTINGS) => match source_settings {
+                        Some(source) => merged_settings(&source.bytes, &bytes),
+                        None => bytes,
+                    },
                     _ => bytes,
                 };
                 // ODF's mimetype stays first and uncompressed.
@@ -263,6 +274,96 @@ impl Carried {
         }
         Ok(Some(buffer))
     }
+}
+
+const SETTINGS: &str = "settings.xml";
+const CONFIGURATION_SET: &str = "config:name=\"ooo:configuration-settings\"";
+const ITEM_OPEN: &str = "<config:config-item ";
+const ITEM_CLOSE: &str = "</config:config-item>";
+const SET_OPEN: &str = "<config:config-item-set";
+const SET_CLOSE: &str = "</config:config-item-set>";
+
+/// The body of `xml`'s `ooo:configuration-settings` set: from the end of
+/// its start tag to the start of its end tag.
+fn configuration_body(xml: &str) -> Option<(usize, usize)> {
+    let named = xml.find(CONFIGURATION_SET)?;
+    let open = xml[..named].rfind('<')?;
+    if !xml[open..].starts_with(SET_OPEN) {
+        return None;
+    }
+    let tag_end = open + xml[open..].find('>')?;
+    if xml[..tag_end].ends_with('/') {
+        return None;
+    }
+    let body = tag_end + 1;
+    let mut depth = 0usize;
+    let mut at = body;
+    loop {
+        let next_open = xml[at..].find(SET_OPEN).map(|i| at + i);
+        let next_close = at + xml[at..].find(SET_CLOSE)?;
+        match next_open {
+            Some(o) if o < next_close => {
+                let end = o + xml[o..].find('>')?;
+                if !xml[..end].ends_with('/') {
+                    depth += 1;
+                }
+                at = end + 1;
+            }
+            _ if depth == 0 => return Some((body, next_close)),
+            _ => {
+                depth -= 1;
+                at = next_close + SET_CLOSE.len();
+            }
+        }
+    }
+}
+
+/// Each `config:config-item` directly in `body`, as its name and its
+/// whole element, with where the element starts and ends.
+fn config_items(xml: &str, (from, to): (usize, usize)) -> Vec<(String, usize, usize)> {
+    let mut items = Vec::new();
+    let mut at = from;
+    while let Some(i) = xml[at..to].find(ITEM_OPEN) {
+        let start = at + i;
+        let Some(tag_len) = xml[start..to].find('>') else { break };
+        let tag = &xml[start..=start + tag_len];
+        let end = if tag.ends_with("/>") {
+            start + tag_len + 1
+        } else {
+            match xml[start..to].find(ITEM_CLOSE) {
+                Some(close) => start + close + ITEM_CLOSE.len(),
+                None => break,
+            }
+        };
+        if let Some(name) = attr(tag, "config:name") {
+            items.push((name.to_string(), start, end));
+        }
+        at = end;
+    }
+    items
+}
+
+/// The source package's settings.xml with each configuration item the
+/// writer wrote put in place of the source's own, or added where the
+/// source has none; the writer's settings as written where the source's
+/// can't take them.
+fn merged_settings(source: &[u8], written: &[u8]) -> Vec<u8> {
+    let (Ok(source), Ok(written_text)) = (std::str::from_utf8(source), std::str::from_utf8(written)) else { return written.to_vec() };
+    let Some(written_body) = configuration_body(written_text) else { return written.to_vec() };
+    let mut merged = source.to_string();
+    if configuration_body(&merged).is_none() {
+        let Some(close) = merged.rfind("</office:settings>") else { return written.to_vec() };
+        merged.insert_str(close, &format!("<config:config-item-set {CONFIGURATION_SET}></config:config-item-set>"));
+    }
+    for (name, start, end) in config_items(written_text, written_body) {
+        let element = &written_text[start..end];
+        let Some(body) = configuration_body(&merged) else { return written.to_vec() };
+        match config_items(&merged, body).into_iter().find(|item| item.0 == name) {
+            Some((_, from, to)) => merged.replace_range(from..to, element),
+            None => merged.insert_str(body.1, element),
+        }
+    }
+    merged.into_bytes()
 }
 
 fn insert_before(xml: &[u8], close: &str, add: &str) -> Vec<u8> {
@@ -488,6 +589,78 @@ mod tests {
         let mut zip = ZipArchive::new(File::open(&out).unwrap()).unwrap();
         let first = zip.by_index(0).unwrap();
         assert_eq!((first.name().unwrap(), first.compression()), ("mimetype".into(), zip::CompressionMethod::Stored), "mimetype stays first, stored");
+    }
+
+    const SETTINGS_NS: &str = r#"<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><office:settings>"#;
+
+    fn item(name: &str, value: &str) -> String {
+        format!(r#"<config:config-item config:name="{name}" config:type="boolean">{value}</config:config-item>"#)
+    }
+
+    fn settings(sets: &str) -> String {
+        format!("{SETTINGS_NS}{sets}</office:settings></office:document-settings>")
+    }
+
+    fn configuration(items: &str) -> String {
+        format!(r#"<config:config-item-set config:name="ooo:configuration-settings">{items}</config:config-item-set>"#)
+    }
+
+    /// The source's view settings, with a zoom and a nested set of their
+    /// own, sit before its configuration settings, as Writer saves them.
+    fn view() -> String {
+        r#"<config:config-item-set config:name="ooo:view-settings"><config:config-item config:name="ViewAreaTop" config:type="long">0</config:config-item><config:config-item-map-indexed config:name="Views"><config:config-item-map-entry><config:config-item config:name="ZoomFactor" config:type="short">140</config:config-item></config:config-item-map-entry></config:config-item-map-indexed><config:config-item-set config:name="nested"/></config:config-item-set>"#.to_string()
+    }
+
+    /// Settings the writer wrote itself are merged into the source's: the
+    /// writer's items replace the source's of the same name or join them,
+    /// and the view settings the writer knows nothing about are kept
+    /// (#2911).
+    #[test]
+    fn written_odf_settings_merge_into_the_sources() {
+        let source = settings(&format!("{}{}", view(), configuration(&format!("{}{}", item("AddParaTableSpacing", "true"), item("PrinterName", "lp")))));
+        let written = settings(&configuration(&format!("{}{}", item("AddParaTableSpacing", "false"), item("JustifyLinesWithShrinking", "true"))));
+        let merged = String::from_utf8(merged_settings(source.as_bytes(), written.as_bytes())).unwrap();
+        let expected = settings(&format!("{}{}", view(), configuration(&format!("{}{}{}", item("AddParaTableSpacing", "false"), item("PrinterName", "lp"), item("JustifyLinesWithShrinking", "true")))));
+        assert_eq!(merged, expected);
+        // The view settings' own items, of another set, are left alone.
+        let viewed = settings(&format!("{}{}", view(), configuration(&item("JustifyLinesWithShrinking", "false"))));
+        let merged = String::from_utf8(merged_settings(viewed.as_bytes(), settings(&configuration(&item("ZoomFactor", "true"))).as_bytes())).unwrap();
+        assert!(merged.contains(r#"<config:config-item config:name="ZoomFactor" config:type="short">140</config:config-item>"#), "{merged}");
+        assert!(merged.ends_with(&format!("{}{}</config:config-item-set></office:settings></office:document-settings>", item("JustifyLinesWithShrinking", "false"), item("ZoomFactor", "true"))), "{merged}");
+    }
+
+    /// A source with view settings but no configuration settings gains
+    /// the writer's; one that can't hold them (no settings at all, or not
+    /// text) gives way to the writer's settings as written.
+    #[test]
+    fn written_odf_settings_go_where_the_source_has_none() {
+        let written = settings(&configuration(&item("AddParaTableSpacing", "false")));
+        let merged = String::from_utf8(merged_settings(settings(&view()).as_bytes(), written.as_bytes())).unwrap();
+        assert_eq!(merged, settings(&format!("{}{}", view(), configuration(&item("AddParaTableSpacing", "false")))));
+        assert_eq!(merged_settings(b"<office:document-settings/>", written.as_bytes()), written.as_bytes());
+        assert_eq!(merged_settings(b"\xff\xfe", written.as_bytes()), written.as_bytes());
+        // A source whose configuration set never closes gives way too.
+        let broken = format!("{SETTINGS_NS}<config:config-item-set config:name=\"ooo:configuration-settings\">{}", item("X", "true"));
+        let merged = merged_settings(broken.as_bytes(), written.as_bytes());
+        assert!(String::from_utf8(merged).is_ok());
+    }
+
+    /// Through a save: the package keeps one settings.xml, the source's
+    /// with the writer's items merged in, and stays consistent.
+    #[test]
+    fn a_save_that_writes_settings_keeps_the_sources_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, out) = (dir.path().join("src.odt"), dir.path().join("out.odt"));
+        let manifest = |extra: &str| format!(r#"<?xml version="1.0"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>{extra}</manifest:manifest>"#);
+        let settings_entry = r#"<manifest:file-entry manifest:full-path="settings.xml" manifest:media-type="text/xml"/>"#;
+        let source = settings(&format!("{}{}", view(), configuration(&item("AddParaTableSpacing", "true"))));
+        package(&src, &[("mimetype", "application/vnd.oasis.opendocument.text"), ("META-INF/manifest.xml", &manifest(settings_entry)), ("content.xml", "<old/>"), ("settings.xml", &source)]);
+        let written = settings(&configuration(&item("AddParaTableSpacing", "false")));
+        package(&out, &[("mimetype", "application/vnd.oasis.opendocument.text"), ("META-INF/manifest.xml", &manifest(settings_entry)), ("content.xml", "<new/>"), ("settings.xml", &written)]);
+        capture(&src).append_to(&out).unwrap();
+        assert_eq!(read(&out, "settings.xml"), settings(&format!("{}{}", view(), configuration(&item("AddParaTableSpacing", "false")))));
+        assert_eq!(read(&out, "content.xml"), "<new/>");
+        assert_eq!(problems(&out), Vec::<String>::new());
     }
 
     #[test]
