@@ -108,10 +108,25 @@ The questions those answer:
   and `../suite-common-core` into the tree first, since flatpak-builder
   copies only `lifafa/` into the sandbox). On a `lifafa-v*` tag, or a manual
   run with `publish` on, it also pushes the OCI images to
-  `ghcr.io/tuna-os/lifafa` and updates the TunaOS index. That half needs no
-  signing key, only the GHCR grant in step 3. The Pages OSTree repository needs the signing key as a secret
+  `ghcr.io/tuna-os/lifafa` (no index: the TunaOS remote is retired) and
+  attaches `lifafa-<arch>.tar.gz` for FlatPark to the tag's release. That
+  half needs no signing key, only the GHCR grant in step 3. The Pages
+  OSTree repository needs the signing key as a secret
   here and a `gh-pages` checkout of tuna-os/lifafa, or a new Pages site with
   a redirect.
+- [x] Neither app's release becomes this repository's `releases/latest`,
+  which FlatPark's Letters, Tables and Decks resolvers read their tarballs
+  from (#2836). Lifafa's release is a draft until its downloads are on it and
+  is then published with `--latest=false`; the reusable workflow creates
+  Mandelbrot's as latest, so `publish-mandelbrot.yml` moves `latest` back.
+  Both run `tools/release/keep_suite_latest.sh`. Between the reusable
+  workflow attaching Mandelbrot's downloads and that step (a few minutes),
+  `latest` is Mandelbrot's release. It follows that neither FlatPark entry
+  can resolve updates from `releases/latest` as Letters' `resolve-update.sh`
+  does: each lists `/releases` and takes the newest published release that
+  is not a pre-release, whose tag starts with `lifafa-v` (or
+  `mandelbrot-v`) and that carries `lifafa-x86_64.tar.gz` (or
+  `mandelbrot-x86_64.tar.gz`).
 - [ ] One dry run of each from a branch, publishing nothing, then one real
   release of each from here, installed and updated on a clean machine with
   `flatpak update`.

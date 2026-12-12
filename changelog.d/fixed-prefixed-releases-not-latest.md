@@ -1,0 +1,1 @@
+- Internal: a Lifafa (`lifafa-v*`) or Mandelbrot (`mandelbrot-v*`) release no longer becomes this repository's latest release, which FlatPark reads Letters', Tables' and Decks' updates from (#2836).
