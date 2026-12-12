@@ -649,6 +649,31 @@ mod tests {
         assert!(w <= 241, "within the box: {w}");
     }
 
+    /// An overlong linked run still starts on a new line when it doesn't
+    /// fit after the preceding text, and breaks mid-word at the box edge
+    /// instead of breaking early at slashes or hyphens (Impress URL field).
+    #[test]
+    fn an_overlong_linked_run_starts_on_its_own_line_and_char_breaks() {
+        let link = RunStyle { link: Some("https://example.org/x".into()), ..Default::default() };
+        let url = "https://a/b-c-d/efghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let runs = vec![
+            Run { text: "Prefix text before link: ".into(), style: RunStyle::default() },
+            Run { text: url.into(), style: link },
+        ];
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let placed = place(&ctx(), &text, &runs, &body, (0.0, 0.0, 240.0, 300.0), 1.0, &desc());
+        let lines = lines_of(&placed[0]);
+        let (w, _) = placed[0].layout.pixel_size();
+        assert_eq!(lines[0].trim_end(), "Prefix text before link:", "link starts on its own line: {lines:?}");
+        assert!(lines.len() >= 3, "overlong link wraps onto later lines: {lines:?}");
+        assert!(
+            lines[1].starts_with("https://a/b-c-d/") && !lines[1].ends_with('/') && !lines[1].ends_with('-'),
+            "breaks at the box edge rather than early at / or -: {lines:?}"
+        );
+        assert!(w <= 241, "within the box: {w}");
+    }
+
     /// A paragraph at 150% stands half a line further from the one before
     /// it, its first line included, as PowerPoint and Impress set it.
     #[test]

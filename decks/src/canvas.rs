@@ -485,6 +485,8 @@ pub fn set_styled_text(
         return;
     }
     let mut buf = String::new();
+    let mut links: Vec<(usize, usize)> = Vec::new();
+    let mut prev_link: Option<&str> = None;
     for run in runs {
         let start = buf.len() as u32;
         buf.push_str(&run.text);
@@ -508,8 +510,19 @@ pub fn set_styled_text(
         // Impress lays a linked run out as one field: it breaks nowhere
         // inside, at a hyphen or a slash, and starts a line of its own
         // when it doesn't fit after the text before it.
-        if run.style.link.is_some() {
-            add(pango::AttrInt::new_allow_breaks(false).into());
+        if let Some(url) = run.style.link.as_deref() {
+            if !run.text.is_empty() {
+                if prev_link == Some(url) {
+                    if let Some(last) = links.last_mut() {
+                        last.1 = end as usize;
+                    }
+                } else {
+                    links.push((start as usize, end as usize));
+                }
+            }
+            prev_link = Some(url);
+        } else {
+            prev_link = None;
         }
         // The run's own typeface (pptx a:latin, theme fonts resolved; odp
         // fo:font-family). Without it every run took the master's font.
@@ -570,19 +583,90 @@ pub fn set_styled_text(
             add(pango::AttrColor::new_foreground(r, g, b).into());
         }
     }
+    for &(s, e) in &links {
+        insert_no_break(&attrs, s, e);
+    }
     hang_trailing_spaces(&attrs, &buf);
     layout.set_text(&buf);
     layout.set_attributes(Some(&attrs));
-    // A link longer than a whole line can't be kept whole: Impress breaks
-    // it a character at a time, where Pango would run it past the box.
-    // Let such a paragraph's links break as its other text does.
-    if layout.width() > 0 && layout.extents().1.width() > layout.width() {
-        let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks);
-        // The layout holds this very list, now edited, and keeps its lines
-        // when handed a list equal to its own: clear it first.
-        layout.set_attributes(None);
-        layout.set_attributes(Some(&attrs));
+    // A link longer than a whole line can't be kept whole: Impress still
+    // starts it on its own line when it doesn't fit after preceding text,
+    // and breaks the field character-by-character at the box edge.
+    if layout.width() > 0 && layout.extents().1.width() > layout.width() && !links.is_empty() {
+        split_overlong_links(layout, &buf, &attrs, &links);
     }
+}
+
+fn insert_no_break(attrs: &pango::AttrList, start: usize, end: usize) {
+    if start < end {
+        let mut a: pango::Attribute = pango::AttrInt::new_allow_breaks(false).into();
+        a.set_start_index(start as u32);
+        a.set_end_index(end as u32);
+        attrs.insert(a);
+    }
+}
+
+/// Split any linked span wider than a line into line-sized unbreakable
+/// chunks so each overlong link still moves to its own line when it
+/// doesn't fit after preceding text, and wraps at the box edge
+/// character-by-character rather than breaking early at slashes or hyphens.
+fn split_overlong_links(
+    layout: &pango::Layout,
+    buf: &str,
+    attrs: &pango::AttrList,
+    links: &[(usize, usize)],
+) {
+    let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks);
+    let probe = pango::Layout::new(&layout.context());
+    probe.set_font_description(layout.font_description().as_ref());
+    probe.set_width(-1);
+    probe.set_text(buf);
+    probe.set_attributes(Some(attrs));
+
+    let box_w = layout.width();
+    let indent = layout.indent();
+    for &(start, end) in links {
+        let pe = probe.index_to_pos(end as i32);
+        let mut cur = start;
+        let mut first = true;
+        while cur < end {
+            let p0 = probe.index_to_pos(cur as i32);
+            let avail = if first && cur == 0 {
+                if indent > 0 { (box_w - indent).max(1) } else { box_w }
+            } else if indent < 0 {
+                (box_w + indent).max(1)
+            } else {
+                box_w
+            };
+            let next_cut = if pe.y() == p0.y() && pe.x() - p0.x() <= avail {
+                end
+            } else {
+                let mut bounds: Vec<usize> =
+                    buf[cur..end].char_indices().map(|(i, _)| cur + i).collect();
+                bounds.push(end);
+                let fit = bounds.partition_point(|&b| {
+                    let pb = probe.index_to_pos(b as i32);
+                    pb.y() == p0.y() && pb.x() - p0.x() <= avail
+                });
+                if fit >= 2 { bounds[fit - 1] } else { bounds[1] }
+            };
+            let span_start = if first {
+                cur
+            } else {
+                // Leave the leading character at `cur` outside AllowBreaks(false)
+                // so Pango can break right before `cur` without coalescing
+                // adjacent AllowBreaks(false) attributes across the cut.
+                cur + buf[cur..next_cut].chars().next().map_or(0, char::len_utf8)
+            };
+            insert_no_break(attrs, span_start, next_cut);
+            first = false;
+            cur = next_cut;
+        }
+    }
+    // The layout holds this very list, now edited, and keeps its lines
+    // when handed a list equal to its own: clear it first.
+    layout.set_attributes(None);
+    layout.set_attributes(Some(attrs));
 }
 
 /// A superscript's or subscript's size, as a share of its run's
