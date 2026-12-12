@@ -1,0 +1,1 @@
+- Mandelbrot: the account token goes to a bridge only when it sits at the homeserver’s exact address (same scheme, host and port), or when you turn on “Send My Account Token” for that bridge; every other bridge gets a short-lived sign-in token (#2586).
