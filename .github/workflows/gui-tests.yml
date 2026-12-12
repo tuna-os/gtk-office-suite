@@ -33,11 +33,27 @@ jobs:
   smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 90  # 30 runs: median 13 min, p90 36, max 61 (full journeys on main and the schedule)
+    # The GUI test image release-soak and gui-stress already run in. Its GTK
+    # carries the icon-cache race fix (#2226, #2237); the runner's stock
+    # libgtk-4-1 4.14.5 does not, and that race crashed Decks and Letters in
+    # two of three PR smoke runs on 2026-12-11, red results no change in the
+    # pull request could fix. The image also holds the GTK, AT-SPI, ffmpeg,
+    # dogtail and mss the journeys need, so nothing is installed per run.
+    container:
+      image: ghcr.io/tuna-os/gtk-office-suite/gui-test:main  # zizmor: ignore[unpinned-images] the gui-test:main image that gui-container.yml publishes from main, as in release-soak.yml and gui-stress.yml; pinning would change which image runs
+      # GTK and Xvfb share memory through /dev/shm; the container default
+      # of 64MB makes rendering fail in ways that look like app bugs.
+      options: --shm-size=1g
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      # The checkout belongs to the runner's user and the container runs as
+      # root, so the git commands below would refuse it as dubious.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       # A change that cannot reach the apps (prose nothing includes, Lifafa's
       # or Mandelbrot's own workspace, a workflow other than ci.yml and this
@@ -110,12 +126,6 @@ jobs:
               fi ;;
           esac
 
-      - name: Install GTK4 + libadwaita dev libraries
-        if: steps.scope.outputs.heavy == 'true'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libgtk-4-dev libadwaita-1-dev
-
       - uses: dtolnay/rust-toolchain@master
         if: steps.scope.outputs.heavy == 'true'
         with:
@@ -130,12 +140,11 @@ jobs:
         if: steps.scope.outputs.heavy == 'true'
         run: cargo build --bin letters --bin tables --bin decks
 
+      # The image has the apt packages; mss comes from the hashed file, as
+      # in every other lane, so its version does not depend on the image.
       - name: Install GUI test dependencies
         if: steps.scope.outputs.heavy == 'true'
-        run: |
-          sudo apt-get install -y -qq xvfb dbus at-spi2-core matchbox-window-manager xdotool \
-            x11-utils ffmpeg python3-dogtail python3-pytest python3-pil python3-requests
-          python3 -m pip install --break-system-packages --require-hashes -r tests/gui/requirements-capture.txt
+        run: python3 -m pip install --break-system-packages --require-hashes -r tests/gui/requirements-capture.txt
 
       # GUI_TEST_VIDEO=failures records every journey and keeps only the
       # clips of the ones that failed. A smoke failure means an app did
