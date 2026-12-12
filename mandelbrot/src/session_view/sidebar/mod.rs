@@ -73,9 +73,13 @@ mod imp {
         #[template_child]
         space_back_button: TemplateChild<gtk::Button>,
         #[template_child]
+        space_overview_button: TemplateChild<gtk::Button>,
+        #[template_child]
         space_header_avatar: TemplateChild<Avatar>,
         #[template_child]
         space_header_name: TemplateChild<gtk::Label>,
+        #[template_child]
+        space_overview_chevron: TemplateChild<gtk::Image>,
         room_row_popover: OnceCell<gtk::PopoverMenu>,
         /// The logged-in user.
         #[property(get, set = Self::set_user, explicit_notify, nullable)]
@@ -417,6 +421,13 @@ mod imp {
                         imp.update_space_header();
                     }
                 ));
+                let current_network_handler = space_list.connect_current_network_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_space_header();
+                    }
+                ));
                 let can_go_back_handler = space_list.connect_can_go_back_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -438,6 +449,7 @@ mod imp {
                         has_spaces_handler,
                         selected_position_handler,
                         current_space_handler,
+                        current_network_handler,
                         can_go_back_handler,
                         items_changed_handler,
                     ],
@@ -489,13 +501,17 @@ mod imp {
             }
         }
 
-        /// Update the header showing the selected space.
+        /// Update the header showing the selected space or network filter.
         fn update_space_header(&self) {
             if let Some(binding) = self.space_name_binding.take() {
                 binding.unbind();
             }
 
-            let space = self.space_list.obj().and_then(|list| list.current_space());
+            let space_list = self.space_list.obj();
+            let space = space_list.as_ref().and_then(SidebarSpaceList::current_space);
+            let network = space_list
+                .as_ref()
+                .and_then(SidebarSpaceList::current_network);
 
             if let Some(space) = &space {
                 let binding = space
@@ -503,12 +519,29 @@ mod imp {
                     .sync_create()
                     .build();
                 self.space_name_binding.replace(Some(binding));
+                self.space_header_avatar.set_data(Some(&space.avatar_data()));
+            } else if let Some(network) = &network {
+                let binding = network
+                    .bind_property("display-name", &*self.space_header_name, "label")
+                    .sync_create()
+                    .build();
+                self.space_name_binding.replace(Some(binding));
+                self.space_header_avatar
+                    .set_data(network.avatar_data().as_ref());
+            } else {
+                self.space_header_avatar.set_data(None);
             }
 
-            let avatar_data = space.as_ref().map(PillSourceExt::avatar_data);
-            self.space_header_avatar.set_data(avatar_data.as_ref());
-            self.space_header
-                .set_visible(space.is_some() && !self.room_search.is_search_mode());
+            let is_space = space.is_some();
+            self.space_overview_button.set_can_target(is_space);
+            self.space_overview_button.set_focusable(is_space);
+            self.space_overview_button
+                .set_tooltip_text(is_space.then(|| gettext("Space Overview")).as_deref());
+            self.space_overview_chevron.set_visible(is_space);
+
+            self.space_header.set_visible(
+                (space.is_some() || network.is_some()) && !self.room_search.is_search_mode(),
+            );
         }
 
         /// Navigate to the given space in the sidebar.

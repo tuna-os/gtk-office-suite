@@ -1,8 +1,9 @@
 use gtk::{glib, glib::clone, prelude::*, subclass::prelude::*};
-use matrix_sdk::encryption::identities::UserIdentity;
+use matrix_sdk::{Client, encryption::identities::UserIdentity};
 use ruma::{
-    MatrixToUri, OwnedMxcUri, OwnedUserId,
+    MatrixToUri, OwnedMxcUri, OwnedUserId, UserId,
     api::client::profile::{AvatarUrl, DisplayName},
+    profile::StaticProfileField,
 };
 use tracing::{debug, error};
 
@@ -58,6 +59,10 @@ mod imp {
         /// Whether this user is currently ignored.
         #[property(get)]
         is_ignored: Cell<bool>,
+        /// Whether this user's profile marks it as a bridge bot
+        /// (`com.beeper.bridge.is_bridge_bot`).
+        #[property(get)]
+        is_bridge_bot: Cell<bool>,
         ignored_handler: RefCell<Option<glib::SignalHandlerId>>,
     }
 
@@ -156,6 +161,16 @@ mod imp {
 
             self.has_display_name.set(has_display_name);
             self.obj().notify_has_display_name();
+        }
+
+        /// Set whether this user's profile marks it as a bridge bot.
+        pub(super) fn set_is_bridge_bot(&self, is_bridge_bot: bool) {
+            if self.is_bridge_bot.get() == is_bridge_bot {
+                return;
+            }
+
+            self.is_bridge_bot.set(is_bridge_bot);
+            self.obj().notify_is_bridge_bot();
         }
 
         /// Get the local cryptographic identity (aka cross-signing identity) of
@@ -408,6 +423,10 @@ pub trait UserExt: IsA<User> {
                     }
                 }
 
+                if let Ok(Some(is_bridge_bot)) = response.get_static::<IsBridgeBotProfileField>() {
+                    user.imp().set_is_bridge_bot(is_bridge_bot);
+                }
+
                 Ok(())
             }
             Err(error) => {
@@ -445,5 +464,34 @@ where
 
     fn instance_init(instance: &mut glib::subclass::InitializingObject<T>) {
         <glib::Object as IsSubclassable<T>>::instance_init(instance);
+    }
+}
+
+/// The MSC4133 profile field marking a bridge bot user.
+struct IsBridgeBotProfileField;
+
+impl StaticProfileField for IsBridgeBotProfileField {
+    type Value = bool;
+    const NAME: &'static str = "com.beeper.bridge.is_bridge_bot";
+}
+
+/// Fetch whether the user with the given ID has the
+/// `com.beeper.bridge.is_bridge_bot` profile field set.
+pub(crate) async fn fetch_is_bridge_bot(client: &Client, user_id: &UserId) -> bool {
+    let user_id_clone = user_id.to_owned();
+    let client = client.clone();
+    let handle =
+        spawn_tokio!(async move { client.account().fetch_user_profile_of(&user_id_clone).await });
+
+    match handle.await.expect("task was not aborted") {
+        Ok(response) => response
+            .get_static::<IsBridgeBotProfileField>()
+            .ok()
+            .flatten()
+            .unwrap_or(false),
+        Err(error) => {
+            debug!(%user_id, "Could not fetch user profile for bridge bot check: {error}");
+            false
+        }
     }
 }

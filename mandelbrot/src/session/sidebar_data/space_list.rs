@@ -8,7 +8,7 @@ use matrix_sdk::{
     sync::{RoomUpdates, State},
 };
 use ruma::{
-    OwnedRoomId, RoomId,
+    OwnedMxcUri, OwnedRoomId, RoomId,
     events::{AnyRoomAccountDataEvent, SyncStateEvent, space::child::SpaceChildEventContent},
     serde::Raw,
 };
@@ -19,11 +19,15 @@ use tracing::warn;
 
 use super::{
     SidebarSpaceItem,
-    space_graph::{JoinedSpace, SpaceGraph, SpaceVisibility, is_valid_order, relative_position},
+    space_graph::{
+        JoinedSpace, RoomNetworkInfo, SpaceGraph, SpaceVisibility, is_valid_order,
+        relative_position, uncovered_networks,
+    },
 };
 use crate::{
-    session::{Room, RoomList, SessionSettings},
+    session::{Room, RoomBridge, RoomList, SessionSettings},
     spawn, spawn_tokio,
+    utils::ExpressionListModel,
 };
 
 /// The delay to wait for more changes before rebuilding the graph of spaces.
@@ -52,6 +56,8 @@ mod imp {
         home: OnceCell<SidebarSpaceItem>,
         /// The items of the top-level spaces.
         top_level: RefCell<Vec<SidebarSpaceItem>>,
+        /// The items of the bridged network filters not covered by spaces.
+        networks: RefCell<Vec<SidebarSpaceItem>>,
         /// The graph of the joined spaces.
         ///
         /// Its top-level spaces are exactly the ones of the items of this
@@ -63,17 +69,25 @@ mod imp {
         /// It is kept even if it is not valid in the current graph, because
         /// spaces might still be loading or be rejoined.
         requested_path: RefCell<Vec<OwnedRoomId>>,
+        /// The bridged network filter requested by the user, if any.
+        requested_network: RefCell<Option<String>>,
         /// The navigation path that is applied, resolved from the requested
         /// path.
         path: RefCell<Vec<OwnedRoomId>>,
-        /// The selected space, or `None` if "Home" is selected.
+        /// The bridged network filter that is currently applied.
+        pub(super) selected_network: RefCell<Option<String>>,
+        /// The selected space, or `None` if "Home" or a network filter is
+        /// selected.
         #[property(get)]
         current_space: RefCell<Option<Room>>,
+        /// The selected bridged network filter item, if one is active.
+        #[property(get)]
+        current_network: RefCell<Option<SidebarSpaceItem>>,
         /// Whether the selected space is a subspace, so it is possible to go
         /// back to its parent.
         #[property(get)]
         can_go_back: Cell<bool>,
-        /// Whether the user has joined any space.
+        /// Whether the user has joined any space or has any network filter.
         #[property(get)]
         has_spaces: Cell<bool>,
         /// The position of the selected item in this list.
@@ -81,7 +95,8 @@ mod imp {
         selected_position: PhantomData<u32>,
         /// Whether the room search is active.
         ///
-        /// When it is active, the rooms of all spaces are visible.
+        /// When it is active, the rooms of all spaces and networks are
+        /// visible.
         search_active: Cell<bool>,
         /// The filter for rooms that are not spaces.
         pub(super) room_filter: gtk::CustomFilter,
@@ -89,6 +104,9 @@ mod imp {
         pub(super) subspace_filter: gtk::CustomFilter,
         /// Which rooms are visible in the selected space.
         visibility: RefCell<SpaceVisibility>,
+        /// Watches room additions, categories, and bridge info changes to
+        /// rebuild the switcher.
+        room_watch_model: ExpressionListModel,
         /// The source of the scheduled rebuild of the graph.
         rebuild_source: RefCell<Option<glib::SourceId>>,
         /// Whether the graph is being rebuilt.
@@ -122,8 +140,18 @@ mod imp {
                         return true;
                     };
 
+                    if imp.search_active.get() {
+                        return true;
+                    }
+
+                    if let Some(network) = imp.selected_network.borrow().as_deref() {
+                        return room
+                            .bridge()
+                            .is_some_and(|bridge| bridge.network_name() == network);
+                    }
+
                     imp.visibility.borrow().room_matches(
-                        imp.search_active.get(),
+                        false,
                         room.room_id(),
                         room.predecessor_id().map(|id| &**id),
                     )
@@ -140,14 +168,41 @@ mod imp {
                         return false;
                     };
 
+                    if imp.search_active.get() {
+                        return true;
+                    }
+
+                    if imp.selected_network.borrow().is_some() {
+                        return false;
+                    }
+
                     imp.visibility
                         .borrow()
-                        .subspace_matches(imp.search_active.get(), room.room_id())
+                        .subspace_matches(false, room.room_id())
                 }
             ));
 
             if let Some(settings) = self.session_settings() {
                 self.requested_path.replace(settings.space_path());
+                self.requested_network.replace(settings.network_filter());
+            }
+
+            self.room_watch_model.set_expressions(vec![
+                Room::this_expression("category").upcast(),
+                Room::this_expression("bridge").upcast(),
+                Room::this_expression("bridge")
+                    .chain_property::<RoomBridge>("network-name")
+                    .upcast(),
+            ]);
+            self.room_watch_model.connect_items_changed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_, _, _, _| {
+                    imp.schedule_rebuild();
+                }
+            ));
+            if let Some(room_list) = self.room_list.get() {
+                self.room_watch_model.set_model(Some(room_list.clone()));
             }
         }
 
@@ -158,6 +213,7 @@ mod imp {
             if let Some(handle) = self.updates_abort_handle.take() {
                 handle.abort();
             }
+            self.room_watch_model.set_model(None::<gio::ListModel>);
         }
     }
 
@@ -167,7 +223,7 @@ mod imp {
         }
 
         fn n_items(&self) -> u32 {
-            1 + self.top_level.borrow().len() as u32
+            1 + self.top_level.borrow().len() as u32 + self.networks.borrow().len() as u32
         }
 
         fn item(&self, position: u32) -> Option<glib::Object> {
@@ -175,9 +231,16 @@ mod imp {
                 return Some(self.home().clone().upcast());
             }
 
-            self.top_level
+            let index = position as usize - 1;
+            let top_level = self.top_level.borrow();
+            if let Some(item) = top_level.get(index) {
+                return Some(item.clone().upcast());
+            }
+
+            let net_index = index - top_level.len();
+            self.networks
                 .borrow()
-                .get(position as usize - 1)
+                .get(net_index)
                 .cloned()
                 .and_upcast()
         }
@@ -198,17 +261,6 @@ mod imp {
             self.home
                 .set(SidebarSpaceItem::new(room_list, None))
                 .expect("home item should be uninitialized");
-
-            // Rooms that are added or removed might be spaces. This is also the
-            // first trigger: the client of the session is ready once there are
-            // rooms.
-            room_list.connect_items_changed(clone!(
-                #[weak(rename_to = imp)]
-                self,
-                move |_, _, _, _| {
-                    imp.schedule_rebuild();
-                }
-            ));
         }
 
         /// The "Home" item.
@@ -223,7 +275,21 @@ mod imp {
 
         /// The position of the selected item in this list.
         fn selected_position(&self) -> u32 {
-            self.graph.borrow().switcher_position(&self.path.borrow())
+            if !self.path.borrow().is_empty() {
+                return self.graph.borrow().switcher_position(&self.path.borrow());
+            }
+
+            if let Some(network) = self.selected_network.borrow().as_deref()
+                && let Some(pos) = self
+                    .networks
+                    .borrow()
+                    .iter()
+                    .position(|item| item.network_name().as_deref() == Some(network))
+            {
+                return 1 + self.top_level.borrow().len() as u32 + pos as u32;
+            }
+
+            0
         }
 
         /// The current navigation path.
@@ -232,9 +298,19 @@ mod imp {
         }
 
         /// The ID of the top-level space at the given position in this list,
-        /// or `None` for "Home".
+        /// or `None` for "Home" or a network filter.
         pub(super) fn top_level_id_at(&self, position: u32) -> Option<OwnedRoomId> {
             self.graph.borrow().switcher_space_id(position).cloned()
+        }
+
+        /// The bridged network name at the given position in this list, if any.
+        pub(super) fn network_name_at(&self, position: u32) -> Option<String> {
+            let offset = 1 + self.top_level.borrow().len();
+            let net_index = (position as usize).checked_sub(offset)?;
+            self.networks
+                .borrow()
+                .get(net_index)
+                .and_then(SidebarSpaceItem::network_name)
         }
 
         /// The graph of the joined spaces.
@@ -248,20 +324,53 @@ mod imp {
         pub(super) fn request_path(&self, path: Vec<OwnedRoomId>) {
             if let Some(settings) = self.session_settings() {
                 settings.set_space_path(path.clone());
+                settings.set_network_filter(None);
             }
 
             self.requested_path.replace(path);
-            self.apply_path(false);
+            self.requested_network.replace(None);
+            self.apply_selection(false);
         }
 
-        /// Apply the requested path, according to the current graph.
-        fn apply_path(&self, graph_changed: bool) {
+        /// Request to filter by the given bridged network.
+        pub(super) fn request_network(&self, network: Option<String>) {
+            if let Some(settings) = self.session_settings() {
+                settings.set_space_path(Vec::new());
+                settings.set_network_filter(network.clone());
+            }
+
+            self.requested_path.replace(Vec::new());
+            self.requested_network.replace(network);
+            self.apply_selection(false);
+        }
+
+        /// Apply the requested path or network filter, according to the current
+        /// graph and discovered networks.
+        fn apply_selection(&self, graph_changed: bool) {
             let new_path = self
                 .graph
                 .borrow()
                 .resolve_path(&self.requested_path.borrow());
 
-            if !graph_changed && *self.path.borrow() == new_path {
+            let new_network_item = if new_path.is_empty()
+                && let Some(requested) = self.requested_network.borrow().as_deref()
+            {
+                self.networks
+                    .borrow()
+                    .iter()
+                    .find(|item| item.network_name().as_deref() == Some(requested))
+                    .cloned()
+            } else {
+                None
+            };
+            let new_network = new_network_item
+                .as_ref()
+                .and_then(SidebarSpaceItem::network_name);
+
+            if !graph_changed
+                && *self.path.borrow() == new_path
+                && *self.selected_network.borrow() == new_network
+            {
                 return;
             }
 
@@ -274,21 +383,31 @@ mod imp {
                 obj.notify_current_space();
             }
 
+            if *self.current_network.borrow() != new_network_item {
+                self.current_network.replace(new_network_item);
+                obj.notify_current_network();
+            }
+
             let can_go_back = new_path.len() > 1;
             if self.can_go_back.get() != can_go_back {
                 self.can_go_back.set(can_go_back);
                 obj.notify_can_go_back();
             }
 
+            let prev_network = self.selected_network.replace(new_network.clone());
             let visibility = SpaceVisibility::new(&self.graph.borrow(), &new_path);
             self.path.replace(new_path);
 
             let prev_visibility = self.visibility.replace(visibility);
             let (rooms_changed, subspaces_changed) = {
                 let visibility = self.visibility.borrow();
+                let network_changed = prev_network != new_network;
+                let active_network_rebuild = graph_changed && new_network.is_some();
                 (
-                    prev_visibility.rooms != visibility.rooms,
-                    prev_visibility.subspaces != visibility.subspaces,
+                    prev_visibility.rooms != visibility.rooms
+                        || network_changed
+                        || active_network_rebuild,
+                    prev_visibility.subspaces != visibility.subspaces || network_changed,
                 )
             };
 
@@ -442,7 +561,36 @@ mod imp {
                     .any(|item| item.space().is_some_and(|space| *space.room_id() == **id))
             });
 
-            let has_spaces = !new_items.is_empty();
+            let mut room_infos = Vec::new();
+            let mut network_icons: HashMap<String, Option<OwnedMxcUri>> = HashMap::new();
+            for room in room_list.iter::<Room>().flatten() {
+                let network_name = room
+                    .bridge()
+                    .map(|bridge| bridge.network_name())
+                    .filter(|name| !name.is_empty());
+                if let Some(name) = &network_name {
+                    let icon = room
+                        .bridge()
+                        .and_then(|bridge| bridge.network_avatar().image())
+                        .and_then(|image| image.uri());
+                    network_icons
+                        .entry(name.clone())
+                        .and_modify(|existing| {
+                            if existing.is_none() {
+                                *existing = icon.clone();
+                            }
+                        })
+                        .or_insert(icon);
+                }
+                room_infos.push(RoomNetworkInfo {
+                    room_id: room.room_id().to_owned(),
+                    predecessor_id: room.predecessor_id().cloned(),
+                    category: room.category(),
+                    network_name,
+                });
+            }
+            let network_names = uncovered_networks(&graph, &room_infos);
+
             self.graph.replace(graph);
 
             if *self.top_level.borrow() != new_items {
@@ -452,12 +600,46 @@ mod imp {
                 self.obj().items_changed(1, removed, added);
             }
 
+            let mut old_networks = self
+                .networks
+                .borrow()
+                .iter()
+                .filter_map(|item| Some((item.network_name()?, item.clone())))
+                .collect::<HashMap<_, _>>();
+            let session = room_list.session();
+            let mut new_networks = Vec::with_capacity(network_names.len());
+            for name in network_names {
+                let icon = network_icons.get(&name).cloned().flatten();
+                let item = if let Some(item) = old_networks.remove(&name) {
+                    if let Some(session) = &session {
+                        item.update_network_icon(session, &name, icon);
+                    }
+                    item.refresh_filter();
+                    item
+                } else if let Some(session) = &session {
+                    SidebarSpaceItem::new_network(room_list, session, &name, icon)
+                } else {
+                    continue;
+                };
+                new_networks.push(item);
+            }
+
+            if *self.networks.borrow() != new_networks {
+                let offset = 1 + self.top_level.borrow().len() as u32;
+                let removed = self.networks.borrow().len() as u32;
+                let added = new_networks.len() as u32;
+                self.networks.replace(new_networks);
+                self.obj().items_changed(offset, removed, added);
+            }
+
+            let has_spaces =
+                !self.top_level.borrow().is_empty() || !self.networks.borrow().is_empty();
             if self.has_spaces.get() != has_spaces {
                 self.has_spaces.set(has_spaces);
                 self.obj().notify_has_spaces();
             }
 
-            self.apply_path(true);
+            self.apply_selection(true);
         }
     }
 }
@@ -500,8 +682,13 @@ impl SidebarSpaceList {
     /// This selects the top level of the space, even if one of its subspaces
     /// was selected.
     pub(crate) fn select(&self, position: u32) {
-        let space_id = self.imp().top_level_id_at(position);
-        self.imp().request_path(space_id.into_iter().collect());
+        if let Some(space_id) = self.imp().top_level_id_at(position) {
+            self.imp().request_path(vec![space_id]);
+        } else if let Some(network) = self.imp().network_name_at(position) {
+            self.imp().request_network(Some(network));
+        } else {
+            self.imp().request_path(Vec::new());
+        }
     }
 
     /// Select the item before or after the selected item, wrapping around.
@@ -537,9 +724,23 @@ impl SidebarSpaceList {
     /// Make sure that the given room is visible in the sidebar.
     ///
     /// If the room is a joined space, navigate to it. If the room is not in
-    /// the selected space, select "Home".
+    /// the selected space or network filter, select "Home".
     pub(crate) fn show_room(&self, room: &Room) {
         let imp = self.imp();
+
+        if let Some(selected_network) = imp.selected_network.borrow().clone() {
+            if imp.graph().is_space(room.room_id()) {
+                self.enter_space(room);
+                return;
+            }
+            let matches_network = room
+                .bridge()
+                .is_some_and(|bridge| bridge.network_name() == selected_network);
+            if !matches_network {
+                imp.request_path(Vec::new());
+            }
+            return;
+        }
 
         let path = imp.graph().path_to_show_room(
             &imp.path(),

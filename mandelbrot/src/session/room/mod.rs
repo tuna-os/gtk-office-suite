@@ -178,6 +178,8 @@ mod imp {
         /// there is only one other member.
         #[property(get)]
         direct_member: RefCell<Option<Member>>,
+        /// Signal handler watching `is-bridge-bot` on `direct_member`.
+        direct_member_bridge_bot_handler: RefCell<Option<glib::SignalHandlerId>>,
         /// The live timeline of this room.
         #[property(get)]
         live_timeline: OnceCell<Timeline>,
@@ -321,6 +323,14 @@ mod imp {
                 LazyLock::new(|| vec![Signal::builder("room-forgotten").build()]);
             SIGNALS.as_ref()
         }
+
+        fn dispose(&self) {
+            if let Some(member) = self.direct_member.borrow().as_ref()
+                && let Some(handler) = self.direct_member_bridge_bot_handler.take()
+            {
+                member.upcast_ref::<User>().disconnect(handler);
+            }
+        }
     }
 
     impl PillSourceImpl for Room {
@@ -376,6 +386,7 @@ mod imp {
                             RoomCategory::Favorite
                                 | RoomCategory::Normal
                                 | RoomCategory::LowPriority
+                                | RoomCategory::Bridges
                         );
                         imp.live_timeline().set_preload(preload);
 
@@ -1046,6 +1057,39 @@ mod imp {
                 return;
             }
 
+            {
+                let prev = self.direct_member.borrow();
+                if let Some(prev) = prev.as_ref()
+                    && let Some(handler) = self.direct_member_bridge_bot_handler.take()
+                {
+                    prev.upcast_ref::<User>().disconnect(handler);
+                }
+            }
+
+            if let Some(member) = &member {
+                let handler = member
+                    .upcast_ref::<User>()
+                    .connect_is_bridge_bot_notify(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_| {
+                            spawn!(async move {
+                                imp.update_category().await;
+                            });
+                        }
+                    ));
+                self.direct_member_bridge_bot_handler
+                    .replace(Some(handler));
+
+                if self.matrix_room().state() == RoomState::Joined
+                    && let Some(session) = self.session.upgrade()
+                {
+                    session
+                        .bridges()
+                        .check_bridge_bot_profile(member.user_id());
+                }
+            }
+
             self.direct_member.replace(member);
             self.obj().notify_direct_member();
             self.update_avatar();
@@ -1211,19 +1255,20 @@ mod imp {
             }
         }
 
-        /// Whether this is the direct chat with the bot of a bridge the
-        /// session knows (#2580).
+        /// Whether this is the direct chat with a bridge bot, either from a
+        /// bridge the session knows or from the user's
+        /// `com.beeper.bridge.is_bridge_bot` profile field (#2580).
         fn is_bridge_bot_chat(&self) -> bool {
             let Some(session) = self.session.upgrade() else {
                 return false;
             };
             let bridges = session.bridges();
             bridges.is_management_room(self.matrix_room().room_id())
-                || self
-                    .direct_member
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|member| bridges.bridge(member.user_id()).is_some())
+                || self.direct_member.borrow().as_ref().is_some_and(|member| {
+                    member.is_bridge_bot()
+                        || bridges.bridge(member.user_id()).is_some()
+                        || bridges.is_profile_bridge_bot(member.user_id())
+                })
         }
 
         /// Whether Beeper's inbox has this chat as done since its latest

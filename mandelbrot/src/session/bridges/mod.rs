@@ -14,7 +14,7 @@ mod bridge;
 
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 
 pub(crate) use self::bridge::{Bridge, BridgeHealth, BridgeLogin, state_text};
-use crate::{prelude::*, session::Session, spawn_tokio};
+use crate::{prelude::*, session::Session, spawn, spawn_tokio};
 
 /// Global account data holding the user's bridge configuration.
 pub(crate) const CONFIG_EVENT_TYPE: &str = "org.tunaos.mandelbrot.bridges";
@@ -84,6 +84,15 @@ mod imp {
         /// Whether Beeper locked changes to the account's bridges.
         #[property(get)]
         pub(super) changes_locked: std::cell::Cell<bool>,
+        /// Whether discovery has completed at least once.
+        pub(super) has_refreshed: std::cell::Cell<bool>,
+        /// Results of checking `com.beeper.bridge.is_bridge_bot` on DM peers.
+        pub(super) checked_bridge_bots: RefCell<HashMap<OwnedUserId, bool>>,
+        /// Queue of DM peers waiting for a sequential bridge-bot profile
+        /// check.
+        pub(super) bot_check_queue: RefCell<VecDeque<OwnedUserId>>,
+        /// Whether the sequential bot check worker is running.
+        pub(super) is_checking_bots: std::cell::Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -191,6 +200,81 @@ impl BridgeManager {
             .any(|bridge| bridge.management_room().as_deref() == Some(room_id))
     }
 
+    /// Whether `user_id` was marked as a bridge bot by its profile field
+    /// (`com.beeper.bridge.is_bridge_bot`).
+    pub(crate) fn is_profile_bridge_bot(&self, user_id: &UserId) -> bool {
+        self.imp()
+            .checked_bridge_bots
+            .borrow()
+            .get(user_id)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Queue a sequential profile check for `com.beeper.bridge.is_bridge_bot`
+    /// on `user_id` if discovery has run and the user is not already known.
+    pub(crate) fn check_bridge_bot_profile(&self, user_id: &UserId) {
+        let imp = self.imp();
+        if !imp.has_refreshed.get()
+            || self.bridge(user_id).is_some()
+            || imp.checked_bridge_bots.borrow().contains_key(user_id)
+        {
+            return;
+        }
+        {
+            let mut queue = imp.bot_check_queue.borrow_mut();
+            if queue.iter().any(|queued| queued == user_id) {
+                return;
+            }
+            queue.push_back(user_id.to_owned());
+        }
+        self.run_bot_check_queue();
+    }
+
+    /// Process queued bridge-bot profile checks one at a time to avoid
+    /// bursting the homeserver.
+    fn run_bot_check_queue(&self) {
+        let imp = self.imp();
+        if imp.is_checking_bots.get() {
+            return;
+        }
+        let Some(session) = self.session() else {
+            return;
+        };
+        imp.is_checking_bots.set(true);
+        let obj = self.clone();
+        spawn!(async move {
+            loop {
+                let next = obj.imp().bot_check_queue.borrow_mut().pop_front();
+                let Some(user_id) = next else {
+                    break;
+                };
+                if obj.bridge(&user_id).is_some()
+                    || obj.imp().checked_bridge_bots.borrow().contains_key(&user_id)
+                {
+                    continue;
+                }
+                let client = session.client();
+                let is_bot = crate::session::fetch_is_bridge_bot(&client, &user_id).await;
+                obj.imp()
+                    .checked_bridge_bots
+                    .borrow_mut()
+                    .insert(user_id.clone(), is_bot);
+                if is_bot {
+                    for room in session.room_list().iter::<crate::session::Room>().flatten() {
+                        if room
+                            .direct_member()
+                            .is_some_and(|member| *member.user_id() == user_id)
+                        {
+                            room.refresh_category();
+                        }
+                    }
+                }
+            }
+            obj.imp().is_checking_bots.set(false);
+        });
+    }
+
     fn get_or_add(&self, bot_id: &UserId) -> Bridge {
         self.bridge(bot_id).unwrap_or_else(|| {
             let bridge = Bridge::new(bot_id.to_owned());
@@ -273,11 +357,17 @@ impl BridgeManager {
         // Chats with the bots just found move to the Bridges section, and a
         // chat that a bridge of the account says is one to one becomes one
         // now that the account's bridges are known.
+        imp.has_refreshed.set(true);
         for room in session.room_list().iter::<crate::session::Room>().flatten() {
             if room.is_bridged() {
                 room.refresh_direct();
             }
             room.refresh_category();
+            if room.matrix_room().state() == matrix_sdk::RoomState::Joined
+                && let Some(member) = room.direct_member()
+            {
+                self.check_bridge_bot_profile(member.user_id());
+            }
         }
 
         imp.set_loading(false);

@@ -27,11 +27,10 @@ template $SidebarSpaceRow: Adw.Bin {
       Gtk.StackPage {
         name: "avatar";
 
-        child: $Avatar {
+        child: $Avatar avatar {
           size: 36;
-          data: bind template.item as <$SidebarSpaceItem>.space as <$Room>.avatar-data;
+          data: bind template.item as <$SidebarSpaceItem>.avatar-data;
           watched-room: bind template.item as <$SidebarSpaceItem>.space;
-          watched-safety-setting: invite-avatars;
           accessible-role: presentation;
         };
       }
