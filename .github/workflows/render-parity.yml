@@ -383,6 +383,32 @@ jobs:
           path: comment/comment.md
           retention-days: 1
 
+      - name: Save report metadata
+        if: always()
+        env:
+          ANY: ${{ steps.inscope.outputs.any }}
+          SKIPPED: ${{ steps.inscope.outputs.skipped }}
+          LAB_RESULT: ${{ needs.lab.result }}
+        run: |
+          mkdir -p report-meta
+          python3 - <<'PY'
+          import json, os
+          with open("report-meta/meta.json", "w", encoding="utf-8") as f:
+              json.dump({
+                  "any": os.environ["ANY"],
+                  "skipped": os.environ["SKIPPED"],
+                  "lab_ok": os.environ["LAB_RESULT"] == "success",
+              }, f)
+          PY
+
+      - name: Upload report metadata
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: render-parity-meta
+          path: report-meta/meta.json
+          retention-days: 1
+
       # The verdict for the labs as well as the comparison: the lab jobs are
       # only started for the apps in scope, so this check, which reports on
       # every pull request, is the one that fails when one of them did.
@@ -395,84 +421,6 @@ jobs:
             echo "::error::a Render lab job in scope ended '$LAB'; see its log"
             exit 1
           fi
-
-  # Posts what `report` found, with the write token that job does
-  # not get (#1678). On a pull request it runs none of the pull request's
-  # code: no checkout, only the comment text `report` uploaded. On
-  # main it checks out main, which is trusted, for the publishing scripts.
-  report-post:
-    name: Post the render parity report
-    needs: [lab, report]
-    if: >-
-      ${{ !cancelled() && needs.report.result != 'skipped' && (
-        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
-        || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request')) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: write
-    steps:
-      - name: Download the comment text
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: render-parity-comment
-          path: comment
-
-      - name: Sticky PR comment
-        if: github.event_name == 'pull_request' && hashFiles('comment/comment.md') != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          ANY: ${{ needs.report.outputs.any }}
-        run: |
-          id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
-               --jq '.[] | select(.body | startswith("<!-- render-parity-comment -->")) | .id' | head -1)
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -F body=@comment/comment.md >/dev/null
-          elif [ "$ANY" = true ]; then
-            gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -F body=@comment/comment.md >/dev/null
-          fi
-          # Rendered nothing and never commented: nothing to say.
-
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-        if: github.event_name != 'pull_request' && needs.report.outputs.any == 'true'
-
-      - name: Download the report
-        if: github.event_name != 'pull_request' && needs.report.outputs.any == 'true'
-        continue-on-error: true
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: render-parity-report
-          path: render-lab-out
-
-      # The ranked pixel scoreboard in its pinned issue: the queue to fix
-      # from the top of. Only from main, and only from a run that rendered
-      # every app, so the board is never a partial list.
-      - name: Publish the pixel scoreboard
-        if: github.event_name != 'pull_request' && needs.report.outputs.any == 'true' && needs.report.outputs.skipped == '' && hashFiles('render-lab-out/pixel-scores.json') != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >
-          python3 tools/render-lab/pixel_board.py publish
-          render-lab-out/pixel-scoreboard.md render-lab-out/pixel-scores.json
-          --key fixtures --title "Pixel scoreboard: fixtures"
-          --repo "${GITHUB_REPOSITORY}"
-          --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-
-      - name: Sync render-parity issues
-        if: github.event_name != 'pull_request' && needs.lab.result == 'success' && hashFiles('render-lab-out/summary.json') != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >
-          python3 tools/render-lab/sync_issues.py render-lab-out/summary.json
-          --repo "${GITHUB_REPOSITORY}"
-          --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
 
   # Export parity (docs/EXPORT-PARITY-SPEC.md): each app's own PDF export of
   # the opted-in fixtures (`export: true` in the manifest, docx/pptx only)
@@ -714,6 +662,32 @@ jobs:
         with:
           name: export-parity-comment
           path: comment/comment.md
+          retention-days: 1
+
+      - name: Save export report metadata
+        if: always()
+        env:
+          ANY: ${{ steps.inscope.outputs.any }}
+          SKIPPED: ${{ steps.inscope.outputs.skipped }}
+          LAB_RESULT: ${{ needs.export-lab.result }}
+        run: |
+          mkdir -p export-meta
+          python3 - <<'PY'
+          import json, os
+          with open("export-meta/meta.json", "w", encoding="utf-8") as f:
+              json.dump({
+                  "any": os.environ["ANY"],
+                  "skipped": os.environ["SKIPPED"],
+                  "lab_ok": os.environ["LAB_RESULT"] == "success",
+              }, f)
+          PY
+
+      - name: Upload export report metadata
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: export-parity-meta
+          path: export-meta/meta.json
           retention-days: 1
 
       - name: Every export lab in scope succeeded
@@ -1027,67 +1001,3 @@ jobs:
             render-lab-out/*/*/*.log
             vm-work/*.log
           retention-days: 14
-
-  # Posts what `export-report` found, with the write token that job does
-  # not get (#1678). On a pull request it runs none of the pull request's
-  # code: no checkout, only the comment text `export-report` uploaded. On
-  # main it checks out main, which is trusted, for the publishing scripts.
-  export-report-post:
-    name: Post the export parity report
-    needs: [export-lab, export-report]
-    if: >-
-      ${{ !cancelled() && needs.export-report.result != 'skipped' && (
-        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
-        || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request')) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: write
-    steps:
-      - name: Download the comment text
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: export-parity-comment
-          path: comment
-
-      - name: Sticky PR comment
-        if: github.event_name == 'pull_request' && hashFiles('comment/comment.md') != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          ANY: ${{ needs.export-report.outputs.any }}
-        run: |
-          id=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate \
-               --jq '.[] | select(.body | startswith("<!-- export-parity-comment -->")) | .id' | head -1)
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${id}" -F body=@comment/comment.md >/dev/null
-          elif [ "$ANY" = true ]; then
-            gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -F body=@comment/comment.md >/dev/null
-          fi
-          # Rendered nothing and never commented: nothing to say.
-
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-        if: github.event_name != 'pull_request' && needs.export-report.outputs.any == 'true'
-
-      - name: Download the export report
-        if: github.event_name != 'pull_request' && needs.export-report.outputs.any == 'true'
-        continue-on-error: true
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: export-parity-report
-          path: render-lab-out
-
-      - name: Sync export-parity issues
-        if: github.event_name != 'pull_request' && needs.export-lab.result == 'success' && hashFiles('render-lab-out/summary-export.json') != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: >
-          python3 tools/render-lab/sync_issues.py render-lab-out/summary-export.json --mode export
-          --repo "${GITHUB_REPOSITORY}"
-          --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

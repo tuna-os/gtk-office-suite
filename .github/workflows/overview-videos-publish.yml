@@ -1,0 +1,57 @@
+name: Publish overview videos
+
+# Attaches recorded overview videos to a GitHub Release from the default
+# branch after `Overview videos` completes (#1690). Keeping write scopes out
+# of overview-videos.yml enforces the workflow_dispatch trust boundary.
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] job verifies head_branch is a real release tag whose commit matches head_sha
+    workflows: ["Overview videos"]
+    types: [completed]
+
+concurrency:
+  group: overview-videos-publish-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.event == 'release' ||
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Verify release tag
+        id: tag
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          peeled="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}^{}" | awk '{print $1}')"
+          direct="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}" | awk '{print $1}')"
+          tag_sha="${peeled:-$direct}"
+          if [ -z "$tag_sha" ] || [ "$tag_sha" != "$HEAD_SHA" ]; then
+            echo "::error::tag refs/tags/$TAG ($tag_sha) does not match workflow_run head_sha ($HEAD_SHA)"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download videos
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: overview-videos
+          path: videos
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Attach them to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: gh release upload "$TAG" videos/*.mp4 --clobber

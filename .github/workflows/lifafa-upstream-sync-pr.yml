@@ -1,0 +1,86 @@
+name: Open Lifafa upstream sync PR
+
+# Opens or updates the Lifafa upstream sync PR from the default branch after
+# `Lifafa upstream sync` finishes (#1690). Keeping write scopes and
+# UPSTREAM_SYNC_TOKEN out of lifafa-upstream-sync.yml enforces the
+# workflow_dispatch trust boundary.
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] job if: requires head_branch == 'main'
+    workflows: ["Lifafa upstream sync"]
+    types: [completed]
+
+concurrency:
+  group: lifafa-upstream-sync-pr
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  open-pr:
+    name: Open upstream sync PR
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: lifafa-upstream-sync
+    steps:
+      - name: Download synced tree
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: lifafa-upstream-sync
+          path: lifafa-sync
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/checkout@v7.0.1  # zizmor: ignore[artipacked] this job pushes the sync branch with the checkout credentials
+        if: hashFiles('lifafa-sync/meta.json') != ''
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+
+      - name: Push the branch and open the pull request
+        if: hashFiles('lifafa-sync/meta.json') != ''
+        run: |
+          set -euo pipefail
+          BEFORE="$(python3 -c 'import json; print(json.load(open("lifafa-sync/meta.json"))["before"])')"
+          AFTER="$(python3 -c 'import json; print(json.load(open("lifafa-sync/meta.json"))["after"])')"
+          CONFLICTS="$(python3 -c 'import json; print("true" if json.load(open("lifafa-sync/meta.json"))["conflicts"] else "false")')"
+          if [ -s lifafa-sync/deleted.txt ]; then
+            while IFS= read -r path; do
+              [ -n "$path" ] && rm -f -- "$path"
+            done < lifafa-sync/deleted.txt
+          fi
+          if [ -f lifafa-sync/files.tar.gz ]; then
+            tar xzf lifafa-sync/files.tar.gz
+          fi
+          rm -rf lifafa-sync
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B "$BRANCH"
+          git add -A lifafa/
+          git commit -q -m "lifafa: merge hyprlab/hylki ${AFTER:0:12}" \
+            -m "Upstream's changes from ${BEFORE:0:12} to ${AFTER:0:12}, applied by lifafa/fork/sync-upstream.sh."
+          git push --force origin "$BRANCH"
+          body="Upstream Hylki from \`${BEFORE:0:12}\` to \`${AFTER:0:12}\` ([compare](https://github.com/hyprlab/hylki/compare/${BEFORE}...${AFTER})), applied three-way under \`lifafa/\` by \`lifafa/fork/sync-upstream.sh\`."
+          if [ "$CONFLICTS" = true ]; then
+            body="$body
+
+          **It left conflicts**: search the diff for \`<<<<<<<\`. Resolve them on this branch before merging; \`lifafa.yml\` fails until they are."
+          fi
+          if gh pr view "$BRANCH" --json state --jq .state 2>/dev/null | grep -qx OPEN; then
+            gh pr edit "$BRANCH" --body "$body"
+          else
+            gh pr create --head "$BRANCH" --base main \
+              --title "lifafa: merge hyprlab/hylki ${AFTER:0:12}" --body "$body"
+          fi

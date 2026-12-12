@@ -88,6 +88,8 @@ class Autorelease(unittest.TestCase):
     def setUp(self):
         self.flow = workflow("autorelease.yml")
         self.jobs = self.flow["jobs"]
+        self.release_flow = workflow("autorelease-release.yml")
+        self.release_jobs = self.release_flow["jobs"]
 
     def test_it_runs_on_a_schedule(self):
         self.assertIn("schedule", self.flow["triggers"])
@@ -102,14 +104,15 @@ class Autorelease(unittest.TestCase):
         for lane in lanes:
             if lane["runs_on_every_revision"] is False:
                 self.assertIn(os.path.basename(lane["workflow"]), called, lane["job"])
-        needs = self.jobs["release"]["needs"]
+        needs = self.jobs["prepare"]["needs"]
         for name, body in self.jobs.items():
             if "uses" in body:
                 self.assertIn(name, needs)
                 self.assertIn("workflow_call", workflow(os.path.basename(body["uses"]))["triggers"])
+        self.assertIn("workflow_run", self.release_flow["triggers"])
 
     def test_the_tag_is_published_through_the_gated_workflow(self):
-        steps = "\n".join(step.get("run", "") for step in self.jobs["release"]["steps"])
+        steps = "\n".join(step.get("run", "") for step in self.release_jobs["release"]["steps"])
         self.assertIn("gh workflow run publish-flatpak.yml", steps)
         self.assertIn("-f publish=true", steps)
         self.assertIn("--release-revision", steps)
@@ -117,8 +120,8 @@ class Autorelease(unittest.TestCase):
         publish = workflow("publish-flatpak.yml")["jobs"]
         for gate in ("evidence", "soak"):
             self.assertIn("inputs.publish", publish[gate]["if"], gate)
-        self.assertIn("needs.evidence.result == 'success'", publish["publish"]["if"])
-        self.assertIn("needs.soak.result == 'success'", publish["publish"]["if"])
+        self.assertIn("needs.evidence.result == 'success'", publish["ready"]["if"])
+        self.assertIn("needs.soak.result == 'success'", publish["ready"]["if"])
 
     def test_its_concurrency_group_is_not_one_a_called_workflow_computes(self):
         group = str(self.flow["concurrency"]["group"])

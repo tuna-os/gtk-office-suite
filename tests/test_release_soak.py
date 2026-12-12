@@ -70,12 +70,12 @@ class ReleaseSoakGatesThePublish(unittest.TestCase):
     def test_publishing_depends_on_every_local_evidence_workflow(self):
         gates = gate_jobs()
         self.assertTrue(gates, f"{PUBLISH} calls no local evidence workflow")
-        needs = workflow(PUBLISH)["jobs"]["publish"].get("needs") or []
+        needs = workflow(PUBLISH)["jobs"]["ready"].get("needs") or []
         for name in gates:
             self.assertIn(
                 name,
                 needs,
-                f"the {name!r} gate runs but `publish` does not wait for it, "
+                f"the {name!r} gate runs but `ready` does not wait for it, "
                 "which is how a refusal arrives after publication",
             )
 
@@ -96,8 +96,8 @@ class ReleaseSoakGatesThePublish(unittest.TestCase):
     def test_a_failed_gate_blocks_the_publish(self):
         """`needs` alone skips on a skipped gate; `always()` publishes through
         a failed one. The condition has to name each result."""
-        condition = str(workflow(PUBLISH)["jobs"]["publish"].get("if", ""))
-        self.assertTrue(condition, "`publish` has no condition, so a skipped "
+        condition = str(workflow(PUBLISH)["jobs"]["ready"].get("if", ""))
+        self.assertTrue(condition, "`ready` has no condition, so a skipped "
                                    "gate blocks the manual build-only path")
         self.assertNotIn(
             "always()",
@@ -109,7 +109,7 @@ class ReleaseSoakGatesThePublish(unittest.TestCase):
                 self.assertIn(
                     f"needs.{name}.result != 'failure'",
                     condition,
-                    f"`publish` does not refuse a failed {name!r}",
+                    f"`ready` does not refuse a failed {name!r}",
                 )
 
     def test_the_soak_meets_the_stated_stability_target(self):

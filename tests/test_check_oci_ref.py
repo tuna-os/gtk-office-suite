@@ -15,6 +15,7 @@ import yaml
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOL = os.path.join(REPO, "tools", "release", "check_oci_ref.py")
 PUBLISH = os.path.join(REPO, ".github", "workflows", "publish-flatpak.yml")
+PUBLISH_RELEASE = os.path.join(REPO, ".github", "workflows", "publish-flatpak-release.yml")
 
 
 def put(layout, data):
@@ -60,18 +61,19 @@ def test_an_image_without_the_label_is_refused(tmp_path):
 
 def test_every_artifact_name_carries_the_app():
     """The cause: artifacts named after the architecture alone."""
-    jobs = yaml.safe_load(open(PUBLISH))["jobs"]
-    for job in jobs.values():
-        for step in job.get("steps", []):
-            uses = str(step.get("uses", ""))
-            if uses.startswith(("actions/upload-artifact@", "actions/download-artifact@")):
-                name = str((step.get("with") or {}).get("name", ""))
-                if name:
-                    assert "matrix.app" in name, f"artifact {name!r} does not name the app"
+    for path in (PUBLISH, PUBLISH_RELEASE):
+        jobs = yaml.safe_load(open(path))["jobs"]
+        for job in jobs.values():
+            for step in job.get("steps", []):
+                uses = str(step.get("uses", ""))
+                if uses.startswith(("actions/upload-artifact@", "actions/download-artifact@")):
+                    name = str((step.get("with") or {}).get("name", ""))
+                    if name and name != "publish-intent":
+                        assert "matrix.app" in name, f"artifact {name!r} does not name the app"
 
 
 def test_the_image_is_checked_before_it_is_pushed():
-    publish = yaml.safe_load(open(PUBLISH))["jobs"]["publish"]
+    publish = yaml.safe_load(open(PUBLISH_RELEASE))["jobs"]["publish"]
     runs = [str(step.get("run", "")) for step in publish["steps"]]
     check = next(i for i, r in enumerate(runs) if "check_oci_ref.py" in r)
     push = next(i for i, r in enumerate(runs) if "skopeo copy" in r)

@@ -1,0 +1,95 @@
+name: Open screenshot refresh PR
+
+# Opens or refreshes the screenshot PR from the default branch after
+# `Screenshots` finishes (#1690). Keeping write scopes out of screenshots.yml
+# enforces the workflow_dispatch trust boundary.
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] job if: requires head_branch == 'main' and event != 'pull_request'
+    workflows: ["Screenshots"]
+    types: [completed]
+
+concurrency:
+  group: screenshots-pr
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  open-pr:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - name: Download changed screenshots
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: screenshots-refresh
+          path: screenshots-refresh
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/checkout@v7.0.1  # zizmor: ignore[artipacked] push step pushes bot/screenshot-refresh with the checkout credentials
+        if: hashFiles('screenshots-refresh/screenshots-refresh.tar.gz') != ''
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Open or refresh the pull request, run CI on it, merge when green
+        if: hashFiles('screenshots-refresh/screenshots-refresh.tar.gz') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          tar xzf screenshots-refresh/screenshots-refresh.tar.gz
+          cp screenshots-refresh/changes.txt changes.txt
+          rm -rf screenshots-refresh
+
+          git config user.name "screenshot-bot"
+          git config user.email "actions@github.com"
+          git add -A docs/screenshots docs/features/img
+          if git diff --cached --quiet; then
+            echo "screenshots unchanged"
+            exit 0
+          fi
+
+          branch="bot/screenshot-refresh"
+          git commit -m "docs: refresh screenshots" -m "$(grep -v '^noise' changes.txt)"
+          git push --force origin "HEAD:refs/heads/$branch"
+
+          {
+            echo "Regenerated from the real apps by the Screenshots workflow"
+            echo "(\`${SOURCE_SHA::7}\`, run ${RUN_URL})."
+            echo
+            echo "Only images that visibly changed are included; rendering noise"
+            echo "(anti-aliasing, a clock) was put back by keep_changed_screenshots.py."
+            echo
+            echo '```'
+            grep -v '^noise' changes.txt
+            echo '```'
+            echo
+            echo "Merges itself once CI is green."
+          } > /tmp/pr-body.md
+
+          pr=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" --body-file /tmp/pr-body.md
+          else
+            gh pr create --base main --head "$branch" \
+              --title "docs: refresh screenshots" --body-file /tmp/pr-body.md
+            pr=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number')
+          fi
+
+          gh workflow run ci.yml --ref "$branch"
+          if ! gh pr merge "$pr" --auto --squash; then
+            echo "::warning::Auto-merge is not enabled for this repository; PR #$pr has its checks and needs merging by hand."
+          fi
