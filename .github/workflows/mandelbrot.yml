@@ -84,7 +84,6 @@ jobs:
   # POTFILES, blueprints, resources, Cargo.toml order and Markdown.
   # RUSTFMT_TOOLCHAIN pins rustfmt itself; the toolchain installed below only
   # builds the checks binary. Bump both together (see mandelbrot/AGENTS.md).
-  # Not in the gate's `needs` until it has passed on main.
   checks:
     needs: changes
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
@@ -123,7 +122,7 @@ jobs:
   # The app crate (mandelbrot/src): clippy and its unit tests. It needs the
   # GTK, libadwaita and GStreamer of the GNOME 51 SDK, so both run in the
   # Flatpak build sandbox, with `calls-media` as the shipped Flatpak builds
-  # it. Not in the gate's `needs` until it has passed on main.
+  # it.
   app:
     needs: changes
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
@@ -179,7 +178,6 @@ jobs:
   # tuna-os/mandelbrot kept (89%, measured at 89.90% on rustc 1.100.0; the
   # figure moves with the compiler, so re-measure before raising it). Covers
   # matrixrtc/src only, and not livekit_connection.rs (no `livekit` feature).
-  # Not in the gate's `needs` until it has passed on main.
   matrixrtc-coverage:
     needs: changes
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
@@ -315,7 +313,6 @@ jobs:
   # compositor (mutter) the image does not ship. ubuntu-26.04 because
   # Ubuntu 24.04's xdg-dbus-proxy 0.1.5 predates pipelined SASL handshakes
   # (0.1.6), so every zbus connection the app opens dies there.
-  # Not in the gate's `needs` until it has passed on main.
   smoke:
     needs: flatpak
     name: Mandelbrot Flatpak launch smoke test
@@ -355,12 +352,12 @@ jobs:
   gate:
     name: Mandelbrot gate
     if: always()
-    needs: [changes, matrixrtc, flatpak]
+    needs: [changes, matrixrtc, checks, app, matrixrtc-coverage, flatpak, smoke]
     runs-on: ubuntu-24.04
     steps:
       - name: All Mandelbrot jobs passed or were skipped
         env:
-          RESULTS: ${{ needs.changes.result }} ${{ needs.matrixrtc.result }} ${{ needs.flatpak.result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.matrixrtc.result }} ${{ needs.checks.result }} ${{ needs.app.result }} ${{ needs.matrixrtc-coverage.result }} ${{ needs.flatpak.result }} ${{ needs.smoke.result }}
         run: |
           set -euo pipefail
           for result in $RESULTS; do
