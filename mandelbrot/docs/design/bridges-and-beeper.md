@@ -21,8 +21,9 @@ Everything must fall back to plain Matrix: with no bridges, no UI described
 here appears.
 
 ### Non-goals
+
 * Running bridges inside Mandelbrot, or installing them on a server. (Phase 4
-  helps *register* a self-hosted bridge with Beeper; it does not run it.)
+  helps _register_ a self-hosted bridge with Beeper; it does not run it.)
 * `client_http` / `webauthn` / websocket login steps (bridges only send them
   to clients that advertise the capability; we don't, at first).
 * Beeper's proprietary on-device bridges (iMessage via Mac, etc.).
@@ -142,6 +143,7 @@ third-party client; label the login "unofficial"; keep it in one module
 IDs are referenced by the epic's child issues.
 
 ### Phase 1: bridge awareness (any homeserver)
+
 * **R1 crate.** `mandelbrot-bridges` with the wire types of §3, provisioning
   and Beeper clients, endpoint validation, and tests against mautrix-shaped
   fixtures and a local mock server. Built and tested in CI like `matrixrtc/`.
@@ -168,6 +170,7 @@ IDs are referenced by the epic's child issues.
   timer; messages show a countdown icon.
 
 ### Phase 2: bridge management (self-hosted and Beeper)
+
 * **R8 bridges page.** Account settings → Bridges: one row per bridge, found
   from (a) bridge bots in `m.bridge` events, (b) configured endpoints, (c)
   Beeper whoami. Each row: network icon/name, overall state, logins with
@@ -204,6 +207,7 @@ IDs are referenced by the epic's child issues.
   in CI.
 
 ### Phase 3: Beeper account
+
 * **R15 Beeper sign-in.** Login page option "Sign in with Beeper
   (unofficial)": email → code → JWT → Matrix login. Shows remaining retries;
   handles expiry by restarting.
@@ -222,6 +226,7 @@ IDs are referenced by the epic's child issues.
   left unchecked are recorded in §8.
 
 ### Phase 4: self-hoster tools
+
 * **R19 self-hosted bridge registration (Beeper).** `bbctl register`
   equivalent: pick bridge type and name, call hungryserv appservice
   registration (`push`, `receive_ephemeral` and `self_hosted`), report the
@@ -260,7 +265,7 @@ IDs are referenced by the epic's child issues.
   so a listed bridge can be anybody's account. A bot command that carries a
   secret (`login-matrix` with an access token of the account) is sent only
   to a managed bridge of the account, and only such a bridge has the
-  *Double Puppeting…* row (`commands::may_send`, #2864).
+  _Double Puppeting…_ row (`commands::may_send`, #2864).
 
 ## 6. Testing
 
@@ -273,7 +278,7 @@ IDs are referenced by the epic's child issues.
 ## 7. Open questions
 
 * Q1. How do Beeper clients reach cloud bridges' provisioning API? (R16)
-  *Finding (2026-12-01, from Beeper Desktop 4.3's shipped code):* through the
+  _Finding (2026-12-01, from Beeper Desktop 4.3's shipped code):_ through the
   homeserver, at
   `{homeserver}/_matrix/client/unstable/com.beeper.bridge/{bridge}/_matrix/provision/...`
   with `user_id` in the query. The legacy path authenticates with a separate
@@ -294,7 +299,7 @@ IDs are referenced by the epic's child issues.
 ## 8. R18 live audit log
 
 First pass: 2026-12-02, on a Beeper account with Mandelbrot Devel built from
-#2618 (matrix-sdk 0.19 at the time). The account data, room contents and
+PR #2618 (matrix-sdk 0.19 at the time). The account data, room contents and
 keys used during the pass are not recorded here. The code has moved to
 matrix-sdk 0.20 since (#2752), so the gaps below need a fresh look before
 assuming they still reproduce unchanged.

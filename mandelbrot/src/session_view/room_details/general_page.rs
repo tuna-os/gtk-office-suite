@@ -1340,10 +1340,10 @@ mod imp {
             let matrix_room = room.matrix_room();
             let matrix_room = matrix_room.clone();
 
-            let handle = spawn_tokio!(async move {
-                let result = matrix_room.privacy_settings().get_room_visibility().await;
-                result
-            });
+            let handle =
+                spawn_tokio!(
+                    async move { matrix_room.privacy_settings().get_room_visibility().await }
+                );
 
             match handle.await.unwrap() {
                 Ok(response) => {
@@ -1384,11 +1384,10 @@ mod imp {
             let matrix_room = matrix_room.clone();
 
             let handle = spawn_tokio!(async move {
-                let result = matrix_room
+                matrix_room
                     .privacy_settings()
                     .update_room_visibility(visibility)
-                    .await;
-                result
+                    .await
             });
 
             if let Err(error) = handle.await.unwrap() {
@@ -1625,22 +1624,22 @@ pub(crate) fn disappearing_label(ms: u64) -> String {
     let count = |n: u64| (u32::try_from(n).unwrap_or(u32::MAX), n.to_string());
     if ms == 0 {
         gettext("Off")
-    } else if ms % WEEK == 0 {
+    } else if ms.is_multiple_of(WEEK) {
         let (n, text) = count(ms / WEEK);
         // Translators: Do NOT translate the content between '{' and '}', this is a
         // variable name. A disappearing messages timer.
         crate::ngettext_f("1 week", "{n} weeks", n, &[("n", &text)])
-    } else if ms % DAY == 0 {
+    } else if ms.is_multiple_of(DAY) {
         let (n, text) = count(ms / DAY);
         // Translators: Do NOT translate the content between '{' and '}', this is a
         // variable name. A disappearing messages timer.
         crate::ngettext_f("1 day", "{n} days", n, &[("n", &text)])
-    } else if ms % HOUR == 0 {
+    } else if ms.is_multiple_of(HOUR) {
         let (n, text) = count(ms / HOUR);
         // Translators: Do NOT translate the content between '{' and '}', this is a
         // variable name. A disappearing messages timer.
         crate::ngettext_f("1 hour", "{n} hours", n, &[("n", &text)])
-    } else if ms % MINUTE == 0 {
+    } else if ms.is_multiple_of(MINUTE) {
         let (n, text) = count(ms / MINUTE);
         // Translators: Do NOT translate the content between '{' and '}', this is a
         // variable name. A disappearing messages timer.

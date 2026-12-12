@@ -438,6 +438,11 @@ impl BridgesPage {
         ));
         row.add_row(&puppet_row);
 
+        self.add_info_rows(row, bridge);
+    }
+
+    /// Add the version and management address rows of `bridge`.
+    fn add_info_rows(&self, row: &adw::ExpanderRow, bridge: &Bridge) {
         // The version, when the bridge's host reports it.
         let version_row = adw::ActionRow::builder()
             .title(gettext("Version"))

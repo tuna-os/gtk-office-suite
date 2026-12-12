@@ -205,7 +205,7 @@ impl Room {
         if let Some(source) = self.network_mute_expiry.take() {
             source.remove();
         }
-        let now_ms = i64::try_from(glib::real_time() / 1000).unwrap_or(i64::MAX);
+        let now_ms = glib::real_time() / 1000;
         let remaining = mute_remaining(content, now_ms);
         if let Some(Some(ms)) = remaining {
             // Wake at the end of the mute (in whole seconds, rounded up).
@@ -310,26 +310,8 @@ impl Room {
                 // Sort by state key so the choice is stable across reloads.
                 // The sender is kept: what the info says about the chat
                 // counts only from the bridge itself.
-                let mut typed: Vec<(String, Option<OwnedUserId>, JsonValue)> = events
-                    .into_iter()
-                    .filter_map(|raw| {
-                        let value = match raw {
-                            RawAnySyncOrStrippedState::Sync(raw) => {
-                                raw.deserialize_as::<JsonValue>().ok()?
-                            }
-                            RawAnySyncOrStrippedState::Stripped(raw) => {
-                                raw.deserialize_as::<JsonValue>().ok()?
-                            }
-                        };
-                        let state_key = value.get("state_key")?.as_str()?.to_owned();
-                        let sender = value
-                            .get("sender")
-                            .and_then(JsonValue::as_str)
-                            .and_then(|sender| UserId::parse(sender).ok());
-                        let content = value.get("content")?.clone();
-                        Some((state_key, sender, content))
-                    })
-                    .collect();
+                let mut typed: Vec<(String, Option<OwnedUserId>, JsonValue)> =
+                    events.into_iter().filter_map(bridge_state_entry).collect();
                 typed.sort_by(|a, b| a.0.cmp(&b.0));
                 contents.push(
                     typed
@@ -363,14 +345,14 @@ impl Room {
         let features = features.filter(|_| info.is_some());
         let features_changed = *self.bridge_features.borrow() != features;
         let had_bridge = self.bridge.borrow().is_some();
-        let has_bridge = info.is_some();
+        let bridged = info.is_some();
         self.bridge_features.replace(features);
         self.set_disappearing_timer(disappearing);
         self.set_bridge_info(info);
         // Users of the features follow `bridge`; it only notifies when the
         // bridge comes or goes, so tell them about new features of the same
         // bridge too.
-        if features_changed && had_bridge && has_bridge {
+        if features_changed && had_bridge && bridged {
             self.obj().notify_bridge();
         }
         // The bridge may say the room is a DM, which is what makes a chat
@@ -414,4 +396,21 @@ impl Room {
             (None, None) => {}
         }
     }
+}
+
+/// The state key, sender and content of a bridge info state event.
+fn bridge_state_entry(
+    raw: RawAnySyncOrStrippedState,
+) -> Option<(String, Option<OwnedUserId>, JsonValue)> {
+    let value = match raw {
+        RawAnySyncOrStrippedState::Sync(raw) => raw.deserialize_as::<JsonValue>().ok()?,
+        RawAnySyncOrStrippedState::Stripped(raw) => raw.deserialize_as::<JsonValue>().ok()?,
+    };
+    let state_key = value.get("state_key")?.as_str()?.to_owned();
+    let sender = value
+        .get("sender")
+        .and_then(JsonValue::as_str)
+        .and_then(|sender| UserId::parse(sender).ok());
+    let content = value.get("content")?.clone();
+    Some((state_key, sender, content))
 }

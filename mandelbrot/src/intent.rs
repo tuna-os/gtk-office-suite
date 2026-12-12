@@ -53,7 +53,7 @@ impl SessionIntent {
 
     /// The application action name for the [`SessionIntent::CreateRoom`]
     /// variant. It is the desktop file's "New Room" action, which a
-    /// DBusActivatable launcher calls over `ActivateAction` (#2837).
+    /// `DBusActivatable` launcher calls over `ActivateAction` (#2837).
     pub(crate) const CREATE_ROOM_APP_ACTION_NAME: &str = "app.new-room";
 
     /// The action name without the `app.` prefix for the

@@ -1,12 +1,3 @@
-[package]
-name = "fractal"
-version = "14.2.0"
-authors = ["Julian Sparber <julian@sparber.net>"]
-license = "GPL-3.0-or-later"
-edition = "2024"
-rust-version = "1.96"
-publish = false
-
 # Its own workspace root: the suite's root Cargo.toml excludes mandelbrot/
 # (the Matrix SDK and LiveKit stay out of the suite's lockfile), so a
 # standalone build needs this table. mandelbrot-matrixrtc (matrixrtc/) joins it
@@ -16,6 +7,15 @@ publish = false
 # the exclude, cargo refuses to build it inside this workspace.
 [workspace]
 exclude = ["hooks/checks"]
+
+[package]
+name = "fractal"
+version = "14.2.0"
+authors = ["Julian Sparber <julian@sparber.net>"]
+license = "GPL-3.0-or-later"
+edition = "2024"
+rust-version = "1.96"
+publish = false
 
 [package.metadata.cargo-machete]
 ignored = [
@@ -101,18 +101,19 @@ gst_video = { version = "0.25", package = "gstreamer-video" }
 # `WidgetClassManualExt`, which `src/utils/key_bindings.rs` now relies on.
 gtk = { version = "0.11.5", features = ["gnome_49"], package = "gtk4" }
 shumate = { version = "0.8", features = ["v1_1"], package = "libshumate" }
-sourceview = { version = "0.11", package = "sourceview5" }
 # Cookie logins for bridges (#2588): the network's sign-in page in an
-# ephemeral web view. WebKitGTK 6 is part of the GNOME runtime.
+# ephemeral web view (soup3 and webkit6). WebKitGTK 6 is part of the GNOME
+# runtime.
 soup = { version = "0.9", package = "soup3" }
+sourceview = { version = "0.11", package = "sourceview5" }
 webkit6 = { version = "0.6", features = ["v2_42"] }
-
-[dependencies.mandelbrot-matrixrtc]
-path = "matrixrtc"
 
 # Bridge (mautrix bridgev2) and Beeper protocol types and clients (epic #2577).
 [dependencies.mandelbrot-bridges]
 path = "bridges"
+
+[dependencies.mandelbrot-matrixrtc]
+path = "matrixrtc"
 
 [dependencies.matrix-sdk]
 version = "0.20"
