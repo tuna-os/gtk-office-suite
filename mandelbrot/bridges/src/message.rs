@@ -219,6 +219,12 @@ impl PerMessageProfile {
     pub fn avatar(&self) -> Option<BridgedImage> {
         BridgedImage::pick(self.avatar_url.as_ref(), self.avatar_file.as_ref())
     }
+
+    /// The name the bridge also put in front of the text, if it did
+    /// (`has_fallback`). Pass it to [`crate::room::strip_profile_fallback`].
+    pub fn fallback_name(&self) -> Option<&str> {
+        self.display_name.as_deref().filter(|_| self.has_fallback)
+    }
 }
 
 open_string_enum! {

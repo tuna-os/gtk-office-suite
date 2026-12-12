@@ -1,0 +1,57 @@
+{
+  "_comment": "A message a mautrix bridgev2 bridge relayed for a remote user (per-message profile with a text fallback), its later edit, and a local reply that quotes it. Event IDs and names are made up.",
+  "relayed": {
+    "event_id": "$relayed",
+    "sender": "@whatsappbot:example.org",
+    "type": "m.room.message",
+    "content": {
+      "msgtype": "m.text",
+      "body": "Ann & Bo: are we still on for <today>?",
+      "format": "org.matrix.custom.html",
+      "formatted_body": "<strong data-mx-profile-fallback>Ann &amp; Bo: </strong>are we still on for &lt;today&gt;?",
+      "com.beeper.per_message_profile": {
+        "id": "whatsapp:4915112345678",
+        "displayname": "Ann & Bo",
+        "has_fallback": true
+      }
+    }
+  },
+  "relayed_edit": {
+    "event_id": "$relayed-edit",
+    "sender": "@whatsappbot:example.org",
+    "type": "m.room.message",
+    "content": {
+      "msgtype": "m.text",
+      "body": "* Ann & Bo: are we still on for tomorrow?",
+      "m.new_content": {
+        "msgtype": "m.text",
+        "body": "Ann & Bo: are we still on for tomorrow?",
+        "format": "org.matrix.custom.html",
+        "formatted_body": "<strong data-mx-profile-fallback>Ann &amp; Bo: </strong>are we still on for tomorrow?",
+        "com.beeper.per_message_profile": {
+          "id": "whatsapp:4915112345678",
+          "displayname": "Ann & Bo",
+          "has_fallback": true
+        }
+      },
+      "m.relates_to": {
+        "rel_type": "m.replace",
+        "event_id": "$relayed"
+      }
+    }
+  },
+  "reply": {
+    "event_id": "$reply",
+    "sender": "@me:example.org",
+    "type": "m.room.message",
+    "content": {
+      "msgtype": "m.text",
+      "body": "Ann & Bo: yes, see you there",
+      "m.relates_to": {
+        "m.in_reply_to": {
+          "event_id": "$relayed"
+        }
+      }
+    }
+  }
+}
