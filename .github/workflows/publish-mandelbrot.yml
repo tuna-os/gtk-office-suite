@@ -13,19 +13,12 @@ name: Publish Mandelbrot
 # Its release waits on its CI (mandelbrot.yml) rather than the suite's soak,
 # which has no Mandelbrot journeys yet (the cutover's step 0).
 #
-# Run it by hand without `publish` first: that builds both architectures and
-# pushes nothing. Pushing to ghcr.io/tuna-os/mandelbrot from here needs the
-# package to grant this repository write access (the cutover's step 3).
+# Tag-only release workflow: mandelbrot.yml provides read-only manual Flatpak
+# builds via workflow_dispatch without holding write permissions (#1690).
 
 on:
   push:
     tags: ['mandelbrot-v*']
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: Push to GHCR; a tag only (leave off for a build-only validation run)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -57,7 +50,7 @@ jobs:
       # publish-flatpak.yml). Only on a tag: the reusable workflow skips its
       # central-index step on tag refs, and the tuna-os Flatpak remote
       # (tunaos.org/flatpak) is retired, so a branch run never publishes.
-      publish: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) }}
+      publish: ${{ startsWith(github.ref, 'refs/tags/') && github.event_name == 'push' }}
 
   # The GitHub Release for a tag, as tuna-os/mandelbrot's publish workflow
   # wrote it (mandelbrot/RELEASING.md): "Mandelbrot <version>", the notes of

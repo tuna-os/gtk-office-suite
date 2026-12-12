@@ -52,9 +52,6 @@ jobs:
   soak:
     if: github.event_name == 'push' || inputs.publish
     uses: $/.github/workflows/release-soak.yml
-    permissions:
-      contents: read
-      packages: write
 
   # Each app, per architecture, built once from the tag in the GNOME SDK:
   # the OCI image the remote serves, the .flatpak bundle and the /app
@@ -169,11 +166,9 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # Push each image to ghcr.io/tuna-os/<app> and update its entry in the
-  # central index, as the reusable workflow did: `latest-<arch>`, the tag's
-  # `<tag>-<arch>`, and `latest` following x86_64. Only a tag, or a dispatch
-  # with `publish`, gets here; a build-only dispatch stops at `build`.
-  publish:
+  # Signal `publish-flatpak-release.yml` (on main via workflow_run) that the
+  # gates and builds succeeded and this run asked to publish (#1690).
+  ready:
     needs: [evidence, soak, build]
     if: >-
       ${{ !cancelled()
@@ -183,108 +178,23 @@ jobs:
               || (needs.evidence.result == 'success' && needs.soak.result == 'success'))
           && needs.build.result == 'success'
           && (github.event_name == 'push' || inputs.publish) }}
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [letters, tables, decks]
-        arch: [x86_64, aarch64]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      packages: write  # GHCR push (skopeo login + copy)
     env:
-      IMAGE: ghcr.io/tuna-os/${{ matrix.app }}
-      APP: ${{ matrix.app }}
-      ARCH: ${{ matrix.arch }}
+      REF: ${{ github.ref }}
+      REF_NAME: ${{ github.ref_name }}
     steps:
-      # The checker, from this run's revision; nothing from the build is run.
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: tools/release
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: oci-${{ matrix.app }}-${{ matrix.arch }}
-          path: oci-${{ matrix.app }}-${{ matrix.arch }}
-      - name: Check the image is this app's
-        run: python3 tools/release/check_oci_ref.py "oci-$APP-$ARCH" "app/org.tunaos.$APP/$ARCH/"
-
-      - name: Log in to GHCR
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
-          # Some runners' default container auth path is not writable.
-          REGISTRY_AUTH_FILE: ${{ runner.temp }}/auth.json
-        run: echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$ACTOR" --password-stdin
-
-      - name: Push OCI to the registry
-        env:
-          REF: ${{ github.ref }}
-          REF_NAME: ${{ github.ref_name }}
-          REGISTRY_AUTH_FILE: ${{ runner.temp }}/auth.json
+      - name: Record publish intent
         run: |
-          set -euo pipefail
-          dir="oci-$APP-$ARCH"
-          skopeo copy "oci:$dir" "docker://$IMAGE:latest-$ARCH"
-          if [[ "$REF" == refs/tags/* ]]; then
-            skopeo copy "oci:$dir" "docker://$IMAGE:$REF_NAME-$ARCH"
-          fi
-          if [ "$ARCH" = x86_64 ]; then
-            skopeo copy "oci:$dir" "docker://$IMAGE:latest"
-          fi
-
-      # No central-index update: the tuna-os Flatpak remote
-      # (tunaos.org/flatpak, its index in tuna-os/docs) is retired. Users
-      # install Letters, Tables and Decks from FlatPark, which repackages the
-      # tarballs the `release` job attaches.
-
-  # autorelease.yml creates the release as a draft, so nothing reading
-  # `releases/latest` sees it before its downloads are attached. This
-  # attaches the bundles and tarballs and then publishes it, only once the
-  # Flatpaks were published and every app was built.
-  #
-  # Publishing it with GITHUB_TOKEN raises no `release: published` event
-  # (GitHub starts no workflow from that token's events), so
-  # release-evidence.yml and overview-videos.yml, which wait for that event,
-  # never ran for a release made this way, and v2.1.62 and v2.1.63 went out
-  # without their evidence (#1209). A workflow_dispatch is the one event the
-  # token may raise, so this dispatches both on the tag.
-  release:
-    needs: [publish, build]
-    if: >-
-      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/')
-          && needs.publish.result == 'success' && needs.build.result == 'success' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      actions: write   # dispatch the release's evidence and overview videos
-    steps:
-      - uses: actions/download-artifact@v8.0.2
+          mkdir -p publish-intent
+          python3 - <<'PY'
+          import json, os
+          with open("publish-intent/intent.json", "w", encoding="utf-8") as f:
+              json.dump({"ref": os.environ["REF"], "ref_name": os.environ["REF_NAME"]}, f)
+          PY
+      - uses: actions/upload-artifact@v7.0.2
         with:
-          pattern: tarball-*
-          merge-multiple: true
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          pattern: bundle-*
-          merge-multiple: true
-      - name: Attach the bundles and tarballs and publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          # Every app and architecture, or none: a release missing one is
-          # what the shared artifact names produced (v2.1.63).
-          test "$(ls org.tunaos.*-*.flatpak | wc -l)" -eq 6
-          test "$(ls ./*.tar.gz | wc -l)" -eq 6
-          gh release upload "$GITHUB_REF_NAME" --clobber -R "$GITHUB_REPOSITORY" -- \
-            org.tunaos.*.flatpak *.tar.gz *.tar.gz.sha256
-          gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft=false --latest
-          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' >> "$GITHUB_STEP_SUMMARY"
-      - name: Gather the release's evidence and overview videos
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh workflow run release-evidence.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
-            -f tag="$GITHUB_REF_NAME" -f attach=true
-          gh workflow run overview-videos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          name: publish-intent
+          path: publish-intent/intent.json
+          retention-days: 3

@@ -37,9 +37,6 @@ jobs:
   # Every app in four states, light/dark/high contrast, scales 1 and 2.
   visual:
     uses: $/.github/workflows/visual-matrix.yml
-    permissions:
-      contents: read
-      packages: write   # the matrix's container image, as when it runs nightly
 
   # The independent readers, the scorecard drawn from them and the
   # performance budgets, at the revision.
@@ -93,12 +90,12 @@ jobs:
           path: evidence
           retention-days: 90
 
-  publish:
+  assemble:
     needs: [tests, visual, readers]
     if: always()
     runs-on: ubuntu-24.04
     permissions:
-      contents: write   # attach the bundle to the release
+      contents: read
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
@@ -137,13 +134,18 @@ jobs:
           name: release-evidence
           path: evidence-${{ env.TAG }}.tar.gz
           retention-days: 90
-      - name: Attach it to the release
+      - name: Record attach intent
         if: github.event_name == 'release' || inputs.attach
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "evidence-$TAG.tar.gz" --clobber
-          else
-            echo "No release for $TAG: the bundle is the release-evidence artifact only." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          mkdir -p release-evidence-intent
+          python3 - <<'PY'
+          import json, os
+          with open("release-evidence-intent/intent.json", "w", encoding="utf-8") as f:
+              json.dump({"tag": os.environ["TAG"]}, f)
+          PY
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.event_name == 'release' || inputs.attach
+        with:
+          name: release-evidence-intent
+          path: release-evidence-intent/intent.json
+          retention-days: 3

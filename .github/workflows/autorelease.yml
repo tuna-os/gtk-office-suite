@@ -104,54 +104,26 @@ jobs:
     if: needs.plan.outputs.release == 'true'
     uses: $/.github/workflows/collab-letters-gui.yml
 
-  release:
+  prepare:
     needs: [plan, oracle, journeys]
     if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-24.04
     permissions:
-      contents: write   # push the tag
-      actions: write    # dispatch the publish on it
+      contents: read
     env:
       VERSION: ${{ needs.plan.outputs.version }}
-      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7.0.1  # zizmor: ignore[artipacked] release job commits, tags and pushes with the checkout credentials
+      - name: Record release plan
+        run: |
+          mkdir -p autorelease-plan
+          python3 - <<'PY'
+          import json, os
+          with open("autorelease-plan/meta.json", "w", encoding="utf-8") as f:
+              json.dump({"version": os.environ["VERSION"], "sha": os.environ["SHA"]}, f)
+          PY
+      - uses: actions/upload-artifact@v7.0.2
         with:
-          fetch-depth: 0
-      - name: Commit the release metadata on top of the tested revision
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python3 tools/release/cut_release.py --version "$VERSION" --revision "$GITHUB_SHA" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
-          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          git commit -a -m "release: v$VERSION" \
-            -m "The oracle and collaboration journeys passed at $GITHUB_SHA ($run_url)."
-          # The same check publish-flatpak.yml's evidence gate runs; failing
-          # here leaves no tag behind.
-          python3 conformance/validate_capabilities.py \
-            --lanes conformance/lanes.json --release-revision "$(git rev-parse HEAD)"
-          git tag -a "v$VERSION" -m "v$VERSION" -m "Automatic release of $GITHUB_SHA ($run_url)."
-          git push origin "refs/tags/v$VERSION"
-      - name: Publish the tag
-        run: |
-          set -euo pipefail
-          # A draft, so `releases/latest` (which FlatPark's update resolvers
-          # read) keeps pointing at the previous release until
-          # publish-flatpak.yml has attached this one's downloads and
-          # published it.
-          #
-          # GitHub refuses generated notes over 125000 characters, which a long
-          # gap between releases produces (the first run, after 698 changes,
-          # failed on it with the tag already pushed). Fall back to a short
-          # note that points at the comparison instead of failing the release.
-          if ! gh release create "v$VERSION" --draft --verify-tag --generate-notes --title "v$VERSION"; then
-            echo "::warning::generated release notes were refused; using a short note"
-            last="$(git tag --list 'v*' --sort=-v:refname | sed -n 2p)"
-            gh release create "v$VERSION" --draft --verify-tag --title "v$VERSION" \
-              --notes "Changes since ${last:-the previous release}: https://github.com/${GITHUB_REPOSITORY}/compare/${last:-v$VERSION}...v$VERSION"
-          fi
-          gh workflow run publish-flatpak.yml --ref "v$VERSION" -f publish=true
-          gh workflow run release-gate.yml --ref "v$VERSION"
-          echo "Dispatched publish-flatpak.yml and release-gate.yml on v$VERSION." >> "$GITHUB_STEP_SUMMARY"
+          name: autorelease-plan
+          path: autorelease-plan/meta.json
+          retention-days: 3
