@@ -1,0 +1,1 @@
+- Mandelbrot: a reply to a bridged message no longer shows the relayed sender's name in front of the quoted text, and a relayed message that is itself a reply no longer shows it in front of its own text (#2925).
