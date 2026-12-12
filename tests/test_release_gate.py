@@ -388,6 +388,16 @@ def test_check_app_requires_the_symbolic_icon_installed(tmp_path, monkeypatch):
         rg.check_app("letters")
 
 
+def test_every_app_has_its_icon_and_a_symbolic_one_in_flatpak_icons():
+    """All five apps keep their suite-template icon and its symbolic
+    variant in `flatpak/icons/`, so docs, Bazaar and the dock draw from
+    one set (#2849)."""
+    icons = Path(__file__).resolve().parents[1] / "flatpak" / "icons"
+    for app in ("letters", "tables", "decks", "lifafa", "mandelbrot"):
+        for name in (f"org.tunaos.{app}.svg", f"org.tunaos.{app}-symbolic.svg"):
+            assert (icons / name).is_file(), f"flatpak/icons/{name} is missing"
+
+
 def test_lifafa_and_mandelbrot_icons_have_one_source_of_truth():
     """Lifafa's and Mandelbrot's icons sit in `flatpak/icons/` beside the
     trio's, and again where each app's own build installs them from:
@@ -397,10 +407,12 @@ def test_lifafa_and_mandelbrot_icons_have_one_source_of_truth():
     repo = Path(__file__).resolve().parents[1]
     copies = {
         "lifafa/fork/icons/org.tunaos.lifafa.svg": ["flatpak/icons/org.tunaos.lifafa.svg"],
+        "lifafa/fork/icons/org.tunaos.lifafa-symbolic.svg": ["flatpak/icons/org.tunaos.lifafa-symbolic.svg"],
         "mandelbrot/data/icons/org.tunaos.mandelbrot.svg": [
             "flatpak/icons/org.tunaos.mandelbrot.svg",
             "mandelbrot/data/resources/icons/scalable/apps/org.tunaos.mandelbrot.svg",
         ],
+        "mandelbrot/data/icons/org.tunaos.mandelbrot-symbolic.svg": ["flatpak/icons/org.tunaos.mandelbrot-symbolic.svg"],
     }
     for source, others in copies.items():
         for other in others:
