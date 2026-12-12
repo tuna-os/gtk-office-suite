@@ -10,10 +10,17 @@ on:
     branches: [main]
     paths:
       - 'mandelbrot/**'
+      # Mandelbrot links the suite's shared crates (#2848): their code, the
+      # root workspace they inherit lints and dependencies from, and the
+      # metainfo files suite-common's About embeds.
+      - 'suite-common/**'
+      - 'suite-common-core/**'
+      - 'Cargo.toml'
+      - 'flatpak/*.metainfo.xml'
       - '.github/workflows/mandelbrot.yml'
   # No paths filter: `Mandelbrot gate` is a required check, so it has to
   # report on every pull request. The `changes` job skips the real work when
-  # nothing under mandelbrot/ changed.
+  # nothing Mandelbrot builds from changed (the paths above).
   pull_request:
   # A new advisory against Mandelbrot's lock lands with no change in this
   # repository, so the advisory gate also runs on a schedule. The build jobs
@@ -52,7 +59,7 @@ jobs:
           changed=true
           if [ "$EVENT" = pull_request ]; then
             if ! git diff --name-only "$BASE...$HEAD" |
-                grep -Eq '^(mandelbrot/|\.github/workflows/mandelbrot\.yml$)'; then
+                grep -Eq '^(mandelbrot/|suite-common/|suite-common-core/|Cargo\.toml$|flatpak/[^/]*\.metainfo\.xml$|\.github/workflows/mandelbrot\.yml$)'; then
               changed=false
             fi
           fi
