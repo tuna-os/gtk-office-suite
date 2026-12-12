@@ -1,0 +1,1 @@
+- Mandelbrot: documented the MSC4446 (`com.beeper.allow_backward`) protocol details and why `matrix-sdk` 0.20 / `matrix-sdk-ui` 0.20 / `ruma` 0.18 currently block moving the fully-read marker backward (#2856).
