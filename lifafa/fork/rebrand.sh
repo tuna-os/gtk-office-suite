@@ -308,6 +308,13 @@ sub("src/config/snapshot_tests.rs", r'assert_eq!\(KEYRING_SERVICE, "co\.hyprlab\
 search_ini = f"data/{APP_ID}.search-provider.ini"
 sub(search_ini, r"^DesktopId=co\.hyprlab\.Hylki\.desktop$", literal(f"DesktopId={APP_ID}.desktop"), count=1)
 sub(search_ini, r"^BusName=co\.hyprlab\.Hylki$", literal(f"BusName={APP_ID}"), count=1)
+# The search provider's object path is public on the session bus, so it
+# follows the app ID as the bus name does (#2538); the .ini names it to the
+# Shell and shell_search.rs registers it, so both change together.
+object_path = "/" + APP_ID.replace(".", "/") + "/SearchProvider"
+sub(search_ini, r"^ObjectPath=/co/hyprlab/Hylki/SearchProvider$", literal(f"ObjectPath={object_path}"), count=1)
+sub("src/desktop/shell_search.rs", r'OBJECT_PATH: &str = "/co/hyprlab/Hylki/SearchProvider";',
+    literal(f'OBJECT_PATH: &str = "{object_path}";'), count=1)
 activation = f"data/{APP_ID}.service"
 sub(activation, r"^Name=co\.hyprlab\.Hylki$", literal(f"Name={APP_ID}"), count=1)
 service = f"data/{APP_ID}.Restart.service"

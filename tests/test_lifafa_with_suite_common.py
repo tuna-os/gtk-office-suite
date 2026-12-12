@@ -146,3 +146,54 @@ class WithSuiteCommonTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RebrandedBusIdentityTest(unittest.TestCase):
+    """lifafa/fork/rebrand.sh gives the built app the suite's D-Bus identity
+    (#2538): the bus name, the activation service, the desktop file and GNOME
+    Shell's search provider are all `org.tunaos.lifafa`, and the provider's
+    object path the code registers is the one its .ini names."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = Path(tempfile.mkdtemp())
+        tree = cls.dir / "lifafa"
+        shutil.copytree(ROOT / "lifafa", tree, ignore=shutil.ignore_patterns("target", ".rebranded"))
+        result = subprocess.run(["bash", str(ROOT / "lifafa" / "fork" / "rebrand.sh"), str(tree)], capture_output=True, text=True)
+        if result.returncode != 0:
+            shutil.rmtree(cls.dir)
+            raise AssertionError(f"rebrand.sh failed:\n{result.stdout}\n{result.stderr}")
+        cls.data = tree / "data"
+        cls.src = tree / "src"
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir)
+
+    def ini(self, name):
+        return dict(
+            line.split("=", 1) for line in (self.data / name).read_text().splitlines() if "=" in line and not line.startswith("#")
+        )
+
+    def test_the_bus_activation_service_owns_the_suite_name(self):
+        self.assertEqual(self.ini("org.tunaos.lifafa.service")["Name"], "org.tunaos.lifafa")
+        self.assertEqual(self.ini("org.tunaos.lifafa.Restart.service")["Name"], "org.tunaos.lifafa.Restart")
+
+    def test_the_search_provider_is_reached_on_the_suite_name_and_path(self):
+        provider = self.ini("org.tunaos.lifafa.search-provider.ini")
+        self.assertEqual(provider["DesktopId"], "org.tunaos.lifafa.desktop")
+        self.assertEqual(provider["BusName"], "org.tunaos.lifafa")
+        self.assertEqual(provider["ObjectPath"], "/org/tunaos/lifafa/SearchProvider")
+        code = (self.src / "desktop" / "shell_search.rs").read_text()
+        registered = re.search(r'OBJECT_PATH: &str = "([^"]+)";', code).group(1)
+        self.assertEqual(registered, provider["ObjectPath"], "the Shell calls the path the app registers")
+
+    def test_the_desktop_file_and_app_id_are_the_suite_name(self):
+        desktop = self.ini("org.tunaos.lifafa.desktop")
+        self.assertEqual(desktop["StartupWMClass"], "org.tunaos.lifafa")
+        self.assertEqual(desktop["Icon"], "org.tunaos.lifafa")
+        self.assertIn('"org.tunaos.lifafa"', (self.src / "main.rs").read_text())
+
+    def test_nothing_installed_keeps_the_old_name(self):
+        for path in self.data.rglob("*"):
+            self.assertNotIn("co.hyprlab.Hylki", path.name, path)

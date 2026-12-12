@@ -62,7 +62,10 @@ nothing else; `lifafa-flatpak.yml` and `import-from-hylki.sh` read them through
 - **App ID** `co.hyprlab.Hylki` becomes `org.tunaos.lifafa`, lowercase like
   the suite's `org.tunaos.letters`: the Rust constant in `main.rs`, the
   desktop file, metainfo, D-Bus restart service, icons and the GNOME Files
-  extension. Every file named after the ID is renamed.
+  extension. Every file named after the ID is renamed. GNOME Shell's search
+  provider is reached at the bus name `org.tunaos.lifafa` and the object
+  path `/org/tunaos/lifafa/SearchProvider`, in its `.ini` and in
+  `shell_search.rs` alike.
 - **Keyring** entries are stored under the service `org.tunaos.lifafa`, so
   they never collide with upstream's.
 - **Display name** "Lifafa": launcher, metainfo, the window and About titles,
