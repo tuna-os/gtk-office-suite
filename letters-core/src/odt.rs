@@ -1449,6 +1449,26 @@ const MANIFEST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
 <manifest:file-entry manifest:full-path=\"styles.xml\" manifest:media-type=\"text/xml\"/>\
 </manifest:manifest>";
 
+/// The document's Writer layout settings (`settings.xml`), or None where
+/// both are Writer's defaults for an ODF document: paragraph spacing that
+/// adds up (`AddParaTableSpacing`) and justified lines that never shrink
+/// (`JustifyLinesWithShrinking`). Without them a document saved as .odt
+/// would reopen laid out differently (#2908); with none written, a source
+/// package's own settings.xml is carried over instead.
+fn settings_xml(doc: &Document) -> Option<String> {
+    if doc.space_adds && !doc.justify_shrinks {
+        return None;
+    }
+    let item = |name: &str, value: bool| format!("<config:config-item config:name=\"{name}\" config:type=\"boolean\">{value}</config:config-item>");
+    Some(format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<office:document-settings xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:config=\"urn:oasis:names:tc:opendocument:xmlns:config:1.0\" office:version=\"1.3\">\
+<office:settings><config:config-item-set config:name=\"ooo:configuration-settings\">{}{}</config:config-item-set></office:settings></office:document-settings>",
+        item("AddParaTableSpacing", doc.space_adds),
+        item("JustifyLinesWithShrinking", doc.justify_shrinks),
+    ))
+}
+
 /// Write the document as .odt. Built fully in memory, then placed
 /// atomically (see suite_common_core::atomic_save) — a rename before the
 /// ZipWriter flushes its central directory would leave a corrupt archive.
@@ -1471,9 +1491,12 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
             pictures.push(pic);
         }
     }
+    let settings = settings_xml(doc);
     let entries: String = pictures
         .iter()
-        .map(|(name, _, mime)| format!("<manifest:file-entry manifest:full-path=\"{name}\" manifest:media-type=\"{mime}\"/>"))
+        .map(|(name, _, mime)| (name.as_str(), *mime))
+        .chain(settings.as_ref().map(|_| ("settings.xml", "text/xml")))
+        .map(|(name, mime)| format!("<manifest:file-entry manifest:full-path=\"{name}\" manifest:media-type=\"{mime}\"/>"))
         .collect();
     z.start_file("META-INF/manifest.xml", opt).map_err(|e| e.to_string())?;
     z.write_all(MANIFEST.replace("</manifest:manifest>", &format!("{entries}</manifest:manifest>")).as_bytes()).map_err(|e| e.to_string())?;
@@ -1485,6 +1508,10 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
     z.write_all(content_xml(doc).as_bytes()).map_err(|e| e.to_string())?;
     z.start_file("styles.xml", opt).map_err(|e| e.to_string())?;
     z.write_all(styles_xml(doc).as_bytes()).map_err(|e| e.to_string())?;
+    if let Some(settings) = settings {
+        z.start_file("settings.xml", opt).map_err(|e| e.to_string())?;
+        z.write_all(settings.as_bytes()).map_err(|e| e.to_string())?;
+    }
     let bytes = z.finish().map_err(|e| e.to_string())?.into_inner();
     suite_common_core::atomic_save::atomic_write_bytes(path.as_ref(), &bytes)
 }
@@ -6482,7 +6509,41 @@ mod tests {
     fn an_odf_documents_spacing_adds_up() {
         let content = "<office:document-content><office:body><office:text><text:p>body</text:p></office:text></office:body></office:document-content>";
         assert!(read_package(content, "<office:document-styles/>").space_adds);
-        assert!(round_trip(&Document::from_plain_text("body")).space_adds, "a document saved as ODF is spaced as one");
+    }
+
+    /// Saving as .odt keeps both Writer layout settings, so the document
+    /// reopens laid out as it was saved (#2908): a Word document's spacing
+    /// keeps the larger, as Writer saves a Word file, and its justified
+    /// lines keep shrinking; an ODF document's settings write nothing.
+    #[test]
+    fn saving_as_odt_keeps_its_layout_settings() {
+        let word = Document::from_plain_text("body");
+        assert!(!word.space_adds && word.justify_shrinks);
+        let rt = round_trip(&word);
+        assert!(!rt.space_adds, "spacing keeps the larger");
+        assert!(rt.justify_shrinks, "justified lines keep shrinking");
+        for (space_adds, justify_shrinks) in [(true, true), (false, false)] {
+            let doc = Document { space_adds, justify_shrinks, ..Document::from_plain_text("body") };
+            let rt = round_trip(&doc);
+            assert_eq!((rt.space_adds, rt.justify_shrinks), (space_adds, justify_shrinks));
+        }
+        let odf = Document { space_adds: true, justify_shrinks: false, ..Document::from_plain_text("body") };
+        assert!(settings_xml(&odf).is_none(), "Writer's defaults need no settings.xml");
+        let rt = round_trip(&odf);
+        assert!(rt.space_adds && !rt.justify_shrinks);
+    }
+
+    /// The settings part a save writes is named in the manifest.
+    #[test]
+    fn a_saved_settings_part_is_in_the_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.odt");
+        write(&Document::from_plain_text("body"), &path).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut manifest = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("META-INF/manifest.xml").unwrap(), &mut manifest).unwrap();
+        assert!(manifest.contains("manifest:full-path=\"settings.xml\" manifest:media-type=\"text/xml\""), "{manifest}");
+        assert!(zip.by_name("settings.xml").is_ok());
     }
 
     /// An ODF document that turns off Writer's "Add spacing between

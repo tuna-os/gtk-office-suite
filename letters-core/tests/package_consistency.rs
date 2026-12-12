@@ -172,7 +172,14 @@ fn inject_odt_parts(path: &Path) -> BTreeMap<String, Vec<u8>> {
         ("Thumbnails/thumbnail.png", b"PNGBYTES", "image/png"),
         ("settings.xml", b"<office:document-settings/>", "text/xml"),
     ];
-    let mut members = read_members(path);
+    // Letters writes its own settings.xml for a Word document's layout
+    // (#2908); the injected one, Writer's defaults, takes its place, as
+    // a package Writer saved would have it.
+    let mut members: Vec<_> = read_members(path).into_iter().filter(|(name, _)| name.as_str() != "settings.xml").collect();
+    if let Some(manifest) = members.iter_mut().find(|(name, _)| name.as_str() == "META-INF/manifest.xml") {
+        let text = String::from_utf8(manifest.1.clone()).expect("manifest must be UTF-8");
+        manifest.1 = text.replace("<manifest:file-entry manifest:full-path=\"settings.xml\" manifest:media-type=\"text/xml\"/>", "").into_bytes();
+    }
     let mut entries = String::new();
     for (name, _, media) in safe {
         entries.push_str(&format!(
@@ -243,6 +250,11 @@ fn round_trip_with_table_edit(
     // An unrelated table edit, saved over the source through one atomic
     // replace — the same `write_with` primitive Ctrl+S uses.
     let mut edited = table_doc("after");
+    // The edit keeps the layout settings the source was read with (#2908),
+    // as an edit of the opened document does.
+    let opened = letters_core::save::read(&source).unwrap();
+    edited.space_adds = opened.space_adds;
+    edited.justify_shrinks = opened.justify_shrinks;
     edited.paragraphs.push(Paragraph { style: ParaStyle::default(), runs: vec![Run::plain("added")] });
     let carried = session.carried_for_save();
     session
