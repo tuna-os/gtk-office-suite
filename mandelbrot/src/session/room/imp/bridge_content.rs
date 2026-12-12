@@ -128,22 +128,21 @@ impl Room {
             .bridge
             .borrow()
             .as_ref()
-            .and_then(|bridge| bridge.info())
+            .and_then(super::super::bridge::RoomBridge::info)
             .map(|info| (info.bridge_bot, info.channel.receiver))
         else {
             return Err(gettext("This chat is not bridged"));
         };
 
         let manager = session.bridges();
-        let bridge = match manager.bridge(&bot_id) {
-            Some(bridge) => bridge,
-            None => {
-                // The bridges are only discovered when first needed.
-                manager.refresh().await;
-                manager
-                    .bridge(&bot_id)
-                    .ok_or_else(|| gettext("The bridge of this chat is not available"))?
-            }
+        let bridge = if let Some(bridge) = manager.bridge(&bot_id) {
+            bridge
+        } else {
+            // The bridges are only discovered when first needed.
+            manager.refresh().await;
+            manager
+                .bridge(&bot_id)
+                .ok_or_else(|| gettext("The bridge of this chat is not available"))?
         };
         let Some(client) = manager.provisioning_client(&bridge).await else {
             return Err(gettext(

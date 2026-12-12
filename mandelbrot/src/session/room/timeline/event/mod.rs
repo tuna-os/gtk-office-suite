@@ -427,7 +427,7 @@ mod imp {
             }
             let delivered = self
                 .bridge_status()
-                .filter(|status| status.is_delivered())
+                .filter(mandelbrot_bridges::room::MessageSendStatus::is_delivered)
                 .map(
                     |status| match status.network.as_deref().filter(|n| !n.is_empty()) {
                         Some(network) => gettextrs::gettext("Delivered to {network}")

@@ -181,7 +181,7 @@ impl BridgeInfo {
     /// A room can carry several (state key per bridge, and the same info under
     /// both event types). The `m.bridge` events win over `uk.half-shot.bridge`;
     /// within a type, the first parseable one in `events` wins, so callers
-    /// should pass events in a stable order. Unparseable events are skipped.
+    /// should pass events in a stable order. Unparsable events are skipped.
     pub fn select<'a>(
         m_bridge: impl IntoIterator<Item = &'a serde_json::Value>,
         half_shot: impl IntoIterator<Item = &'a serde_json::Value>,
@@ -445,9 +445,27 @@ pub struct RoomFeatures {
     /// Which disappearing-message timers the network allows, if any.
     #[serde(default)]
     pub disappearing_timer: Option<DisappearingTimerCapability>,
+    /// Which room state the bridge can change on the network, by event type
+    /// (`m.room.name`, `m.room.topic`, `m.room.avatar`, …). Empty when the
+    /// bridge doesn't say.
+    #[serde(default)]
+    pub state: BTreeMap<String, Option<StateFeatures>>,
+    /// Which member actions the bridge can carry out on the network
+    /// (`invite`, `kick`, `ban`, `leave`, `revoke_invite`). Empty when the
+    /// bridge doesn't say.
+    #[serde(default)]
+    pub member_actions: BTreeMap<String, SupportLevel>,
     /// Fields this version doesn't model.
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
+}
+
+/// Support for changing one kind of room state (mautrix `StateFeatures`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct StateFeatures {
+    /// How well the network supports it.
+    #[serde(default)]
+    pub level: SupportLevel,
 }
 
 /// Whether two reaction keys are the same emoji, ignoring the emoji

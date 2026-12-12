@@ -7,8 +7,8 @@ use tracing::{error, warn};
 // view.
 #[allow(dead_code)]
 mod call;
+pub(crate) use self::call::CallState;
 use self::call::present_call_dialog;
-pub(crate) use self::call::{CallConnectionState, CallParticipant, CallState};
 mod content;
 mod create_direct_chat_dialog;
 mod create_room_dialog;

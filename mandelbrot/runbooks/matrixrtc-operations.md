@@ -138,6 +138,7 @@ conformance across multiple scenarios.
 
   2. Verify that host networking is enabled for the LiveKit container in
      `tests/e2e/compose.yml`.
+
   3. Review the evidence bundle for to-device key transport events
      (`io.element.call.encryption_keys`). Each runner writes its own
      directory under `tests/e2e/logs/`, named for the scenario and the

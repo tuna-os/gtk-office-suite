@@ -298,8 +298,7 @@ fn data_equal_ignores_event_metadata() {
 
 #[test]
 fn livekit_transport_roundtrips_through_ruma_focus() {
-    use mandelbrot_matrixrtc::LivekitFocus;
-    use mandelbrot_matrixrtc::Transport;
+    use mandelbrot_matrixrtc::{LivekitFocus, Transport};
 
     let focus = LivekitFocus::new(
         "!room:example.org".to_owned(),

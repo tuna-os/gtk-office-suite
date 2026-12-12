@@ -4,8 +4,8 @@
 on loopback (`up`, `down`, `clean`), for testing Mandelbrot's bridge support
 (epic #2577):
 
-- homeserver `http://127.0.0.1:8008`, user `@tester:localhost` / `tester-password`;
-- bridge bot `@dummybridgebot:localhost`, provisioning `http://127.0.0.1:29399`
+* homeserver `http://127.0.0.1:8008`, user `@tester:localhost` / `tester-password`;
+* bridge bot `@dummybridgebot:localhost`, provisioning `http://127.0.0.1:29399`
   (on the homeserver's host, so Mandelbrot authenticates with the access token).
 
 Build the bridge image first (the published one is from 2024 and lacks most
