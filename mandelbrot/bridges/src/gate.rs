@@ -24,6 +24,38 @@ pub enum FileCheck {
     Unsupported,
 }
 
+/// What is known about a media file before sending it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MediaSize {
+    /// Width in pixels, for images and videos.
+    pub width: Option<u64>,
+    /// Height in pixels, for images and videos.
+    pub height: Option<u64>,
+    /// Duration, for audio and videos.
+    pub duration: Option<Duration>,
+}
+
+/// The result of checking a media file's dimensions and duration against
+/// the room's limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaCheck {
+    /// Within the limits, or nothing is known.
+    Ok,
+    /// Wider or taller than the network accepts. A side without a limit
+    /// is `None`.
+    TooBig {
+        /// The width limit in pixels.
+        max_width: Option<u32>,
+        /// The height limit in pixels.
+        max_height: Option<u32>,
+    },
+    /// Longer than the network accepts.
+    TooLong {
+        /// The limit in seconds.
+        max_duration: u64,
+    },
+}
+
 /// How a message's length compares to the network's limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextLength {
@@ -107,6 +139,9 @@ pub trait FeatureGate {
     /// Sending a file of `msgtype` (`m.image`, `m.file`,
     /// `org.matrix.msc3245.voice`, …) with `mime` and `size` bytes.
     fn check_file(&self, msgtype: &str, mime: &str, size: u64) -> FileCheck;
+    /// Checks a file of `msgtype` against the network's width, height and
+    /// duration limits. What isn't known about the file passes.
+    fn check_media(&self, msgtype: &str, media: MediaSize) -> MediaCheck;
     /// Whether any file of `msgtype` can be sent; for showing buttons.
     fn can_send_msgtype(&self, msgtype: &str) -> bool;
     /// The longest text message the network accepts, if limited.
@@ -180,6 +215,34 @@ impl FeatureGate for Option<&RoomFeatures> {
             None => FileCheck::Unsupported,
             Some(Some(max_size)) if size > max_size => FileCheck::TooLarge { max_size },
             Some(_) => FileCheck::Ok,
+        }
+    }
+
+    fn check_media(&self, msgtype: &str, media: MediaSize) -> MediaCheck {
+        let Some(limits) = self.and_then(|f| f.file.get(msgtype)) else {
+            return MediaCheck::Ok;
+        };
+        // `0` means no limit, as absent does.
+        let max_width = limits.max_width.filter(|&max| max > 0);
+        let max_height = limits.max_height.filter(|&max| max > 0);
+        let over = |value: Option<u64>, max: Option<u32>| {
+            value
+                .zip(max)
+                .is_some_and(|(value, max)| value > u64::from(max))
+        };
+        if over(media.width, max_width) || over(media.height, max_height) {
+            return MediaCheck::TooBig {
+                max_width,
+                max_height,
+            };
+        }
+        match (media.duration, limits.max_duration.filter(|&max| max > 0)) {
+            (Some(duration), Some(max_duration))
+                if duration > Duration::from_secs(max_duration) =>
+            {
+                MediaCheck::TooLong { max_duration }
+            }
+            _ => MediaCheck::Ok,
         }
     }
 
@@ -362,5 +425,71 @@ mod tests {
         );
         // No limit.
         assert_eq!(reactions_to_replace(0, vec![("a", 1)]), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn media_dimension_and_duration_limits() {
+        let f: RoomFeatures = serde_json::from_value(json!({
+            "file": {
+                "m.image": {"mime_types": {"image/*": 2}, "max_width": 4096, "max_height": 0},
+                "m.video": {"mime_types": {"video/*": 2}, "max_width": 1920, "max_height": 1080,
+                            "max_duration": 600},
+                "m.audio": {"mime_types": {"audio/*": 2}, "max_duration": 0}
+            }
+        }))
+        .unwrap();
+        let g = Some(&f);
+        let media = |width, height, secs: Option<u64>| MediaSize {
+            width,
+            height,
+            duration: secs.map(Duration::from_secs),
+        };
+
+        // Within the limits, at the limits, or nothing known.
+        assert_eq!(
+            g.check_media("m.video", media(Some(1920), Some(1080), Some(600))),
+            MediaCheck::Ok
+        );
+        assert_eq!(
+            g.check_media("m.video", MediaSize::default()),
+            MediaCheck::Ok
+        );
+        // A `0` height means no limit.
+        assert_eq!(
+            g.check_media("m.image", media(Some(100), Some(99_999), None)),
+            MediaCheck::Ok
+        );
+        assert_eq!(
+            g.check_media("m.image", media(Some(4097), Some(10), None)),
+            MediaCheck::TooBig {
+                max_width: Some(4096),
+                max_height: None
+            }
+        );
+        assert_eq!(
+            g.check_media("m.video", media(Some(1280), Some(1081), Some(10))),
+            MediaCheck::TooBig {
+                max_width: Some(1920),
+                max_height: Some(1080)
+            }
+        );
+        assert_eq!(
+            g.check_media("m.video", media(None, None, Some(601))),
+            MediaCheck::TooLong { max_duration: 600 }
+        );
+        // A `0` duration means no limit; an unlisted type has none either.
+        assert_eq!(
+            g.check_media("m.audio", media(None, None, Some(86_400))),
+            MediaCheck::Ok
+        );
+        assert_eq!(
+            g.check_media("m.file", media(Some(u64::MAX), None, None)),
+            MediaCheck::Ok
+        );
+        let none: Option<&RoomFeatures> = None;
+        assert_eq!(
+            none.check_media("m.video", media(Some(u64::MAX), None, None)),
+            MediaCheck::Ok
+        );
     }
 }

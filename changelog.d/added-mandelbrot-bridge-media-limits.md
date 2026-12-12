@@ -1,0 +1,1 @@
+- Mandelbrot: sending an image, video or audio file to a bridged chat says so up front when it is wider, taller or longer than the network accepts (#2629).

@@ -1853,6 +1853,63 @@ impl MessageToolbar {
     }
 }
 
+/// Why the bridged network would not accept a file of this width, height or
+/// duration, if it would not.
+fn media_rejection(check: mandelbrot_bridges::gate::MediaCheck, network: &str) -> Option<String> {
+    use mandelbrot_bridges::gate::MediaCheck;
+
+    match check {
+        MediaCheck::Ok => None,
+        MediaCheck::TooBig {
+            max_width: Some(width),
+            max_height: Some(height),
+        } => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', these are
+            // variable names.
+            "This file is too big for {network}, which accepts up to {width}×{height} pixels",
+            &[
+                ("network", network),
+                ("width", &width.to_string()),
+                ("height", &height.to_string()),
+            ],
+        )),
+        MediaCheck::TooBig {
+            max_width: Some(max),
+            max_height: None,
+        } => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', these are
+            // variable names.
+            "This file is too wide for {network}, which accepts up to {max} pixels",
+            &[("network", network), ("max", &max.to_string())],
+        )),
+        MediaCheck::TooBig {
+            max_width: None,
+            max_height: Some(max),
+        } => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', these are
+            // variable names.
+            "This file is too tall for {network}, which accepts up to {max} pixels",
+            &[("network", network), ("max", &max.to_string())],
+        )),
+        MediaCheck::TooBig {
+            max_width: None,
+            max_height: None,
+        } => None,
+        MediaCheck::TooLong { max_duration } => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', these are
+            // variable names.
+            "This file is too long for {network}, which accepts up to {duration}",
+            &[
+                ("network", network),
+                (
+                    "duration",
+                    &crate::session::CallState::format_duration(max_duration),
+                ),
+            ],
+        )),
+    }
+}
+
 /// Why the bridged network of `timeline`'s room would not accept this
 /// attachment, if it would not.
 fn bridge_file_rejection(
@@ -1861,7 +1918,7 @@ fn bridge_file_rejection(
     mime: &mime::Mime,
     info: &AttachmentInfo,
 ) -> Option<String> {
-    use mandelbrot_bridges::gate::FileCheck;
+    use mandelbrot_bridges::gate::{FileCheck, MediaSize};
 
     let room = timeline.room();
     let features = room.bridge_features()?;
@@ -1880,8 +1937,25 @@ fn bridge_file_rejection(
         .bridge()
         .map(|bridge| bridge.network_name())
         .unwrap_or_default();
+    let media = match info {
+        AttachmentInfo::Image(image) => MediaSize {
+            width: image.width.map(u64::from),
+            height: image.height.map(u64::from),
+            duration: None,
+        },
+        AttachmentInfo::Video(video) => MediaSize {
+            width: video.width.map(u64::from),
+            height: video.height.map(u64::from),
+            duration: video.duration,
+        },
+        AttachmentInfo::Audio(audio) | AttachmentInfo::Voice(audio) => MediaSize {
+            duration: audio.duration,
+            ..MediaSize::default()
+        },
+        AttachmentInfo::File(_) => MediaSize::default(),
+    };
     match Some(&features).check_file(msgtype, mime.essence_str(), size) {
-        FileCheck::Ok => None,
+        FileCheck::Ok => media_rejection(Some(&features).check_media(msgtype, media), &network),
         FileCheck::Unsupported => Some(crate::gettext_f(
             // Translators: Do NOT translate the content between '{' and '}', this is a
             // variable name.
