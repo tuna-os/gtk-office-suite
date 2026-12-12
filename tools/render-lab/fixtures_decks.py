@@ -17,6 +17,7 @@ def decks(img):
     from pptx import Presentation
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import MSO_ANCHOR
     from pptx.oxml.ns import qn
     from pptx.util import Inches, Pt
 
@@ -102,6 +103,27 @@ def decks(img):
         r.text = words
         r.font.size = Pt(24)
     save(p, "line-spacing", "Three 24pt paragraphs wrapped over several lines at 90%, 100% and 150% line spacing")
+
+    # Real PCM Quarterly Update (#1408): spacing after the sole paragraph
+    # is not part of the centred block when spcFirstLastPara is off.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1), Inches(2), Inches(9), Inches(1))
+    sh.fill.solid()
+    sh.fill.fore_color.rgb = RGBColor(44, 88, 130)
+    sh.line.fill.background()
+    tf = sh.text_frame
+    fixed_box(tf)
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    tf._bodyPr.set("spcFirstLastPara", "0")
+    para = tf.paragraphs[0]
+    para.space_after = Pt(48)
+    r = para.add_run()
+    r.text = "A centred section heading"
+    r.font.name = "Arial"
+    r.font.size = Pt(32)
+    r.font.color.rgb = RGBColor(255, 255, 255)
+    save(p, "outer-paragraph-spacing", "A heading stays centred even with spacing after its sole paragraph")
 
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
