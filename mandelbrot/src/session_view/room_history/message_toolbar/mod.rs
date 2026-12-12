@@ -1233,6 +1233,13 @@ mod imp {
 
             let obj = self.obj();
             let dialog = CreatePollDialog::new();
+            // In a bridged room, keep to what the other network accepts (#2629).
+            let features = timeline.room().bridge_features();
+            let features = features.as_ref();
+            dialog.set_limits(
+                features.poll_max_options(),
+                features.poll_option_max_length(),
+            );
             let Some(content) = dialog.response_future(&*obj).await else {
                 return;
             };

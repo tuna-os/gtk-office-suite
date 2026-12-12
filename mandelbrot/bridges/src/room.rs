@@ -363,6 +363,13 @@ pub struct RoomFeatures {
     /// Polls.
     #[serde(default)]
     pub poll: SupportLevel,
+    /// Maximum number of answers in a poll (`0` or absent: no limit).
+    #[serde(default)]
+    pub poll_max_options: Option<u32>,
+    /// Maximum length of a poll answer, in characters (`0` or absent: no
+    /// limit).
+    #[serde(default)]
+    pub poll_option_max_length: Option<u32>,
     /// Threads.
     #[serde(default)]
     pub thread: SupportLevel,

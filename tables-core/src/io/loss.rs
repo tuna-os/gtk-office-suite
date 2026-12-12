@@ -87,7 +87,8 @@ fn record(report: &mut CompatibilityReport, (id, label): (&str, &str), location:
 }
 
 /// Whether a `<definedName ...>` element names a scoped built-in the
-/// reader preserves. `_xlnm.Print_Area` lands in `SheetModel::print_area`
+/// reader preserves. `_xlnm.Print_Area` lands in `SheetModel::print_area`,
+/// `_xlnm.Print_Titles` in `print_title_rows` and `print_title_cols`,
 /// and `_xlnm._FilterDatabase` duplicates the `<autoFilter>` element the
 /// filter reader parses, so neither warns. Any other scoped name
 /// downgrades to workbook-global on read. Matching is case-sensitive per
@@ -95,6 +96,8 @@ fn record(report: &mut CompatibilityReport, (id, label): (&str, &str), location:
 fn is_preserved_builtin_name(element: &str) -> bool {
     element.contains("name=\"_xlnm.Print_Area\"")
         || element.contains("name='_xlnm.Print_Area'")
+        || element.contains("name=\"_xlnm.Print_Titles\"")
+        || element.contains("name='_xlnm.Print_Titles'")
         || element.contains("name=\"_xlnm._FilterDatabase\"")
         || element.contains("name='_xlnm._FilterDatabase'")
 }
@@ -796,7 +799,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("print-area.xlsx");
         package(&path, &[
-            ("xl/workbook.xml", "<workbook><definedNames><definedName name=\"_xlnm.Print_Area\" localSheetId=\"0\">Data!$A$1:$C$6</definedName><definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"0\" hidden=\"1\">Data!$A$1:$A$5</definedName></definedNames></workbook>"),
+            ("xl/workbook.xml", "<workbook><definedNames><definedName name=\"_xlnm.Print_Area\" localSheetId=\"0\">Data!$A$1:$C$6</definedName><definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"0\" hidden=\"1\">Data!$A$1:$A$5</definedName><definedName name=\"_xlnm.Print_Titles\" localSheetId=\"0\">Data!$A:$A,Data!$1:$1</definedName></definedNames></workbook>"),
             ("xl/worksheets/sheet1.xml", "<worksheet><sheetData/></worksheet>"),
         ]);
         let report = content_a_save_drops(Some(path.to_str().unwrap()), &[sheet()]);

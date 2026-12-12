@@ -165,6 +165,8 @@ fn encode_props(s: &SheetModel) -> Vec<(&'static str, String)> {
         ("p.pivots", json(&s.pivot_tables)),
         ("p.protection", json(&s.protection)),
         ("p.print_area", json(&s.print_area)),
+        ("p.print_title_rows", json(&s.print_title_rows)),
+        ("p.print_title_cols", json(&s.print_title_cols)),
         ("p.page_setup", json(&s.page_setup)),
     ]
 }
@@ -196,6 +198,8 @@ fn decode_prop(s: &mut SheetModel, key: &str, text: &str) {
         "p.pivots" => set(&mut s.pivot_tables, text),
         "p.protection" => set(&mut s.protection, text),
         "p.print_area" => set(&mut s.print_area, text),
+        "p.print_title_rows" => set(&mut s.print_title_rows, text),
+        "p.print_title_cols" => set(&mut s.print_title_cols, text),
         "p.page_setup" => set(&mut s.page_setup, text),
         _ => {}
     }

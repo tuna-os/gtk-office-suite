@@ -369,6 +369,13 @@ pub fn save_sheets_to_xlsx_bytes(
                 .set_print_area(pr0 as u32, pc0 as u16, pr1 as u32, pc1 as u16)
                 .map_err(|e| format!("Print area error: {}", e))?;
         }
+        // Print titles (#2922): rows and columns every page repeats.
+        if let Some((r0, r1)) = sh.print_title_rows {
+            sheet.set_repeat_rows(r0 as u32, r1 as u32).map_err(|e| format!("Print titles error: {}", e))?;
+        }
+        if let Some((c0, c1)) = sh.print_title_cols {
+            sheet.set_repeat_columns(c0 as u16, c1 as u16).map_err(|e| format!("Print titles error: {}", e))?;
+        }
 
         // Page setup (#113): the page-setup dialog only ever offers these
         // four sizes (see tables/src/window.rs's size_names), so Custom
@@ -1198,6 +1205,27 @@ mod tests {
         loaded.set_active_sheet(1).unwrap();
         assert_eq!(loaded.formula(0, 0).as_deref(), Some("Sheet1!A1*5"));
         assert_eq!(loaded.cell(0, 0), "20");
+    }
+
+    /// Print titles (#2922) are read from `_xlnm.Print_Titles`, belong to
+    /// their own sheet, and are written back.
+    #[test]
+    fn print_titles_round_trip_through_load_xlsx_workbook() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("titles.xlsx");
+        let mut s1 = SheetModel::new("Sheet1", 20, 6, 0);
+        s1.print_title_rows = Some((3, 3));
+        s1.print_title_cols = Some((0, 1));
+        let mut s2 = SheetModel::new("Costs, 2026", 20, 6, 1);
+        s2.print_title_rows = Some((0, 1));
+        let s3 = SheetModel::new("Plain", 4, 4, 2);
+        save_sheets_to_xlsx(path.to_str().unwrap(), &[s1, s2, s3]).unwrap();
+
+        let (_engine, sheets) = load_xlsx_workbook(path.to_str().unwrap()).unwrap();
+        let get = |name: &str| sheets.iter().find(|s| s.name == name).unwrap();
+        assert_eq!((get("Sheet1").print_title_rows, get("Sheet1").print_title_cols), (Some((3, 3)), Some((0, 1))));
+        assert_eq!((get("Costs, 2026").print_title_rows, get("Costs, 2026").print_title_cols), (Some((0, 1)), None));
+        assert_eq!((get("Plain").print_title_rows, get("Plain").print_title_cols), (None, None));
     }
 
     #[test]

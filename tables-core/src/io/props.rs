@@ -916,6 +916,50 @@ pub(super) fn parse_sheet_qualified_range(s: &str) -> Option<(String, usize, usi
     Some((sheet_name, r0.min(r1), c0.min(c1), r0.max(r1), c0.max(c1)))
 }
 
+/// The sheet and the repeated rows and columns of an xlsx
+/// `_xlnm.Print_Titles` defined name: `'Sheet'!$4:$4` (rows),
+/// `Sheet1!$A:$B` (columns) or both, comma-separated
+/// (`'Sheet'!$A:$A,'Sheet'!$1:$2`). Rows and columns are 0-based
+/// inclusive spans. `None` when no part parses.
+pub(super) type PrintTitles = (String, Option<(usize, usize)>, Option<(usize, usize)>);
+
+/// See [`PrintTitles`]: the sheet, then its title rows and title columns.
+pub(super) fn parse_print_titles(s: &str) -> Option<PrintTitles> {
+    use crate::sheet::parse_cell_ref;
+    // Split on the commas between parts, not on one inside a quoted sheet
+    // name (`'Costs, 2026'!$1:$1`).
+    let mut parts = Vec::new();
+    let (mut start, mut quoted) = (0, false);
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '\'' => quoted = !quoted,
+            ',' if !quoted => {
+                parts.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&s[start..]);
+    let (mut sheet, mut rows, mut cols) = (None, None, None);
+    for part in parts {
+        let Some((sheet_part, span)) = part.trim().rsplit_once('!') else { continue };
+        let span = span.replace('$', "");
+        let (a, b) = span.split_once(':').unwrap_or((span.as_str(), span.as_str()));
+        let row = |t: &str| parse_cell_ref(&format!("A{t}")).map(|(r, _)| r);
+        let col = |t: &str| parse_cell_ref(&format!("{t}1")).map(|(_, c)| c);
+        if let (Some(r0), Some(r1)) = (row(a), row(b)) {
+            rows = Some((r0.min(r1), r0.max(r1)));
+        } else if let (Some(c0), Some(c1)) = (col(a), col(b)) {
+            cols = Some((c0.min(c1), c0.max(c1)));
+        } else {
+            continue;
+        }
+        sheet.get_or_insert_with(|| sheet_part.trim_matches('\'').replace("\'\'", "\'"));
+    }
+    Some((sheet?, rows, cols))
+}
+
 #[cfg(test)]
 mod sheet_props_tests {
     use super::*;
@@ -1096,6 +1140,22 @@ mod sheet_props_tests {
         assert_eq!(sheets[0].notes[1][2].as_deref(), Some("Check with Ann\nby Friday & <soon>"));
         assert_eq!(sheets[0].notes.iter().flatten().flatten().count(), 1);
         assert_eq!(sheets[1].notes[0][0].as_deref(), Some("second sheet"));
+    }
+
+    #[test]
+    fn print_titles_parse_rows_columns_and_both() {
+        assert_eq!(
+            parse_print_titles("'Schedule of Musts 2026'!$4:$4"),
+            Some(("Schedule of Musts 2026".to_string(), Some((3, 3)), None))
+        );
+        assert_eq!(parse_print_titles("Sheet1!$A:$B"), Some(("Sheet1".to_string(), None, Some((0, 1)))));
+        assert_eq!(
+            parse_print_titles("'Costs, 2026'!$A:$A,'Costs, 2026'!$1:$2"),
+            Some(("Costs, 2026".to_string(), Some((0, 1)), Some((0, 0))))
+        );
+        assert_eq!(parse_print_titles("'It''s'!$2:$1"), Some(("It's".to_string(), Some((0, 1)), None)));
+        assert_eq!(parse_print_titles("Sheet1!#REF!"), None);
+        assert_eq!(parse_print_titles(""), None);
     }
 
     #[test]

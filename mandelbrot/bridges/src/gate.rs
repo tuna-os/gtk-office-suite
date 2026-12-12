@@ -98,6 +98,10 @@ pub trait FeatureGate {
     fn allowed_reactions(&self) -> Option<&[String]>;
     /// Sending a poll.
     fn can_poll(&self) -> bool;
+    /// The most answers a poll can have, if the network limits it.
+    fn poll_max_options(&self) -> Option<u32>;
+    /// The longest a poll answer can be, in characters, if limited.
+    fn poll_option_max_length(&self) -> Option<u32>;
     /// Sending a location.
     fn can_send_location(&self) -> bool;
     /// Sending a file of `msgtype` (`m.image`, `m.file`,
@@ -153,6 +157,15 @@ impl FeatureGate for Option<&RoomFeatures> {
 
     fn can_poll(&self) -> bool {
         self.is_none_or(|f| f.poll.is_usable())
+    }
+
+    fn poll_max_options(&self) -> Option<u32> {
+        self.and_then(|f| f.poll_max_options).filter(|max| *max > 0)
+    }
+
+    fn poll_option_max_length(&self) -> Option<u32> {
+        self.and_then(|f| f.poll_option_max_length)
+            .filter(|max| *max > 0)
     }
 
     fn can_send_location(&self) -> bool {
@@ -269,15 +282,35 @@ mod tests {
     }
 
     #[test]
+    fn poll_limits() {
+        let f: RoomFeatures = serde_json::from_value(json!({
+            "poll": 1, "poll_max_options": 12, "poll_option_max_length": 100
+        }))
+        .unwrap();
+        let g = Some(&f);
+        assert!(g.can_poll());
+        assert_eq!(g.poll_max_options(), Some(12));
+        assert_eq!(g.poll_option_max_length(), Some(100));
+        assert!(!f.other.contains_key("poll_max_options"));
+
+        let none: Option<&RoomFeatures> = None;
+        assert_eq!(none.poll_max_options(), None);
+        assert_eq!(none.poll_option_max_length(), None);
+    }
+
+    #[test]
     fn zero_limits_mean_unlimited() {
         let f: RoomFeatures = serde_json::from_value(json!({
-            "edit": 2, "edit_max_count": 0, "max_text_length": 0, "reaction": 2, "reaction_count": 0
+            "edit": 2, "edit_max_count": 0, "max_text_length": 0, "reaction": 2, "reaction_count": 0,
+            "poll_max_options": 0, "poll_option_max_length": 0
         }))
         .unwrap();
         let g = Some(&f);
         assert!(g.can_edit(Duration::ZERO, 50));
         assert!(g.max_text_length().is_none());
         assert!(g.max_reactions().is_none());
+        assert!(g.poll_max_options().is_none());
+        assert!(g.poll_option_max_length().is_none());
     }
 
     #[test]

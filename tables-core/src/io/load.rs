@@ -3,7 +3,7 @@
 //
 // Split out of io.rs (issue #247).
 
-use super::props::{parse_sheet_qualified_range, read_sheet_props_from_ods_within, read_sheet_props_from_xlsx};
+use super::props::{parse_print_titles, parse_sheet_qualified_range, read_sheet_props_from_ods_within, read_sheet_props_from_xlsx};
 
 // io.rs — Spreadsheet file I/O: xlsx/ods/csv/tsv import, xlsx export.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -693,6 +693,17 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
                     if r0 < sheet.rows && c0 < sheet.cols {
                         sheet.print_area = Some((r0, c0, r1.min(sheet.rows - 1), c1.min(sheet.cols - 1)));
                     }
+                }
+            }
+            continue;
+        }
+        // `_xlnm.Print_Titles`, the rows and columns every printed page
+        // repeats (#2922), likewise belongs to its sheet.
+        if name == "_xlnm.Print_Titles" {
+            if let Some((sheet_name, rows, cols)) = parse_print_titles(formula) {
+                if let Some(sheet) = sheets.iter_mut().find(|s| s.name == sheet_name) {
+                    sheet.print_title_rows = rows.filter(|&(r0, _)| r0 < sheet.rows).map(|(r0, r1)| (r0, r1.min(sheet.rows - 1)));
+                    sheet.print_title_cols = cols.filter(|&(c0, _)| c0 < sheet.cols).map(|(c0, c1)| (c0, c1.min(sheet.cols - 1)));
                 }
             }
             continue;
