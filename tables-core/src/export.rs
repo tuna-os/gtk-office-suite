@@ -126,14 +126,33 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
         typst_pt(5.0 * scale),
         widths.join(", "),
     ));
+    let row_cells = |r: usize| {
+        let cells: Vec<String> = cols.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
+        format!("[{}],", cells.join("], ["))
+    };
+    // Print title rows (#2922) repeat at the top of every page, as a
+    // repeating table header: in their place when the printed rows hold
+    // them (Typst repeats a header from where it stands onwards), or
+    // first when they lie above the printed range.
+    let titles: Vec<usize> = sheet
+        .print_title_rows
+        .map(|(t0, t1)| (t0..=t1).filter(|&r| !sheet.is_row_hidden(r)).collect())
+        .unwrap_or_default();
+    let header = |rows: &[usize]| format!("  table.header(repeat: true,\n{}  ),\n", rows.iter().map(|&r| format!("    {}\n", row_cells(r))).collect::<String>());
+    let in_place = !titles.is_empty() && titles.iter().all(|t| rows.contains(t));
+    if !in_place && !titles.is_empty() && titles.iter().all(|&t| t < range.0) {
+        out.push_str(&header(&titles));
+    }
     for &r in &rows {
-        let cells: Vec<String> = cols
-            .iter()
-            .map(|&c| escape_typst_cell(&ss.cell(r, c)))
-            .collect();
-        out.push_str("  [");
-        out.push_str(&cells.join("], ["));
-        out.push_str("],\n");
+        if in_place && titles.contains(&r) {
+            if r == titles[0] {
+                out.push_str(&header(&titles));
+            }
+            continue;
+        }
+        out.push_str("  ");
+        out.push_str(&row_cells(r));
+        out.push('\n');
     }
     out.push_str(")\n");
     out
@@ -203,6 +222,36 @@ mod tests {
         e.set_cell_text(0, 0, "a").unwrap();
         e.set_cell_text(2, 2, "z").unwrap();
         assert_eq!(to_typst_range(&e, None), to_typst(&e));
+    }
+
+    /// Print title rows (#2922) become a repeating table header: where
+    /// they stand when the sheet prints them, first when they lie above
+    /// the print area, and nowhere when the sheet has none.
+    #[test]
+    fn print_title_rows_repeat_as_a_table_header() {
+        let mut ss = TablesEngine::new(6, 1).unwrap();
+        let mut sheet = SheetModel::new("Sheet1", 6, 1, 0);
+        for (r, row) in sheet.data.iter_mut().enumerate() {
+            ss.set_cell_text(r, 0, &format!("r{r}")).unwrap();
+            row[0] = format!("r{r}");
+        }
+        let plain = to_typst_for_sheet(&ss, &sheet);
+        assert!(!plain.contains("table.header"), "{plain}");
+
+        sheet.print_title_rows = Some((1, 1));
+        let src = to_typst_for_sheet(&ss, &sheet);
+        let at = |needle: &str| src.find(needle).unwrap_or_else(|| panic!("{needle} in {src}"));
+        assert!(at("[r0]") < at("table.header(repeat: true,"), "{src}");
+        assert!(at("table.header(repeat: true,") < at("[r1]") && at("[r1]") < at("[r2]"), "{src}");
+        assert_eq!(src.matches("[r1]").count(), 1, "{src}");
+
+        sheet.print_area = Some((3, 0, 5, 0));
+        let src = to_typst_for_sheet(&ss, &sheet);
+        let at = |needle: &str| src.find(needle).unwrap_or_else(|| panic!("{needle} in {src}"));
+        assert!(at("table.header(repeat: true,") < at("[r1]") && at("[r1]") < at("[r3]"), "{src}");
+        assert!(!src.contains("[r0]") && !src.contains("[r2]"), "{src}");
+        let dir = tempfile::tempdir().unwrap();
+        suite_export::compile_pdf_to_file(&src, dir.path().join("titles.pdf").to_str().unwrap()).expect("a header Typst compiles");
     }
 
     #[test]

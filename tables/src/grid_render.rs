@@ -1065,19 +1065,61 @@ pub fn render_page_png(
     tile: tables_core::paginate::PageTile,
     accent: (f64, f64, f64), path: &std::path::Path,
 ) -> Result<(), String> {
-    let (w, h, scroll_x, scroll_y, scale) = {
+    // `titles`: where the print title rows this page repeats start and
+    // their height (#2922), drawn between the column headings and the
+    // page's own rows.
+    let (w, body_h, scroll_x, scroll_y, titles, scale) = {
         let st = state.borrow();
         let sheet = st.sheet();
         let (cols, rows) = (sheet.col_prefix(), sheet.row_prefix());
         let at = |p: &[f64], i: usize| p[i.min(p.len() - 1)];
         let (x0, x1) = (at(&cols, tile.col_start), at(&cols, tile.col_end + 1));
         let (y0, y1) = (at(&rows, tile.row_start), at(&rows, tile.row_end + 1));
-        (
-            ROW_HEADER_WIDTH + (x1 - x0),
-            COL_HEADER_HEIGHT + (y1 - y0),
-            x0, y0, tables_core::export::print_scale(&sheet),
-        )
+        let titles = tables_core::paginate::title_rows(&sheet, tile.row_start)
+            .map(|(t0, t1)| (at(&rows, t0), at(&rows, t1 + 1) - at(&rows, t0)))
+            .filter(|&(_, th)| th > 0.0);
+        (ROW_HEADER_WIDTH + (x1 - x0), y1 - y0, x0, y0, titles, tables_core::export::print_scale(&sheet))
     };
+    // A printed page has no frozen panes: draw_grid would otherwise put
+    // the frozen rows and columns at the top and left of every page.
+    // Unfrozen while the page draws, then put back.
+    let frozen = {
+        let st = state.borrow();
+        let mut sheet = st.sheet_mut();
+        (std::mem::take(&mut sheet.frozen_rows), std::mem::take(&mut sheet.frozen_cols))
+    };
+    let drawn = draw_page_png(state, accent, path, PageDraw { w, body_h, scroll_x, scroll_y, titles, scale });
+    {
+        let st = state.borrow();
+        let mut sheet = st.sheet_mut();
+        (sheet.frozen_rows, sheet.frozen_cols) = frozen;
+    }
+    drawn
+}
+
+/// One page as [`render_page_png`] measured it, in grid pixels.
+struct PageDraw {
+    /// The page's width, row headings included.
+    w: f64,
+    /// The height of the page's own rows.
+    body_h: f64,
+    scroll_x: f64,
+    scroll_y: f64,
+    /// The repeated print title rows: where they start and their height.
+    titles: Option<(f64, f64)>,
+    scale: f64,
+}
+
+/// The drawing half of [`render_page_png`].
+fn draw_page_png(
+    state: &Rc<RefCell<crate::window::AppState>>,
+    accent: (f64, f64, f64),
+    path: &std::path::Path,
+    page: PageDraw,
+) -> Result<(), String> {
+    let PageDraw { w, body_h, scroll_x, scroll_y, titles, scale } = page;
+    let title_h = titles.map_or(0.0, |(_, th)| th);
+    let h = COL_HEADER_HEIGHT + title_h + body_h;
     let (iw, ih) = ((w * scale).ceil() as i32, (h * scale).ceil() as i32);
     if iw <= 0 || ih <= 0 {
         return Err("empty page".to_string());
@@ -1085,7 +1127,25 @@ pub fn render_page_png(
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, iw, ih).map_err(|e| e.to_string())?;
     let cr = Context::new(&surface).map_err(|e| e.to_string())?;
     cr.scale(scale, scale);
-    draw_grid(&cr, state, w, h, scroll_x, scroll_y, false, &[], accent);
+    match titles {
+        None => draw_grid(&cr, state, w, h, scroll_x, scroll_y, false, &[], accent),
+        Some((title_y, title_h)) => {
+            // The headings and the title rows, then the page's own rows
+            // below them, each clipped to its band so neither draws its
+            // edge into the other.
+            cr.save().map_err(|e| e.to_string())?;
+            cr.rectangle(0.0, 0.0, w, COL_HEADER_HEIGHT + title_h);
+            cr.clip();
+            draw_grid(&cr, state, w, COL_HEADER_HEIGHT + title_h, scroll_x, title_y, false, &[], accent);
+            cr.restore().map_err(|e| e.to_string())?;
+            cr.save().map_err(|e| e.to_string())?;
+            cr.rectangle(0.0, COL_HEADER_HEIGHT + title_h, w, body_h);
+            cr.clip();
+            cr.translate(0.0, title_h);
+            draw_grid(&cr, state, w, COL_HEADER_HEIGHT + body_h, scroll_x, scroll_y, false, &[], accent);
+            cr.restore().map_err(|e| e.to_string())?;
+        }
+    }
     drop(cr);
     let mut file = std::fs::File::create(path).map_err(|e| format!("cannot create {}: {e}", path.display()))?;
     surface.write_to_png(&mut file).map_err(|e| e.to_string())
