@@ -117,6 +117,22 @@ class BlankRulesTest(unittest.TestCase):
         out = self.blanked()
         self.assertTrue((out[3:16, 8] == 0).all())
 
+    def test_a_filled_cell_is_not_a_rule(self):
+        # #2862: a bold heading on a grey (191) fill. Measured against
+        # white, every row and column of the fill was a rule and the crop
+        # was painted out on both renderings before tesseract read it.
+        self.g[self.g == 255] = 191
+        out = self.blanked()
+        self.assertTrue((out[6:14, 6:11] == 40).all(), "the glyph stays")
+        self.assertTrue((out[0] == 191).all(), "the fill stays")
+
+    def test_a_border_on_a_filled_cell_goes_to_the_fill(self):
+        self.g[self.g == 255] = 191
+        self.g[1:18, 13] = 120  # the cell's border, 17 of 18 rows
+        out = self.blanked()
+        self.assertTrue((out[:, 13] == 191).all())
+        self.assertTrue((out[6:14, 6:11] == 40).all(), "the glyph stays")
+
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class UnionWordsTest(unittest.TestCase):

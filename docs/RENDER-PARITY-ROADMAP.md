@@ -336,6 +336,20 @@ Tables artifact, only `tables/paginated` changes verdict; `tables/chart`,
 single-word agreement skips the line read, so the extra pass costs only
 words that are still unmatched.
 
+The magnifier was blind on filled cells until 2026-12-12 (#2862). Before
+it reads a crop it paints out the rules crossing it, and it measured a rule
+against white paper: on a grey (191) heading fill every row and column was
+"ink", so the whole crop was painted white on both renderings and nothing
+was ever rescued there. `tables/real-schedule-of-musts-2026` was amber on
+one lost line for that alone: its bold heading on grey, "…ts' for chairs
+and other trustees", matches LibreOffice's to the eye, but the page-wide
+pass read ours as "end oner rusizes". Rules are now measured against the
+crop's commonest grey (its fill, or the paper), so the same crop reads
+"chairs", "and", "other", "trustees" on both sides. White crops are
+unchanged. The same blindness kept white-on-dark bands from being rescued
+(`tables/real-record-of-non-lethal-actions-template`, #1345) and the
+dark-banded headers of several real decks.
+
 A known difference in behaviour, not in the metric, and why it has no
 fixture: **keep with next** (2026-09-25). In LibreOffice's rendering of a
 Word document, a paragraph with a direct `<w:keepNext/>` that falls as
