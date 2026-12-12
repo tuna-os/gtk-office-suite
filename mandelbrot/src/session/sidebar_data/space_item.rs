@@ -2,12 +2,13 @@ use std::collections::HashSet;
 
 use gettextrs::gettext;
 use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
-use ruma::OwnedRoomId;
+use ruma::{OwnedMxcUri, OwnedRoomId};
 
 use super::space_graph::{UnreadSummary, contains_room};
 use crate::{
+    components::{AvatarData, AvatarImage, AvatarUriSource},
     prelude::*,
-    session::{HighlightFlags, Room, RoomList},
+    session::{HighlightFlags, Room, RoomList, Session},
     utils::ExpressionListModel,
 };
 
@@ -22,16 +23,24 @@ mod imp {
     #[derive(Debug, glib::Properties)]
     #[properties(wrapper_type = super::SidebarSpaceItem)]
     pub struct SidebarSpaceItem {
-        /// The space of this item, or `None` for the "Home" item that
-        /// contains all the rooms.
+        /// The space of this item, or `None` for the "Home" item or a
+        /// bridged network filter.
         #[property(get, construct_only, nullable)]
         space: RefCell<Option<Room>>,
+        /// The bridged network name if this item is a network filter.
+        #[property(get, construct_only, nullable)]
+        network_name: RefCell<Option<String>>,
         /// Whether this is the "Home" item.
         #[property(get = Self::is_home)]
         is_home: PhantomData<bool>,
         /// The display name of this item.
         #[property(get = Self::display_name)]
         display_name: PhantomData<String>,
+        /// The avatar data of this item, if it is a space or network filter.
+        #[property(get = Self::avatar_data, nullable)]
+        avatar_data: PhantomData<Option<AvatarData>>,
+        /// The avatar data for a bridged network filter.
+        network_avatar: RefCell<Option<AvatarData>>,
         /// The total number of unread notifications in the rooms of this item.
         #[property(get)]
         notification_count: Cell<u64>,
@@ -58,8 +67,11 @@ mod imp {
         fn default() -> Self {
             Self {
                 space: Default::default(),
+                network_name: Default::default(),
                 is_home: PhantomData,
                 display_name: PhantomData,
+                avatar_data: PhantomData,
+                network_avatar: Default::default(),
                 notification_count: Default::default(),
                 has_notifications: Default::default(),
                 highlight: Default::default(),
@@ -104,6 +116,12 @@ mod imp {
                     let Some(room) = item.downcast_ref::<Room>() else {
                         return false;
                     };
+
+                    if let Some(network_name) = imp.network_name.borrow().as_deref() {
+                        return room
+                            .bridge()
+                            .is_some_and(|bridge| bridge.network_name() == network_name);
+                    }
 
                     imp.room_ids.borrow().as_ref().is_none_or(|room_ids| {
                         contains_room(
@@ -152,16 +170,61 @@ mod imp {
 
         /// Whether this is the "Home" item.
         fn is_home(&self) -> bool {
-            self.space.borrow().is_none()
+            self.space.borrow().is_none() && self.network_name.borrow().is_none()
         }
 
         /// The display name of this item.
         fn display_name(&self) -> String {
-            match &*self.space.borrow() {
-                Some(space) => space.display_name(),
+            if let Some(space) = &*self.space.borrow() {
+                space.display_name()
+            } else if let Some(network_name) = &*self.network_name.borrow() {
+                network_name.clone()
+            } else {
                 // Translators: The item of the space switcher that shows all the rooms.
-                None => gettext("Home"),
+                gettext("Home")
             }
+        }
+
+        /// The avatar data of this item, if it is a space or network filter.
+        fn avatar_data(&self) -> Option<AvatarData> {
+            if let Some(space) = self.space.borrow().as_ref() {
+                Some(space.avatar_data())
+            } else {
+                self.network_avatar.borrow().clone()
+            }
+        }
+
+        /// Set or update the avatar for a bridged network filter.
+        pub(super) fn set_network_avatar(
+            &self,
+            session: &Session,
+            network_name: &str,
+            icon: Option<OwnedMxcUri>,
+        ) {
+            let icon = icon.filter(|uri| uri.is_valid());
+            let mut network_avatar = self.network_avatar.borrow_mut();
+            if let Some(existing) = network_avatar.as_ref() {
+                let current_icon = existing.image().and_then(|i| i.uri());
+                if current_icon != icon {
+                    existing.set_image(icon.map(|uri| {
+                        AvatarImage::new(session, AvatarUriSource::Room, Some(uri), None)
+                    }));
+                }
+            } else {
+                let data = AvatarData::new();
+                data.set_display_name(network_name.to_owned());
+                data.set_image(icon.map(|uri| {
+                    AvatarImage::new(session, AvatarUriSource::Room, Some(uri), None)
+                }));
+                *network_avatar = Some(data);
+                drop(network_avatar);
+                self.obj().notify_avatar_data();
+            }
+        }
+
+        /// Re-run the filter over the room list.
+        pub(super) fn refresh_filter(&self) {
+            self.filter.changed(gtk::FilterChange::Different);
         }
 
         /// Set the IDs of the rooms in this item.
@@ -232,6 +295,37 @@ impl SidebarSpaceItem {
             .build();
         obj.imp().set_room_list(room_list);
         obj
+    }
+
+    /// Construct a new `SidebarSpaceItem` filtering rooms by `network_name`.
+    pub(crate) fn new_network(
+        room_list: &RoomList,
+        session: &Session,
+        network_name: &str,
+        icon: Option<OwnedMxcUri>,
+    ) -> Self {
+        let obj = glib::Object::builder::<Self>()
+            .property("network-name", network_name)
+            .build();
+        obj.imp().set_network_avatar(session, network_name, icon);
+        obj.imp().set_room_list(room_list);
+        obj
+    }
+
+    /// Update the icon of a network filter item.
+    pub(crate) fn update_network_icon(
+        &self,
+        session: &Session,
+        network_name: &str,
+        icon: Option<OwnedMxcUri>,
+    ) {
+        self.imp().set_network_avatar(session, network_name, icon);
+    }
+
+    /// Re-run the filter over the room list, e.g. when room bridge metadata
+    /// changes.
+    pub(crate) fn refresh_filter(&self) {
+        self.imp().refresh_filter();
     }
 
     /// Set the IDs of the rooms in this item.

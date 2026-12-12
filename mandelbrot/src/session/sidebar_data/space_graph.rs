@@ -476,14 +476,17 @@ impl Default for UnreadSummary {
 
 impl UnreadSummary {
     /// Whether a room with the given category counts towards the unread state
-    /// of a space.
+    /// of a space or network filter.
     ///
     /// Spaces themselves, low-priority rooms (like in Element Web), rooms that
     /// were left and rooms that are not shown in the sidebar are ignored.
     pub(crate) fn counts_category(category: RoomCategory) -> bool {
         matches!(
             category,
-            RoomCategory::Invited | RoomCategory::Favorite | RoomCategory::Normal
+            RoomCategory::Invited
+                | RoomCategory::Favorite
+                | RoomCategory::Normal
+                | RoomCategory::Bridges
         )
     }
 
@@ -508,6 +511,122 @@ impl UnreadSummary {
     pub(crate) fn has_notifications(&self) -> bool {
         self.notification_count > 0
     }
+}
+
+/// What a room in the session says about its bridge network, used to decide
+/// which network filters belong in the sidebar switcher (#2580).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RoomNetworkInfo {
+    /// The ID of the room.
+    pub(crate) room_id: OwnedRoomId,
+    /// The predecessor of the room, if it was upgraded.
+    pub(crate) predecessor_id: Option<OwnedRoomId>,
+    /// The category of the room.
+    pub(crate) category: RoomCategory,
+    /// The bridged network name, if the room is bridged and has a non-empty
+    /// network name.
+    pub(crate) network_name: Option<String>,
+}
+
+/// Whether a room with `category` contributes to the session's active bridged
+/// networks.
+fn is_active_network_category(category: RoomCategory) -> bool {
+    matches!(
+        category,
+        RoomCategory::Knocked
+            | RoomCategory::Invited
+            | RoomCategory::Favorite
+            | RoomCategory::Normal
+            | RoomCategory::LowPriority
+            | RoomCategory::Bridges
+    )
+}
+
+/// Whether a room with `category` counts when deciding if a top-level space
+/// represents a single bridged network.
+fn is_space_network_member(category: RoomCategory) -> bool {
+    matches!(
+        category,
+        RoomCategory::Knocked
+            | RoomCategory::Invited
+            | RoomCategory::Favorite
+            | RoomCategory::Normal
+            | RoomCategory::LowPriority
+    )
+}
+
+/// Return the bridged network names that are not already covered by dedicated
+/// top-level spaces in `graph`, sorted for display.
+///
+/// A top-level space covers a network if it contains at least one active
+/// room, all of its active non-bot rooms belong to that network, and every
+/// active room of that network in `rooms` belongs to such a space. Bridges
+/// that create a space per login (like Beeper and mautrix bridgev2) already
+/// appear in the space switcher, so this avoids duplicating them while adding
+/// filters for bridges without spaces.
+pub(crate) fn uncovered_networks(graph: &SpaceGraph, rooms: &[RoomNetworkInfo]) -> Vec<String> {
+    let mut covered_by_network: HashMap<&str, HashSet<&RoomId>> = HashMap::new();
+
+    for space_id in graph.top_level_spaces() {
+        let descendants = graph.descendants(space_id);
+        let mut space_network: Option<&str> = None;
+        let mut has_unbridged = false;
+        let mut has_multiple = false;
+        let mut space_rooms: Vec<&RoomId> = Vec::new();
+
+        for room in rooms {
+            if !is_space_network_member(room.category) {
+                continue;
+            }
+            if !contains_room(&descendants, &room.room_id, room.predecessor_id.as_deref()) {
+                continue;
+            }
+            match room.network_name.as_deref().filter(|n| !n.is_empty()) {
+                Some(network) => {
+                    if let Some(existing) = space_network {
+                        if existing != network {
+                            has_multiple = true;
+                            break;
+                        }
+                    } else {
+                        space_network = Some(network);
+                    }
+                    space_rooms.push(&room.room_id);
+                }
+                None => {
+                    has_unbridged = true;
+                    break;
+                }
+            }
+        }
+
+        if !has_unbridged && !has_multiple && let Some(network) = space_network {
+            covered_by_network
+                .entry(network)
+                .or_default()
+                .extend(space_rooms);
+        }
+    }
+
+    let mut uncovered: HashSet<&str> = HashSet::new();
+    for room in rooms {
+        if !is_active_network_category(room.category) {
+            continue;
+        }
+        let Some(network) = room.network_name.as_deref().filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        let is_covered = covered_by_network
+            .get(network)
+            .is_some_and(|covered| covered.contains(&*room.room_id));
+        if !is_covered {
+            uncovered.insert(network);
+        }
+    }
+
+    let mut result: Vec<String> = uncovered.into_iter().map(ToOwned::to_owned).collect();
+    result.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
+    result
 }
 
 #[cfg(test)]
@@ -1059,5 +1178,94 @@ mod tests {
         );
         summary.add(RoomCategory::Normal, 1, HighlightFlags::empty(), false);
         assert_eq!(summary.notification_count, u64::MAX);
+    }
+
+    fn room_info(id: &str, category: RoomCategory, network: Option<&str>) -> RoomNetworkInfo {
+        RoomNetworkInfo {
+            room_id: id.try_into().unwrap(),
+            predecessor_id: None,
+            category,
+            network_name: network.map(ToOwned::to_owned),
+        }
+    }
+
+    #[test]
+    fn unread_summary_counts_bridges_section() {
+        let mut summary = UnreadSummary::default();
+        summary.add(RoomCategory::Bridges, 2, HighlightFlags::empty(), false);
+        assert_eq!(summary.notification_count, 2);
+        assert!(!summary.is_read);
+    }
+
+    #[test]
+    fn uncovered_networks_is_empty_without_bridged_rooms() {
+        let graph = SpaceGraph::new(vec![space("!s:x", &["!r1:x"])]);
+        let rooms = vec![
+            room_info("!r1:x", RoomCategory::Normal, None),
+            room_info("!r2:x", RoomCategory::Favorite, None),
+        ];
+        assert!(uncovered_networks(&graph, &rooms).is_empty());
+        assert!(uncovered_networks(&SpaceGraph::new(vec![]), &rooms).is_empty());
+    }
+
+    #[test]
+    fn uncovered_networks_lists_unspaced_bridged_networks_sorted() {
+        let graph = SpaceGraph::new(vec![]);
+        let rooms = vec![
+            room_info("!irc1:x", RoomCategory::Normal, Some("OFTC")),
+            room_info("!irc2:x", RoomCategory::Favorite, Some("Libera.Chat")),
+            room_info("!irc3:x", RoomCategory::LowPriority, Some("Libera.Chat")),
+            room_info("!plain:x", RoomCategory::Normal, None),
+            room_info("!empty:x", RoomCategory::Normal, Some("")),
+            room_info("!left:x", RoomCategory::Left, Some("Slack")),
+            room_info("!outdated:x", RoomCategory::Outdated, Some("Discord")),
+            room_info("!ignored:x", RoomCategory::Ignored, Some("Telegram")),
+        ];
+        assert_eq!(
+            uncovered_networks(&graph, &rooms),
+            vec!["Libera.Chat".to_owned(), "OFTC".to_owned()]
+        );
+    }
+
+    #[test]
+    fn uncovered_networks_skips_networks_covered_by_dedicated_spaces() {
+        let graph = SpaceGraph::new(vec![
+            space("!wa1:x", &["!r-wa1:x", "!wa-bot:x"]),
+            space("!wa2:x", &["!r-wa2:x"]),
+            space("!mixed:x", &["!r-plain:x", "!r-irc:x"]),
+        ]);
+        let mut upgraded_wa = room_info("!r-wa2-v2:x", RoomCategory::Normal, Some("WhatsApp"));
+        upgraded_wa.predecessor_id = Some(owned_room_id!("!r-wa2:x"));
+
+        let rooms = vec![
+            room_info("!r-wa1:x", RoomCategory::Normal, Some("WhatsApp")),
+            // Bridge bot DM inside the WhatsApp space should not disqualify it.
+            room_info("!wa-bot:x", RoomCategory::Bridges, None),
+            upgraded_wa,
+            room_info("!r-plain:x", RoomCategory::Normal, None),
+            room_info("!r-irc:x", RoomCategory::Normal, Some("Libera.Chat")),
+            room_info("!r-slack:x", RoomCategory::Invited, Some("Slack")),
+        ];
+
+        // WhatsApp is fully covered by `!wa1:x` and `!wa2:x`; Libera.Chat is in
+        // a mixed space and Slack is unspaced.
+        assert_eq!(
+            uncovered_networks(&graph, &rooms),
+            vec!["Libera.Chat".to_owned(), "Slack".to_owned()]
+        );
+    }
+
+    #[test]
+    fn uncovered_networks_keeps_partially_covered_network() {
+        let graph = SpaceGraph::new(vec![space("!wa:x", &["!r-wa1:x"])]);
+        let rooms = vec![
+            room_info("!r-wa1:x", RoomCategory::Normal, Some("WhatsApp")),
+            room_info("!r-wa2:x", RoomCategory::Normal, Some("WhatsApp")),
+        ];
+
+        assert_eq!(
+            uncovered_networks(&graph, &rooms),
+            vec!["WhatsApp".to_owned()]
+        );
     }
 }

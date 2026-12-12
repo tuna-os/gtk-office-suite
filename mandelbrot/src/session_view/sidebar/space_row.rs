@@ -2,7 +2,7 @@ use adw::{prelude::*, subclass::prelude::*};
 use gtk::{glib, glib::clone};
 
 use crate::{
-    components::Avatar,
+    components::{Avatar, AvatarImageSafetySetting},
     i18n::{gettext_f, ngettext_f},
     session::{HighlightFlags, SidebarSpaceItem},
     utils::{BoundObject, TemplateCallbacks},
@@ -17,6 +17,8 @@ mod imp {
     #[template(resource = "/org/tunaos/mandelbrot/ui/session_view/sidebar/space_row.ui")]
     #[properties(wrapper_type = super::SidebarSpaceRow)]
     pub struct SidebarSpaceRow {
+        #[template_child]
+        avatar: TemplateChild<Avatar>,
         #[template_child]
         notification_count: TemplateChild<gtk::Label>,
         /// The item represented by this row.
@@ -68,6 +70,13 @@ mod imp {
             self.item.disconnect_signals();
 
             if let Some(item) = item {
+                let safety = if item.space().is_some() {
+                    AvatarImageSafetySetting::InviteAvatars
+                } else {
+                    AvatarImageSafetySetting::None
+                };
+                self.avatar.set_watched_safety_setting(safety);
+
                 let name_handler = item.connect_display_name_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,

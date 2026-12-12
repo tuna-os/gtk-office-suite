@@ -58,9 +58,13 @@ pub(crate) struct StoredSessionSettings {
     /// The navigation path of the space selected in the sidebar, from a
     /// top-level space to the selected (sub)space.
     ///
-    /// Empty when "Home" is selected.
+    /// Empty when "Home" or a network filter is selected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     space_path: Vec<OwnedRoomId>,
+
+    /// The bridged network filter selected in the sidebar, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    network_filter: Option<String>,
 
     /// Which rooms display media previews for this session.
     ///
@@ -96,6 +100,7 @@ impl Default for StoredSessionSettings {
             media_cache_limit_mib: DEFAULT_MEDIA_CACHE_LIMIT_MIB,
             sections_expanded: Default::default(),
             space_path: Default::default(),
+            network_filter: Default::default(),
             media_previews_enabled: Default::default(),
             invite_avatars_enabled: Default::default(),
         }
@@ -322,6 +327,21 @@ impl SessionSettings {
         }
 
         self.imp().stored_settings.borrow_mut().space_path = path;
+        session_list_settings().save();
+    }
+
+    /// The bridged network filter selected in the sidebar, if any.
+    pub(crate) fn network_filter(&self) -> Option<String> {
+        self.imp().stored_settings.borrow().network_filter.clone()
+    }
+
+    /// Set the bridged network filter selected in the sidebar.
+    pub(crate) fn set_network_filter(&self, network: Option<String>) {
+        if self.imp().stored_settings.borrow().network_filter == network {
+            return;
+        }
+
+        self.imp().stored_settings.borrow_mut().network_filter = network;
         session_list_settings().save();
     }
 }
