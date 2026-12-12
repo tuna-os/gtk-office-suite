@@ -322,6 +322,20 @@ hallucinates too chaotically per rendering for any two reads to agree) and
 `letters/font-sizes` and `tables/chart-pie` are green, not artifacts, from
 here on.
 
+The magnifier's single-word read was later joined by a line read
+(2026-12-12, #2759): when the 3x psm-8 crop still reads differently on the
+two renderings, the same crop is read as one line (psm 6) at 4x, with the
+same agreement rule. `tables/paginated` was amber on three lost lines,
+all on page 2: tesseract read its lighter "5" as "s" in `R50C3`, `R57C1`,
+`R57C2`, `R59C2` and `R59C3`, while the pixels matched. The line read
+recovers all three lines in Tier A (words 0.970 to 1.000, lost lines 3 to
+0); Tier B stays green. Re-scored over every fixture in the CI run's
+Tables artifact, only `tables/paginated` changes verdict; `tables/chart`,
+`tables/chart-line` and `tables/chart-area` go to 25/25 words and
+`wide-unheaded-deep-sea-stock` improves 0.0001, all already green. A
+single-word agreement skips the line read, so the extra pass costs only
+words that are still unmatched.
+
 A known difference in behaviour, not in the metric, and why it has no
 fixture: **keep with next** (2026-09-25). In LibreOffice's rendering of a
 Word document, a paragraph with a direct `<w:keepNext/>` that falls as
