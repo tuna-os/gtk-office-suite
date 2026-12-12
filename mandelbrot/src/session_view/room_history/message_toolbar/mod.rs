@@ -1859,7 +1859,11 @@ fn media_rejection(check: mandelbrot_bridges::gate::MediaCheck, network: &str) -
     use mandelbrot_bridges::gate::MediaCheck;
 
     match check {
-        MediaCheck::Ok => None,
+        MediaCheck::Ok
+        | MediaCheck::TooBig {
+            max_width: None,
+            max_height: None,
+        } => None,
         MediaCheck::TooBig {
             max_width: Some(width),
             max_height: Some(height),
@@ -1891,10 +1895,6 @@ fn media_rejection(check: mandelbrot_bridges::gate::MediaCheck, network: &str) -
             "This file is too tall for {network}, which accepts up to {max} pixels",
             &[("network", network), ("max", &max.to_string())],
         )),
-        MediaCheck::TooBig {
-            max_width: None,
-            max_height: None,
-        } => None,
         MediaCheck::TooLong { max_duration } => Some(crate::gettext_f(
             // Translators: Do NOT translate the content between '{' and '}', these are
             // variable names.
