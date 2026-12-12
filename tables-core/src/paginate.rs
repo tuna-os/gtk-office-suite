@@ -21,15 +21,16 @@ pub struct PageTile {
 }
 
 /// Cut a run of lines (index `first + i`, length `lens[i]`, a hidden line
-/// has length 0) into spans that each fit `limit`; a line longer than
-/// `limit` gets a span of its own.
-fn runs(first: usize, lens: &[f64], limit: f64) -> Vec<(usize, usize)> {
+/// has length 0) into spans that each fit `limit(start)`, the room a span
+/// starting at line `start` has; a line longer than that gets a span of
+/// its own.
+fn runs(first: usize, lens: &[f64], limit: impl Fn(usize) -> f64) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = first;
     let mut used = 0.0;
     for (i, &len) in lens.iter().enumerate() {
         let at = first + i;
-        if at > start && used + len > limit {
+        if at > start && used + len > limit(start) {
             out.push((start, at - 1));
             start = at;
             used = 0.0;
@@ -74,7 +75,13 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
     let widths: Vec<f64> = (left..=right)
         .map(|c| if sheet.is_col_hidden(c) { 0.0 } else { sheet.col_width(c) })
         .collect();
-    let (row_runs, col_runs) = (runs(top, &heights, area_h), runs(left, &widths, area_w));
+    // A page that starts below the print title rows repeats them at its
+    // top, so it has that much less room for its own (#2922).
+    let titles_h: f64 = sheet
+        .print_title_rows
+        .map_or(0.0, |(t0, t1)| (t0..=t1).filter(|&r| !sheet.is_row_hidden(r)).map(|r| sheet.row_height(r)).sum());
+    let row_limit = |start: usize| if title_rows(sheet, start).is_some() { area_h - titles_h } else { area_h };
+    let (row_runs, col_runs) = (runs(top, &heights, row_limit), runs(left, &widths, |_| area_w));
     let mut out = Vec::with_capacity(row_runs.len() * col_runs.len());
     for &(col_start, col_end) in &col_runs {
         for &(row_start, row_end) in &row_runs {
@@ -82,6 +89,15 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
         }
     }
     out
+}
+
+/// The print title rows (`SheetModel::print_title_rows`) a page whose
+/// own rows start at `row_start` repeats above them: the titles, when
+/// they end above that row, as Calc prints them (#2922). A page that
+/// shows the title rows in their place, or starts above them, repeats
+/// nothing.
+pub fn title_rows(sheet: &SheetModel, row_start: usize) -> Option<(usize, usize)> {
+    sheet.print_title_rows.filter(|&(_, last)| last < row_start)
 }
 
 #[cfg(test)]
@@ -121,6 +137,38 @@ mod tests {
         for w in p.windows(2) {
             assert_eq!(w[1].row_start, w[0].row_end + 1, "no gap or overlap");
         }
+    }
+
+    #[test]
+    fn print_title_rows_repeat_on_every_later_page_and_take_its_room() {
+        // #2922, the Schedule of Musts' first sheet at 100%: A4 landscape
+        // with 19 mm top and bottom margins is 650 px tall. Rows 1-4 are
+        // 49, 61, 61 and 88 px, the rest 53; row 4 is the title row. Calc
+        // prints rows 1-11 on page 1, then row 4 and ten rows on each page.
+        let setup = PageSetup {
+            orientation: suite_common_core::print::Orientation::Landscape,
+            margin_top_mm: 19.0,
+            margin_bottom_mm: 19.0,
+            ..PageSetup::default()
+        };
+        let mut s = sheet(40, 2, setup);
+        for (r, h) in [49.0, 61.0, 61.0, 88.0].into_iter().enumerate() {
+            s.row_heights[r] = h;
+        }
+        for r in 4..40 {
+            s.row_heights[r] = 53.0;
+        }
+        let rows = |s: &SheetModel| pages(s).iter().map(|t| (t.row_start, t.row_end)).collect::<Vec<_>>();
+        assert_eq!(rows(&s)[..2], [(0, 10), (11, 22)], "without titles, page 2 holds twelve rows");
+        s.print_title_rows = Some((3, 3));
+        let with = rows(&s);
+        assert_eq!(with[..3], [(0, 10), (11, 20), (21, 30)]);
+        assert_eq!(title_rows(&s, 0), None, "page 1 shows the title row in its place");
+        assert_eq!(title_rows(&s, 11), Some((3, 3)));
+        // Titles above the printed range repeat on the first page too.
+        s.print_area = Some((10, 0, 39, 1));
+        assert_eq!(title_rows(&s, 10), Some((3, 3)));
+        assert_eq!(rows(&s)[0], (10, 19), "ten 53 px rows fit under the 88 px title row");
     }
 
     #[test]
