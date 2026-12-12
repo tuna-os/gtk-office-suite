@@ -6,7 +6,7 @@
 //! at least partially (see
 //! [`SupportLevel::is_usable`](crate::room::SupportLevel::is_usable)).
 
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 use crate::room::RoomFeatures;
 
@@ -161,6 +161,93 @@ pub trait FeatureGate {
     /// Doing member `action` (`invite`, `kick`, `ban`, …) on the network.
     /// Passes when the bridge lists no member actions at all.
     fn can_member_action(&self, action: &str) -> bool;
+    /// The formatting in the message `html` that the network would drop, as
+    /// mautrix formatting feature names (`bold`, `code_block`, …).
+    ///
+    /// Empty when the bridge lists no formatting at all; once it lists some,
+    /// a feature it leaves out is unsupported, as in mautrix-go.
+    fn unsupported_formatting(&self, html: &str) -> Vec<&'static str>;
+}
+
+/// The mautrix formatting features that the message `html` uses.
+///
+/// This reads tag names and a few attributes; it is not a full HTML parser,
+/// but the composer only produces simple, well-formed markup.
+pub fn html_formatting(html: &str) -> BTreeSet<&'static str> {
+    let mut used = BTreeSet::new();
+    let mut pre_depth = 0usize;
+    let mut rest = html;
+
+    while let Some(start) = rest.find('<') {
+        let tag = &rest[start + 1..];
+        let end = tag.find('>').unwrap_or(tag.len());
+        let (closing, tag) = match tag[..end].strip_prefix('/') {
+            Some(tag) => (true, tag),
+            None => (false, &tag[..end]),
+        };
+        rest = &rest[(start + 1 + end).min(rest.len())..];
+
+        let name_len = tag
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(tag.len());
+        let name = tag[..name_len].to_ascii_lowercase();
+        let attrs = &tag[name_len..];
+
+        if name == "pre" {
+            if closing {
+                pre_depth = pre_depth.saturating_sub(1);
+            } else {
+                pre_depth += 1;
+            }
+        }
+        if closing {
+            continue;
+        }
+
+        let feature = match name.as_str() {
+            "strong" | "b" => "bold",
+            "em" | "i" => "italic",
+            "u" => "underline",
+            "del" | "s" | "strike" => "strikethrough",
+            "pre" => "code_block",
+            "code" if pre_depth > 0 => {
+                if attrs.contains("language-") {
+                    used.insert("code_block.syntax_highlighting");
+                }
+                continue;
+            }
+            "code" => "inline_code",
+            "blockquote" => "blockquote",
+            "ul" => "unordered_list",
+            "ol" => "ordered_list",
+            "hr" => "horizontal_line",
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "headers",
+            "sup" => "superscript",
+            "sub" => "subscript",
+            "table" => "table",
+            "details" => "details_summary",
+            "a" => {
+                if attrs.contains("https://matrix.to/#/@") {
+                    "user_link"
+                } else if attrs.contains("https://matrix.to/#/#")
+                    || attrs.contains("https://matrix.to/#/!")
+                {
+                    if attrs.contains('$') {
+                        "event_link"
+                    } else {
+                        "room_link"
+                    }
+                } else {
+                    "inline_link"
+                }
+            }
+            "span" if attrs.contains("data-mx-spoiler") => "spoiler",
+            _ => continue,
+        };
+        used.insert(feature);
+    }
+
+    used
 }
 
 fn within(age: Duration, max_secs: Option<u64>) -> bool {
@@ -233,6 +320,21 @@ impl FeatureGate for Option<&RoomFeatures> {
                     .get(action)
                     .is_some_and(|level| level.is_usable())
         })
+    }
+
+    fn unsupported_formatting(&self, html: &str) -> Vec<&'static str> {
+        let Some(features) = self.filter(|f| !f.formatting.is_empty()) else {
+            return Vec::new();
+        };
+        html_formatting(html)
+            .into_iter()
+            .filter(|feature| {
+                !features
+                    .formatting
+                    .get(*feature)
+                    .is_some_and(|level| level.is_usable())
+            })
+            .collect()
     }
 
     fn check_file(&self, msgtype: &str, mime: &str, size: u64) -> FileCheck {
@@ -550,5 +652,69 @@ mod tests {
         let none: Option<&RoomFeatures> = None;
         assert!(none.can_send_state("m.room.name"));
         assert!(none.can_member_action("kick"));
+    }
+
+    #[test]
+    fn formatting_in_html() {
+        let html = concat!(
+            "<p><strong>a</strong> <em>b</em> <del>c</del> <code>d</code></p>",
+            "<pre><code class=\"language-rust\">fn x() {}</code></pre>",
+            "<blockquote>q</blockquote><ul><li>u</li></ul><ol><li>o</li></ol>",
+            "<h2>h</h2><a href=\"https://example.org\">l</a>",
+            "<a href=\"https://matrix.to/#/@alice:example.org\">Alice</a>",
+            "<a href=\"https://matrix.to/#/!room:example.org/$event\">e</a>",
+            "<span data-mx-spoiler>s</span>",
+        );
+        let used: Vec<_> = html_formatting(html).into_iter().collect();
+        assert_eq!(
+            used,
+            [
+                "blockquote",
+                "bold",
+                "code_block",
+                "code_block.syntax_highlighting",
+                "event_link",
+                "headers",
+                "inline_code",
+                "inline_link",
+                "italic",
+                "ordered_list",
+                "spoiler",
+                "strikethrough",
+                "unordered_list",
+                "user_link",
+            ]
+        );
+        assert!(html_formatting("plain text").is_empty());
+        // Code inside a block is the block, not inline code.
+        assert_eq!(
+            html_formatting("<pre><code>x</code></pre>")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["code_block"]
+        );
+    }
+
+    #[test]
+    fn unsupported_formatting_follows_the_map() {
+        let f: RoomFeatures = serde_json::from_value(json!({
+            "formatting": {"bold": 2, "italic": 1, "code_block": -1}
+        }))
+        .unwrap();
+        let g = Some(&f);
+        assert!(
+            g.unsupported_formatting("<strong>a</strong><em>b</em>")
+                .is_empty()
+        );
+        assert_eq!(
+            g.unsupported_formatting("<strong>a</strong><pre><code>c</code></pre><u>u</u>"),
+            ["code_block", "underline"]
+        );
+
+        // No formatting list, or no features: nothing is dropped.
+        let silent: RoomFeatures = serde_json::from_value(json!({"reply": 2})).unwrap();
+        assert!(Some(&silent).unsupported_formatting("<u>u</u>").is_empty());
+        let none: Option<&RoomFeatures> = None;
+        assert!(none.unsupported_formatting("<u>u</u>").is_empty());
     }
 }
