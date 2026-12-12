@@ -1,0 +1,1 @@
+- Tables: fit grown wrapped rows with a 3 px pad matching Calc instead of 6 px, and avoid treating unheaded bordered tables as Calc heading frames in `lo_cell_box()` (#1939).

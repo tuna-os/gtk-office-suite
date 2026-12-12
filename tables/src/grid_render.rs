@@ -447,8 +447,13 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
 /// Liberation Sans, Serif and Carlito alike): Pango's lines for those sizes
 /// are 16.9 and 30.6 px.
 const FIT_ROW_PAD: f64 = 2.0;
+/// What a grown row adds for wrapped lines (an xlsx row with no height of its
+/// own holding multi-line wrapped text): Calc draws 11 pt Arial wrapped rows
+/// at 36 / 53 / 70 px for 2 / 3 / 4 lines where Pango's pixel height is
+/// 33 / 50 / 66 px (tables/unheaded-bordered-musts, #1939).
+const WRAP_ROW_PAD: f64 = 3.0;
 /// What any other grown row adds (an xlsx row with no height of its own
-/// holding wrapped or resized text). Taking Calc's 2 here too turned
+/// holding one larger-font line). Taking Calc's 2 here too turned
 /// july-2026-fiscal-risks' Tier A red in CI.
 const GROW_ROW_PAD: f64 = 6.0;
 
@@ -518,7 +523,14 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                 }
                 continue;
             }
-            need = need.max(layout.pixel_size().1 as f64 + if fit { FIT_ROW_PAD } else { GROW_ROW_PAD });
+            let pad = if fit {
+                FIT_ROW_PAD
+            } else if layout.line_count() > 1 {
+                WRAP_ROW_PAD
+            } else {
+                GROW_ROW_PAD
+            };
+            need = need.max(layout.pixel_size().1 as f64 + pad);
         }
         if need > 0.0 {
             sheet.row_heights[r] = need;
@@ -1251,6 +1263,30 @@ mod tests {
         fit_rows_to_content(&mut sheet);
         assert_eq!(sheet.row_heights[0], tables_core::sheet::ROW_HEIGHT, "one 11 pt line");
         assert!(sheet.row_heights[1] > 40.0, "wrapped lines still grow: {}", sheet.row_heights[1]);
+    }
+
+    /// A grown row holding wrapped lines adds WRAP_ROW_PAD (3 px, 1 px more
+    /// than an optimal-fit ODS row's FIT_ROW_PAD) rather than GROW_ROW_PAD
+    /// (6 px), keeping multi-row wrapped sheets aligned with Calc (#1939).
+    #[test]
+    fn a_wrapped_row_grows_with_wrap_pad() {
+        let mut sheet = SheetModel::new("S", 2, 1, 0);
+        sheet.set_col_width(0, 200.0);
+        for r in 0..2 {
+            sheet.data[r][0] = "first line\nsecond line".into();
+            sheet.styles[r][0].font_size = Some(11.0);
+            sheet.styles[r][0].wrap = true;
+        }
+        sheet.grow_rows.insert(0);
+        sheet.fit_rows.insert(1);
+        fit_rows_to_content(&mut sheet);
+        let diff = sheet.row_heights[0] - sheet.row_heights[1];
+        assert!(
+            (diff - (super::WRAP_ROW_PAD - super::FIT_ROW_PAD)).abs() < 1e-6,
+            "wrapped grow row should use WRAP_ROW_PAD, got diff={diff} (grow={}, fit={})",
+            sheet.row_heights[0],
+            sheet.row_heights[1],
+        );
     }
 
     /// A row at the sheet's own default height (xlsx `defaultRowHeight`, no
