@@ -309,7 +309,8 @@ mod imp {
                 gio::ActionEntry::builder(SessionIntent::CREATE_ROOM_ACTION_NAME)
                     .activate(|obj: &super::Application, _, _| {
                         obj.imp().present_main_window();
-                        obj.imp().select_session_for_intent(SessionIntent::CreateRoom);
+                        obj.imp()
+                            .select_session_for_intent(SessionIntent::CreateRoom);
                     })
                     .build(),
                 // `share-screen`: share a screen or window into the call that is going on;
@@ -365,9 +366,9 @@ mod imp {
         /// `matrix-account`: the signed-in Matrix user ID as the state of an
         /// action, empty when there is none. The other suite apps read it with
         /// `org.gtk.Actions.Describe` to know there is a Matrix account to chat
-        /// and call with (INTEGRATION-PLAN B7, ADR 0013: Mandelbrot owns the one
-        /// Matrix account, and nothing else holds its secrets). It is never
-        /// activated; only its state is read.
+        /// and call with (INTEGRATION-PLAN B7, ADR 0013: Mandelbrot owns the
+        /// one Matrix account, and nothing else holds its secrets). It
+        /// is never activated; only its state is read.
         fn set_up_matrix_account_action(&self) {
             let account = gio::SimpleAction::new_stateful(
                 "matrix-account",
@@ -485,7 +486,8 @@ mod imp {
         }
 
         /// Share the file at `path` in `room` (the open room when empty): the
-        /// room is shown and the composer asks the person to confirm sending it.
+        /// room is shown and the composer asks the person to confirm sending
+        /// it.
         fn share_file(&self, path: &str, room: &str) {
             let window = self.present_main_window();
 

@@ -555,8 +555,14 @@ mod tests {
             kind: DisappearingType::AfterSend,
             timer: 60_000,
         };
-        assert_eq!(disappearing_remaining_ms(&after_send, 1_000, 21_000), Some(40_000));
-        assert_eq!(disappearing_remaining_ms(&after_send, 1_000, 99_000), Some(0));
+        assert_eq!(
+            disappearing_remaining_ms(&after_send, 1_000, 21_000),
+            Some(40_000)
+        );
+        assert_eq!(
+            disappearing_remaining_ms(&after_send, 1_000, 99_000),
+            Some(0)
+        );
         let after_read = DisappearingTimer {
             kind: DisappearingType::AfterRead,
             timer: 60_000,

@@ -3,8 +3,8 @@
 //! Beeper's own apps track "archived" chats with the `com.beeper.inbox.done`
 //! room account data (`{"at_ts": <ms>}`): a chat is done as of `at_ts` and
 //! comes back when a message newer than that arrives. Writes go through
-//! `PUT /_matrix/client/unstable/com.beeper.inbox/user/{user}/rooms/{room}/inbox_state`
-//! (which also carries `marked_unread`) and
+//! `PUT /_matrix/client/unstable/com.beeper.inbox/user/{user}/rooms/{room}/
+//! inbox_state` (which also carries `marked_unread`) and
 //! `POST /_matrix/client/unstable/com.beeper.inbox/batch_archive`, both only
 //! when the signed-in server advertises `com.beeper.inbox_state` in
 //! `/versions`.
@@ -56,7 +56,8 @@ pub(crate) fn inbox_state_path(user_id: &str, room_id: &str) -> String {
 }
 
 /// Path of the `batch_archive` endpoint.
-pub(crate) const BATCH_ARCHIVE_PATH: &str = "/_matrix/client/unstable/com.beeper.inbox/batch_archive";
+pub(crate) const BATCH_ARCHIVE_PATH: &str =
+    "/_matrix/client/unstable/com.beeper.inbox/batch_archive";
 
 /// Body for `inbox_state`. `done_at_ts` set archives the chat as of that time;
 /// `None` unarchives it. `marked_unread` is sent only when given.
@@ -99,8 +100,12 @@ mod tests {
 
     #[test]
     fn feature_detection() {
-        assert!(server_supports_inbox_state(&json!({"com.beeper.inbox_state": true})));
-        assert!(!server_supports_inbox_state(&json!({"com.beeper.inbox_state": false})));
+        assert!(server_supports_inbox_state(
+            &json!({"com.beeper.inbox_state": true})
+        ));
+        assert!(!server_supports_inbox_state(
+            &json!({"com.beeper.inbox_state": false})
+        ));
         assert!(!server_supports_inbox_state(&json!({})));
     }
 
