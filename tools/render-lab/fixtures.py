@@ -889,6 +889,179 @@ def tables(img=None):
     )
 
     wb, ws = book()
+    # Reduced from real-insolvency-service-transactions-april-2026 and
+    # real-fruit-and-vegetable-aid-scheme-annual-stats-2025 (#2922): sheets
+    # with explicit <pageMargins> but no <pageSetup> or <pageSetUpPr> fell
+    # back to 1.0 in margins, splitting column C onto an extra page.
+    ws.page_margins.left = 0.4
+    ws.page_margins.right = 0.4
+    ws.page_margins.top = 0.5
+    ws.page_margins.bottom = 0.5
+    for col in "ABC":
+        ws.column_dimensions[col].width = 28
+    for r in range(1, 51):
+        ws.row_dimensions[r].height = 18
+        ws.cell(r, 1, f"Margin item {r:03d}")
+        ws.cell(r, 2, f"Col B {r:03d}")
+        ws.cell(r, 3, f"Col C {r:03d}")
+    save(
+        wb,
+        "paginated-margins",
+        "Narrow 0.4 in pageMargins without <pageSetup> keep three 28-char columns together across two vertical pages",
+    )
+
+    wb, ws = book()
+    # Reduced from real-ukhsa-government-procurement-card-gpc-transactio
+    # (#2922): <pageSetup orientation="portrait"/> without paperSize
+    # defaults to US Letter per ECMA-376, not A4, so row 43 spills onto
+    # page 2.
+    ws.page_setup.orientation = ws.ORIENTATION_PORTRAIT
+    ws.page_margins.left = 1.0
+    ws.page_margins.right = 1.0
+    ws.page_margins.top = 1.0
+    ws.page_margins.bottom = 1.0
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 20
+    for r in range(1, 45):
+        ws.row_dimensions[r].height = 15
+        ws.cell(r, 1, f"Letter line {r:03d}")
+        ws.cell(r, 2, r * 10)
+    save(
+        wb,
+        "paginated-letter",
+        "44 rows at 15 pt with <pageSetup orientation=\"portrait\"/> and omitted paperSize split onto two US Letter pages",
+    )
+
+    wb, ws = book()
+    # Reduced from real-avian-influenza-in-wild-birds-2026 (#2922):
+    # <sheetFormatPr defaultColWidth="18"/> without <col> overrides widens
+    # five columns past portrait A4 width, splitting column E onto page 2.
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = ws.ORIENTATION_PORTRAIT
+    ws.page_margins.left = 0.7
+    ws.page_margins.right = 0.7
+    ws.page_margins.top = 0.75
+    ws.page_margins.bottom = 0.75
+    ws.sheet_format.defaultColWidth = 18
+    for r in range(1, 9):
+        ws.row_dimensions[r].height = 18
+        ws.cell(r, 1, f"Default col {r:02d}")
+        for c in range(2, 6):
+            ws.cell(r, c, f"W{r}_{c}")
+    save(
+        wb,
+        "paginated-default-col-width",
+        "Five columns sized only by sheetFormatPr defaultColWidth=\"18\" split across two horizontal pages",
+    )
+
+    wb, ws = book()
+    # Reduced from real-air-safety-course-application-form-dhasc-fsc-fla
+    # (#2922): manual <rowBreaks> and <colBreaks> split a 12x4 sheet that
+    # would fit on one page into four pages (down then across).
+    from openpyxl.worksheet.pagebreak import Break
+
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = ws.ORIENTATION_PORTRAIT
+    for col in "ABCD":
+        ws.column_dimensions[col].width = 12
+    for r in range(1, 13):
+        ws.row_dimensions[r].height = 18
+        ws.cell(r, 1, f"Break item {r:02d}")
+        ws.cell(r, 2, f"Left {r:02d}")
+        ws.cell(r, 3, f"Right {r:02d}")
+        ws.cell(r, 4, r * 10)
+    ws.row_breaks.append(Break(id=6))
+    ws.col_breaks.append(Break(id=2))
+    save(
+        wb,
+        "paginated-manual-breaks",
+        "Manual row break after row 6 and column break after column B split a compact sheet into four pages",
+    )
+
+    # Reduced from real-hmt-annual-report-and-accounts-core-tables-2025
+    # and real-bics-sectoral-consumption-estimates (#2922): active ODS
+    # header/footer boxes reserve fo:min-height + margin on top of the page
+    # margin, shrinking the printable height so rows 48..50 spill to page 2.
+    import zipfile
+
+    ods_path = os.path.join(d, "paginated-ods-header-margin.ods")
+    ods_manifest = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">'
+        '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>'
+        '<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>'
+        '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
+        "</manifest:manifest>"
+    )
+    ods_styles = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">'
+        "<office:automatic-styles>"
+        '<style:page-layout style:name="Mpm1">'
+        '<style:page-layout-properties fo:page-width="210mm" fo:page-height="297mm" '
+        'style:print-orientation="portrait" fo:margin-top="0.3in" fo:margin-bottom="0.3in" '
+        'fo:margin-left="0.7in" fo:margin-right="0.7in" style:print="charts objects drawings"/>'
+        '<style:header-style><style:header-footer-properties fo:min-height="0.5in" fo:margin-bottom="0.1in"/></style:header-style>'
+        '<style:footer-style><style:header-footer-properties fo:min-height="0.5in" fo:margin-top="0.1in"/></style:footer-style>'
+        "</style:page-layout>"
+        "</office:automatic-styles>"
+        "<office:master-styles>"
+        '<style:master-page style:name="Default" style:page-layout-name="Mpm1">'
+        "<style:header><text:p/></style:header>"
+        "<style:footer><text:p/></style:footer>"
+        "</style:master-page>"
+        "</office:master-styles>"
+        "</office:document-styles>"
+    )
+    ods_rows = "".join(
+        '<table:table-row table:style-name="ro1">'
+        f'<table:table-cell office:value-type="string"><text:p>Header margin {r:03d}</text:p></table:table-cell>'
+        f'<table:table-cell office:value-type="float" office:value="{r * 10}"><text:p>{r * 10}</text:p></table:table-cell>'
+        "</table:table-row>"
+        for r in range(1, 51)
+    )
+    ods_content = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">'
+        "<office:automatic-styles>"
+        '<style:style style:name="co1" style:family="table-column">'
+        '<style:table-column-properties style:column-width="4cm"/></style:style>'
+        '<style:style style:name="co2" style:family="table-column">'
+        '<style:table-column-properties style:column-width="2.5cm"/></style:style>'
+        '<style:style style:name="ro1" style:family="table-row">'
+        '<style:table-row-properties style:row-height="15pt" style:use-optimal-row-height="false"/></style:style>'
+        '<style:style style:name="ta1" style:family="table" style:master-page-name="Default">'
+        '<style:table-properties table:display="true"/></style:style>'
+        "</office:automatic-styles>"
+        "<office:body><office:spreadsheet>"
+        '<table:table table:name="Sheet1" table:style-name="ta1">'
+        '<table:table-column table:style-name="co1"/>'
+        '<table:table-column table:style-name="co2"/>'
+        f"{ods_rows}"
+        "</table:table>"
+        "</office:spreadsheet></office:body>"
+        "</office:document-content>"
+    )
+    with zipfile.ZipFile(ods_path, "w") as zf:
+        zf.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet", compress_type=zipfile.ZIP_STORED)
+        zf.writestr("META-INF/manifest.xml", ods_manifest)
+        zf.writestr("styles.xml", ods_styles)
+        zf.writestr("content.xml", ods_content)
+    add(
+        "tables",
+        "paginated-ods-header-margin",
+        ods_path,
+        "Active ODS header and footer reserve fo:min-height + margin on top of page margins, pushing rows 48..50 to page 2",
+    )
+
+    wb, ws = book()
     # #1352: the reservoir list's reference PDF splits a wide sheet across
     # pages, while the editor capture includes columns from the next page.
     # Keep text, rows and styles trivial so this measures horizontal paging.

@@ -22,15 +22,20 @@ pub struct PageTile {
 
 /// Cut a run of lines (index `first + i`, length `lens[i]`, a hidden line
 /// has length 0) into spans that each fit `limit(start)`, the room a span
-/// starting at line `start` has; a line longer than that gets a span of
-/// its own.
-fn runs(first: usize, lens: &[f64], limit: impl Fn(usize) -> f64) -> Vec<(usize, usize)> {
+/// starting at line `start` has, also splitting before any index in
+/// `breaks`; a line longer than the limit gets a span of its own.
+fn runs(
+    first: usize,
+    lens: &[f64],
+    breaks: &std::collections::BTreeSet<usize>,
+    limit: impl Fn(usize) -> f64,
+) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = first;
     let mut used = 0.0;
     for (i, &len) in lens.iter().enumerate() {
         let at = first + i;
-        if at > start && used + len > limit(start) {
+        if at > start && (breaks.contains(&at) || used + len > limit(start)) {
             out.push((start, at - 1));
             start = at;
             used = 0.0;
@@ -81,7 +86,10 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
         .print_title_rows
         .map_or(0.0, |(t0, t1)| (t0..=t1).filter(|&r| !sheet.is_row_hidden(r)).map(|r| sheet.row_height(r)).sum());
     let row_limit = |start: usize| if title_rows(sheet, start).is_some() { area_h - titles_h } else { area_h };
-    let (row_runs, col_runs) = (runs(top, &heights, row_limit), runs(left, &widths, |_| area_w));
+    let (row_runs, col_runs) = (
+        runs(top, &heights, &sheet.row_breaks, row_limit),
+        runs(left, &widths, &sheet.col_breaks, |_| area_w),
+    );
     let mut out = Vec::with_capacity(row_runs.len() * col_runs.len());
     for &(col_start, col_end) in &col_runs {
         for &(row_start, row_end) in &row_runs {
@@ -223,5 +231,38 @@ mod tests {
         assert!(down > 1 && p.len() > down, "{p:?}");
         assert_eq!(p[down].row_start, 0, "the next column run starts at the top");
         assert!(p[down].col_start > 0);
+    }
+
+    #[test]
+    fn manual_row_and_column_breaks_split_even_when_lines_fit() {
+        let mut s = sheet(10, 4, PageSetup::default());
+        assert_eq!(pages(&s), vec![PageTile { row_start: 0, row_end: 9, col_start: 0, col_end: 3 }]);
+        s.row_breaks.insert(4);
+        s.col_breaks.insert(2);
+        let p = pages(&s);
+        assert_eq!(
+            p,
+            vec![
+                PageTile { row_start: 0, row_end: 3, col_start: 0, col_end: 1 },
+                PageTile { row_start: 4, row_end: 9, col_start: 0, col_end: 1 },
+                PageTile { row_start: 0, row_end: 3, col_start: 2, col_end: 3 },
+                PageTile { row_start: 4, row_end: 9, col_start: 2, col_end: 3 },
+            ]
+        );
+    }
+
+    #[test]
+    fn insert_and_delete_shift_manual_page_breaks() {
+        let mut s = sheet(12, 6, PageSetup::default());
+        s.row_breaks.insert(5);
+        s.col_breaks.insert(3);
+        s.insert_rows(2, 2);
+        assert!(s.row_breaks.contains(&7) && !s.row_breaks.contains(&5));
+        s.delete_rows(1, 2);
+        assert!(s.row_breaks.contains(&5));
+        s.insert_cols(1, 1);
+        assert!(s.col_breaks.contains(&4));
+        s.delete_cols(3, 2);
+        assert!(s.col_breaks.contains(&3) && !s.col_breaks.contains(&4));
     }
 }
