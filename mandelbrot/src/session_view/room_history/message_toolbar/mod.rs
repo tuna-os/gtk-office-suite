@@ -25,10 +25,10 @@ mod create_poll_dialog;
 mod outgoing_content;
 
 pub(crate) use self::composer_state::{ComposerState, MessageEventSource, RelationInfo};
-use self::outgoing_content::SendFailure;
 use self::{
     attachment_dialog::AttachmentDialog, completion::CompletionPopover,
     composer_parser::ComposerParser, create_poll_dialog::CreatePollDialog,
+    outgoing_content::SendFailure,
 };
 use super::message_row::MessageContent;
 use crate::{
@@ -782,11 +782,13 @@ mod imp {
                     };
                     let unmanaged = room
                         .direct_member()
-                        .and_then(|member| {
-                            room.session()?.bridges().bridge(member.user_id())
-                        })
+                        .and_then(|member| room.session()?.bridges().bridge(member.user_id()))
                         .is_some_and(|bridge| !bridge.is_managed());
-                    if unmanaged && imp.helped_rooms.borrow_mut().insert(room.room_id().to_owned())
+                    if unmanaged
+                        && imp
+                            .helped_rooms
+                            .borrow_mut()
+                            .insert(room.room_id().to_owned())
                     {
                         let content =
                             ruma::events::room::message::RoomMessageEventContent::text_plain(
@@ -1228,6 +1230,13 @@ mod imp {
 
             let obj = self.obj();
             let dialog = CreatePollDialog::new();
+            // In a bridged room, keep to what the other network accepts (#2629).
+            let features = timeline.room().bridge_features();
+            let features = features.as_ref();
+            dialog.set_limits(
+                features.poll_max_options(),
+                features.poll_option_max_length(),
+            );
             let Some(content) = dialog.response_future(&*obj).await else {
                 return;
             };
