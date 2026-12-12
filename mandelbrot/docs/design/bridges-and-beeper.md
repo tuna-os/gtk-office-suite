@@ -271,6 +271,14 @@ IDs are referenced by the epic's child issues.
   secret (`login-matrix` with an access token of the account) is sent only
   to a managed bridge of the account, and only such a bridge has the
   _Double Puppeting…_ row (`commands::may_send`, #2864).
+* Room features are room state too, so whoever may send state in a room can
+  write them. What they take away from the room's power levels (changing the
+  name, picture or topic, and inviting, removing or banning a member) counts
+  only when a managed bridge of the account sent the room's bridge info and
+  one of that bridge's users sent the features
+  (`BridgeInfo::limits_room_powers`). Otherwise a moderator could hide Kick
+  and Ban from the room's admins (#2969). The limits on what the user sends
+  are still read from any bridged room's features.
 
 ## 6. Testing
 

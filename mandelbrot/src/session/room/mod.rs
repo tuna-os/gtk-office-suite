@@ -286,6 +286,9 @@ mod imp {
         /// What the bridged network supports in this room
         /// (`com.beeper.room_features`), if the bridge says.
         bridge_features: RefCell<Option<mandelbrot_bridges::room::RoomFeatures>>,
+        /// Who sent the state event the features were read from, if the event
+        /// says.
+        bridge_features_sender: RefCell<Option<OwnedUserId>>,
         /// The latest bridge delivery status of our events and who sent it,
         /// by event ID.
         bridge_statuses: RefCell<
@@ -2219,6 +2222,13 @@ impl Room {
     /// room whose bridge says. `None` means no known limits.
     pub(crate) fn bridge_features(&self) -> Option<mandelbrot_bridges::room::RoomFeatures> {
         self.imp().bridge_features()
+    }
+
+    /// The features of this room's bridge, when they may take away what the
+    /// room's power levels give the user. `None` unless a bridge of the
+    /// account sent them: any room's state can carry features.
+    pub(crate) fn bridge_power_limits(&self) -> Option<mandelbrot_bridges::room::RoomFeatures> {
+        self.imp().bridge_power_limits()
     }
 
     /// The latest bridge delivery status of `event_id`, if any.
