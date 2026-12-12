@@ -149,12 +149,42 @@ def blank_rules(grey):
     return Image.fromarray(arr)
 
 
+# A dark-filled rescue crop has a dark background (median luma below
+# DARK_FILL_MAX) and light text at least DARK_TEXT_CONTRAST brighter than it.
+DARK_FILL_MAX = 128
+
+DARK_TEXT_CONTRAST = 40
+
+DARK_FILL_NOISE = 4.0
+
+
+def invert_dark_fill(grey):
+    """Invert a light-on-dark-fill crop so its dark background maps to white
+    (255) and its light text maps toward black (0), or return None if the crop
+    is not dark-filled. Lifting the background to 255 also stops blank_rules
+    from treating the dark fill itself as full-span ink."""
+    arr = np.asarray(grey, dtype=np.float32)
+    if not arr.size:
+        return None
+    bg = float(np.median(arr))
+    fg = float(arr.max())
+    if bg >= DARK_FILL_MAX or fg - bg < DARK_TEXT_CONTRAST:
+        return None
+    ceil_bg = min(fg - 1.0, bg + DARK_FILL_NOISE)
+    norm = np.clip((fg - arr) / (fg - ceil_bg) * 255.0, 0.0, 255.0)
+    return Image.fromarray(norm.astype(np.uint8))
+
+
 def rescue_unread(ref_grey, ours_grey, box):
     """The magnified crop of `box` (in either image's pixels) reads as the
     same non-empty word on both sides, or None. The box comes from the
     reference's own word, so both crops show the same location: agreement
     means both renderings draw the same text there, read closely. It only
-    ever adds a match the page-wide pass missed; no budget changes."""
+    ever adds a match the page-wide pass missed; no budget changes.
+
+    When both crops are dark-filled (light text on a dark band) and the
+    uninverted read does not agree, invert both so the background lifts to
+    white and retry."""
     l, t, w, h = box
     area = (
         max(0, int(l - RESCUE_PAD)),
@@ -162,11 +192,20 @@ def rescue_unread(ref_grey, ours_grey, box):
         min(ref_grey.width, int(l + w + RESCUE_PAD)),
         min(ref_grey.height, int(t + h + RESCUE_PAD)),
     )
-    ref_text = ocr_crop_text(blank_rules(ref_grey.crop(area)))
-    if not ref_text:
+    def agree(r, o):
+        text = ocr_crop_text(blank_rules(r))
+        return text if text and ocr_crop_text(blank_rules(o)) == text else None
+
+    ref_crop = ref_grey.crop(area)
+    ours_crop = ours_grey.crop(area)
+    matched = agree(ref_crop, ours_crop)
+    if matched:
+        return matched
+    ref_inv = invert_dark_fill(ref_crop)
+    ours_inv = invert_dark_fill(ours_crop)
+    if ref_inv is None or ours_inv is None:
         return None
-    ours_text = ocr_crop_text(blank_rules(ours_grey.crop(area)))
-    return ref_text if ours_text == ref_text else None
+    return agree(ref_inv, ours_inv)
 
 
 # How many neighbouring reads may join to one read on the other side, how
