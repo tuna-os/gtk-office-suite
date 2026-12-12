@@ -1,0 +1,1 @@
+- All five apps list TunaOS as their developer in software centres, and Mandelbrot credits Fractal in its description instead of linking to Fractal’s donation, translation and contact pages (#2842).

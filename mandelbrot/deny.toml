@@ -37,6 +37,11 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "BSL-1.0",
+    # libbz2-rs-sys, through suite-common-core's zip (#2848): the bzip2
+    # licence is BSD-style and GPL-compatible. The suite's deny.toml allows it.
+    "bzip2-1.0.6",
+    # ppmd-rust (CC0-1.0 OR MIT-0), through the same zip. The suite allows it.
+    "CC0-1.0",
     # Reached only under `--all-features`, via webpki-roots (0.26.11 through
     # tokio-tungstenite -> livekit-net, and 1.0.7 through reqwest). It is a data
     # license covering the bundled CA certificate set rather than code, and is

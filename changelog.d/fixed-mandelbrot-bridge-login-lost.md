@@ -1,0 +1,1 @@
+- Mandelbrot: when a bridge restarts in the middle of a login, the login starts again by itself once, instead of stopping on an error (#2927).

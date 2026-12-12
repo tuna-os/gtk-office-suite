@@ -6,6 +6,7 @@ it does so on a copy of the real files, and that it refuses a tree it does not
 recognise rather than half-rewriting it.
 """
 
+import configparser
 import re
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,6 +32,10 @@ class WithSuiteCommonTest(unittest.TestCase):
         for crate in ("suite-common", "suite-common-core"):
             shutil.copytree(ROOT / crate, self.dir / crate, ignore=shutil.ignore_patterns("target"))
         shutil.copytree(ROOT / "flatpak", self.dir / "flatpak")
+        # suite-common's About embeds Mandelbrot's metainfo too (#2848).
+        mandelbrot_metainfo = Path("mandelbrot/data/org.tunaos.mandelbrot.metainfo.xml.in.in")
+        (self.dir / mandelbrot_metainfo.parent).mkdir(parents=True)
+        shutil.copy(ROOT / mandelbrot_metainfo, self.dir / mandelbrot_metainfo)
         self.tree = self.dir / "lifafa"
 
     def run_script(self):
@@ -197,3 +203,35 @@ class RebrandedBusIdentityTest(unittest.TestCase):
     def test_nothing_installed_keeps_the_old_name(self):
         for path in self.data.rglob("*"):
             self.assertNotIn("co.hyprlab.Hylki", path.name, path)
+
+    def test_metainfo_matches_suite_provides_licence_branding_and_developer(self):
+        desktop = configparser.ConfigParser(interpolation=None, strict=False)
+        desktop.read_string((self.data / "org.tunaos.lifafa.desktop").read_text())
+        desktop_types = {
+            m for m in desktop["Desktop Entry"].get("MimeType", "").split(";") if m
+        }
+        self.assertTrue(desktop_types)
+
+        root = ET.fromstring((self.data / "org.tunaos.lifafa.metainfo.xml").read_text())
+        self.assertEqual(root.findtext("id"), "org.tunaos.lifafa")
+        launchable = root.find("launchable")
+        self.assertIsNotNone(launchable)
+        self.assertEqual(launchable.get("type"), "desktop-id")
+        self.assertEqual(launchable.text, "org.tunaos.lifafa.desktop")
+        self.assertEqual(root.findtext("project_license"), "AGPL-3.0-or-later")
+        self.assertEqual(root.findtext("metadata_license"), "CC0-1.0")
+        provided = {node.text for node in root.findall("provides/mediatype")}
+        self.assertEqual(provided, desktop_types)
+        schemes = {
+            c.get("scheme_preference")
+            for c in root.findall("branding/color[@type='primary']")
+        }
+        self.assertLessEqual({"light", "dark"}, schemes)
+        oars = root.find("content_rating")
+        self.assertIsNotNone(oars)
+        self.assertEqual(oars.get("type"), "oars-1.1")
+        self.assertIsNone(root.find("developer_name"))
+        dev = root.find("developer")
+        self.assertIsNotNone(dev)
+        self.assertEqual(dev.get("id"), "org.tunaos")
+        self.assertEqual((dev.findtext("name") or "").strip(), "TunaOS")

@@ -43,12 +43,28 @@ static RUSTFMT_TOOLCHAIN: LazyLock<&'static str> =
 static RUSTFMT_SELECTOR: LazyLock<&'static str> =
     LazyLock::new(|| &*format!("+{}", *RUSTFMT_TOOLCHAIN).leak());
 
+/// The packages of Mandelbrot's workspace, as `cargo fmt` selects them.
+///
+/// Not `--all`: that also formats local path dependencies, and `suite-common`
+/// (#2848) is one, from the suite's own workspace, whose code follows the
+/// suite's formatting rather than this `rustfmt.toml`. A new workspace member
+/// is added here.
+const FMT_PACKAGES: [&str; 6] = [
+    "-p",
+    "fractal",
+    "-p",
+    "mandelbrot-matrixrtc",
+    "-p",
+    "mandelbrot-bridges",
+];
+
 /// How to reformat the tree, naming the toolchain actually in use so the
 /// advice works under a pin as well as under the default.
 static RUSTFMT_FIX_HINT: LazyLock<&'static str> = LazyLock::new(|| {
     &*format!(
-        "either manually or by running: cargo {} fmt --all",
-        *RUSTFMT_SELECTOR
+        "either manually or by running: cargo {} fmt {}",
+        *RUSTFMT_SELECTOR,
+        FMT_PACKAGES.join(" ")
     )
     .leak()
 });
@@ -300,7 +316,9 @@ impl CheckCmd {
                 check.merge_output(output);
             }
         } else {
-            let output = CommandData::new("cargo", rustfmt_args(&["fmt", "--check", "--all"]))
+            let mut args = vec!["fmt", "--check"];
+            args.extend(FMT_PACKAGES);
+            let output = CommandData::new("cargo", rustfmt_args(&args))
                 .print_output()
                 .run()?;
             check.merge_output(output);
@@ -542,10 +560,10 @@ impl CheckCmd {
             let count = not_translatable.len();
 
             if count == 1 {
-                print_error("Found 1 file with translatable strings not present in POTFILES.in:");
+                print_error("Found 1 file in POTFILES.in without translatable strings:");
             } else {
                 print_error(&format!(
-                    "Found {count} files with translatable strings not present in POTFILES.in:"
+                    "Found {count} files in POTFILES.in without translatable strings:"
                 ));
             }
         }
@@ -568,10 +586,10 @@ impl CheckCmd {
             let count = missing_translatable.len();
 
             if count == 1 {
-                print_error("Found 1 file in POTFILES.in without translatable strings:");
+                print_error("Found 1 file with translatable strings not present in POTFILES.in:");
             } else {
                 print_error(&format!(
-                    "Found {count} files in POTFILES.in without translatable strings:"
+                    "Found {count} files with translatable strings not present in POTFILES.in:"
                 ));
             }
         }

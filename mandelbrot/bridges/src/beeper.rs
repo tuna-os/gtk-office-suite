@@ -674,7 +674,11 @@ mod tests {
     use crate::error::ApiError;
 
     fn api(status: u16, retries: Option<u32>) -> Error {
-        Error::Api(ApiError { status, retries, ..Default::default() })
+        Error::Api(ApiError {
+            status,
+            retries,
+            ..Default::default()
+        })
     }
 
     #[test]
@@ -684,7 +688,9 @@ mod tests {
         assert!(login_request_expired(&api(403, None)));
         assert!(login_request_expired(&api(404, None)));
         assert!(login_request_expired(&api(410, None)));
-        assert!(!login_request_expired(&Error::InvalidEndpoint(String::new())));
+        assert!(!login_request_expired(&Error::InvalidEndpoint(
+            String::new()
+        )));
     }
 
     #[test]

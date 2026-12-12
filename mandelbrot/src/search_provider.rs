@@ -173,48 +173,47 @@ pub(crate) fn export(app: &Application, icon: &'static str) {
                 let ids = |terms: &[String]| -> Vec<String> {
                     matching(&app, terms)
                         .iter()
-                        .map(|r| r.room_id_string())
+                        .map(Room::room_id_string)
                         .collect()
                 };
-                let reply = match method {
-                    "GetInitialResultSet" => parameters
-                        .get::<(Vec<String>,)>()
-                        .map(|(terms,)| (ids(&terms),).to_variant()),
-                    // The next keystroke narrows the last; matching again with
-                    // all the terms gives the same answer.
-                    "GetSubsearchResultSet" => parameters
-                        .get::<(Vec<String>, Vec<String>)>()
-                        .map(|(_previous, terms)| (ids(&terms),).to_variant()),
-                    "GetResultMetas" => parameters.get::<(Vec<String>,)>().map(|(wanted,)| {
-                        let rooms = joined_rooms(&app);
-                        let metas: Vec<HashMap<String, glib::Variant>> = wanted
-                            .iter()
-                            .filter_map(|id| rooms.iter().find(|r| &r.room_id_string() == id))
-                            .map(|r| meta_variant(r, icon))
-                            .collect();
-                        (metas,).to_variant()
-                    }),
-                    "ActivateResult" => {
-                        parameters
-                            .get::<(String, Vec<String>, u32)>()
-                            .map(|(id, _terms, _time)| {
+                let reply =
+                    match method {
+                        "GetInitialResultSet" => parameters
+                            .get::<(Vec<String>,)>()
+                            .map(|(terms,)| (ids(&terms),).to_variant()),
+                        // The next keystroke narrows the last; matching again with
+                        // all the terms gives the same answer.
+                        "GetSubsearchResultSet" => parameters
+                            .get::<(Vec<String>, Vec<String>)>()
+                            .map(|(_previous, terms)| (ids(&terms),).to_variant()),
+                        "GetResultMetas" => parameters.get::<(Vec<String>,)>().map(|(wanted,)| {
+                            let rooms = joined_rooms(&app);
+                            let metas: Vec<HashMap<String, glib::Variant>> = wanted
+                                .iter()
+                                .filter_map(|id| rooms.iter().find(|r| &r.room_id_string() == id))
+                                .map(|r| meta_variant(r, icon))
+                                .collect();
+                            (metas,).to_variant()
+                        }),
+                        "ActivateResult" => parameters.get::<(String, Vec<String>, u32)>().map(
+                            |(id, _terms, _time)| {
                                 app.open(&[gio::File::for_uri(&room_uri(&id))], "");
                                 ().to_variant()
-                            })
-                    }
-                    // "Show all results": present the window.
-                    "LaunchSearch" => parameters.get::<(Vec<String>, u32)>().map(|_| {
-                        app.activate();
-                        ().to_variant()
-                    }),
-                    other => {
-                        invocation.return_gerror(glib::Error::new(
-                            gio::DBusError::UnknownMethod,
-                            &format!("no method {other}"),
-                        ));
-                        return;
-                    }
-                };
+                            },
+                        ),
+                        // "Show all results": present the window.
+                        "LaunchSearch" => parameters.get::<(Vec<String>, u32)>().map(|_| {
+                            app.activate();
+                            ().to_variant()
+                        }),
+                        other => {
+                            invocation.return_gerror(glib::Error::new(
+                                gio::DBusError::UnknownMethod,
+                                &format!("no method {other}"),
+                            ));
+                            return;
+                        }
+                    };
                 match reply {
                     Some(value) => invocation.return_value(Some(&value)),
                     None => invocation.return_gerror(glib::Error::new(
@@ -235,13 +234,16 @@ mod tests {
     use super::*;
 
     fn terms(t: &[&str]) -> Vec<String> {
-        t.iter().map(|s| s.to_string()).collect()
+        t.iter().map(ToString::to_string).collect()
     }
 
     #[test]
     fn every_term_must_be_in_the_name_whatever_its_case() {
         assert!(name_matches("Rust Matrix Room", &terms(&["rust", "ROOM"])));
-        assert!(!name_matches("Rust Matrix Room", &terms(&["rust", "gnome"])));
+        assert!(!name_matches(
+            "Rust Matrix Room",
+            &terms(&["rust", "gnome"])
+        ));
     }
 
     #[test]
@@ -252,7 +254,10 @@ mod tests {
 
     #[test]
     fn the_link_that_opens_a_room_drops_the_sigil() {
-        assert_eq!(room_uri("!abc:example.org"), "matrix:roomid/abc:example.org");
+        assert_eq!(
+            room_uri("!abc:example.org"),
+            "matrix:roomid/abc:example.org"
+        );
     }
 
     #[test]

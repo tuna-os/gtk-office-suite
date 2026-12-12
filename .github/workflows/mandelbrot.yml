@@ -78,6 +78,141 @@ jobs:
       - name: bridges tests
         run: cargo test --manifest-path mandelbrot/bridges/Cargo.toml
 
+  # The repository-wide checks Mandelbrot's pre-commit hook runs
+  # (mandelbrot/hooks/checks): rustfmt with the pinned nightly that
+  # mandelbrot/rustfmt.toml needs, typos, unused and allowed dependencies,
+  # POTFILES, blueprints, resources, Cargo.toml order and Markdown.
+  # RUSTFMT_TOOLCHAIN pins rustfmt itself; the toolchain installed below only
+  # builds the checks binary. Bump both together (see mandelbrot/AGENTS.md).
+  checks:
+    needs: changes
+    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
+    name: Mandelbrot code checks (fmt, typos, i18n)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mandelbrot
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-11-12
+          components: rustfmt, clippy
+      # The nightly rustfmt.toml is pinned to, installed up front: the checks
+      # tool only adds the rustfmt component to it.
+      - name: Install the pinned rustfmt nightly
+        run: rustup toolchain install nightly-2026-08-28 --profile minimal --component rustfmt
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: mandelbrot/hooks/checks
+      # Prebuilt: the checks tool installs typos, cargo-machete, cargo-deny,
+      # cargo-sort and rumdl with it instead of compiling them.
+      - uses: taiki-e/install-action@v2.90.11
+        with:
+          tool: cargo-binstall
+      - name: Run the pre-commit checks
+        env:
+          RUSTFMT_TOOLCHAIN: nightly-2026-08-28
+          RUST_BACKTRACE: "1"
+        run: cargo run --manifest-path hooks/checks/Cargo.toml -- --verbose --force-install --cargo-binstall
+
+  # The app crate (mandelbrot/src): clippy and its unit tests. It needs the
+  # GTK, libadwaita and GStreamer of the GNOME 51 SDK, so both run in the
+  # Flatpak build sandbox, with `calls-media` as the shipped Flatpak builds
+  # it.
+  app:
+    needs: changes
+    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
+    name: Mandelbrot app (clippy, tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:78d969b18225ae107ca29497bf09c4a3f791e5f1838a9a912a529d0024fb6210
+      options: --privileged
+    defaults:
+      run:
+        working-directory: mandelbrot
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # As in the flatpak job below.
+      - name: Make the image's Flatpak installation writable
+        run: |
+          set -euo pipefail
+          cp -a /var/lib/flatpak /var/lib/flatpak.rw
+          rm -rf /var/lib/flatpak
+          mv /var/lib/flatpak.rw /var/lib/flatpak
+      - name: Install the Flatpak's SDK and extensions (retried)
+        run: ../tools/ci/flatpak-deps.sh org.tunaos.mandelbrot.json
+      # Builds the manifest's other modules and stops before the app, leaving
+      # a build directory --build-shell can enter.
+      - name: Prepare the build sandbox
+        run: |
+          flatpak-builder --keep-build-dirs --disable-rofiles-fuse \
+            --stop-at=fractal flatpak_app org.tunaos.mandelbrot.json
+      # The module builds the repository from its `mandelbrot` subdirectory
+      # (so `../suite-common` is there, #2848). The build directory is the
+      # module's top, the repository root, so each shell enters
+      # `mandelbrot` from there.
+      - name: clippy
+        run: |
+          echo 'cd "$FLATPAK_BUILDER_BUILDDIR/mandelbrot" && pwd && cargo clippy --workspace --all-targets --features calls-media -- -D warnings' |
+            flatpak-builder --disable-rofiles-fuse --build-shell=fractal \
+              flatpak_app org.tunaos.mandelbrot.json
+      # login::local_server::tests loads the compiled resource bundles from
+      # the meson build directory, so build those first. Without a display a
+      # #[gtk::test] prints a GTK init panic and reports "ok" without running
+      # its body, so serve a Broadway display.
+      - name: tests
+        run: |
+          flatpak-builder --disable-rofiles-fuse --build-shell=fractal \
+            flatpak_app org.tunaos.mandelbrot.json <<'EOF'
+          set -e
+          cd "$FLATPAK_BUILDER_BUILDDIR/mandelbrot"
+          pwd
+          ninja -C _flatpak_build data/resources/resources.gresource src/ui-resources.gresource
+          gtk4-broadwayd :5 >/dev/null 2>&1 &
+          export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
+          cargo test --workspace --features calls-media
+          EOF
+
+  # Line coverage of the MatrixRTC engine's conformance tests, with the floor
+  # tuna-os/mandelbrot kept (89%, measured at 89.90% on rustc 1.100.0; the
+  # figure moves with the compiler, so re-measure before raising it). Covers
+  # matrixrtc/src only, and not livekit_connection.rs (no `livekit` feature).
+  matrixrtc-coverage:
+    needs: changes
+    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
+    name: Mandelbrot MatrixRTC coverage floor
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2.90.11
+        with:
+          tool: cargo-llvm-cov
+      - name: tests, instrumented
+        run: cargo llvm-cov --manifest-path mandelbrot/matrixrtc/Cargo.toml --no-report
+      - name: coverage report
+        run: |
+          {
+            echo '### MatrixRTC coverage'
+            echo '```'
+            cargo llvm-cov report --manifest-path mandelbrot/matrixrtc/Cargo.toml
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: coverage floor
+        run: cargo llvm-cov report --manifest-path mandelbrot/matrixrtc/Cargo.toml --fail-under-lines 89
+
   # The bridges crate against a real mautrix bridge (#2591): Synapse and
   # beeper/dummybridge from tests/e2e/bridges/stack.sh, on loopback. Not part
   # of the gate yet; it builds the bridge from source, which is slower.
@@ -165,18 +300,70 @@ jobs:
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6.8
         with:
           manifest-path: mandelbrot/org.tunaos.mandelbrot.json
-          build-bundle: false
+          bundle: Mandelbrot-CI.flatpak
           cache: false
+          upload-artifact: false
+
+      # For the smoke job below.
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: Mandelbrot-CI
+          path: Mandelbrot-CI.flatpak
+          retention-days: 7
+          if-no-files-found: error
+
+  # Installs the bundle the flatpak job built and starts it headless, so a
+  # dependency or runtime bump that still compiles but no longer launches
+  # (missing library or schema, a startup panic, a GTK critical) cannot go
+  # green. On the bare runner, not the Flatpak container: it needs a Wayland
+  # compositor (mutter) the image does not ship. ubuntu-26.04 because
+  # Ubuntu 24.04's xdg-dbus-proxy 0.1.5 predates pipelined SASL handshakes
+  # (0.1.6), so every zbus connection the app opens dies there.
+  smoke:
+    needs: flatpak
+    name: Mandelbrot Flatpak launch smoke test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: Mandelbrot-CI
+      - name: Install flatpak and a headless compositor
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak mutter dbus jq \
+            gnome-keyring libsecret-tools xdg-desktop-portal xdg-desktop-portal-gnome \
+            xdg-desktop-portal-gtk at-spi2-core
+          # bubblewrap needs unprivileged user namespaces, which Ubuntu's
+          # AppArmor policy denies to unconfined programs by default.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Launch the bundle headless
+        env:
+          OUT: ${{ github.workspace }}/smoke-logs
+        run: mandelbrot/tests/gui/run-flatpak-smoke.sh Mandelbrot-CI.flatpak
+      - name: Upload the smoke-test logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mandelbrot-flatpak-smoke-logs
+          path: smoke-logs
+          if-no-files-found: warn
+          retention-days: 7
 
   gate:
     name: Mandelbrot gate
     if: always()
-    needs: [changes, matrixrtc, flatpak]
+    needs: [changes, matrixrtc, checks, app, matrixrtc-coverage, flatpak, smoke]
     runs-on: ubuntu-24.04
     steps:
       - name: All Mandelbrot jobs passed or were skipped
         env:
-          RESULTS: ${{ needs.changes.result }} ${{ needs.matrixrtc.result }} ${{ needs.flatpak.result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.matrixrtc.result }} ${{ needs.checks.result }} ${{ needs.app.result }} ${{ needs.matrixrtc-coverage.result }} ${{ needs.flatpak.result }} ${{ needs.smoke.result }}
         run: |
           set -euo pipefail
           for result in $RESULTS; do
