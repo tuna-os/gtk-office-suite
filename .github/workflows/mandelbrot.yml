@@ -154,9 +154,12 @@ jobs:
         run: |
           flatpak-builder --keep-build-dirs --disable-rofiles-fuse \
             --stop-at=fractal flatpak_app org.tunaos.mandelbrot.json
+      # The module builds the repository from its `mandelbrot` subdirectory
+      # (so `../suite-common` is there, #2848), but --build-shell starts at
+      # the module's top, the repository root.
       - name: clippy
         run: |
-          echo "cargo clippy --workspace --all-targets --features calls-media -- -D warnings" |
+          echo "cd mandelbrot && cargo clippy --workspace --all-targets --features calls-media -- -D warnings" |
             flatpak-builder --disable-rofiles-fuse --build-shell=fractal \
               flatpak_app org.tunaos.mandelbrot.json
       # login::local_server::tests loads the compiled resource bundles from
@@ -168,7 +171,8 @@ jobs:
           flatpak-builder --disable-rofiles-fuse --build-shell=fractal \
             flatpak_app org.tunaos.mandelbrot.json <<'EOF'
           set -e
-          ninja -C "$FLATPAK_BUILDER_BUILDDIR/_flatpak_build" data/resources/resources.gresource src/ui-resources.gresource
+          cd mandelbrot
+          ninja -C "$FLATPAK_BUILDER_BUILDDIR/mandelbrot/_flatpak_build" data/resources/resources.gresource src/ui-resources.gresource
           gtk4-broadwayd :5 >/dev/null 2>&1 &
           export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
           cargo test --workspace --features calls-media

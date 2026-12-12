@@ -27,5 +27,15 @@
       <default>""</default>
       <summary>Current session</summary>
     </key>
+    <key name="style" type="s">
+      <choices>
+        <choice value="default"/>
+        <choice value="light"/>
+        <choice value="dark"/>
+      </choices>
+      <default>"default"</default>
+      <summary>Style</summary>
+      <description>The style Toggle Dark Mode chose: "light" or "dark", kept whatever the system prefers, or "default" to follow the system. Read and written by the suite's shared code (suite-common), as in Letters, Tables and Decks.</description>
+    </key>
   </schema>
 </schemalist>
