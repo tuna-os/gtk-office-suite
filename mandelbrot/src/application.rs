@@ -3,6 +3,7 @@ use std::{borrow::Cow, cell::RefCell, fmt, rc::Rc};
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gio, glib, glib::clone};
+use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
 use tracing::{debug, error, info, warn};
 
 use crate::{
@@ -14,11 +15,13 @@ use crate::{
     spawn,
     system_settings::SystemSettings,
     toast,
-    utils::{BoundObjectWeakRef, LoadingState, matrix::MatrixIdUri},
+    utils::{BoundObjectWeakRef, LoadingState, OneshotNotifier, matrix::MatrixIdUri},
 };
 
 /// The key for the current session setting.
 pub(crate) const SETTINGS_KEY_CURRENT_SESSION: &str = "current-session";
+/// The key for running in the background when the window is closed.
+pub(crate) const SETTINGS_KEY_RUN_IN_BACKGROUND: &str = "run-in-background";
 /// The name of the application.
 pub(crate) const APP_NAME: &str = "Mandelbrot";
 /// The URL of the homepage of the application.
@@ -45,6 +48,9 @@ mod imp {
         pub(super) session_list: SessionList,
         intent_handler: BoundObjectWeakRef<glib::Object>,
         last_network_state: Cell<NetworkState>,
+        /// Keeps the application alive with no window open when background
+        /// running is enabled (INTEGRATION-PLAN B5).
+        pub(super) background_hold: RefCell<Option<gio::ApplicationHoldGuard>>,
     }
 
     impl Default for Application {
@@ -55,6 +61,7 @@ mod imp {
                 session_list: Default::default(),
                 intent_handler: Default::default(),
                 last_network_state: Default::default(),
+                background_hold: Default::default(),
             }
         }
     }
@@ -73,6 +80,21 @@ mod imp {
             // Initialize actions and accelerators.
             self.set_up_gactions();
             self.set_up_accels();
+
+            // Hold the application in the background when enabled so the sync
+            // service and notifications stay active after the window closes or
+            // when started with `--gapplication-service`.
+            self.sync_background_hold();
+            self.settings.connect_changed(
+                Some(SETTINGS_KEY_RUN_IN_BACKGROUND),
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, _| {
+                        imp.sync_background_hold();
+                    }
+                ),
+            );
 
             // Listen to errors in the session list.
             self.session_list.connect_error_notify(clone!(
@@ -154,15 +176,33 @@ mod imp {
     impl AdwApplicationImpl for Application {}
 
     impl Application {
+        /// Hold or release the application according to `run-in-background`.
+        fn sync_background_hold(&self) {
+            if self.settings.boolean(SETTINGS_KEY_RUN_IN_BACKGROUND) {
+                let mut hold = self.background_hold.borrow_mut();
+                if hold.is_none() {
+                    *hold = Some(self.obj().hold());
+                }
+            } else {
+                self.background_hold.take();
+            }
+        }
+
         /// Get or create the main window and make sure it is visible.
         ///
         /// Returns the main window.
         fn present_main_window(&self) -> Window {
-            let window = if let Some(window) = self.obj().active_window().and_downcast() {
-                window
-            } else {
-                Window::new(&self.obj())
-            };
+            let window = self
+                .obj()
+                .active_window()
+                .and_downcast()
+                .or_else(|| {
+                    self.obj()
+                        .windows()
+                        .into_iter()
+                        .find_map(|w| w.downcast::<Window>().ok())
+                })
+                .unwrap_or_else(|| Window::new(&self.obj()));
 
             window.present();
             window
@@ -174,12 +214,16 @@ mod imp {
                 // Quit
                 gio::ActionEntry::builder("quit")
                     .activate(|obj: &super::Application, _, _| {
-                        if let Some(window) = obj.active_window() {
+                        if let Some(window) = obj
+                            .active_window()
+                            .or_else(|| obj.windows().into_iter().next())
+                        {
                             // This is needed to trigger the close request and save the window
                             // state.
                             window.close();
                         }
 
+                        obj.imp().background_hold.take();
                         obj.quit();
                     })
                     .build(),
@@ -355,6 +399,40 @@ mod imp {
                         };
 
                         obj.imp().process_session_intent(session_id, intent);
+                    })
+                    .build(),
+                // Resolve and show a push notification for `(session_id, room_id, event_id)`
+                // using the SDK's `NotificationClient` without presenting a window.
+                gio::ActionEntry::builder("push-notification")
+                    .parameter_type(Some(&<(String, String, String)>::static_variant_type()))
+                    .activate(|obj: &super::Application, _, variant| {
+                        let Some((session_id, room_id, event_id)) =
+                            variant.and_then(glib::Variant::get::<(String, String, String)>)
+                        else {
+                            error!(
+                                "Activated `app.push-notification` without a (session_id, room_id, event_id) payload"
+                            );
+                            return;
+                        };
+
+                        let Ok(room_id) = RoomId::parse(&room_id) else {
+                            warn!("Ignored `app.push-notification` with invalid room ID `{room_id}`");
+                            return;
+                        };
+                        let Ok(event_id) = EventId::parse(&event_id) else {
+                            warn!("Ignored `app.push-notification` with invalid event ID `{event_id}`");
+                            return;
+                        };
+
+                        spawn!(clone!(
+                            #[weak]
+                            obj,
+                            async move {
+                                obj.imp()
+                                    .handle_push_notification(session_id, room_id, event_id)
+                                    .await;
+                            }
+                        ));
                     })
                     .build(),
             ]);
@@ -704,6 +782,96 @@ mod imp {
                     .set(self.session_list.upcast_ref(), vec![handler]);
             }
         }
+
+        /// Handle an incoming push notification `(session_id, room_id, event_id)`
+        /// without opening a window.
+        async fn handle_push_notification(
+            &self,
+            session_id: String,
+            room_id: OwnedRoomId,
+            event_id: OwnedEventId,
+        ) {
+            let Some(session) = self.resolve_ready_session(&session_id).await else {
+                warn!(
+                    session = session_id,
+                    %room_id,
+                    %event_id,
+                    "Could not find ready session for push notification"
+                );
+                return;
+            };
+
+            session
+                .notifications()
+                .show_push_for_event(&room_id, &event_id)
+                .await;
+        }
+
+        /// Wait for and return the ready [`Session`] matching `session_id` (or
+        /// the single restored session when `session_id` is empty).
+        async fn resolve_ready_session(&self, session_id: &str) -> Option<Session> {
+            if self.session_list.state() < LoadingState::Ready {
+                let notifier = OneshotNotifier::<()>::new("Application::resolve_ready_session_list");
+                let receiver = notifier.listen();
+                let handler = self.session_list.connect_state_notify(move |list| {
+                    if list.state() >= LoadingState::Ready {
+                        notifier.notify();
+                    }
+                });
+                receiver.await;
+                self.session_list.disconnect(handler);
+            }
+
+            if self.session_list.state() != LoadingState::Ready {
+                return None;
+            }
+
+            let mut session_info = if session_id.is_empty() {
+                (self.session_list.n_items() == 1)
+                    .then(|| self.session_list.first())
+                    .flatten()?
+            } else {
+                self.session_list.get(session_id)?
+            };
+            let target_session_id = session_info.session_id();
+
+            if !session_info.is::<Session>() && !session_info.is::<FailedSession>() {
+                let notifier = OneshotNotifier::<()>::new("Application::resolve_ready_session_item");
+                let receiver = notifier.listen();
+                let target_id = target_session_id.clone();
+                let handler = self.session_list.connect_items_changed(move |list, _, _, _| {
+                    let done = list.get(&target_id).is_none_or(|info| {
+                        info.is::<Session>() || info.is::<FailedSession>()
+                    });
+                    if done {
+                        notifier.notify();
+                    }
+                });
+                receiver.await;
+                self.session_list.disconnect(handler);
+
+                session_info = self.session_list.get(&target_session_id)?;
+            }
+
+            let session = session_info.downcast::<Session>().ok()?;
+            if session.state() == SessionState::LoggedOut {
+                return None;
+            }
+
+            if session.state() < SessionState::Ready {
+                let notifier = OneshotNotifier::<()>::new("Application::resolve_ready_session_state");
+                let receiver = notifier.listen();
+                let handler = session.connect_state_notify(move |session| {
+                    if matches!(session.state(), SessionState::Ready | SessionState::LoggedOut) {
+                        notifier.notify();
+                    }
+                });
+                receiver.await;
+                session.disconnect(handler);
+            }
+
+            (session.state() == SessionState::Ready).then_some(session)
+        }
     }
 }
 
@@ -736,6 +904,44 @@ impl Application {
     /// The list of logged-in sessions.
     pub(crate) fn session_list(&self) -> &SessionList {
         &self.imp().session_list
+    }
+
+    /// Whether Mandelbrot keeps running in the background when its window is
+    /// closed.
+    pub(crate) fn run_in_background(&self) -> bool {
+        self.imp().settings.boolean(SETTINGS_KEY_RUN_IN_BACKGROUND)
+    }
+
+    /// Ask the Background portal for permission to run in the background (and
+    /// autostart with `--gapplication-service` when `autostart` is set).
+    ///
+    /// Returns `Ok(true)` if permission was granted, `Ok(false)` if denied.
+    pub(crate) async fn request_background(&self, autostart: bool) -> Result<bool, String> {
+        #[cfg(target_os = "linux")]
+        {
+            let reason =
+                gettext("Mandelbrot keeps running to check for new messages and show notifications.");
+            let handle = crate::spawn_tokio!(async move {
+                let response = ashpd::desktop::background::Background::request()
+                    .reason(reason.as_str())
+                    .auto_start(autostart)
+                    .command(&["fractal", "--gapplication-service"])
+                    .send()
+                    .await?
+                    .response()?;
+                Ok::<_, ashpd::Error>(response.run_in_background())
+            });
+
+            handle
+                .await
+                .expect("task was not aborted")
+                .map_err(|error| error.to_string())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = autostart;
+            Ok(true)
+        }
     }
 
     /// Run Fractal.

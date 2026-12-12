@@ -172,6 +172,7 @@ features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 aperture = "0.12"
 ashpd = { version = "0.14.0", default-features = false, features = [
+    "background",
     "camera",
     "location",
     # Share Screen in calls (INTEGRATION-PLAN A5, ADR 0016).

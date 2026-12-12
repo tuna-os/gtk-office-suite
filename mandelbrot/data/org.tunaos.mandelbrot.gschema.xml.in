@@ -18,6 +18,11 @@
       <summary>Enable markdown formatting</summary>
       <description>Whether messages should be processed as markdown when sending them</description>
     </key>
+    <key name="run-in-background" type="b">
+      <default>false</default>
+      <summary>Run in background</summary>
+      <description>Whether Mandelbrot keeps running when its window is closed to deliver notifications</description>
+    </key>
     <key name="sessions" type="s">
       <default>'[]'</default>
       <summary>Session settings</summary>

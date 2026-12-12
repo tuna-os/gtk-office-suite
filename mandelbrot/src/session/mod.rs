@@ -430,6 +430,15 @@ impl Session {
         self.imp().client().clone()
     }
 
+    /// The sliding sync service, if active.
+    pub(crate) fn sync_service(&self) -> Option<Arc<SyncService>> {
+        self.imp()
+            .sync_service
+            .borrow()
+            .as_ref()
+            .map(|wrapper| wrapper.0.clone())
+    }
+
     /// The bridges of this session.
     pub(crate) fn bridges(&self) -> BridgeManager {
         self.imp()

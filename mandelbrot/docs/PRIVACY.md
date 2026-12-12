@@ -135,6 +135,24 @@ overrides you added.
   line ([#168](https://github.com/tuna-os/mandelbrot/issues/168)). It is a test tool, not part of
   the app; do not use it with a real account's token.
 
+## Notifications and background running
+
+**Account Settings → Notifications → Run in Background** (off by default) asks the XDG
+**Background** portal for permission to keep running with the window closed and to autostart with
+`--gapplication-service`, keeping the sync service and notifications active.
+
+End-to-end encryption limits for notifications:
+
+* A notification for an encrypted room is only readable when the room key is already in the local
+  store or arrives within `NotificationClient`'s decryption deadline. Otherwise the SDK reports the
+  event without a decrypted body, and Mandelbrot shows "New message" with the room name rather than
+  guessing content.
+* Room keys are fetched through encryption sync, which requires the device to be online and the
+  session verified or backed up. A session that has lost its keys cannot preview older encrypted
+  messages.
+* Push notification wake-ups (such as a future UnifiedPush gateway) must register with
+  `event_id_only` so any gateway sees only room IDs and event IDs, never message content.
+
 ## For contributors
 
 Before opening a pull request that touches security-relevant code:
