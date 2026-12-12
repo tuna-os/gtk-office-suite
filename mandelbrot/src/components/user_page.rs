@@ -160,7 +160,9 @@ mod imp {
                     let room = member.room();
 
                     // A ghost's profile says how its network identifies it.
-                    if room.is_bridged() {
+                    // Anyone can put these fields in their own profile, so
+                    // they are only believed from the room's bridge's users.
+                    if room.is_bridge_sender(user.user_id()) {
                         user.load_bridge_profile();
                     }
 

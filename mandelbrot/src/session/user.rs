@@ -60,12 +60,16 @@ mod imp {
         #[property(get)]
         is_ignored: Cell<bool>,
         ignored_handler: RefCell<Option<glib::SignalHandlerId>>,
-        /// How the remote network identifies this user, if a bridge says so
-        /// in their profile (`com.beeper.bridge.identifiers`), one per line.
+        /// How the remote network identifies this user, if they are a user of
+        /// a room's bridge and their profile says so
+        /// (`com.beeper.bridge.identifiers`), one per line. Only set through
+        /// `load_bridge_profile`, which callers gate on `is_bridge_sender`:
+        /// anyone can put these fields in their own profile.
         #[property(get)]
         bridge_identifiers: RefCell<String>,
-        /// Whether a bridge says in their profile that this user is a bot, of
-        /// the bridge or of the remote network.
+        /// Whether this user of a room's bridge is a bot, of the bridge or of
+        /// the remote network, as their profile says. Set like
+        /// `bridge_identifiers`.
         #[property(get)]
         is_bridge_bot: Cell<bool>,
         /// Whether the bridge fields of the profile were requested.
@@ -458,10 +462,6 @@ pub trait UserExt: IsA<User> {
                         error!(%user_id, "Could not deserialize user avatar URL: {error}");
                     }
                 }
-
-                user.imp()
-                    .set_ghost_profile(&GhostProfile::from_fields(|key| response.get(key)));
-                user.imp().bridge_profile_requested.set(true);
 
                 Ok(())
             }
