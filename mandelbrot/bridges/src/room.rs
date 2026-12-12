@@ -445,9 +445,27 @@ pub struct RoomFeatures {
     /// Which disappearing-message timers the network allows, if any.
     #[serde(default)]
     pub disappearing_timer: Option<DisappearingTimerCapability>,
+    /// Which room state the bridge can change on the network, by event type
+    /// (`m.room.name`, `m.room.topic`, `m.room.avatar`, …). Empty when the
+    /// bridge doesn't say.
+    #[serde(default)]
+    pub state: BTreeMap<String, Option<StateFeatures>>,
+    /// Which member actions the bridge can carry out on the network
+    /// (`invite`, `kick`, `ban`, `leave`, `revoke_invite`). Empty when the
+    /// bridge doesn't say.
+    #[serde(default)]
+    pub member_actions: BTreeMap<String, SupportLevel>,
     /// Fields this version doesn't model.
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
+}
+
+/// Support for changing one kind of room state (mautrix `StateFeatures`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct StateFeatures {
+    /// How well the network supports it.
+    #[serde(default)]
+    pub level: SupportLevel,
 }
 
 /// Whether two reaction keys are the same emoji, ignoring the emoji
