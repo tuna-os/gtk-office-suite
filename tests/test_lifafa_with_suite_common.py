@@ -230,4 +230,4 @@ class RebrandedBusIdentityTest(unittest.TestCase):
         dev = root.find("developer")
         self.assertIsNotNone(dev)
         self.assertEqual(dev.get("id"), "org.tunaos")
-        self.assertTrue((dev.findtext("name") or "").strip())
+        self.assertEqual((dev.findtext("name") or "").strip(), "TunaOS")

@@ -467,4 +467,11 @@ def test_office_and_mandelbrot_metainfo_align_provides_licence_and_branding():
         assert root.find("developer_name") is None, f"{meta_rel}: deprecated <developer_name>"
         dev = root.find("developer")
         assert dev is not None and dev.get("id") == "org.tunaos", meta_rel
-        assert (dev.findtext("name") or "").strip(), f"{meta_rel}: empty developer name"
+        assert (dev.findtext("name") or "").strip() == "TunaOS", (
+            f"{meta_rel}: developer name must be TunaOS (#2842)")
+        # Mandelbrot credits Fractal in its description instead of pointing
+        # users at Fractal's donation, translation and contact pages (#2842).
+        for kind in ("donation", "translate", "contact"):
+            for url in root.findall(f"url[@type='{kind}']"):
+                assert "gnome.org" not in (url.text or ""), (
+                    f"{meta_rel}: {kind} URL points at upstream: {url.text}")
