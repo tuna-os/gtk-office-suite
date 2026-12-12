@@ -172,7 +172,14 @@ fn inject_odt_parts(path: &Path) -> BTreeMap<String, Vec<u8>> {
         ("Thumbnails/thumbnail.png", b"PNGBYTES", "image/png"),
         ("settings.xml", b"<office:document-settings/>", "text/xml"),
     ];
-    let mut members = read_members(path);
+    // Letters writes its own settings.xml for a Word document's layout
+    // (#2908); the injected one, Writer's defaults, takes its place, as
+    // a package Writer saved would have it.
+    let mut members: Vec<_> = read_members(path).into_iter().filter(|(name, _)| name.as_str() != "settings.xml").collect();
+    if let Some(manifest) = members.iter_mut().find(|(name, _)| name.as_str() == "META-INF/manifest.xml") {
+        let text = String::from_utf8(manifest.1.clone()).expect("manifest must be UTF-8");
+        manifest.1 = text.replace("<manifest:file-entry manifest:full-path=\"settings.xml\" manifest:media-type=\"text/xml\"/>", "").into_bytes();
+    }
     let mut entries = String::new();
     for (name, _, media) in safe {
         entries.push_str(&format!(
@@ -243,6 +250,11 @@ fn round_trip_with_table_edit(
     // An unrelated table edit, saved over the source through one atomic
     // replace — the same `write_with` primitive Ctrl+S uses.
     let mut edited = table_doc("after");
+    // The edit keeps the layout settings the source was read with (#2908),
+    // as an edit of the opened document does.
+    let opened = letters_core::save::read(&source).unwrap();
+    edited.space_adds = opened.space_adds;
+    edited.justify_shrinks = opened.justify_shrinks;
     edited.paragraphs.push(Paragraph { style: ParaStyle::default(), runs: vec![Run::plain("added")] });
     let carried = session.carried_for_save();
     session
@@ -297,4 +309,45 @@ fn opaque_parts_survive_unrelated_table_edit_byte_identical_odt() {
         &["Thumbnails/thumbnail.png", "settings.xml"],
         "Basic/",
     );
+}
+
+/// A Writer-saved odt of a Word file keeps its whole settings.xml through a
+/// Letters save that writes the layout flags itself (#2908, #2911): Writer's
+/// own compatibility items (111 in the configuration set LibreOffice 24.2
+/// writes for a docx) and its view settings are kept, and the two flags
+/// are Letters' own.
+#[test]
+fn a_letters_save_keeps_writers_own_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("writer.odt");
+    letters_core::save::write(&table_doc("before"), &source).unwrap();
+    let writer_settings = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+        <office:document-settings xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:config=\"urn:oasis:names:tc:opendocument:xmlns:config:1.0\" office:version=\"1.3\"><office:settings>\
+        <config:config-item-set config:name=\"ooo:view-settings\"><config:config-item config:name=\"ViewAreaTop\" config:type=\"long\">0</config:config-item></config:config-item-set>\
+        <config:config-item-set config:name=\"ooo:configuration-settings\">\
+        <config:config-item config:name=\"PrinterIndependentLayout\" config:type=\"string\">high-resolution</config:config-item>\
+        <config:config-item config:name=\"AddParaTableSpacing\" config:type=\"boolean\">false</config:config-item>\
+        <config:config-item config:name=\"JustifyLinesWithShrinking\" config:type=\"boolean\">false</config:config-item>\
+        </config:config-item-set></office:settings></office:document-settings>";
+    let members: Vec<_> = read_members(&source)
+        .into_iter()
+        .map(|(name, bytes)| if name == "settings.xml" { (name, writer_settings.as_bytes().to_vec()) } else { (name, bytes) })
+        .collect();
+    rewrite_package(&source, &members, true);
+
+    let opened = letters_core::save::read(&source).unwrap();
+    assert!(!opened.space_adds && !opened.justify_shrinks);
+    // An edit that turns on shrinking justified lines, saved over the source.
+    let edited = Document { justify_shrinks: true, ..opened };
+    let carried = suite_common_core::carry::capture(&source);
+    carried.write_with(&source, |p| letters_core::save::write(&edited, p).map(|_| ())).unwrap();
+
+    let settings = String::from_utf8(read_member(&source, "settings.xml")).unwrap();
+    assert_eq!(settings.matches("config:name=\"PrinterIndependentLayout\"").count(), 1, "{settings}");
+    assert!(settings.contains("config:name=\"ViewAreaTop\""), "{settings}");
+    assert!(settings.contains("<config:config-item config:name=\"JustifyLinesWithShrinking\" config:type=\"boolean\">true</config:config-item>"), "{settings}");
+    assert_eq!(settings.matches("config:name=\"AddParaTableSpacing\"").count(), 1, "{settings}");
+    assert_eq!(suite_common_core::carry::problems(&source), Vec::<String>::new());
+    let back = letters_core::save::read(&source).unwrap();
+    assert!(!back.space_adds && back.justify_shrinks);
 }
