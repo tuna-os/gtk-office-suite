@@ -153,6 +153,14 @@ pub trait FeatureGate {
     }
     /// The most reactions one user can leave on a message, if limited.
     fn max_reactions(&self) -> Option<u32>;
+    /// Changing the room state of `event_type` (`m.room.name`, …).
+    ///
+    /// A bridge that lists no state at all says nothing, so it passes; once
+    /// it lists some, a missing type is unsupported, as in mautrix-go.
+    fn can_send_state(&self, event_type: &str) -> bool;
+    /// Doing member `action` (`invite`, `kick`, `ban`, …) on the network.
+    /// Passes when the bridge lists no member actions at all.
+    fn can_member_action(&self, action: &str) -> bool;
 }
 
 fn within(age: Duration, max_secs: Option<u64>) -> bool {
@@ -205,6 +213,26 @@ impl FeatureGate for Option<&RoomFeatures> {
 
     fn can_send_location(&self) -> bool {
         self.is_none_or(|f| f.location_message.is_usable())
+    }
+
+    fn can_send_state(&self, event_type: &str) -> bool {
+        self.is_none_or(|f| {
+            f.state.is_empty()
+                || f.state
+                    .get(event_type)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|state| state.level.is_usable())
+        })
+    }
+
+    fn can_member_action(&self, action: &str) -> bool {
+        self.is_none_or(|f| {
+            f.member_actions.is_empty()
+                || f.member_actions
+                    .get(action)
+                    .is_some_and(|level| level.is_usable())
+        })
     }
 
     fn check_file(&self, msgtype: &str, mime: &str, size: u64) -> FileCheck {
@@ -491,5 +519,36 @@ mod tests {
             none.check_media("m.video", media(Some(u64::MAX), None, None)),
             MediaCheck::Ok
         );
+    }
+
+    #[test]
+    fn room_state_and_member_actions() {
+        let f: RoomFeatures = serde_json::from_value(json!({
+            "state": {
+                "m.room.name": {"level": 2},
+                "m.room.topic": {"level": 0},
+                "m.room.avatar": null
+            },
+            "member_actions": {"invite": 2, "kick": 1, "ban": -2}
+        }))
+        .unwrap();
+        let g = Some(&f);
+        assert!(g.can_send_state("m.room.name"));
+        assert!(!g.can_send_state("m.room.topic"));
+        assert!(!g.can_send_state("m.room.avatar"));
+        // Listed some state, but not this type.
+        assert!(!g.can_send_state("m.room.join_rules"));
+        assert!(g.can_member_action("invite"));
+        assert!(g.can_member_action("kick"));
+        assert!(!g.can_member_action("ban"));
+        assert!(!g.can_member_action("revoke_invite"));
+
+        // A bridge that says nothing about state or members gates nothing.
+        let silent: RoomFeatures = serde_json::from_value(json!({"reply": 2})).unwrap();
+        assert!(Some(&silent).can_send_state("m.room.topic"));
+        assert!(Some(&silent).can_member_action("ban"));
+        let none: Option<&RoomFeatures> = None;
+        assert!(none.can_send_state("m.room.name"));
+        assert!(none.can_member_action("kick"));
     }
 }
