@@ -1085,17 +1085,29 @@ pub fn render_page_png(
 
 #[cfg(test)]
 mod tests {
-    /// The grid measures a font's "0" as LibreOffice does, unhinted:
-    /// Carlito's is 1038/2048 em, 111.5 twips at 11 pt, and Liberation
-    /// Sans's 1139/2048, 133.5 at 12 pt (#1333).
+    /// The grid measures a font's "0" as LibreOffice does, unhinted, in
+    /// twips, so it scales with the size exactly: whatever face the font
+    /// system draws "Sans" in, its "0" at 22 pt is twice its "0" at 11 pt,
+    /// and between a third and two thirds of an em (#1333). Where the
+    /// metric-compatible faces are installed, as in the render lab, their
+    /// outline advances: Carlito's 1038/2048 em is 111.5 twips at 11 pt,
+    /// Liberation Sans's 1139/2048 is 133.5 at 12 pt.
     #[test]
     fn a_digit_is_measured_in_twips() {
-        let carlito = super::digit_twips("Carlito", 11.0).unwrap();
-        assert!((carlito - 111.5).abs() < 0.2, "{carlito}");
-        let liberation = super::digit_twips("Liberation Sans", 12.0).unwrap();
-        assert!((liberation - 133.5).abs() < 0.2, "{liberation}");
-        assert_eq!(super::digit_twips("Carlito", 0.0), None);
-        assert_eq!(super::digit_twips("Carlito", f64::NAN), None);
+        use pango::prelude::{FontFamilyExt, FontMapExt};
+        let sans = super::digit_twips("Sans", 11.0).unwrap();
+        let double = super::digit_twips("Sans", 22.0).unwrap();
+        assert!((double - 2.0 * sans).abs() < 0.2, "{sans} {double}");
+        assert!(sans > 220.0 / 3.0 && sans < 440.0 / 3.0, "{sans}");
+        let installed: Vec<String> = pangocairo::FontMap::default().list_families().iter().map(|f| f.name().to_string()).collect();
+        for (family, size, twips) in [("Carlito", 11.0, 111.5), ("Liberation Sans", 12.0, 133.5)] {
+            if installed.iter().any(|name| name == family) {
+                let measured = super::digit_twips(family, size).unwrap();
+                assert!((measured - twips).abs() < 0.2, "{family}: {measured}");
+            }
+        }
+        assert_eq!(super::digit_twips("Sans", 0.0), None);
+        assert_eq!(super::digit_twips("Sans", f64::NAN), None);
     }
 
     /// A run with a font of its own but no colour is in the automatic
