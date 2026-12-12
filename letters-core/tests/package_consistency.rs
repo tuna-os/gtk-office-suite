@@ -310,3 +310,44 @@ fn opaque_parts_survive_unrelated_table_edit_byte_identical_odt() {
         "Basic/",
     );
 }
+
+/// A Writer-saved odt of a Word file keeps its whole settings.xml through a
+/// Letters save that writes the layout flags itself (#2908, #2911): Writer's
+/// own compatibility items (111 in the configuration set LibreOffice 24.2
+/// writes for a docx) and its view settings are kept, and the two flags
+/// are Letters' own.
+#[test]
+fn a_letters_save_keeps_writers_own_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("writer.odt");
+    letters_core::save::write(&table_doc("before"), &source).unwrap();
+    let writer_settings = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+        <office:document-settings xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:config=\"urn:oasis:names:tc:opendocument:xmlns:config:1.0\" office:version=\"1.3\"><office:settings>\
+        <config:config-item-set config:name=\"ooo:view-settings\"><config:config-item config:name=\"ViewAreaTop\" config:type=\"long\">0</config:config-item></config:config-item-set>\
+        <config:config-item-set config:name=\"ooo:configuration-settings\">\
+        <config:config-item config:name=\"PrinterIndependentLayout\" config:type=\"string\">high-resolution</config:config-item>\
+        <config:config-item config:name=\"AddParaTableSpacing\" config:type=\"boolean\">false</config:config-item>\
+        <config:config-item config:name=\"JustifyLinesWithShrinking\" config:type=\"boolean\">false</config:config-item>\
+        </config:config-item-set></office:settings></office:document-settings>";
+    let members: Vec<_> = read_members(&source)
+        .into_iter()
+        .map(|(name, bytes)| if name == "settings.xml" { (name, writer_settings.as_bytes().to_vec()) } else { (name, bytes) })
+        .collect();
+    rewrite_package(&source, &members, true);
+
+    let opened = letters_core::save::read(&source).unwrap();
+    assert!(!opened.space_adds && !opened.justify_shrinks);
+    // An edit that turns on shrinking justified lines, saved over the source.
+    let edited = Document { justify_shrinks: true, ..opened };
+    let carried = suite_common_core::carry::capture(&source);
+    carried.write_with(&source, |p| letters_core::save::write(&edited, p).map(|_| ())).unwrap();
+
+    let settings = String::from_utf8(read_member(&source, "settings.xml")).unwrap();
+    assert_eq!(settings.matches("config:name=\"PrinterIndependentLayout\"").count(), 1, "{settings}");
+    assert!(settings.contains("config:name=\"ViewAreaTop\""), "{settings}");
+    assert!(settings.contains("<config:config-item config:name=\"JustifyLinesWithShrinking\" config:type=\"boolean\">true</config:config-item>"), "{settings}");
+    assert_eq!(settings.matches("config:name=\"AddParaTableSpacing\"").count(), 1, "{settings}");
+    assert_eq!(suite_common_core::carry::problems(&source), Vec::<String>::new());
+    let back = letters_core::save::read(&source).unwrap();
+    assert!(!back.space_adds && back.justify_shrinks);
+}
