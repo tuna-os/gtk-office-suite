@@ -546,7 +546,7 @@ impl CallManager {
 
     /// Share a screen or window into the call in the given room, or stop.
     ///
-    /// Starting asks the person what to share, through the ScreenCast
+    /// Starting asks the person what to share, through the `ScreenCast`
     /// portal's picker. If they cancel, or it fails, sharing is turned back
     /// off in the call state; it is also turned off when the stream ends on
     /// its own, such as from the desktop's sharing indicator.
@@ -1115,7 +1115,7 @@ fn transports_from_sdk(
 /// The preferred transports to use for a call in `room_id`.
 ///
 /// MSC4143 transports advertised by the homeserver only carry the service
-/// URL; the LiveKit room alias is the Matrix room ID (as Element Call does).
+/// URL; the `LiveKit` room alias is the Matrix room ID (as Element Call does).
 /// Without an alias [`Transport::as_livekit`] returns `None` and the focus
 /// would never be usable, so fill it in where it is missing.
 fn foci_for_room(foci: &[Transport], room_id: &RoomId) -> Vec<Transport> {
@@ -1158,7 +1158,7 @@ mod rtc_transport_tests {
         );
     }
 
-    /// A converted transport is usable as a LiveKit focus for the room.
+    /// A converted transport is usable as a `LiveKit` focus for the room.
     #[test]
     fn converted_transport_is_usable_livekit_focus() {
         let sdk: RtcTransport = serde_json::from_value(serde_json::json!({

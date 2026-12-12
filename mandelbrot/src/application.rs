@@ -169,6 +169,7 @@ mod imp {
         }
 
         /// Set up the application actions.
+        #[allow(clippy::too_many_lines)]
         fn set_up_gactions(&self) {
             self.obj().add_action_entries([
                 // Quit
@@ -289,17 +290,14 @@ mod imp {
                         let uri = crate::hand_off::target_to_uri(target)
                             .ok()
                             .and_then(|uri| MatrixIdUri::parse(&uri).ok());
-                        match uri {
-                            Some(uri @ MatrixIdUri::Room(_)) => {
-                                obj.imp().present_main_window();
-                                obj.imp()
-                                    .select_session_for_intent(SessionIntent::ShowRoomCall(uri));
-                            }
-                            _ => {
-                                warn!("Cannot start a call in `{target}`: not a room");
-                                let window = obj.imp().present_main_window();
-                                toast!(window, gettext("Not a Matrix room"));
-                            }
+                        if let Some(uri @ MatrixIdUri::Room(_)) = uri {
+                            obj.imp().present_main_window();
+                            obj.imp()
+                                .select_session_for_intent(SessionIntent::ShowRoomCall(uri));
+                        } else {
+                            warn!("Cannot start a call in `{target}`: not a room");
+                            let window = obj.imp().present_main_window();
+                            toast!(window, gettext("Not a Matrix room"));
                         }
                     })
                     .build(),

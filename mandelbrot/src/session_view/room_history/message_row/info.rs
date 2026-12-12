@@ -68,16 +68,13 @@ mod imp {
 
         /// Sets the action offered for this message, if any.
         pub(super) fn set_action(&self, action: UtdAction) {
-            match (action.action_name(), action.button_label()) {
-                (Some(name), Some(label)) => {
-                    self.action_button.set_action_name(Some(name));
-                    self.action_button.set_label(&label);
-                    self.action_button.set_visible(true);
-                }
-                _ => {
-                    self.action_button.set_action_name(None);
-                    self.action_button.set_visible(false);
-                }
+            if let (Some(name), Some(label)) = (action.action_name(), action.button_label()) {
+                self.action_button.set_action_name(Some(name));
+                self.action_button.set_label(&label);
+                self.action_button.set_visible(true);
+            } else {
+                self.action_button.set_action_name(None);
+                self.action_button.set_visible(false);
             }
         }
     }

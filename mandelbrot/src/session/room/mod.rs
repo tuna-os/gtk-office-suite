@@ -486,7 +486,7 @@ mod imp {
                     .direct_member
                     .borrow()
                     .as_ref()
-                    .map(|member| member.display_name())
+                    .map(PillSourceExt::display_name)
                     .filter(|name| !name.is_empty());
                 if let Some(direct_name) = direct_name {
                     display_name = direct_name;
@@ -2400,7 +2400,7 @@ async fn set_beeper_inbox_done(matrix_room: &MatrixRoom, done: bool) {
     let (Some(access_token), Some(user_id)) = (client.access_token(), client.user_id()) else {
         return;
     };
-    let now_ms = i64::try_from(glib::real_time() / 1000).unwrap_or(i64::MAX);
+    let now_ms = glib::real_time() / 1000;
     if let Err(error) = mandelbrot_bridges::beeper::set_inbox_done(
         &mandelbrot_bridges::provisioning::http_client(),
         &homeserver,

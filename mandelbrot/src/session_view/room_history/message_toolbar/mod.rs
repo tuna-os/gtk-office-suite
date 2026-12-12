@@ -810,7 +810,10 @@ mod imp {
                 popover,
                 move |_, row| {
                     popover.popdown();
-                    let Some(command) = commands.get(row.index() as usize) else {
+                    let Some(command) = usize::try_from(row.index())
+                        .ok()
+                        .and_then(|index| commands.get(index))
+                    else {
                         return;
                     };
                     let buffer = imp.message_entry.buffer();

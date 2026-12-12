@@ -138,18 +138,19 @@ struct LogUtdHook;
 
 impl UnableToDecryptHook for LogUtdHook {
     fn on_utd(&self, info: UnableToDecryptInfo) {
-        match info.time_to_decrypt {
-            Some(delay) => debug!(
+        if let Some(delay) = info.time_to_decrypt {
+            debug!(
                 event_id = %info.event_id,
                 cause = cause_name(info.cause),
                 ?delay,
                 "Event was decrypted late",
-            ),
-            None => warn!(
+            );
+        } else {
+            warn!(
                 event_id = %info.event_id,
                 cause = cause_name(info.cause),
                 "Unable to decrypt event",
-            ),
+            );
         }
     }
 }

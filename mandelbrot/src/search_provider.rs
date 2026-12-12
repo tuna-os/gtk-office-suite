@@ -173,7 +173,7 @@ pub(crate) fn export(app: &Application, icon: &'static str) {
                 let ids = |terms: &[String]| -> Vec<String> {
                     matching(&app, terms)
                         .iter()
-                        .map(|r| r.room_id_string())
+                        .map(Room::room_id_string)
                         .collect()
                 };
                 let reply =
@@ -234,7 +234,7 @@ mod tests {
     use super::*;
 
     fn terms(t: &[&str]) -> Vec<String> {
-        t.iter().map(|s| s.to_string()).collect()
+        t.iter().map(ToString::to_string).collect()
     }
 
     #[test]

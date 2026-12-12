@@ -12,6 +12,8 @@
 //! This module is pure: it parses, decides and builds request parts, and does
 //! no I/O, so it is unit-testable without GTK.
 
+use std::fmt::Write;
+
 use serde_json::{Value, json};
 
 /// Room account data event type holding the done marker.
@@ -88,7 +90,9 @@ fn encode_path_segment(s: &str) -> String {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
                 out.push(b as char);
             }
-            _ => out.push_str(&format!("%{b:02X}")),
+            _ => {
+                let _ = write!(out, "%{b:02X}");
+            }
         }
     }
     out

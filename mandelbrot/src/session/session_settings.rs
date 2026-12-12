@@ -79,6 +79,8 @@ fn default_media_cache_limit_mib() -> u32 {
     DEFAULT_MEDIA_CACHE_LIMIT_MIB
 }
 
+// serde's `skip_serializing_if` calls this with a reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_default_media_cache_limit_mib(limit: &u32) -> bool {
     *limit == DEFAULT_MEDIA_CACHE_LIMIT_MIB
 }

@@ -342,6 +342,7 @@ impl BridgesPage {
     }
 
     /// Add the action rows of `bridge` to its expander row.
+    #[allow(clippy::too_many_lines)]
     fn add_action_rows(&self, row: &adw::ExpanderRow, manager: &BridgeManager, bridge: &Bridge) {
         // Add an account.
         let add_row = adw::ButtonRow::builder()

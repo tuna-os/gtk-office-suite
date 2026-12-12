@@ -205,7 +205,7 @@ impl Room {
         if let Some(source) = self.network_mute_expiry.take() {
             source.remove();
         }
-        let now_ms = i64::try_from(glib::real_time() / 1000).unwrap_or(i64::MAX);
+        let now_ms = glib::real_time() / 1000;
         let remaining = mute_remaining(content, now_ms);
         if let Some(Some(ms)) = remaining {
             // Wake at the end of the mute (in whole seconds, rounded up).
@@ -264,6 +264,7 @@ impl Room {
     }
 
     /// Read the bridge info from the room state in the store.
+    #[allow(clippy::too_many_lines)]
     pub(crate) async fn load_bridge_info(&self) {
         let matrix_room = self.matrix_room().clone();
         let handle = spawn_tokio!(async move {
@@ -363,14 +364,14 @@ impl Room {
         let features = features.filter(|_| info.is_some());
         let features_changed = *self.bridge_features.borrow() != features;
         let had_bridge = self.bridge.borrow().is_some();
-        let has_bridge = info.is_some();
+        let bridged = info.is_some();
         self.bridge_features.replace(features);
         self.set_disappearing_timer(disappearing);
         self.set_bridge_info(info);
         // Users of the features follow `bridge`; it only notifies when the
         // bridge comes or goes, so tell them about new features of the same
         // bridge too.
-        if features_changed && had_bridge && has_bridge {
+        if features_changed && had_bridge && bridged {
             self.obj().notify_bridge();
         }
         // The bridge may say the room is a DM, which is what makes a chat

@@ -210,6 +210,7 @@ async fn sfu_to_join(
 /// On SFU disconnect the connection is retried with exponential backoff
 /// while the Matrix-side membership is still live (#8). Membership is only
 /// advertised after the first successful SFU connection (#9).
+#[allow(clippy::too_many_lines)]
 async fn run(
     client: Client,
     room_id: OwnedRoomId,

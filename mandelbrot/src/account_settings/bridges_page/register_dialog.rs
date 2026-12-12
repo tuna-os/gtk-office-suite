@@ -235,6 +235,7 @@ impl RegisterBridgeDialog {
     }
 
     /// Show what to configure the bridge with.
+    #[allow(clippy::too_many_lines)]
     fn show_result(&self, registration: &SelfHostedRegistration) {
         let (scrolled, content) = Self::page();
         let status = adw::StatusPage::builder()
