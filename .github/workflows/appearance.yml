@@ -1,0 +1,152 @@
+name: Appearance journey
+
+# Verify all five suite apps (Letters, Tables, Decks, Lifafa, Mandelbrot)
+# follow desktop dark mode, accent colour, text scale, and high contrast
+# (when supported), and that Mandelbrot persists its light/dark choice like
+# suite-common (#2840).
+#
+# Runs in Fedora 45 so all five apps compile against GTK >= 4.20 and
+# libadwaita >= 1.8 (which supports accent-color) and run inside a nested
+# Wayland compositor with xdg-desktop-portal-gtk and gnome-keyring.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '45 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: appearance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: 0
+
+permissions:
+  contents: read
+
+jobs:
+  appearance:
+    name: Five-app appearance journey
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: docker.io/library/fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      options: --shm-size=1g
+    defaults:
+      run:
+        shell: bash -e {0}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Check whether the change reaches app appearance
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git rev-parse --verify -q HEAD^2 >/dev/null || {
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          if git diff --no-renames --name-only HEAD^1 HEAD | grep -Eq '^(letters|tables|decks|suite-common|suite-common-core|lifafa|mandelbrot|flatpak|tests/gui)/|^Cargo\.(toml|lock)$|^\.github/workflows/appearance\.yml$'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing in this pull request reaches app UI or appearance; skipping build and journey." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Install build, portal, and nested Wayland dependencies
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            gcc gcc-c++ make git pkgconf-pkg-config glib2-devel openssl-devel \
+            dbus-devel gettext gtk4-devel libadwaita-devel webkitgtk6.0-devel \
+            poppler-glib-devel cairo-devel pango-devel meson ninja-build \
+            blueprint-compiler gtksourceview5-devel glycin-devel \
+            glycin-gtk4-devel libshumate-devel libwebp-devel sqlite-devel \
+            gstreamer1-devel gstreamer1-plugins-base-devel \
+            xorg-x11-server-Xvfb xdotool xprop xdpyinfo weston \
+            dbus-daemon dbus-x11 xdg-desktop-portal xdg-desktop-portal-gtk \
+            gnome-keyring libsecret gsettings-desktop-schemas glib2 \
+            adwaita-icon-theme adwaita-fonts-all dejavu-sans-fonts librsvg2 \
+            at-spi2-core python3-pytest python3-pillow python3-gobject python3-pip
+          python3 -m pip install --break-system-packages --require-hashes \
+            -r tests/gui/requirements-capture.txt
+
+      - name: Install Rust stable
+        if: steps.scope.outputs.run == 'true'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: steps.scope.outputs.run == 'true'
+        with:
+          workspaces: |
+            .
+            lifafa
+            mandelbrot
+          shared-key: appearance
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build Letters, Tables, and Decks
+        if: steps.scope.outputs.run == 'true'
+        run: cargo build --bin letters --bin tables --bin decks
+
+      - name: Build Lifafa
+        if: steps.scope.outputs.run == 'true'
+        working-directory: lifafa
+        run: cargo build --locked --bin hylki
+
+      - name: Build Mandelbrot
+        if: steps.scope.outputs.run == 'true'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+        run: |
+          command -v grass >/dev/null 2>&1 || cargo install --locked grass --version 0.13.4
+          meson setup _build-mandelbrot mandelbrot \
+            --prefix="$PWD/_mandelbrot-install" \
+            -Dprofile=default -Dcalls-media=false
+          meson compile -C _build-mandelbrot
+          meson install -C _build-mandelbrot --no-rebuild
+
+      - name: Run five-app appearance journey
+        if: steps.scope.outputs.run == 'true'
+        env:
+          MANDELBROT_BIN: ${{ github.workspace }}/_mandelbrot-install/bin/fractal
+          MANDELBROT_SCHEMA_DIR: ${{ github.workspace }}/_mandelbrot-install/share/glib-2.0/schemas
+          GUI_APPEARANCE_OUT: ${{ github.workspace }}/tests/gui/appearance/out
+        run: |
+          export XDG_DATA_DIRS="$PWD/_mandelbrot-install/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+          tests/gui/run_appearance_tests.sh
+
+      - name: Summary
+        if: always() && steps.scope.outputs.run == 'true'
+        run: |
+          [ -f tests/gui/appearance/out/report.md ] && \
+            cat tests/gui/appearance/out/report.md >> "$GITHUB_STEP_SUMMARY" || \
+            echo "Appearance journey produced no report." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload appearance screenshots and report
+        if: always() && steps.scope.outputs.run == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: appearance-journey
+          path: tests/gui/appearance/out
+          retention-days: 14
+          if-no-files-found: warn

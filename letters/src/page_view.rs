@@ -173,6 +173,11 @@ mod imp {
     }
 
     impl WidgetImpl for PageView {
+        fn css_changed(&self, change: &gtk::CssStyleChange) {
+            self.parent_css_changed(change);
+            self.obj().queue_draw();
+        }
+
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let (w, h) = self.obj().content_size();
             let n = if orientation == gtk::Orientation::Horizontal { w } else { h };
@@ -221,7 +226,8 @@ mod imp {
                 let marks = if chrome { typeset.comment_marks() } else { Vec::new() };
                 draw_comment_tints(&cr, &marks, index);
                 if chrome {
-                    cr.set_source_rgba(0.21, 0.52, 0.89, 0.30);
+                    let (ar, ag, ab) = suite_common::accent_rgb(&*obj);
+                    cr.set_source_rgba(ar, ag, ab, 0.30);
                     for (page, x, top, w, h) in &selection {
                         if *page == index {
                             cr.rectangle(*x, *top, *w, *h);

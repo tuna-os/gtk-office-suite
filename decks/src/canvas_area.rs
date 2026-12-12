@@ -184,7 +184,12 @@ mod imp_canvas {
     }
 
     impl ObjectImpl for CanvasArea {}
-    impl WidgetImpl for CanvasArea {}
+    impl WidgetImpl for CanvasArea {
+        fn css_changed(&self, change: &gtk::CssStyleChange) {
+            self.parent_css_changed(change);
+            self.obj().queue_draw();
+        }
+    }
     impl DrawingAreaImpl for CanvasArea {}
 
     impl AccessibleImpl for CanvasArea {

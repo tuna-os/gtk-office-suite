@@ -100,7 +100,7 @@ This table is the starting point the plan was written against; the
 
 ## Status
 
-As of 2026-12-11, checked against the tree (not against what was intended).
+As of 2026-12-12, checked against the tree (not against what was intended).
 Re-date this line whenever the table is checked again, so its age shows.
 
 | Item | State | Evidence or what is missing |
@@ -111,7 +111,7 @@ Re-date this line whenever the table is checked again, so its age shows.
 | B3 | partial | Lifafa has `Actions=new-message`. The office apps and Mandelbrot have no desktop actions, and there are no `xdg-templates`. |
 | B4 | partial | `GNotification` in `lifafa/src/desktop/notify.rs` and Mandelbrot's `session/notifications`. No shared notification module, no Do Not Disturb handling across the suite. |
 | B5 | partial | Lifafa asks the Background portal (`RequestBackground`, with autostart) when "Run in background" is switched on in its preferences or an account is added, and sets the status line shown in Background Apps (`lifafa/src/desktop/background.rs`). No test drives the portal, so this is unproven on a real desktop. Mandelbrot makes no request; the office apps make none, as planned. |
-| B6 | mostly the toolkit | No app forces a scheme until the person toggles dark mode (`suite-common` only sets `ForceDark`/`ForceLight` then, and restores the saved choice at startup), so `adw::StyleManager` follows the desktop's colour scheme, accent and high contrast; GTK follows the desktop's text scale (`gtk-xft-dpi`) and animation setting itself. Lifafa adds its own size override (`lifafa/src/desktop/text_scale.rs`, off at 100%). Not covered by any journey: no test changes the desktop setting and watches an app follow. |
+| B6 | covered | All five apps follow desktop `color-scheme`, `accent-color` (`letters/src/page_view.rs` now uses `suite_common::accent_rgb`, and custom canvases redraw on `css_changed`), `high-contrast`, and `text-scaling-factor`; Mandelbrot now persists its `style` / `dark-mode` choice like `suite-common` (`mandelbrot/src/application.rs`). `tests/gui/test_appearance.py` (run by `.github/workflows/appearance.yml` via `tests/gui/run_appearance_tests.sh`) toggles those settings live in a nested Wayland session and asserts comparable screenshots across all five apps (#2840). |
 | B8 | partial | The office apps declare their file types, Lifafa `mailto:` and `message/rfc822`, Mandelbrot `x-scheme-handler/matrix`. Nothing offers the default through the standard prompts. |
 | B9 | partial | Lifafa has a Nautilus extension (`lifafa/src/desktop/nautilus_ext.rs`); it is not generalised to the suite. |
 | B11 | partial | `GtkPrintDialog` in Letters (`letters/src/printing.rs`) and Lifafa's print preview. Tables and Decks do not print through it. |
