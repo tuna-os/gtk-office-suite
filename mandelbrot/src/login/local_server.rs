@@ -82,9 +82,11 @@ fn svg_icon() -> String {
     // Remove the XML prologue, if any, to inline the SVG directly into the
     // HTML.
     let icon = icon.trim();
+    // `xml-stripblanks` rewrites the prologue, so drop any XML declaration.
     let icon = icon
-        .strip_prefix(r#"<?xml version="1.0" encoding="UTF-8"?>"#)
-        .map_or(icon, str::trim_start);
+        .strip_prefix("<?xml")
+        .and_then(|rest| rest.split_once("?>"))
+        .map_or(icon, |(_, rest)| rest.trim_start());
     assert!(
         icon.starts_with("<svg"),
         "Application SVG icon should be an <svg> element"
