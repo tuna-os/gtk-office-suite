@@ -131,7 +131,7 @@ mod tests {
         let user = profile(&json!({ "displayname": "Bob", "avatar_url": "mxc://a/b" }));
         assert_eq!(user, GhostProfile::default());
         assert!(!user.is_ghost());
-        assert!(user.display_identifiers().is_empty());
+        assert_eq!(user.display_identifiers(), Vec::<String>::new());
     }
 
     #[test]
