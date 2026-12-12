@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 use mandelbrot_bridges::{
     gate::FeatureGate,
     message::{
-        ActionMessage, MessageExtras, TRANSCRIPTION_EVENT_TYPE, Transcription,
+        ActionMessage, MessageExtras, PerMessageProfile, TRANSCRIPTION_EVENT_TYPE, Transcription,
         VIEW_LIMITED_EVENT_TYPE, ViewLimitedUpdate, displayed_content,
     },
 };
@@ -727,7 +727,7 @@ impl Event {
     /// The name this message was sent under, when a bridge relayed it for
     /// someone on another network (`com.beeper.per_message_profile`).
     pub(crate) fn per_message_name(&self) -> Option<String> {
-        self.per_message_profile().map(|(name, _)| name)
+        self.per_message_profile().and_then(|profile| profile.display_name)
     }
 
     /// What this event adds to another one, when it is a bridge's
@@ -828,30 +828,27 @@ impl Event {
     /// (`has_fallback`).
     pub(crate) fn per_message_fallback_name(&self) -> Option<String> {
         self.per_message_profile()
-            .filter(|(_, has_fallback)| *has_fallback)
-            .map(|(name, _)| name)
+            .and_then(|profile| profile.fallback_name().map(str::to_owned))
     }
 
-    /// The per-message display name and whether it has a text fallback.
-    fn per_message_profile(&self) -> Option<(String, bool)> {
-        #[derive(serde::Deserialize)]
-        struct Profile {
-            displayname: Option<String>,
-            #[serde(default)]
-            has_fallback: bool,
-        }
+    /// The per-message profile, if the event may speak as the room's bridge.
+    fn per_message_profile(&self) -> Option<PerMessageProfile> {
         if !self.is_from_bridge() {
             return None;
         }
-        let content = self
-            .raw()?
-            .get_field::<serde_json::Map<String, serde_json::Value>>("content")
-            .ok()
-            .flatten()?;
-        let profile: Profile =
-            serde_json::from_value(content.get("com.beeper.per_message_profile")?.clone()).ok()?;
-        let name = profile.displayname.filter(|name| !name.is_empty())?;
-        Some((name, profile.has_fallback))
+        self.with_displayed_content(PerMessageProfile::from_content).flatten()
+    }
+
+    /// Run `f` on the JSON `content` displayed for this event (after its
+    /// latest edit), if the event was echoed back by the server.
+    fn with_displayed_content<T>(&self, f: impl FnOnce(&serde_json::Value) -> T) -> Option<T> {
+        let content = |raw: &Raw<AnySyncTimelineEvent>| {
+            raw.get_field::<serde_json::Value>("content").ok().flatten()
+        };
+        let item = self.item();
+        let original = item.original_json().and_then(content)?;
+        let edit = item.latest_edit_raw().as_ref().and_then(content);
+        Some(f(displayed_content(&original, edit.as_ref())))
     }
 
     /// The Beeper extensions of this message as it is displayed, that is
@@ -859,15 +856,9 @@ impl Event {
     ///
     /// Empty for events that were not echoed back by the server yet.
     pub(crate) fn bridge_extras(&self) -> MessageExtras {
-        let content = |raw: &Raw<AnySyncTimelineEvent>| {
-            raw.get_field::<serde_json::Value>("content").ok().flatten()
-        };
-        let item = self.item();
-        let Some(original) = item.original_json().and_then(content) else {
+        let Some(extras) = self.with_displayed_content(MessageExtras::from_content) else {
             return MessageExtras::default();
         };
-        let edit = item.latest_edit_raw().as_ref().and_then(content);
-        let extras = MessageExtras::from_content(displayed_content(&original, edit.as_ref()));
         if self.is_from_bridge() {
             extras
         } else {
