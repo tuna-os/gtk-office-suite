@@ -1737,7 +1737,12 @@ mod tests {
         }))
         .unwrap();
         let attachments = input.attachments.unwrap();
-        assert!(attachments[0].image_bytes().unwrap().starts_with(b"\x89PNG"));
+        assert!(
+            attachments[0]
+                .image_bytes()
+                .unwrap()
+                .starts_with(b"\x89PNG")
+        );
         assert_eq!(attachments[1].image_bytes(), None);
         assert_eq!(attachments[2].image_bytes(), None);
     }
