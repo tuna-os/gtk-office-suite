@@ -42,10 +42,8 @@ pub fn attach(
         });
         app.add_action(&act);
 
-        // Render lab Tier A (docs/RENDER-PARITY-ROADMAP.md): the grid
-        // as GTK painted it, headers plus the used range. LibreOffice's
-        // reference prints exactly that (headings and gridlines on), so
-        // both images show the same cells.
+        // Render lab Tier A captures the painted range, including blank
+        // cells whose borders or fills are visible in the reference.
         let (area, ctl, h, v) = (drawing_area.clone(), controller.clone(), h_adj.clone(), v_adj.clone());
         let act = gtk4::gio::SimpleAction::new("test-render-dump", None);
         act.connect_activate(move |_, _| {
@@ -59,7 +57,7 @@ pub fn attach(
             let used = {
                 let state = state.borrow();
                 let sheet = state.sheet();
-                sheet.used_extent().map(|(r, c)| {
+                sheet.painted_extent().map(|(r, c)| {
                     (
                         tables_core::sheet::col_x(c, h.value(), &sheet) + sheet.col_width(c),
                         tables_core::sheet::row_y(r, v.value(), &sheet) + sheet.row_height(r),

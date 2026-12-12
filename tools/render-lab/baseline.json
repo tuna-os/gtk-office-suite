@@ -541,6 +541,10 @@
     "B": "green",
     "C": "green"
   },
+  "tables/wide-bordered-column": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/wide-borderless-hyperlinks": {
     "A": "green",
     "B": "green",

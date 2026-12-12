@@ -65,6 +65,27 @@ def union_words(first, second, tol=6.0):
     return out
 
 
+def ocr_gray(img):
+    """Normalize broad light cell fills before reading their text.
+
+    A filled heading can read as a solid stripe at low resolution. Use a
+    row's shade only when it covers most of the row: ordinary antialiasing,
+    narrow cells and dark backgrounds are left alone. Pixel metrics still
+    use the original render.
+    """
+    grey = img.convert("L")
+    pixels = np.asarray(grey)
+    samples = pixels[:, ::max(1, grey.width // 16)]
+    shade = np.median(samples, axis=1)
+    rows = np.flatnonzero((shade >= 128) & (shade < 245))
+    rows = rows[(pixels[rows] == shade[rows, None]).mean(axis=1) >= 0.65]
+    if not len(rows):
+        return grey
+    out = pixels.copy()
+    out[rows] = np.minimum(255, pixels[rows] * 255.0 / shade[rows, None])
+    return Image.fromarray(out)
+
+
 def ocr_words(img, sparse=False):
     """OCR word boxes. `sparse` is for Tables' grids of short values, where
     page-layout analysis (psm 3) drops most of them. They are read as one
@@ -79,7 +100,7 @@ def ocr_words(img, sparse=False):
     # spreadsheet's 10-11 pt cell text more so; at 2x it dropped row numbers
     # and short values like "1/2" from both images, which is noise in a
     # fixture with only a handful of words.
-    g = img.convert("L")
+    g = ocr_gray(img) if sparse else img.convert("L")
     if sparse:
         g = Image.fromarray(erase_rules(np.asarray(g), np.asarray(img.convert("RGB"))))
     if not sparse:
