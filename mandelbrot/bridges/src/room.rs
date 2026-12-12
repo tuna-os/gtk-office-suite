@@ -319,6 +319,18 @@ pub struct FileFeatures {
     /// Maximum caption length.
     #[serde(default)]
     pub max_caption_length: Option<u32>,
+    /// Maximum width of an image or video, in pixels (`0` or absent: no
+    /// limit).
+    #[serde(default)]
+    pub max_width: Option<u32>,
+    /// Maximum height of an image or video, in pixels (`0` or absent: no
+    /// limit).
+    #[serde(default)]
+    pub max_height: Option<u32>,
+    /// Maximum duration of audio or video, in seconds (`0` or absent: no
+    /// limit).
+    #[serde(default)]
+    pub max_duration: Option<u64>,
 }
 
 impl FileFeatures {
