@@ -50,9 +50,20 @@ def lo_cell_box(ref):
     long lines are, in order, the frame's top, the column headings' bottom
     and the frame's bottom (and the same across: frame, row headings,
     frame). The cells are what the second and last of each enclose."""
-    dark = np.asarray(ref.convert("L")) < 128
+    gray = np.asarray(ref.convert("L"))
+    dark = gray < 128
     rows, cols = long_lines(dark, axis=1), long_lines(dark, axis=0)
     if len(rows) < 3 or len(cols) < 3:
+        return None
+    # Calc's printed heading frame leaves the top-left corner above row
+    # numbers and left of column letters blank white, and draws a single-line
+    # heading band (<= 24 px tall, <= 60 px wide). An unheaded bordered
+    # table with >= 3 rules along both axes otherwise loses row 1 and
+    # column A to those bands (e.g. unheaded-bordered-musts, schedule-of-musts).
+    corner = gray[rows[0][1] + 1 : rows[1][0], cols[0][1] + 1 : cols[1][0]]
+    if corner.size == 0 or (corner < 235).any():
+        return None
+    if rows[1][0] - rows[0][1] > 24 or cols[1][0] - cols[0][1] > 60:
         return None
     return cols[1][1] + 1, rows[1][1] + 1, cols[-1][0], rows[-1][0]
 

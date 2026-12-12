@@ -66,3 +66,25 @@ class UnprintedHeadingsTest(unittest.TestCase):
     def test_clipped_viewport_does_not_claim_corresponding_ink_boxes(self):
         ref, ours, scale = self.aligned(clipped=True)
         self.assertGreater(scale, 1.1)
+
+    def test_headed_sheet_returns_cell_box(self):
+        import compare
+
+        ref = np.full((120, 220, 3), 255, dtype=np.uint8)
+        for y in (10, 27, 110):
+            ref[y, 10:211] = 0
+        for x in (10, 48, 130, 210):
+            ref[10:111, x] = 0
+        self.assertEqual(compare.lo_cell_box(Image.fromarray(ref)), (49, 28, 210, 110))
+
+    def test_unheaded_bordered_table_is_not_treated_as_heading_box(self):
+        import compare
+
+        ref = np.full((180, 260, 3), 255, dtype=np.uint8)
+        for y in (10, 48, 80, 140):
+            ref[y, 10:251] = 0
+        for x in (10, 100, 180, 250):
+            ref[10:141, x] = 0
+        # Row 1 Col A also holds title ink, unlike Calc's blank corner box.
+        ref[18:36, 20:80] = 0
+        self.assertIsNone(compare.lo_cell_box(Image.fromarray(ref)))
