@@ -188,3 +188,52 @@ def test_align_starts_both_at_the_filled_cell_when_both_reach_the_edge(tmp_path)
 
     assert abs(int(dark(ref_aligned).min()) - int(dark(ours_aligned).min())) <= 2
     assert compare.ssim(ref_aligned, ours_aligned) >= 0.9
+
+
+@pytest.mark.parametrize("paper_cut, row_scale", [(True, 1), (True, 1.05), (False, 1)])
+def test_a_bordered_column_is_trimmed_only_at_the_paper_edge(tmp_path, paper_cut, row_scale):
+    from PIL import Image, ImageDraw
+
+    compare = _load_module("render_compare", "tools/render-lab/compare.py")
+
+    def frame(img, x, y, width):
+        draw = ImageDraw.Draw(img)
+        draw.rectangle((x, y, x + width - 1, y + 19), fill="#99c7c2")
+        draw.rectangle((x, y, x + width - 1, y + 79), outline="#006f62", width=2)
+        draw.rectangle((x + 40, y + 9, x + 200, y + 13), fill="black")
+        draw.rectangle((x + 9, y + 32, x + 110, y + 35), fill="black")
+
+    ref = Image.new("RGB", (794, 250), "white")
+    frame(ref, 66, 90, 820 if paper_cut else 720)
+    ours = Image.new("RGB", (925, 120), "white")
+    draw = ImageDraw.Draw(ours)
+    draw.rectangle((0, 0, 924, 19), fill="#f2f2f2")
+    draw.rectangle((0, 0, 39, 119), fill="#f2f2f2")
+    column = Image.new("RGB", (820, 80), "white")
+    frame(column, 0, 0, 820)
+    ours.paste(column.resize((820, round(80 * row_scale)), Image.Resampling.NEAREST), (104, 36))
+    ref_path, ours_path = tmp_path / "lo-1.png", tmp_path / "A-1.png"
+    ref.save(ref_path)
+    ours.save(ours_path)
+
+    a, b, scale = compare.align("tables", ref_path, ours_path)
+    if paper_cut:
+        assert scale == row_scale
+        assert compare.ssim(a, b) >= 0.98
+    else:
+        assert scale == pytest.approx((925 / 720 + 120 / 80) / 2)
+
+
+def test_ocr_removes_a_heading_fill_without_losing_its_text():
+    from PIL import Image, ImageDraw
+
+    compare = _load_module("render_compare", "tools/render-lab/compare.py")
+    img = Image.new("RGB", (200, 80), "white")
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((4, 10, 195, 29), fill="#99c7c2")
+    draw.text((50, 13), "Economic activity", fill="black")
+    draw.rectangle((4, 40, 75, 59), fill="#99c7c2")
+    grey = compare.ocr_gray(img)
+    assert grey.getpixel((10, 15)) == 255
+    assert grey.crop((50, 13, 150, 28)).getextrema()[0] < 128
+    assert grey.getpixel((10, 45)) == img.convert("L").getpixel((10, 45))

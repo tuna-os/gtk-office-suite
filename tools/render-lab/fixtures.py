@@ -190,6 +190,19 @@ def tables(img=None):
     save(wb, "wide-column-no-headings",
          "One extra-wide column of text without printed headings, clipped by the page and viewport", headings=False)
 
+    # #1326: a bordered column extends past the paper's right edge. Its
+    # last cell paints the bottom border despite carrying no value.
+    wb, ws = book()
+    ws.column_dimensions["B"].width = 111
+    outline = Side(style="medium", color="006F62")
+    for row, text in enumerate(("Economic report", "Chapter 1: Overview",
+                                "Figure 1: Economic activity", "Table 1: Government spending"), start=2):
+        cell = ws.cell(row, 2, text)
+        cell.border = Border(left=outline, right=outline, top=outline if row == 2 else None)
+    ws["B2"].fill = PatternFill("solid", fgColor="99C7C2")
+    ws["B6"].border = Border(left=outline, right=outline, bottom=outline)
+    save(wb, "wide-bordered-column", "A wide column with a trailing blank border cell, clipped by the paper", headings=False)
+
     # Reduced from the missing NHS logo in real-nbs-chis-kpi-submission-template
     # (#1337). Keep its twoCellAnchor/editAs=oneCell picture relationship,
     # without the real workbook's print scaling, merges or rich text.

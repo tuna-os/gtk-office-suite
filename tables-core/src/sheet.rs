@@ -2028,8 +2028,7 @@ impl SheetModel {
     }
 
     /// Last row and column holding a value, or `None` for an empty sheet.
-    /// This is the extent LibreOffice prints (and the render lab crops
-    /// our grid to, so both show the same cells).
+    /// Merges and charts also count; empty cell formatting alone doesn't.
     pub fn used_extent(&self) -> Option<(usize, usize)> {
         let mut extent: Option<(usize, usize)> = None;
         let mut grow = |r: usize, c: usize| {
@@ -2050,6 +2049,20 @@ impl SheetModel {
         for chart in &self.charts {
             let (r, c) = self.chart_extent(chart);
             grow(r, c);
+        }
+        extent
+    }
+
+    /// Last painted cell for capture. An otherwise empty cell can still
+    /// draw a fill or close a border around the sheet's contents.
+    pub fn painted_extent(&self) -> Option<(usize, usize)> {
+        let mut extent = self.used_extent();
+        for (r, (styles, borders)) in self.styles.iter().zip(self.borders.iter()).enumerate() {
+            if let Some(c) = styles.iter().zip(borders).rposition(|(style, border)| {
+                style.fill.is_some() || !border.is_none()
+            }) {
+                extent = Some(extent.map_or((r, c), |(er, ec)| (er.max(r), ec.max(c))));
+            }
         }
         extent
     }
@@ -2327,6 +2340,17 @@ mod used_extent_tests {
         assert_eq!(s.selection_block(), (0, 0, 1, 2));
         s.select_cell(5, 5);
         assert_eq!(s.selection_block(), (5, 5, 5, 5));
+    }
+
+    #[test]
+    fn capture_extent_includes_painted_empty_cells_but_not_text_formatting() {
+        let mut s = SheetModel::new("t", 10, 10, 0);
+        s.data[0][0] = "Contents".into();
+        s.borders[2][0].bottom = BorderStyle::Solid;
+        s.styles[0][4].fill = crate::style::Rgb::from_hex("99C7C2");
+        s.styles[9][9].bold = true;
+        assert_eq!(s.painted_extent(), Some((2, 4)));
+        assert_eq!(s.used_extent(), Some((0, 0)));
     }
 
     #[test]
