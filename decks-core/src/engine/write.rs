@@ -964,7 +964,7 @@ fn write_table<W: std::io::Write>(
                 };
                 for (k, e) in edges {
                     let mut ln = BytesStart::new(k);
-                    ln.push_attribute(("w", ((e.width_pt * 12700.0).round() as i64).to_string().as_str()));
+                    ln.push_attribute(("w", ((file_size(e.width_pt) * 12700.0).round() as i64).to_string().as_str()));
                     writer.write_event(Event::Start(ln))?;
                     match e.color {
                         Some(color) => solid(writer, color)?,

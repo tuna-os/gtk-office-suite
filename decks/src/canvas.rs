@@ -1711,11 +1711,11 @@ pub fn draw_table(
         }
         cy += row_h;
     }
-    let width = |pt: f64| (pt * 960.0 / 720.0 * scale).max(1.0);
+    let width = |pt: f64| pt * 960.0 / 720.0 * scale;
     let col_x: Vec<f64> = std::iter::once(x).chain(cols.iter().scan(x, |at, cw| { *at += cw; Some(*at) })).collect();
     let row_y: Vec<f64> = std::iter::once(y).chain(rows.iter().scan(y, |at, rh| { *at += rh; Some(*at) })).collect();
     if let Some(rules) = table.rules() {
-        draw_table_rules(cr, &rules, &col_x, &row_y, &owner, width);
+        draw_table_rules(cr, &rules, &col_x, &row_y, &owner, |pt| width(pt).max(1.0));
     }
     // Each cell's own edges (`a:tcPr/a:lnL` and the like), over the
     // style's rules: a table whose every cell states a black 1 pt box was
@@ -1733,7 +1733,7 @@ pub fn draw_table(
                 let Some(decks_core::engine::table::CellEdge { color: Some(color), width_pt }) = edge else { continue };
                 let (er, eg, eb) = color.to_f64();
                 cr.set_source_rgb(er, eg, eb);
-                cr.set_line_width(width(*width_pt));
+                cr.set_line_width(width(*width_pt).max(0.0));
                 cr.move_to(from.0, from.1);
                 cr.line_to(to.0, to.1);
                 cr.stroke().unwrap();
@@ -1879,6 +1879,31 @@ mod table_tests {
         // 20 units.
         let lowest = (0..200).rev().find(|&y| data[y * stride + 10 * 4 + 3] > 0).unwrap();
         assert!(lowest > 45, "the rule ends at y = {lowest}");
+    }
+
+    #[test]
+    fn an_explicit_cell_edge_can_be_thinner_than_a_canvas_pixel() {
+        use decks_core::engine::{shape::Color, table::CellEdge};
+
+        let edge = CellEdge { color: Some(Color(0, 0, 0)), width_pt: 0.375 };
+        let cell = TableCell { edges: [Some(edge), None, None, None], ..Default::default() };
+        let table = TableData {
+            col_widths: vec![60.0],
+            row_heights: vec![40.0],
+            rows: vec![vec![cell]],
+            style_id: Some("{2D5ABB26-0587-4C30-8999-92F81FD0307C}".into()),
+            ..Default::default()
+        };
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 80, 60).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            let font = pango::FontDescription::from_string("Sans 8");
+            super::draw_table(&cr, &table, (10.5, 10.0, 60.0, 40.0), 1.0, &font);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let alpha = (u32::from_ne_bytes(data[30 * stride + 40..30 * stride + 44].try_into().unwrap()) >> 24) as u8;
+        assert!((120..=136).contains(&alpha), "half-pixel border coverage: {alpha}");
     }
 }
 

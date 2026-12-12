@@ -820,8 +820,8 @@ pub(crate) fn table_style_bold(xml: &str) -> std::collections::HashMap<String, (
 /// A cell edge (`a:lnL` and the like): a line in its colour and width
 /// (EMU, default 12700, 1 pt), or an explicit no-line. An edge stating
 /// neither is the style's, `None`.
-fn cell_edge(ln: &Node, theme: &Theme) -> Option<super::table::CellEdge> {
-    let width_pt = ln.attr("w").and_then(crate::engine::file_number).unwrap_or(12700.0) / 12700.0;
+fn cell_edge(ln: &Node, theme: &Theme, scale: super::SlideScale) -> Option<super::table::CellEdge> {
+    let width_pt = ln.attr("w").and_then(crate::engine::file_number).unwrap_or(12700.0) / 12700.0 * scale.text_factor();
     if ln.child("a:noFill").is_some() {
         return Some(super::table::CellEdge { color: None, width_pt });
     }
@@ -889,7 +889,7 @@ pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::H
                                     .and_then(super::text_body::Anchor::from_drawingml)
                                     .unwrap_or_default(),
                                 no_fill: tc.child("a:tcPr").is_some_and(|p| p.child("a:noFill").is_some()),
-                                edges: ["a:lnL", "a:lnR", "a:lnT", "a:lnB"].map(|k| tc.child("a:tcPr").and_then(|p| p.child(k)).and_then(|ln| cell_edge(ln, theme))),
+                                edges: ["a:lnL", "a:lnR", "a:lnT", "a:lnB"].map(|k| tc.child("a:tcPr").and_then(|p| p.child(k)).and_then(|ln| cell_edge(ln, theme, scale))),
                                 margins: tc.child("a:tcPr").filter(|p| ["marL", "marT", "marR", "marB"].iter().any(|k| p.attr(k).is_some())).map(|p| {
                                     let m = |k: &str, d: f64| p.attr(k).and_then(crate::engine::file_number).unwrap_or(d);
                                     (m("marL", 91440.0), m("marT", 45720.0), m("marR", 91440.0), m("marB", 45720.0))
@@ -1222,6 +1222,11 @@ mod tests {
         assert_eq!(cell.edges, [Some(line), Some(line), None, Some(CellEdge { color: None, width_pt: 0.5 })]);
         assert!(cell.no_fill);
         assert_eq!(t[0].table.cell_paint(0, 0).fill, None, "the band doesn't paint a cell that states no fill");
+
+        let scale = super::super::SlideScale::from_emu(18_288_000.0, 10_287_000.0);
+        let wide = frame_tables(&xml, &theme(THEME_2007), &Default::default(), scale);
+        let line = CellEdge { width_pt: 0.25, ..line };
+        assert_eq!(wide[0].table.rows[0][0].edges, [Some(line), Some(line), None, Some(CellEdge { color: None, ..line })]);
     }
 
     #[test]
