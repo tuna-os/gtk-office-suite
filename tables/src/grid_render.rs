@@ -495,6 +495,14 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             };
             let text = sheet.formats[r][c].format(sheet.cell(r, c));
             let layout = cell_layout(&cr, sheet, r, c, &text, width, None);
+            // One line in a font no larger than the sheet's default already
+            // sits in a row at the default height, and Calc leaves the row
+            // as it is: Arial 11 rows under openpyxl's Calibri 11 default
+            // are 20 px in Calc, where the grown row's padding made them 23
+            // (tables/unheaded-bordered-musts, #1939).
+            if !fit && layout.line_count() <= 1 && !style.font_size.is_some_and(|s| s > sheet.default_font_size) {
+                continue;
+            }
             // A row at the sheet's own default grows by the grown row's
             // padding only for text that wraps onto more lines: that
             // padding would make every one-line row taller than Calc draws
@@ -1162,6 +1170,27 @@ mod tests {
             "a 20 pt line grows the row: {}",
             sheet.row_heights[0]
         );
+    }
+
+    /// A row at the built-in default holding one line in a font no larger
+    /// than the sheet's default (Arial 11 under a Calibri 11 default) keeps
+    /// its height, as in Calc (tables/unheaded-bordered-musts, #1939); a
+    /// wrapped cell that runs onto more lines still grows its row.
+    #[test]
+    fn a_row_at_the_built_in_default_keeps_one_default_size_line() {
+        let mut sheet = SheetModel::new("S", 2, 1, 0);
+        sheet.set_col_width(0, 60.0);
+        sheet.default_font_size = 11.0;
+        sheet.data[0][0] = "2.3".into();
+        sheet.styles[0][0].font_family = Some("Arial".into());
+        sheet.styles[0][0].font_size = Some(11.0);
+        sheet.data[1][0] = "Ensure decisions about executive pay follow a robust evidence-based process".into();
+        sheet.styles[1][0].font_size = Some(11.0);
+        sheet.styles[1][0].wrap = true;
+        sheet.grow_rows.extend([0, 1]);
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], tables_core::sheet::ROW_HEIGHT, "one 11 pt line");
+        assert!(sheet.row_heights[1] > 40.0, "wrapped lines still grow: {}", sheet.row_heights[1]);
     }
 
     /// A row at the sheet's own default height (xlsx `defaultRowHeight`, no
