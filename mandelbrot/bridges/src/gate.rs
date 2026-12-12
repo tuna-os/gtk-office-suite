@@ -731,9 +731,9 @@ mod tests {
         }))
         .unwrap();
         let g = Some(&f);
-        assert!(
-            g.unsupported_formatting("<strong>a</strong><em>b</em>")
-                .is_empty()
+        assert_eq!(
+            g.unsupported_formatting("<strong>a</strong><em>b</em>"),
+            Vec::<&str>::new()
         );
         assert_eq!(
             g.unsupported_formatting("<strong>a</strong><pre><code>c</code></pre><u>u</u>"),
@@ -742,8 +742,11 @@ mod tests {
 
         // No formatting list, or no features: nothing is dropped.
         let silent: RoomFeatures = serde_json::from_value(json!({"reply": 2})).unwrap();
-        assert!(Some(&silent).unsupported_formatting("<u>u</u>").is_empty());
+        assert_eq!(
+            Some(&silent).unsupported_formatting("<u>u</u>"),
+            Vec::<&str>::new()
+        );
         let none: Option<&RoomFeatures> = None;
-        assert!(none.unsupported_formatting("<u>u</u>").is_empty());
+        assert_eq!(none.unsupported_formatting("<u>u</u>"), Vec::<&str>::new());
     }
 }
