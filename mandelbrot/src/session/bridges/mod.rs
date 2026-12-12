@@ -41,6 +41,10 @@ pub(crate) struct BridgeConfig {
     /// Base URL of the bridge's provisioning API.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provisioning_url: Option<String>,
+    /// Whether the user chose to send this bridge their access token,
+    /// for a bridge that can't check `OpenID` tokens.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub access_token: bool,
 }
 
 /// The content of [`CONFIG_EVENT_TYPE`].
@@ -423,23 +427,38 @@ impl BridgeManager {
         }
         let url = bridge.provisioning_url()?;
 
-        // A bridge on the homeserver's own host gets the access token, which
-        // that host already sees; this also works when the homeserver isn't
-        // reachable over federation (LAN-only servers), where OpenID tokens
-        // can't be checked. Any other host only ever gets OpenID tokens.
+        // A bridge at the homeserver's own address (behind its reverse
+        // proxy) gets the access token, which that address already sees. So
+        // does a bridge the user chose to trust with it, for a homeserver
+        // the bridge can't reach over federation (a LAN-only one), where
+        // OpenID tokens can't be checked. Any other bridge, including another
+        // port on the homeserver's host, only ever gets OpenID tokens.
         let client = session.client();
-        if ProvisioningClient::is_same_host(&url, &client.homeserver())
-            && let Some(access_token) = client.access_token()
-        {
-            return ProvisioningClient::same_host(
-                http_client(),
-                &url,
-                &client.homeserver(),
-                session.user_id(),
-                access_token,
-            )
-            .inspect_err(|error| warn!("Could not set up the bridge client: {error}"))
-            .ok();
+        if let Some(access_token) = client.access_token() {
+            let access_token_client =
+                if ProvisioningClient::is_same_origin(&url, &client.homeserver()) {
+                    Some(ProvisioningClient::same_origin(
+                        http_client(),
+                        &url,
+                        &client.homeserver(),
+                        session.user_id(),
+                        access_token,
+                    ))
+                } else if self.trusts_with_access_token(bridge.bot_id()) {
+                    Some(ProvisioningClient::with_access_token(
+                        http_client(),
+                        &url,
+                        session.user_id(),
+                        access_token,
+                    ))
+                } else {
+                    None
+                };
+            if let Some(result) = access_token_client {
+                return result
+                    .inspect_err(|error| warn!("Could not set up the bridge client: {error}"))
+                    .ok();
+            }
         }
 
         let token = match self.openid_token().await {
@@ -512,12 +531,25 @@ impl BridgeManager {
         }
     }
 
-    /// Set (or clear) the provisioning URL of the bridge with `bot_id`,
-    /// saving it to account data. The URL is validated first.
+    /// Whether the user chose to send the bridge with `bot_id` their access
+    /// token.
+    pub(crate) fn trusts_with_access_token(&self, bot_id: &UserId) -> bool {
+        self.imp()
+            .config
+            .borrow()
+            .bridges
+            .get(bot_id)
+            .is_some_and(|config| config.access_token)
+    }
+
+    /// Set (or clear) the provisioning URL of the bridge with `bot_id`, and
+    /// whether to send it the access token, saving both to account data. The
+    /// URL is validated first.
     pub(crate) async fn configure(
         &self,
         bot_id: &UserId,
         provisioning_url: Option<&str>,
+        access_token: bool,
     ) -> Result<(), String> {
         let Some(session) = self.session() else {
             return Err(String::new());
@@ -532,12 +564,10 @@ impl BridgeManager {
         };
 
         let mut config = self.load_config().await;
-        config
-            .bridges
-            .entry(bot_id.to_owned())
-            .or_default()
-            .provisioning_url
-            .clone_from(&url);
+        let entry = config.bridges.entry(bot_id.to_owned()).or_default();
+        entry.provisioning_url.clone_from(&url);
+        // Without an address there is nothing to send the token to.
+        entry.access_token = access_token && url.is_some();
         let raw: Raw<AnyGlobalAccountDataEventContent> = Raw::new(&config)
             .map_err(|e| e.to_string())?
             .cast_unchecked();

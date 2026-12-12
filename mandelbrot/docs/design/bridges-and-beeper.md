@@ -36,7 +36,9 @@ here appears.
   driven by talking to its bot. Native UI is an upgrade, never a replacement.
 * **P3. No access-token sprawl.** The bridgev2 provisioning API accepts Matrix
   OpenID tokens (`Authorization: Bearer openid:<token>`, verified by the
-  bridge over federation). Mandelbrot sends those, never the access token.
+  bridge over federation). Mandelbrot sends those. The access token goes only
+  to the homeserver's own origin (same scheme, host and port), or to one bridge
+  the user explicitly marked as trusted in its settings (#2586).
 * **P4. Protocol logic is GTK-free.** Wire types and HTTP clients live in the
   `mandelbrot-bridges` crate (`bridges/`), like `matrixrtc/`: unit-tested on
   the host, no GTK, no matrix-sdk `Client`. The app injects the HTTP client
@@ -179,7 +181,10 @@ IDs are referenced by the epic's child issues.
 * **R9 endpoint config + auth.** Per-bridge provisioning URL in account data
   `org.tunaos.mandelbrot.bridges` (`{bridges: {<bot mxid>: {provisioning_url}}}`),
   validated (https or loopback, no credentials). Requests use a fresh OpenID
-  token (`openid:` scheme), cached until expiry. Never the access token.
+  token (`openid:` scheme), cached until expiry. The access token is sent only
+  when the endpoint has the homeserver's exact origin, or when the user turned
+  on "Send My Account Token" for that bridge (`access_token: true` in its
+  account-data entry; off by default).
   Shared-secret auth is out of scope.
 * **R10 login wizard.** AdwDialog + NavigationView: flow picker → steps.
   `user_input` → entry/password/combo rows with patterns, optional, defaults;
