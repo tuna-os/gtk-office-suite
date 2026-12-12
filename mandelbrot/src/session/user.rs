@@ -1,4 +1,5 @@
 use gtk::{glib, glib::clone, prelude::*, subclass::prelude::*};
+use mandelbrot_bridges::ghost::GhostProfile;
 use matrix_sdk::encryption::identities::UserIdentity;
 use ruma::{
     MatrixToUri, OwnedMxcUri, OwnedUserId,
@@ -59,6 +60,16 @@ mod imp {
         #[property(get)]
         is_ignored: Cell<bool>,
         ignored_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// How the remote network identifies this user, if a bridge says so
+        /// in their profile (`com.beeper.bridge.identifiers`), one per line.
+        #[property(get)]
+        bridge_identifiers: RefCell<String>,
+        /// Whether a bridge says in their profile that this user is a bot, of
+        /// the bridge or of the remote network.
+        #[property(get)]
+        is_bridge_bot: Cell<bool>,
+        /// Whether the bridge fields of the profile were requested.
+        pub(super) bridge_profile_requested: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -107,6 +118,19 @@ mod imp {
         /// The current session.
         fn session(&self) -> &Session {
             self.session.get().expect("session should be initialized")
+        }
+
+        /// Set what a bridge says about this user in their profile.
+        pub(super) fn set_ghost_profile(&self, ghost: &GhostProfile) {
+            let identifiers = ghost.display_identifiers().join("\n");
+            if *self.bridge_identifiers.borrow() != identifiers {
+                self.bridge_identifiers.replace(identifiers);
+                self.obj().notify_bridge_identifiers();
+            }
+            if self.is_bridge_bot.get() != ghost.is_bot() {
+                self.is_bridge_bot.set(ghost.is_bot());
+                self.obj().notify_is_bridge_bot();
+            }
         }
 
         /// Set the ID of this user.
@@ -232,6 +256,33 @@ impl User {
 
         obj.imp().set_user_id(user_id);
         obj
+    }
+
+    /// Request the bridge fields of this user's profile, once, without
+    /// touching the name and avatar: a room member's come from the room.
+    pub(crate) fn load_bridge_profile(&self) {
+        let imp = self.imp();
+        if imp.bridge_profile_requested.replace(true) || self.is_own_user() {
+            return;
+        }
+        let client = self.session().client();
+        let user_id = self.user_id().clone();
+        let handle =
+            spawn_tokio!(async move { client.account().fetch_user_profile_of(&user_id).await });
+        spawn!(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            async move {
+                match handle.await.expect("task was not aborted") {
+                    Ok(response) => obj
+                        .imp()
+                        .set_ghost_profile(&GhostProfile::from_fields(|key| response.get(key))),
+                    Err(error) => {
+                        debug!(user_id = %obj.user_id(), "Could not load the bridge profile: {error}");
+                    }
+                }
+            }
+        ));
     }
 
     /// Get the cryptographic identity (aka cross-signing identity) of this
@@ -407,6 +458,10 @@ pub trait UserExt: IsA<User> {
                         error!(%user_id, "Could not deserialize user avatar URL: {error}");
                     }
                 }
+
+                user.imp()
+                    .set_ghost_profile(&GhostProfile::from_fields(|key| response.get(key)));
+                user.imp().bridge_profile_requested.set(true);
 
                 Ok(())
             }

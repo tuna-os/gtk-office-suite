@@ -1,0 +1,1 @@
+- Mandelbrot: a bridged user's page shows how their network identifies them, such as a phone number, from the `com.beeper.bridge.*` fields bridges put in ghost profiles, and the user model knows when a bridge marks a user as a bot (#2926).
