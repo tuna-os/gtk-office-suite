@@ -44,6 +44,12 @@ jobs:
       # GTK and Xvfb share memory through /dev/shm; the container default
       # of 64MB makes rendering fail in ways that look like app bugs.
       options: --shm-size=1g
+    # A container job's steps default to `sh -e {0}`; keep the runner's
+    # `bash -e {0}`, which the steps below were written for (the ledger step
+    # uses arrays and `[[ ]]`).
+    defaults:
+      run:
+        shell: bash -e {0}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
