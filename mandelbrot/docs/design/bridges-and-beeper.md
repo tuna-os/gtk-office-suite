@@ -319,10 +319,73 @@ assuming they still reproduce unchanged.
 | Stopped self-hosted bridges | A stopped `sh-*` bridge answers 410 `COM.BEEPER.BRIDGE_UNAVAILABLE` or times out, which used to hold up the Bridges page. | Fixed in #2618: parallel queries with a timeout and "The bridge is not running". |
 | Bridge list with classic sync | The list arrived too late on classic sync. | Fixed in #2618. |
 | Startup rate limiting | The first pass found 18 × 429 and 9 failed timeline loads from background timeline preloads. | Fixed in 0267562d: one background preload at a time. Measured on the same account: 0 rate-limit errors and 0 failed loads over the first two minutes. |
-| Fully-read marker | `com.beeper.msc4446` suggests Beeper lets the fully-read marker move backward. Mandelbrot's current room-level unread flag is a different thing. | #2856: investigate "mark unread from here". |
+| Fully-read marker | `com.beeper.msc4446` lets the `m.fully_read` marker move backward when `com.beeper.allow_backward: true` is sent, keeping `m.read`/`m.read.private` monotonic; blocked in `matrix-sdk` 0.20 / `matrix-sdk-ui` 0.20 / `ruma` 0.18 (see §8.1). | #2856: SDK limitation documented; live Beeper client capture still to verify on an account once SDK support lands. |
 
 A public, unauthenticated re-check of `/_matrix/client/versions` on
-2026-12-10 still showed `org.matrix.simplified_msc3575`,
+2026-12-12 still showed `org.matrix.simplified_msc3575`,
 `com.beeper.msc4169` and `com.beeper.msc4446` advertised. The
 signed-in feature set can differ, so this is only evidence about the
 anonymous response, not a replacement for the live checks above.
+
+### 8.1 Moving the fully-read marker backward (MSC4446, #2856)
+
+[MSC4446][msc4446] ([rendered proposal][msc4446-rendered], open) adds
+an optional boolean `allow_backward` (unstable prefix
+`com.beeper.allow_backward`) to the JSON request body of both
+`POST /_matrix/client/v3/rooms/{roomId}/read_markers` and
+`POST /_matrix/client/v3/rooms/{roomId}/receipt/m.fully_read/{eventId}`.
+Only `m.fully_read` (room account data) is allowed to move backward;
+`m.read` and `m.read.private` stay monotonic, and passing
+`com.beeper.allow_backward: true` to `/receipt/{receiptType}/{eventId}`
+for any other receipt type returns `400 M_INVALID_PARAM`. Both
+`beeper/synapse` (`synapse/rest/client/read_marker.py`,
+`synapse/rest/client/receipts.py`) and `mautrix/go` (`requests.go`:
+`ReqSetReadMarkers`, `ReqSendReceipt`, `ReqSetBeeperInboxState`)
+implement `com.beeper.allow_backward`.
+
+Mandelbrot cannot currently implement "mark unread from here" because the
+pinned Matrix stack (`matrix-sdk` 0.20.0, `matrix-sdk-ui` 0.20.0,
+`ruma-client-api` 0.26.0) blocks moving `m.fully_read` backward on both
+the send path and the timeline model:
+
+1. **Timeline receipt gating (`matrix-sdk-ui`)**: `Room::send_receipt`
+   (`mandelbrot/src/session/room/mod.rs`) delegates to
+   `Timeline::send_single_receipt`, whose
+   `TimelineController::should_send_receipt` compares the target event
+   against `load_fully_read_marker()` via
+   `TimelineMetadata::compare_events_positions`. Any
+   `ReceiptType::FullyRead` not strictly `RelativePosition::After` the
+   current marker returns `SendReceiptDecision::DoNotSend`, clears
+   `set_unread_flag(false)`, and sends no request.
+2. **Missing request parameter (`ruma` / `matrix-sdk`)**:
+   `Room::send_single_receipt` and `Room::send_multiple_receipts` omit
+   `should_send_receipt`, but `ruma-client-api`
+   (`read_marker::set_read_marker::v3::Request`,
+   `receipt::create_receipt::v3::Request`) and `matrix-sdk` expose no
+   `com.beeper.allow_backward` / `allow_backward` field — without which
+   `beeper/synapse` defaults `allow_backward` to `false` and silently
+   drops backward `m.fully_read` updates — and both `Room` methods
+   unconditionally call `set_unread_flag(false)` on unthreaded receipts.
+3. **Timeline UI marker monotonicity (`matrix-sdk-ui`)**: Even if a
+   client bypassed the SDK with a raw HTTP request carrying
+   `com.beeper.allow_backward: true`, `/sync` delivers the updated
+   `m.fully_read` account data to `TimelineMetadata::update_read_marker`,
+   which refuses to move an existing `VirtualTimelineItem::ReadMarker`
+   backward (`if from >= to { return; }`, asserted by
+   `test_update_read_marker` in `matrix-sdk-ui`). In addition,
+   Mandelbrot's `Timeline::has_unread_messages` derives room unread state
+   from `m.marked_unread` and `m.read`/`m.read.private` rather than
+   `m.fully_read`, and `RoomHistory::update_read_marker` automatically
+   advances `ReceiptType::FullyRead` while a room is active.
+
+**Upstream status:** [MSC4446][msc4446] remains open; neither
+`ruma/ruma` nor `matrix-org/matrix-rust-sdk` has an open PR or issue for
+`com.beeper.allow_backward` / `allow_backward` or backward
+`VirtualTimelineItem::ReadMarker` updates as of 2026-12-12. Capturing a
+live Beeper client's "mark unread from here" traffic on a test account
+(to confirm whether it also toggles `inbox_state` / `m.marked_unread`)
+was not run without test account credentials and stays open for when
+upstream SDK support lands.
+
+[msc4446]: https://github.com/matrix-org/matrix-spec-proposals/pull/4446
+[msc4446-rendered]: https://github.com/beeper/matrix-spec-proposals/blob/move-fully-read-backward/proposals/4446-move-fully-read-backwards.md
