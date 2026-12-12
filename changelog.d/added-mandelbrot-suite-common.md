@@ -1,0 +1,1 @@
+- Mandelbrot: About now shows the suite’s dialog, with a filled-in problem report, and the main menu’s Toggle Dark Mode is remembered across restarts, as in Letters, Tables and Decks. Mandelbrot also installs the suite’s shared settings (#2848).

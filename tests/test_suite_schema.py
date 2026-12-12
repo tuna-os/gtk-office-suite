@@ -42,6 +42,19 @@ class SuiteSchema(unittest.TestCase):
             with open(os.path.join(FLATPAK, f"org.tunaos.{app}.json")) as f:
                 json.load(f)
 
+    def test_mandelbrot_installs_an_identical_copy(self):
+        """Mandelbrot builds from mandelbrot/ with meson, so it ships its own
+        copy of the schema (#2848). It must stay byte-for-byte the suite's:
+        the apps share the dconf path, so one schema must mean one set of keys."""
+        copy = os.path.join(ROOT, "mandelbrot", "data", "org.tunaos.suite.gschema.xml")
+        with open(SCHEMA, "rb") as source, open(copy, "rb") as mandelbrot:
+            self.assertEqual(
+                mandelbrot.read(), source.read(),
+                "mandelbrot/data/org.tunaos.suite.gschema.xml differs; copy "
+                "flatpak/org.tunaos.suite.gschema.xml over it")
+        with open(os.path.join(ROOT, "mandelbrot", "data", "meson.build")) as f:
+            self.assertIn("'org.tunaos.suite.gschema.xml'", f.read())
+
 
 if __name__ == "__main__":
     unittest.main()

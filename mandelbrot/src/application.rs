@@ -26,9 +26,6 @@ pub(crate) const APP_NAME: &str = "Mandelbrot";
 /// homeservers show, and Fractal's tracker is not where Mandelbrot's bugs go.
 pub(crate) const APP_HOMEPAGE_URL: &str =
     "https://github.com/tuna-os/gtk-office-suite/tree/main/mandelbrot";
-/// Where Mandelbrot's bugs are reported: the suite's tracker.
-pub(crate) const APP_ISSUE_URL: &str =
-    "https://github.com/tuna-os/gtk-office-suite/issues/new?template=bug_report.yml";
 
 mod imp {
     use std::cell::Cell;
@@ -73,6 +70,11 @@ mod imp {
             // Initialize actions and accelerators.
             self.set_up_gactions();
             self.set_up_accels();
+
+            // The suite's Toggle Dark Mode and the style it chose, saved in
+            // our `style` setting and restored at startup (suite-common,
+            // #2848). It hooks `startup`, so it is installed before it.
+            suite_common::install_style_action(self.obj().upcast_ref(), config::APP_ID);
 
             // Listen to errors in the session list.
             self.session_list.connect_error_notify(clone!(
@@ -423,32 +425,30 @@ mod imp {
         }
 
         /// Show the dialog with information about the application.
+        ///
+        /// The suite's About (suite-common, #2848): name, summary, developer
+        /// and version from our metainfo, and a problem report filled in with
+        /// the app and system, as in Letters, Tables and Decks. Mandelbrot
+        /// adds its own homepage and Fractal's credits.
         fn show_about_dialog(&self) {
-            let dialog = adw::AboutDialog::builder()
-                .application_name(APP_NAME)
-                .application_icon(config::APP_ID)
-                .developer_name(gettext("TunaOS"))
-                .license_type(gtk::License::Gpl30)
-                .website(APP_HOMEPAGE_URL)
-                .issue_url(APP_ISSUE_URL)
-                .support_url("https://matrix.to/#/#fractal:gnome.org")
-                .version(config::VERSION)
-                .copyright(gettext("© The Fractal Team and Mandelbrot contributors"))
-                .developers([
-                    "Alejandro Domínguez",
-                    "Alexandre Franke",
-                    "Bilal Elmoussaoui",
-                    "Christopher Davis",
-                    "Daniel García Moreno",
-                    "Eisha Chen-yen-su",
-                    "Jordan Petridis",
-                    "Julian Sparber",
-                    "Kévin Commaille",
-                    "Saurav Sachidanand",
-                ])
-                .designers(["Tobias Bernard"])
-                .translator_credits(gettext("translator-credits"))
-                .build();
+            let dialog = suite_common::about::dialog(config::APP_ID);
+            dialog.set_website(APP_HOMEPAGE_URL);
+            dialog.set_support_url("https://matrix.to/#/#fractal:gnome.org");
+            dialog.set_copyright(&gettext("© The Fractal Team and Mandelbrot contributors"));
+            dialog.set_developers(&[
+                "Alejandro Domínguez",
+                "Alexandre Franke",
+                "Bilal Elmoussaoui",
+                "Christopher Davis",
+                "Daniel García Moreno",
+                "Eisha Chen-yen-su",
+                "Jordan Petridis",
+                "Julian Sparber",
+                "Kévin Commaille",
+                "Saurav Sachidanand",
+            ]);
+            dialog.set_designers(&["Tobias Bernard"]);
+            dialog.set_translator_credits(&gettext("translator-credits"));
 
             // This can't be added via the builder
             dialog.add_credit_section(Some(&gettext("Name by")), &["Regina Bíró"]);
