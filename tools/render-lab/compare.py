@@ -60,6 +60,7 @@ from compare_ocr import (  # noqa: F401  (re-exported: tests and export_compare 
     LOST_LINE_MIN_WORDS,
     PX_TO_PT,
     blank_rules,
+    invert_dark_fill,
     is_printed,
     join_matches,
     mark_printed,
