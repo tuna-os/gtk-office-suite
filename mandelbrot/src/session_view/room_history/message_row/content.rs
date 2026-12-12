@@ -213,24 +213,29 @@ impl MessageContent {
                     let replied_to_detect_at_room = replied_to_event.content.can_contain_at_room()
                         && replied_to_sender.can_notify_room();
 
+                    // The embedded event has no raw content to read the
+                    // profile from: use the loaded timeline event, if any.
+                    let quoted_event = event.reply_to_id().and_then(|id| {
+                        event
+                            .timeline()
+                            .event_by_identifier(&TimelineEventItemId::EventId(id))
+                    });
+
                     let reply = MessageReply::new();
                     reply.set_show_related_content_header(
                         replied_to_event.content.can_show_header(),
                     );
-                    reply.set_related_content_sender(replied_to_sender.upcast_ref());
+                    reply.set_related_content_sender(
+                        replied_to_sender.upcast_ref(),
+                        quoted_event
+                            .as_ref()
+                            .and_then(Event::per_message_name)
+                            .as_deref(),
+                    );
                     // The quote of a relayed message shows the relayed name as
                     // its sender too, so its fallback prefix goes as well.
-                    // The embedded event has no raw content to read the
-                    // profile from: use the loaded timeline event, if any.
                     PROFILE_FALLBACK.replace(
-                        event
-                            .reply_to_id()
-                            .and_then(|id| {
-                                event
-                                    .timeline()
-                                    .event_by_identifier(&TimelineEventItemId::EventId(id))
-                            })
-                            .and_then(|quoted| quoted.per_message_fallback_name()),
+                        quoted_event.and_then(|quoted| quoted.per_message_fallback_name()),
                     );
                     reply.related_content().build_content(
                         replied_to_event.content,
@@ -380,24 +385,12 @@ trait MessageContentContainer: ChildPropertyExt {
     /// since that name is shown as the sender.
     fn without_profile_fallback(
         &self,
-        formatted: &Option<FormattedBody>,
+        formatted: Option<&FormattedBody>,
         body: &str,
     ) -> (Option<FormattedBody>, String) {
-        let Some(name) = PROFILE_FALLBACK.with_borrow(Clone::clone) else {
-            return (formatted.clone(), body.to_owned());
-        };
-        let (body, html) = mandelbrot_bridges::room::strip_profile_fallback(
-            &name,
-            body,
-            formatted.as_ref().map(|f| f.body.as_str()),
-        );
-        let formatted = formatted.clone().map(|mut f| {
-            if let Some(html) = html {
-                f.body = html;
-            }
-            f
-        });
-        (formatted, body)
+        PROFILE_FALLBACK.with_borrow(|name| {
+            strip_profile_fallback_from_body(name.as_deref(), formatted, body)
+        })
     }
 
     fn build_message_content(
@@ -440,14 +433,8 @@ trait MessageContentContainer: ChildPropertyExt {
             MessageType::Notice(message) => {
                 let child = self.child_or_default::<MessageText>();
                 let (formatted, body) =
-                    self.without_profile_fallback(&message.formatted, &message.body);
-                child.with_markup(
-                    formatted,
-                    body,
-                    &room,
-                    format,
-                    detect_at_room,
-                );
+                    self.without_profile_fallback(message.formatted.as_ref(), &message.body);
+                child.with_markup(formatted, body, &room, format, detect_at_room);
             }
             MessageType::ServerNotice(message) => {
                 let child = self.child_or_default::<MessageInfo>();
@@ -456,14 +443,8 @@ trait MessageContentContainer: ChildPropertyExt {
             MessageType::Text(message) => {
                 let child = self.child_or_default::<MessageText>();
                 let (formatted, body) =
-                    self.without_profile_fallback(&message.formatted, &message.body);
-                child.with_markup(
-                    formatted,
-                    body,
-                    &room,
-                    format,
-                    detect_at_room,
-                );
+                    self.without_profile_fallback(message.formatted.as_ref(), &message.body);
+                child.with_markup(formatted, body, &room, format, detect_at_room);
             }
             msgtype => {
                 warn!("Event not supported: {msgtype:?}");
@@ -542,3 +523,46 @@ trait MessageContentContainer: ChildPropertyExt {
 impl<W> MessageContentContainer for W where W: IsABin {}
 
 impl MessageContentContainer for MessageCaption {}
+
+/// Remove the per-message profile `"Name: "` fallback prefix from a message's
+/// `body` and optional `formatted` body when `fallback_name` is `Some`.
+fn strip_profile_fallback_from_body(
+    fallback_name: Option<&str>,
+    formatted: Option<&FormattedBody>,
+    body: &str,
+) -> (Option<FormattedBody>, String) {
+    let Some(name) = fallback_name else {
+        return (formatted.cloned(), body.to_owned());
+    };
+    let (body, html) = mandelbrot_bridges::room::strip_profile_fallback(
+        name,
+        body,
+        formatted.map(|f| f.body.as_str()),
+    );
+    let formatted = formatted.cloned().map(|mut f| {
+        if let Some(html) = html {
+            f.body = html;
+        }
+        f
+    });
+    (formatted, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_fallback_for_relayed_quote() {
+        let formatted = FormattedBody::html("<strong data-mx-profile-fallback>Ann: </strong>hello");
+        let (stripped_fmt, stripped_body) =
+            strip_profile_fallback_from_body(Some("Ann"), Some(&formatted), "Ann: hello");
+        assert_eq!(stripped_body, "hello");
+        assert_eq!(stripped_fmt.unwrap().body, "hello");
+
+        let (kept_fmt, kept_body) =
+            strip_profile_fallback_from_body(None, Some(&formatted), "Ann: hello");
+        assert_eq!(kept_body, "Ann: hello");
+        assert_eq!(kept_fmt.unwrap().body, formatted.body);
+    }
+}
