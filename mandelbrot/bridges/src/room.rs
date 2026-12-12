@@ -181,7 +181,7 @@ impl BridgeInfo {
     /// A room can carry several (state key per bridge, and the same info under
     /// both event types). The `m.bridge` events win over `uk.half-shot.bridge`;
     /// within a type, the first parseable one in `events` wins, so callers
-    /// should pass events in a stable order. Unparseable events are skipped.
+    /// should pass events in a stable order. Unparsable events are skipped.
     pub fn select<'a>(
         m_bridge: impl IntoIterator<Item = &'a serde_json::Value>,
         half_shot: impl IntoIterator<Item = &'a serde_json::Value>,
