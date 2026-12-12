@@ -17,6 +17,35 @@ const MIN_ANSWERS: usize = 2;
 /// The maximum number of answers of a poll, as defined in MSC3381.
 const MAX_ANSWERS: usize = 20;
 
+/// Limits a bridged network places on a new poll (`com.beeper.room_features`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PollLimits {
+    /// Most answers a poll can have (`poll_max_options`).
+    pub(crate) max_answers: Option<u32>,
+    /// Longest answer in characters (`poll_option_max_length`).
+    pub(crate) max_answer_length: Option<u32>,
+    /// Whether votes can stay hidden while the poll is ongoing
+    /// (`poll_hidden_votes`).
+    pub(crate) hidden_votes: bool,
+    /// Whether two answers can have the same text (`poll_duplicate_options`).
+    pub(crate) duplicate_options: bool,
+    /// Whether the poll must allow selecting multiple answers
+    /// (`poll_multiple_choice_only`).
+    pub(crate) multiple_choice_only: bool,
+}
+
+impl Default for PollLimits {
+    fn default() -> Self {
+        Self {
+            max_answers: None,
+            max_answer_length: None,
+            hidden_votes: true,
+            duplicate_options: true,
+            multiple_choice_only: false,
+        }
+    }
+}
+
 /// The most answers to offer, given the network's limit in a bridged room
 /// (`poll_max_options`, #2629).
 ///
@@ -36,6 +65,44 @@ fn is_too_long(answer: &str, max_length: Option<u32>) -> bool {
     max_length.is_some_and(|max| {
         answer.trim().chars().count() > usize::try_from(max).unwrap_or(usize::MAX)
     })
+}
+
+/// Which entries in `answers` share their trimmed non-empty text with another
+/// entry (`poll_duplicate_options`).
+fn duplicate_answer_flags(answers: &[String]) -> Vec<bool> {
+    let mut counts = std::collections::HashMap::<&str, usize>::new();
+    for answer in answers {
+        let trimmed = answer.trim();
+        if !trimmed.is_empty() {
+            *counts.entry(trimmed).or_default() += 1;
+        }
+    }
+    answers
+        .iter()
+        .map(|answer| {
+            let trimmed = answer.trim();
+            !trimmed.is_empty() && counts.get(trimmed).copied().unwrap_or_default() > 1
+        })
+        .collect()
+}
+
+/// The [`PollKind`] for a new poll given the switch state and network limits.
+fn poll_kind(disclosed: bool, limits: PollLimits) -> PollKind {
+    if disclosed || !limits.hidden_votes {
+        PollKind::Disclosed
+    } else {
+        PollKind::Undisclosed
+    }
+}
+
+/// The `max_selections` for a new poll with `n_answers` answers given the
+/// network limits.
+fn poll_max_selections(n_answers: usize, limits: PollLimits) -> ruma::UInt {
+    if limits.multiple_choice_only {
+        ruma::UInt::new_saturating(u64::try_from(n_answers).unwrap_or(u64::MAX))
+    } else {
+        ruma::uint!(1)
+    }
 }
 
 mod imp {
@@ -59,13 +126,13 @@ mod imp {
         #[template_child]
         add_answer_row: TemplateChild<adw::ButtonRow>,
         #[template_child]
+        disclosed_list: TemplateChild<gtk::ListBox>,
+        #[template_child]
         disclosed_row: TemplateChild<adw::SwitchRow>,
         /// The rows to enter the answers, with their remove buttons.
         answer_rows: RefCell<Vec<(adw::EntryRow, gtk::Button)>>,
-        /// The network's limit on the number of answers, in a bridged room.
-        network_max_answers: Cell<Option<u32>>,
-        /// The network's limit on the length of an answer, in a bridged room.
-        max_answer_length: Cell<Option<u32>>,
+        /// The network's limits on a new poll, in a bridged room.
+        limits: Cell<PollLimits>,
         /// The notifier to send the response.
         notifier: OnceCell<OneshotNotifier<Option<NewUnstablePollStartEventContent>>>,
     }
@@ -117,15 +184,18 @@ mod imp {
         }
 
         /// Apply the network's poll limits, in a bridged room.
-        pub(super) fn set_limits(&self, max_answers: Option<u32>, max_answer_length: Option<u32>) {
-            self.network_max_answers.set(max_answers);
-            self.max_answer_length.set(max_answer_length);
+        pub(super) fn set_limits(&self, limits: PollLimits) {
+            self.limits.set(limits);
+            self.disclosed_list.set_visible(limits.hidden_votes);
+            if !limits.hidden_votes {
+                self.disclosed_row.set_active(true);
+            }
             self.update_answer_rows();
         }
 
         /// The most answers that can be entered.
         fn max_answers(&self) -> usize {
-            answer_limit(self.network_max_answers.get())
+            answer_limit(self.limits.get().max_answers)
         }
 
         /// Add a row to enter an answer.
@@ -217,16 +287,27 @@ mod imp {
                 .collect()
         }
 
-        /// Mark the answers that are too long for the network, and return
-        /// whether there are any.
-        fn mark_too_long_answers(&self) -> bool {
-            let max_length = self.max_answer_length.get();
+        /// Mark the answers that are too long or duplicate for the network, and
+        /// return whether there are any.
+        fn mark_invalid_answers(&self) -> bool {
+            let limits = self.limits.get();
+            let answer_rows = self.answer_rows.borrow();
+            let texts: Vec<String> = answer_rows
+                .iter()
+                .map(|(entry, _)| entry.text().as_str().to_owned())
+                .collect();
+            let duplicates = if limits.duplicate_options {
+                vec![false; texts.len()]
+            } else {
+                duplicate_answer_flags(&texts)
+            };
             let mut any = false;
-            for (entry, _) in self.answer_rows.borrow().iter() {
-                let too_long = is_too_long(&entry.text(), max_length);
-                if too_long {
+            for ((entry, _), (text, is_duplicate)) in
+                answer_rows.iter().zip(texts.iter().zip(duplicates))
+            {
+                if is_too_long(text, limits.max_answer_length) {
                     entry.add_css_class("error");
-                    let max = max_length.unwrap_or_default();
+                    let max = limits.max_answer_length.unwrap_or_default();
                     entry.set_tooltip_text(Some(&ngettext_f(
                         // Translators: Do NOT translate the content between '{' and '}',
                         // this is a variable name.
@@ -235,11 +316,15 @@ mod imp {
                         max,
                         &[("max", &max.to_string())],
                     )));
+                    any = true;
+                } else if is_duplicate {
+                    entry.add_css_class("error");
+                    entry.set_tooltip_text(Some(&gettext("Answers must be unique")));
+                    any = true;
                 } else {
                     entry.remove_css_class("error");
                     entry.set_tooltip_text(None);
                 }
-                any |= too_long;
             }
             any
         }
@@ -247,8 +332,8 @@ mod imp {
         /// Validate the current state of the poll and update the create button.
         #[template_callback]
         fn validate(&self) {
-            let too_long = self.mark_too_long_answers();
-            let is_valid = !too_long
+            let invalid = self.mark_invalid_answers();
+            let is_valid = !invalid
                 && !self.question_entry.text().trim().is_empty()
                 && self.answers().len() >= MIN_ANSWERS;
             self.create_button.set_sensitive(is_valid);
@@ -260,11 +345,14 @@ mod imp {
             let question = self.question_entry.text().trim().to_owned();
             let answers = self.answers();
 
-            let max_length = self.max_answer_length.get();
+            let limits = self.limits.get();
             if question.is_empty()
                 || answers.len() < MIN_ANSWERS
                 || answers.len() > self.max_answers()
-                || answers.iter().any(|answer| is_too_long(answer, max_length))
+                || answers
+                    .iter()
+                    .any(|answer| is_too_long(answer, limits.max_answer_length))
+                || (!limits.duplicate_options && duplicate_answer_flags(&answers).contains(&true))
             {
                 return;
             }
@@ -294,9 +382,8 @@ mod imp {
             };
 
             let mut poll_start = UnstablePollStartContentBlock::new(question, poll_answers);
-            if self.disclosed_row.is_active() {
-                poll_start.kind = PollKind::Disclosed;
-            }
+            poll_start.kind = poll_kind(self.disclosed_row.is_active(), limits);
+            poll_start.max_selections = poll_max_selections(poll_start.answers.len(), limits);
 
             let content = NewUnstablePollStartEventContent::plain_text(fallback_text, poll_start);
 
@@ -333,11 +420,9 @@ impl CreatePollDialog {
         glib::Object::new()
     }
 
-    /// Apply the network's poll limits in a bridged room: the most answers
-    /// (`poll_max_options`) and the longest answer, in characters
-    /// (`poll_option_max_length`). `None` means no limit.
-    pub(crate) fn set_limits(&self, max_answers: Option<u32>, max_answer_length: Option<u32>) {
-        self.imp().set_limits(max_answers, max_answer_length);
+    /// Apply the network's poll limits in a bridged room.
+    pub(crate) fn set_limits(&self, limits: PollLimits) {
+        self.imp().set_limits(limits);
     }
 
     /// Present the dialog and wait for the poll created by the user.
@@ -376,5 +461,47 @@ mod tests {
         assert!(is_too_long("fives", Some(4)));
         // Characters, not bytes.
         assert!(!is_too_long("ñañá", Some(4)));
+    }
+
+    #[test]
+    fn duplicate_answers_are_flagged_after_trimming() {
+        let answers = vec![
+            "  Yes ".to_owned(),
+            "No".to_owned(),
+            "Yes".to_owned(),
+            String::new(),
+            "   ".to_owned(),
+        ];
+        assert_eq!(
+            duplicate_answer_flags(&answers),
+            vec![true, false, true, false, false]
+        );
+    }
+
+    #[test]
+    fn poll_kind_respects_hidden_votes_limit() {
+        let unrestricted = PollLimits::default();
+        assert_eq!(poll_kind(false, unrestricted), PollKind::Undisclosed);
+        assert_eq!(poll_kind(true, unrestricted), PollKind::Disclosed);
+
+        let no_hidden_votes = PollLimits {
+            hidden_votes: false,
+            ..Default::default()
+        };
+        assert_eq!(poll_kind(false, no_hidden_votes), PollKind::Disclosed);
+        assert_eq!(poll_kind(true, no_hidden_votes), PollKind::Disclosed);
+    }
+
+    #[test]
+    fn max_selections_follows_multiple_choice_only() {
+        assert_eq!(
+            poll_max_selections(4, PollLimits::default()),
+            ruma::uint!(1)
+        );
+        let multiple_only = PollLimits {
+            multiple_choice_only: true,
+            ..Default::default()
+        };
+        assert_eq!(poll_max_selections(4, multiple_only), ruma::uint!(4));
     }
 }

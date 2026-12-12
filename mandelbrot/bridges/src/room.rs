@@ -375,9 +375,19 @@ pub struct RoomFeatures {
     /// Polls.
     #[serde(default)]
     pub poll: SupportLevel,
+    /// Polls with votes hidden while the poll is ongoing
+    /// (`PollKind::Undisclosed`).
+    #[serde(default)]
+    pub poll_hidden_votes: SupportLevel,
+    /// Polls with duplicate answer text.
+    #[serde(default)]
+    pub poll_duplicate_options: SupportLevel,
     /// Maximum number of answers in a poll (`0` or absent: no limit).
     #[serde(default)]
     pub poll_max_options: Option<u32>,
+    /// Whether polls on this network are always multiple choice.
+    #[serde(default)]
+    pub poll_multiple_choice_only: bool,
     /// Maximum length of a poll answer, in characters (`0` or absent: no
     /// limit).
     #[serde(default)]

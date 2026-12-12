@@ -26,8 +26,10 @@ mod outgoing_content;
 
 pub(crate) use self::composer_state::{ComposerState, MessageEventSource, RelationInfo};
 use self::{
-    attachment_dialog::AttachmentDialog, completion::CompletionPopover,
-    composer_parser::ComposerParser, create_poll_dialog::CreatePollDialog,
+    attachment_dialog::AttachmentDialog,
+    completion::CompletionPopover,
+    composer_parser::ComposerParser,
+    create_poll_dialog::{CreatePollDialog, PollLimits},
     outgoing_content::SendFailure,
 };
 use super::message_row::MessageContent;
@@ -1263,10 +1265,13 @@ mod imp {
             // In a bridged room, keep to what the other network accepts (#2629).
             let features = timeline.room().bridge_features();
             let features = features.as_ref();
-            dialog.set_limits(
-                features.poll_max_options(),
-                features.poll_option_max_length(),
-            );
+            dialog.set_limits(PollLimits {
+                max_answers: features.poll_max_options(),
+                max_answer_length: features.poll_option_max_length(),
+                hidden_votes: features.can_poll_hidden_votes(),
+                duplicate_options: features.allows_poll_duplicate_options(),
+                multiple_choice_only: features.poll_multiple_choice_only(),
+            });
             let Some(content) = dialog.response_future(&*obj).await else {
                 return;
             };
