@@ -169,6 +169,30 @@ pub trait FeatureGate {
     fn unsupported_formatting(&self, html: &str) -> Vec<&'static str>;
 }
 
+/// The mautrix formatting feature of a link with these attributes: a
+/// `matrix.to` link to a user, room or event, or any other link.
+///
+/// The sigil after `#/` may be percent-encoded, as ruma writes it.
+fn matrix_to_link(attrs: &str) -> &'static str {
+    let Some((_, target)) = attrs.split_once("https://matrix.to/#/") else {
+        return "inline_link";
+    };
+    let target = target.split(['"', '\'', ' ']).next().unwrap_or_default();
+    if target.starts_with('@') || target.starts_with("%40") {
+        "user_link"
+    } else if !(target.starts_with('#')
+        || target.starts_with('!')
+        || target.starts_with("%23")
+        || target.starts_with("%21"))
+    {
+        "inline_link"
+    } else if target.contains('$') || target.contains("%24") {
+        "event_link"
+    } else {
+        "room_link"
+    }
+}
+
 /// The mautrix formatting features that the message `html` uses.
 ///
 /// This reads tag names and a few attributes; it is not a full HTML parser,
@@ -226,21 +250,7 @@ pub fn html_formatting(html: &str) -> BTreeSet<&'static str> {
             "sub" => "subscript",
             "table" => "table",
             "details" => "details_summary",
-            "a" => {
-                if attrs.contains("https://matrix.to/#/@") {
-                    "user_link"
-                } else if attrs.contains("https://matrix.to/#/#")
-                    || attrs.contains("https://matrix.to/#/!")
-                {
-                    if attrs.contains('$') {
-                        "event_link"
-                    } else {
-                        "room_link"
-                    }
-                } else {
-                    "inline_link"
-                }
-            }
+            "a" => matrix_to_link(attrs),
             "span" if attrs.contains("data-mx-spoiler") => "spoiler",
             _ => continue,
         };
@@ -686,6 +696,25 @@ mod tests {
             ]
         );
         assert!(html_formatting("plain text").is_empty());
+        // ruma percent-encodes the sigil in matrix.to links.
+        for (link, feature) in [
+            ("https://matrix.to/#/%40alice:example.org", "user_link"),
+            ("https://matrix.to/#/%23room:example.org", "room_link"),
+            ("https://matrix.to/#/%21room:example.org", "room_link"),
+            (
+                "https://matrix.to/#/%21room:example.org/%24event",
+                "event_link",
+            ),
+            ("https://matrix.to/#/#room:example.org", "room_link"),
+            ("https://matrix.to/#/", "inline_link"),
+        ] {
+            let html = format!("<a href=\"{link}\">x</a>");
+            assert_eq!(
+                html_formatting(&html).into_iter().collect::<Vec<_>>(),
+                [feature],
+                "{link}"
+            );
+        }
         // Code inside a block is the block, not inline code.
         assert_eq!(
             html_formatting("<pre><code>x</code></pre>")
