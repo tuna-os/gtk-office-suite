@@ -87,6 +87,23 @@ def decks(img):
         r.font.color.rgb = RGBColor(*rgb)
     save(p, "text-styles", "Three lines: 14pt black, 32pt red, 54pt blue")
 
+    # The July backlog deck (#1382, slide 7) writes the light blue
+    # highlight as a run property, not a text colour or a shape fill.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tf = s.shapes.add_textbox(Inches(1), Inches(2), Inches(11), Inches(2)).text_frame
+    fixed_box(tf)
+    para = tf.paragraphs[0]
+    for text, highlighted in (("Keep ", False), ("this phrase highlighted", True), (" only", False)):
+        run = para.add_run()
+        run.text = text
+        run.font.size = Pt(40)
+        run.font.color.rgb = RGBColor(0, 0, 0)
+        if highlighted:
+            highlight = etree.SubElement(run._r.get_or_add_rPr(), qn("a:highlight"))
+            etree.SubElement(highlight, qn("a:srgbClr"), val="B2E0F1")
+    save(p, "text-run-highlight", "Light blue behind only the middle phrase of a line of black text")
+
     # Line spacing (#2353): Office's themes set text at 90%; a paragraph may
     # set its own. Three wrapped paragraphs at 90%, 100% and 150%, side by
     # side, so each column's lines sit at their own pitch.
