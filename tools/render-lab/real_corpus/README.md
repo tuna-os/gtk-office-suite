@@ -35,8 +35,9 @@ retrieved).
 
 The verdicts ratchet against `../baseline-real.json`, separately from
 the fixtures' `baseline.json`. `.github/workflows/render-real.yml` runs
-the corpus nightly, on demand, and on any PR that changes the corpus or
-the lab driver. On main, each document that is not green has one
+the corpus nightly, on demand, and on every PR for each app the change
+reaches (`real_scope.py`; a draft PR renders only with the `render-ci`
+label). On main, each document that is not green has one
 `render-real` issue (`sync_issues.py --mode real`) that names the
 document, its licence and how to reproduce it, and closes itself when the
 document turns green. Real documents mix many features, so the way to
