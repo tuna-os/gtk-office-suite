@@ -1080,14 +1080,6 @@ mod imp {
                     ));
                 self.direct_member_bridge_bot_handler
                     .replace(Some(handler));
-
-                if self.matrix_room().state() == RoomState::Joined
-                    && let Some(session) = self.session.upgrade()
-                {
-                    session
-                        .bridges()
-                        .check_bridge_bot_profile(member.user_id());
-                }
             }
 
             self.direct_member.replace(member);
@@ -1256,8 +1248,8 @@ mod imp {
         }
 
         /// Whether this is the direct chat with a bridge bot, either from a
-        /// bridge the session knows or from the user's
-        /// `com.beeper.bridge.is_bridge_bot` profile field (#2580).
+        /// bridge the session knows or from the profile of a user that this
+        /// room's bridge owns (#2580).
         fn is_bridge_bot_chat(&self) -> bool {
             let Some(session) = self.session.upgrade() else {
                 return false;
@@ -1265,9 +1257,8 @@ mod imp {
             let bridges = session.bridges();
             bridges.is_management_room(self.matrix_room().room_id())
                 || self.direct_member.borrow().as_ref().is_some_and(|member| {
-                    member.is_bridge_bot()
-                        || bridges.bridge(member.user_id()).is_some()
-                        || bridges.is_profile_bridge_bot(member.user_id())
+                    bridges.bridge(member.user_id()).is_some()
+                        || (self.is_bridge_sender(member.user_id()) && member.is_bridge_bot())
                 })
         }
 

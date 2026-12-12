@@ -1,7 +1,7 @@
 use gtk::{glib, glib::clone, prelude::*, subclass::prelude::*};
-use matrix_sdk::{Client, encryption::identities::UserIdentity};
+use matrix_sdk::encryption::identities::UserIdentity;
 use ruma::{
-    MatrixToUri, OwnedMxcUri, OwnedUserId, UserId,
+    MatrixToUri, OwnedMxcUri, OwnedUserId,
     api::client::profile::{AvatarUrl, DisplayName},
     profile::StaticProfileField,
 };
@@ -473,25 +473,4 @@ struct IsBridgeBotProfileField;
 impl StaticProfileField for IsBridgeBotProfileField {
     type Value = bool;
     const NAME: &'static str = "com.beeper.bridge.is_bridge_bot";
-}
-
-/// Fetch whether the user with the given ID has the
-/// `com.beeper.bridge.is_bridge_bot` profile field set.
-pub(crate) async fn fetch_is_bridge_bot(client: &Client, user_id: &UserId) -> bool {
-    let user_id_clone = user_id.to_owned();
-    let client = client.clone();
-    let handle =
-        spawn_tokio!(async move { client.account().fetch_user_profile_of(&user_id_clone).await });
-
-    match handle.await.expect("task was not aborted") {
-        Ok(response) => response
-            .get_static::<IsBridgeBotProfileField>()
-            .ok()
-            .flatten()
-            .unwrap_or(false),
-        Err(error) => {
-            debug!(%user_id, "Could not fetch user profile for bridge bot check: {error}");
-            false
-        }
-    }
 }
