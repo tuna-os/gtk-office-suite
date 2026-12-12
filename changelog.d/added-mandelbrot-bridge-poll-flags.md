@@ -1,0 +1,1 @@
+- Mandelbrot: in a bridged room, the New Poll dialog also follows the network’s hidden-vote (`poll_hidden_votes`), duplicate-option (`poll_duplicate_options`), and multiple-choice-only (`poll_multiple_choice_only`) flags (#2948).
