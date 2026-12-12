@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 
 use crate::{
-    LocalizedText, Result, endpoint,
+    Error, LocalizedText, Result, endpoint,
     error::decode,
     message::{UnresolvedMedia, ViewLimited},
     state::BridgeState,
@@ -902,13 +902,22 @@ impl ProvisioningClient {
     }
 
     /// Submits a `user_input` or `cookies` step with its field values.
+    ///
+    /// When the step has a `txn_id` and the request gets no response (the
+    /// connection failed, dropped or timed out), it is sent once more with
+    /// the same `txn_id`, so the bridge sees a retry instead of a second
+    /// submission. Without a `txn_id` a resend isn't safe, so it isn't tried.
     pub async fn submit_step(
         &self,
         step: &LoginStep,
         values: &BTreeMap<String, String>,
     ) -> Result<LoginStep> {
         let req = self.step_request(step).json(values);
-        self.send(req).await
+        let retry = step.txn_id.as_ref().and_then(|_| req.try_clone());
+        match (self.send(req).await, retry) {
+            (Err(Error::Http(e)), Some(retry)) if e.status().is_none() => self.send(retry).await,
+            (result, _) => result,
+        }
     }
 
     /// Waits on a `display_and_wait` step until the bridge moves on (the user
