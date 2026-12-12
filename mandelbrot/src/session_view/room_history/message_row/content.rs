@@ -7,7 +7,10 @@ use matrix_sdk_ui::timeline::{
 };
 use ruma::{
     OwnedEventId, OwnedTransactionId,
-    events::room::message::{FormattedBody, MessageType},
+    events::{
+        MessageLikeEventType,
+        room::message::{FormattedBody, MessageType},
+    },
 };
 use tracing::{error, warn};
 
@@ -24,11 +27,16 @@ use super::{
 };
 use crate::{
     components::AudioPlayerMessage,
+    gettext_f,
     prelude::*,
     session::{Event, Member, Room},
     session_view::room_history::message_toolbar::MessageEventSource,
     spawn,
-    utils::matrix::{MediaMessage, MessageCacheKey, utd::UtdAdvice},
+    utils::matrix::{
+        MediaMessage, MessageCacheKey,
+        failed_message::{fallback_body, recover_failed_message},
+        utd::UtdAdvice,
+    },
 };
 
 #[derive(Debug, Default, Hash, Eq, PartialEq, Clone, Copy, glib::Enum)]
@@ -261,14 +269,19 @@ impl MessageContent {
         }
 
         PROFILE_FALLBACK.replace(event.per_message_fallback_name());
-        self.build_content(
-            event.content(),
-            format,
-            &event.sender(),
-            detect_at_room,
-            event.transaction_id(),
-            event.event_id(),
-        );
+        if let TimelineItemContent::FailedToParseMessageLike { event_type, error } = event.content()
+        {
+            self.build_failed_message_content(event, &event_type, &error, format);
+        } else {
+            self.build_content(
+                event.content(),
+                format,
+                &event.sender(),
+                detect_at_room,
+                event.transaction_id(),
+                event.event_id(),
+            );
+        }
         PROFILE_FALLBACK.take();
 
         self.imp().update_visual_media_widget();
@@ -367,12 +380,68 @@ trait MessageContentContainer: ChildPropertyExt {
                     child.set_info(MessageInfoIcon::Warning, &gettext("Unsupported event"));
                 }
             },
+            TimelineItemContent::FailedToParseMessageLike { .. }
+            | TimelineItemContent::FailedToParseState { .. } => {
+                let child = self.child_or_default::<MessageInfo>();
+                child.set_info(
+                    MessageInfoIcon::Warning,
+                    &gettext("This message could not be displayed."),
+                );
+            }
             content => {
                 warn!("Unsupported event content: {content:?}");
                 let child = self.child_or_default::<MessageInfo>();
                 child.set_info(MessageInfoIcon::Warning, &gettext("Unsupported event"));
             }
         }
+    }
+
+    /// Build the content widget for an event that failed SDK deserialization.
+    ///
+    /// If only an optional `info.thumbnail_file` failed (e.g. missing
+    /// `hashes`), recover and display the message normally; otherwise show
+    /// an explicit fallback instead of letting the message disappear
+    /// (#2853).
+    fn build_failed_message_content(
+        &self,
+        event: &Event,
+        event_type: &MessageLikeEventType,
+        error: &dyn std::fmt::Display,
+        format: ContentFormat,
+    ) {
+        let raw = event.raw();
+        if *event_type == MessageLikeEventType::RoomMessage
+            && let Some(recovered) = raw.as_ref().and_then(recover_failed_message)
+        {
+            let sender = event.sender();
+            let detect_at_room =
+                recovered.mentions.as_ref().is_none_or(|m| m.room) && sender.can_notify_room();
+            self.build_message_content(
+                &recovered.msgtype,
+                format,
+                &sender,
+                detect_at_room,
+                MessageCacheKey {
+                    transaction_id: event.transaction_id(),
+                    event_id: event.event_id(),
+                    is_edited: false,
+                },
+            );
+            return;
+        }
+
+        warn!("Rendering fallback for failed-to-parse timeline event ({event_type}): {error}");
+        let text = match raw.as_ref().and_then(fallback_body) {
+            Some(body) => gettext_f(
+                // Translators: Do NOT translate the content between '{' and '}',
+                // this is a variable name.
+                "This message could not be displayed: {body}",
+                &[("body", &body)],
+            ),
+            None => gettext("This message could not be displayed."),
+        };
+        let child = self.child_or_default::<MessageInfo>();
+        child.set_info(MessageInfoIcon::Warning, &text);
     }
 
     /// Build the content widget of the given message as a child of this widget.

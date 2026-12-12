@@ -295,7 +295,7 @@ mod imp {
                     .with_focus(focus)
                     .event_filter(filter)
                     .with_unable_to_decrypt_hook(utd_hook)
-                    .add_failed_to_parse(false)
+                    .add_failed_to_parse(true)
                     .build()
                     .await
             });
