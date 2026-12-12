@@ -478,6 +478,10 @@
     "B": "green",
     "C": "amber"
   },
+  "tables/indent-default-font": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/merged": {
     "A": "green",
     "B": "green",

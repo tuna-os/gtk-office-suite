@@ -816,6 +816,20 @@ def tables(img=None):
         headings=False,
     )
 
+    # Reduced from the same report (#1333): Calc indents an xlsx cell by
+    # three spaces of the workbook's default font a level (oox
+    # Alignment::finalizeImport), not by Excel's three digits. The report's
+    # Futura Bk BT default falls back to Noto Sans, 11.4 px a level; an
+    # Arial 12 default (Liberation Sans) makes it 13.4, Calibri 11 10.
+    wb, ws = book()
+    wb._fonts[0] = Font(name="Arial", size=12)
+    ws.column_dimensions["A"].width = 40
+    for level in range(4):
+        cell = ws.cell(level + 1, 1, f"Indented {level} levels")
+        cell.font = Font(name="Arial", size=12)
+        cell.alignment = Alignment(horizontal="left", indent=level)
+    save(wb, "indent-default-font", "Arial 12 text indented 0 to 3 levels under an Arial 12 workbook default")
+
     wb, ws = book()
     # Reduced from real-competition-in-uk-electricity-markets-2025-data
     # (#1336): its cover sheet has pageSetup scale="46". Keep this grid
