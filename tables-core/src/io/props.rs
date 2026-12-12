@@ -1366,7 +1366,9 @@ fn odf_furniture_code(body: &str) -> String {
         if head.ends_with('/') {
             continue;
         }
-        let inner = region[head.len() + 1..].split(&format!("</{name}>")).next().unwrap_or("");
+        // A start tag with no `>` (the region's text cut off, or a comment
+        // that only mentions the tag) has no text after it.
+        let inner = region.get(head.len() + 1..).unwrap_or("").split(&format!("</{name}>")).next().unwrap_or("");
         let text = odf_text_code(inner);
         if !text.is_empty() {
             out.push_str(code);
@@ -1490,7 +1492,7 @@ impl OdfPageSetups {
                 if el_head.ends_with('/') || xml_attr(el_head, "style:display") == Some("false") {
                     return String::new();
                 }
-                odf_furniture_code(el[el_head.len() + 1..].split(&format!("</{tag}>")).next().unwrap_or(""))
+                odf_furniture_code(el.get(el_head.len() + 1..).unwrap_or("").split(&format!("</{tag}>")).next().unwrap_or(""))
             };
             furniture.insert(name.to_string(), (part("style:header"), part("style:footer")));
         }

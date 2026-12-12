@@ -22,7 +22,9 @@ impl Color {
     pub fn from_hex(hex: &str) -> Option<Color> {
         let hex = hex.trim().trim_start_matches('#');
         let hex = match hex.len() {
-            8 => &hex[2..],
+            // `get`: eight bytes need not be eight characters, and a cut
+            // inside one is not a colour.
+            8 => hex.get(2..)?,
             6 => hex,
             _ => return None,
         };
@@ -66,6 +68,16 @@ mod tests {
         assert_eq!(Color::from_hex("xyz"), None);
         assert_eq!(Color::from_hex("nope"), None);
         assert_eq!(Color::from_hex("12345"), None);
+    }
+
+    /// Eight bytes that are not eight characters (#2906): a file can put a
+    /// multi-byte character where the alpha byte would be cut off. It is
+    /// not a colour, and reading it must not panic.
+    #[test]
+    fn eight_bytes_with_a_multi_byte_character_are_not_a_colour() {
+        assert_eq!(Color::from_hex("€12345"), None);
+        assert_eq!(Color::from_hex("#a€1234"), None);
+        assert_eq!(Color::from_hex("1234€"), None);
     }
 
     #[test]
