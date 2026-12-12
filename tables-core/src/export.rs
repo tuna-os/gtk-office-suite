@@ -231,9 +231,9 @@ mod tests {
     fn print_title_rows_repeat_as_a_table_header() {
         let mut ss = TablesEngine::new(6, 1).unwrap();
         let mut sheet = SheetModel::new("Sheet1", 6, 1, 0);
-        for r in 0..6 {
+        for (r, row) in sheet.data.iter_mut().enumerate() {
             ss.set_cell_text(r, 0, &format!("r{r}")).unwrap();
-            sheet.data[r][0] = format!("r{r}");
+            row[0] = format!("r{r}");
         }
         let plain = to_typst_for_sheet(&ss, &sheet);
         assert!(!plain.contains("table.header"), "{plain}");
