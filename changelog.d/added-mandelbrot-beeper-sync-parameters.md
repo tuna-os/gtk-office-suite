@@ -1,0 +1,1 @@
+- Mandelbrot: documented what Beeper's `com.beeper.streaming` and `beeper_previews` sync parameters do, why matrix-sdk 0.20 cannot send or expose them, and why neither is implemented yet (#2855).

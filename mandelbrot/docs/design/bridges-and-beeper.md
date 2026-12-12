@@ -312,7 +312,7 @@ assuming they still reproduce unchanged.
 | Area | Result of the first pass | Follow-up |
 |---|---|---|
 | Sign in with Beeper | Works: email code, then `org.matrix.login.jwt` on `matrix.beeper.com`. | Restarting an expired login request is fixed in #2825. |
-| Sliding sync and fallback | The first reading was wrong. Anonymous `/versions` advertises `org.matrix.simplified_msc3575`, `com.beeper.msc4169` and `com.beeper.msc4446`; a signed-in `supported_versions()` does not advertise MSC4186, so classic `/sync` is the right mode, and Beeper's own SDKs use it. | #2855: what `com.beeper.streaming` and `beeper_previews` do, and whether matrix-sdk can send them. |
+| Sliding sync and fallback | The first reading was wrong. Anonymous `/versions` advertises `org.matrix.simplified_msc3575`, `com.beeper.msc4169` and `com.beeper.msc4446`; a signed-in `supported_versions()` does not advertise MSC4186, so classic `/sync` is the right mode. Beeper's client libraries expose two opt-in sync parameters: `com.beeper.streaming` (Beeper's gapless, globally ordered streaming sync mode) and `beeper_previews` (a `com.beeper.inbox.preview` on rooms with timeline events). See §8.1 for what each does and the SDK gap. matrix-sdk 0.20 cannot send either through `SyncSettings`. | #2855: source-level behaviour documented; no Mandelbrot change yet. Live response shapes still need a test Beeper account. |
 | Encryption, key backup and recovery | Recovery and key backup restore work. | #2854: some downloaded backup keys fail to deserialize, leaving their messages undecryptable. |
 | Key requests and UTDs | No explicit live result in the first pass. The app has the SDK UTD hook and a reason per cause (#1968), but that is not proof of Beeper behaviour. | Still to check on a live account: automatic key requests, late decryption, and what the user sees while a key is missing. |
 | Authenticated media | Not exercised, so no live verdict. The SDK media path chooses authenticated media when the server supports it, but that was not checked against Beeper. | Still to check on a live account: images, files, thumbnails and encrypted attachments in bridged rooms. |
@@ -331,3 +331,142 @@ A public, unauthenticated re-check of `/_matrix/client/versions` on
 `com.beeper.msc4169` and `com.beeper.msc4446` advertised. The
 signed-in feature set can differ, so this is only evidence about the
 anonymous response, not a replacement for the live checks above.
+
+### 8.1 Beeper sync parameters (#2855)
+
+Source-level investigation, 2026-12-12, against the pinned Matrix stack
+(`matrix-sdk` 0.20.0, `matrix-sdk-ui` 0.20.0, `ruma-client-api` 0.26.0) and
+Beeper's public client/server source. No test Beeper account credentials were
+available in this environment, so no new authenticated `/sync` captures were
+made. The response shapes below come from Beeper's public code and tests, not
+from this account's wire traffic; the live check remains open.
+
+#### `beeper_previews`
+
+**What it does.** `beeper/synapse` (the Beeper fork of Synapse, branch
+`beeper`) parses `beeper_previews` as a boolean on `/sync`, defaulting to
+`false` (`synapse/rest/client/sync.py:177`). It applies to the initial sync
+and to incremental syncs, and is part of the sync response-cache key. When it
+is true, every joined room whose timeline batch is non-empty gets a
+`com.beeper.inbox.preview` member:
+
+```json
+"com.beeper.inbox.preview": {
+  "event_id": "$event",
+  "origin_server_ts": 1700000000000,
+  "event": { "...": "the preview event, if it is not already in the timeline" }
+}
+```
+
+The preview is independent of the room's timeline limit and can therefore name
+a newer event than the returned timeline. It is only emitted for rooms with
+new timeline events in that response (`synapse/handlers/sync.py:3622`), so an
+idle incremental sync has no preview member; Beeper's tests also show that a
+state-only event (a join) re-emits the unchanged preview because the timeline
+was non-empty.
+
+`beeper_preview_event_for_room_id_and_user_id`
+(`synapse/storage/databases/main/beeper.py`) picks the newest event at or before
+the sync position among `m.room.message`, `m.room.encrypted`, `m.reaction` and
+`m.sticker` that is neither redacted nor an edit (`m.replace`). A reaction
+counts only when it targets the requesting user's own message. If the selected
+event has edits, `event_id` points at the latest replacement but
+`origin_server_ts` stays the original event's timestamp. Edits themselves never
+become the preview. Beeper's tests cover initial sync, incremental updates,
+encrypted events, redactions, reactions and edits
+(`tests/rest/client/test_sync.py`, `BeeperRoomPreviewTestCase`). The anonymous
+`/versions` response advertises no preview feature flag; Beeper clients know
+to send the parameter.
+
+**Can Mandelbrot send and read it?** Not through matrix-sdk 0.20's sync path:
+
+* `matrix_sdk::config::SyncSettings` has a fixed set of fields (`filter`,
+  `timeout`, `ignore_timeout_on_first_sync`, `token`, `full_state`,
+  `set_presence`, `throttle_sync_loop`) and no way to add a query parameter.
+  `Client::sync_once` builds the ruma `sync_events::v3::Request` from those
+  fields only, so `sync_stream` cannot carry `beeper_previews`.
+* The extra room member would be discarded, not rejected:
+  `ruma_client_api::sync::sync_events::v3::JoinedRoom` has a custom
+  deserializer (`response_serde.rs`, `JoinedRoomDeHelper`) that copies the
+  known fields out of the raw JSON and ignores unknown ones.
+  `matrix_sdk::sync::SyncResponse` exposes no raw room JSON either.
+* There is no supported raw-sync escape hatch in the app: `HttpClient::send_raw`
+  is public, but `Client::base_client` and `Client::process_sync` are
+  `pub(crate)`, so an application cannot send its own `/sync` request and feed
+  the response through the SDK's state store and event cache.
+
+An implementation therefore needs an upstream matrix-rust-sdk change (with a
+ruma change if the field is to be typed) for extra classic-sync query
+parameters and access to vendor response fields. No such support exists in
+matrix-rust-sdk `main` as of 2026-12-12.
+
+**Is it useful to Mandelbrot?** Not today: the sidebar room row shows avatar,
+name and unread state only, with no message-preview text. #1967 was narrowed
+to ordering from `LatestEvents`; previews were split into a separate issue
+that has not been filed. For that future preview UI, `beeper_previews` is the
+useful Beeper-specific source: the server supplies the latest displayable
+event even when the room's timeline has not been loaded, and handles edits,
+redactions and reactions. Non-Beeper servers would keep using the SDK's
+`LatestEvents`. If it is ever used for ordering, note that an edited event
+keeps the original `origin_server_ts`.
+
+#### `com.beeper.streaming`
+
+**What it does.** `mautrix/go`'s `ReqSync.BeeperStreaming` adds
+`com.beeper.streaming=true` to the normal `/v3/sync` query (`client.go:1012`).
+Beeper's TypeScript SDK (`beeper/pickle`) passes its `beeper` client option as
+`beeperStreaming` to both `startSync` and `syncOnce` (`src/client.ts:380,413`);
+the option is optional and defaults to false. So the flag is an opt-in Beeper
+client convention, not something every Beeper request carries.
+
+Beeper's public server code implements "streaming sync" as a distinct mode.
+`beeper/babbleserv` registers
+`GET /_matrix/client/unstable/com.beeper.streaming/sync`, described as
+"Beeper's streaming sync, no gaps, firehose style"
+(`internal/routes/client/client.go:80-81`), and selects `SyncModeStreaming`.
+On incremental syncs that mode (`internal/databases/rooms/sync.go`):
+
+1. reads each room's timeline oldest first (`reverse = false`) up to the
+   timeline limit, with no `+1` overfetch and no state-gap handling;
+2. merges the events and receipts of all rooms, sorts them by version, and
+   keeps the oldest `timeline_limit` events and `receipts_limit` receipts
+   globally;
+3. when the limits truncate the result, advances `next_batch` only to the last
+   selected version, so the next call continues the same ordered stream
+   instead of skipping events.
+
+Initial syncs still use the normal initial-sync logic. The result is a bounded,
+globally ordered cursor over all rooms, not "the latest N events per room".
+
+The public Beeper Synapse fork does not read `com.beeper.streaming` at all;
+only `beeper_previews` is handled there. Babbleserv implements the streaming
+mode on the separate route above, while `mautrix-go` sends the flag on
+`/v3/sync`. `hungryserv` is not public, so whether it rewrites
+`matrix.beeper.com/_matrix/client/v3/sync?com.beeper.streaming=true` to that
+streaming route is not established here. Comparing that request with and
+without the flag, on initial and incremental syncs, still needs a test
+account.
+
+**Can Mandelbrot send it?** No, for the same `SyncSettings` reason as
+`beeper_previews`. Using it as a different sync mode would also need a
+client-side sync loop around a server-specific cursor, not just one extra
+query parameter.
+
+**Is it useful to Mandelbrot?** No measured need exists today. Classic sync
+worked in the R18 pass, the startup 429s were caused by parallel timeline
+preloads and were fixed in 0267562d, and Beeper's own SDK leaves streaming
+opt-in. A global firehose cursor is a different model from Mandelbrot's
+lazy-loaded per-room timelines and cannot be fed through matrix-sdk's
+supported sync API. Do not adopt it unless Beeper documents it for
+third-party clients, a live capture shows a concrete benefit, and matrix-sdk
+gains an extension point.
+
+#### Follow-ups
+
+* #2975 tracks `beeper_previews` for the future room-list preview UI; it
+  depends on that UI being scoped and on upstream Matrix SDK support.
+* No implementation issue for `com.beeper.streaming`: no current Mandelbrot
+  need, no public third-party contract, and no way to drive it through
+  matrix-sdk 0.20.
+* Live redacted response shapes for both parameters still require a test
+  Beeper account.
