@@ -650,6 +650,7 @@ impl DecksWindow {
         // Export as PDF, handouts and PNG, and their menu section (export_ui.rs).
         crate::export_ui::register(app, &suite_win.window, &suite_win.header_bar, &controller);
         crate::call_ui::register(app, &suite_win.window, &suite_win.header_bar);
+        crate::mcp_context::register(app, &suite_win.window, &suite_win.header_bar, &toast_overlay, &controller);
         let handles = crate::canvas_keys::EditorHandles {
             window: &suite_win.window,
             canvas: &canvas,

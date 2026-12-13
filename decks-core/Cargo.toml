@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 suite-common-core = { path = "../suite-common-core" }
+suite-context-mcp = { path = "../suite-context-mcp" }
 zip = "9.0"
 quick-xml = "0.42"
 # NamedTempFile for extracted images (gh-268): production code writes

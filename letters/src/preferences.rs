@@ -83,6 +83,7 @@ impl LettersPreferences {
         // An "Editor margin" row stood here, disabled and labelled "Not yet
         // implemented": a setting that does nothing is not shown.
         general.add(&editor_group);
+        general.add(&suite_common::mcp_context::preferences_group());
 
         prefs.add(&general);
 

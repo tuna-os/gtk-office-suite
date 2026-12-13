@@ -8,6 +8,7 @@ pub mod chips;
 #[cfg(feature = "collab")]
 pub mod collab;
 pub mod comments;
+pub mod context;
 pub mod docx;
 mod docx_anchors;
 mod docx_chips;

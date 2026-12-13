@@ -33,5 +33,10 @@
       <summary>Welcome shown</summary>
       <description>Whether the first-run welcome has been shown. The first suite app opened says it once for the whole suite.</description>
     </key>
+    <key name="mcp-context-enabled" type="b">
+      <default>false</default>
+      <summary>Local document context (MCP)</summary>
+      <description>Allow a local assistant started with --mcp-stdio to read only the document you explicitly share. Off by default.</description>
+    </key>
   </schema>
 </schemalist>

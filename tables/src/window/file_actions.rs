@@ -138,7 +138,11 @@ pub(super) fn open_file(
                                     *path_state.borrow_mut() = Some(path.clone());
                                     // The workbook on screen is now the
                                     // file just read: nothing to save.
-                                    ctl.borrow_mut().mark_clean();
+                                    {
+                                        let mut c = ctl.borrow_mut();
+                                        c.mark_clean();
+                                        c.bump_revision();
+                                    }
                                     // Recent, as an open from the command
                                     // line or file manager is (open_path).
                                     suite_common::push_recent_file(

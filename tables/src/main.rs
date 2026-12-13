@@ -16,6 +16,7 @@ mod notes;
 mod validation_list;
 mod sheet_bar;
 mod mail_ui;
+mod mcp_context;
 mod print_ui;
 mod persistence;
 mod window_dialogs;
