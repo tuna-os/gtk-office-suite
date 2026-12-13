@@ -279,11 +279,26 @@ IDs are referenced by the epic's child issues.
   (`BridgeInfo::limits_room_powers`). Otherwise a moderator could hide Kick
   and Ban from the room's admins (#2969). The limits on what the user sends
   are still read from any bridged room's features.
+* A room can carry several features events, and a member with state power
+  can add one. The event of one of the room's bridge's own users wins over
+  anybody else's, whatever its state key (`BridgeInfo::select_features`), so
+  a member cannot replace the features of a bridge that is really there.
+* Every place in the app that reads a room's bridge info or features is
+  listed in `bridges/tests/room_state_trust.ledger`, with what it does with
+  the room's word: it shows it, it limits what the user sends in that room,
+  it takes a member for one of the bridge's accounts, or it applies one of
+  the own-bridge rules above. `bridges/tests/room_state_trust.rs` fails when
+  a place is missing from the ledger, and when a place that has to apply a
+  rule calls none (#2969). What is believed from the room on purpose is
+  written there too: the limits on what the user sends, who counts as a user
+  of the room's bridge, and the bots on the Bridges page.
 
 ## 6. Testing
 
 * Crate: unit tests with fixtures shaped like mautrix-go's JSON, and HTTP
   tests against an in-process mock server.
+* Crate: the ledger of what the app believes from a room's bridge state
+  (section 5), checked against `mandelbrot/src` with the crate's tests.
 * App: room-features gating and MSS mapping as model tests; UI flows
   covered in the existing GUI test approach where possible.
 * Live: the R14 stack in CI; R18 by hand against a Beeper account.

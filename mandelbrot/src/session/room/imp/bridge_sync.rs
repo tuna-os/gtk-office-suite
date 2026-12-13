@@ -296,8 +296,9 @@ impl Room {
                 .get_state_events(StateEventType::from(ROOM_FEATURES_EVENT_TYPE))
                 .await?
                 .into_iter()
-                // Bridges key this by their own ID (e.g. `localhost/whatsapp`).
-                // Take the one with the lowest state key, for a stable choice.
+                // Bridges key this by their own ID (e.g. `localhost/whatsapp`),
+                // so there can be several. Which one counts is decided once
+                // the bridge info is known (`BridgeInfo::select_features`).
                 .filter_map(|raw| match raw {
                     RawAnySyncOrStrippedState::Sync(raw) => {
                         let key = raw.get_field::<String>("state_key").ok().flatten()?;
@@ -309,8 +310,7 @@ impl Room {
                     }
                     RawAnySyncOrStrippedState::Stripped(_) => None,
                 })
-                .min_by(|a, b| a.0.cmp(&b.0))
-                .map(|(_, sender, content)| (sender, content));
+                .collect::<Vec<_>>();
             let disappearing = matrix_room
                 .get_state_events(StateEventType::from(DISAPPEARING_TIMER_EVENT_TYPE))
                 .await?
@@ -369,8 +369,12 @@ impl Room {
         .map(|(info, sender)| (info, sender.clone()))
         .unzip();
         self.bridge_info_sender.replace(info_sender.flatten());
-        // Features only count in bridged rooms.
-        let (features_sender, features) = features.filter(|_| info.is_some()).unzip();
+        // Features only count in bridged rooms, and the bridge's own win
+        // over an event that another member put in the room's state.
+        let (features_sender, features) = info
+            .as_ref()
+            .and_then(|info| info.select_features(features))
+            .unzip();
         let features_sender = features_sender.flatten();
         let features_changed = *self.bridge_features.borrow() != features
             || *self.bridge_features_sender.borrow() != features_sender;

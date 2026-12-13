@@ -247,6 +247,38 @@ impl BridgeInfo {
             && info_sender.is_some_and(|sender| self.bridge_bot == sender)
             && features_sender.is_some_and(|sender| self.is_bridge_user(sender))
     }
+
+    /// Picks the room features to use from a room's
+    /// `com.beeper.room_features` events, given as state key, sender and
+    /// features. Also returns who sent the event that was picked.
+    ///
+    /// A bridge keys its features by its own ID (`localhost/whatsapp`), so a
+    /// room can carry several events. Features are room state: whoever may
+    /// send state in the room can add one, under a state key of their
+    /// choice. Picked by state key alone, a member's event with a key that
+    /// sorts first replaces the bridge's in a room the bridge really
+    /// bridges.
+    ///
+    /// So an event from one of this bridge's own users
+    /// ([`Self::is_bridge_user`]) wins over an event from anybody else,
+    /// whatever its key. Among events of the same kind the lowest state key
+    /// wins, for a stable choice.
+    pub fn select_features<K: Ord, F>(
+        &self,
+        events: impl IntoIterator<Item = (K, Option<OwnedUserId>, F)>,
+    ) -> Option<(Option<OwnedUserId>, F)> {
+        events
+            .into_iter()
+            .min_by(|a, b| {
+                let from_elsewhere = |sender: &Option<OwnedUserId>| {
+                    !sender
+                        .as_deref()
+                        .is_some_and(|sender| self.is_bridge_user(sender))
+                };
+                (from_elsewhere(&a.1), &a.0).cmp(&(from_elsewhere(&b.1), &b.0))
+            })
+            .map(|(_, sender, features)| (sender, features))
+    }
 }
 
 /// The other person of a chat that is meant to be one to one, the bridge's
@@ -1157,6 +1189,49 @@ mod tests {
         // The bridge wrote the info, and a member of the room the features.
         assert!(!info.limits_room_powers(Some(&bot), Some(&mallory), true));
         assert!(!info.limits_room_powers(Some(&bot), None, true));
+    }
+
+    #[test]
+    fn the_bridges_own_features_win_over_a_members() {
+        let info: BridgeInfo = serde_json::from_value(whatsapp_dm()).unwrap();
+        let user = |id: &str| Some(UserId::parse(id).unwrap());
+        let bot = user("@whatsappbot:example.org");
+        let ghost = user("@whatsapp_15550100:example.org");
+        let mallory = user("@mallory:elsewhere.example");
+
+        // Mallory's state key sorts before the bridge's. The bridge's event
+        // is picked all the same, whether the bot or a ghost sent it.
+        for bridge_user in [&bot, &ghost] {
+            let picked = info.select_features([
+                ("!first", mallory.clone(), "mallory's"),
+                ("localhost/whatsapp", bridge_user.clone(), "the bridge's"),
+            ]);
+            assert_eq!(picked, Some((bridge_user.clone(), "the bridge's")));
+        }
+        // The order the events come in does not matter.
+        let picked = info.select_features([
+            ("localhost/whatsapp", bot.clone(), "the bridge's"),
+            ("!first", mallory.clone(), "mallory's"),
+        ]);
+        assert_eq!(picked, Some((bot.clone(), "the bridge's")));
+
+        // Among the bridge's own events, the lowest state key.
+        let picked = info.select_features([
+            ("b", bot.clone(), "second"),
+            ("a", ghost.clone(), "first"),
+            ("!", mallory.clone(), "mallory's"),
+        ]);
+        assert_eq!(picked, Some((ghost, "first")));
+
+        // With nothing from the bridge, the lowest state key among the
+        // rest, as before. An event without a sender is nobody's.
+        let picked = info.select_features([("b", mallory.clone(), "second"), ("a", None, "first")]);
+        assert_eq!(picked, Some((None, "first")));
+        let picked = info.select_features([("a", None, "nobody's"), ("b", bot.clone(), "ours")]);
+        assert_eq!(picked, Some((bot, "ours")));
+
+        let none: [(&str, Option<OwnedUserId>, &str); 0] = [];
+        assert_eq!(info.select_features(none), None);
     }
 
     #[test]
