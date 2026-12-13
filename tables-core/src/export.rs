@@ -120,16 +120,6 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
         .iter()
         .map(|&c| typst_pt(sheet.col_width(c) * PT_PER_PX * scale))
         .collect();
-    out.push_str(&format!(
-        "#set text(size: {})\n#set table(inset: {})\n#table(\n  columns: ({},),\n",
-        typst_pt(sheet.default_font_size * scale),
-        typst_pt(5.0 * scale),
-        widths.join(", "),
-    ));
-    let row_cells = |r: usize| {
-        let cells: Vec<String> = cols.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
-        format!("[{}],", cells.join("], ["))
-    };
     // Print title rows (#2922) repeat at the top of every page, as a
     // repeating table header: in their place when the printed rows hold
     // them (Typst repeats a header from where it stands onwards), or
@@ -138,7 +128,38 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
         .print_title_rows
         .map(|(t0, t1)| (t0..=t1).filter(|&r| !sheet.is_row_hidden(r)).collect())
         .unwrap_or_default();
-    let header = |rows: &[usize]| format!("  table.header(repeat: true,\n{}  ),\n", rows.iter().map(|&r| format!("    {}\n", row_cells(r))).collect::<String>());
+    out.push_str(&format!(
+        "#set text(size: {})\n#set table(inset: {})\n",
+        typst_pt(sheet.default_font_size * scale),
+        typst_pt(5.0 * scale),
+    ));
+    // They repeat only where they fit on a page (#2984). Typst does not
+    // break a header: one taller than the page is laid out whole on every
+    // page, running off its foot, with one row of the sheet under it and
+    // out of sight, so the pages and the work grow with the rows times the
+    // title rows. Title rows that do not fit are rows like the others:
+    // they print once, where they stand, and break over pages. Only Typst
+    // knows how tall they are (a row is as tall as its wrapped text), so
+    // it measures them, the same rows in the same columns, which it allows
+    // only in a context.
+    let table = if titles.is_empty() {
+        "#table("
+    } else {
+        let (_, area_h) = setup.content_area_mm();
+        out.push_str(&format!(
+            "#let print-titles(columns, ..rows) = if measure(table(columns: columns, ..rows)).height < {} {{ (table.header(..rows),) }} else {{ rows.pos() }}\n",
+            typst_pt(area_h / MM_PER_PX * PT_PER_PX),
+        ));
+        "#context table("
+    };
+    out.push_str(&format!("{table}\n  columns: ({},),\n", widths.join(", ")));
+    let row_cells = |r: usize| {
+        let cells: Vec<String> = cols.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
+        format!("[{}],", cells.join("], ["))
+    };
+    let header = |rows: &[usize]| {
+        format!("  ..print-titles(({},),\n{}  ),\n", widths.join(", "), rows.iter().map(|&r| format!("    {}\n", row_cells(r))).collect::<String>())
+    };
     let in_place = !titles.is_empty() && titles.iter().all(|t| rows.contains(t));
     if !in_place && !titles.is_empty() && titles.iter().all(|&t| t < range.0) {
         out.push_str(&header(&titles));
@@ -241,17 +262,47 @@ mod tests {
         sheet.print_title_rows = Some((1, 1));
         let src = to_typst_for_sheet(&ss, &sheet);
         let at = |needle: &str| src.find(needle).unwrap_or_else(|| panic!("{needle} in {src}"));
-        assert!(at("[r0]") < at("table.header(repeat: true,"), "{src}");
-        assert!(at("table.header(repeat: true,") < at("[r1]") && at("[r1]") < at("[r2]"), "{src}");
+        assert!(at("[r0]") < at("..print-titles(("), "{src}");
+        assert!(at("..print-titles((") < at("[r1]") && at("[r1]") < at("[r2]"), "{src}");
         assert_eq!(src.matches("[r1]").count(), 1, "{src}");
 
         sheet.print_area = Some((3, 0, 5, 0));
         let src = to_typst_for_sheet(&ss, &sheet);
         let at = |needle: &str| src.find(needle).unwrap_or_else(|| panic!("{needle} in {src}"));
-        assert!(at("table.header(repeat: true,") < at("[r1]") && at("[r1]") < at("[r3]"), "{src}");
+        assert!(at("..print-titles((") < at("[r1]") && at("[r1]") < at("[r3]"), "{src}");
         assert!(!src.contains("[r0]") && !src.contains("[r2]"), "{src}");
         let dir = tempfile::tempdir().unwrap();
         suite_export::compile_pdf_to_file(&src, dir.path().join("titles.pdf").to_str().unwrap()).expect("a header Typst compiles");
+    }
+
+    /// Title rows repeat only where they fit on a page (#2984). Typst lays
+    /// a header taller than the page out whole on every page, with one row
+    /// of the sheet under it: 600 title rows over 600 more took 4 GB and
+    /// aborted. They print once instead, as rows like the others, so the
+    /// sheet takes the pages it takes without them. One row is enough to
+    /// be taller than a page when its text is long, which only Typst can
+    /// tell.
+    #[test]
+    fn print_title_rows_taller_than_a_page_do_not_repeat() {
+        let pages = |first: &str, titles: Option<(usize, usize)>| {
+            let mut ss = TablesEngine::new(120, 1).unwrap();
+            let mut sheet = SheetModel::new("Sheet1", 120, 1, 0);
+            for (r, row) in sheet.data.iter_mut().enumerate() {
+                let text = if r == 0 { first.to_string() } else { format!("r{r}") };
+                ss.set_cell_text(r, 0, &text).unwrap();
+                row[0] = text;
+            }
+            sheet.print_title_rows = titles;
+            let pdf = suite_export::compile_pdf(&to_typst_for_sheet(&ss, &sheet)).expect("the sheet compiles");
+            let marker = b"/Type/Page";
+            pdf.windows(marker.len() + 1).filter(|w| w.starts_with(marker) && w[marker.len()] != b's').count()
+        };
+        let plain = pages("r0", None);
+        assert!(plain > 1, "the sheet takes more than a page: {plain}");
+        assert!(pages("r0", Some((0, 19))) > plain, "title rows that fit repeat, and take room on every page");
+        assert_eq!(pages("r0", Some((0, 59))), plain, "sixty title rows are taller than the page");
+        let long = "word ".repeat(2000);
+        assert_eq!(pages(&long, Some((0, 0))), pages(&long, None), "one title row of long text is taller than the page");
     }
 
     #[test]
