@@ -1,0 +1,1 @@
+- MCP context menu: header capitalization on “Share Context With Local Agent”, and the Lifafa/Mandelbrot/collab-headless lockfiles and nightly oracle trigger now cover the new `suite-context-mcp` crate.

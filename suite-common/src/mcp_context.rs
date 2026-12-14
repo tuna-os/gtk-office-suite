@@ -206,7 +206,7 @@ pub fn attach(
             pos,
             None,
             &crate::menus::section(&[
-                (&i18n("Share Context with _Local Agent"), "app.share-mcp-context"),
+                (&i18n("Share Context With _Local Agent"), "app.share-mcp-context"),
                 (&i18n("Stop _Sharing Context"), "app.revoke-mcp-context"),
             ]),
         );
@@ -256,7 +256,7 @@ pub fn attach(
     app.add_action(&share_act);
 
     crate::actions::register_labels(&[
-        ("app.share-mcp-context", &i18n("Share Context with Local Agent")),
+        ("app.share-mcp-context", &i18n("Share Context With Local Agent")),
         ("app.revoke-mcp-context", &i18n("Stop Sharing Context")),
     ]);
 

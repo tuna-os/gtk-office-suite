@@ -3495,6 +3495,7 @@ dependencies = [
  "libadwaita",
  "libc",
  "suite-common-core",
+ "suite-context-mcp",
 ]
 
 [[package]]
@@ -3509,6 +3510,14 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zip",
+]
+
+[[package]]
+name = "suite-context-mcp"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
