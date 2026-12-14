@@ -264,6 +264,104 @@ fn first_line_size_px(
     }
 }
 
+/// The height of a slide paragraph's lines after its first, spaced as
+/// Impress spaces them (`slide_lines`): `para` is the paragraph's runs, its
+/// style and the style of the run before it; `reduction` what a shrunk box
+/// takes off a proportional line.
+fn later_slide_lines(
+    layout: &pango::Layout,
+    (para, st, lead): (&[Run], &decks_core::engine::ParaStyle, Option<&decks_core::engine::RunStyle>),
+    desc: &pango::FontDescription,
+    text_scale: f64,
+    reduction: f64,
+) -> f64 {
+    let line_height = |size: f64| match st.line_spacing {
+        Some(decks_core::engine::Spacing::Units(u)) => u * text_scale,
+        Some(decks_core::engine::Spacing::Lines(f)) => SINGLE_LINE * size * (f - reduction).max(0.1),
+        None => SINGLE_LINE * size * (1.0 - reduction).max(0.1),
+    };
+    let sizes: Vec<f64> = layout
+        .lines_readonly()
+        .iter()
+        .map(|l| {
+            let start = l.start_index().max(0) as usize;
+            first_line_size_px(para, start..start + l.length().max(0) as usize, st.end_run.as_ref(), lead, desc, text_scale)
+        })
+        .collect();
+    slide_lines(layout, &sizes, &line_height)
+}
+
+/// Spaces a slide paragraph's lines after the first as Impress does, and
+/// returns their height. Each line is `height(size)` tall for the largest
+/// type it sets (`sizes`, one per line) and stands its baseline 0.2 of that
+/// size above its foot, the rest of the line above: so a baseline stands
+/// 0.2 of the line before's size plus its own line less 0.2 of its own
+/// size below the one before. Pango's line-spacing factor scales each line
+/// by the line's own font instead, so a 22 pt line under a 39 pt one stood
+/// 3.6 pt too close to it, and the title measured short enough that the
+/// PCM deck's shrunk title kept 41 pt where Impress draws 39 (#1408).
+/// Pango places a line by its logical extents, which an absolute line
+/// height grows or shrinks evenly above and below the font's; each
+/// line's height is solved so its baseline lands where Impress's would.
+fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(f64) -> f64) -> f64 {
+    const BELOW: f64 = SINGLE_LINE - 1.0;
+    let to_px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+    // Each line's byte range, and the font's own ascent and descent on it,
+    // read before the spacing changes (which drops these lines).
+    let lines: Vec<(u32, u32, f64, f64)> = layout
+        .lines_readonly()
+        .iter()
+        .map(|l| {
+            let logical = l.extents().1;
+            let ascent = -to_px(logical.y());
+            let start = l.start_index().max(0) as u32;
+            (start, start + l.length().max(0) as u32, ascent, to_px(logical.height()) - ascent)
+        })
+        .collect();
+    if lines.len() < 2 || sizes.len() != lines.len() {
+        return 0.0;
+    }
+    layout.set_line_spacing(0.0);
+    // A copy: Pango keeps its lines when handed the list it already has.
+    let attrs = layout.attributes().and_then(|a| a.copy()).unwrap_or_default();
+    let mut below = lines[0].3;
+    let mut total = 0.0;
+    for (n, &(start, end, ascent, descent)) in lines.iter().enumerate().skip(1) {
+        let own = height(sizes[n]);
+        total += own;
+        let gap = BELOW * sizes[n - 1] + own - BELOW * sizes[n];
+        let line_h = 2.0 * (gap - below) - ascent + descent;
+        below = (line_h - ascent + descent) / 2.0;
+        let mut attr = pango::AttrInt::new_line_height_absolute((line_h * f64::from(pango::SCALE)).round() as i32);
+        attr.set_start_index(start);
+        attr.set_end_index(end);
+        attrs.insert(attr);
+    }
+    layout.set_attributes(Some(&attrs));
+    total
+}
+
+/// `runs` sized so that a shrunk box's `font_k` draws each at whole points
+/// of its file's type (`k` model points to the file's point), as Impress
+/// floors every run's size and not only the first: the PCM deck's title
+/// shrunk to 81.25% draws its 48 pt line at 39 pt and its 28 pt line at
+/// 22, not 22.75, and measured with the 22.75 the title shrank a point
+/// further than Impress's (#1408).
+fn floor_run_sizes(runs: &[Run], font_k: f64, k: f64) -> Vec<Run> {
+    runs.iter()
+        .map(|r| {
+            let mut r = r.clone();
+            if let Some(pt) = r.style.size_pt() {
+                let drawn = ((pt / k * font_k + 1e-6).floor().max(1.0)) * k;
+                let cpt = (drawn / font_k * 100.0).round().max(1.0);
+                r.style.font_size_cpt = Some(cpt as u32);
+                r.style.font_size_hp = Some((cpt / 50.0).round().min(f64::from(u16::MAX)) as u16);
+            }
+            r
+        })
+        .collect()
+}
+
 /// A paragraph's height as `place_inner` counts it (`h` in whole pixels,
 /// its first line `first_h`), unrounded, as Impress measures. Whole pixels
 /// per line put a box that just holds its lines over at a small zoom and
@@ -289,6 +387,8 @@ fn place_inner(
     pitch: Pitch,
 ) -> (Vec<Placed>, f64) {
     let (bx, by, bw, bh) = rect;
+    let floored = fit.filter(|a| a.font_scale < 1.0).map(|a| floor_run_sizes(runs, a.font_scale, body.text_factor.get()));
+    let runs = floored.as_deref().unwrap_or(runs);
     let (l, t, r, b) = insets(body, (bw, bh), scale);
     let box_w = (bw - l - r).max(8.0);
     let inner_h = bh - t - b;
@@ -462,7 +562,15 @@ fn place_inner(
         // up a pixel short: the HR pay report's 15 pt bullets drew 17 pt
         // apart where Impress draws 18, 11 pt high by the slide's foot
         // (#1385).
-        let h = unrounded_height(&layout, first_h, first_h + layout.pixel_size().1 as f64 - line_h);
+        //
+        // A slide's lines after the first are spaced as Impress spaces
+        // them, each by the largest type it sets (`slide_lines`).
+        let h = if pitch == Pitch::Slide && line_h > 0.0 && size_px > 0.0 {
+            let lead = lead.get(i).and_then(|r| r.as_ref());
+            first_h + later_slide_lines(&layout, (para, st, lead), desc, text_scale, fit.map_or(0.0, |a| a.line_reduction))
+        } else {
+            unrounded_height(&layout, first_h, first_h + layout.pixel_size().1 as f64 - line_h)
+        };
         if column + 1 < count && y > 0.0 && y + h > inner_h {
             (tallest, column, y) = (tallest.max(y), column + 1, 0.0);
         }
@@ -1160,6 +1268,54 @@ mod tests {
             let placed = place(&ctx(), "One", &[Run { text: "One".into(), style: style.clone() }], &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d);
             let baseline = placed[0].y + placed[0].layout.iter().baseline() as f64 / pango::SCALE as f64;
             assert!((baseline - (exact - 8.0)).abs() < 0.5, "{baseline} at {exact}");
+        }
+    }
+    /// A line under a larger one stands where Impress puts it: the larger
+    /// line keeps 0.2 of its own size below its baseline, and the smaller
+    /// line's baseline comes its own spaced line, less 0.2 of its size,
+    /// under that. 40 px then 20 px type at 90% stand 8 + 20 − 2.4 =
+    /// 25.6 px apart and the paragraph is 0.9 × 1.2 × 60 = 64.8 px tall,
+    /// where Pango's factor scaled the second line by its own font and the
+    /// PCM deck's title measured 4 pt short (#1408).
+    #[test]
+    fn a_line_under_a_larger_one_is_spaced_from_the_larger_ones_foot() {
+        use decks_core::engine::Spacing;
+        let br = decks_core::engine::LINE_BREAK;
+        for family in ["DejaVu Sans", "Liberation Sans"] {
+            let style = |hp: u16| RunStyle { font_size_hp: Some(hp), font_family: Some(family.into()), ..Default::default() };
+            let rs = vec![Run { text: format!("Big{br}"), style: style(60) }, Run { text: format!("small{br}small"), style: style(30) }];
+            let text: String = rs.iter().map(|r| r.text.as_str()).collect();
+            let para = ParaStyle { line_spacing: Some(Spacing::Lines(0.9)), ..Default::default() };
+            let body = TextBody { paras: vec![para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+            // 30 pt and 15 pt at scale 1: 40 px and 20 px.
+            let (placed, h) = place_inner(&ctx(), &text, &rs, &body, (0.0, 0.0, 600.0, 400.0), 1.0, &desc(), None, Pitch::Slide);
+            let mut iter = placed[0].layout.iter();
+            let mut baselines = vec![];
+            loop {
+                baselines.push(placed[0].y + iter.baseline() as f64 / pango::SCALE as f64);
+                if !iter.next_line() {
+                    break;
+                }
+            }
+            assert!((baselines[0] - 35.2).abs() < 0.5, "{family}: {baselines:?}");
+            assert!((baselines[1] - baselines[0] - 25.6).abs() < 0.5, "{family}: {baselines:?}");
+            assert!((baselines[2] - baselines[1] - 21.6).abs() < 0.5, "{family}: {baselines:?}");
+            assert!((h - 0.9 * 1.2 * 80.0).abs() < 0.5, "{family}: {h}");
+        }
+    }
+
+    /// A shrunk box draws every run at whole points of its file's type, as
+    /// Impress floors each run's size: at 81.25% the PCM deck's 48, 28 and
+    /// 14 pt runs draw at 39, 22 and 11 pt (on a 13.33-inch deck, whose
+    /// model points are three quarters of the file's).
+    #[test]
+    fn a_shrunk_box_floors_each_runs_size_to_whole_points() {
+        let run = |cpt: u32| Run { text: "x".into(), style: RunStyle { font_size_hp: Some((cpt / 50) as u16), font_size_cpt: Some(cpt), ..Default::default() } };
+        let k = 0.75;
+        let floored = floor_run_sizes(&[run(3600), run(2100), run(1050)], 0.8125, k);
+        let drawn: Vec<f64> = floored.iter().map(|r| r.style.size_pt().unwrap() * 0.8125 / k).collect();
+        for (got, want) in drawn.iter().zip([39.0, 22.0, 11.0]) {
+            assert!((got - want).abs() < 0.01, "{drawn:?}");
         }
     }
 }
