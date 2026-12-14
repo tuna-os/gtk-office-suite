@@ -574,6 +574,29 @@ def decks(img):
             r.font.size = Pt(20)
     save(p, "table-line-spacing", "A one-row table of three cells, four 20pt lines each, at 100%, 90% and 70% line spacing")
 
+    # Impress's shrink-to-fit search (#3010, #3011): five 20pt Arial lines
+    # in twelve normAutofit boxes 80 to 135pt tall, no fontScale stored, so
+    # the renderer searches. LibreOffice 24.2 draws them, left to right and
+    # top to bottom, at 15 (80% spacing), 13, 14, 14, 17 (90%), 16, 19
+    # (90%), 18, 19, 19, 20 and 20pt: each size rounded to the nearest
+    # point, and a smaller box not always smaller type.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for i, h in enumerate(range(80, 140, 5)):
+        x, y = 20 + (i % 6) * 155, 40 + (i // 6) * 200
+        tf = s.shapes.add_textbox(Pt(x), Pt(y), Pt(145), Pt(h)).text_frame
+        tf.word_wrap = True
+        body = tf._txBody.bodyPr
+        for child in list(body):
+            body.remove(child)
+        etree.SubElement(body, qn("a:normAutofit"))
+        for n in range(5):
+            para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+            r = para.add_run()
+            r.text = f"Line {n + 1}"
+            r.font.size, r.font.name = Pt(20), "Arial"
+    save(p, "autofit-search", "Twelve boxes 80 to 135pt tall, five 20pt lines each, shrunk to fit: 15, 13, 14, 14, 17, 16 / 19, 18, 19, 19, 20, 20pt")
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(5), Inches(2.5), Inches(3), Inches(2))
