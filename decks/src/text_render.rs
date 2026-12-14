@@ -35,14 +35,36 @@ fn set_default_tabs(layout: &pango::Layout, interval: f64) {
     }
 }
 
-/// The family a symbol font's bullet is drawn in: OpenSymbol, Impress's
-/// stand-in for Wingdings and Symbol, then the text's own font (`text`,
-/// else `desc`'s) where OpenSymbol is not installed.
-fn symbol_family(text: Option<&str>, desc: &pango::FontDescription) -> String {
-    let text = text.filter(|f| !f.trim().is_empty()).map(str::to_string).or_else(|| desc.family().map(|f| f.to_string()));
-    match text {
-        Some(f) => format!("OpenSymbol, {f}"),
-        None => "OpenSymbol".to_string(),
+/// Whether OpenSymbol is installed and draws `c`: Impress's stand-in for
+/// Wingdings. Asked once per character.
+fn opensymbol_draws(c: char) -> bool {
+    use pango::prelude::{FontExt, FontMapExt};
+    thread_local! {
+        static SEEN: std::cell::RefCell<std::collections::HashMap<char, bool>> = Default::default();
+    }
+    SEEN.with(|seen| {
+        *seen.borrow_mut().entry(c).or_insert_with(|| {
+            let map = pangocairo::FontMap::default();
+            let font = map.load_font(&map.create_context(), &pango::FontDescription::from_string("OpenSymbol 12"));
+            font.is_some_and(|f| f.describe().family().is_some_and(|fam| fam.as_str() == "OpenSymbol") && f.has_char(c))
+        })
+    })
+}
+
+/// The text a bullet `label` in `font` draws and the family it asks for
+/// (None: the text's own). A Wingdings bullet draws as Impress draws it, in
+/// the OpenSymbol glyph Impress recodes it to, where OpenSymbol has it. A
+/// Wingdings "§" is a small square there; the text font's U+25AA drew it
+/// twice as wide, against the words after it (the delegated-authorities
+/// report, #1398). Otherwise a Wingdings or Symbol
+/// bullet draws as the Unicode glyph it shows, in the text's font: those
+/// fonts aren't installed.
+fn marker_glyph(font: Option<&str>, label: &str) -> (String, Option<String>) {
+    use decks_core::engine::symbol_font::{opensymbol_bullet, unicode_bullet};
+    match (opensymbol_bullet(font, label).filter(|c| opensymbol_draws(*c)), unicode_bullet(font, label)) {
+        (Some(c), _) => (c.to_string(), Some("OpenSymbol".to_string())),
+        (None, Some(glyph)) => (glyph.to_string(), None),
+        (None, None) => (label.to_string(), font.map(str::to_string)),
     }
 }
 
@@ -387,16 +409,7 @@ fn place_inner(
             let first = para.first().map(|r| r.style.clone()).unwrap_or_default();
             let text_pt = first.size_pt().unwrap_or(18.0);
             let ms = &st.marker;
-            // A Wingdings or Symbol bullet draws as the Unicode glyph it
-            // shows: those fonts aren't installed. It is drawn in
-            // OpenSymbol where that is installed, as Impress draws it, and
-            // else in the text's font. A Wingdings "§" is a small square
-            // there; the text's font drew it twice as wide, against the
-            // words after it (the delegated-authorities report, #1398).
-            let (label, marker_font) = match decks_core::engine::symbol_font::unicode_bullet(ms.font.as_deref(), label) {
-                Some(glyph) => (glyph.to_string(), Some(symbol_family(first.font_family.as_deref(), desc))),
-                None => (label.to_string(), ms.font.clone()),
-            };
+            let (label, marker_font) = marker_glyph(ms.font.as_deref(), label);
             let label = &label;
             let style = decks_core::engine::RunStyle {
                 bold: false,
@@ -1008,13 +1021,19 @@ mod tests {
         assert!((blank[2].y - full[2].y).abs() < 1e-9, "blank {} vs text {}", blank[2].y, full[2].y);
     }
 
-    /// A symbol font's bullet asks for OpenSymbol first, as Impress draws
-    /// it, then the text's font, else the box's.
+    /// A Wingdings bullet draws in OpenSymbol's glyph only where
+    /// OpenSymbol has it; else as the Unicode glyph in the text's font.
     #[test]
-    fn a_symbol_bullet_is_drawn_in_opensymbol_then_the_texts_font() {
-        assert_eq!(symbol_family(Some("Noto Sans"), &desc()), "OpenSymbol, Noto Sans");
-        assert_eq!(symbol_family(None, &desc()), "OpenSymbol, Sans");
-        assert_eq!(symbol_family(Some(" "), &desc()), "OpenSymbol, Sans");
+    fn a_wingdings_bullet_falls_back_where_opensymbol_lacks_its_glyph() {
+        assert!(!opensymbol_draws('\u{E8FF}'), "a code point OpenSymbol leaves empty");
+        let (square, family) = marker_glyph(Some("Wingdings"), "§");
+        if opensymbol_draws('\u{E46F}') {
+            assert_eq!((square.as_str(), family.as_deref()), ("\u{E46F}", Some("OpenSymbol")));
+        } else {
+            assert_eq!((square.as_str(), family), ("\u{25AA}", None));
+        }
+        assert_eq!(marker_glyph(Some("Symbol"), "\u{B7}"), ("\u{2022}".to_string(), None));
+        assert_eq!(marker_glyph(Some("Arial"), "-"), ("-".to_string(), Some("Arial".to_string())));
     }
 
     /// A box set in columns that just holds its lines fills each column
