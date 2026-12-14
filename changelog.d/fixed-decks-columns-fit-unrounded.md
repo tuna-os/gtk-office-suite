@@ -1,0 +1,1 @@
+- Decks: a text box set in columns that only just holds its lines fills each column as Impress does at any zoom, instead of pushing paragraphs on a column and lifting the text above the box.
