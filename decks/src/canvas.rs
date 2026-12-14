@@ -1711,7 +1711,10 @@ pub fn draw_table(
         }
         cy += row_h;
     }
-    let width = |pt: f64| (pt * 960.0 / 720.0 * scale).max(1.0);
+    // At least half a pixel, as a shape's outline is: a whole pixel drew
+    // a large slide's thin rules (a 22 in dashboard's 0.75 pt grey, 0.34
+    // pt on the model) three times as heavy as Impress does.
+    let width = |pt: f64| (pt * 960.0 / 720.0 * scale).max(0.5);
     let col_x: Vec<f64> = std::iter::once(x).chain(cols.iter().scan(x, |at, cw| { *at += cw; Some(*at) })).collect();
     let row_y: Vec<f64> = std::iter::once(y).chain(rows.iter().scan(y, |at, rh| { *at += rh; Some(*at) })).collect();
     if let Some(rules) = table.rules() {

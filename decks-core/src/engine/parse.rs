@@ -418,14 +418,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
         let mut tables = frame_tables(&slide_xml, &slide_theme, &slide_link_rels, scale);
         for t in &mut tables {
             t.table.file_bold = t.table.style_id.as_deref().and_then(|id| table_styles.get(&id.trim().to_ascii_uppercase())).copied();
-            t.table.cell_margins = Some((91440.0 * scale.x, 45720.0 * scale.y));
-            for cell in t.table.rows.iter_mut().flatten() {
-                cell.runs = scale.text_runs(&cell.runs);
-                // An empty paragraph's end mark is sized as the runs are.
-                let body = super::text_body::TextBody { paras: std::mem::take(&mut cell.paras), ..Default::default() };
-                cell.paras = scale.text_body(body).paras;
-                cell.margins = cell.margins.map(|(l, t, r, b)| (l * scale.x, t * scale.y, r * scale.x, b * scale.y));
-            }
+            scale.table(&mut t.table);
         }
         let charts = frame_charts(&slide_xml);
         let mut frame_index = 0usize;
