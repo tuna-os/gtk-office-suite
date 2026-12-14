@@ -99,7 +99,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: nightly-2026-11-12
+          toolchain: nightly-2026-12-07
           components: rustfmt, clippy
       # The nightly rustfmt.toml is pinned to, installed up front: the checks
       # tool only adds the rustfmt component to it.
@@ -110,7 +110,7 @@ jobs:
           workspaces: mandelbrot/hooks/checks
       # Prebuilt: the checks tool installs typos, cargo-machete, cargo-deny,
       # cargo-sort and rumdl with it instead of compiling them.
-      - uses: taiki-e/install-action@v2.90.11
+      - uses: taiki-e/install-action@v2.90.16
         with:
           tool: cargo-binstall
       - name: Run the pre-commit checks
@@ -197,7 +197,7 @@ jobs:
         with:
           toolchain: stable
           components: llvm-tools-preview
-      - uses: taiki-e/install-action@v2.90.11
+      - uses: taiki-e/install-action@v2.90.16
         with:
           tool: cargo-llvm-cov
       - name: tests, instrumented
