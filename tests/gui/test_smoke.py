@@ -12226,7 +12226,7 @@ class LettersMcpContextSmoke(BaseGUITestCase):
                         description="unsaved GUI edit to appear in editor")
         gui_text = editor.text
 
-        self._palette("Share Context with Local Agent")
+        self._palette("Share Context With Local Agent")
         meta = self.wait_until(
             lambda: rpc("tools/call", {"name": "office_get_metadata", "arguments": {}}, 5),
             lambda r: not r["result"].get("isError", False),
