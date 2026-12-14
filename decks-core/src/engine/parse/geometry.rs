@@ -294,6 +294,14 @@ pub(super) fn slide_is_hidden(slide_xml: &str) -> bool {
     tag.contains(" show=\"0\"") || tag.contains(" show=\"false\"")
 }
 
+/// Whether the slide hides its master's shapes (`p:sld showMasterSp="0"`).
+pub(super) fn slide_hides_master(slide_xml: &str) -> bool {
+    let Some(at) = slide_xml.find("<p:sld") else { return false };
+    let Some(len) = slide_xml[at..].find('>') else { return false };
+    let tag = &slide_xml[at..at + len];
+    tag.contains(" showMasterSp=\"0\"") || tag.contains(" showMasterSp=\"false\"")
+}
+
 /// A rectangle and rotation given in the innermost of `groups`, on the slide.
 pub(super) fn in_groups(groups: &[GroupFrame], rect: (f64, f64, f64, f64), rotation: f64) -> ((f64, f64, f64, f64), f64) {
     groups.iter().rev().fold((rect, rotation), |(r, rot), g| g.place(r, rot))
