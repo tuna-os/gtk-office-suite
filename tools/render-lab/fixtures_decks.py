@@ -557,6 +557,23 @@ def decks(img):
             r.font.color.rgb = RGBColor(0xD5, 0x00, 0x57) if highlight else RGBColor(0, 0, 0)
     save(p, "table-text-panel", "A grey one-cell table: two lines of black regular 28pt text, each with a bold pink phrase, inset 0.7 in")
 
+    # A table cell's own line spacing (#3004): one row of three cells,
+    # each four 20pt paragraphs at 100%, 90% and 70%. The row grows to its
+    # text, so each column's lines sit at their own pitch and the row is as
+    # tall as the 100% column, as Impress draws it.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    grid = s.shapes.add_table(1, 3, Inches(1), Inches(1.2), Inches(11), Inches(0.5)).table
+    for c, spacing in enumerate((1.0, 0.9, 0.7)):
+        tf = grid.cell(0, c).text_frame
+        for i in range(4):
+            para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            para.line_spacing = spacing
+            r = para.add_run()
+            r.text = f"{round(spacing * 100)}% line {i + 1}"
+            r.font.size = Pt(20)
+    save(p, "table-line-spacing", "A one-row table of three cells, four 20pt lines each, at 100%, 90% and 70% line spacing")
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(5), Inches(2.5), Inches(3), Inches(2))
