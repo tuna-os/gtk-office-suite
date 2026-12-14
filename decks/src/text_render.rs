@@ -1047,6 +1047,28 @@ mod tests {
         assert!(b[1].y - b[0].y < a[1].y - a[0].y, "its lines are closer");
     }
 
+    /// A shrunk box closes its spacing as Impress does: the spacing scale
+    /// takes 10% off the space before a paragraph and off an exact pitch,
+    /// and the type's scale leaves the pitch alone. Two 30 px lines 20 px
+    /// apart stand 50 px apart whole and 45 px at a 90% spacing scale,
+    /// whatever size the type is drawn at.
+    #[test]
+    fn a_shrunk_boxs_spacing_takes_the_spacing_scale_alone() {
+        use decks_core::engine::Spacing;
+        let para = ParaStyle { line_spacing: Some(Spacing::Units(30.0)), space_before: Spacing::Units(20.0), ..Default::default() };
+        let body = TextBody { paras: vec![para.clone(), para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let runs = vec![Run { text: "a\nb".into(), style: RunStyle { font_size_hp: Some(30), ..Default::default() } }];
+        let gap = |fit: Option<Autofit>| {
+            let (placed, _) = place_inner(&ctx(), "a\nb", &runs, &body, (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), fit, Pitch::Slide);
+            placed[1].y - placed[0].y
+        };
+        assert!((gap(None) - 50.0).abs() < 0.01, "{}", gap(None));
+        for font_scale in [1.0, 0.8] {
+            let closed = gap(Some(Autofit { font_scale, line_reduction: 0.1 }));
+            assert!((closed - 45.0).abs() < 0.01, "{closed} at type scale {font_scale}");
+        }
+    }
+
     #[test]
     fn a_stale_autofit_cache_is_recomputed_not_honoured() {
         let big = vec![Run { text: "a\nb".into(), style: RunStyle { font_size_hp: Some(48), ..Default::default() } }];
