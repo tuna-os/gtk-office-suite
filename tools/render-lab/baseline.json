@@ -117,6 +117,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/table-line-spacing": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/table-text-panel": {
     "A": "green",
     "C": "green",
