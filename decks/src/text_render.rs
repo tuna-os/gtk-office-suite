@@ -196,6 +196,18 @@ fn first_line_size_px(
     }
 }
 
+/// A paragraph's height as `place_inner` counts it (`h`, its first line
+/// `first_h`), unrounded: whether it fits its column is measured so, as
+/// Impress measures. Whole pixels per line put a box that just holds its
+/// lines over at a small zoom and pushed the rest on a column: the
+/// overpayment dashboard's three 6.56 pt lines in a 23.9 pt box (#1407).
+fn unrounded_height(layout: &pango::Layout, first_h: f64, h: f64) -> f64 {
+    layout.line_readonly(0).map_or(h, |l| {
+        let first = l.extents().1.height() as f64 / pango::SCALE as f64;
+        first_h + layout.size().1 as f64 / pango::SCALE as f64 - first
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn place_inner(
     cr: &cairo::Context,
@@ -217,8 +229,8 @@ fn place_inner(
     // Impress fill them. A paragraph moves whole to the next column.
     let (count, gap) = body.columns.map_or((1usize, 0.0), |c| (c.count.max(1) as usize, c.gap * scale));
     let inner_w = ((box_w - gap * (count - 1) as f64) / count as f64).max(8.0);
-    let mut column = 0usize;
-    let mut tallest = 0.0f64;
+    // `fit_y` is `y` unrounded: what the column break measures.
+    let (mut column, mut tallest, mut fit_y) = (0usize, 0.0f64, 0.0f64);
     let paras: Vec<Vec<Run>> = if runs.is_empty() {
         text.split('\n').map(|p| vec![Run { text: p.to_string(), style: Default::default() }]).collect()
     } else {
@@ -353,7 +365,8 @@ fn place_inner(
         // Space above the first paragraph is not drawn: the inset is the
         // box's top margin, as PowerPoint lays it out.
         if i > 0 {
-            y += st.space_before.resolve(line_h / scale) * scale;
+            let before = st.space_before.resolve(line_h / scale) * scale;
+            (y, fit_y) = (y + before, fit_y + before);
         }
         // The marker takes the first run's font, size and colour unless it
         // has its own, and sits on the first line's baseline.
@@ -393,18 +406,18 @@ fn place_inner(
         // The paragraph's height as Impress counts it: its first line,
         // then Pango's pitch for each line after.
         let h = first_h + layout.pixel_size().1 as f64 - line_h;
-        if column + 1 < count && y > 0.0 && y + h > inner_h {
-            tallest = tallest.max(y);
-            column += 1;
-            y = 0.0;
+        let exact_h = unrounded_height(&layout, first_h, h);
+        if column + 1 < count && fit_y > 0.0 && fit_y + exact_h > inner_h {
+            (tallest, column, y, fit_y) = (tallest.max(y), column + 1, 0.0, 0.0);
         }
         let col_x = column as f64 * (inner_w + gap);
         let marker = marker.map(|mut m| {
             m.x += col_x;
             m
         });
+        let after = st.space_after.resolve(line_h / scale) * scale;
         placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
-        y += h + st.space_after.resolve(line_h / scale) * scale;
+        (y, fit_y) = (y + h + after, fit_y + exact_h + after);
     }
     let content_h = y.max(tallest);
     let dy = body.anchor.offset(inner_h, content_h);
@@ -978,5 +991,33 @@ mod tests {
         let full = place(&ctx(), "4\n5\n6", &[Run { text: "4\n5\n6".into(), style: small }], &body, (0.0, 0.0, 300.0, 300.0), 1.0, &big);
         assert_eq!(blank.len(), 3);
         assert!((blank[2].y - full[2].y).abs() < 1e-9, "blank {} vs text {}", blank[2].y, full[2].y);
+    }
+
+    /// A box set in columns that just holds its lines fills each column
+    /// at every zoom, as Impress does: the overpayment dashboard's caption
+    /// (#1407) puts three 6.56 pt lines in a 23.9 pt box, and whole pixels
+    /// per line pushed its second paragraph on a column at a small zoom,
+    /// piled the bullets in the last one and lifted the text off the box.
+    #[test]
+    fn columns_fill_to_the_box_at_any_zoom() {
+        use decks_core::engine::{Columns, Insets};
+        let k = 960.0 / 1008.0; // model units per point of this slide
+        let text = "Top right: Title: Progress by Stream\nVertical stacked bar chart for each stream, with each bar showing the following proportions :\nCompleted (dark blue)\nTo Validate (light blue)\nPending Client Response (orange)\nResponse Received (yellow)\nResponse In Progress (gray)";
+        let body = TextBody {
+            anchor: Anchor::Middle,
+            insets: Some(Insets { left: 3.93 * k, top: 1.966 * k, right: 3.93 * k, bottom: 1.966 * k }),
+            columns: Some(Columns { count: 3, gap: 0.0 }),
+            ..Default::default()
+        };
+        for scale in [1.0, 1.3333, 1.7, 2.0] {
+            let mut d = pango::FontDescription::from_string("Liberation Sans");
+            d.set_absolute_size(6.56 * k * scale * pango::SCALE as f64);
+            let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 552.96 * k * scale, 27.81 * k * scale), scale, &d);
+            let mut xs: Vec<f64> = placed.iter().map(|p| p.x.round()).collect();
+            xs.dedup();
+            let per_column: Vec<usize> = xs.iter().map(|x| placed.iter().filter(|p| p.x.round() == *x).count()).collect();
+            assert_eq!(per_column, vec![2, 3, 2], "paragraphs per column at {scale}");
+            assert!(placed.iter().all(|p| p.y >= 0.0), "inside the box at {scale}: {:?}", placed.iter().map(|p| p.y).collect::<Vec<_>>());
+        }
     }
 }
