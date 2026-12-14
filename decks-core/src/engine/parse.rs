@@ -56,7 +56,7 @@ pub use geometry::{parse_slide_size, SlideScale};
 pub use master::{parse_master_shapes, parse_master_shapes_scaled};
 use self::geometry::{
     in_groups, is_tx_box_attr, parse_blip_embed, parse_coords, parse_prst_geom, parse_rotation,
-    slide_is_hidden, GroupFrame,
+    slide_hides_master, slide_is_hidden, GroupFrame,
 };
 use self::layout::{
     layout_path_of, layout_theme, parse_color_map, parse_override_color_map, parse_layout_background, read_layout,
@@ -464,6 +464,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
             // reads its text untrimmed for the same reason. Whitespace
             // *between* elements is still ignored, because a text event is
             // only consumed while inside an `a:t`.
+            let hides_master = slide_hides_master(&slide_xml);
             let mut reader = Reader::from_str(&slide_xml);
             reader.config_mut().trim_text(false);
             let mut buf = Vec::new();
@@ -893,6 +894,17 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     // LibreOffice doesn't draw it, and neither
                                     // do we.
                                     if !has_text && !shape.is_tx_box && role.is_none() {
+                                        buf.clear();
+                                        continue;
+                                    }
+                                    // A slide number or footer that takes its
+                                    // place from the layout or master is the
+                                    // master's own in Impress, hidden with the
+                                    // master's shapes on a slide that hides
+                                    // them; one placed by the slide is drawn
+                                    // (overpayment dashboard, #1407).
+                                    let own_place = shape.x.is_some() && shape.y.is_some();
+                                    if hides_master && !own_place && matches!(key.ty.as_str(), "sldNum" | "ftr") {
                                         buf.clear();
                                         continue;
                                     }
