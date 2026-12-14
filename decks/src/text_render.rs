@@ -198,13 +198,15 @@ fn font_line(layout: &pango::Layout, size_px: f64) -> Option<(f64, f64)> {
 /// pixels (or the plain line where there is none or it cannot be
 /// measured), setting the layout's spacing for the lines after it. `line`
 /// is the first line's `(height, ascent, type size)` in pixels; `reduction`
-/// what a shrunk box takes off, as a fraction of a line.
+/// what a shrunk box takes off a plain line, as a fraction of it.
 fn exact_line(layout: &pango::Layout, units: Option<f64>, line: (f64, f64, f64), pitch: Pitch, reduction: f64) -> (f64, f64) {
     let (line_h, ascent, size_px) = line;
     let reduction = reduction * line_h;
     let Some(exact_px) = units.filter(|_| line_h > 0.0) else {
         return (0.0, line_h - reduction);
     };
+    // An exact pitch is already the shrunk box's (`units`): Impress
+    // scales a fixed line height by the box's spacing scale alone.
     // Pango's factor multiplies the font's own line height, not the
     // line's rounded extents: from those the ethical-review deck's wrapped
     // bullet stood 11.7 pt under its first line in the PDF where Impress
@@ -222,11 +224,11 @@ fn exact_line(layout: &pango::Layout, units: Option<f64>, line: (f64, f64, f64),
     // down a line 1.2 sizes tall on a slide. Taken from Pango's own line,
     // the ethical-review deck's bullets sat 3 pt high under each heading.
     if size_px <= 0.0 {
-        return (exact_px - line_h, exact_px - reduction);
+        return (exact_px - line_h, exact_px);
     }
     let (single, single_base) = if pitch == Pitch::Slide { (SINGLE_LINE * size_px, size_px) } else { font_line(layout, size_px).unwrap_or((line_h, ascent)) };
     let baseline = exact_px - (single - single_base);
-    (baseline - ascent, exact_px - reduction)
+    (baseline - ascent, exact_px)
 }
 
 /// The largest type a paragraph's first line sets, in pixels at the
@@ -266,18 +268,20 @@ fn first_line_size_px(
 
 /// The height of a slide paragraph's lines after its first, spaced as
 /// Impress spaces them (`slide_lines`): `para` is the paragraph's runs, its
-/// style and the style of the run before it; `reduction` what a shrunk box
-/// takes off a proportional line.
+/// style and the style of the run before it; `text_scale` the scale its
+/// type is drawn at and `units_scale` an exact pitch's (a shrunk box's
+/// spacing scale, not its type's); `reduction` what a shrunk box takes off
+/// a proportional line.
 fn later_slide_lines(
     layout: &pango::Layout,
     (para, st, lead): (&[Run], &decks_core::engine::ParaStyle, Option<&decks_core::engine::RunStyle>),
     desc: &pango::FontDescription,
-    text_scale: f64,
+    (text_scale, units_scale): (f64, f64),
     reduction: f64,
 ) -> f64 {
     let line_height = |size: f64| match st.line_spacing {
-        Some(decks_core::engine::Spacing::Units(u)) => u * text_scale,
-        Some(decks_core::engine::Spacing::Lines(f)) => SINGLE_LINE * size * (f - reduction).max(0.1),
+        Some(decks_core::engine::Spacing::Units(u)) => u * units_scale,
+        Some(decks_core::engine::Spacing::Lines(f)) => SINGLE_LINE * size * (f * (1.0 - reduction)).max(0.1),
         None => SINGLE_LINE * size * (1.0 - reduction).max(0.1),
     };
     let sizes: Vec<f64> = layout
@@ -414,6 +418,13 @@ fn place_inner(
     // sizes are the slide's, scaled to its 960 units, so that rounding (at
     // most half a point) is not repeated here.
     let font_k = fit.map_or(1.0, |a| a.font_scale);
+    // A shrunk box closes the space between its paragraphs as it closes
+    // its lines: Impress draws a 10 pt `spcBef` at 9 pt where it takes
+    // 10% off the line spacing. Left whole, a box that fits at 15 pt with
+    // 90% spacing in Impress measured too tall here, and was drawn at 14
+    // pt at full spacing, its lines wrapped elsewhere (the inclusion
+    // committee deck's annex).
+    let spacing_k = 1.0 - fit.map_or(0.0, |a| a.line_reduction);
     let text_scale = scale * font_k;
     let mut desc = desc.clone();
     if font_k != 1.0 {
@@ -488,16 +499,15 @@ fn place_inner(
         let exact = matches!(st.line_spacing, Some(decks_core::engine::Spacing::Units(_)));
         let (top, first_h) = if exact || line_h <= 0.0 || size_px <= 0.0 {
             let units = match st.line_spacing {
-                Some(decks_core::engine::Spacing::Units(u)) => Some(u * text_scale),
+                Some(decks_core::engine::Spacing::Units(u)) => Some(u * scale * spacing_k),
                 _ => None,
             };
             exact_line(&layout, units, (line_h, ascent, size_px), pitch, fit.map_or(0.0, |a| a.line_reduction))
         } else {
             // The paragraph's own spacing (a:lnSpc 90% is 0.9 of single),
-            // less what a shrunk box takes off (lnSpcReduction: 90% less
-            // 20% is 70%).
-            let reduction = fit.map_or(0.0, |a| a.line_reduction);
-            let fraction = (fraction.unwrap_or(1.0) - reduction).max(0.1);
+            // times a shrunk box's spacing scale, as Impress multiplies
+            // them (90% in a box at 80% is 72%).
+            let fraction = (fraction.unwrap_or(1.0) * spacing_k).max(0.1);
             // A single line, and its baseline's depth in it (`Pitch`).
             let slide = (SINGLE_LINE * size_px, size_px);
             let (single, single_base) = if pitch == Pitch::Slide { slide } else { font_line(&layout, size_px).unwrap_or((line_h, ascent)) };
@@ -521,7 +531,7 @@ fn place_inner(
         // Space above the first paragraph is not drawn: the inset is the
         // box's top margin, as PowerPoint lays it out.
         if i > 0 {
-            let before = st.space_before.resolve(line_h / scale) * scale;
+            let before = st.space_before.resolve(line_h / scale) * scale * spacing_k;
             y += before;
         }
         // The marker takes the first run's font, size and colour unless it
@@ -567,7 +577,7 @@ fn place_inner(
         // them, each by the largest type it sets (`slide_lines`).
         let h = if pitch == Pitch::Slide && line_h > 0.0 && size_px > 0.0 {
             let lead = lead.get(i).and_then(|r| r.as_ref());
-            first_h + later_slide_lines(&layout, (para, st, lead), desc, text_scale, fit.map_or(0.0, |a| a.line_reduction))
+            first_h + later_slide_lines(&layout, (para, st, lead), desc, (text_scale, scale * spacing_k), fit.map_or(0.0, |a| a.line_reduction))
         } else {
             unrounded_height(&layout, first_h, first_h + layout.pixel_size().1 as f64 - line_h)
         };
@@ -579,7 +589,7 @@ fn place_inner(
             m.x += col_x;
             m
         });
-        let after = st.space_after.resolve(line_h / scale) * scale;
+        let after = st.space_after.resolve(line_h / scale) * scale * spacing_k;
         placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
         y += h + after;
     }
