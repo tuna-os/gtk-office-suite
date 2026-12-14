@@ -296,11 +296,17 @@ fn configuration_body(xml: &str) -> Option<(usize, usize)> {
         return None;
     }
     let body = tag_end + 1;
+    // The next set that opens and the next that closes, from `at` on. Each
+    // is looked for again only once the walk has passed it, so the text is
+    // read once however the sets nest. Looking for both from `at` at every
+    // step read the rest of the part again for each nested set: a source
+    // with 40,000 of them took most of a minute to save.
+    let find = |needle: &str, at: usize| xml[at..].find(needle).map(|i| at + i);
     let mut depth = 0usize;
     let mut at = body;
+    let mut next_open = find(SET_OPEN, at);
+    let mut next_close = find(SET_CLOSE, at)?;
     loop {
-        let next_open = xml[at..].find(SET_OPEN).map(|i| at + i);
-        let next_close = at + xml[at..].find(SET_CLOSE)?;
         match next_open {
             Some(o) if o < next_close => {
                 let end = o + xml[o..].find('>')?;
@@ -314,6 +320,12 @@ fn configuration_body(xml: &str) -> Option<(usize, usize)> {
                 depth -= 1;
                 at = next_close + SET_CLOSE.len();
             }
+        }
+        if next_open.is_some_and(|o| o < at) {
+            next_open = find(SET_OPEN, at);
+        }
+        if next_close < at {
+            next_close = find(SET_CLOSE, at)?;
         }
     }
 }
@@ -632,6 +644,39 @@ mod tests {
     /// A source with view settings but no configuration settings gains
     /// the writer's; one that can't hold them (no settings at all, or not
     /// text) gives way to the writer's settings as written.
+    /// The sets nested in the configuration set are stepped over, so the
+    /// written items land in the configuration set itself.
+    #[test]
+    fn written_odf_settings_step_over_the_sets_nested_in_the_configuration() {
+        let nested = r#"<config:config-item-set config:name="a"><config:config-item-set config:name="b"/><config:config-item config:name="Inner" config:type="boolean">true</config:config-item></config:config-item-set>"#;
+        let source = settings(&configuration(&format!("{nested}{}{nested}", item("AddParaTableSpacing", "true"))));
+        let written = settings(&configuration(&format!("{}{}", item("AddParaTableSpacing", "false"), item("JustifyLinesWithShrinking", "true"))));
+        let merged = String::from_utf8(merged_settings(source.as_bytes(), written.as_bytes())).unwrap();
+        let expected = settings(&configuration(&format!("{nested}{}{nested}{}", item("AddParaTableSpacing", "false"), item("JustifyLinesWithShrinking", "true"))));
+        assert_eq!(merged, expected);
+    }
+
+    /// A source's settings.xml is read once however many sets it nests or
+    /// lists (#2982). The walk used to look for the next set to open and
+    /// the next to close from where it stood, at every step, so each nested
+    /// or empty set read the rest of the part again: 40,000 of them, in a
+    /// file of 18 KB, took 44 seconds to save.
+    #[test]
+    fn a_source_with_many_item_sets_merges_without_reading_them_again_and_again() {
+        const SETS: usize = 40_000;
+        let written = settings(&configuration(&item("AddParaTableSpacing", "false")));
+        let nested = format!("{}{}", r#"<config:config-item-set config:name="n">"#.repeat(SETS), "</config:config-item-set>".repeat(SETS));
+        let empty = r#"<config:config-item-set config:name="n"/>"#.repeat(SETS);
+        for (shape, sets) in [("nested", nested), ("empty", empty)] {
+            let source = settings(&configuration(&format!("{}{sets}", item("AddParaTableSpacing", "true"))));
+            let started = std::time::Instant::now();
+            let merged = String::from_utf8(merged_settings(source.as_bytes(), written.as_bytes())).unwrap();
+            let took = started.elapsed();
+            assert_eq!(merged, settings(&configuration(&format!("{}{sets}", item("AddParaTableSpacing", "false")))), "{shape}");
+            assert!(took < std::time::Duration::from_secs(10), "{SETS} {shape} sets took {took:?} to merge");
+        }
+    }
+
     #[test]
     fn written_odf_settings_go_where_the_source_has_none() {
         let written = settings(&configuration(&item("AddParaTableSpacing", "false")));
