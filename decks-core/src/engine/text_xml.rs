@@ -26,7 +26,7 @@
 
 use super::placeholders::{inherited_indices, PhKey};
 use super::shape_xml::{first_color, parse_tree, Node, Theme};
-use super::text_body::{Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaStyle, Spacing, TextBody};
+use super::text_body::{Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaStyle, Spacing, TabAlign, TabStop, TextBody};
 use super::SlideScale;
 use suite_common_core::document::{RunStyle, VertAlign};
 
@@ -136,6 +136,8 @@ struct LevelProps {
     bu_clr: Option<Option<String>>,
     /// EMU.
     def_tab: Option<f64>,
+    /// Explicit tab stops (`a:tabLst`), EMU positions until scaled.
+    tab_lst: Option<Vec<TabStop>>,
     run: RunProps,
 }
 
@@ -150,7 +152,7 @@ enum RawBuSize {
 impl LevelProps {
     fn over(&mut self, top: &LevelProps) {
         macro_rules! take { ($($f:ident),*) => { $( if top.$f.is_some() { self.$f = top.$f.clone(); } )* } }
-        take!(algn, mar_l, mar_r, indent, bullet, spc_bef, spc_aft, ln_spc, bu_font, bu_size, bu_clr, def_tab);
+        take!(algn, mar_l, mar_r, indent, bullet, spc_bef, spc_aft, ln_spc, bu_font, bu_size, bu_clr, def_tab, tab_lst);
         self.run.over(&top.run);
     }
 
@@ -186,6 +188,14 @@ impl LevelProps {
                 _ => {}
             }
         }
+        let tab_lst = ppr.child("a:tabLst").map(|lst| {
+            lst.children_named("a:tab")
+                .filter_map(|t| {
+                    let pos = crate::engine::file_number(t.attr("pos")?)?;
+                    Some(TabStop { pos, align: t.attr("algn").and_then(TabAlign::from_drawingml).unwrap_or_default() })
+                })
+                .collect()
+        });
         LevelProps {
             algn: ppr.attr("algn").and_then(ParaAlign::from_drawingml),
             mar_l: num("marL"),
@@ -199,6 +209,7 @@ impl LevelProps {
             bu_size,
             bu_clr,
             def_tab: num("defTabSz").filter(|v| *v > 0.0),
+            tab_lst,
             run: ppr.child("a:defRPr").map(|r| RunProps::of(r, theme)).unwrap_or_default(),
         }
     }
@@ -447,6 +458,9 @@ pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScal
     st.space_before = spacing(props.spc_bef);
     st.space_after = spacing(props.spc_aft);
     st.tab_size = props.def_tab.map(|v| v * scale.x);
+    if let Some(lst) = &props.tab_lst {
+        st.tab_stops = lst.iter().map(|t| TabStop { pos: t.pos * scale.x, align: t.align }).collect();
+    }
     st
 }
 
@@ -569,6 +583,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
                 run.style()
             }),
             tab_size: props.def_tab.map(emu),
+            tab_stops: props.tab_lst.iter().flat_map(|v| v.iter()).map(|t| TabStop { pos: emu(t.pos), align: t.align }).collect(),
         });
         for r in p.children.iter().filter(|c| c.name == "a:r" || c.name == "a:fld") {
             let mut run = props.run.clone();
