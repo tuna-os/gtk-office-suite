@@ -446,6 +446,9 @@ pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScal
     st.indent = props.indent.unwrap_or(0.0) * scale.x;
     st.space_before = spacing(props.spc_bef);
     st.space_after = spacing(props.spc_aft);
+    // A cell's own line spacing: Impress draws a cell's lines at 90% a
+    // tenth closer, where they were drawn at single whatever the cell said.
+    st.line_spacing = props.ln_spc.map(|s| spacing(Some(s)));
     st.tab_size = props.def_tab.map(|v| v * scale.x);
     st
 }
@@ -734,6 +737,21 @@ mod tests {
         let cell = parse_tree(r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:pPr marR="228600"/><a:r><a:t>1</a:t></a:r></a:p>"#);
         let p = if cell.name == "a:p" { &cell } else { cell.child("a:p").expect("a paragraph") };
         assert_eq!(cell_para_style(p, &Theme::default(), SlideScale::default()).margin_right, 24.0);
+    }
+
+    /// A table cell's paragraph keeps its own line spacing: Impress draws
+    /// a cell's lines at 90% a tenth closer, where the reader dropped it
+    /// and every cell was drawn at single.
+    #[test]
+    fn a_cells_line_spacing_is_read() {
+        let cell = |ln: &str| {
+            let xml = format!(r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:pPr><a:lnSpc>{ln}</a:lnSpc></a:pPr><a:r><a:t>1</a:t></a:r></a:p>"#);
+            let tree = parse_tree(&xml);
+            let p = if tree.name == "a:p" { &tree } else { tree.child("a:p").expect("a paragraph") };
+            cell_para_style(p, &Theme::default(), SlideScale::default()).line_spacing
+        };
+        assert_eq!(cell(r#"<a:spcPct val="90000"/>"#), Some(Spacing::Lines(0.9)));
+        assert!(matches!(cell(r#"<a:spcPts val="1500"/>"#), Some(Spacing::Units(u)) if (u - 20.0).abs() < 1e-9), "15 pt is 20 px");
     }
 
     /// `defTabSz` sets where a tab goes: a paragraph's own, else its list
