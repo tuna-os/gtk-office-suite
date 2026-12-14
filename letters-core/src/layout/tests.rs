@@ -362,7 +362,7 @@ fn a_footer_lines_padding_is_inside_the_footer() {
 #[test]
 fn default_tab_stops_run_from_the_margin_not_the_indent() {
     let st = ParaStyle { left_indent_pt: 18.0, ..ParaStyle::default() };
-    let stops: Vec<f64> = request_tabs(&st, paragraph_box_x(&Paragraph { style: st.clone(), runs: Vec::new() }), 200.0)
+    let stops: Vec<f64> = request_tabs(&st, paragraph_box_x(&Paragraph { style: st.clone(), runs: Vec::new() }), 200.0, 0.0)
         .iter()
         .map(|t| t.pos_pt)
         .collect();
@@ -377,20 +377,85 @@ fn the_default_tab_grid_is_bounded_whatever_the_file_states() {
     let far = ParaStyle { left_indent_pt: 6e17, ..ParaStyle::default() };
     let box_x = paragraph_box_x(&Paragraph { style: far.clone(), runs: Vec::new() });
     assert_eq!(box_x + DEFAULT_TAB_PT, box_x, "the indent this test is about");
-    let stops = request_tabs(&far, box_x, 1.0);
+    let stops = request_tabs(&far, box_x, 1.0, 0.0);
     assert!(stops.len() <= MAX_GRID_STOPS as usize, "{}", stops.len());
 
     // A box wider than any page: the first stops are where they were, and
     // the list ends.
-    let wide: Vec<f64> = request_tabs(&ParaStyle::default(), 0.0, 1e15).iter().map(|t| t.pos_pt).collect();
+    let wide: Vec<f64> = request_tabs(&ParaStyle::default(), 0.0, 1e15, 0.0).iter().map(|t| t.pos_pt).collect();
     assert_eq!(wide.len(), MAX_GRID_STOPS as usize);
     assert_eq!(wide[..3], [36.0, 72.0, 108.0]);
     assert_eq!(wide.last(), Some(&(f64::from(MAX_GRID_STOPS) * DEFAULT_TAB_PT)));
 
     // An ordinary box is cut at its width, as before.
-    let a4: Vec<f64> = request_tabs(&ParaStyle::default(), 0.0, 451.3).iter().map(|t| t.pos_pt).collect();
+    let a4: Vec<f64> = request_tabs(&ParaStyle::default(), 0.0, 451.3, 0.0).iter().map(|t| t.pos_pt).collect();
     assert_eq!(a4.len(), 12, "{a4:?}");
     assert_eq!(a4.last(), Some(&432.0));
+}
+
+/// How many stops Pango steps through for a tab at the end of a line
+/// `box_w` wide whose indent is `indent`: those it is given, then the
+/// last gap (a lone stop's distance from the edge) repeated, as far as
+/// its units go (2^31 of them, 1024 to a point).
+fn stops_crossed(stops: &[TabStop], box_w: f64, indent: f64) -> f64 {
+    let reach = (box_w + indent.abs()).min(f64::from(i32::MAX) / 1024.0);
+    let (last, gap) = match stops {
+        // Its own default: eight spaces of the font, a grid step or so.
+        [] => return reach / DEFAULT_TAB_PT,
+        [only] => (only.pos_pt, only.pos_pt),
+        [.., a, b] => (b.pos_pt, b.pos_pt - a.pos_pt),
+    };
+    stops.len() as f64 + ((reach - last) / gap).max(0.0)
+}
+
+/// A tab stop's place and a first-line indent are the file's to state:
+/// two stops a thousandth of a point apart, with an indent of a million
+/// points, were two thousand million steps for one tab. However they are
+/// stated, a line crosses a short list of stops.
+#[test]
+fn a_line_crosses_a_short_list_of_tab_stops_whatever_the_file_states() {
+    let few = 2.0 * f64::from(MAX_GRID_STOPS) + 2.0;
+    let opts = LayoutOptions::default();
+    let close = |a: f64| ParaStyle { tab_stops_pt: vec![TabStop::left(a), TabStop::left(a + 0.001)], ..ParaStyle::default() };
+    let request = |st: ParaStyle, box_w: f64| {
+        let p = Paragraph { style: st, runs: Vec::new() };
+        let req = paragraph_request(&p, box_w, &opts);
+        (req.tab_stops.clone(), req.first_line_indent_pt)
+    };
+
+    // Past the box, so no grid follows them, and a first line a million
+    // points in; then the same hanging.
+    for indent in [1.0e6, -1.0e6, 6e17] {
+        let (stops, got) = request(ParaStyle { first_line_indent_pt: indent, ..close(5000.0) }, 468.0);
+        assert_eq!(got.abs(), MAX_INDENT_PT, "{indent}");
+        assert!(stops_crossed(&stops, 468.0, got) <= few, "{indent}: {stops:?}");
+    }
+    // The same pair in a box as wide as a file may state, where the grid
+    // gives out before the box does: the grid's step is the shortest that
+    // is repeated, over all the units Pango has.
+    let most = f64::from(i32::MAX) / 1024.0 / DEFAULT_TAB_PT + few;
+    let (stops, got) = request(ParaStyle { first_line_indent_pt: 1.0e6, ..close(1.0e5) }, 1e15);
+    assert!(stops_crossed(&stops, 1e15, got) <= most, "{stops:?}");
+    // One stop a thousandth of a point from the edge of a box too narrow
+    // for the grid.
+    let lone = ParaStyle { first_line_indent_pt: 1.0e6, tab_stops_pt: vec![TabStop::left(0.001)], ..ParaStyle::default() };
+    let (stops, got) = request(lone, 20.0);
+    assert!(stops_crossed(&stops, 20.0, got) <= few, "{stops:?}");
+    // No stops at all and an indent past the grid.
+    let (stops, got) = request(ParaStyle { first_line_indent_pt: 1.0e6, ..ParaStyle::default() }, 20.0);
+    assert!(stops_crossed(&stops, 20.0, got) <= few, "{stops:?}");
+
+    // An ordinary paragraph keeps its indent and its stops: its own, then
+    // the grid to the box's width, and nothing after it.
+    let own = ParaStyle { first_line_indent_pt: -18.0, tab_stops_pt: vec![TabStop::left(100.0)], ..ParaStyle::default() };
+    let (stops, got) = request(own, 451.3);
+    assert_eq!(got, -18.0);
+    let at: Vec<f64> = stops.iter().map(|t| t.pos_pt).collect();
+    assert_eq!(at[..3], [100.0, 108.0, 144.0], "{at:?}");
+    assert_eq!(at.last(), Some(&432.0));
+    // Two stops a twip apart at the end of a narrow box stay as they are.
+    let twip = ParaStyle { tab_stops_pt: vec![TabStop::left(10.0), TabStop::left(10.05)], ..ParaStyle::default() };
+    assert_eq!(request(twip, 30.0).0.len(), 2);
 }
 
 /// A "2.1" label at 11pt (15pt in Arial) fits a quarter-inch hanging, so

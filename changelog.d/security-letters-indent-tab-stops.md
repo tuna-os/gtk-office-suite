@@ -1,0 +1,1 @@
+- Letters: a first-line indent of a million points with two tab stops a thousandth of a point apart in an .odt can no longer make each tab of such a paragraph take seconds to place. The indent a paragraph is laid out with stops where the default tab grid does, and past stops that close the grid takes over; a paragraph of ordinary size is laid out as before (#2999).
