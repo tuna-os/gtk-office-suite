@@ -118,6 +118,11 @@ pub struct ParaStyle {
     pub bullet: Bullet,
     /// Left edge of the text, from the box's inner left edge.
     pub margin_left: f64,
+    /// Space kept clear at the right of the box's inner edge (`a:pPr
+    /// marR`): the lines wrap short of it, and a right-aligned line ends
+    /// there. PDF-converted decks right-align table figures with it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub margin_right: f64,
     /// First-line offset from `margin_left`; negative is a hanging indent,
     /// where a bullet sits.
     pub indent: f64,
@@ -140,6 +145,10 @@ pub struct ParaStyle {
     /// the file states one; `None` is one inch of the model slide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab_size: Option<f64>,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl ParaStyle {
@@ -509,6 +518,7 @@ impl ParaStyle {
     pub fn geometry(&self, inner_w: f64, scale: f64, has_marker: bool) -> ParaGeometry {
         let mar = self.margin_left * scale;
         let ind = self.indent * scale;
+        let inner_w = inner_w - (self.margin_right * scale).max(0.0);
         if has_marker {
             return ParaGeometry {
                 text_x: mar,
@@ -882,6 +892,16 @@ mod tests {
         let top = ParaStyle { bullet: Bullet::AutoNum { scheme: "arabicPeriod".into(), start: u32::MAX }, ..Default::default() };
         let last = Some("4294967295.".to_string());
         assert_eq!(markers(&[top.clone(), top], &[false, false]), [last.clone(), last]);
+    }
+
+    /// A right margin (`marR`) narrows the lines from the right, marker
+    /// or none: a right-aligned figure ends short of the box's edge, as
+    /// the overpayment dashboard's chart table sets its "0%" (#1407).
+    #[test]
+    fn a_right_margin_narrows_the_lines() {
+        let st = ParaStyle { margin_left: 10.0, margin_right: 5.0, ..Default::default() };
+        assert_eq!(st.geometry(100.0, 2.0, false).text_width, 70.0);
+        assert_eq!(st.geometry(100.0, 2.0, true).text_width, 70.0);
     }
 
     #[test]
