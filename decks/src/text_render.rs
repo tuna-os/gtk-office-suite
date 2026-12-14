@@ -345,18 +345,19 @@ fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(f64) -> f6
     total
 }
 
-/// `runs` sized so that a shrunk box's `font_k` draws each at whole points
-/// of its file's type (`k` model points to the file's point), as Impress
-/// floors every run's size and not only the first: the PCM deck's title
-/// shrunk to 81.25% draws its 48 pt line at 39 pt and its 28 pt line at
-/// 22, not 22.75, and measured with the 22.75 the title shrank a point
-/// further than Impress's (#1408).
-fn floor_run_sizes(runs: &[Run], font_k: f64, k: f64) -> Vec<Run> {
+/// `runs` sized so that a shrunk box's `font_k` draws each at the whole
+/// point of its file's type (`k` model points to the file's point) nearest
+/// its scaled size, as Impress rounds every run's size and not only the
+/// first: editeng's `roundToNearestPt(roundToNearestPt(H) * scale)`, with
+/// `basegfx::fround`, so 28 pt at 80.4% draws at 23, not 22 (#3010).
+/// Measured with the unrounded 22.75 a title shrank a point further than
+/// Impress's (#1408).
+fn round_run_sizes(runs: &[Run], font_k: f64, k: f64) -> Vec<Run> {
     runs.iter()
         .map(|r| {
             let mut r = r.clone();
             if let Some(pt) = r.style.size_pt() {
-                let drawn = ((pt / k * font_k + 1e-6).floor().max(1.0)) * k;
+                let drawn = ((pt / k * font_k).round().max(1.0)) * k;
                 let cpt = (drawn / font_k * 100.0).round().max(1.0);
                 r.style.font_size_cpt = Some(cpt as u32);
                 r.style.font_size_hp = Some((cpt / 50.0).round().min(f64::from(u16::MAX)) as u16);
@@ -391,7 +392,7 @@ fn place_inner(
     pitch: Pitch,
 ) -> (Vec<Placed>, f64) {
     let (bx, by, bw, bh) = rect;
-    let floored = fit.filter(|a| a.font_scale < 1.0).map(|a| floor_run_sizes(runs, a.font_scale, body.text_factor.get()));
+    let floored = fit.filter(|a| a.font_scale < 1.0).map(|a| round_run_sizes(runs, a.font_scale, body.text_factor.get()));
     let runs = floored.as_deref().unwrap_or(runs);
     let (l, t, r, b) = insets(body, (bw, bh), scale);
     let box_w = (bw - l - r).max(8.0);
@@ -1336,18 +1337,22 @@ mod tests {
         }
     }
 
-    /// A shrunk box draws every run at whole points of its file's type, as
-    /// Impress floors each run's size: at 81.25% the PCM deck's 48, 28 and
-    /// 14 pt runs draw at 39, 22 and 11 pt (on a 13.33-inch deck, whose
-    /// model points are three quarters of the file's).
+    /// A shrunk box draws every run at the whole point of its file's type
+    /// nearest its scaled size, as Impress rounds each run's size: its
+    /// search lands the PCM deck's title on 38.5 pt of 48 (80.21%), and its
+    /// 48, 28 and 14 pt runs draw at 39, 22 and 11 pt (on a 13.33-inch
+    /// deck, whose model points are three quarters of the file's). 28 pt at
+    /// 81.25% rounds up to 23, where flooring drew 22.
     #[test]
-    fn a_shrunk_box_floors_each_runs_size_to_whole_points() {
+    fn a_shrunk_box_rounds_each_runs_size_to_the_nearest_point() {
         let run = |cpt: u32| Run { text: "x".into(), style: RunStyle { font_size_hp: Some((cpt / 50) as u16), font_size_cpt: Some(cpt), ..Default::default() } };
         let k = 0.75;
-        let floored = floor_run_sizes(&[run(3600), run(2100), run(1050)], 0.8125, k);
-        let drawn: Vec<f64> = floored.iter().map(|r| r.style.size_pt().unwrap() * 0.8125 / k).collect();
-        for (got, want) in drawn.iter().zip([39.0, 22.0, 11.0]) {
-            assert!((got - want).abs() < 0.01, "{drawn:?}");
+        for (scale, want) in [(38.5 / 48.0, [39.0, 22.0, 11.0]), (0.8125, [39.0, 23.0, 11.0])] {
+            let rounded = round_run_sizes(&[run(3600), run(2100), run(1050)], scale, k);
+            let drawn: Vec<f64> = rounded.iter().map(|r| r.style.size_pt().unwrap() * scale / k).collect();
+            for (got, want) in drawn.iter().zip(want) {
+                assert!((got - want).abs() < 0.01, "{drawn:?}");
+            }
         }
     }
 }

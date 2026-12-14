@@ -359,6 +359,9 @@ pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, stor
             return kept;
         }
     }
+    // Impress keeps the font height in hundredths of a millimetre, so its
+    // 0.1 pt steps are taken from 20.0126 pt for a 20 pt run (#3010).
+    let base_pt = base_pt.map(|b| (b * 2540.0 / 72.0).round() * 72.0 / 2540.0);
     let (mut lo, mut hi) = (0.0_f64, 100.0_f64);
     let (mut best, mut best_fit) = (Autofit { font_scale: 0.01, line_reduction: 0.0 }, first);
     for _ in 0..10 {
@@ -372,13 +375,9 @@ pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, stor
             if fit >= 1.0 {
                 continue;
             }
-            // Impress lays each candidate out, and draws the answer, in
-            // whole points of the file's type: the scale's 0.1 pt step
-            // drives the search, the floored size is what is measured.
-            let font_scale = match base_pt.filter(|b| *b > 0.0) {
-                Some(b) => ((b * scale / 100.0 + 1e-9).floor().max(1.0) / b).min(1.0),
-                None => scale / 100.0,
-            };
+            // Impress lays each candidate out at the scale's 0.1 pt step;
+            // the drawing rounds each run to the nearest whole point.
+            let font_scale = (scale / 100.0).min(1.0);
             let trial = Autofit { font_scale: font_scale.max(0.01), line_reduction: 1.0 - spacing / 100.0 };
             fit = fit_of(measure(trial));
             if spacing == 100.0 {
@@ -388,7 +387,13 @@ pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, stor
                     hi = scale;
                 }
             }
-            if (best_fit < 1.0 && fit > best_fit) || (fit >= 1.0 && fit < best_fit) {
+            // Impress measures in whole hundredths of a millimetre, so two
+            // layouts the same height tie, and the first one tried stays:
+            // the 80 pt box's 15 pt at 80% over 12 pt at full spacing, which
+            // our unrounded layout measured a hair shorter. A tenth of a
+            // percent is within that rounding on any box worth fitting.
+            const TIE: f64 = 1e-3;
+            if (best_fit < 1.0 && fit > best_fit + TIE) || (fit >= 1.0 && fit < best_fit - TIE) {
                 best = trial;
                 best_fit = fit;
             }
@@ -786,18 +791,11 @@ mod tests {
     fn the_fit_shrinks_type_in_whole_points() {
         let measured = [(110.0, 32), (115.0, 33), (120.0, 35), (125.0, 36), (130.0, 38), (135.0, 39), (140.0, 41), (145.0, 42), (150.0, 44)];
         for (box_h, size) in measured {
-            let got = fit_like_impress(box_h - 7.2, 1.417, Some(44.0), None, &mut |a| 3.0 * 1.2 * 44.0 * a.font_scale * (0.9 - a.line_reduction));
+            let got = fit_like_impress(box_h - 7.2, 1.417, Some(44.0), None, &mut |a| 3.0 * 1.2 * (44.0 * a.font_scale).round() * (0.9 - a.line_reduction));
             assert_eq!((44.0 * got.font_scale).round() as u32, size, "a {box_h} pt box: {got:?}");
         }
     }
 
-    /// Where several spacings fit, Impress keeps the tightest fit, with
-    /// each candidate laid out in whole points: five lines of 20 pt Arial
-    /// at single spacing, in boxes of 80 to 135 pt, draw at these sizes and
-    /// spacings in LibreOffice 24.2 (the 85 pt box at a smaller size than
-    /// the 80 pt one, which closes its spacing to 80%). The 110 pt box,
-    /// 19 pt at 90% in LibreOffice, is the one this search answers
-    /// otherwise, so it is left out.
     #[test]
     fn the_file_text_factor_is_where_a_box_came_from_not_what_it_is() {
         // An odp box and the same box read back from our pptx of it differ
@@ -827,11 +825,18 @@ mod tests {
         assert!(tight.font_scale < 1.0, "{tight:?}");
     }
 
+    /// Where several spacings fit, Impress keeps the tightest fit, with
+    /// each candidate laid out at its sizes rounded to whole points: five
+    /// lines of 20 pt Arial at single spacing, in boxes of 80 to 135 pt,
+    /// draw at these sizes and spacings in LibreOffice 24.2 (the 85 pt box
+    /// at a smaller size than the 80 pt one, which closes its spacing to
+    /// 80%). The 110 pt box's 19 pt at 90% takes the search's steps from
+    /// the 20.0126 pt Impress keeps for 20 pt.
     #[test]
     fn the_fit_keeps_impress_s_spacing_and_size() {
-        let measured = [(80.0, 15, 0.2), (85.0, 13, 0.0), (90.0, 14, 0.0), (95.0, 14, 0.0), (100.0, 17, 0.1), (105.0, 16, 0.0), (115.0, 18, 0.0), (120.0, 19, 0.0), (125.0, 19, 0.0), (130.0, 20, 0.0), (135.0, 20, 0.0)];
+        let measured = [(80.0, 15, 0.2), (85.0, 13, 0.0), (90.0, 14, 0.0), (95.0, 14, 0.0), (100.0, 17, 0.1), (105.0, 16, 0.0), (110.0, 19, 0.1), (115.0, 18, 0.0), (120.0, 19, 0.0), (125.0, 19, 0.0), (130.0, 20, 0.0), (135.0, 20, 0.0)];
         for (box_h, size, reduction) in measured {
-            let got = fit_like_impress(box_h - 7.2, 1.417, Some(20.0), None, &mut |a| 5.0 * 1.2 * 20.0 * a.font_scale * (1.0 - a.line_reduction));
+            let got = fit_like_impress(box_h - 7.2, 1.417, Some(20.0), None, &mut |a| 5.0 * 1.2 * (20.0 * a.font_scale).round() * (1.0 - a.line_reduction));
             assert_eq!(((20.0 * got.font_scale).round() as u32, (got.line_reduction * 10.0).round() as u32), (size, (reduction * 10.0_f64).round() as u32), "a {box_h} pt box: {got:?}");
         }
     }
