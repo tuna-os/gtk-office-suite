@@ -35,6 +35,17 @@ fn set_default_tabs(layout: &pango::Layout, interval: f64) {
     }
 }
 
+/// The family a symbol font's bullet is drawn in: OpenSymbol, Impress's
+/// stand-in for Wingdings and Symbol, then the text's own font (`text`,
+/// else `desc`'s) where OpenSymbol is not installed.
+fn symbol_family(text: Option<&str>, desc: &pango::FontDescription) -> String {
+    let text = text.filter(|f| !f.trim().is_empty()).map(str::to_string).or_else(|| desc.family().map(|f| f.to_string()));
+    match text {
+        Some(f) => format!("OpenSymbol, {f}"),
+        None => "OpenSymbol".to_string(),
+    }
+}
+
 /// A bullet or number: its layout, left edge, and how far below the
 /// paragraph's top it starts so that the two baselines line up.
 struct Marker {
@@ -364,9 +375,13 @@ fn place_inner(
             let text_pt = first.size_pt().unwrap_or(18.0);
             let ms = &st.marker;
             // A Wingdings or Symbol bullet draws as the Unicode glyph it
-            // shows, in the text's font: those fonts aren't installed.
+            // shows: those fonts aren't installed. It is drawn in
+            // OpenSymbol where that is installed, as Impress draws it, and
+            // else in the text's font. A Wingdings "§" is a small square
+            // there; the text's font drew it twice as wide, against the
+            // words after it (the delegated-authorities report, #1398).
             let (label, marker_font) = match decks_core::engine::symbol_font::unicode_bullet(ms.font.as_deref(), label) {
-                Some(glyph) => (glyph.to_string(), None),
+                Some(glyph) => (glyph.to_string(), Some(symbol_family(first.font_family.as_deref(), desc))),
                 None => (label.to_string(), ms.font.clone()),
             };
             let label = &label;
@@ -978,5 +993,14 @@ mod tests {
         let full = place(&ctx(), "4\n5\n6", &[Run { text: "4\n5\n6".into(), style: small }], &body, (0.0, 0.0, 300.0, 300.0), 1.0, &big);
         assert_eq!(blank.len(), 3);
         assert!((blank[2].y - full[2].y).abs() < 1e-9, "blank {} vs text {}", blank[2].y, full[2].y);
+    }
+
+    /// A symbol font's bullet asks for OpenSymbol first, as Impress draws
+    /// it, then the text's font, else the box's.
+    #[test]
+    fn a_symbol_bullet_is_drawn_in_opensymbol_then_the_texts_font() {
+        assert_eq!(symbol_family(Some("Noto Sans"), &desc()), "OpenSymbol, Noto Sans");
+        assert_eq!(symbol_family(None, &desc()), "OpenSymbol, Sans");
+        assert_eq!(symbol_family(Some(" "), &desc()), "OpenSymbol, Sans");
     }
 }

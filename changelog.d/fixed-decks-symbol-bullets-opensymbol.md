@@ -1,0 +1,1 @@
+- Decks: a Wingdings or Symbol bullet is drawn in OpenSymbol where it is installed, as Impress draws it, so a Wingdings small square is small again instead of a large square against the text.
