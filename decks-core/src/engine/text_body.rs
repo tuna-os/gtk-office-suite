@@ -325,9 +325,10 @@ pub fn shrink_font_to_fit(inner_h: f64, measure: &mut dyn FnMut(f64) -> f64) -> 
 /// Shrink-to-fit for a `normAutofit` box as Impress computes it
 /// (LibreOffice 24.2, `SdrTextObj::autoFitTextForCompatibility`): ten
 /// halvings of the font scale between 0 and 100%, each candidate's font
-/// height floored to 0.1 pt for the search and laid out floored to a whole point (`base_pt`, the
-/// box's text size in the file's points, when known: a 44 pt title in a
-/// 140.9 pt box is drawn at 41 pt, where 41.8 fits),
+/// height floored to 0.1 pt for the search (`base_pt`, the box's text size
+/// in the file's points, when known) and laid out with each run rounded to
+/// the nearest whole point, as editeng's `roundToNearestPt` draws it (a
+/// 44 pt title in a 140.9 pt box is drawn at 41 pt, where 41.8 fits),
 /// and at each one the line spacing tried at 100%, 90% and 80% until the
 /// text fits. The answer is the tightest combination that fits (the
 /// smallest box-to-text ratio of at least 1), else the closest. The text's
