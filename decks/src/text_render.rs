@@ -229,11 +229,11 @@ fn first_line_size_px(
     }
 }
 
-/// A paragraph's height as `place_inner` counts it (`h`, its first line
-/// `first_h`), unrounded: whether it fits its column is measured so, as
-/// Impress measures. Whole pixels per line put a box that just holds its
-/// lines over at a small zoom and pushed the rest on a column: the
-/// overpayment dashboard's three 6.56 pt lines in a 23.9 pt box (#1407).
+/// A paragraph's height as `place_inner` counts it (`h` in whole pixels,
+/// its first line `first_h`), unrounded, as Impress measures. Whole pixels
+/// per line put a box that just holds its lines over at a small zoom and
+/// pushed the rest on a column: the overpayment dashboard's three 6.56 pt
+/// lines in a 23.9 pt box (#1407).
 fn unrounded_height(layout: &pango::Layout, first_h: f64, h: f64) -> f64 {
     layout.line_readonly(0).map_or(h, |l| {
         let first = l.extents().1.height() as f64 / pango::SCALE as f64;
@@ -262,8 +262,7 @@ fn place_inner(
     // Impress fill them. A paragraph moves whole to the next column.
     let (count, gap) = body.columns.map_or((1usize, 0.0), |c| (c.count.max(1) as usize, c.gap * scale));
     let inner_w = ((box_w - gap * (count - 1) as f64) / count as f64).max(8.0);
-    // `fit_y` is `y` unrounded: what the column break measures.
-    let (mut column, mut tallest, mut fit_y) = (0usize, 0.0f64, 0.0f64);
+    let (mut column, mut tallest) = (0usize, 0.0f64);
     let paras: Vec<Vec<Run>> = if runs.is_empty() {
         text.split('\n').map(|p| vec![Run { text: p.to_string(), style: Default::default() }]).collect()
     } else {
@@ -399,7 +398,7 @@ fn place_inner(
         // box's top margin, as PowerPoint lays it out.
         if i > 0 {
             let before = st.space_before.resolve(line_h / scale) * scale;
-            (y, fit_y) = (y + before, fit_y + before);
+            y += before;
         }
         // The marker takes the first run's font, size and colour unless it
         // has its own, and sits on the first line's baseline.
@@ -432,11 +431,16 @@ fn place_inner(
             Marker { layout: ml, x: mx, dy }
         });
         // The paragraph's height as Impress counts it: its first line,
-        // then Pango's pitch for each line after.
-        let h = first_h + layout.pixel_size().1 as f64 - line_h;
-        let exact_h = unrounded_height(&layout, first_h, h);
-        if column + 1 < count && fit_y > 0.0 && fit_y + exact_h > inner_h {
-            (tallest, column, y, fit_y) = (tallest.max(y), column + 1, 0.0, 0.0);
+        // then Pango's pitch for each line after, unrounded. The layout's
+        // pixel height rounds to the nearest pixel and a line's pixel
+        // extents round outward, so where the font is not hinted (a PDF,
+        // or GTK's own unhinted text) they differ and every paragraph came
+        // up a pixel short: the HR pay report's 15 pt bullets drew 17 pt
+        // apart where Impress draws 18, 11 pt high by the slide's foot
+        // (#1385).
+        let h = unrounded_height(&layout, first_h, first_h + layout.pixel_size().1 as f64 - line_h);
+        if column + 1 < count && y > 0.0 && y + h > inner_h {
+            (tallest, column, y) = (tallest.max(y), column + 1, 0.0);
         }
         let col_x = column as f64 * (inner_w + gap);
         let marker = marker.map(|mut m| {
@@ -445,7 +449,7 @@ fn place_inner(
         });
         let after = st.space_after.resolve(line_h / scale) * scale;
         placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
-        (y, fit_y) = (y + h + after, fit_y + exact_h + after);
+        y += h + after;
     }
     let content_h = y.max(tallest);
     let dy = body.anchor.offset(inner_h, content_h);
@@ -1061,6 +1065,30 @@ mod tests {
             let per_column: Vec<usize> = xs.iter().map(|x| placed.iter().filter(|p| p.x.round() == *x).count()).collect();
             assert_eq!(per_column, vec![2, 3, 2], "paragraphs per column at {scale}");
             assert!(placed.iter().all(|p| p.y >= 0.0), "inside the box at {scale}: {:?}", placed.iter().map(|p| p.y).collect::<Vec<_>>());
+        }
+    }
+
+    /// A paragraph is as tall as Impress counts it on a surface whose
+    /// font is not hinted, as a PDF's is: the HR pay report's single-line
+    /// 15 pt bullets (11.25 pt on the model's slide) stand 18 pt apart in
+    /// its export, as Impress puts them, at any zoom (#1385). The layout's
+    /// height rounded to the nearest pixel and the line's extents rounded
+    /// outward, and took a pixel off every paragraph.
+    #[test]
+    fn single_line_paragraphs_keep_their_pitch_where_type_is_unhinted() {
+        let surface = cairo::PdfSurface::for_stream(720.0, 405.0, Vec::<u8>::new()).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let text = "Line one\nLine two\nLine three";
+        let style = RunStyle { font_size_hp: Some(23), font_size_cpt: Some(1125), font_family: Some("Liberation Sans".into()), ..Default::default() };
+        let body = TextBody { paras: vec![ParaStyle::default(); 3], ..Default::default() };
+        for scale in [0.75, 1.0, 1.3333, 2.0] {
+            let mut d = pango::FontDescription::from_string("Liberation Sans");
+            d.set_absolute_size(15.0 * scale * pango::SCALE as f64);
+            let placed = place(&cr, text, &[Run { text: text.into(), style: style.clone() }], &body, (0.0, 0.0, 900.0 * scale, 500.0 * scale), scale, &d);
+            for pair in placed.windows(2) {
+                let pitch = (pair[1].y - pair[0].y) / scale;
+                assert!((pitch - 18.0).abs() < 1e-6, "pitch {pitch} at {scale}");
+            }
         }
     }
 }
