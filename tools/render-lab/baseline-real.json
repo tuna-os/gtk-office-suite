@@ -25,7 +25,7 @@
     "C": "amber"
   },
   "decks/real-2024-09-05-update-backlog-reduction-leveraging-a": {
-    "A": "green",
+    "A": "amber",
     "B": "green",
     "C": "amber"
   },
@@ -36,11 +36,11 @@
   },
   "decks/real-2024-11-20-presentation-pay-centre-impact-assess": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "green"
   },
   "decks/real-2024-11-presentation-pay-centre-innovation": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -71,7 +71,7 @@
   },
   "decks/real-2025-02-03-dashboard-overpayment-project-2019": {
     "A": "amber",
-    "B": "green",
+    "B": "amber",
     "C": "amber"
   },
   "decks/real-2025-05-05-presentation-ccrm-dgpod": {
@@ -100,7 +100,7 @@
     "C": "green"
   },
   "decks/real-2025-11-13-presentation-hrc-dayforce-hr-to-pay-m": {
-    "A": "green",
+    "A": "amber",
     "B": "green",
     "C": "amber"
   },
@@ -130,7 +130,7 @@
     "C": "amber"
   },
   "decks/real-results-of-the-inclusion-and-integration-committ": {
-    "A": "green",
+    "A": "amber",
     "B": "amber",
     "C": "amber"
   },
