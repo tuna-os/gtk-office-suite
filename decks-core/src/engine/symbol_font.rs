@@ -44,6 +44,44 @@ pub fn unicode_bullet(font: Option<&str>, ch: &str) -> Option<&'static str> {
     }
 }
 
+/// The OpenSymbol character Impress draws a Wingdings bullet `ch` as.
+/// Impress recodes Wingdings into OpenSymbol's private-use area
+/// (LibreOffice's `aWingDingsTab`, unotools/source/misc/fontcvt.cxx), and
+/// those glyphs are the size it shows: the square `§` is `U+E46F`, half as
+/// wide as OpenSymbol's `U+25AA`, and the star `v` is `U+E441`, half again
+/// as wide as its `U+2756`. Only the bullets `wingdings()` knows; None for
+/// any other font or character.
+pub fn opensymbol_bullet(font: Option<&str>, ch: &str) -> Option<char> {
+    if !font?.trim().eq_ignore_ascii_case("wingdings") {
+        return None;
+    }
+    let mut chars = ch.chars();
+    let c = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    let code = match c as u32 {
+        c @ 0xF020..=0xF0FF => c - 0xF000,
+        c @ 0x20..=0xFF => c,
+        _ => return None,
+    };
+    char::from_u32(match code {
+        0x46 => 0x261D,
+        0x4A => 0xE425,
+        0x6C..=0x77 => 0xE437 + (code - 0x6C),
+        0x9F => 0xE467,
+        0xA7 => 0xE46F,
+        0xA8 => 0xE470,
+        0xD8 => 0xE49E,
+        0xE0 => 0xE4A6,
+        0xE8 => 0xE4AE,
+        0xF0 => 0xE4B6,
+        0xFB..=0xFC => 0xE4C1 + (code - 0xFB),
+        0xFE => 0xE4C4,
+        _ => return None,
+    })
+}
+
 /// Wingdings code points that serve as bullets, after the Unicode
 /// mappings LibreOffice and the Unicode Consortium's Wingdings table use.
 fn wingdings(code: u32) -> Option<&'static str> {
@@ -78,7 +116,34 @@ fn wingdings(code: u32) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::unicode_bullet;
+    use super::{opensymbol_bullet, unicode_bullet};
+
+    #[test]
+    fn a_wingdings_bullet_has_the_opensymbol_glyph_impress_draws() {
+        assert_eq!(opensymbol_bullet(Some("Wingdings"), "§"), Some('\u{E46F}'));
+        assert_eq!(opensymbol_bullet(Some(" wingdings "), "v"), Some('\u{E441}'));
+        assert_eq!(opensymbol_bullet(Some("Wingdings"), "\u{F0A7}"), Some('\u{E46F}'), "private-use form");
+        assert_eq!(opensymbol_bullet(Some("Wingdings"), "l"), Some('\u{E437}'));
+        assert_eq!(opensymbol_bullet(Some("Wingdings"), "w"), Some('\u{E442}'));
+        assert_eq!(opensymbol_bullet(Some("Wingdings"), "\u{FC}"), Some('\u{E4C2}'));
+        assert_eq!(opensymbol_bullet(Some("Wingdings"), "a"), None, "not a bullet we map");
+        assert_eq!(opensymbol_bullet(Some("Wingdings 2"), "§"), None);
+        assert_eq!(opensymbol_bullet(Some("Symbol"), "\u{B7}"), None);
+        assert_eq!(opensymbol_bullet(None, "§"), None);
+        assert_eq!(opensymbol_bullet(Some("Wingdings"), "ab"), None);
+    }
+
+    #[test]
+    fn every_unicode_wingdings_bullet_has_an_opensymbol_glyph() {
+        for code in 0x20u32..=0xFF {
+            let ch = char::from_u32(code).expect("a byte is a char").to_string();
+            assert_eq!(
+                opensymbol_bullet(Some("Wingdings"), &ch).is_some(),
+                unicode_bullet(Some("Wingdings"), &ch).is_some(),
+                "Wingdings U+{code:04X}"
+            );
+        }
+    }
 
     #[test]
     fn wingdings_bullets_show_their_glyphs() {
