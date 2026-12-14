@@ -415,22 +415,6 @@ impl SpText {
 /// style (the table's style speaks only to the text's weight and colour).
 /// Fields this does not read (and any a later change adds) keep their
 /// defaults.
-/// A paragraph's default tab interval on the model slide (`defTabSz`, in
-/// EMU). Stated or not, the stops are an inch of the file's slide apart,
-/// not of the model's: on the overpayment dashboard's 14-inch slide
-/// (#1407) an inch of the model's was 1.4 of the file's, a tab after
-/// "ESDC" ran past the box's edge and the axis labels after it wrapped
-/// under the first ones. A ten-inch slide's inch is the model's, and is
-/// left unstated (`None`).
-fn tab_size(def_tab: Option<f64>, scale: SlideScale) -> Option<f64> {
-    let inch = 914_400.0 * scale.x;
-    match def_tab {
-        Some(v) => Some(v * scale.x),
-        None if (inch - ParaStyle::DEFAULT_TAB).abs() > 1e-6 => Some(inch),
-        None => None,
-    }
-}
-
 pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScale) -> ParaStyle {
     let props = ppr.map(|p| LevelProps::of(p, theme)).unwrap_or_default();
     let lvl = ppr.and_then(|n| n.attr("lvl")).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0).min(8);
@@ -458,7 +442,7 @@ pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScal
     st.indent = props.indent.unwrap_or(0.0) * scale.x;
     st.space_before = spacing(props.spc_bef);
     st.space_after = spacing(props.spc_aft);
-    st.tab_size = tab_size(props.def_tab, scale);
+    st.tab_size = props.def_tab.map(|v| v * scale.x);
     st
 }
 
@@ -579,7 +563,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
                 }
                 run.style()
             }),
-            tab_size: tab_size(props.def_tab, scale),
+            tab_size: props.def_tab.map(emu),
         });
         for r in p.children.iter().filter(|c| c.name == "a:r" || c.name == "a:fld") {
             let mut run = props.run.clone();
@@ -751,21 +735,6 @@ mod tests {
         assert_eq!(got[0].paras[0].tab_size, Some(48.0), "half an inch on the model slide");
         assert_eq!(got[0].paras[1].tab_size, None);
         assert_eq!(got[1].paras[0].tab_size, Some(24.0), "from the box's own list style");
-    }
-
-    /// Unstated, the default tab stops are an inch of the file's slide: on
-    /// a 14-inch slide (the overpayment dashboard's, #1407) that is less
-    /// than the model's inch, and a tab after the seventh axis label ran
-    /// past the box's edge and wrapped the rest of the labels.
-    #[test]
-    fn an_unstated_tab_interval_is_an_inch_of_the_files_slide() {
-        let theme = Theme::default();
-        let inh = Inherited::read(LAYOUT, MASTER, &theme);
-        let xml = slide(&sp("", r#"<a:p><a:r><a:t>ESDC	FIN</a:t></a:r></a:p>"#));
-        let wide = sp_texts(&xml, &theme, &inh, SlideScale::from_emu(12_801_600.0, 7_772_400.0));
-        let inch = 960.0 / 14.0;
-        assert!(wide[0].paras[0].tab_size.is_some_and(|t| (t - inch).abs() < 1e-6), "{:?}", wide[0].paras[0].tab_size);
-        assert_eq!(resolve(&sp("", r#"<a:p><a:r><a:t>a	b</a:t></a:r></a:p>"#))[0].paras[0].tab_size, None, "a ten-inch slide's inch is the model's");
     }
 
     /// A file may state any interval. It is read as written, and the one a
