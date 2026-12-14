@@ -168,9 +168,20 @@ impl ParaStyle {
     /// file's, no shorter than `MIN_TAB`, and one inch where it states
     /// none.
     pub fn tab_interval(&self) -> f64 {
+        self.tab_interval_in(FileTextFactor::default())
+    }
+
+    /// The same, where the file states none, one inch of the slide of the
+    /// file the box was read from (`file`), as Impress sets them: on the
+    /// overpayment dashboard's 14-inch slide (#1407) an inch of the
+    /// model's ten-inch slide was 1.4 of the file's, a tab after "ESDC"
+    /// ran past the box's edge, and the axis labels after it wrapped
+    /// under the first ones. The model's `None` is left as it is, so a
+    /// deck saved and read back keeps the paragraph it had.
+    pub fn tab_interval_in(&self, file: FileTextFactor) -> f64 {
         match self.tab_size {
             Some(size) if size > 0.0 => size.max(Self::MIN_TAB),
-            _ => Self::DEFAULT_TAB,
+            _ => Self::DEFAULT_TAB * file.get(),
         }
     }
 }
@@ -691,6 +702,18 @@ mod tests {
 
     fn run(t: &str, bold: bool) -> Run {
         Run { text: t.into(), style: RunStyle { bold, ..Default::default() } }
+    }
+
+    /// Unstated, the default tab stops are an inch of the file's slide:
+    /// 0.714 of the model's on a 14-inch slide (the overpayment dashboard,
+    /// #1407), the model's own where the file's size is unrecorded. A
+    /// stated interval is the file's whatever the slide.
+    #[test]
+    fn an_unstated_tab_interval_is_an_inch_of_the_files_slide() {
+        let wide = FileTextFactor(Some(714));
+        assert!((ParaStyle::default().tab_interval_in(wide) - 96.0 * 0.714).abs() < 1e-9);
+        assert_eq!(ParaStyle::default().tab_interval_in(FileTextFactor(None)), ParaStyle::DEFAULT_TAB);
+        assert_eq!(ParaStyle { tab_size: Some(48.0), ..Default::default() }.tab_interval_in(wide), 48.0);
     }
 
     /// A stated tab interval is kept, but never one so short that a line
