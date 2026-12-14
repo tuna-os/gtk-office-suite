@@ -156,6 +156,27 @@ impl SlideScale {
         body
     }
 
+    /// A table's cells mapped onto the model's slide, as a text box is:
+    /// each run's size, an empty paragraph's end mark, the margins, and
+    /// each edge's width. Edges kept their file width, so on a slide 2.2x
+    /// ours (a 22 in dashboard) a 1 pt cell border was drawn 2.2x as
+    /// heavy as Impress draws it, its 0.75 pt grey rules bolder than the
+    /// text they divide.
+    pub fn table(&self, table: &mut crate::engine::table::TableData) {
+        table.cell_margins = Some((91440.0 * self.x, 45720.0 * self.y));
+        let k = self.text_factor();
+        for cell in table.rows.iter_mut().flatten() {
+            cell.runs = self.text_runs(&cell.runs);
+            // An empty paragraph's end mark is sized as the runs are.
+            let body = super::super::text_body::TextBody { paras: std::mem::take(&mut cell.paras), ..Default::default() };
+            cell.paras = self.text_body(body).paras;
+            cell.margins = cell.margins.map(|(l, t, r, b)| (l * self.x, t * self.y, r * self.x, b * self.y));
+            for edge in cell.edges.iter_mut().flatten() {
+                edge.width_pt *= k;
+            }
+        }
+    }
+
     /// The style's size on the model's slide: half points, rounded, and
     /// the exact size in hundredths of a point beside them, so the 14.25 pt
     /// a 19 pt run becomes isn't drawn at 14.5 or saved back as 19.33.
