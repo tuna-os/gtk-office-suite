@@ -440,6 +440,66 @@ fn a_table_is_a_grid_of_cells_with_rows_as_tall_as_their_tallest_cell() {
     assert_eq!(after, Some(72.0 + CELL_RULE_PT + tall + LINE + CELL_RULE_PT), "below both rows");
 }
 
+/// A table of one row of `wide` cells and then `short_rows` rows of one
+/// cell each, with a paragraph after it.
+fn ragged_table(wide: u32, short_rows: u32) -> Document {
+    let cell = |row: u32, col: u32| Paragraph {
+        style: ParaStyle { table_cell: Some(TableCell { table: 1, row, col }), ..ParaStyle::default() },
+        runs: vec![Run::plain("c")],
+    };
+    let mut d = Document::new();
+    d.paragraphs = (0..wide).map(|col| cell(0, col)).chain((1..=short_rows).map(|row| cell(row, 0))).collect();
+    d.paragraphs.push(Paragraph { style: ParaStyle::default(), runs: vec![Run::plain("after")] });
+    d
+}
+
+/// Every cell box of a laid-out document, as (row, column).
+fn cell_boxes(t: &RenderTree) -> Vec<(u32, u32)> {
+    t.pages
+        .iter()
+        .flat_map(|p| &p.items)
+        .filter_map(|i| match i {
+            Item::Cell { row, col, .. } => Some((*row, *col)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A row with fewer cells than the table has columns keeps an empty box at
+/// each position it does not fill.
+#[test]
+fn a_row_short_of_cells_has_an_empty_box_where_it_holds_none() {
+    let t = lay(&ragged_table(3, 2));
+    let boxes = cell_boxes(&t);
+    assert_eq!(boxes, [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (2, 0), (2, 1), (2, 2)]);
+    assert_eq!(t.pages.iter().map(|p| p.lines().count()).sum::<usize>(), 6, "five cells and the paragraph after");
+}
+
+/// The grid is as wide as the longest row and as tall as the row count,
+/// so one long row and many one-cell rows state their product: 600 cells
+/// here state 90,300 positions. Such a table is laid out from the cells
+/// it holds, and every one of them is there.
+#[test]
+fn a_grid_far_larger_than_its_cells_is_laid_out_from_the_cells_it_holds() {
+    let t = lay(&ragged_table(300, 300));
+    let mut boxes = cell_boxes(&t);
+    boxes.sort_unstable();
+    let held: Vec<(u32, u32)> = (0..300).map(|col| (0, col)).chain((1..=300).map(|row| (row, 0))).collect();
+    assert_eq!(boxes.len(), held.len(), "one box for each cell the table holds, and none for the 89,700 it does not");
+    assert!(boxes == held, "the boxes are the cells' own positions");
+    assert_eq!(t.pages.iter().map(|p| p.lines().count()).sum::<usize>(), 601, "every cell's text and the paragraph after");
+}
+
+/// The full grid is drawn up to `MAX_EMPTY_PER_CELL` empty positions for
+/// each cell: 17 cells over 17 one-cell rows is 272 empty positions for 34
+/// cells, exactly that share, and one more row is past it.
+#[test]
+fn a_table_is_a_full_grid_up_to_its_share_of_empty_positions() {
+    assert_eq!(MAX_EMPTY_PER_CELL, 8, "the tables below are sized for this share");
+    assert_eq!(cell_boxes(&lay(&ragged_table(17, 17))).len(), 18 * 17, "the full grid at the share");
+    assert_eq!(cell_boxes(&lay(&ragged_table(17, 18))).len(), 17 + 18, "the cells alone past it");
+}
+
 /// A table is drawn with the file's column widths: a narrow number column
 /// beside a wide text one, as Word and LibreOffice draw an agenda. Widths
 /// wider than the text run on into the right margin and are scaled only
