@@ -194,6 +194,41 @@ fn font_line(layout: &pango::Layout, size_px: f64) -> Option<(f64, f64)> {
     Some(((m.ascent() + m.descent()) as f64 * k, m.ascent() as f64 * k))
 }
 
+/// The first line's top shift and height under an exact pitch of `units`
+/// pixels (or the plain line where there is none or it cannot be
+/// measured), setting the layout's spacing for the lines after it. `line`
+/// is the first line's `(height, ascent, type size)` in pixels; `reduction`
+/// what a shrunk box takes off, as a fraction of a line.
+fn exact_line(layout: &pango::Layout, units: Option<f64>, line: (f64, f64, f64), pitch: Pitch, reduction: f64) -> (f64, f64) {
+    let (line_h, ascent, size_px) = line;
+    let reduction = reduction * line_h;
+    let Some(exact_px) = units.filter(|_| line_h > 0.0) else {
+        return (0.0, line_h - reduction);
+    };
+    // Pango's factor multiplies the font's own line height, not the
+    // line's rounded extents: from those the ethical-review deck's wrapped
+    // bullet stood 11.7 pt under its first line in the PDF where Impress
+    // draws 16.57.
+    let font_h = layout.line_readonly(0).map_or(0, |l| l.height()) as f64 / pango::SCALE as f64;
+    let font_h = if font_h > 0.0 { font_h } else { line_h };
+    layout.set_line_spacing((exact_px / font_h) as f32);
+    // PowerPoint and Impress give the first line the same pitch, and move
+    // its baseline by what the pitch differs from a single line, as Impress
+    // adds it to the line's ascent: under single it comes off above the
+    // text (the ethical-review deck's 16.57 pt lines of 20 pt type, which
+    // used to keep a whole 24 pt, overflowed the box and shrank type that
+    // Impress draws at full size). The baseline stands where a single
+    // line's would, by the same measure as a proportional line: one size
+    // down a line 1.2 sizes tall on a slide. Taken from Pango's own line,
+    // the ethical-review deck's bullets sat 3 pt high under each heading.
+    if size_px <= 0.0 {
+        return (exact_px - line_h, exact_px - reduction);
+    }
+    let (single, single_base) = if pitch == Pitch::Slide { (SINGLE_LINE * size_px, size_px) } else { font_line(layout, size_px).unwrap_or((line_h, ascent)) };
+    let baseline = exact_px - (single - single_base);
+    (baseline - ascent, exact_px - reduction)
+}
+
 /// The largest type a paragraph's first line sets, in pixels at the
 /// drawing's scale: the sizes of the runs in `line` (byte offsets into the
 /// paragraph's text), the run its break was written in when it is empty,
@@ -352,22 +387,11 @@ fn place_inner(
         let ascent = layout.baseline() as f64 / pango::SCALE as f64;
         let exact = matches!(st.line_spacing, Some(decks_core::engine::Spacing::Units(_)));
         let (top, first_h) = if exact || line_h <= 0.0 || size_px <= 0.0 {
-            if let (Some(decks_core::engine::Spacing::Units(u)), true) = (st.line_spacing, line_h > 0.0) {
-                layout.set_line_spacing((u * text_scale / line_h) as f32);
-            }
-            // Pango spaces the lines after the first; PowerPoint and
-            // Impress give the first line the same pitch.
-            let pitch = match layout.line_spacing() {
-                f if f > 0.0 => f as f64,
-                _ => 1.0,
+            let units = match st.line_spacing {
+                Some(decks_core::engine::Spacing::Units(u)) => Some(u * text_scale),
+                _ => None,
             };
-            // An exact pitch under single comes off the first line too, from
-            // above its text, as Impress takes it off the line's ascent: the
-            // ethical-review deck's 16.57 pt lines of 20 pt type gave every
-            // paragraph's first line a whole 24 pt, overflowed the box, and
-            // shrank type that Impress draws at full size.
-            let extra = (pitch - 1.0) * line_h;
-            (extra, extra + line_h - fit.map_or(0.0, |a| a.line_reduction) * line_h)
+            exact_line(&layout, units, (line_h, ascent, size_px), pitch, fit.map_or(0.0, |a| a.line_reduction))
         } else {
             // The paragraph's own spacing (a:lnSpc 90% is 0.9 of single),
             // less what a shrunk box takes off (lnSpcReduction: 90% less
@@ -1089,6 +1113,53 @@ mod tests {
                 let pitch = (pair[1].y - pair[0].y) / scale;
                 assert!((pitch - 18.0).abs() < 1e-6, "pitch {pitch} at {scale}");
             }
+        }
+    }
+    /// An exact pitch holds between a paragraph's own lines on an unhinted
+    /// surface too: Pango scales the font's line, not the line's rounded
+    /// extents, and the ethical-review deck's wrapped bullet stood 11.7 pt
+    /// under its first line in the PDF where Impress draws 16.57.
+    #[test]
+    fn an_exact_pitch_holds_between_wrapped_lines_where_type_is_unhinted() {
+        use decks_core::engine::Spacing;
+        let surface = cairo::PdfSurface::for_stream(720.0, 405.0, Vec::<u8>::new()).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let br = decks_core::engine::LINE_BREAK;
+        let text = format!("Internal policies{br}aids etc.");
+        let style = RunStyle { font_size_hp: Some(40), font_family: Some("Liberation Sans".into()), ..Default::default() };
+        let para = ParaStyle { line_spacing: Some(Spacing::Units(16.57 * 96.0 / 72.0)), ..Default::default() };
+        let body = TextBody { paras: vec![para], ..Default::default() };
+        for scale in [0.75, 1.0, 1.3333] {
+            let mut d = pango::FontDescription::from_string("Liberation Sans");
+            d.set_absolute_size(20.0 * 96.0 / 72.0 * scale * pango::SCALE as f64);
+            let placed = place(&cr, &text, &[Run { text: text.clone(), style: style.clone() }], &body, (0.0, 0.0, 900.0 * scale, 500.0 * scale), scale, &d);
+            let mut iter = placed[0].layout.iter();
+            let first = iter.baseline() as f64 / pango::SCALE as f64;
+            iter.next_line();
+            let second = iter.baseline() as f64 / pango::SCALE as f64;
+            let pitch = (second - first) / scale * 72.0 / 96.0;
+            assert!((pitch - 16.57).abs() < 0.05, "pitch {pitch} pt at {scale}");
+        }
+    }
+
+    /// An exact pitch moves a line's baseline by what it differs from a
+    /// single line, from where a single line's baseline stands on a slide
+    /// (one size down a line 1.2 sizes tall): 40 px type at an exact 30 px
+    /// has its baseline 30 − 8 = 22 px down, as Impress places it. Taken
+    /// from the font's own descent the ethical-review deck's bullets sat
+    /// 3 pt high under each heading.
+    #[test]
+    fn an_exact_pitch_keeps_a_single_lines_baseline_depth() {
+        use decks_core::engine::Spacing;
+        let mut d = pango::FontDescription::from_string("DejaVu Sans");
+        d.set_absolute_size(40.0 * pango::SCALE as f64);
+        let style = RunStyle { font_size_hp: Some(60), ..Default::default() };
+        for exact in [30.0, 60.0] {
+            let para = ParaStyle { line_spacing: Some(Spacing::Units(exact)), ..Default::default() };
+            let body = TextBody { paras: vec![para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+            let placed = place(&ctx(), "One", &[Run { text: "One".into(), style: style.clone() }], &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d);
+            let baseline = placed[0].y + placed[0].layout.iter().baseline() as f64 / pango::SCALE as f64;
+            assert!((baseline - (exact - 8.0)).abs() < 0.5, "{baseline} at {exact}");
         }
     }
 }
