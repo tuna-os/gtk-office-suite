@@ -602,7 +602,9 @@ fn place_inner(
         });
         placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
         y += h;
-        if i + 1 < paras.len() || body.space_at_edges || pitch == Pitch::Font {
+        // Impress leaves the last paragraph's space-after out of a slide
+        // text box even with spcFirstLastPara set. Table cells still count it.
+        if i + 1 < paras.len() || pitch == Pitch::Font {
             y += st.space_after.resolve(line_h / scale) * scale * spacing_k;
         }
     }
@@ -1108,7 +1110,7 @@ mod tests {
     }
 
     #[test]
-    fn paragraph_spacing_at_the_edges_only_moves_centred_text_when_enabled() {
+    fn centred_slide_text_keeps_inner_spacing_and_only_flags_leading_spacing() {
         use decks_core::engine::Spacing;
         let text = "First heading\nSecond heading";
         let rect = (0.0, 0.0, 300.0, 200.0);
@@ -1129,8 +1131,27 @@ mod tests {
             assert!((a - (first - half_gap)).abs() < 1e-6 && (b - (second + half_gap)).abs() < 1e-6, "only the inner gap: {a}, {b}");
             body.space_at_edges = true;
             let (c, d) = positions(&body);
-            let shift = 10.0 * spacing_k;
-            assert!((c - (a - shift)).abs() < 1e-6 && (d - (b - shift)).abs() < 1e-6, "outer spacing shifts the block: {c}, {d}");
+            let shift = 5.0 * spacing_k;
+            assert!((c - (a + shift)).abs() < 1e-6 && (d - (b + shift)).abs() < 1e-6, "only leading spacing shifts the block: {c}, {d}");
+        }
+    }
+
+    #[test]
+    fn trailing_percent_spacing_centres_slide_text_the_same_but_adds_cell_height() {
+        use decks_core::engine::Spacing;
+        let cr = ctx();
+        let font = desc();
+        let text = "Heading";
+        let runs = runs(text);
+        let rect = (0.0, 0.0, 300.0, 200.0);
+        for space_at_edges in [false, true] {
+            let mut body = TextBody { paras: vec![ParaStyle::default()], anchor: Anchor::Middle, space_at_edges, ..Default::default() };
+            let slide_y = |body: &TextBody| place(&cr, text, &runs, body, rect, 1.0, &font)[0].y;
+            let cell_height = |body: &TextBody| text_body_height(&cr, text, &runs, body, rect.2, 1.0, &font);
+            let (control_y, control_height) = (slide_y(&body), cell_height(&body));
+            body.paras[0].space_after = Spacing::Lines(0.35);
+            assert_eq!(slide_y(&body), control_y, "flag: {space_at_edges}");
+            assert!(cell_height(&body) > control_height, "flag: {space_at_edges}");
         }
     }
 

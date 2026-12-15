@@ -104,8 +104,8 @@ def decks(img):
         r.font.size = Pt(24)
     save(p, "line-spacing", "Three 24pt paragraphs wrapped over several lines at 90%, 100% and 150% line spacing")
 
-    # Real PCM Quarterly Update (#1408): spacing after the sole paragraph
-    # is not part of the centred block when spcFirstLastPara is off.
+    # Real PCM Quarterly Update (#1408): the final paragraph's space after
+    # does not count toward the centred slide text, regardless of spcFirstLastPara.
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1), Inches(2), Inches(9), Inches(1))
@@ -123,7 +123,7 @@ def decks(img):
     r.font.name = "Arial"
     r.font.size = Pt(32)
     r.font.color.rgb = RGBColor(255, 255, 255)
-    save(p, "outer-paragraph-spacing", "A heading stays centred even with spacing after its sole paragraph")
+    save(p, "outer-paragraph-spacing", "A slide heading stays centred because space after its last paragraph is ignored")
 
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])

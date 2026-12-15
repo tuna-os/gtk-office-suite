@@ -444,8 +444,9 @@ impl std::fmt::Debug for FileTextFactor {
 pub struct TextBody {
     pub paras: Vec<ParaStyle>,
     pub anchor: Anchor,
-    /// PowerPoint's `spcFirstLastPara`: also apply paragraph spacing at
-    /// the top and bottom of the text block, not just between paragraphs.
+    /// DrawingML's `spcFirstLastPara`, preserved on PPTX round-trip. Slide
+    /// rendering uses it for space before the first paragraph; space
+    /// after the last paragraph is omitted regardless.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub space_at_edges: bool,
     /// `None`: the canvas's default inset.
