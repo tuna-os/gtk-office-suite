@@ -571,6 +571,46 @@ def decks(img):
             r.font.color.rgb = RGBColor(0xD5, 0x00, 0x57) if highlight else RGBColor(0, 0, 0)
     save(p, "table-text-panel", "A grey one-cell table: two lines of black regular 28pt text, each with a bold pink phrase, inset 0.7 in")
 
+    # A table cell's own line spacing (#3004): one row of three cells,
+    # each four 20pt paragraphs at 100%, 90% and 70%. The row grows to its
+    # text, so each column's lines sit at their own pitch and the row is as
+    # tall as the 100% column, as Impress draws it.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    grid = s.shapes.add_table(1, 3, Inches(1), Inches(1.2), Inches(11), Inches(0.5)).table
+    for c, spacing in enumerate((1.0, 0.9, 0.7)):
+        tf = grid.cell(0, c).text_frame
+        for i in range(4):
+            para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            para.line_spacing = spacing
+            r = para.add_run()
+            r.text = f"{round(spacing * 100)}% line {i + 1}"
+            r.font.size = Pt(20)
+    save(p, "table-line-spacing", "A one-row table of three cells, four 20pt lines each, at 100%, 90% and 70% line spacing")
+
+    # Impress's shrink-to-fit search (#3010, #3011): five 20pt Arial lines
+    # in twelve normAutofit boxes 80 to 135pt tall, no fontScale stored, so
+    # the renderer searches. LibreOffice 24.2 draws them, left to right and
+    # top to bottom, at 15 (80% spacing), 13, 14, 14, 17 (90%), 16, 19
+    # (90%), 18, 19, 19, 20 and 20pt: each size rounded to the nearest
+    # point, and a smaller box not always smaller type.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for i, h in enumerate(range(80, 140, 5)):
+        x, y = 20 + (i % 6) * 155, 40 + (i // 6) * 200
+        tf = s.shapes.add_textbox(Pt(x), Pt(y), Pt(145), Pt(h)).text_frame
+        tf.word_wrap = True
+        body = tf._txBody.bodyPr
+        for child in list(body):
+            body.remove(child)
+        etree.SubElement(body, qn("a:normAutofit"))
+        for n in range(5):
+            para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+            r = para.add_run()
+            r.text = f"Line {n + 1}"
+            r.font.size, r.font.name = Pt(20), "Arial"
+    save(p, "autofit-search", "Twelve boxes 80 to 135pt tall, five 20pt lines each, shrunk to fit: 15, 13, 14, 14, 17, 16 / 19, 18, 19, 19, 20, 20pt")
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(5), Inches(2.5), Inches(3), Inches(2))

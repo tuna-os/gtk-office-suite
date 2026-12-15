@@ -913,13 +913,26 @@ impl BridgesPage {
         } else {
             bot_row.clone()
         };
+        // A bridge at another address than the homeserver's gets short-lived
+        // OpenID tokens. One that can't check them (a homeserver it can't
+        // reach over federation) needs the account's own token, which the
+        // user has to agree to for that bridge.
+        let token_row = adw::SwitchRow::builder()
+            .title(gettext("Send My Account Token"))
+            .subtitle(gettext(
+                "Only for a bridge on your own network that cannot check sign-in tokens. The \
+                 bridge gets full access to your account.",
+            ))
+            .build();
         if let Some(bridge) = bridge {
             bot_row.set_text(bridge.bot_id().as_str());
             bot_row.set_editable(false);
             url_row.set_text(&bridge.provisioning_url().unwrap_or_default());
+            token_row.set_active(manager.trusts_with_access_token(bridge.bot_id()));
         }
         group.append(&bot_row);
         group.append(&url_row);
+        group.append(&token_row);
         dialog.set_extra_child(Some(&group));
 
         dialog.add_responses(&[("cancel", &gettext("Cancel")), ("save", &gettext("Save"))]);
@@ -937,6 +950,7 @@ impl BridgesPage {
                     }
                     let bot = bot_row.text().trim().to_owned();
                     let url = url_row.text().trim().to_owned();
+                    let access_token = token_row.is_active();
                     let Ok(bot_id) = <&UserId>::try_from(bot.as_str()).map(ToOwned::to_owned)
                     else {
                         toast!(
@@ -947,7 +961,10 @@ impl BridgesPage {
                     };
                     spawn!(async move {
                         let url = (!url.is_empty()).then_some(url);
-                        if let Err(message) = manager.configure(&bot_id, url.as_deref()).await {
+                        if let Err(message) = manager
+                            .configure(&bot_id, url.as_deref(), access_token)
+                            .await
+                        {
                             toast!(obj, message);
                         }
                     });

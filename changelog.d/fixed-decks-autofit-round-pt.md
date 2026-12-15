@@ -1,0 +1,1 @@
+- Decks shrinks overflowing text to the sizes Impress draws: each run's size rounds to the nearest point instead of flooring, and the search steps from the font height Impress keeps (20.0126 pt for 20 pt), so five 20 pt lines in boxes of 80 to 135 pt now match LibreOffice 24.2 in all twelve boxes, where the 110 pt box drew 17 pt in place of 19 pt at 90% spacing.

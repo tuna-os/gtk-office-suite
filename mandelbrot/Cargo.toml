@@ -169,6 +169,11 @@ features = [
     "unstable-msc4140",
 ]
 
+# The suite's shared About dialog and saved light/dark style (#2848). A
+# deliberate upstream touchpoint, listed in docs/UPSTREAM.md.
+[dependencies.suite-common]
+path = "../suite-common"
+
 # Linux-only dependencies.
 [target.'cfg(target_os = "linux")'.dependencies]
 aperture = "0.12"

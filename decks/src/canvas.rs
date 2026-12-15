@@ -457,6 +457,19 @@ pub fn document_font_description(
 /// The `opsz` slide text is drawn at, whatever its size.
 pub const TEXT_OPTICAL_SIZE: &str = "opsz=14";
 
+/// The byte ranges of `text` between its tabs, empty ones left out.
+fn untabbed_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices('\t').chain(std::iter::once((text.len(), ""))) {
+        if at > from {
+            spans.push((from, at));
+        }
+        from = at + 1;
+    }
+    spans
+}
+
 /// Put a text box's content into `layout`, styled run by run.
 ///
 /// Slides and master decorations share this so that a run style honoured on
@@ -502,8 +515,17 @@ pub fn set_styled_text(
         }
         // A linked run is drawn underlined, as a link is in PowerPoint and
         // Impress (#1998); Ctrl+click on it opens the link.
+        // Impress underlines no tab, at a line's end or inside it, though
+        // it underlines spaces: a PDF-converted dashboard's underlined
+        // lone tab (a legend swatch's leftover) drew a rule an inch long
+        // across its chart's bars.
         if run.style.underline || run.style.link.is_some() {
-            add(pango::AttrInt::new_underline(pango::Underline::Single).into());
+            for (from, to) in untabbed_spans(&run.text) {
+                let mut a: pango::Attribute = pango::AttrInt::new_underline(pango::Underline::Single).into();
+                a.set_start_index(start + from as u32);
+                a.set_end_index(start + to as u32);
+                attrs.insert(a);
+            }
         }
         // Impress lays a linked run out as one field: it breaks nowhere
         // inside, at a hyphen or a slash, and starts a line of its own
@@ -1711,11 +1733,14 @@ pub fn draw_table(
         }
         cy += row_h;
     }
-    let width = |pt: f64| pt * 960.0 / 720.0 * scale;
+    // At least half a pixel, as a shape's outline is: a whole pixel drew
+    // a large slide's thin rules (a 22 in dashboard's 0.75 pt grey, 0.34
+    // pt on the model) three times as heavy as Impress does.
+    let width = |pt: f64| (pt * 960.0 / 720.0 * scale).max(0.5);
     let col_x: Vec<f64> = std::iter::once(x).chain(cols.iter().scan(x, |at, cw| { *at += cw; Some(*at) })).collect();
     let row_y: Vec<f64> = std::iter::once(y).chain(rows.iter().scan(y, |at, rh| { *at += rh; Some(*at) })).collect();
     if let Some(rules) = table.rules() {
-        draw_table_rules(cr, &rules, &col_x, &row_y, &owner, |pt| width(pt).max(1.0));
+        draw_table_rules(cr, &rules, &col_x, &row_y, &owner, width);
     }
     // Each cell's own edges (`a:tcPr/a:lnL` and the like), over the
     // style's rules: a table whose every cell states a black 1 pt box was
@@ -1733,7 +1758,7 @@ pub fn draw_table(
                 let Some(decks_core::engine::table::CellEdge { color: Some(color), width_pt }) = edge else { continue };
                 let (er, eg, eb) = color.to_f64();
                 cr.set_source_rgb(er, eg, eb);
-                cr.set_line_width(width(*width_pt).max(0.0));
+                cr.set_line_width(width(*width_pt));
                 cr.move_to(from.0, from.1);
                 cr.line_to(to.0, to.1);
                 cr.stroke().unwrap();
@@ -1885,7 +1910,8 @@ mod table_tests {
     fn an_explicit_cell_edge_can_be_thinner_than_a_canvas_pixel() {
         use decks_core::engine::{shape::Color, table::CellEdge};
 
-        let edge = CellEdge { color: Some(Color(0, 0, 0)), width_pt: 0.375 };
+        // A third of a pixel at scale 1, drawn at the half-pixel minimum.
+        let edge = CellEdge { color: Some(Color(0, 0, 0)), width_pt: 0.25 };
         let cell = TableCell { edges: [Some(edge), None, None, None], ..Default::default() };
         let table = TableData {
             col_widths: vec![60.0],
@@ -1904,6 +1930,35 @@ mod table_tests {
         let data = surface.data().unwrap();
         let alpha = (u32::from_ne_bytes(data[30 * stride + 40..30 * stride + 44].try_into().unwrap()) >> 24) as u8;
         assert!((120..=136).contains(&alpha), "half-pixel border coverage: {alpha}");
+    }
+}
+
+#[cfg(test)]
+mod underline_tests {
+    use decks_core::engine::{Run, RunStyle};
+
+    #[test]
+    fn a_runs_spans_between_tabs_leave_the_tabs_out() {
+        assert_eq!(super::untabbed_spans("UL\t"), [(0, 2)]);
+        assert_eq!(super::untabbed_spans("A\tB"), [(0, 1), (2, 3)]);
+        assert_eq!(super::untabbed_spans("\t\t"), []);
+        assert_eq!(super::untabbed_spans("a  b"), [(0, 4)], "spaces are underlined");
+    }
+
+    /// An underlined run is underlined round its tabs, not across them,
+    /// as Impress draws it: a lone underlined tab draws nothing.
+    #[test]
+    fn an_underlined_runs_tabs_are_not_underlined() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let ul = |text: &str| Run { text: text.into(), style: RunStyle { underline: true, ..Default::default() } };
+        super::set_styled_text(&layout, "x\tA\tB\t", &[Run::plain("x"), ul("\tA\tB\t")], 1.0);
+        let underlined: Vec<_> = layout.attributes().unwrap().attributes().iter()
+            .filter(|a| a.type_() == pango::AttrType::Underline)
+            .map(|a| (a.start_index(), a.end_index()))
+            .collect();
+        assert_eq!(underlined, [(2, 3), (4, 5)]);
     }
 }
 
