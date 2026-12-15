@@ -213,6 +213,9 @@ fn write_para_pr<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, plac
     if st.margin_left != 0.0 || placeholder {
         p.push_attribute(("marL", emu(st.margin_left).as_str()));
     }
+    if st.margin_right != 0.0 {
+        p.push_attribute(("marR", emu(st.margin_right).as_str()));
+    }
     if st.level != 0 {
         p.push_attribute(("lvl", st.level.to_string().as_str()));
     }
@@ -2108,6 +2111,14 @@ mod tab_stop_tests {
         let half_inch = ParaStyle { tab_size: Some(48.0), ..Default::default() };
         assert!(para_pr(&half_inch).contains(r#"defTabSz="457200""#), "{}", para_pr(&half_inch));
         assert!(!para_pr(&ParaStyle { align: ParaAlign::Center, ..Default::default() }).contains("defTabSz"));
+    }
+
+    /// A right margin is written back in EMU; none states nothing.
+    #[test]
+    fn a_paragraphs_right_margin_is_written_back() {
+        let st = ParaStyle { margin_right: 48.0, align: ParaAlign::Right, ..Default::default() };
+        assert!(para_pr(&st).contains(r#"marR="457200""#), "{}", para_pr(&st));
+        assert!(!para_pr(&ParaStyle { align: ParaAlign::Right, ..Default::default() }).contains("marR"));
     }
 }
 
