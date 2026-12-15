@@ -1,0 +1,1 @@
+- Release: `tools/release/check_unreleased_security_fixes.py --github-label NAME` also counts a merged pull request that carries the label or closes an issue that carries it, so a security fix counts without a `fix(security)` title (#3018).
