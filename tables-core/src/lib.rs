@@ -15,6 +15,7 @@ pub mod fragment;
 pub mod io;
 pub mod paginate;
 mod protection;
+pub mod row_fit;
 pub mod sheet;
 pub mod snapshot;
 pub mod sparse;

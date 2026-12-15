@@ -1017,8 +1017,9 @@ LibreOffice rounds to fit. `grid_render.rs` already uses Pango and auto-fit;
 must be distinguished from historic metric-artifact acceptance and real content
 loss. Phase 3 real documents remains a separate gate.
 
-**Targets/contracts/dependencies.** `grid_render.rs::{draw_grid,
-fit_rows_to_content}`, `style.rs`, `io/{numfmt,xlsx_styles,ods_styles,load}.rs`,
+**Targets/contracts/dependencies.** `grid_render.rs::draw_grid`,
+`tables-core/src/row_fit.rs::fit_rows_to_content`, `style.rs`,
+`io/{numfmt,xlsx_styles,ods_styles,load}.rs`,
 `sheet.rs` geometry, `tools/render-lab/{fixtures,edit_journeys,baseline,
 baseline-real,fetch_real_corpus}.py/json` as applicable (existing actual filenames
 are `fixtures.py`, `edit_journeys.py`, `baseline.json`, `baseline-real.json`,

@@ -114,7 +114,9 @@ pub fn build(
             {
                 let c = ctl.borrow();
                 let state = c.state.borrow();
-                crate::grid_render::fit_rows_to_content(&mut state.sheet_mut());
+                if let Some(measure) = crate::grid_render::PangoCellMeasure::new() {
+                    tables_core::row_fit::fit_rows_to_content(&mut state.sheet_mut(), &measure);
+                }
             }
             grid.queue_draw();
         })
