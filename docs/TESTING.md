@@ -161,7 +161,11 @@ three checks report on every PR and can be required. `render-parity.yml`
 asks once (`Render scope`) and starts lab jobs only for the apps reached; its
 two report jobs run on every PR and fail when the scope or a lab in scope did
 not succeed, so they are its verdict. A docs-only PR starts no lab; push to
-`main`, the nightly schedule and a dispatch render every app.
+`main`, the nightly schedule and a dispatch render every app. A draft PR
+renders nothing in either workflow unless it carries the `render-ci` label
+(#2921): the scope comes out empty, as for a docs-only PR, so the checks
+still report. The label takes effect on the next push, and marking the
+draft ready for review starts the full run.
 Path-filtered workflows (`file-corpus.yml`, `gui-container.yml`,
 `release-gate.yml`, `nightly.yml`'s oracle) run only when their inputs
 change. `release-gate.yml` triggers on the module-ceiling files as well, but

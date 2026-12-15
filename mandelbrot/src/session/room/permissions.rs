@@ -7,6 +7,7 @@ use gtk::{
     prelude::*,
     subclass::prelude::*,
 };
+use mandelbrot_bridges::gate::FeatureGate;
 use matrix_sdk::{RoomState, event_handler::EventHandlerDropGuard};
 use ruma::{
     Int, OwnedUserId, UserId,
@@ -284,7 +285,7 @@ mod imp {
         }
 
         /// Trigger updates when the permissions changed.
-        fn permissions_changed(&self) {
+        pub(super) fn permissions_changed(&self) {
             self.update_own_power_level();
             self.update_default_power_level();
             self.update_mute_power_level();
@@ -361,9 +362,38 @@ mod imp {
                 return false;
             };
 
+            if !self.bridge_allows(&room_action) {
+                return false;
+            }
+
             self.power_levels
                 .borrow()
                 .user_can_do(own_member.user_id(), room_action)
+        }
+
+        /// Whether the network this room is bridged to supports
+        /// `room_action`.
+        ///
+        /// Only the room details bridges list in `com.beeper.room_features`
+        /// are checked: the name, avatar and topic, and inviting. The
+        /// features take these away only when a bridge of the account sent
+        /// them (`Room::bridge_power_limits`).
+        fn bridge_allows(&self, room_action: &PowerLevelAction) -> bool {
+            let Some(room) = self.room.upgrade() else {
+                return true;
+            };
+            let features = room.bridge_power_limits();
+            let features = features.as_ref();
+
+            match room_action {
+                PowerLevelAction::SendState(
+                    event_type @ (StateEventType::RoomName
+                    | StateEventType::RoomAvatar
+                    | StateEventType::RoomTopic),
+                ) => features.can_send_state(&event_type.to_string()),
+                PowerLevelAction::Invite => features.can_member_action("invite"),
+                _ => true,
+            }
         }
 
         /// Update whether our own member can change the room's avatar.
@@ -515,6 +545,15 @@ impl Permissions {
         imp.room.set(Some(room));
         imp.init_own_member(&room.own_member());
         imp.init_power_levels().await;
+
+        // What the bridged network supports can change what we may do.
+        room.connect_bridge_notify(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| {
+                obj.imp().permissions_changed();
+            }
+        ));
     }
 
     /// The source of the power levels information.
@@ -556,6 +595,12 @@ impl Permissions {
         }
     }
 
+    /// Work the permissions out again when the account's bridges changed:
+    /// what a bridge takes away counts only from one of them.
+    pub(crate) fn refresh_bridge_limits(&self) {
+        self.imp().permissions_changed();
+    }
+
     /// Whether our own member is allowed to do the given action.
     pub(crate) fn is_allowed_to(&self, room_action: PowerLevelAction) -> bool {
         self.imp().is_allowed_to(room_action)
@@ -583,6 +628,22 @@ impl Permissions {
             // not a creator.
             return action == PowerLevelUserAction::ChangePowerLevel
                 && power_levels.user_can_change_user_power_level(own_user_id, own_user_id);
+        }
+
+        let bridge_action = match action {
+            PowerLevelUserAction::Ban => Some("ban"),
+            PowerLevelUserAction::Kick => Some("kick"),
+            PowerLevelUserAction::Invite => Some("invite"),
+            _ => None,
+        };
+        if let Some(bridge_action) = bridge_action
+            && let Some(room) = imp.room.upgrade()
+            && !room
+                .bridge_power_limits()
+                .as_ref()
+                .can_member_action(bridge_action)
+        {
+            return false;
         }
 
         power_levels.user_can_do_to_user(own_user_id, user_id, action)

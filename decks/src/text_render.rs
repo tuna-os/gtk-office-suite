@@ -35,6 +35,39 @@ fn set_default_tabs(layout: &pango::Layout, interval: f64) {
     }
 }
 
+/// Whether OpenSymbol is installed and draws `c`: Impress's stand-in for
+/// Wingdings. Asked once per character.
+fn opensymbol_draws(c: char) -> bool {
+    use pango::prelude::{FontExt, FontMapExt};
+    thread_local! {
+        static SEEN: std::cell::RefCell<std::collections::HashMap<char, bool>> = Default::default();
+    }
+    SEEN.with(|seen| {
+        *seen.borrow_mut().entry(c).or_insert_with(|| {
+            let map = pangocairo::FontMap::default();
+            let font = map.load_font(&map.create_context(), &pango::FontDescription::from_string("OpenSymbol 12"));
+            font.is_some_and(|f| f.describe().family().is_some_and(|fam| fam.as_str() == "OpenSymbol") && f.has_char(c))
+        })
+    })
+}
+
+/// The text a bullet `label` in `font` draws and the family it asks for
+/// (None: the text's own). A Wingdings bullet draws as Impress draws it, in
+/// the OpenSymbol glyph Impress recodes it to, where OpenSymbol has it. A
+/// Wingdings "§" is a small square there; the text font's U+25AA drew it
+/// twice as wide, against the words after it (the delegated-authorities
+/// report, #1398). Otherwise a Wingdings or Symbol
+/// bullet draws as the Unicode glyph it shows, in the text's font: those
+/// fonts aren't installed.
+fn marker_glyph(font: Option<&str>, label: &str) -> (String, Option<String>) {
+    use decks_core::engine::symbol_font::{opensymbol_bullet, unicode_bullet};
+    match (opensymbol_bullet(font, label).filter(|c| opensymbol_draws(*c)), unicode_bullet(font, label)) {
+        (Some(c), _) => (c.to_string(), Some("OpenSymbol".to_string())),
+        (None, Some(glyph)) => (glyph.to_string(), None),
+        (None, None) => (label.to_string(), font.map(str::to_string)),
+    }
+}
+
 /// A bullet or number: its layout, left edge, and how far below the
 /// paragraph's top it starts so that the two baselines line up.
 struct Marker {
@@ -161,6 +194,43 @@ fn font_line(layout: &pango::Layout, size_px: f64) -> Option<(f64, f64)> {
     Some(((m.ascent() + m.descent()) as f64 * k, m.ascent() as f64 * k))
 }
 
+/// The first line's top shift and height under an exact pitch of `units`
+/// pixels (or the plain line where there is none or it cannot be
+/// measured), setting the layout's spacing for the lines after it. `line`
+/// is the first line's `(height, ascent, type size)` in pixels; `reduction`
+/// what a shrunk box takes off a plain line, as a fraction of it.
+fn exact_line(layout: &pango::Layout, units: Option<f64>, line: (f64, f64, f64), pitch: Pitch, reduction: f64) -> (f64, f64) {
+    let (line_h, ascent, size_px) = line;
+    let reduction = reduction * line_h;
+    let Some(exact_px) = units.filter(|_| line_h > 0.0) else {
+        return (0.0, line_h - reduction);
+    };
+    // An exact pitch is already the shrunk box's (`units`): Impress
+    // scales a fixed line height by the box's spacing scale alone.
+    // Pango's factor multiplies the font's own line height, not the
+    // line's rounded extents: from those the ethical-review deck's wrapped
+    // bullet stood 11.7 pt under its first line in the PDF where Impress
+    // draws 16.57.
+    let font_h = layout.line_readonly(0).map_or(0, |l| l.height()) as f64 / pango::SCALE as f64;
+    let font_h = if font_h > 0.0 { font_h } else { line_h };
+    layout.set_line_spacing((exact_px / font_h) as f32);
+    // PowerPoint and Impress give the first line the same pitch, and move
+    // its baseline by what the pitch differs from a single line, as Impress
+    // adds it to the line's ascent: under single it comes off above the
+    // text (the ethical-review deck's 16.57 pt lines of 20 pt type, which
+    // used to keep a whole 24 pt, overflowed the box and shrank type that
+    // Impress draws at full size). The baseline stands where a single
+    // line's would, by the same measure as a proportional line: one size
+    // down a line 1.2 sizes tall on a slide. Taken from Pango's own line,
+    // the ethical-review deck's bullets sat 3 pt high under each heading.
+    if size_px <= 0.0 {
+        return (exact_px - line_h, exact_px);
+    }
+    let (single, single_base) = if pitch == Pitch::Slide { (SINGLE_LINE * size_px, size_px) } else { font_line(layout, size_px).unwrap_or((line_h, ascent)) };
+    let baseline = exact_px - (single - single_base);
+    (baseline - ascent, exact_px)
+}
+
 /// The largest type a paragraph's first line sets, in pixels at the
 /// drawing's scale: the sizes of the runs in `line` (byte offsets into the
 /// paragraph's text), the run its break was written in when it is empty,
@@ -196,6 +266,119 @@ fn first_line_size_px(
     }
 }
 
+/// The height of a slide paragraph's lines after its first, spaced as
+/// Impress spaces them (`slide_lines`): `para` is the paragraph's runs, its
+/// style and the style of the run before it; `text_scale` the scale its
+/// type is drawn at and `units_scale` an exact pitch's (a shrunk box's
+/// spacing scale, not its type's); `reduction` what a shrunk box takes off
+/// a proportional line.
+fn later_slide_lines(
+    layout: &pango::Layout,
+    (para, st, lead): (&[Run], &decks_core::engine::ParaStyle, Option<&decks_core::engine::RunStyle>),
+    desc: &pango::FontDescription,
+    (text_scale, units_scale): (f64, f64),
+    reduction: f64,
+) -> f64 {
+    let line_height = |size: f64| match st.line_spacing {
+        Some(decks_core::engine::Spacing::Units(u)) => u * units_scale,
+        Some(decks_core::engine::Spacing::Lines(f)) => SINGLE_LINE * size * (f * (1.0 - reduction)).max(0.1),
+        None => SINGLE_LINE * size * (1.0 - reduction).max(0.1),
+    };
+    let sizes: Vec<f64> = layout
+        .lines_readonly()
+        .iter()
+        .map(|l| {
+            let start = l.start_index().max(0) as usize;
+            first_line_size_px(para, start..start + l.length().max(0) as usize, st.end_run.as_ref(), lead, desc, text_scale)
+        })
+        .collect();
+    slide_lines(layout, &sizes, &line_height)
+}
+
+/// Spaces a slide paragraph's lines after the first as Impress does, and
+/// returns their height. Each line is `height(size)` tall for the largest
+/// type it sets (`sizes`, one per line) and stands its baseline 0.2 of that
+/// size above its foot, the rest of the line above: so a baseline stands
+/// 0.2 of the line before's size plus its own line less 0.2 of its own
+/// size below the one before. Pango's line-spacing factor scales each line
+/// by the line's own font instead, so a 22 pt line under a 39 pt one stood
+/// 3.6 pt too close to it, and the title measured short enough that the
+/// PCM deck's shrunk title kept 41 pt where Impress draws 39 (#1408).
+/// Pango places a line by its logical extents, which an absolute line
+/// height grows or shrinks evenly above and below the font's; each
+/// line's height is solved so its baseline lands where Impress's would.
+fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(f64) -> f64) -> f64 {
+    const BELOW: f64 = SINGLE_LINE - 1.0;
+    let to_px = |v: i32| f64::from(v) / f64::from(pango::SCALE);
+    // Each line's byte range, and the font's own ascent and descent on it,
+    // read before the spacing changes (which drops these lines).
+    let lines: Vec<(u32, u32, f64, f64)> = layout
+        .lines_readonly()
+        .iter()
+        .map(|l| {
+            let logical = l.extents().1;
+            let ascent = -to_px(logical.y());
+            let start = l.start_index().max(0) as u32;
+            (start, start + l.length().max(0) as u32, ascent, to_px(logical.height()) - ascent)
+        })
+        .collect();
+    if lines.len() < 2 || sizes.len() != lines.len() {
+        return 0.0;
+    }
+    layout.set_line_spacing(0.0);
+    // A copy: Pango keeps its lines when handed the list it already has.
+    let attrs = layout.attributes().and_then(|a| a.copy()).unwrap_or_default();
+    let mut below = lines[0].3;
+    let mut total = 0.0;
+    for (n, &(start, end, ascent, descent)) in lines.iter().enumerate().skip(1) {
+        let own = height(sizes[n]);
+        total += own;
+        let gap = BELOW * sizes[n - 1] + own - BELOW * sizes[n];
+        let line_h = 2.0 * (gap - below) - ascent + descent;
+        below = (line_h - ascent + descent) / 2.0;
+        let mut attr = pango::AttrInt::new_line_height_absolute((line_h * f64::from(pango::SCALE)).round() as i32);
+        attr.set_start_index(start);
+        attr.set_end_index(end);
+        attrs.insert(attr);
+    }
+    layout.set_attributes(Some(&attrs));
+    total
+}
+
+/// `runs` sized so that a shrunk box's `font_k` draws each at the whole
+/// point of its file's type (`k` model points to the file's point) nearest
+/// its scaled size, as Impress rounds every run's size and not only the
+/// first: editeng's `roundToNearestPt(roundToNearestPt(H) * scale)`, with
+/// `basegfx::fround`, so 28 pt at 80.4% draws at 23, not 22 (#3010).
+/// Measured with the unrounded 22.75 a title shrank a point further than
+/// Impress's (#1408).
+fn round_run_sizes(runs: &[Run], font_k: f64, k: f64) -> Vec<Run> {
+    runs.iter()
+        .map(|r| {
+            let mut r = r.clone();
+            if let Some(pt) = r.style.size_pt() {
+                let drawn = ((pt / k * font_k).round().max(1.0)) * k;
+                let cpt = (drawn / font_k * 100.0).round().max(1.0);
+                r.style.font_size_cpt = Some(cpt as u32);
+                r.style.font_size_hp = Some((cpt / 50.0).round().min(f64::from(u16::MAX)) as u16);
+            }
+            r
+        })
+        .collect()
+}
+
+/// A paragraph's height as `place_inner` counts it (`h` in whole pixels,
+/// its first line `first_h`), unrounded, as Impress measures. Whole pixels
+/// per line put a box that just holds its lines over at a small zoom and
+/// pushed the rest on a column: the overpayment dashboard's three 6.56 pt
+/// lines in a 23.9 pt box (#1407).
+fn unrounded_height(layout: &pango::Layout, first_h: f64, h: f64) -> f64 {
+    layout.line_readonly(0).map_or(h, |l| {
+        let first = l.extents().1.height() as f64 / pango::SCALE as f64;
+        first_h + layout.size().1 as f64 / pango::SCALE as f64 - first
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn place_inner(
     cr: &cairo::Context,
@@ -209,6 +392,8 @@ fn place_inner(
     pitch: Pitch,
 ) -> (Vec<Placed>, f64) {
     let (bx, by, bw, bh) = rect;
+    let floored = fit.filter(|a| a.font_scale < 1.0).map(|a| round_run_sizes(runs, a.font_scale, body.text_factor.get()));
+    let runs = floored.as_deref().unwrap_or(runs);
     let (l, t, r, b) = insets(body, (bw, bh), scale);
     let box_w = (bw - l - r).max(8.0);
     let inner_h = bh - t - b;
@@ -217,8 +402,7 @@ fn place_inner(
     // Impress fill them. A paragraph moves whole to the next column.
     let (count, gap) = body.columns.map_or((1usize, 0.0), |c| (c.count.max(1) as usize, c.gap * scale));
     let inner_w = ((box_w - gap * (count - 1) as f64) / count as f64).max(8.0);
-    let mut column = 0usize;
-    let mut tallest = 0.0f64;
+    let (mut column, mut tallest) = (0usize, 0.0f64);
     let paras: Vec<Vec<Run>> = if runs.is_empty() {
         text.split('\n').map(|p| vec![Run { text: p.to_string(), style: Default::default() }]).collect()
     } else {
@@ -235,6 +419,13 @@ fn place_inner(
     // sizes are the slide's, scaled to its 960 units, so that rounding (at
     // most half a point) is not repeated here.
     let font_k = fit.map_or(1.0, |a| a.font_scale);
+    // A shrunk box closes the space between its paragraphs as it closes
+    // its lines: Impress draws a 10 pt `spcBef` at 9 pt where it takes
+    // 10% off the line spacing. Left whole, a box that fits at 15 pt with
+    // 90% spacing in Impress measured too tall here, and was drawn at 14
+    // pt at full spacing, its lines wrapped elsewhere (the inclusion
+    // committee deck's annex).
+    let spacing_k = 1.0 - fit.map_or(0.0, |a| a.line_reduction);
     let text_scale = scale * font_k;
     let mut desc = desc.clone();
     if font_k != 1.0 {
@@ -252,7 +443,7 @@ fn place_inner(
         layout.set_width((g.text_width * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        set_default_tabs(&layout, st.tab_interval() * scale);
+        set_default_tabs(&layout, st.tab_interval_in(body.text_factor) * scale);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {
@@ -308,28 +499,16 @@ fn place_inner(
         let ascent = layout.baseline() as f64 / pango::SCALE as f64;
         let exact = matches!(st.line_spacing, Some(decks_core::engine::Spacing::Units(_)));
         let (top, first_h) = if exact || line_h <= 0.0 || size_px <= 0.0 {
-            if let (Some(decks_core::engine::Spacing::Units(u)), true) = (st.line_spacing, line_h > 0.0) {
-                layout.set_line_spacing((u * text_scale / line_h) as f32);
-            }
-            // Pango spaces the lines after the first; PowerPoint and
-            // Impress give the first line the same pitch.
-            let pitch = match layout.line_spacing() {
-                f if f > 0.0 => f as f64,
-                _ => 1.0,
+            let units = match st.line_spacing {
+                Some(decks_core::engine::Spacing::Units(u)) => Some(u * scale * spacing_k),
+                _ => None,
             };
-            // An exact pitch under single comes off the first line too, from
-            // above its text, as Impress takes it off the line's ascent: the
-            // ethical-review deck's 16.57 pt lines of 20 pt type gave every
-            // paragraph's first line a whole 24 pt, overflowed the box, and
-            // shrank type that Impress draws at full size.
-            let extra = (pitch - 1.0) * line_h;
-            (extra, extra + line_h - fit.map_or(0.0, |a| a.line_reduction) * line_h)
+            exact_line(&layout, units, (line_h, ascent, size_px), pitch, fit.map_or(0.0, |a| a.line_reduction))
         } else {
             // The paragraph's own spacing (a:lnSpc 90% is 0.9 of single),
-            // less what a shrunk box takes off (lnSpcReduction: 90% less
-            // 20% is 70%).
-            let reduction = fit.map_or(0.0, |a| a.line_reduction);
-            let fraction = (fraction.unwrap_or(1.0) - reduction).max(0.1);
+            // times a shrunk box's spacing scale, as Impress multiplies
+            // them (90% in a box at 80% is 72%).
+            let fraction = (fraction.unwrap_or(1.0) * spacing_k).max(0.1);
             // A single line, and its baseline's depth in it (`Pitch`).
             let slide = (SINGLE_LINE * size_px, size_px);
             let (single, single_base) = if pitch == Pitch::Slide { slide } else { font_line(&layout, size_px).unwrap_or((line_h, ascent)) };
@@ -353,7 +532,8 @@ fn place_inner(
         // Space above the first paragraph is not drawn: the inset is the
         // box's top margin, as PowerPoint lays it out.
         if i > 0 {
-            y += st.space_before.resolve(line_h / scale) * scale;
+            let before = st.space_before.resolve(line_h / scale) * scale * spacing_k;
+            y += before;
         }
         // The marker takes the first run's font, size and colour unless it
         // has its own, and sits on the first line's baseline.
@@ -363,12 +543,7 @@ fn place_inner(
             let first = para.first().map(|r| r.style.clone()).unwrap_or_default();
             let text_pt = first.size_pt().unwrap_or(18.0);
             let ms = &st.marker;
-            // A Wingdings or Symbol bullet draws as the Unicode glyph it
-            // shows, in the text's font: those fonts aren't installed.
-            let (label, marker_font) = match decks_core::engine::symbol_font::unicode_bullet(ms.font.as_deref(), label) {
-                Some(glyph) => (glyph.to_string(), None),
-                None => (label.to_string(), ms.font.clone()),
-            };
+            let (label, marker_font) = marker_glyph(ms.font.as_deref(), label);
             let label = &label;
             let style = decks_core::engine::RunStyle {
                 bold: false,
@@ -391,20 +566,33 @@ fn place_inner(
             Marker { layout: ml, x: mx, dy }
         });
         // The paragraph's height as Impress counts it: its first line,
-        // then Pango's pitch for each line after.
-        let h = first_h + layout.pixel_size().1 as f64 - line_h;
+        // then Pango's pitch for each line after, unrounded. The layout's
+        // pixel height rounds to the nearest pixel and a line's pixel
+        // extents round outward, so where the font is not hinted (a PDF,
+        // or GTK's own unhinted text) they differ and every paragraph came
+        // up a pixel short: the HR pay report's 15 pt bullets drew 17 pt
+        // apart where Impress draws 18, 11 pt high by the slide's foot
+        // (#1385).
+        //
+        // A slide's lines after the first are spaced as Impress spaces
+        // them, each by the largest type it sets (`slide_lines`).
+        let h = if pitch == Pitch::Slide && line_h > 0.0 && size_px > 0.0 {
+            let lead = lead.get(i).and_then(|r| r.as_ref());
+            first_h + later_slide_lines(&layout, (para, st, lead), desc, (text_scale, scale * spacing_k), fit.map_or(0.0, |a| a.line_reduction))
+        } else {
+            unrounded_height(&layout, first_h, first_h + layout.pixel_size().1 as f64 - line_h)
+        };
         if column + 1 < count && y > 0.0 && y + h > inner_h {
-            tallest = tallest.max(y);
-            column += 1;
-            y = 0.0;
+            (tallest, column, y) = (tallest.max(y), column + 1, 0.0);
         }
         let col_x = column as f64 * (inner_w + gap);
         let marker = marker.map(|mut m| {
             m.x += col_x;
             m
         });
+        let after = st.space_after.resolve(line_h / scale) * scale * spacing_k;
         placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
-        y += h + st.space_after.resolve(line_h / scale) * scale;
+        y += h + after;
     }
     let content_h = y.max(tallest);
     let dy = body.anchor.offset(inner_h, content_h);
@@ -860,6 +1048,28 @@ mod tests {
         assert!(b[1].y - b[0].y < a[1].y - a[0].y, "its lines are closer");
     }
 
+    /// A shrunk box closes its spacing as Impress does: the spacing scale
+    /// takes 10% off the space before a paragraph and off an exact pitch,
+    /// and the type's scale leaves the pitch alone. Two 30 px lines 20 px
+    /// apart stand 50 px apart whole and 45 px at a 90% spacing scale,
+    /// whatever size the type is drawn at.
+    #[test]
+    fn a_shrunk_boxs_spacing_takes_the_spacing_scale_alone() {
+        use decks_core::engine::Spacing;
+        let para = ParaStyle { line_spacing: Some(Spacing::Units(30.0)), space_before: Spacing::Units(20.0), ..Default::default() };
+        let body = TextBody { paras: vec![para.clone(), para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let runs = vec![Run { text: "a\nb".into(), style: RunStyle { font_size_hp: Some(30), ..Default::default() } }];
+        let gap = |fit: Option<Autofit>| {
+            let (placed, _) = place_inner(&ctx(), "a\nb", &runs, &body, (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), fit, Pitch::Slide);
+            placed[1].y - placed[0].y
+        };
+        assert!((gap(None) - 50.0).abs() < 0.01, "{}", gap(None));
+        for font_scale in [1.0, 0.8] {
+            let closed = gap(Some(Autofit { font_scale, line_reduction: 0.1 }));
+            assert!((closed - 45.0).abs() < 0.01, "{closed} at type scale {font_scale}");
+        }
+    }
+
     #[test]
     fn a_stale_autofit_cache_is_recomputed_not_honoured() {
         let big = vec![Run { text: "a\nb".into(), style: RunStyle { font_size_hp: Some(48), ..Default::default() } }];
@@ -978,5 +1188,171 @@ mod tests {
         let full = place(&ctx(), "4\n5\n6", &[Run { text: "4\n5\n6".into(), style: small }], &body, (0.0, 0.0, 300.0, 300.0), 1.0, &big);
         assert_eq!(blank.len(), 3);
         assert!((blank[2].y - full[2].y).abs() < 1e-9, "blank {} vs text {}", blank[2].y, full[2].y);
+    }
+
+    /// A Wingdings bullet draws in OpenSymbol's glyph only where
+    /// OpenSymbol has it; else as the Unicode glyph in the text's font.
+    #[test]
+    fn a_wingdings_bullet_falls_back_where_opensymbol_lacks_its_glyph() {
+        assert!(!opensymbol_draws('\u{E8FF}'), "a code point OpenSymbol leaves empty");
+        let (square, family) = marker_glyph(Some("Wingdings"), "§");
+        if opensymbol_draws('\u{E46F}') {
+            assert_eq!((square.as_str(), family.as_deref()), ("\u{E46F}", Some("OpenSymbol")));
+        } else {
+            assert_eq!((square.as_str(), family), ("\u{25AA}", None));
+        }
+        assert_eq!(marker_glyph(Some("Symbol"), "\u{B7}"), ("\u{2022}".to_string(), None));
+        assert_eq!(marker_glyph(Some("Arial"), "-"), ("-".to_string(), Some("Arial".to_string())));
+    }
+
+    /// A box set in columns that just holds its lines fills each column
+    /// at every zoom, as Impress does: the overpayment dashboard's caption
+    /// (#1407) puts three 6.56 pt lines in a 23.9 pt box, and whole pixels
+    /// per line pushed its second paragraph on a column at a small zoom,
+    /// piled the bullets in the last one and lifted the text off the box.
+    #[test]
+    fn columns_fill_to_the_box_at_any_zoom() {
+        use decks_core::engine::{Columns, Insets};
+        let k = 960.0 / 1008.0; // model units per point of this slide
+        let text = "Top right: Title: Progress by Stream\nVertical stacked bar chart for each stream, with each bar showing the following proportions :\nCompleted (dark blue)\nTo Validate (light blue)\nPending Client Response (orange)\nResponse Received (yellow)\nResponse In Progress (gray)";
+        let body = TextBody {
+            anchor: Anchor::Middle,
+            insets: Some(Insets { left: 3.93 * k, top: 1.966 * k, right: 3.93 * k, bottom: 1.966 * k }),
+            columns: Some(Columns { count: 3, gap: 0.0 }),
+            ..Default::default()
+        };
+        for scale in [1.0, 1.3333, 1.7, 2.0] {
+            let mut d = pango::FontDescription::from_string("Liberation Sans");
+            d.set_absolute_size(6.56 * k * scale * pango::SCALE as f64);
+            let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 552.96 * k * scale, 27.81 * k * scale), scale, &d);
+            let mut xs: Vec<f64> = placed.iter().map(|p| p.x.round()).collect();
+            xs.dedup();
+            let per_column: Vec<usize> = xs.iter().map(|x| placed.iter().filter(|p| p.x.round() == *x).count()).collect();
+            assert_eq!(per_column, vec![2, 3, 2], "paragraphs per column at {scale}");
+            assert!(placed.iter().all(|p| p.y >= 0.0), "inside the box at {scale}: {:?}", placed.iter().map(|p| p.y).collect::<Vec<_>>());
+        }
+    }
+
+    /// A paragraph is as tall as Impress counts it on a surface whose
+    /// font is not hinted, as a PDF's is: the HR pay report's single-line
+    /// 15 pt bullets (11.25 pt on the model's slide) stand 18 pt apart in
+    /// its export, as Impress puts them, at any zoom (#1385). The layout's
+    /// height rounded to the nearest pixel and the line's extents rounded
+    /// outward, and took a pixel off every paragraph.
+    #[test]
+    fn single_line_paragraphs_keep_their_pitch_where_type_is_unhinted() {
+        let surface = cairo::PdfSurface::for_stream(720.0, 405.0, Vec::<u8>::new()).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let text = "Line one\nLine two\nLine three";
+        let style = RunStyle { font_size_hp: Some(23), font_size_cpt: Some(1125), font_family: Some("Liberation Sans".into()), ..Default::default() };
+        let body = TextBody { paras: vec![ParaStyle::default(); 3], ..Default::default() };
+        for scale in [0.75, 1.0, 1.3333, 2.0] {
+            let mut d = pango::FontDescription::from_string("Liberation Sans");
+            d.set_absolute_size(15.0 * scale * pango::SCALE as f64);
+            let placed = place(&cr, text, &[Run { text: text.into(), style: style.clone() }], &body, (0.0, 0.0, 900.0 * scale, 500.0 * scale), scale, &d);
+            for pair in placed.windows(2) {
+                let pitch = (pair[1].y - pair[0].y) / scale;
+                assert!((pitch - 18.0).abs() < 1e-6, "pitch {pitch} at {scale}");
+            }
+        }
+    }
+    /// An exact pitch holds between a paragraph's own lines on an unhinted
+    /// surface too: Pango scales the font's line, not the line's rounded
+    /// extents, and the ethical-review deck's wrapped bullet stood 11.7 pt
+    /// under its first line in the PDF where Impress draws 16.57.
+    #[test]
+    fn an_exact_pitch_holds_between_wrapped_lines_where_type_is_unhinted() {
+        use decks_core::engine::Spacing;
+        let surface = cairo::PdfSurface::for_stream(720.0, 405.0, Vec::<u8>::new()).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let br = decks_core::engine::LINE_BREAK;
+        let text = format!("Internal policies{br}aids etc.");
+        let style = RunStyle { font_size_hp: Some(40), font_family: Some("Liberation Sans".into()), ..Default::default() };
+        let para = ParaStyle { line_spacing: Some(Spacing::Units(16.57 * 96.0 / 72.0)), ..Default::default() };
+        let body = TextBody { paras: vec![para], ..Default::default() };
+        for scale in [0.75, 1.0, 1.3333] {
+            let mut d = pango::FontDescription::from_string("Liberation Sans");
+            d.set_absolute_size(20.0 * 96.0 / 72.0 * scale * pango::SCALE as f64);
+            let placed = place(&cr, &text, &[Run { text: text.clone(), style: style.clone() }], &body, (0.0, 0.0, 900.0 * scale, 500.0 * scale), scale, &d);
+            let mut iter = placed[0].layout.iter();
+            let first = iter.baseline() as f64 / pango::SCALE as f64;
+            iter.next_line();
+            let second = iter.baseline() as f64 / pango::SCALE as f64;
+            let pitch = (second - first) / scale * 72.0 / 96.0;
+            assert!((pitch - 16.57).abs() < 0.05, "pitch {pitch} pt at {scale}");
+        }
+    }
+
+    /// An exact pitch moves a line's baseline by what it differs from a
+    /// single line, from where a single line's baseline stands on a slide
+    /// (one size down a line 1.2 sizes tall): 40 px type at an exact 30 px
+    /// has its baseline 30 − 8 = 22 px down, as Impress places it. Taken
+    /// from the font's own descent the ethical-review deck's bullets sat
+    /// 3 pt high under each heading.
+    #[test]
+    fn an_exact_pitch_keeps_a_single_lines_baseline_depth() {
+        use decks_core::engine::Spacing;
+        let mut d = pango::FontDescription::from_string("DejaVu Sans");
+        d.set_absolute_size(40.0 * pango::SCALE as f64);
+        let style = RunStyle { font_size_hp: Some(60), ..Default::default() };
+        for exact in [30.0, 60.0] {
+            let para = ParaStyle { line_spacing: Some(Spacing::Units(exact)), ..Default::default() };
+            let body = TextBody { paras: vec![para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+            let placed = place(&ctx(), "One", &[Run { text: "One".into(), style: style.clone() }], &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d);
+            let baseline = placed[0].y + placed[0].layout.iter().baseline() as f64 / pango::SCALE as f64;
+            assert!((baseline - (exact - 8.0)).abs() < 0.5, "{baseline} at {exact}");
+        }
+    }
+    /// A line under a larger one stands where Impress puts it: the larger
+    /// line keeps 0.2 of its own size below its baseline, and the smaller
+    /// line's baseline comes its own spaced line, less 0.2 of its size,
+    /// under that. 40 px then 20 px type at 90% stand 8 + 20 − 2.4 =
+    /// 25.6 px apart and the paragraph is 0.9 × 1.2 × 60 = 64.8 px tall,
+    /// where Pango's factor scaled the second line by its own font and the
+    /// PCM deck's title measured 4 pt short (#1408).
+    #[test]
+    fn a_line_under_a_larger_one_is_spaced_from_the_larger_ones_foot() {
+        use decks_core::engine::Spacing;
+        let br = decks_core::engine::LINE_BREAK;
+        for family in ["DejaVu Sans", "Liberation Sans"] {
+            let style = |hp: u16| RunStyle { font_size_hp: Some(hp), font_family: Some(family.into()), ..Default::default() };
+            let rs = vec![Run { text: format!("Big{br}"), style: style(60) }, Run { text: format!("small{br}small"), style: style(30) }];
+            let text: String = rs.iter().map(|r| r.text.as_str()).collect();
+            let para = ParaStyle { line_spacing: Some(Spacing::Lines(0.9)), ..Default::default() };
+            let body = TextBody { paras: vec![para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+            // 30 pt and 15 pt at scale 1: 40 px and 20 px.
+            let (placed, h) = place_inner(&ctx(), &text, &rs, &body, (0.0, 0.0, 600.0, 400.0), 1.0, &desc(), None, Pitch::Slide);
+            let mut iter = placed[0].layout.iter();
+            let mut baselines = vec![];
+            loop {
+                baselines.push(placed[0].y + iter.baseline() as f64 / pango::SCALE as f64);
+                if !iter.next_line() {
+                    break;
+                }
+            }
+            assert!((baselines[0] - 35.2).abs() < 0.5, "{family}: {baselines:?}");
+            assert!((baselines[1] - baselines[0] - 25.6).abs() < 0.5, "{family}: {baselines:?}");
+            assert!((baselines[2] - baselines[1] - 21.6).abs() < 0.5, "{family}: {baselines:?}");
+            assert!((h - 0.9 * 1.2 * 80.0).abs() < 0.5, "{family}: {h}");
+        }
+    }
+
+    /// A shrunk box draws every run at the whole point of its file's type
+    /// nearest its scaled size, as Impress rounds each run's size: its
+    /// search lands the PCM deck's title on 38.5 pt of 48 (80.21%), and its
+    /// 48, 28 and 14 pt runs draw at 39, 22 and 11 pt (on a 13.33-inch
+    /// deck, whose model points are three quarters of the file's). 28 pt at
+    /// 81.25% rounds up to 23, where flooring drew 22.
+    #[test]
+    fn a_shrunk_box_rounds_each_runs_size_to_the_nearest_point() {
+        let run = |cpt: u32| Run { text: "x".into(), style: RunStyle { font_size_hp: Some((cpt / 50) as u16), font_size_cpt: Some(cpt), ..Default::default() } };
+        let k = 0.75;
+        for (scale, want) in [(38.5 / 48.0, [39.0, 22.0, 11.0]), (0.8125, [39.0, 23.0, 11.0])] {
+            let rounded = round_run_sizes(&[run(3600), run(2100), run(1050)], scale, k);
+            let drawn: Vec<f64> = rounded.iter().map(|r| r.style.size_pt().unwrap() * scale / k).collect();
+            for (got, want) in drawn.iter().zip(want) {
+                assert!((got - want).abs() < 0.01, "{drawn:?}");
+            }
+        }
     }
 }
