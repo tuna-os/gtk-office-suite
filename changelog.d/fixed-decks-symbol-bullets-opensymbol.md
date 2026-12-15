@@ -1,0 +1,1 @@
+- Decks: a Wingdings bullet is drawn in the OpenSymbol glyph Impress recodes it to, where OpenSymbol is installed, so a Wingdings square is small and a four-diamond star full size, as Impress shows them.

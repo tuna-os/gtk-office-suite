@@ -1,0 +1,1 @@
+- Tables: print title rows taller than a page no longer repeat on every page when a sheet is exported to PDF or printed. They print once, as rows; a 16 KB workbook with 600 title rows over 600 more took 4 GB and aborted before. Title rows that fit on a page repeat as before (#2984).
