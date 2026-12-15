@@ -1,0 +1,1 @@
+- Decks: a line under a larger one in the same paragraph is spaced as Impress spaces it, and a shrunk box draws every run at whole points, so a title with a smaller subtitle line shrinks to the size Impress draws.

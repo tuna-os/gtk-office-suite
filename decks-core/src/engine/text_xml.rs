@@ -123,6 +123,8 @@ struct LevelProps {
     /// EMU.
     mar_l: Option<f64>,
     /// EMU.
+    mar_r: Option<f64>,
+    /// EMU.
     indent: Option<f64>,
     bullet: Option<Bullet>,
     spc_bef: Option<RawSpacing>,
@@ -148,7 +150,7 @@ enum RawBuSize {
 impl LevelProps {
     fn over(&mut self, top: &LevelProps) {
         macro_rules! take { ($($f:ident),*) => { $( if top.$f.is_some() { self.$f = top.$f.clone(); } )* } }
-        take!(algn, mar_l, indent, bullet, spc_bef, spc_aft, ln_spc, bu_font, bu_size, bu_clr, def_tab);
+        take!(algn, mar_l, mar_r, indent, bullet, spc_bef, spc_aft, ln_spc, bu_font, bu_size, bu_clr, def_tab);
         self.run.over(&top.run);
     }
 
@@ -187,6 +189,7 @@ impl LevelProps {
         LevelProps {
             algn: ppr.attr("algn").and_then(ParaAlign::from_drawingml),
             mar_l: num("marL"),
+            mar_r: num("marR"),
             indent: num("indent"),
             bullet,
             spc_bef: spacing("a:spcBef"),
@@ -450,9 +453,13 @@ pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScal
     st.level = lvl as u8;
     st.bullet = props.bullet.clone().unwrap_or_default();
     st.margin_left = props.mar_l.unwrap_or(0.0) * scale.x;
+    st.margin_right = props.mar_r.unwrap_or(0.0) * scale.x;
     st.indent = props.indent.unwrap_or(0.0) * scale.x;
     st.space_before = spacing(props.spc_bef);
     st.space_after = spacing(props.spc_aft);
+    // A cell's own line spacing: Impress draws a cell's lines at 90% a
+    // tenth closer, where they were drawn at single whatever the cell said.
+    st.line_spacing = props.ln_spc.map(|s| spacing(Some(s)));
     st.tab_size = props.def_tab.map(|v| v * scale.x);
     st
 }
@@ -552,6 +559,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
             level: lvl as u8,
             bullet: props.bullet.clone().unwrap_or_default(),
             margin_left: emu(props.mar_l.unwrap_or(0.0)),
+            margin_right: emu(props.mar_r.unwrap_or(0.0)),
             indent: emu(props.indent.unwrap_or(0.0)),
             space_before: spacing(props.spc_bef),
             // Kept as stated, 100% included: a paragraph's 100% overrides
@@ -730,6 +738,32 @@ mod tests {
         // The master title's stated insets are DrawingML's defaults, which
         // `None` draws.
         assert_eq!(got[0].insets, None);
+    }
+
+    /// `marR` keeps the lines clear of the box's right edge, a slide
+    /// paragraph's and a table cell's alike, scaled onto the model slide.
+    #[test]
+    fn a_paragraphs_right_margin_is_read() {
+        let got = resolve(&sp("", r#"<a:p><a:pPr marR="457200" algn="r"/><a:r><a:t>0%</a:t></a:r></a:p>"#));
+        assert_eq!(got[0].paras[0].margin_right, 48.0, "half an inch on the model slide");
+        let cell = parse_tree(r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:pPr marR="228600"/><a:r><a:t>1</a:t></a:r></a:p>"#);
+        let p = if cell.name == "a:p" { &cell } else { cell.child("a:p").expect("a paragraph") };
+        assert_eq!(cell_para_style(p, &Theme::default(), SlideScale::default()).margin_right, 24.0);
+    }
+
+    /// A table cell's paragraph keeps its own line spacing: Impress draws
+    /// a cell's lines at 90% a tenth closer, where the reader dropped it
+    /// and every cell was drawn at single.
+    #[test]
+    fn a_cells_line_spacing_is_read() {
+        let cell = |ln: &str| {
+            let xml = format!(r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:pPr><a:lnSpc>{ln}</a:lnSpc></a:pPr><a:r><a:t>1</a:t></a:r></a:p>"#);
+            let tree = parse_tree(&xml);
+            let p = if tree.name == "a:p" { &tree } else { tree.child("a:p").expect("a paragraph") };
+            cell_para_style(p, &Theme::default(), SlideScale::default()).line_spacing
+        };
+        assert_eq!(cell(r#"<a:spcPct val="90000"/>"#), Some(Spacing::Lines(0.9)));
+        assert!(matches!(cell(r#"<a:spcPts val="1500"/>"#), Some(Spacing::Units(u)) if (u - 20.0).abs() < 1e-9), "15 pt is 20 px");
     }
 
     /// `defTabSz` sets where a tab goes: a paragraph's own, else its list

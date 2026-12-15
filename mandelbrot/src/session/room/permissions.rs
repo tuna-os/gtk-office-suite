@@ -375,12 +375,14 @@ mod imp {
         /// `room_action`.
         ///
         /// Only the room details bridges list in `com.beeper.room_features`
-        /// are checked: the name, avatar and topic, and inviting.
+        /// are checked: the name, avatar and topic, and inviting. The
+        /// features take these away only when a bridge of the account sent
+        /// them (`Room::bridge_power_limits`).
         fn bridge_allows(&self, room_action: &PowerLevelAction) -> bool {
             let Some(room) = self.room.upgrade() else {
                 return true;
             };
-            let features = room.bridge_features();
+            let features = room.bridge_power_limits();
             let features = features.as_ref();
 
             match room_action {
@@ -593,6 +595,12 @@ impl Permissions {
         }
     }
 
+    /// Work the permissions out again when the account's bridges changed:
+    /// what a bridge takes away counts only from one of them.
+    pub(crate) fn refresh_bridge_limits(&self) {
+        self.imp().permissions_changed();
+    }
+
     /// Whether our own member is allowed to do the given action.
     pub(crate) fn is_allowed_to(&self, room_action: PowerLevelAction) -> bool {
         self.imp().is_allowed_to(room_action)
@@ -631,7 +639,7 @@ impl Permissions {
         if let Some(bridge_action) = bridge_action
             && let Some(room) = imp.room.upgrade()
             && !room
-                .bridge_features()
+                .bridge_power_limits()
                 .as_ref()
                 .can_member_action(bridge_action)
         {

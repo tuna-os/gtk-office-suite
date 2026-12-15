@@ -95,8 +95,10 @@ If you change what a document looks like on screen, add or update a
 render-lab fixture and check it against LibreOffice with
 `tools/render-lab/run.sh --app <app>`. The
 [roadmap](docs/RENDER-PARITY-ROADMAP.md#running-it) explains how. It's
-fine to push a draft pull request and let CI run the heavy jobs: CI
-renders every app and uploads the report.
+fine to push a pull request and let CI run the heavy jobs: CI renders
+every app your change reaches and uploads the report. A draft renders
+nothing unless it carries the `render-ci` label (the label takes effect on
+the next push); marking it ready for review also starts the render.
 
 ### Add or update a render-lab fixture
 
@@ -129,7 +131,8 @@ is 3% different".
    checking the images, run
    `tools/render-lab/run.sh --app <app> --update-baseline` and commit the
    changed `baseline.json` with your change. If you'd rather not render
-   locally, push a draft PR, download the `render-parity-report` artifact
+   locally, push a PR (a draft needs the `render-ci` label to render),
+   download the `render-parity-report` artifact
    (`gh run download <run> -n render-parity-report`) and commit its
    `baseline.proposed.json` as `baseline.json`.
 
