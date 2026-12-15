@@ -6,7 +6,7 @@
 //! at least partially (see
 //! [`SupportLevel::is_usable`](crate::room::SupportLevel::is_usable)).
 
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 use crate::room::RoomFeatures;
 
@@ -22,6 +22,38 @@ pub enum FileCheck {
     },
     /// The network doesn't accept this type of file.
     Unsupported,
+}
+
+/// What is known about a media file before sending it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MediaSize {
+    /// Width in pixels, for images and videos.
+    pub width: Option<u64>,
+    /// Height in pixels, for images and videos.
+    pub height: Option<u64>,
+    /// Duration, for audio and videos.
+    pub duration: Option<Duration>,
+}
+
+/// The result of checking a media file's dimensions and duration against
+/// the room's limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaCheck {
+    /// Within the limits, or nothing is known.
+    Ok,
+    /// Wider or taller than the network accepts. A side without a limit
+    /// is `None`.
+    TooBig {
+        /// The width limit in pixels.
+        max_width: Option<u32>,
+        /// The height limit in pixels.
+        max_height: Option<u32>,
+    },
+    /// Longer than the network accepts.
+    TooLong {
+        /// The limit in seconds.
+        max_duration: u64,
+    },
 }
 
 /// How a message's length compares to the network's limit.
@@ -107,6 +139,9 @@ pub trait FeatureGate {
     /// Sending a file of `msgtype` (`m.image`, `m.file`,
     /// `org.matrix.msc3245.voice`, …) with `mime` and `size` bytes.
     fn check_file(&self, msgtype: &str, mime: &str, size: u64) -> FileCheck;
+    /// Checks a file of `msgtype` against the network's width, height and
+    /// duration limits. What isn't known about the file passes.
+    fn check_media(&self, msgtype: &str, media: MediaSize) -> MediaCheck;
     /// Whether any file of `msgtype` can be sent; for showing buttons.
     fn can_send_msgtype(&self, msgtype: &str) -> bool;
     /// The longest text message the network accepts, if limited.
@@ -118,6 +153,111 @@ pub trait FeatureGate {
     }
     /// The most reactions one user can leave on a message, if limited.
     fn max_reactions(&self) -> Option<u32>;
+    /// Changing the room state of `event_type` (`m.room.name`, …).
+    ///
+    /// A bridge that lists no state at all says nothing, so it passes; once
+    /// it lists some, a missing type is unsupported, as in mautrix-go.
+    fn can_send_state(&self, event_type: &str) -> bool;
+    /// Doing member `action` (`invite`, `kick`, `ban`, …) on the network.
+    /// Passes when the bridge lists no member actions at all.
+    fn can_member_action(&self, action: &str) -> bool;
+    /// The formatting in the message `html` that the network would drop, as
+    /// mautrix formatting feature names (`bold`, `code_block`, …).
+    ///
+    /// Empty when the bridge lists no formatting at all; once it lists some,
+    /// a feature it leaves out is unsupported, as in mautrix-go.
+    fn unsupported_formatting(&self, html: &str) -> Vec<&'static str>;
+}
+
+/// The mautrix formatting feature of a link with these attributes: a
+/// `matrix.to` link to a user, room or event, or any other link.
+///
+/// The sigil after `#/` may be percent-encoded, as ruma writes it.
+fn matrix_to_link(attrs: &str) -> &'static str {
+    let Some((_, target)) = attrs.split_once("https://matrix.to/#/") else {
+        return "inline_link";
+    };
+    let target = target.split(['"', '\'', ' ']).next().unwrap_or_default();
+    if target.starts_with('@') || target.starts_with("%40") {
+        "user_link"
+    } else if !(target.starts_with('#')
+        || target.starts_with('!')
+        || target.starts_with("%23")
+        || target.starts_with("%21"))
+    {
+        "inline_link"
+    } else if target.contains('$') || target.contains("%24") {
+        "event_link"
+    } else {
+        "room_link"
+    }
+}
+
+/// The mautrix formatting features that the message `html` uses.
+///
+/// This reads tag names and a few attributes; it is not a full HTML parser,
+/// but the composer only produces simple, well-formed markup.
+pub fn html_formatting(html: &str) -> BTreeSet<&'static str> {
+    let mut used = BTreeSet::new();
+    let mut pre_depth = 0usize;
+    let mut rest = html;
+
+    while let Some(start) = rest.find('<') {
+        let tag = &rest[start + 1..];
+        let end = tag.find('>').unwrap_or(tag.len());
+        let (closing, tag) = match tag[..end].strip_prefix('/') {
+            Some(tag) => (true, tag),
+            None => (false, &tag[..end]),
+        };
+        rest = &rest[(start + 1 + end).min(rest.len())..];
+
+        let name_len = tag
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(tag.len());
+        let name = tag[..name_len].to_ascii_lowercase();
+        let attrs = &tag[name_len..];
+
+        if name == "pre" {
+            if closing {
+                pre_depth = pre_depth.saturating_sub(1);
+            } else {
+                pre_depth += 1;
+            }
+        }
+        if closing {
+            continue;
+        }
+
+        let feature = match name.as_str() {
+            "strong" | "b" => "bold",
+            "em" | "i" => "italic",
+            "u" => "underline",
+            "del" | "s" | "strike" => "strikethrough",
+            "pre" => "code_block",
+            "code" if pre_depth > 0 => {
+                if attrs.contains("language-") {
+                    used.insert("code_block.syntax_highlighting");
+                }
+                continue;
+            }
+            "code" => "inline_code",
+            "blockquote" => "blockquote",
+            "ul" => "unordered_list",
+            "ol" => "ordered_list",
+            "hr" => "horizontal_line",
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "headers",
+            "sup" => "superscript",
+            "sub" => "subscript",
+            "table" => "table",
+            "details" => "details_summary",
+            "a" => matrix_to_link(attrs),
+            "span" if attrs.contains("data-mx-spoiler") => "spoiler",
+            _ => continue,
+        };
+        used.insert(feature);
+    }
+
+    used
 }
 
 fn within(age: Duration, max_secs: Option<u64>) -> bool {
@@ -172,6 +312,41 @@ impl FeatureGate for Option<&RoomFeatures> {
         self.is_none_or(|f| f.location_message.is_usable())
     }
 
+    fn can_send_state(&self, event_type: &str) -> bool {
+        self.is_none_or(|f| {
+            f.state.is_empty()
+                || f.state
+                    .get(event_type)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|state| state.level.is_usable())
+        })
+    }
+
+    fn can_member_action(&self, action: &str) -> bool {
+        self.is_none_or(|f| {
+            f.member_actions.is_empty()
+                || f.member_actions
+                    .get(action)
+                    .is_some_and(|level| level.is_usable())
+        })
+    }
+
+    fn unsupported_formatting(&self, html: &str) -> Vec<&'static str> {
+        let Some(features) = self.filter(|f| !f.formatting.is_empty()) else {
+            return Vec::new();
+        };
+        html_formatting(html)
+            .into_iter()
+            .filter(|feature| {
+                !features
+                    .formatting
+                    .get(*feature)
+                    .is_some_and(|level| level.is_usable())
+            })
+            .collect()
+    }
+
     fn check_file(&self, msgtype: &str, mime: &str, size: u64) -> FileCheck {
         let Some(features) = self else {
             return FileCheck::Ok;
@@ -180,6 +355,34 @@ impl FeatureGate for Option<&RoomFeatures> {
             None => FileCheck::Unsupported,
             Some(Some(max_size)) if size > max_size => FileCheck::TooLarge { max_size },
             Some(_) => FileCheck::Ok,
+        }
+    }
+
+    fn check_media(&self, msgtype: &str, media: MediaSize) -> MediaCheck {
+        let Some(limits) = self.and_then(|f| f.file.get(msgtype)) else {
+            return MediaCheck::Ok;
+        };
+        // `0` means no limit, as absent does.
+        let max_width = limits.max_width.filter(|&max| max > 0);
+        let max_height = limits.max_height.filter(|&max| max > 0);
+        let over = |value: Option<u64>, max: Option<u32>| {
+            value
+                .zip(max)
+                .is_some_and(|(value, max)| value > u64::from(max))
+        };
+        if over(media.width, max_width) || over(media.height, max_height) {
+            return MediaCheck::TooBig {
+                max_width,
+                max_height,
+            };
+        }
+        match (media.duration, limits.max_duration.filter(|&max| max > 0)) {
+            (Some(duration), Some(max_duration))
+                if duration > Duration::from_secs(max_duration) =>
+            {
+                MediaCheck::TooLong { max_duration }
+            }
+            _ => MediaCheck::Ok,
         }
     }
 
@@ -362,5 +565,188 @@ mod tests {
         );
         // No limit.
         assert_eq!(reactions_to_replace(0, vec![("a", 1)]), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn media_dimension_and_duration_limits() {
+        let f: RoomFeatures = serde_json::from_value(json!({
+            "file": {
+                "m.image": {"mime_types": {"image/*": 2}, "max_width": 4096, "max_height": 0},
+                "m.video": {"mime_types": {"video/*": 2}, "max_width": 1920, "max_height": 1080,
+                            "max_duration": 600},
+                "m.audio": {"mime_types": {"audio/*": 2}, "max_duration": 0}
+            }
+        }))
+        .unwrap();
+        let g = Some(&f);
+        let media = |width, height, secs: Option<u64>| MediaSize {
+            width,
+            height,
+            duration: secs.map(Duration::from_secs),
+        };
+
+        // Within the limits, at the limits, or nothing known.
+        assert_eq!(
+            g.check_media("m.video", media(Some(1920), Some(1080), Some(600))),
+            MediaCheck::Ok
+        );
+        assert_eq!(
+            g.check_media("m.video", MediaSize::default()),
+            MediaCheck::Ok
+        );
+        // A `0` height means no limit.
+        assert_eq!(
+            g.check_media("m.image", media(Some(100), Some(99_999), None)),
+            MediaCheck::Ok
+        );
+        assert_eq!(
+            g.check_media("m.image", media(Some(4097), Some(10), None)),
+            MediaCheck::TooBig {
+                max_width: Some(4096),
+                max_height: None
+            }
+        );
+        assert_eq!(
+            g.check_media("m.video", media(Some(1280), Some(1081), Some(10))),
+            MediaCheck::TooBig {
+                max_width: Some(1920),
+                max_height: Some(1080)
+            }
+        );
+        assert_eq!(
+            g.check_media("m.video", media(None, None, Some(601))),
+            MediaCheck::TooLong { max_duration: 600 }
+        );
+        // A `0` duration means no limit; an unlisted type has none either.
+        assert_eq!(
+            g.check_media("m.audio", media(None, None, Some(86_400))),
+            MediaCheck::Ok
+        );
+        assert_eq!(
+            g.check_media("m.file", media(Some(u64::MAX), None, None)),
+            MediaCheck::Ok
+        );
+        let none: Option<&RoomFeatures> = None;
+        assert_eq!(
+            none.check_media("m.video", media(Some(u64::MAX), None, None)),
+            MediaCheck::Ok
+        );
+    }
+
+    #[test]
+    fn room_state_and_member_actions() {
+        let f: RoomFeatures = serde_json::from_value(json!({
+            "state": {
+                "m.room.name": {"level": 2},
+                "m.room.topic": {"level": 0},
+                "m.room.avatar": null
+            },
+            "member_actions": {"invite": 2, "kick": 1, "ban": -2}
+        }))
+        .unwrap();
+        let g = Some(&f);
+        assert!(g.can_send_state("m.room.name"));
+        assert!(!g.can_send_state("m.room.topic"));
+        assert!(!g.can_send_state("m.room.avatar"));
+        // Listed some state, but not this type.
+        assert!(!g.can_send_state("m.room.join_rules"));
+        assert!(g.can_member_action("invite"));
+        assert!(g.can_member_action("kick"));
+        assert!(!g.can_member_action("ban"));
+        assert!(!g.can_member_action("revoke_invite"));
+
+        // A bridge that says nothing about state or members gates nothing.
+        let silent: RoomFeatures = serde_json::from_value(json!({"reply": 2})).unwrap();
+        assert!(Some(&silent).can_send_state("m.room.topic"));
+        assert!(Some(&silent).can_member_action("ban"));
+        let none: Option<&RoomFeatures> = None;
+        assert!(none.can_send_state("m.room.name"));
+        assert!(none.can_member_action("kick"));
+    }
+
+    #[test]
+    fn formatting_in_html() {
+        let html = concat!(
+            "<p><strong>a</strong> <em>b</em> <del>c</del> <code>d</code></p>",
+            "<pre><code class=\"language-rust\">fn x() {}</code></pre>",
+            "<blockquote>q</blockquote><ul><li>u</li></ul><ol><li>o</li></ol>",
+            "<h2>h</h2><a href=\"https://example.org\">l</a>",
+            "<a href=\"https://matrix.to/#/@alice:example.org\">Alice</a>",
+            "<a href=\"https://matrix.to/#/!room:example.org/$event\">e</a>",
+            "<span data-mx-spoiler>s</span>",
+        );
+        let used: Vec<_> = html_formatting(html).into_iter().collect();
+        assert_eq!(
+            used,
+            [
+                "blockquote",
+                "bold",
+                "code_block",
+                "code_block.syntax_highlighting",
+                "event_link",
+                "headers",
+                "inline_code",
+                "inline_link",
+                "italic",
+                "ordered_list",
+                "spoiler",
+                "strikethrough",
+                "unordered_list",
+                "user_link",
+            ]
+        );
+        assert!(html_formatting("plain text").is_empty());
+        // ruma percent-encodes the sigil in matrix.to links.
+        for (link, feature) in [
+            ("https://matrix.to/#/%40alice:example.org", "user_link"),
+            ("https://matrix.to/#/%23room:example.org", "room_link"),
+            ("https://matrix.to/#/%21room:example.org", "room_link"),
+            (
+                "https://matrix.to/#/%21room:example.org/%24event",
+                "event_link",
+            ),
+            ("https://matrix.to/#/#room:example.org", "room_link"),
+            ("https://matrix.to/#/", "inline_link"),
+        ] {
+            let html = format!("<a href=\"{link}\">x</a>");
+            assert_eq!(
+                html_formatting(&html).into_iter().collect::<Vec<_>>(),
+                [feature],
+                "{link}"
+            );
+        }
+        // Code inside a block is the block, not inline code.
+        assert_eq!(
+            html_formatting("<pre><code>x</code></pre>")
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["code_block"]
+        );
+    }
+
+    #[test]
+    fn unsupported_formatting_follows_the_map() {
+        let f: RoomFeatures = serde_json::from_value(json!({
+            "formatting": {"bold": 2, "italic": 1, "code_block": -1}
+        }))
+        .unwrap();
+        let g = Some(&f);
+        assert_eq!(
+            g.unsupported_formatting("<strong>a</strong><em>b</em>"),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            g.unsupported_formatting("<strong>a</strong><pre><code>c</code></pre><u>u</u>"),
+            ["code_block", "underline"]
+        );
+
+        // No formatting list, or no features: nothing is dropped.
+        let silent: RoomFeatures = serde_json::from_value(json!({"reply": 2})).unwrap();
+        assert_eq!(
+            Some(&silent).unsupported_formatting("<u>u</u>"),
+            Vec::<&str>::new()
+        );
+        let none: Option<&RoomFeatures> = None;
+        assert_eq!(none.unsupported_formatting("<u>u</u>"), Vec::<&str>::new());
     }
 }

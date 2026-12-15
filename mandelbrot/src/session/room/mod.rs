@@ -286,6 +286,9 @@ mod imp {
         /// What the bridged network supports in this room
         /// (`com.beeper.room_features`), if the bridge says.
         bridge_features: RefCell<Option<mandelbrot_bridges::room::RoomFeatures>>,
+        /// Who sent the state event the features were read from, if the event
+        /// says.
+        bridge_features_sender: RefCell<Option<OwnedUserId>>,
         /// The latest bridge delivery status of our events and who sent it,
         /// by event ID.
         bridge_statuses: RefCell<
@@ -486,7 +489,7 @@ mod imp {
                     .direct_member
                     .borrow()
                     .as_ref()
-                    .map(|member| member.display_name())
+                    .map(PillSourceExt::display_name)
                     .filter(|name| !name.is_empty());
                 if let Some(direct_name) = direct_name {
                     display_name = direct_name;
@@ -2221,6 +2224,13 @@ impl Room {
         self.imp().bridge_features()
     }
 
+    /// The features of this room's bridge, when they may take away what the
+    /// room's power levels give the user. `None` unless a bridge of the
+    /// account sent them: any room's state can carry features.
+    pub(crate) fn bridge_power_limits(&self) -> Option<mandelbrot_bridges::room::RoomFeatures> {
+        self.imp().bridge_power_limits()
+    }
+
     /// The latest bridge delivery status of `event_id`, if any.
     pub(crate) fn bridge_status(
         &self,
@@ -2400,7 +2410,7 @@ async fn set_beeper_inbox_done(matrix_room: &MatrixRoom, done: bool) {
     let (Some(access_token), Some(user_id)) = (client.access_token(), client.user_id()) else {
         return;
     };
-    let now_ms = i64::try_from(glib::real_time() / 1000).unwrap_or(i64::MAX);
+    let now_ms = glib::real_time() / 1000;
     if let Err(error) = mandelbrot_bridges::beeper::set_inbox_done(
         &mandelbrot_bridges::provisioning::http_client(),
         &homeserver,

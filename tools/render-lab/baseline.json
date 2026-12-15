@@ -4,6 +4,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/autofit-search": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/background": {
     "A": "green",
     "B": "green",
@@ -116,6 +120,10 @@
     "A": "green",
     "B": "green",
     "C": "green"
+  },
+  "decks/table-line-spacing": {
+    "A": "green",
+    "B": "green"
   },
   "decks/table-text-panel": {
     "A": "green",
@@ -494,7 +502,7 @@
     "C": "green"
   },
   "tables/paginated": {
-    "A": "amber",
+    "A": "green",
     "B": "green"
   },
   "tables/paginated-columns": {

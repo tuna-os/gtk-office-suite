@@ -77,6 +77,13 @@ configure_file(
     install: true,
     install_dir: datadir / 'glib-2.0' / 'schemas',
 )
+# The suite's shared settings, `org.tunaos.suite` (#2848): a byte-for-byte
+# copy of flatpak/org.tunaos.suite.gschema.xml, which every suite app installs
+# beside its own schema (tests/test_suite_schema.py keeps the copies equal).
+install_data(
+    'org.tunaos.suite.gschema.xml',
+    install_dir: datadir / 'glib-2.0' / 'schemas',
+)
 # Validate GSchema
 if glib_compile_schemas.found()
     test(

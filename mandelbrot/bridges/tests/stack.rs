@@ -62,9 +62,12 @@ async fn provisioning_against_dummybridge() {
     let user_id = ruma::UserId::parse(&user_id).expect("valid user ID");
     let homeserver = Url::parse(HOMESERVER).unwrap();
 
-    // The bridge is on the homeserver's host: access token auth.
-    let client = ProvisioningClient::same_host(http.clone(), BRIDGE, &homeserver, &user_id, &token)
-        .expect("same host");
+    // The bridge is on the homeserver's host but another port, and the
+    // homeserver isn't reachable over federation, so this is the case where
+    // the user trusts the bridge with the access token.
+    assert!(!ProvisioningClient::is_same_origin(BRIDGE, &homeserver));
+    let client = ProvisioningClient::with_access_token(http.clone(), BRIDGE, &user_id, &token)
+        .expect("valid bridge address");
 
     let whoami = client.whoami().await.expect("whoami");
     assert_eq!(whoami.network.network_id, "dummy");

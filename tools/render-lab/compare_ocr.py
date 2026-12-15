@@ -101,15 +101,21 @@ RESCUE_PAD = 4
 
 RESCUE_K = 3
 
+# A glyph can still defeat the single-word read (tables/paginated's light
+# "5" read as "s"). The same crop read as one line at a larger scale gets it
+# right on both renderings; agreement is still required, so it only adds a
+# match and never changes a budget.
+RESCUE_LINE_K = 4
 
-def ocr_crop_text(grey):
-    """Normalized text of one word-sized greyscale crop, or "": the same
-    confidence floor and normalization as ocr_words."""
+
+def _ocr_crop_text(grey, psm, scale):
+    """One tesseract TSV read of `grey` magnified `scale` times in page
+    segmentation mode `psm`, normalized as ocr_words, or ""."""
     import tempfile
 
     with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
-        grey.resize((grey.width * RESCUE_K, grey.height * RESCUE_K), Image.LANCZOS).save(tmp.name)
-        r = subprocess.run(["tesseract", tmp.name, "-", "--psm", "8", "tsv"], capture_output=True, text=True)
+        grey.resize((grey.width * scale, grey.height * scale), Image.LANCZOS).save(tmp.name)
+        r = subprocess.run(["tesseract", tmp.name, "-", "--psm", str(psm), "tsv"], capture_output=True, text=True)
     for line in r.stdout.splitlines()[1:]:
         f = line.split("\t")
         if len(f) < 12 or not f[11].strip():
@@ -123,6 +129,18 @@ def ocr_crop_text(grey):
             continue
         return text
     return ""
+
+
+def ocr_crop_text(grey):
+    """Normalized text of one word-sized greyscale crop, or "": the same
+    confidence floor and normalization as ocr_words."""
+    return _ocr_crop_text(grey, "8", RESCUE_K)
+
+
+def ocr_line_text(grey):
+    """The crop read as one line of text at RESCUE_LINE_K, for a glyph the
+    single-word read misses or misreads."""
+    return _ocr_crop_text(grey, "6", RESCUE_LINE_K)
 
 
 # A row or column of a rescue crop inked along this much of its length is a
@@ -162,11 +180,14 @@ def rescue_unread(ref_grey, ours_grey, box):
         min(ref_grey.width, int(l + w + RESCUE_PAD)),
         min(ref_grey.height, int(t + h + RESCUE_PAD)),
     )
-    ref_text = ocr_crop_text(blank_rules(ref_grey.crop(area)))
-    if not ref_text:
-        return None
-    ours_text = ocr_crop_text(blank_rules(ours_grey.crop(area)))
-    return ref_text if ours_text == ref_text else None
+    ref_crop = blank_rules(ref_grey.crop(area))
+    ours_crop = blank_rules(ours_grey.crop(area))
+
+    def agree(read):
+        ref_text = read(ref_crop)
+        return ref_text if ref_text and read(ours_crop) == ref_text else None
+
+    return agree(ocr_crop_text) or agree(ocr_line_text)
 
 
 # How many neighbouring reads may join to one read on the other side, how

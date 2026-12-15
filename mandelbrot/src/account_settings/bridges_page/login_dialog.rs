@@ -7,7 +7,7 @@ use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{glib, glib::clone};
 use mandelbrot_bridges::provisioning::{
-    DisplayType, InputField, InputFieldType, LoginStep, LoginStepType, ProvisioningClient,
+    DisplayType, InputField, InputFieldType, LoginStep, LoginStepType, ProvisioningClient, errcode,
 };
 use tracing::warn;
 
@@ -40,6 +40,12 @@ mod imp {
         /// Increases on every step change, so a stale long-poll result is
         /// ignored.
         pub(super) generation: std::cell::Cell<u64>,
+        /// The login flow in progress, to start it again if the bridge
+        /// loses it.
+        pub(super) flow_id: RefCell<Option<String>>,
+        /// Whether the flow was already started again since the user started
+        /// it, so a bridge that keeps losing it ends on the error page.
+        pub(super) restarted: std::cell::Cell<bool>,
         pub(super) toolbar: OnceCell<adw::ToolbarView>,
         /// The steps, sliding from one to the next.
         pub(super) stack: OnceCell<gtk::Stack>,
@@ -209,6 +215,7 @@ impl BridgeLoginDialog {
     fn show_flows(&self) {
         let imp = self.imp();
         imp.step.replace(None);
+        imp.restarted.set(false);
         let flows = self.bridge().flows();
 
         match flows.as_slice() {
@@ -246,6 +253,7 @@ impl BridgeLoginDialog {
     }
 
     fn start(&self, flow_id: String) {
+        self.imp().flow_id.replace(Some(flow_id.clone()));
         spawn!(clone!(
             #[weak(rename_to = obj)]
             self,
@@ -282,10 +290,28 @@ impl BridgeLoginDialog {
         match result {
             Ok(step) => self.show_step(&step),
             Err(error) => {
+                if error.errcode() == Some(errcode::LOGIN_LOST) && self.restart_lost_login() {
+                    warn!("The bridge lost the login, starting it again: {error}");
+                    return;
+                }
                 warn!("Bridge login step failed: {error}");
                 self.show_error(&user_facing_error(&error));
             }
         }
+    }
+
+    /// Starts the login flow again after the bridge lost it (it restarted
+    /// mid-login), once per login the user starts. Returns whether it did.
+    fn restart_lost_login(&self) -> bool {
+        let imp = self.imp();
+        let Some(flow_id) = imp.flow_id.borrow().clone() else {
+            return false;
+        };
+        if imp.restarted.replace(true) {
+            return false;
+        }
+        self.start(flow_id);
+        true
     }
 
     fn show_step(&self, step: &LoginStep) {
