@@ -106,8 +106,10 @@ A fixture is one small document that isolates one visual feature, so a
 regression names the feature (`letters/bold` is red) instead of "the report
 is 3% different".
 
-1. **Write it** in `tools/render-lab/fixtures.py`, in the function for its
-   app (`letters()`, `tables()` or `decks()`). Build the document with the
+1. **Write it** in the function for its app: `letters()` in
+   `tools/render-lab/fixtures_letters.py`, `tables()` in
+   `tools/render-lab/fixtures.py`, or `decks()` in
+   `tools/render-lab/fixtures_decks.py`. Build the document with the
    foreign writer the file already uses (python-docx, openpyxl or
    python-pptx), not our own writers, so our reader sees input we didn't
    produce. Finish with that function's `save(...)` helper (or
@@ -117,7 +119,8 @@ is 3% different".
    or the baseline entry no longer matches.
 2. **Opt in to export checks** only if the fixture should also compare our
    PDF export with LibreOffice's: add `"<app>/<feature>"` to the `EXPORT`
-   set in the same file. Do that only once its screenshot is green.
+   set in `fixtures.py`, whichever app the fixture is for. Do that only
+   once its screenshot is green.
 3. **Render it.** `tools/render-lab/run.sh --app <app>` builds the
    fixtures, renders them with LibreOffice and with our app, and writes
    `render-lab-out/report.html` (git-ignored). Open the report and look at
