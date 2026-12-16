@@ -13,6 +13,10 @@
 //! same way, but stdin stays open for as long as the caller wants the run to
 //! last, and the helper writes one JSON object per line until stdin closes.
 //!
+//! A third shape keeps one helper running for many requests
+//! ([`serving_transport`], in `serve`): one request per line, one reply per
+//! line, so the helper resumes its session once rather than per request.
+//!
 //! Nothing here is specific to one provider, so a second helper only needs
 //! a [`HelperSpec`] of its own.
 
@@ -39,7 +43,9 @@ pub(super) const HELPER_TIMEOUT: Duration = Duration::from_secs(100);
 pub(super) type Object = Map<String, Value>;
 
 /// Sends one request and returns the helper's reply object: the seam the
-/// tests replace. Production code uses [`process_transport`].
+/// tests replace. Production code uses [`process_transport`], or for an
+/// account's mail loop [`serving_transport`], which keeps the helper
+/// running between requests.
 pub(super) type Transport = Arc<dyn Fn(&Value) -> Result<Object, HelperError> + Send + Sync>;
 
 /// Where a helper lives and what it may answer.
@@ -985,6 +991,11 @@ pub(super) mod test_support {
             self.dir.join("helper")
         }
 
+        /// The directory it keeps its notes in, beside the script.
+        pub(in crate::worker) fn dir(&self) -> &std::path::Path {
+            &self.dir
+        }
+
         /// What the helper read on stdin.
         pub(in crate::worker) fn stdin(&self) -> Value {
             let text = std::fs::read(self.dir.join("stdin")).expect("stdin recorded");
@@ -1009,7 +1020,9 @@ pub(super) mod test_support {
         }
     }
 
-    fn script(body: &str, reply: &str) -> FakeHelper {
+    /// A script running `body`, with `$dir` its own directory and
+    /// `$dir/reply` holding `reply`.
+    pub(in crate::worker) fn script(body: &str, reply: &str) -> FakeHelper {
         use std::os::unix::fs::PermissionsExt;
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -1022,8 +1035,21 @@ pub(super) mod test_support {
         std::fs::create_dir_all(&dir).expect("helper dir");
         std::fs::write(dir.join("reply"), reply).expect("reply");
         let path = dir.join("helper");
-        std::fs::write(&path, format!("#!/bin/sh\ndir=$(dirname \"$0\")\n{body}")).expect("script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        // Written beside it and copied in by `cp`: a file this process has
+        // open for writing leaks into a helper another test forks meanwhile,
+        // and running it then fails with ETXTBSY (as `helper_missing`). The
+        // copy's write handle lives only in `cp`.
+        let source = dir.join("helper.src");
+        std::fs::write(&source, format!("#!/bin/sh\ndir=$(dirname \"$0\")\n{body}"))
+            .expect("script");
+        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let copied = std::process::Command::new("cp")
+            .arg("-p")
+            .arg(&source)
+            .arg(&path)
+            .status()
+            .expect("cp runs");
+        assert!(copied.success(), "cp failed");
         FakeHelper { dir }
     }
 
@@ -1074,6 +1100,9 @@ pub(super) mod test_support {
 }
 
 pub(super) mod send;
+mod serve;
+
+pub(super) use serve::serving_transport;
 
 #[cfg(test)]
 mod tests;

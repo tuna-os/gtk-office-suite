@@ -1,0 +1,1 @@
+- Lifafa: Tuta accounts keep one helper running between requests and reuse its signed-in session, so syncing a folder or opening a message no longer starts a program and signs in again each time. A helper too old for this works as before (#3039).
