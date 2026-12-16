@@ -26,10 +26,13 @@ python3 tools/render-lab/fixtures.py /tmp/render-fixtures
 tools/render-lab/run.sh --app tables
 ```
 
-This reduction does not resolve #1336. The screen-versus-print scale
-comparison and the clipped wide-column capture still need fixing and
-measurement. In particular, reducing the editor's zoom to a document's
-print percentage would change normal editing behavior merely to match the
-PDF oracle. No comparison thresholds or real-document baselines are changed
-by this reduction; update `baseline-real.json` only after measuring both
-tiers and checking the real-document ratchet.
+The screen oracle now compares at 100% zoom rather than at the print
+percentage. In run `49825798137` the measured scale is 1.01×; the cover is
+still amber in both tiers. Its rows also differ: the workbook stores heights
+without `customHeight` on rows 2, 4, 9, 13, 14 and 16. The
+`tables/xlsx-optimal-row-height` fixture isolates that distinction from the
+overwide column and print scale. Tables refits these rows on open, while
+keeping the stored height for an empty row and preserving fixed heights.
+
+The cover still needs an A/B render and a real-document ratchet check before
+its `baseline-real.json` verdict can be raised.

@@ -462,7 +462,7 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     // Measure with the options the grid draws with, or rows fit a
     // different text than the one shown.
     suite_common::use_ui_font_rendering(&cr);
-    // A row the file asks to fit (an ods optimal-height row) is as tall as
+    // A row the file asks to fit (an optimal-height row) is as tall as
     // its tallest cell's text, larger or smaller than the height it
     // stored; an empty one keeps that height. Hampshire's postcode list
     // stores 15.76 pt on every row and Calc draws 13.9 pt; mining
