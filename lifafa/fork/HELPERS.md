@@ -61,7 +61,7 @@ Bridge) go through `hylki-proton`, a separate Go program (GPL-3.0-or-later):
 the `native/proton-unofficial-sdk` submodule, installed under the name
 `hylki-proton`. It behaves the same under either name.
 
-It needs Go 1.26.11 or newer (the `go` line in
+It needs Go 1.27.5 or newer (the `go` line in
 `native/proton-unofficial-sdk/go.mod`) and nothing from the network: its
 dependencies are committed in the SDK's `vendor/`.
 
@@ -89,9 +89,13 @@ is stale).
 
 The `hylki-tuta` module builds `tuta-helper` into `/app/bin` beside `hylki`,
 with `hylki-tuta` a symlink to it, and the `hylki-proton` module builds
-`proton-helper` there, with `hylki-proton` a symlink to it, using the
-`org.freedesktop.Sdk.Extension.golang//25.08` SDK extension (install it
-beside the Rust one), offline from `native/proton-unofficial-sdk/vendor`.
+`proton-helper` there, with `hylki-proton` a symlink to it, offline from
+`native/proton-unofficial-sdk/vendor`. Its Go is the release the module
+pins by SHA-256, one archive per architecture: the
+`org.freedesktop.Sdk.Extension.golang//25.08` SDK extension trails Go's
+patch releases, and the helper must not be built with a Go older than its
+`go.mod` asks for (#3027). The manifest still names the extension, so
+install it beside the Rust one.
 Check the submodules out and prepare the Tuta SDK first, as above: neither
 the submodules nor the generated tree are in the pinned git source, so the
 manifest takes them from the checkout it is built in. `tools/local-manifest.sh`

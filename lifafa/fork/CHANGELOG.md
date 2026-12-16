@@ -7,6 +7,17 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Fixed: Proton mail to a contact whose key you pinned could go out
+  unencrypted.** When a Proton contact pins a key and also says not to
+  encrypt to untrusted keys, and Proton's key server offers that same
+  pinned key, the helper sent the mail in cleartext. It is now encrypted
+  to the pinned key and signed. When such a contact also demands
+  encryption and the server offers only other keys, the send is refused
+  and shown as failed. The helper is proton-unofficial-sdk 0.1.6, built
+  with Go 1.27.5. The Flatpak now brings that Go itself: the SDK
+  extension's Go was 1.27.3, which cannot build this helper and lacks
+  three fixes in the HTTP client the helper talks to Proton with
+  (GO-2026-7049, GO-2026-7051, GO-2026-7052) (#3027).
 - **Fixed: a message could leave a Tuta or Proton account without the
   signature or encryption you asked for.** OpenPGP signing and encryption
   and S/MIME signing do not work on these accounts, because the provider
