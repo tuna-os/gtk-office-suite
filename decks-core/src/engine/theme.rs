@@ -37,6 +37,16 @@
 use std::collections::BTreeMap;
 
 use super::shape::{Color, ColorModulation};
+use suite_common_core::document::{LinkColor, RunStyle};
+
+/// The paint to draw a run with, without replacing its text fill.
+pub fn run_draw_color(style: &RunStyle) -> Option<Color> {
+    if let (Some(_), Some(LinkColor::Theme(color))) = (&style.link, style.link_color) {
+        return Some(color);
+    }
+    let hex = style.color.as_deref()?.trim().trim_start_matches('#');
+    if hex.len() == 6 { Color::from_hex(hex) } else { None }
+}
 
 /// One DrawingML colour modulation (`a:tint`, `a:shade`, `a:satMod`,
 /// `a:lumMod`/`a:lumOff`), as the source states it, values in

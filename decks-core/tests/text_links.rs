@@ -5,9 +5,12 @@
 // tables back yet.
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use decks_core::engine::shape::Color;
 use decks_core::engine::table::{TableCell, TableData};
+use decks_core::engine::theme::{run_draw_color, Theme};
 use decks_core::engine::{Run, RunStyle, SlideObject, TextBody};
 use decks_core::Deck;
+use suite_common_core::document::LinkColor;
 
 const SITE: &str = "https://example.org/a?b=1&c=2";
 const MAIL: &str = "mailto:team@example.org";
@@ -147,6 +150,59 @@ fn text_links_save_and_reopen_in_both_formats_and_across_them() {
             &format!("{ext} -> {other}"),
             false,
         );
+    }
+}
+
+#[test]
+fn pptx_link_paint_preserves_the_text_fill_in_boxes_and_cells() {
+    let mut deck = deck_with_links();
+    let theme_id = 10;
+    deck.masters[0].theme_id = Some(theme_id);
+    let mut colors = Theme::default_colors();
+    colors.insert("hlink".into(), "003764".into());
+    deck.themes.push(Theme {
+        id: theme_id,
+        name: "Custom links".into(),
+        colors,
+        major_font: None,
+        minor_font: None,
+        source: String::new(),
+    });
+    let runs = vec![
+        Run { text: "Explicit text colour ".into(), style: RunStyle {
+            color: Some("2a2d41".into()), link_color: Some(LinkColor::Text), ..link(SITE)
+        } },
+        Run { text: "Theme link ".into(), style: RunStyle {
+            color: Some("2a2d41".into()), ..link(SITE)
+        } },
+        Run { text: "Plain".into(), style: RunStyle {
+            color: Some("2a2d41".into()), ..RunStyle::default()
+        } },
+    ];
+    let [SlideObject::TextBox { text, runs: box_runs, .. }, SlideObject::Table { table, .. }] =
+        deck.slides[0].objects.as_mut_slice() else { panic!("expected text box and table") };
+    *text = runs.iter().map(|run| run.text.as_str()).collect();
+    box_runs.clone_from(&runs);
+    table.rows[0][0].runs = runs;
+
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["source.pptx", "resaved.pptx"] {
+        let path = dir.path().join(name);
+        decks_core::write_deck(path.to_str().unwrap(), &deck).unwrap();
+        deck = decks_core::read_deck(path.to_str().unwrap()).unwrap();
+        let [SlideObject::TextBox { runs, .. }, SlideObject::Table { table, .. }] =
+            deck.slides[0].objects.as_slice() else { panic!("expected text box and table") };
+        let text_color = Color(0x2a, 0x2d, 0x41);
+        let theme_color = Color(0, 0x37, 0x64);
+        for runs in [runs, &table.rows[0][0].runs] {
+            assert_eq!(runs.iter().map(|r| run_draw_color(&r.style)).collect::<Vec<_>>(),
+                [Some(text_color), Some(theme_color), Some(text_color)], "{name}");
+            assert!(runs.iter().all(|r| r.style.color.as_deref() == Some("2a2d41")), "{name}");
+            assert_eq!(runs[1].style.link.as_deref(), Some(SITE), "{name}");
+            let mut unlinked = runs[1].style.clone();
+            unlinked.link = None;
+            assert_eq!(run_draw_color(&unlinked), Some(text_color), "removing the link reveals its text fill");
+        }
     }
 }
 

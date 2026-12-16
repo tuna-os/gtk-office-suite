@@ -39,6 +39,9 @@ One DecksController owns slide/object/master state, stable identities, selection
     so are the notes, slide names and order and the master's decorations.
     The journey found the pptx reader truncating run sizes to the half
     point below (19.84 pt read as 19.5); it rounds now.
+    The [PPTX link paint regression test](../../decks-core/tests/text_links.rs)
+    covers theme hyperlink colours and the explicit text-colour override
+    in boxes and table cells without changing the saved text fill.
 - [x] Compare supported shape/style/rotation/crop fields in our writer → Impress rewrite → our reader, not just text extraction.
     Shape kind, fill, outline colour and width, rotation and geometry
     for every preset we draw (rect, rounded rect with its radius,

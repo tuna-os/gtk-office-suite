@@ -25,10 +25,10 @@
 // way through the placeholders.
 
 use super::placeholders::{inherited_indices, PhKey};
-use super::shape_xml::{first_color, parse_tree, Node, Theme};
+use super::shape_xml::{first_color, link_color, parse_tree, Node, Theme};
 use super::text_body::{Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaStyle, Spacing, TextBody};
 use super::SlideScale;
-use suite_common_core::document::{RunStyle, VertAlign};
+use suite_common_core::document::{LinkColor, RunStyle, VertAlign};
 
 /// Spacing as the file states it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +59,8 @@ pub(crate) struct RunProps {
     baseline: Option<i32>,
     /// `spc`: extra room after each character, hundredths of a point.
     spc: Option<i32>,
+    // A click's paint belongs to that run, never to a style level.
+    link_color: Option<LinkColor>,
 }
 
 impl RunProps {
@@ -83,6 +85,7 @@ impl RunProps {
             cap: rpr.attr("cap").map(str::to_string),
             baseline: rpr.attr("baseline").and_then(|v| v.parse().ok()),
             spc: rpr.attr("spc").and_then(|v| v.parse().ok()),
+            link_color: None,
         }
     }
 
@@ -102,6 +105,7 @@ impl RunProps {
             // rounding that to 20 pt first read it back as 18.14 pt.
             font_size_cpt: self.sz.filter(|s| !s.is_multiple_of(50)),
             color: self.color.clone(),
+            link_color: self.link_color,
             font_family: self.latin.clone(),
             caps: self.cap.as_deref() == Some("all"),
             small_caps: self.cap.as_deref() == Some("small"),
@@ -577,6 +581,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
             let mut run = props.run.clone();
             if let Some(rpr) = r.child("a:rPr") {
                 run.over(&RunProps::of(rpr, theme));
+                run.link_color = rpr.child("a:hlinkClick").and_then(|click| link_color(click, theme));
             }
             out.runs.push(run);
         }

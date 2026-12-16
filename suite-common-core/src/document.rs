@@ -41,6 +41,15 @@ pub enum VertAlign {
     Subscript,
 }
 
+/// A file's hyperlink paint, separate from the run's text colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LinkColor {
+    /// Draw with the ordinary text colour, even in a themed link.
+    Text,
+    /// The hyperlink slot resolved in the source slide's theme.
+    Theme(crate::color::Color),
+}
+
 /// Character formatting every app can show. `Default` is unstyled text.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -67,6 +76,9 @@ pub struct RunStyle {
     pub code: bool,
     /// Hyperlink target.
     pub link: Option<String>,
+    /// Optional file-specific hyperlink paint (DrawingML). It is not a text fill.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link_color: Option<LinkColor>,
     /// Font family name; None is the document's default.
     pub font_family: Option<String>,
     /// Font size in half-points (24 is 12pt); None is the default.
