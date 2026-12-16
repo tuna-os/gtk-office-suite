@@ -108,6 +108,12 @@ class BlankRulesTest(unittest.TestCase):
         self.assertTrue((out[:, 13] == 255).all())
         self.assertTrue((out[6:14, 6:11] == 40).all(), "the glyph stays")
 
+    def test_a_grey_background_keeps_the_word_but_loses_the_rule(self):
+        self.g[self.g == 255] = 241
+        expected = self.g.copy()
+        self.g[:, 13] = 217
+        np.testing.assert_array_equal(self.blanked(), expected)
+
     def test_a_full_width_underline_goes(self):
         self.g[16, :] = 120
         self.assertTrue((self.blanked()[16] == 255).all())

@@ -283,6 +283,25 @@ def decks(img):
     save(p, "pay-centre-reduced-line-breaks",
          "One 36pt paragraph on three lines, broken after '–' and after 'and'; no words run together")
 
+    # #3015: two nearby captions over a light grey slide background. When
+    # page OCR skips a word, the crop must keep the glyphs on that fill.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    s.background.fill.solid()
+    s.background.fill.fore_color.rgb = RGBColor(241, 241, 241)
+    for x, rows in ((1, ("January", "Release review")), (2.6, ("Milestone 2", "Release review"))):
+        tf = s.shapes.add_textbox(Inches(x), Inches(1), Inches(1.55), Inches(1)).text_frame
+        fixed_box(tf)
+        para = tf.paragraphs[0]
+        for i, text in enumerate(rows):
+            if i:
+                para.add_line_break()
+            run = para.add_run()
+            run.text = text
+            run.font.name, run.font.size = "Arial", Pt(14)
+            run.font.bold = i == 0
+    save(p, "grey-timeline-captions", "Two labels on a light grey slide each read 'Release review' on the second line")
+
     # DCK-004, reduced from the same deck's figure tiles (#1397): a white
     # separator rule between each tile's two figures is a connector
     # (p:cxnSp, the `line` preset). The reader skipped connectors, so the

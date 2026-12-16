@@ -146,24 +146,25 @@ def ocr_line_text(grey):
 # A row or column of a rescue crop inked along this much of its length is a
 # rule (a cell border, a frame), not part of a glyph: a word's strokes span
 # its x-height or cap height, which the crop's padding keeps well under it.
-# Ink is anything off-white: grid lines are drawn light (217 on 255).
+# Grid lines can be light (217 on 255), but a grey slide background is
+# not a rule. Measure the contrast from the crop's own background.
 RESCUE_RULE_SPAN = 0.9
 
-RESCUE_RULE_INK = 245
+RESCUE_RULE_CONTRAST = 10
 
 
 def blank_rules(grey):
     """`grey`, a rescue crop, with its rules (rows and columns inked along
-    RESCUE_RULE_SPAN of the crop) painted white. A grid line beside a lone
-    digit stops tesseract's single-word mode reading the digit at all
-    (tables/chart-pie in Tier C, #1199), and a rule is never the text being
-    rescued. erase_rules can't do this: a crop is shorter than RULE_MIN, and
-    a light grid line is not ink by its measure."""
-    arr = np.asarray(grey).copy()
-    ink = arr < RESCUE_RULE_INK
+    RESCUE_RULE_SPAN of the crop) painted in its background colour. A grid
+    line beside a lone digit can stop tesseract reading the digit (#1199).
+    A crop is too short for erase_rules. Its padding makes the background
+    the most common shade, even if it is not white (#3015)."""
+    arr = np.array(grey)
+    background = int(np.bincount(arr.ravel()).argmax())
+    ink = arr < background - RESCUE_RULE_CONTRAST
     rows, cols = ink.mean(axis=1) >= RESCUE_RULE_SPAN, ink.mean(axis=0) >= RESCUE_RULE_SPAN
-    arr[rows, :] = 255
-    arr[:, cols] = 255
+    arr[rows, :] = background
+    arr[:, cols] = background
     return Image.fromarray(arr)
 
 
