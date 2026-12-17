@@ -463,7 +463,8 @@ fn pango_line_matches_calc(layout: &pango::Layout) -> bool {
     let size_px = layout
         .font_description()
         .or_else(|| layout.context().font_description())
-        .map(|d| d.size() as f64 / pango::SCALE as f64);
+        .map(|d| d.size() as f64 / pango::SCALE as f64 * pangocairo::functions::context_get_resolution(&layout.context()) / 72.0);
+    // The description's size is in points; the layout height is in pixels.
     size_px.is_some_and(|s| s > 0.0 && line_h >= s * 1.2)
 }
 
