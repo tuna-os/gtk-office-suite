@@ -347,6 +347,14 @@ def app_argv(app, doc):
 # (#2829): scored as one continuous grid against Calc's first page it can
 # only be red, so it is compared page for page, which is what it tests.
 PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
+# #2765 first slice: tables/real-hmt-annual-report-and-accounts-core-tables-2025
+# and tables/real-insolvency-service-transactions-april-2026 were tried and
+# dropped after the CI render trial. Remove this entry if the render comment
+# shows it regressed, and widen the list only once Calc's print
+# row-height/column-split model is fixed.
+PAGED_DUMP |= {
+    "tables/real-ukhsa-government-procurement-card-gpc-transactio",
+}
 
 
 def tier_a(app, doc, dest, env, paged=False):
@@ -524,7 +532,8 @@ def main():
         dest = os.path.abspath(os.path.join(args.out, fx["app"], fx["feature"]))
         os.makedirs(dest, exist_ok=True)
         res = []
-        paged = fx["app"] + "/" + fx["feature"] in PAGED_DUMP
+        key = fx["app"] + "/" + fx["feature"]
+        paged = key in PAGED_DUMP
         if "A" in tiers:
             res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
         if "B" in tiers:
