@@ -351,6 +351,9 @@ def trim_to_page_rows(ref, ours, scale):
     return ours.crop((0, 0, ours.width, rows)), k
 
 
+MISSED_WORDS_CAP = 40
+
+
 def compare_page(app, ref, ours, ref_words):
     """`ref_words` is reference_words(...) of `ref`, cached by the caller."""
     ref_ink = ink_mask(np.asarray(ref)).sum()
@@ -359,8 +362,11 @@ def compare_page(app, ref, ours, ref_words):
     reread = None
     if ref_words is not None and ours_words is not None:
         reread = functools.partial(rescue_unread, ref.convert("L"), ours.convert("L"))
-    words, disp, lost = match_words(ref_words, ours_words, reread=reread)
+    detail = {}
+    words, disp, lost = match_words(ref_words, ours_words, reread=reread, detail=detail)
     return {
+        "missed_words": detail.get("missed_words", [])[:MISSED_WORDS_CAP],
+        "lost_line_words": detail.get("lost_line_words", []),
         "ink": ink,
         "words": words,
         "lost_lines": lost,
@@ -612,6 +618,8 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
     m["ref_words"] = sum(p["ref_words"] or 0 for p in per_page)
     lost = [p["lost_lines"] for p in per_page if p.get("lost_lines") is not None]
     m["lost_lines"] = sum(lost) if lost else None
+    m["missed_words"] = [w for p in per_page for w in p.get("missed_words", [])][:MISSED_WORDS_CAP]
+    m["lost_line_words"] = [ln for p in per_page for ln in p.get("lost_line_words", [])]
     m["pages_lo"], m["pages_ours"] = len(lo_pages), len(ours_pages)
     m["page_count_match"] = partial or len(lo_pages) == len(ours_pages)
     if lo_page is not None:
@@ -721,6 +729,8 @@ def main():
             t: {
                 "verdict": m["verdict"],
                 "lost_lines": m.get("lost_lines"),
+                "missed_words": m.get("missed_words"),
+                "lost_line_words": m.get("lost_line_words"),
                 "page_count_match": m.get("page_count_match", True),
                 "pages_lo": m.get("pages_lo"),
                 "pages_ours": m.get("pages_ours"),
