@@ -173,7 +173,8 @@ mod imp {
             web_view
         }
 
-        /// Handle `WebKit` load lifecycle events, respecting `waitForIframeLoad`.
+        /// Handle `WebKit` load lifecycle events, respecting
+        /// `waitForIframeLoad`.
         fn handle_load_changed(&self, event: webkit6::LoadEvent) {
             match event {
                 webkit6::LoadEvent::Started => {
