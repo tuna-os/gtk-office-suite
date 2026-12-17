@@ -421,6 +421,79 @@ fn measured_pt(pt: f64) -> f64 {
     if px > 0.0 { px * 72.0 / 600.0 } else { pt }
 }
 
+/// What a manual line break after a space is shown as: Pango breaks no
+/// line before a line separator, so it counted the space and wrapped the
+/// word before it ("Dayforce TA " over a break wrapped "TA" in a box
+/// "Dayforce TA" fits, backlog-reduction deck, slide 2). Impress lets the
+/// space hang past the edge as at any line's end, and the break after it
+/// then opens an empty line of its own. A letter before a paragraph break,
+/// the separator's three bytes in all, allows a break after the space and
+/// leaves every byte where the text has it; `hide_openers` draws it as
+/// nothing.
+const OPENER: &str = "\u{e9}\n";
+
+/// `para`'s runs with each line break after a space shown as `OPENER`,
+/// and the byte offsets of those openers.
+fn open_breaks(para: &[Run]) -> (Vec<Run>, Vec<u32>) {
+    let (mut at, mut offset, mut prev) = (Vec::new(), 0, None);
+    let runs = para
+        .iter()
+        .map(|r| {
+            let mut text = String::with_capacity(r.text.len());
+            for c in r.text.chars() {
+                if c == decks_core::engine::LINE_BREAK && prev == Some(' ') {
+                    at.push((offset + text.len()) as u32);
+                    text.push_str(OPENER);
+                } else {
+                    text.push(c);
+                }
+                prev = Some(c);
+            }
+            offset += text.len();
+            Run { text, style: r.style.clone() }
+        })
+        .collect();
+    (runs, at)
+}
+
+/// `runs` set as `layout`'s text, their openers at `at` hidden.
+fn show(layout: &pango::Layout, runs: &[Run], at: &[u32], scale: f64) {
+    let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+    set_styled_text(layout, &text, runs, scale);
+    hide_openers(layout, at);
+}
+
+/// The openers at `at` drawn as nothing and as tall as their line, so a
+/// line they open is empty but whole. One Pango unit wide, not none: Pango
+/// breaks before nothing that takes no room, and the opener would ride
+/// the line the space overran.
+fn hide_openers(layout: &pango::Layout, at: &[u32]) {
+    if at.is_empty() {
+        return;
+    }
+    let attrs = layout.attributes().and_then(|a| a.copy()).unwrap_or_default();
+    for &i in at {
+        let (line, _) = layout.index_to_line_x(i as i32, false);
+        let mut iter = layout.iter();
+        for _ in 0..line {
+            iter.next_line();
+        }
+        let logical = iter.line_extents().1;
+        let ink = pango::Rectangle::new(0, 0, 0, 0);
+        let room = pango::Rectangle::new(0, logical.y() - iter.baseline(), 1, logical.height());
+        let mut a: pango::Attribute = pango::AttrShape::new(&ink, &room).into();
+        a.set_start_index(i);
+        a.set_end_index(i + 2);
+        attrs.insert(a);
+        // Its run's character spacing would take it below nothing too.
+        let mut tight: pango::Attribute = pango::AttrInt::new_letter_spacing(0).into();
+        tight.set_start_index(i);
+        tight.set_end_index(i + 2);
+        attrs.insert(tight);
+    }
+    layout.set_attributes(Some(&attrs));
+}
+
 /// How much wider than drawn Impress measures `para`'s type
 /// (`measured_pt`), its runs weighed by length: `font_k` is a shrunk box's
 /// scale and `k` model points per point of the file's type, the size
@@ -577,13 +650,14 @@ fn place_inner(
             // Impress count it, so a centred title ending in `<a:br/>`
             // sits half a line higher. Pango ends the paragraph at a final
             // line separator; a zero-width space after it opens that line.
-            let mut runs = para.to_vec();
+            let (mut runs, opened) = open_breaks(para);
             if let Some(last) = runs.last_mut() {
                 last.text.push('\u{200B}');
             }
-            set_styled_text(&layout, &format!("{para_text}\u{200B}"), &runs, text_scale);
+            show(&layout, &runs, &opened, text_scale);
         } else {
-            set_styled_text(&layout, &para_text, para, text_scale);
+            let (runs, opened) = open_breaks(para);
+            show(&layout, &runs, &opened, text_scale);
         }
         let overhang = if body.no_wrap { unwrap(&layout, g.text_width, st.align) } else { 0.0 };
         let line_h = layout
@@ -910,6 +984,38 @@ mod tests {
 
     fn runs(text: &str) -> Vec<Run> {
         vec![Run { text: text.into(), style: RunStyle::default() }]
+    }
+
+
+    /// A space before a manual line break hangs past the box's edge, as
+    /// Impress lets it: "Dayforce TA" keeps its line in a box it fits, and
+    /// the break then opens an empty line of its own before "award", as
+    /// LibreOffice 24.2 lays out the backlog-reduction deck's slide 2. In
+    /// a box the space fits too, the break is an ordinary one. The text
+    /// keeps its bytes where they were, for the caret and selection.
+    #[test]
+    fn a_space_before_a_line_break_hangs() {
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let placed = |t: &str, w: f64| place_inner(&ctx(), t, &runs(t), &body, (0.0, 0.0, w, 400.0), 1.0, &desc(), None, Pitch::Slide);
+        let place = |t: &str, w: f64| placed(t, w).0.remove(0);
+        let line = place("Dayforce TA", 4000.0);
+        let w = f64::from(line.layout.line_readonly(0).unwrap().extents().1.width()) / f64::from(pango::SCALE);
+        let three = placed("Dayforce TA\u{2028}x\u{2028}award", 4000.0).1;
+        let text = "Dayforce TA \u{2028}award ";
+        let tight = place(text, w + 1.0);
+        assert_eq!(tight.layout.text().len(), text.len(), "the bytes stay where they were");
+        let lines = lines_of(&tight);
+        assert_eq!(lines[0], "Dayforce TA ", "the space hangs: {lines:?}");
+        assert_eq!(lines.len(), 3, "an empty line opens: {lines:?}");
+        assert!((placed(text, w + 1.0).1 - three).abs() < 0.01, "three whole lines: {} for {three}", placed(text, w + 1.0).1);
+        assert_eq!(lines_of(&place(text, w + 10.0)).len(), 2, "room for the space: an ordinary break");
+        // Set tight, as the deck's run is (`spc="-15"`): the spacing does
+        // not take the break below nothing, where it would stay on the line.
+        let tight_run = |t: &str| vec![Run { text: t.into(), style: RunStyle { letter_spacing_cpt: Some(-15), ..Default::default() } }];
+        let spaced = place_inner(&ctx(), "Dayforce TA", &tight_run("Dayforce TA"), &body, (0.0, 0.0, 4000.0, 400.0), 1.0, &desc(), None, Pitch::Slide).0;
+        let w = f64::from(spaced[0].layout.line_readonly(0).unwrap().extents().1.width()) / f64::from(pango::SCALE);
+        let p = place_inner(&ctx(), text, &tight_run(text), &body, (0.0, 0.0, w + 1.0, 400.0), 1.0, &desc(), None, Pitch::Slide).0;
+        assert_eq!(lines_of(&p[0]).len(), 3, "spaced, an empty line opens: {:?}", lines_of(&p[0]));
     }
 
     fn lines_of(p: &Placed) -> Vec<String> {
