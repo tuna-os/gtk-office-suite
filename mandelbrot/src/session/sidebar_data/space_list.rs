@@ -381,9 +381,10 @@ mod imp {
 
             let fut = stream.for_each(move |updates| {
                 // If we lagged behind, we might have missed changes to spaces.
-                let spaces_changed = updates
-                    .as_ref()
-                    .map_or(true, |updates| room_updates_change_spaces(&client, updates));
+                let spaces_changed = match &updates {
+                    Ok(updates) => room_updates_change_spaces(&client, updates),
+                    Err(_) => true,
+                };
                 let obj_weak = obj_weak.clone();
 
                 async move {
