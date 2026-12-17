@@ -721,6 +721,9 @@ def main():
             t: {
                 "verdict": m["verdict"],
                 "lost_lines": m.get("lost_lines"),
+                "page_count_match": m.get("page_count_match", True),
+                "pages_lo": m.get("pages_lo"),
+                "pages_ours": m.get("pages_ours"),
                 **{x: m.get(x) for x in METRICS},
                 **({"wrap_structure": m["wrap_structure"]} if "wrap_structure" in m else {}),
             }

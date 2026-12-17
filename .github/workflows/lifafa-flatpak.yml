@@ -437,6 +437,11 @@ jobs:
             "git@github.com:$PAGES_REPO.git" published:refs/heads/gh-pages
           rm -rf "$ssh_dir"
 
+      # A draft until the downloads are on it, as autorelease.yml does for the
+      # suite's releases, and then published without becoming
+      # `releases/latest`: FlatPark's resolvers for Letters, Tables and Decks
+      # read their tarballs from that, and this release has none of them
+      # (tools/release/keep_suite_latest.sh, #2836).
       - name: Attach the bundles
         if: steps.version.outputs.tag != ''
         working-directory: publish/release
@@ -448,8 +453,10 @@ jobs:
         run: |
           set -euo pipefail
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --title "$APP_NAME $VERSION" \
+            gh release create "$TAG" --draft --verify-tag --title "$APP_NAME $VERSION" \
               --notes "$APP_NAME $VERSION, the TunaOS office suite's email client: Hylki by hyprlab (https://github.com/hyprlab/hylki) with native Tuta and Proton Mail accounts, for x86_64 and aarch64, now built from this repository (lifafa/). Install with \`flatpak install --user $BASE_URL/$APP_ID.flatpakref\` and \`flatpak update\` keeps it current. The bundles below install the same build and update from the signed Pages repository."
           fi
           gh release upload "$TAG" ./*.flatpak SHA256SUMS --clobber
           gh release upload "$TAG" "$GITHUB_WORKSPACE"/lifafa/app-tarballs/lifafa-*.tar.gz --clobber
+          gh release edit "$TAG" --draft=false --latest=false
+          "$GITHUB_WORKSPACE/tools/release/keep_suite_latest.sh"

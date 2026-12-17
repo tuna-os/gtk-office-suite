@@ -59,14 +59,23 @@ def fmt(v, spec):
     return "–" if v is None else spec.format(v)
 
 
+def pages_cell(m):
+    if m.get("page_count_match", True):
+        return "ok"
+    lo, ours = m.get("pages_lo"), m.get("pages_ours")
+    if lo is None or ours is None:
+        return "mismatch"
+    return f"{ours}/{lo}"
+
+
 def body(fx, run_url, mode="render"):
     key = fx["fixture"]
     rows = "\n".join(
         f"| {t} | {m['verdict']} | {fmt(m.get('ink'), '{:.2f}')} | {fmt(m.get('words'), '{:.0%}')} | "
         f"{fmt(m.get('disp_pt'), '{:.1f}pt')} | {fmt(m.get('colors'), '{:.0%}')} | {fmt(m.get('ssim'), '{:.2f}')} | "
-        f"{fmt(m.get('scale'), '{:.2f}×')} |"
+        f"{fmt(m.get('scale'), '{:.2f}×')} | {fmt(m.get('lost_lines'), '{:d}')} | {pages_cell(m)} |"
         for t, m in sorted(fx["metrics"].items())
-    ) or "| – | missing | | | | | | |"
+    ) or "| – | missing | | | | | | | | |"
     blocked = ""
     if fx.get("needs"):
         blocked = (
@@ -83,8 +92,8 @@ Our editor's PDF export of the `{key}` fixture does not match LibreOffice's PDF 
 {blocked}
 **Must be visible:** {fx['expect']}
 
-| tier | verdict | ink | words found | Δ position | colours | SSIM | scale |
-|---|---|---|---|---|---|---|---|
+| tier | verdict | ink | words found | Δ position | colours | SSIM | scale | lost lines | pages |
+|---|---|---|---|---|---|---|---|---|---|
 {rows}
 {run}
 ### Acceptance (checked by CI, not by hand)
@@ -110,8 +119,8 @@ Our editor's on-screen rendering of the `{key}` fixture does not match LibreOffi
 {blocked}
 **Must be visible:** {fx['expect']}
 
-| tier | verdict | ink | words found | Δ position | colours | SSIM | scale |
-|---|---|---|---|---|---|---|---|
+| tier | verdict | ink | words found | Δ position | colours | SSIM | scale | lost lines | pages |
+|---|---|---|---|---|---|---|---|---|---|
 {rows}
 {run}
 ### Acceptance (checked by CI, not by hand)
@@ -156,8 +165,8 @@ A published document from the real-document corpus does not render like LibreOff
 
 **Document:** {origin}
 
-| tier | verdict | ink | words found | Δ position | colours | SSIM | scale |
-|---|---|---|---|---|---|---|---|
+| tier | verdict | ink | words found | Δ position | colours | SSIM | scale | lost lines | pages |
+|---|---|---|---|---|---|---|---|---|---|
 {rows}
 {run}
 A real document mixes many features, so first find which one is wrong in the side-by-side report and
