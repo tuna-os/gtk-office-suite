@@ -40,6 +40,23 @@ class PublisherPdfsTest(unittest.TestCase):
             ["https://example.org/a/b.PDF", "https://example.org/p/c.pdf?v=2"],
         )
 
+    def test_page_count_from_pages_node(self):
+        pdf = b"<</Type/Pages/Kids[1 0 R]/Count 7>> <</Type/Page>> <</Type/Page>>"
+        self.assertEqual(pp.page_count(pdf), 7)
+
+    def test_page_count_falls_back_to_leaves_and_streams(self):
+        pdf = b"<</Type /Page>> <</Type/Page/Parent 1 0 R>>"
+        self.assertEqual(pp.page_count(pdf), 2)
+        body = zlib.compress(b"<</Count 3/Type/Pages>>")
+        self.assertEqual(pp.page_count(b"stream\n" + body + b"\nendstream"), 3)
+        self.assertIsNone(pp.page_count(b"%PDF-1.4"))
+
+    def test_revision_check(self):
+        self.assertTrue(pp.revision_check({"lo_pages": 6}, 6))
+        self.assertFalse(pp.revision_check({"lo_pages": 6}, 5))
+        self.assertIsNone(pp.revision_check({}, 5))
+        self.assertIsNone(pp.revision_check({"lo_pages": 6}, None))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,9 +9,10 @@ read its publication page, find the PDF links, download each candidate and
 read its Producer. A PDF counts as made by Office when the Producer names
 Microsoft Office (Word, Excel, PowerPoint or "Microsoft 365").
 
-It only counts. It does not check that a PDF is the same revision as the
-document (page count, text overlap, dates); that is the next step, and the
-`candidates` it writes are what that step starts from.
+It mostly counts. Revision matching has started with page count only: each
+candidate records `pages` and `pages_match` (equal to the manifest's
+`lo_pages`), and a row's `office_page_match` says an Office PDF has the right
+page count. Text overlap and dates are still to do.
 
 Standard library only. Producer is read from the Info dictionary and the XMP
 packet, looking inside Flate-compressed streams too (object streams hold the
@@ -90,6 +91,41 @@ def producers(pdf):
     return list(dict.fromkeys(f for f in found if f.strip()))
 
 
+PAGE_LEAF = re.compile(rb"/Type\s*/Page(?![A-Za-z])")
+PAGES_COUNT = re.compile(rb"/Type\s*/Pages(?![A-Za-z])[^>]*?/Count\s+(\d+)|/Count\s+(\d+)[^>]*?/Type\s*/Pages(?![A-Za-z])", re.S)
+
+
+def _chunks(pdf):
+    yield pdf
+    for m in STREAM.finditer(pdf):
+        try:
+            yield zlib.decompress(m.group(1))
+        except zlib.error:
+            pass
+
+
+def page_count(pdf):
+    """Page count: the largest /Count of a Pages node, else the number of Page leaves; None if unreadable."""
+    counts, leaves = [], 0
+    for c in _chunks(pdf):
+        counts += [int(a or b) for a, b in PAGES_COUNT.findall(c)]
+        leaves += len(PAGE_LEAF.findall(c))
+    return max(counts) if counts else (leaves or None)
+
+
+def revision_check(entry, pages):
+    """First revision test: does the PDF have as many pages as our reference render of the document?
+
+    Page count alone cannot prove a match (text overlap and dates are still to
+    do), but a different count rules the PDF out. Returns True, False, or None
+    when either count is unknown.
+    """
+    want = entry.get("lo_pages")
+    if not want or not pages:
+        return None
+    return pages == want
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--app")
@@ -101,7 +137,7 @@ def main():
     pages = {}
     results = []
     for e in corpus:
-        row = {"app": e["app"], "feature": e["feature"], "page": e["page"], "candidates": [], "office": False}
+        row = {"app": e["app"], "feature": e["feature"], "page": e["page"], "candidates": [], "office": False, "office_page_match": False}
         try:
             if e["page"] not in pages:
                 pages[e["page"]] = get(e["page"]).decode("utf-8", "replace")
@@ -113,15 +149,20 @@ def main():
         for url in links[:25]:
             cand = {"url": url}
             try:
-                found = producers(get(url, args.max_pdf_mb << 20))
+                pdf = get(url, args.max_pdf_mb << 20)
+                found = producers(pdf)
                 cand["producer"] = found
                 cand["office"] = any(OFFICE.search(f) for f in found)
+                cand["pages"] = page_count(pdf)
+                cand["pages_match"] = revision_check(e, cand["pages"])
                 if not found:
                     cand["note"] = "unknown"
             except Exception as ex:
                 cand["error"] = str(ex)
             row["candidates"].append(cand)
             row["office"] = row["office"] or cand.get("office", False)
+            row["office_page_match"] = row.get("office_page_match", False) or (
+                cand.get("office", False) and cand.get("pages_match") is True)
         results.append(row)
 
     out = json.dumps(results, indent=1)
@@ -129,11 +170,12 @@ def main():
         open(args.out, "w").write(out + "\n")
     else:
         print(out)
-    print(f"{'app':8} {'documents':>9} {'with PDF link':>13} {'Office PDF':>10}", file=sys.stderr)
+    print(f"{'app':8} {'documents':>9} {'with PDF link':>13} {'Office PDF':>10} {'page match':>10}", file=sys.stderr)
     for app in sorted({r["app"] for r in results}):
         rs = [r for r in results if r["app"] == app]
         print(f"{app:8} {len(rs):9} {sum(bool(r['candidates']) for r in rs):13} "
-              f"{sum(r['office'] for r in rs):10}", file=sys.stderr)
+              f"{sum(r['office'] for r in rs):10} "
+              f"{sum(r['office_page_match'] for r in rs):10}", file=sys.stderr)
 
 
 if __name__ == "__main__":
