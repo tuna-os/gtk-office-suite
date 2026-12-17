@@ -1215,6 +1215,25 @@ mod tests {
         assert_eq!(sheet.row_heights[0], 40.0, "a height set by hand stays");
     }
 
+    /// #2724: an ods optimal-height row of one Arial 11 line (stored
+    /// 14.25 pt = 19 px, as in bics-sectoral-consumption-estimates) fits to
+    /// Calc's height, within a pixel of the stored one.
+    #[test]
+    fn an_optimal_one_line_row_pitch_matches_calc() {
+        let mut sheet = SheetModel::new("S", 3, 1, 0);
+        sheet.default_font_family = "Arial".into();
+        sheet.default_font_size = 11.0;
+        for r in 0..3 {
+            sheet.data[r][0] = format!("Sector {r}");
+            sheet.row_heights[r] = 19.0;
+            sheet.fit_rows.insert(r);
+        }
+        fit_rows_to_content(&mut sheet);
+        for r in 0..3 {
+            assert!((sheet.row_heights[r] - 19.0).abs() <= 1.0, "row {r}: {}", sheet.row_heights[r]);
+        }
+    }
+
     /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a
     /// row growing as it always did: a 20 pt line makes it taller, though it
     /// is one line (the cell-fonts fixture went amber when it didn't).

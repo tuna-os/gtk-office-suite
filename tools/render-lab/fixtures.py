@@ -1078,6 +1078,16 @@ def tables(img=None):
     ws["B3"] = "wide and tall"
     save(wb, "col-row-size", "Column B is ~3x default width, row 3 ~3x default height")
 
+    # #2724 (bics-sectoral-consumption-estimates): ~90 one-line rows of
+    # Arial 11 at 14.25 pt, Calc's fitted height for that face. The row
+    # pitch must match, or the editor shows fewer rows than Calc's page.
+    wb, ws = book()
+    ws.column_dimensions["A"].width = 40
+    for i in range(1, 91):
+        ws.cell(i, 1, f"Sector {i}").font = Font(name="Arial", size=11)
+        ws.row_dimensions[i].height = 14.25
+    save(wb, "row-pitch-optimal", "90 one-line Arial 11 rows at 14.25 pt; row pitch matches LibreOffice's")
+
     wb, ws = book()
     for i in range(1, 11):
         ws.cell(i, 1, i * 10)
