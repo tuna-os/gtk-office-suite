@@ -183,3 +183,21 @@ fn a_link_run_keeps_its_modified_scheme_colour() {
     let c = got[0].1.clone();
     assert!(c.is_some() && c != Some("4472c4".into()), "modifier lost: {got:?}");
 }
+
+/// A link marked to keep its text's colour (Office 2019's
+/// `ahyp:hlinkClr val="tx"`) takes no hyperlink colour: it draws as the
+/// text around it does, as PowerPoint and Impress draw the ethical-review
+/// deck's white link on its dark closing slide. A link without the mark
+/// still takes the theme's.
+#[test]
+fn a_link_marked_to_keep_its_text_colour_takes_no_hyperlink_colour() {
+    let ext = r#"<a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"/></a:ext></a:extLst>"#;
+    let got = run_colours(&format!(
+        r#"<a:r><a:rPr><a:hlinkClick r:id="rId9">{ext}</a:hlinkClick></a:rPr><a:t>text</a:t></a:r>
+           <a:r><a:rPr><a:hlinkClick r:id="rId9"/></a:rPr><a:t>theme</a:t></a:r>"#
+    ));
+    let by = |t: &str| got.iter().find(|r| r.0 == t).cloned().unwrap();
+    assert_eq!(by("text").1, None, "{got:?}");
+    assert_eq!(by("text").2, Some("https://example.com/".into()), "still a link");
+    assert!(by("theme").1.is_some(), "{got:?}");
+}

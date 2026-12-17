@@ -1,0 +1,1 @@
+- Decks draws a link that PowerPoint marks to keep its text's colour in that colour, not the theme's hyperlink blue. A white link on a dark slide was drawn dark blue and was hard to read.
