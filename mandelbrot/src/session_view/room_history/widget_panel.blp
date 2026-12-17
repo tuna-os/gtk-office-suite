@@ -1,0 +1,98 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $RoomHistoryWidgetPanel: Adw.Bin {
+  styles [
+    "view",
+    "widget-panel",
+  ]
+
+  Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      show-start-title-buttons: false;
+      show-end-title-buttons: false;
+
+      [start]
+      Gtk.Button reload_button {
+        icon-name: "refresh-symbolic";
+        tooltip-text: _("Reload Widget");
+        clicked => $reload() swapped;
+      }
+
+      [title]
+      Adw.WindowTitle window_title {}
+
+      [end]
+      Gtk.Button open_external_button {
+        icon-name: "external-link-symbolic";
+        tooltip-text: _("Open in Browser");
+        clicked => $open_external() swapped;
+      }
+
+      [end]
+      Gtk.Button close_button {
+        icon-name: "close-symbolic";
+        tooltip-text: _("Close Widget");
+        clicked => $close() swapped;
+      }
+    }
+
+    content: Gtk.Overlay {
+      [overlay]
+      Gtk.ProgressBar progress_bar {
+        valign: start;
+        visible: false;
+
+        styles [
+          "osd",
+        ]
+      }
+
+      child: Gtk.Stack stack {
+        transition-type: crossfade;
+        vexpand: true;
+        hexpand: true;
+
+        Gtk.StackPage {
+          name: "loading";
+          title: _("Loading");
+
+          child: Adw.Spinner {};
+        }
+
+        Gtk.StackPage {
+          name: "error";
+          title: _("Could Not Load Widget");
+
+          child: Adw.StatusPage error_page {
+            icon-name: "error-symbolic";
+            title: _("Could Not Load Widget");
+            description: _("Check the widget URL or your network connection");
+
+            child: Gtk.Button {
+              can-shrink: true;
+              label: _("Try Again");
+              halign: center;
+              clicked => $reload() swapped;
+
+              styles [
+                "pill",
+              ]
+            };
+          };
+        }
+
+        Gtk.StackPage {
+          name: "content";
+          title: _("Widget");
+
+          child: Adw.Bin webview_container {
+            vexpand: true;
+            hexpand: true;
+          };
+        }
+      };
+    };
+  }
+}

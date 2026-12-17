@@ -26,6 +26,7 @@ mod thread_panel;
 mod title;
 mod typing_row;
 mod verification_info_bar;
+mod widget_panel;
 
 use self::{
     call_row::CallRow,
@@ -41,6 +42,7 @@ use self::{
     title::RoomHistoryTitle,
     typing_row::TypingRow,
     verification_info_bar::VerificationInfoBar,
+    widget_panel::WidgetPanel,
 };
 use super::{
     RoomDetails,
@@ -54,7 +56,7 @@ use crate::{
     prelude::*,
     session::{
         CallManager, Event, MemberList, Membership, MembershipListKind, ReceiptPosition, Room,
-        TargetRoomCategory, Timeline, VirtualItem, VirtualItemKind,
+        RoomWidget, TargetRoomCategory, Timeline, VirtualItem, VirtualItemKind,
     },
     session_view::CallState,
     spawn, toast,
@@ -91,6 +93,12 @@ mod imp {
         #[template_child]
         room_menu: TemplateChild<gtk::MenuButton>,
         #[template_child]
+        widgets_button: TemplateChild<gtk::MenuButton>,
+        #[template_child]
+        widgets_popover: TemplateChild<gtk::Popover>,
+        #[template_child]
+        widgets_list: TemplateChild<gtk::ListBox>,
+        #[template_child]
         pending_knocks_banner: TemplateChild<adw::Banner>,
         #[template_child]
         network_history_banner: TemplateChild<adw::Banner>,
@@ -116,6 +124,10 @@ mod imp {
         stack: TemplateChild<gtk::Stack>,
         #[template_child]
         drag_overlay: TemplateChild<DragOverlay>,
+        #[template_child]
+        widget_split_view: TemplateChild<adw::OverlaySplitView>,
+        #[template_child]
+        widget_panel: TemplateChild<WidgetPanel>,
         #[template_child]
         thread_split_view: TemplateChild<adw::OverlaySplitView>,
         #[template_child]
@@ -151,6 +163,7 @@ mod imp {
         membership_handler: RefCell<Option<glib::SignalHandlerId>>,
         join_rule_handler: RefCell<Option<glib::SignalHandlerId>>,
         knock_items_changed_handler: RefCell<Option<glib::SignalHandlerId>>,
+        widgets_handler: RefCell<Option<glib::SignalHandlerId>>,
         window_active_handler: RefCell<Option<glib::SignalHandlerId>>,
     }
 
@@ -163,6 +176,7 @@ mod imp {
         #[allow(clippy::too_many_lines)]
         fn class_init(klass: &mut Self::Class) {
             VerificationInfoBar::ensure_type();
+            WidgetPanel::ensure_type();
 
             Self::bind_template(klass);
             Self::bind_template_callbacks(klass);
@@ -321,6 +335,10 @@ mod imp {
             klass.install_action("room-history.close-thread", None, |obj, _, _| {
                 obj.imp().close_thread();
             });
+
+            klass.install_action("room-history.close-widget", None, |obj, _, _| {
+                obj.imp().close_widget();
+            });
         }
 
         fn instance_init(obj: &InitializingObject<Self>) {
@@ -337,6 +355,16 @@ mod imp {
             self.init_drop_target();
 
             self.thread_panel.set_room_history(Some(&*self.obj()));
+
+            self.widget_split_view.connect_show_sidebar_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |split_view| {
+                    if !split_view.shows_sidebar() {
+                        imp.widget_panel.clear();
+                    }
+                }
+            ));
 
             self.call_bar.connect_return_requested(clone!(
                 #[weak(rename_to = imp)]
@@ -379,6 +407,7 @@ mod imp {
         }
 
         fn dispose(&self) {
+            self.close_widget();
             self.disconnect_all();
 
             if let Some(handler) = self.window_active_handler.take()
@@ -524,7 +553,12 @@ mod imp {
                 if let Some(handler) = self.join_rule_handler.take() {
                     room.join_rule().disconnect(handler);
                 }
+                if let Some(handler) = self.widgets_handler.take() {
+                    room.widgets().disconnect(handler);
+                }
             }
+
+            self.widgets_list.unbind_model();
 
             if let Some(members) = self.room_members.take()
                 && let Some(handler) = self.knock_items_changed_handler.take()
@@ -544,8 +578,9 @@ mod imp {
                 return;
             }
 
-            // The thread panel content is only valid for the current room.
+            // The thread and widget panels are only valid for the current room.
             self.close_thread();
+            self.close_widget();
 
             self.disconnect_all();
             if let Some(source_id) = self.scroll_timeout.take() {
@@ -637,6 +672,22 @@ mod imp {
                         .replace(Some((call_manager, handler)));
                 }
 
+                let widgets = room.widgets();
+                widgets.ensure_synced();
+                let widgets_handler = widgets.connect_is_empty_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.update_widgets_ui();
+                    }
+                ));
+                self.widgets_handler.replace(Some(widgets_handler));
+
+                let widget_panel = self.widget_panel.clone();
+                self.widgets_list.bind_model(Some(&widgets), move |item| {
+                    build_widget_row(item, &widget_panel)
+                });
+
                 let empty_handler = timeline.connect_is_empty_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -694,6 +745,7 @@ mod imp {
             self.update_invite_action();
             self.update_pending_knocks();
             self.update_call_ui();
+            self.update_widgets_ui();
 
             self.obj().notify_timeline();
         }
@@ -1431,6 +1483,8 @@ mod imp {
                 return;
             };
 
+            self.close_widget();
+
             let needs_new_timeline = self.thread_panel.timeline().is_none_or(|timeline| {
                 timeline.room() != room
                     || timeline.thread_root_id().as_deref() != Some(root_event_id)
@@ -1469,6 +1523,48 @@ mod imp {
         fn close_thread(&self) {
             self.thread_split_view.set_show_sidebar(false);
             self.thread_panel.set_timeline(None::<Timeline>);
+        }
+
+        /// Open the given room widget inside the widget side panel.
+        fn open_widget(&self, room: &Room, widget: &RoomWidget) {
+            self.close_thread();
+            self.widget_panel
+                .set_room_and_widget(Some(room), Some(widget));
+            self.widget_split_view.set_show_sidebar(true);
+            self.widgets_popover.popdown();
+        }
+
+        /// Close the widget panel and unload its webview.
+        fn close_widget(&self) {
+            self.widget_split_view.set_show_sidebar(false);
+            self.widget_panel.clear();
+        }
+
+        /// Update the header bar widgets button and panel visibility.
+        fn update_widgets_ui(&self) {
+            let has_widgets = self.room().is_some_and(|room| room.widgets().n_items() > 0);
+            self.widgets_button.set_visible(has_widgets);
+
+            if !has_widgets {
+                self.widgets_popover.popdown();
+                self.close_widget();
+            }
+        }
+
+        /// Open the activated widget from the header bar popover list.
+        #[template_callback]
+        fn widget_row_activated(&self, row: &gtk::ListBoxRow) {
+            let Some(room) = self.room() else {
+                return;
+            };
+            let Ok(pos) = u32::try_from(row.index()) else {
+                return;
+            };
+            let Some(widget) = room.widgets().item(pos).and_downcast::<RoomWidget>() else {
+                return;
+            };
+
+            self.open_widget(&room, &widget);
         }
 
         /// Opens the room details with the given initial view.
@@ -1579,4 +1675,50 @@ fn set_virtual_item_child(list_item: &gtk::ListItem, virtual_item: &VirtualItem)
             divider.set_virtual_item(Some(virtual_item));
         }
     }
+}
+
+/// Build a popover list row for the given [`RoomWidget`].
+fn build_widget_row(item: &glib::Object, widget_panel: &WidgetPanel) -> gtk::Widget {
+    let widget = item
+        .downcast_ref::<RoomWidget>()
+        .expect("widget list items should be RoomWidget");
+
+    let row = adw::ActionRow::builder()
+        .activatable(true)
+        .use_markup(false)
+        .title_lines(1)
+        .subtitle_lines(1)
+        .build();
+
+    let icon = gtk::Image::from_icon_name("view-grid-symbolic");
+    row.add_prefix(&icon);
+
+    let active_icon = gtk::Image::from_icon_name("checkmark-symbolic");
+    active_icon.add_css_class("accent");
+    row.add_suffix(&active_icon);
+
+    widget
+        .bind_property("name", &row, "title")
+        .sync_create()
+        .build();
+    widget
+        .bind_property("subtitle", &row, "subtitle")
+        .transform_to(|_, subtitle: Option<String>| Some(subtitle.unwrap_or_default()))
+        .sync_create()
+        .build();
+
+    // Capture the widget ID rather than a `WeakRef`: `transform_to` requires
+    // a `Send + Sync` closure, and a `RoomWidget` weak ref is neither because
+    // its `imp` holds `RefCell`/`Cell` state like other Fractal GObjects.
+    // Widget IDs are unique within a room, so they identify the active row.
+    let widget_id = widget.id();
+    widget_panel
+        .bind_property("widget", &active_icon, "visible")
+        .transform_to(move |_, active: Option<RoomWidget>| {
+            Some(active.is_some_and(|w| w.id() == widget_id))
+        })
+        .sync_create()
+        .build();
+
+    row.upcast()
 }
