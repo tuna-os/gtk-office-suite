@@ -546,6 +546,11 @@ fn direct_color_ref(node: &Node) -> Option<super::theme::ColorRef> {
     }
 }
 
+/// A line's (`a:ln`) preset dash (`a:prstDash`), when it states one.
+fn dash_of(ln: &Node) -> Option<super::shape::LineDash> {
+    super::shape::LineDash::from_drawingml(ln.child("a:prstDash")?.attr("val")?)
+}
+
 /// A line (`a:ln`): its colour (None = no line) and width in EMU.
 fn line_of(ln: &Node, theme: &Theme, placeholder: Option<Color>) -> (Option<Option<Color>>, Option<f64>) {
     let width = ln.attr("w").and_then(crate::engine::file_number);
@@ -695,8 +700,10 @@ fn resolve_sp(sp: &Node, theme: &Theme, scale: f64, group_fill: Option<&Fill>) -
         None => None,
     };
     // Line: the shape's own a:ln (colour and width each), else lnRef's.
-    let (mut color, mut width) = sppr.and_then(|p| p.child("a:ln")).map_or((None, None), |ln| line_of(ln, theme, None));
-    if color.is_none() || width.is_none() {
+    let own_ln = sppr.and_then(|p| p.child("a:ln"));
+    let (mut color, mut width) = own_ln.map_or((None, None), |ln| line_of(ln, theme, None));
+    let mut dash = own_ln.and_then(dash_of);
+    if color.is_none() || width.is_none() || dash.is_none() {
         if let Some((idx, ref_color)) = reference("a:lnRef") {
             if idx == 0 {
                 color = color.or(Some(None));
@@ -704,11 +711,15 @@ fn resolve_sp(sp: &Node, theme: &Theme, scale: f64, group_fill: Option<&Fill>) -
                 let (c, w) = line_of(entry, theme, ref_color);
                 color = color.or(c);
                 width = width.or(w);
+                dash = dash.or_else(|| dash_of(entry));
             }
         }
     }
-    // A stated outline with no width anywhere is DrawingML's default, 9525 EMU.
-    let stroke = color.flatten().map(|color| Stroke { color, width: width.unwrap_or(9525.0) * scale });
+    // A stated outline with no width anywhere is DrawingML's default, 9525
+    // EMU; with no dash anywhere it is solid.
+    let stroke = color
+        .flatten()
+        .map(|color| Stroke { color, width: width.unwrap_or(9525.0) * scale, dash: dash.unwrap_or_default() });
 
     let round_adj = sppr
         .and_then(|p| p.find("a:gd"))
@@ -1297,6 +1308,18 @@ mod tests {
         let st = sp_styles(&xml, &theme(THEME_2007), 1.0)[0].style.stroke.unwrap();
         assert!((st.width - 38100.0).abs() < 1e-9);
         assert_eq!(st.color, Color(0x4F, 0x81, 0xBD).shade(95_000).sat_mod(105_000));
+    }
+
+    #[test]
+    fn a_preset_dash_is_read_from_the_line_or_its_reference() {
+        use super::super::shape::LineDash;
+        let xml = sp(r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:prstDash val="sysDash"/></a:ln>"#, REFS);
+        let st = sp_styles(&xml, &theme(THEME_2007), 1.0)[0].style.stroke.unwrap();
+        assert_eq!(st.dash, LineDash::SysDash);
+        // THEME_2007's line styles state solid; an unstated dash is solid.
+        let xml = sp(r#"<a:ln w="38100"/>"#, REFS);
+        let st = sp_styles(&xml, &theme(THEME_2007), 1.0)[0].style.stroke.unwrap();
+        assert_eq!(st.dash, LineDash::Solid);
     }
 
     #[test]

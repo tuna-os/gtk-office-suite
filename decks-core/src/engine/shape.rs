@@ -195,6 +195,76 @@ pub struct Stroke {
     /// In model units, like x/y/w/h (so it scales with the slide as they
     /// do): readers scale it from the file's units exactly as coordinates.
     pub width: f64,
+    /// The dash pattern the outline is drawn in (DrawingML `a:prstDash`).
+    #[serde(default, skip_serializing_if = "LineDash::is_solid")]
+    pub dash: LineDash,
+}
+
+/// A preset dash pattern for an outline (DrawingML `ST_PresetLineDashVal`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum LineDash {
+    #[default]
+    Solid,
+    Dot,
+    Dash,
+    LgDash,
+    DashDot,
+    LgDashDot,
+    LgDashDotDot,
+    SysDash,
+    SysDot,
+    SysDashDot,
+    SysDashDotDot,
+}
+
+impl LineDash {
+    /// Every preset with its DrawingML name.
+    const NAMES: [(LineDash, &'static str); 11] = [
+        (LineDash::Solid, "solid"),
+        (LineDash::Dot, "dot"),
+        (LineDash::Dash, "dash"),
+        (LineDash::LgDash, "lgDash"),
+        (LineDash::DashDot, "dashDot"),
+        (LineDash::LgDashDot, "lgDashDot"),
+        (LineDash::LgDashDotDot, "lgDashDotDot"),
+        (LineDash::SysDash, "sysDash"),
+        (LineDash::SysDot, "sysDot"),
+        (LineDash::SysDashDot, "sysDashDot"),
+        (LineDash::SysDashDotDot, "sysDashDotDot"),
+    ];
+
+    pub fn is_solid(&self) -> bool {
+        *self == LineDash::Solid
+    }
+
+    /// The preset an `a:prstDash val` names; None for an unknown name.
+    pub fn from_drawingml(val: &str) -> Option<LineDash> {
+        Self::NAMES.iter().find(|(_, n)| *n == val).map(|(d, _)| *d)
+    }
+
+    /// The `a:prstDash val` this preset is written as.
+    pub fn drawingml(self) -> &'static str {
+        Self::NAMES.iter().find(|(d, _)| *d == self).map_or("solid", |(_, n)| n)
+    }
+
+    /// The pattern's on and off lengths in multiples of the line's width,
+    /// as ECMA-376 §20.1.10.48 defines each preset; empty when solid.
+    pub fn pattern(self) -> &'static [f64] {
+        match self {
+            LineDash::Solid => &[],
+            LineDash::Dot => &[1.0, 3.0],
+            LineDash::Dash => &[4.0, 3.0],
+            LineDash::LgDash => &[8.0, 3.0],
+            LineDash::DashDot => &[4.0, 3.0, 1.0, 3.0],
+            LineDash::LgDashDot => &[8.0, 3.0, 1.0, 3.0],
+            LineDash::LgDashDotDot => &[8.0, 3.0, 1.0, 3.0, 1.0, 3.0],
+            LineDash::SysDash => &[3.0, 1.0],
+            LineDash::SysDot => &[1.0, 1.0],
+            LineDash::SysDashDot => &[3.0, 1.0, 1.0, 1.0],
+            LineDash::SysDashDotDot => &[3.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        }
+    }
 }
 
 /// A stop in a gradient: `pos` from 0.0 (start) to 1.0 (end).
@@ -309,7 +379,7 @@ impl Default for ShapeStyle {
         ShapeStyle {
             fill: Some(accent1),
             gradient: None,
-            stroke: Some(Stroke { color: line, width: 1.0 }),
+            stroke: Some(Stroke { color: line, width: 1.0, dash: Default::default() }),
             fill_src: Some(FillSrc::Color(ColorRef::Rgb(accent1.to_hex()))),
             stroke_src: Some(StrokeSrc::Color(ColorRef::Rgb(line.to_hex()))),
             glow: None,

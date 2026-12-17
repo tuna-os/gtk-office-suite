@@ -693,6 +693,16 @@ fn write_geometry_and_paint<W: std::io::Write>(
         }
         Ok(())
     };
+    // An outline's preset dash, after its fill as CT_LineProperties orders
+    // them; nothing for a solid line, DrawingML's default.
+    let write_dash = |writer: &mut Writer<W>, stroke: Option<super::shape::Stroke>| -> Result<(), quick_xml::Error> {
+        if let Some(dash) = stroke.map(|s| s.dash).filter(|d| !d.is_solid()) {
+            let mut el = BytesStart::new("a:prstDash");
+            el.push_attribute(("val", dash.drawingml()));
+            writer.write_event(Event::Empty(el))?;
+        }
+        Ok(())
+    };
     // `fill` adds the fill's opacity; an outline's colour has none.
     let solid = |writer: &mut Writer<W>, color: super::shape::Color, fill: bool| -> Result<(), quick_xml::Error> {
         writer.write_event(Event::Start(BytesStart::new("a:solidFill")))?;
@@ -783,6 +793,7 @@ fn write_geometry_and_paint<W: std::io::Write>(
             ln.push_attribute(("w", emu(w).as_str()));
             writer.write_event(Event::Start(ln))?;
             solid_ref(writer, r, false)?;
+            write_dash(writer, stroke)?;
             writer.write_event(Event::End(BytesEnd::new("a:ln")))?;
         }
         (Some(super::theme::StrokeSrc::NoLine), _) | (None, None) => {
@@ -795,6 +806,7 @@ fn write_geometry_and_paint<W: std::io::Write>(
             ln.push_attribute(("w", emu(stroke.width).as_str()));
             writer.write_event(Event::Start(ln))?;
             solid(writer, stroke.color, false)?;
+            write_dash(writer, Some(stroke))?;
             writer.write_event(Event::End(BytesEnd::new("a:ln")))?;
         }
     }
