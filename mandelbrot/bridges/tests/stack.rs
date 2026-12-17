@@ -18,6 +18,10 @@ fn enabled() -> bool {
 
 /// Log in as the stack's test user; returns (user ID, access token).
 async fn matrix_login(http: &reqwest::Client) -> (String, String) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the homeserver is the test stack's own, on loopback"
+    )]
     let response: serde_json::Value = http
         .post(format!("{HOMESERVER}/_matrix/client/v3/login"))
         .json(&serde_json::json!({

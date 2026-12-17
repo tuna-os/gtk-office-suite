@@ -587,6 +587,7 @@ impl MatrixStore {
                 .await
                 .map_err(|e| StoreError::Transport(format!("context: {e}")))?;
             let status = resp.status();
+            #[expect(clippy::disallowed_methods, reason = "the homeserver is the one this client is signed in to")]
             let body = resp.bytes().await.map_err(|e| StoreError::Transport(format!("context body: {e}")))?;
             lc.requests.fetch_add(1, Ordering::Relaxed);
             lc.request_ms.fetch_add(attempt.elapsed().as_millis() as u64, Ordering::Relaxed);

@@ -36,6 +36,7 @@ pub async fn register_user(
 ) -> Result<Registered, StoreError> {
     let http = reqwest::Client::new();
     let url = format!("{}/_synapse/admin/v1/register", homeserver.trim_end_matches('/'));
+    #[expect(clippy::disallowed_methods, reason = "the Synapse is the test's own, reached with its shared secret")]
     let nonce = http
         .get(&url)
         .send()
@@ -69,6 +70,7 @@ pub async fn register_user(
         .await
         .map_err(tr)?;
     let status = resp.status();
+    #[expect(clippy::disallowed_methods, reason = "the Synapse is the test's own, reached with its shared secret")]
     let body: Value = resp.json().await.map_err(tr)?;
     if !status.is_success() {
         return Err(StoreError::Transport(format!("register {localpart}: HTTP {status}: {body}")));

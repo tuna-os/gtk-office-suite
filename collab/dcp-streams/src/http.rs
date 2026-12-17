@@ -378,6 +378,10 @@ impl Http {
     async fn fail(&self, resp: reqwest::Response) -> HttpError {
         let status = resp.status();
         let headers = resp.headers().clone();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the server is the document's, which an invite can name; its replies have no size limit yet"
+        )]
         let text = resp.text().await.unwrap_or_default();
         Self::classify(status, &headers, text)
     }
@@ -622,6 +626,10 @@ impl Http {
             .ok_or_else(|| HttpError::Protocol("no Stream-Next-Offset on a read".into()))?;
         let up_to_date = Self::flag(&resp, "stream-up-to-date");
         let closed = Self::flag(&resp, "stream-closed");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the server is the document's, which an invite can name; its replies have no size limit yet"
+        )]
         let body = resp.bytes().await.map_err(transport)?.to_vec();
         self.stats
             .bytes_received

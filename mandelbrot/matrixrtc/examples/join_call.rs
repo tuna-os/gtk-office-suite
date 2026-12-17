@@ -110,6 +110,10 @@ impl HttpClientApi {
             .map_err(|e| ClientError::Other(e.to_string()))?;
 
         let status = response.status().as_u16();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the homeserver is the one this example is started with"
+        )]
         let value: JsonValue = response.json().await.unwrap_or_default();
         if (200..300).contains(&status) {
             return Ok(value);

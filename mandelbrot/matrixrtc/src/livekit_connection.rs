@@ -66,6 +66,15 @@ pub struct SfuConfig {
     pub jwt: String,
 }
 
+/// The longest reply of a JWT service that is read.
+///
+/// An answer is a URL and a JWT, a few hundred bytes, and an error is a line
+/// of text. The service is the one the oldest membership of the call names,
+/// which any room member can write, so its reply is not read whole:
+/// `reqwest`'s `json()` and `text()` keep every byte a server sends, however
+/// many there are.
+pub const MAX_JWT_SERVICE_REPLY_BYTES: usize = 64 * 1024;
+
 /// The HTTP client to reach a JWT service with.
 ///
 /// It does not follow redirects. The service URL is checked before the
@@ -89,6 +98,9 @@ pub fn jwt_service_http_client() -> Result<reqwest::Client, LivekitError> {
 /// The Matrix 2.0 `POST {service_url}/get_token` endpoint (hashed member
 /// identities, delayed-event delegation) is not implemented yet; it only
 /// matters together with MSC4354 sticky events.
+///
+/// A reply longer than [`MAX_JWT_SERVICE_REPLY_BYTES`] is an error, and the
+/// rest of it is not read.
 pub async fn fetch_sfu_config(
     http: &reqwest::Client,
     service_url: &str,
@@ -108,13 +120,34 @@ pub async fn fetch_sfu_config(
 
     if !response.status().is_success() {
         let status = response.status();
-        let body = response.text().await.unwrap_or_default();
+        let body = read_reply(response).await.unwrap_or_default();
         return Err(LivekitError::SfuConfig(format!(
-            "SFU config fetch failed with status code {status}: {body}"
+            "SFU config fetch failed with status code {status}: {}",
+            String::from_utf8_lossy(&body)
         )));
     }
 
-    Ok(response.json().await?)
+    let body = read_reply(response).await?;
+    serde_json::from_slice(&body).map_err(|error| {
+        LivekitError::SfuConfig(format!("the reply is not an SFU configuration: {error}"))
+    })
+}
+
+/// Read the reply of a JWT service, up to [`MAX_JWT_SERVICE_REPLY_BYTES`].
+///
+/// A longer reply is an error. Reading stops there, so what a service can
+/// make this client hold is the limit and the piece that crossed it.
+async fn read_reply(mut response: reqwest::Response) -> Result<Vec<u8>, LivekitError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if chunk.len() > MAX_JWT_SERVICE_REPLY_BYTES.saturating_sub(body.len()) {
+            return Err(LivekitError::SfuConfig(format!(
+                "the reply is longer than {MAX_JWT_SERVICE_REPLY_BYTES} bytes"
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// A connection to a LiveKit SFU for a MatrixRTC call.

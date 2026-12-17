@@ -6,4 +6,9 @@ disallowed-methods = [
     { path = "libadwaita::Toast::new", reason = "reads its text as Pango markup, so a `&` or a tag in a file name or an error empties the toast or puts a link in it; use suite_common::toast_manager (Mandelbrot: utils::toast), which turns markup off (#2805, tuna-os/dualcut#314)" },
     { path = "libadwaita::Banner::new", reason = "reads its title as Pango markup; use Banner::builder() with .use_markup(false) (#2805, tuna-os/dualcut#314)" },
     { path = "std::env::temp_dir", reason = "a name under the shared temp directory can be created first by another user; use tempfile, suite_common_core::mail::staging_dir or MediaCache (tuna-os/quickcast#82)" },
+    { path = "reqwest::Response::bytes", reason = "keeps every byte the server sends, however many; read with chunk() up to a limit (Mandelbrot: error::read_reply in bridges, livekit_connection::read_reply in matrixrtc), or #[expect] it with a reason that says who names the server (#3037)" },
+    { path = "reqwest::Response::text", reason = "keeps every byte the server sends, however many; read with chunk() up to a limit (Mandelbrot: error::read_reply in bridges, livekit_connection::read_reply in matrixrtc), or #[expect] it with a reason that says who names the server (#3037)" },
+    # allow-invalid: json() is there only when reqwest is built with its `json` feature, and
+    # clippy warns about an entry that names nothing in a crate that builds it without.
+    { path = "reqwest::Response::json", allow-invalid = true, reason = "keeps every byte the server sends, however many; read with chunk() up to a limit and parse that (Mandelbrot: error::read_reply in bridges, livekit_connection::read_reply in matrixrtc), or #[expect] it with a reason that says who names the server (#3037)" },
 ]
