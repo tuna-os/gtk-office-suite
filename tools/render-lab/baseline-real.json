@@ -20,7 +20,7 @@
     "C": "amber"
   },
   "decks/real-2024-07-update-backlog-reduction-leveraging-arti": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -50,17 +50,17 @@
     "C": "amber"
   },
   "decks/real-2025-01-15-future-delivery-structure-of-the-tran": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
   "decks/real-2025-01-15-presentation-pcm-draft-hcm-data-moder": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
   "decks/real-2025-01-24-presentation-overview-of-ethical-revi": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -115,7 +115,7 @@
     "C": "green"
   },
   "decks/real-dashboard-public-opinion-survey-pulse-check-janu": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -412,8 +412,8 @@
     "C": "amber"
   },
   "tables/real-record-of-non-lethal-actions-template": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-safeguarding-children-affected-by-a-parent-s-alc": {
@@ -422,8 +422,8 @@
     "C": "green"
   },
   "tables/real-schedule-of-musts-2026": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-service-reservoir-panel-engineers-contact-list": {

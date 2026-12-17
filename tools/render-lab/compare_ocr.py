@@ -146,7 +146,8 @@ def ocr_line_text(grey):
 # A row or column of a rescue crop inked along this much of its length is a
 # rule (a cell border, a frame), not part of a glyph: a word's strokes span
 # its x-height or cap height, which the crop's padding keeps well under it.
-# Ink is anything off-white: grid lines are drawn light (217 on 255).
+# Ink is anything more than 255 - RESCUE_RULE_INK grey levels off the crop's
+# background: grid lines are drawn light (217 on white paper).
 RESCUE_RULE_SPAN = 0.9
 
 RESCUE_RULE_INK = 245
@@ -154,16 +155,27 @@ RESCUE_RULE_INK = 245
 
 def blank_rules(grey):
     """`grey`, a rescue crop, with its rules (rows and columns inked along
-    RESCUE_RULE_SPAN of the crop) painted white. A grid line beside a lone
-    digit stops tesseract's single-word mode reading the digit at all
-    (tables/chart-pie in Tier C, #1199), and a rule is never the text being
-    rescued. erase_rules can't do this: a crop is shorter than RULE_MIN, and
-    a light grid line is not ink by its measure."""
+    RESCUE_RULE_SPAN of the crop) painted over with its background. A grid
+    line beside a lone digit stops tesseract's single-word mode reading the
+    digit at all (tables/chart-pie in Tier C, #1199), and a rule is never the
+    text being rescued. erase_rules can't do this: a crop is shorter than
+    RULE_MIN, and a light grid line is not ink by its measure.
+
+    The background is the crop's commonest grey, so a word on a filled cell
+    is read against its fill: measured against white, every row and column
+    of a grey (191) fill was a rule, and the whole crop was painted out
+    before tesseract saw it, on both renderings alike (schedule-of-musts'
+    bold heading on grey, #2862). Not the median: a crop crowded with
+    antialiased strokes and a border has its median well under white
+    (238 for a deck's "75" under a rule), and then the paper itself reads
+    as ink. On white paper the commonest grey is white and nothing
+    changes."""
     arr = np.asarray(grey).copy()
-    ink = arr < RESCUE_RULE_INK
+    bg = np.bincount(arr.ravel(), minlength=256).argmax()
+    ink = np.abs(arr.astype(np.int16) - bg) > 255 - RESCUE_RULE_INK
     rows, cols = ink.mean(axis=1) >= RESCUE_RULE_SPAN, ink.mean(axis=0) >= RESCUE_RULE_SPAN
-    arr[rows, :] = 255
-    arr[:, cols] = 255
+    arr[rows, :] = bg
+    arr[:, cols] = bg
     return Image.fromarray(arr)
 
 
