@@ -797,6 +797,20 @@ fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>, th
                 // style draws bold.
                 style.regular = matches!(rpr.attr("b"), Some("0") | Some("false"));
                 style.italic = on("i");
+                // Its decoration, case, raise and spacing, as a text box's
+                // runs read them: a cell's superscript "+" (`baseline`)
+                // was drawn full size on the line (hrc-dayforce deck,
+                // slide 5).
+                style.underline = rpr.attr("u").is_some_and(|v| v != "none" && !v.is_empty());
+                style.strikethrough = rpr.attr("strike").is_some_and(|v| v != "noStrike" && !v.is_empty());
+                style.caps = rpr.attr("cap") == Some("all");
+                style.small_caps = rpr.attr("cap") == Some("small");
+                style.vert_align = match rpr.attr("baseline").and_then(|v| v.parse::<i32>().ok()) {
+                    Some(b) if b > 0 => Some(suite_common_core::document::VertAlign::Superscript),
+                    Some(b) if b < 0 => Some(suite_common_core::document::VertAlign::Subscript),
+                    _ => None,
+                };
+                style.letter_spacing_cpt = rpr.attr("spc").and_then(|v| v.parse().ok()).filter(|s| *s != 0);
                 // The run's own colour: over the style's header white.
                 style.color = rpr.child("a:solidFill").and_then(|f| first_color(f, theme, None)).map(|c| c.to_hex().to_lowercase());
                 if let Some(sz) = rpr.attr("sz").and_then(|v| v.parse::<u32>().ok()) {
@@ -1207,6 +1221,22 @@ mod tests {
 
     /// A blank paragraph between a cell's 10 pt paragraphs is 10 pt tall,
     /// from its own `a:endParaRPr`, not the table's 18 pt default (#1409).
+    #[test]
+    fn a_cells_runs_keep_their_raise_decoration_and_spacing() {
+        let xml = r#"<p:spTree><p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></p:xfrm>
+          <a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="914400"/></a:tblGrid>
+          <a:tr h="914400"><a:tc><a:txBody><a:p><a:r><a:rPr baseline="30000"/><a:t>+</a:t></a:r><a:r><a:rPr u="sng" strike="sngStrike" cap="all" spc="-15"/><a:t>Q</a:t></a:r><a:r><a:rPr baseline="-25000" u="none"/><a:t>2</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr>
+          </a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>"#;
+        let t = frame_tables(xml, &theme(THEME_2007), &Default::default(), super::super::SlideScale::default());
+        let runs = &t[0].table.rows[0][0].runs;
+        use suite_common_core::document::VertAlign;
+        assert_eq!(runs[0].style.vert_align, Some(VertAlign::Superscript));
+        assert!(runs[1].style.underline && runs[1].style.strikethrough && runs[1].style.caps);
+        assert_eq!(runs[1].style.letter_spacing_cpt, Some(-15));
+        assert_eq!(runs[2].style.vert_align, Some(VertAlign::Subscript));
+        assert!(!runs[2].style.underline);
+    }
+
     #[test]
     fn a_cells_blank_paragraph_takes_its_end_marks_size() {
         let xml = r#"<p:spTree><p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></p:xfrm>
