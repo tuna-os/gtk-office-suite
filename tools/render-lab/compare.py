@@ -735,21 +735,31 @@ def main():
         if any(totals[t][k] for k in ("green", "amber", "red")):
             print(f"Tier {t}: " + ", ".join(f"{totals[t][k]} {k}" for k in VERDICT_RANK))
 
-    ratchet(args, ratchet_fixtures(args.fixtures, manifest, args.app), card, agreement, printed)
+    ratchet(args, ratchet_fixtures(args.fixtures, manifest, args.app, args.baseline), card, agreement, printed)
 
 
-def ratchet_fixtures(fixtures_dir, manifest, apps=None):
+def ratchet_fixtures(fixtures_dir, manifest, apps=None, baseline=None):
     """The fixtures the ratchet walks: the ones scored, plus the real-corpus
-    documents fetch_real_corpus.py could not fetch (its `skipped.json`). A
-    withdrawn document used to drop out of the run without a word, so its
-    baseline verdict was never checked and its issue never moved (#2900);
-    walked with no measurement, it reports `missing` against that verdict."""
+    documents fetch_real_corpus.py could not fetch (its `skipped.json`), plus
+    any baselined fixture no generator produced. A withdrawn document used to
+    drop out of the run without a word, so its baseline verdict was never
+    checked and its issue never moved (#2900); a fixture dropped from the
+    generators did the same (#3022). Walked with no measurement, each reports
+    `missing` against its verdict."""
+    walked = list(manifest)
     path = os.path.join(fixtures_dir, "skipped.json")
-    if not os.path.exists(path):
-        return manifest
-    skipped = [fx for fx in json.load(open(path)) if not apps or fx["app"] in apps]
-    scored = {(fx["app"], fx["feature"]) for fx in manifest}
-    return manifest + [fx for fx in skipped if (fx["app"], fx["feature"]) not in scored]
+    if os.path.exists(path):
+        scored = {(fx["app"], fx["feature"]) for fx in walked}
+        skipped = [fx for fx in json.load(open(path)) if not apps or fx["app"] in apps]
+        walked += [fx for fx in skipped if (fx["app"], fx["feature"]) not in scored]
+    if baseline and os.path.exists(baseline):
+        known = {(fx["app"], fx["feature"]) for fx in walked}
+        for key in json.load(open(baseline)):
+            app, _, feature = key.partition("/")
+            if (app, feature) in known or (apps and app not in apps):
+                continue
+            walked.append({"app": app, "feature": feature, "file": None, "expect": "no fixture is generated for this baseline entry"})
+    return walked
 
 
 if __name__ == "__main__":
