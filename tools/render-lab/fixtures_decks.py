@@ -16,6 +16,9 @@ core = None  # the fixtures module; bound by fixtures.py at import
 def decks(img):
     from pptx import Presentation
     from pptx.dml.color import RGBColor
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.enum.dml import MSO_THEME_COLOR
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.oxml.ns import qn
     from pptx.util import Inches, Pt
@@ -604,11 +607,6 @@ def decks(img):
     # slices take theme colours, one with a lumMod (bg2 at 85%), on no chart
     # background. A static read of the file found nothing else unsupported,
     # so this is the feature most likely behind its ink and colour gap.
-    from pptx.chart.data import CategoryChartData
-    from pptx.enum.chart import XL_CHART_TYPE
-    from pptx.enum.dml import MSO_THEME_COLOR
-    from lxml import etree
-
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     data = CategoryChartData()
