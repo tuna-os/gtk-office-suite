@@ -1,0 +1,1 @@
+- Decks draws a table's rows at the heights the file gives them when its frame is taller than they add up to, as Impress does. It no longer stretches them to fill the frame, and a save writes them at those heights. A table made taller in Decks still draws taller rows. The monthly status report's guideline tables on slides 11 and 12 are now the height LibreOffice draws them.

@@ -921,7 +921,10 @@ fn write_table<W: std::io::Write>(
     writer.write_event(Event::End(BytesEnd::new("a:tableStyleId")))?;
     writer.write_event(Event::End(BytesEnd::new("a:tblPr")))?;
 
-    let (cols, rows) = table.fitted(at.w, at.h);
+    // The rows at their stated heights, as they are drawn, not stretched
+    // to a taller frame.
+    let (cols, _) = table.fitted(at.w, at.h);
+    let rows = table.stated_rows(at.w, at.h);
     writer.write_event(Event::Start(BytesStart::new("a:tblGrid")))?;
     for w in &cols {
         let mut col = BytesStart::new("a:gridCol");
