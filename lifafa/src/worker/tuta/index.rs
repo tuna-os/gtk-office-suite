@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use crate::cache::Cache;
 use crate::config::AccountConfig;
 use crate::models::{Folder, FolderKind, Message};
-use crate::worker::helper::{process_transport, HelperClient, HelperError, Transport};
+use crate::worker::helper::{serving_transport, HelperClient, HelperError, Transport};
 use crate::worker::ids::hash_uid;
 use crate::worker::index_queue::{snapshot_plan, IndexJob, IndexQueue};
 use crate::worker::reconcile::listing_gone;
@@ -77,7 +77,7 @@ impl TutaState {
             drafts: None,
             roles: account.folder_roles.clone(),
             hidden: account.hidden_folders.clone(),
-            transport: process_transport(SPEC),
+            transport: serving_transport(SPEC),
             backfill: VecDeque::new(),
             listed: HashMap::new(),
             backfill_wait: None,
