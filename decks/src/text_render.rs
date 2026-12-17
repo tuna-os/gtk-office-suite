@@ -367,6 +367,17 @@ fn round_run_sizes(runs: &[Run], font_k: f64, k: f64) -> Vec<Run> {
         .collect()
 }
 
+/// `st` with its end mark sized as a shrunk box draws it: an empty
+/// paragraph's line takes the box's font scale as its runs do, rounded to
+/// the nearest point (editeng's `SeekCursor` for the empty line).
+fn round_end_mark(mut st: decks_core::engine::ParaStyle, fit: Option<Autofit>, k: f64) -> decks_core::engine::ParaStyle {
+    if let (Some(a), Some(end)) = (fit.filter(|a| a.font_scale < 1.0), st.end_run.as_mut()) {
+        let mark = [Run { text: String::new(), style: end.clone() }];
+        *end = round_run_sizes(&mark, a.font_scale, k)[0].style.clone();
+    }
+    st
+}
+
 /// A paragraph's height as `place_inner` counts it (`h` in whole pixels,
 /// its first line `first_h`), unrounded, as Impress measures. Whole pixels
 /// per line put a box that just holds its lines over at a small zoom and
@@ -427,7 +438,7 @@ fn place_inner(
         paragraphs(runs)
     };
     let lead = paragraph_lead_styles(runs);
-    let styles: Vec<_> = (0..paras.len()).map(|i| body.para(i)).collect();
+    let styles: Vec<_> = (0..paras.len()).map(|i| round_end_mark(body.para(i), fit, body.text_factor.get())).collect();
     let empty: Vec<bool> = paras.iter().map(|p| p.iter().all(|r| r.text.trim().is_empty())).collect();
     let marks = markers(&styles, &empty);
 
@@ -516,18 +527,25 @@ fn place_inner(
         });
         let size_px = first_line_size_px(para, first_line, st.end_run.as_ref(), lead.get(i).and_then(|r| r.as_ref()), desc, text_scale);
         let ascent = layout.baseline() as f64 / pango::SCALE as f64;
+        // An empty paragraph keeps its own line spacing whole in a shrunk
+        // box: Impress lays its line out apart from the others
+        // (`CreateAndInsertEmptyLine`), with the paragraph's proportional
+        // or fixed spacing and not the box's spacing scale, so a blank
+        // line in a box at 80% stands a fifth of a line taller than the
+        // text around it closes (#3010).
+        let (line_k, line_reduction) = if para_text.is_empty() { (1.0, 0.0) } else { (spacing_k, fit.map_or(0.0, |a| a.line_reduction)) };
         let exact = matches!(st.line_spacing, Some(decks_core::engine::Spacing::Units(_)));
         let (top, first_h) = if exact || line_h <= 0.0 || size_px <= 0.0 {
             let units = match st.line_spacing {
-                Some(decks_core::engine::Spacing::Units(u)) => Some(u * scale * spacing_k),
+                Some(decks_core::engine::Spacing::Units(u)) => Some(u * scale * line_k),
                 _ => None,
             };
-            exact_line(&layout, units, (line_h, ascent, size_px), pitch, fit.map_or(0.0, |a| a.line_reduction))
+            exact_line(&layout, units, (line_h, ascent, size_px), pitch, line_reduction)
         } else {
             // The paragraph's own spacing (a:lnSpc 90% is 0.9 of single),
             // times a shrunk box's spacing scale, as Impress multiplies
             // them (90% in a box at 80% is 72%).
-            let fraction = (fraction.unwrap_or(1.0) * spacing_k).max(0.1);
+            let fraction = (fraction.unwrap_or(1.0) * line_k).max(0.1);
             // A single line, and its baseline's depth in it (`Pitch`).
             let slide = (SINGLE_LINE * size_px, size_px);
             let (single, single_base) = if pitch == Pitch::Slide { slide } else { font_line(&layout, size_px).unwrap_or((line_h, ascent)) };
@@ -550,8 +568,16 @@ fn place_inner(
         };
         // Space above the first paragraph is not drawn: the inset is the
         // box's top margin, as PowerPoint lays it out.
+        //
+        // A percentage (`spcPct`) is of the type's size, as LibreOffice
+        // imports it (20% of 36 pt is 7.2 pt, where 20% of its 43.2 pt line
+        // stood 1.4 pt further apart), and of its size before a shrunk box
+        // scales it: Impress makes it a distance at import and the box's
+        // spacing scale alone closes it, so a box shrunk to a quarter keeps
+        // that 7.2 pt at 90% where taking it of the shrunk line left 2 pt
+        // and drew 9 pt type where Impress fits 6 (#3010).
         if i > 0 {
-            let before = st.space_before.resolve(line_h / scale) * scale * spacing_k;
+            let before = st.space_before.resolve(size_px / font_k / scale) * scale * spacing_k;
             y += before;
         }
         // The marker takes the first run's font, size and colour unless it
@@ -605,11 +631,8 @@ fn place_inner(
             (tallest, column, y) = (tallest.max(y), column + 1, 0.0);
         }
         let col_x = column as f64 * (inner_w + gap);
-        let marker = marker.map(|mut m| {
-            m.x += col_x - overhang;
-            m
-        });
-        let after = st.space_after.resolve(line_h / scale) * scale * spacing_k;
+        let marker = marker.map(|m| Marker { x: m.x + col_x - overhang, ..m });
+        let after = st.space_after.resolve(size_px / font_k / scale) * scale * spacing_k;
         placed.push(Placed { layout, marker, x: g.text_x + col_x - overhang, y: y + top });
         y += h + after;
     }
@@ -1087,6 +1110,45 @@ mod tests {
             let closed = gap(Some(Autofit { font_scale, line_reduction: 0.1 }));
             assert!((closed - 45.0).abs() < 0.01, "{closed} at type scale {font_scale}");
         }
+    }
+
+    /// A percentage of space before is of the type's size, not its line,
+    /// and of its size before a shrunk box scales it, as LibreOffice turns
+    /// it into a distance at import (#3010): 20% of 15 pt is 3 pt (4 px)
+    /// at full size and in a box drawn at 60%.
+    #[test]
+    fn a_percent_of_space_before_is_of_the_unshrunk_size() {
+        use decks_core::engine::Spacing;
+        let para = ParaStyle { space_before: Spacing::Lines(0.2), ..Default::default() };
+        let body = TextBody { paras: vec![para.clone(), para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let runs = vec![Run { text: "a\nb".into(), style: RunStyle { font_size_hp: Some(30), ..Default::default() } }];
+        let gap = |fit: Option<Autofit>| {
+            let (placed, _) = place_inner(&ctx(), "a\nb", &runs, &body, (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), fit, Pitch::Slide);
+            placed[1].y - placed[0].y
+        };
+        // A 20 px (15 pt) line 1.2 sizes tall, then 4 px.
+        assert!((gap(None) - 28.0).abs() < 0.01, "{}", gap(None));
+        // At 60% the line is 9 pt (12 px), 14.4 px tall; the 4 px stays.
+        let shrunk = gap(Some(Autofit { font_scale: 0.6, line_reduction: 0.0 }));
+        assert!((shrunk - 18.4).abs() < 0.01, "{shrunk}");
+    }
+
+    /// An empty paragraph keeps its line whole in a box whose spacing is
+    /// closed: Impress lays the empty line out with the paragraph's own
+    /// spacing and not the box's spacing scale (`CreateAndInsertEmptyLine`),
+    /// so from the first line to the third only the first closes (#3010).
+    #[test]
+    fn an_empty_paragraphs_line_is_not_closed_with_the_box() {
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let runs = vec![Run { text: "a\n\nb".into(), style: RunStyle { font_size_hp: Some(30), ..Default::default() } }];
+        let span = |reduction: f64| {
+            let fit = Some(Autofit { font_scale: 1.0, line_reduction: reduction });
+            let (placed, _) = place_inner(&ctx(), "a\n\nb", &runs, &body, (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), fit, Pitch::Slide);
+            placed[2].y - placed[0].y
+        };
+        // Two 24 px lines whole; at 80% the first line gives up 4.8 px and
+        // the empty one none.
+        assert!((span(0.0) - span(0.2) - 4.8).abs() < 0.01, "{} {}", span(0.0), span(0.2));
     }
 
     #[test]
