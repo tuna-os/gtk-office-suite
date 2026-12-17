@@ -81,6 +81,7 @@ pub fn table(rows: usize, cols: usize) -> SlideObject {
             cell_margins: None,
             style_id: None,
             file_bold: None,
+            text_factor: Default::default(),
         },
     }
 }
