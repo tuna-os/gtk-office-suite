@@ -525,6 +525,10 @@
     "B": "green",
     "C": "red"
   },
+  "tables/row-pitch-optimal": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/tall-unheaded-postcodes": {
     "A": "green",
     "B": "green",
