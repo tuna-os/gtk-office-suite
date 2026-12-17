@@ -452,6 +452,21 @@ const FIT_ROW_PAD: f64 = 2.0;
 /// july-2026-fiscal-risks' Tier A red in CI.
 const GROW_ROW_PAD: f64 = 6.0;
 
+/// Whether Pango's line height for this layout already equals Calc's (about
+/// 1.22 x the font size, as Carlito's own metrics give). Calc's wrapped rows
+/// are then exactly lines x line height, so the grown row's pad would put the
+/// bottom-aligned text below Calc's (tables/wrap-merged). Faces with a
+/// shorter Pango line (Liberation's 1.15) keep the pad.
+fn pango_line_matches_calc(layout: &pango::Layout) -> bool {
+    let lines = layout.line_count().max(1) as f64;
+    let line_h = layout.size().1 as f64 / pango::SCALE as f64 / lines;
+    let size_px = layout
+        .font_description()
+        .or_else(|| layout.context().font_description())
+        .map(|d| d.size() as f64 / pango::SCALE as f64);
+    size_px.is_some_and(|s| s > 0.0 && line_h >= s * 1.2)
+}
+
 /// Grow each row to fit cells that need more than the default height (a
 /// wrapped cell, or a font size of its own), unless the row already has a
 /// height of its own (anything other than the default), as spreadsheets
@@ -518,7 +533,14 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                 }
                 continue;
             }
-            need = need.max(layout.pixel_size().1 as f64 + if fit { FIT_ROW_PAD } else { GROW_ROW_PAD });
+            let pad = if fit {
+                FIT_ROW_PAD
+            } else if layout.line_count() > 1 && pango_line_matches_calc(&layout) {
+                0.0
+            } else {
+                GROW_ROW_PAD
+            };
+            need = need.max(layout.pixel_size().1 as f64 + pad);
         }
         if need > 0.0 {
             sheet.row_heights[r] = need;
