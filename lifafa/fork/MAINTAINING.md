@@ -203,6 +203,14 @@ diff since then to `lifafa/`.
   `lifafa-v1.48.0-tuna1`, so the upstream base is always visible and the
   suite's own `v*` tags stay the office apps'. Releases cut in tuna-os/lifafa
   were `v<upstream-version>-tuna<N>`.
+- **Cutting one** is automatic: the suite's `.github/workflows/app-autorelease.yml`
+  runs daily at 09:17 UTC and, when `lifafa/` changed since the last
+  `lifafa-v*` tag and `lifafa.yml`'s push run passed at the newest commit that
+  changed what it tests, tags `main`'s head with the next
+  `lifafa-v<version>-tuna<N>` (`<version>` from `Cargo.toml`, `<N>` counting
+  from 1 for each upstream version) and dispatches `lifafa-flatpak.yml` on it
+  (`tools/release/app_release.py`). A change only in the shared crates, or only
+  to Markdown, does not start one. To release sooner, push the tag by hand.
 - **Building:** the suite's `.github/workflows/lifafa-flatpak.yml` builds the
   rebranded Flatpak (both helpers included) for x86_64 and aarch64. A tag
   publishes it as OCI images to the TunaOS remote, commits it signed into
