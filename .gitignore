@@ -33,3 +33,6 @@ fuzz/corpus/
 /fuzz/artifacts/
 render-lab-out/
 .cache/render-lab-corpus/
+
+# User-level tool installs that must never be committed
+.local/
