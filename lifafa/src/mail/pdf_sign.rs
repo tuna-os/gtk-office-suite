@@ -1,0 +1,686 @@
+//! PDF signing, slice 1 of #2537: an invisible approval signature
+//! (`/adbe.pkcs7.detached`) appended to a PDF as an incremental update.
+//! The original bytes are never rewritten, so earlier signatures stay valid.
+//!
+//! The module makes no signature itself. [`sign_pdf`] hands the bytes a
+//! signature covers to a callback; [`sign_pdf_with_gpgsm`] makes that the
+//! S/MIME path (`smime::sign_detached`), so the key stays in gpg-agent.
+//!
+//! Out of scope here, each with its own error: encrypted PDFs,
+//! cross-reference streams, a PDF that already has an `/AcroForm`.
+#![allow(dead_code)] // used by the reply flow in a later slice
+
+use std::collections::HashMap;
+
+use super::smime::{sign_detached, Gpgsm, SignError};
+
+/// Bytes reserved for the DER signature; the hex placeholder is twice this.
+const SIG_BYTES: usize = 16384;
+
+/// Why a PDF was not signed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PdfSignError<E> {
+    Encrypted,
+    /// The PDF uses a cross-reference stream (or a hybrid `/XRefStm`).
+    XrefStream,
+    /// The catalog already has an `/AcroForm`.
+    AcroFormExists,
+    /// The structure is not one this module reads.
+    Unparseable(&'static str),
+    /// The signature does not fit the placeholder.
+    SignatureTooLarge { len: usize, max: usize },
+    /// The signing callback refused.
+    Sign(E),
+}
+
+/// Signs `pdf` through gpgsm for `signer` (an address or fingerprint).
+pub(crate) fn sign_pdf_with_gpgsm(
+    gpgsm: &Gpgsm,
+    pdf: &[u8],
+    signer: &str,
+) -> Result<Vec<u8>, PdfSignError<SignError>> {
+    sign_pdf(pdf, |data| {
+        sign_detached(gpgsm, data, signer).map(|(der, _micalg)| der)
+    })
+}
+
+/// `pdf` with an incremental update holding an invisible signature field.
+/// `sign` gets the signed bytes (everything but the `/Contents` hex string)
+/// and returns the detached DER signature.
+pub(crate) fn sign_pdf<E>(
+    pdf: &[u8],
+    sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
+) -> Result<Vec<u8>, PdfSignError<E>> {
+    use PdfSignError::*;
+
+    let start = rfind(pdf, b"startxref").ok_or(Unparseable("no startxref"))?;
+    let mut p = start + b"startxref".len();
+    let xref_at = read_uint(pdf, &mut p).ok_or(Unparseable("bad startxref"))? as usize;
+
+    let (xref, trailer) = read_xref_chain(pdf, xref_at)?;
+    let size = int_after(trailer, b"/Size").ok_or(Unparseable("no /Size"))? as u32;
+    let (root, root_gen) = ref_after(trailer, b"/Root").ok_or(Unparseable("no /Root"))?;
+
+    let catalog = object_body(pdf, &xref, root)?;
+    if find_key(catalog, b"/AcroForm").is_some() {
+        return Err(AcroFormExists);
+    }
+    let (pages, _) = ref_after(catalog, b"/Pages").ok_or(Unparseable("no /Pages"))?;
+
+    // The first leaf of the page tree.
+    let mut page = pages;
+    let mut depth = 0;
+    let page_body = loop {
+        let body = object_body(pdf, &xref, page)?;
+        if name_after(body, b"/Type") == Some(&b"Page"[..]) {
+            break body;
+        }
+        depth += 1;
+        let kids = find_key(body, b"/Kids").ok_or(Unparseable("page tree without /Kids"))?;
+        let mut q = skip_ws(body, kids);
+        if depth > 32 || body.get(q) != Some(&b'[') {
+            return Err(Unparseable("page tree"));
+        }
+        q += 1;
+        page = ref_at(body, q).ok_or(Unparseable("empty /Kids"))?.0;
+    };
+    let page_gen = xref[&page].map(|(_, g)| g).unwrap_or(0);
+
+    let sig_num = size;
+    let widget_num = size + 1;
+    let new_catalog = with_entry(
+        catalog,
+        format!("/AcroForm << /Fields [{widget_num} 0 R] /SigFlags 3 >>").as_bytes(),
+    )
+    .ok_or(Unparseable("catalog is not a dictionary"))?;
+    let new_page = add_annot(page_body, widget_num).ok_or(Unparseable("page /Annots"))?;
+
+    let mut out = pdf.to_vec();
+    if out.last() != Some(&b'\n') {
+        out.push(b'\n');
+    }
+    let mut offsets: Vec<(u32, u16, usize)> = Vec::new();
+
+    let sig_off = out.len();
+    offsets.push((sig_num, 0, sig_off));
+    out.extend_from_slice(
+        format!(
+            "{sig_num} 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite \
+             /SubFilter /adbe.pkcs7.detached /M ({}) \
+             /ByteRange [0 0000000000 0000000000 0000000000] /Contents <",
+            chrono::Utc::now().format("D:%Y%m%d%H%M%SZ")
+        )
+        .as_bytes(),
+    );
+    let lt = out.len() - 1;
+    out.extend(std::iter::repeat_n(b'0', SIG_BYTES * 2));
+    out.push(b'>');
+    let gt_after = out.len();
+    out.extend_from_slice(b" >>\nendobj\n");
+
+    offsets.push((widget_num, 0, out.len()));
+    out.extend_from_slice(
+        format!(
+            "{widget_num} 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig \
+             /T (Signature1) /Rect [0 0 0 0] /F 132 /P {page} {page_gen} R \
+             /V {sig_num} 0 R >>\nendobj\n"
+        )
+        .as_bytes(),
+    );
+
+    offsets.push((root, root_gen, out.len()));
+    out.extend_from_slice(format!("{root} {root_gen} obj\n").as_bytes());
+    out.extend_from_slice(&new_catalog);
+    out.extend_from_slice(b"\nendobj\n");
+
+    offsets.push((page, page_gen, out.len()));
+    out.extend_from_slice(format!("{page} {page_gen} obj\n").as_bytes());
+    out.extend_from_slice(&new_page);
+    out.extend_from_slice(b"\nendobj\n");
+
+    let new_xref = out.len();
+    offsets.sort_unstable();
+    out.extend_from_slice(b"xref\n");
+    for (n, g, off) in &offsets {
+        out.extend_from_slice(format!("{n} 1\n{off:010} {g:05} n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root {root} {root_gen} R /Prev {xref_at} >>\n\
+             startxref\n{new_xref}\n%%EOF\n",
+            size + 2
+        )
+        .as_bytes(),
+    );
+
+    // /ByteRange: the whole file but the hex string with its brackets.
+    let br = format!(
+        "[0 {lt:010} {gt_after:010} {:010}]",
+        out.len() - gt_after
+    );
+    let at = find(&out[sig_off..], b"[0 0000000000 0000000000 0000000000]")
+        .map(|i| i + sig_off)
+        .ok_or(Unparseable("placeholder lost"))?;
+    out[at..at + br.len()].copy_from_slice(br.as_bytes());
+
+    let mut signed = out[..lt].to_vec();
+    signed.extend_from_slice(&out[gt_after..]);
+    let der = sign(&signed).map_err(Sign)?;
+    if der.len() > SIG_BYTES {
+        return Err(SignatureTooLarge {
+            len: der.len(),
+            max: SIG_BYTES,
+        });
+    }
+    let hex: String = der.iter().map(|b| format!("{b:02x}")).collect();
+    out[lt + 1..lt + 1 + hex.len()].copy_from_slice(hex.as_bytes());
+    Ok(out)
+}
+
+type Xref = HashMap<u32, Option<(usize, u16)>>;
+
+/// The merged cross-reference tables (newest wins) and the newest trailer.
+fn read_xref_chain<E>(pdf: &[u8], first: usize) -> Result<(Xref, &[u8]), PdfSignError<E>> {
+    use PdfSignError::*;
+    let mut xref = Xref::new();
+    let mut newest: Option<&[u8]> = None;
+    let mut at = first;
+    for _ in 0..64 {
+        if at >= pdf.len() {
+            return Err(Unparseable("xref offset past the end"));
+        }
+        let mut p = skip_ws(pdf, at);
+        if !pdf[p..].starts_with(b"xref") {
+            let mut q = p;
+            return Err(if read_uint(pdf, &mut q).is_some() {
+                XrefStream
+            } else {
+                Unparseable("no xref table")
+            });
+        }
+        p += 4;
+        loop {
+            p = skip_ws(pdf, p);
+            if pdf[p..].starts_with(b"trailer") {
+                p += 7;
+                break;
+            }
+            let first_obj = read_uint(pdf, &mut p).ok_or(Unparseable("xref subsection"))?;
+            let count = read_uint(pdf, &mut p).ok_or(Unparseable("xref subsection"))?;
+            for i in 0..count {
+                let off = read_uint(pdf, &mut p).ok_or(Unparseable("xref entry"))?;
+                let gen = read_uint(pdf, &mut p).ok_or(Unparseable("xref entry"))?;
+                p = skip_ws(pdf, p);
+                let flag = *pdf.get(p).ok_or(Unparseable("xref entry"))?;
+                p += 1;
+                let entry = match flag {
+                    b'n' => Some((off as usize, gen as u16)),
+                    b'f' => None,
+                    _ => return Err(Unparseable("xref entry flag")),
+                };
+                xref.entry((first_obj + i) as u32).or_insert(entry);
+            }
+        }
+        p = skip_ws(pdf, p);
+        if !pdf[p..].starts_with(b"<<") {
+            return Err(Unparseable("trailer"));
+        }
+        let end = dict_end(pdf, p).ok_or(Unparseable("trailer"))?;
+        let dict = &pdf[p..end];
+        if find_key(dict, b"/Encrypt").is_some() {
+            return Err(Encrypted);
+        }
+        if find_key(dict, b"/XRefStm").is_some() {
+            return Err(XrefStream);
+        }
+        newest.get_or_insert(dict);
+        match int_after(dict, b"/Prev") {
+            Some(prev) => at = prev as usize,
+            None => {
+                return newest
+                    .map(|t| (xref, t))
+                    .ok_or(Unparseable("no trailer"));
+            }
+        }
+    }
+    Err(Unparseable("xref chain too long"))
+}
+
+/// The text between `N G obj` and `endobj` of object `num`.
+fn object_body<'a, E>(
+    pdf: &'a [u8],
+    xref: &Xref,
+    num: u32,
+) -> Result<&'a [u8], PdfSignError<E>> {
+    use PdfSignError::*;
+    let (off, gen) = xref
+        .get(&num)
+        .copied()
+        .flatten()
+        .ok_or(Unparseable("object missing from xref"))?;
+    let head = format!("{num} {gen} obj");
+    if !pdf.get(off..).is_some_and(|r| r.starts_with(head.as_bytes())) {
+        return Err(Unparseable("xref offset misses its object"));
+    }
+    let from = off + head.len();
+    let end = find(&pdf[from..], b"endobj").ok_or(Unparseable("no endobj"))?;
+    Ok(trim(&pdf[from..from + end]))
+}
+
+/// `dict` with `entry` added before its closing `>>`.
+fn with_entry(dict: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
+    if !dict.starts_with(b"<<") || !dict.ends_with(b">>") {
+        return None;
+    }
+    let mut v = dict[..dict.len() - 2].to_vec();
+    v.push(b' ');
+    v.extend_from_slice(entry);
+    v.extend_from_slice(b" >>");
+    Some(v)
+}
+
+/// The page dictionary with widget `num` in an inline or new `/Annots`.
+fn add_annot(page: &[u8], num: u32) -> Option<Vec<u8>> {
+    let widget = format!("{num} 0 R");
+    match find_key(page, b"/Annots") {
+        None => with_entry(page, format!("/Annots [{widget}]").as_bytes()),
+        Some(k) => {
+            let open = skip_ws(page, k);
+            if page.get(open) != Some(&b'[') {
+                return None; // an indirect array: not rewritten here
+            }
+            let close = open + page[open..].iter().position(|&b| b == b']')?;
+            let mut v = page[..close].to_vec();
+            v.push(b' ');
+            v.extend_from_slice(widget.as_bytes());
+            v.extend_from_slice(&page[close..]);
+            Some(v)
+        }
+    }
+}
+
+fn is_ws(b: u8) -> bool {
+    matches!(b, 0 | 9 | 10 | 12 | 13 | 32)
+}
+
+fn is_delim(b: u8) -> bool {
+    is_ws(b) || b"()<>[]{}/%".contains(&b)
+}
+
+fn skip_ws(d: &[u8], mut p: usize) -> usize {
+    while p < d.len() && is_ws(d[p]) {
+        p += 1;
+    }
+    p
+}
+
+fn trim(d: &[u8]) -> &[u8] {
+    let s = skip_ws(d, 0);
+    let mut e = d.len();
+    while e > s && is_ws(d[e - 1]) {
+        e -= 1;
+    }
+    &d[s..e]
+}
+
+fn read_uint(d: &[u8], p: &mut usize) -> Option<u64> {
+    let s = skip_ws(d, *p);
+    let mut e = s;
+    while e < d.len() && d[e].is_ascii_digit() {
+        e += 1;
+    }
+    if e == s {
+        return None;
+    }
+    let v = std::str::from_utf8(&d[s..e]).ok()?.parse().ok()?;
+    *p = e;
+    Some(v)
+}
+
+fn ref_at(d: &[u8], mut p: usize) -> Option<(u32, u16)> {
+    let n = read_uint(d, &mut p)?;
+    let g = read_uint(d, &mut p)?;
+    p = skip_ws(d, p);
+    (d.get(p) == Some(&b'R')).then_some((n as u32, g as u16))
+}
+
+fn find(h: &[u8], n: &[u8]) -> Option<usize> {
+    h.windows(n.len()).position(|w| w == n)
+}
+
+fn rfind(h: &[u8], n: &[u8]) -> Option<usize> {
+    h.windows(n.len()).rposition(|w| w == n)
+}
+
+/// Index just after `key` where it stands as a whole name.
+fn find_key(d: &[u8], key: &[u8]) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = find(&d[from..], key) {
+        let end = from + i + key.len();
+        if d.get(end).is_none_or(|&b| is_delim(b)) {
+            return Some(end);
+        }
+        from = end;
+    }
+    None
+}
+
+fn int_after(d: &[u8], key: &[u8]) -> Option<u64> {
+    read_uint(d, &mut find_key(d, key)?)
+}
+
+fn ref_after(d: &[u8], key: &[u8]) -> Option<(u32, u16)> {
+    ref_at(d, find_key(d, key)?)
+}
+
+/// The name that follows `key`, without its slash.
+fn name_after<'a>(d: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+    let p = skip_ws(d, find_key(d, key)?);
+    if d.get(p) != Some(&b'/') {
+        return None;
+    }
+    let s = p + 1;
+    let e = d[s..].iter().position(|&b| is_delim(b)).map_or(d.len(), |i| s + i);
+    Some(&d[s..e])
+}
+
+/// Index just after the `>>` closing the dictionary that opens at `start`.
+fn dict_end(d: &[u8], start: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = start;
+    while i + 1 < d.len() {
+        if d[i] == b'<' && d[i + 1] == b'<' {
+            depth += 1;
+            i += 2;
+        } else if d[i] == b'>' && d[i + 1] == b'>' {
+            depth = depth.checked_sub(1)?;
+            i += 2;
+            if depth == 0 {
+                return Some(i);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::convert::Infallible;
+
+    const FAKE_SIG: [u8; 5] = [0x30, 0x03, 0x01, 0x02, 0x03];
+
+    /// A one-page PDF with a classic xref.
+    fn fixture(catalog_extra: &str, trailer_extra: &str, page_extra: &str) -> Vec<u8> {
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offs = Vec::new();
+        for body in [
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra} >>"),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {page_extra} >>"),
+        ] {
+            offs.push(pdf.len());
+            let n = offs.len();
+            pdf.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+        for o in offs {
+            pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!(
+                "trailer\n<< /Size 4 /Root 1 0 R {trailer_extra} >>\nstartxref\n{xref}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        pdf
+    }
+
+    fn fake(_: &[u8]) -> Result<Vec<u8>, Infallible> {
+        Ok(FAKE_SIG.to_vec())
+    }
+
+    fn signed(pdf: &[u8]) -> Vec<u8> {
+        sign_pdf(pdf, fake).expect("signs")
+    }
+
+    /// The `/ByteRange` numbers of a signed file.
+    fn byte_range(out: &[u8]) -> [usize; 4] {
+        let at = find(out, b"/ByteRange [").unwrap() + b"/ByteRange [".len();
+        let end = at + out[at..].iter().position(|&b| b == b']').unwrap();
+        let v: Vec<usize> = std::str::from_utf8(&out[at..end])
+            .unwrap()
+            .split_whitespace()
+            .map(|n| n.parse().unwrap())
+            .collect();
+        v.try_into().unwrap()
+    }
+
+    #[test]
+    fn original_bytes_stay_a_prefix() {
+        let pdf = fixture("", "", "");
+        assert!(signed(&pdf).starts_with(&pdf));
+    }
+
+    #[test]
+    fn byte_range_covers_all_but_the_contents_string() {
+        let out = signed(&fixture("", "", ""));
+        let [a, b, c, d] = byte_range(&out);
+        assert_eq!(a, 0);
+        assert_eq!(out[b], b'<');
+        assert_eq!(out[c - 1], b'>');
+        assert_eq!(c + d, out.len());
+        let hex = std::str::from_utf8(&out[b + 1..c - 1]).unwrap();
+        assert_eq!(hex.len(), SIG_BYTES * 2);
+        assert!(hex.starts_with("3003010203"));
+        assert!(hex[10..].bytes().all(|x| x == b'0'));
+    }
+
+    #[test]
+    fn the_callback_gets_exactly_the_covered_bytes() {
+        let mut seen = Vec::new();
+        let out = sign_pdf(&fixture("", "", ""), |d| -> Result<_, Infallible> {
+            seen = d.to_vec();
+            Ok(FAKE_SIG.to_vec())
+        })
+        .unwrap();
+        let [_, b, c, _] = byte_range(&out);
+        let mut want = out[..b].to_vec();
+        want.extend_from_slice(&out[c..]);
+        assert_eq!(seen, want);
+    }
+
+    #[test]
+    fn new_xref_offsets_point_at_their_objects() {
+        let out = signed(&fixture("", "", ""));
+        let sx = rfind(&out, b"startxref").unwrap();
+        let mut p = sx + 9;
+        let at = read_uint(&out, &mut p).unwrap() as usize;
+        assert!(out[at..].starts_with(b"xref\n"));
+        let end = at + find(&out[at..], b"trailer").unwrap();
+        let toks: Vec<&str> = std::str::from_utf8(&out[at + 5..end])
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        assert_eq!(toks.len(), 4 * 5);
+        let mut seen = Vec::new();
+        for e in toks.chunks(5) {
+            let (n, off, gen) = (e[0], e[2].parse::<usize>().unwrap(), e[3]);
+            assert_eq!(e[4], "n");
+            let head = format!("{n} {} obj", gen.parse::<u16>().unwrap());
+            assert!(out[off..].starts_with(head.as_bytes()), "{head} at {off}");
+            seen.push(n.to_string());
+        }
+        assert_eq!(seen, ["1", "3", "4", "5"]);
+        let trailer = std::str::from_utf8(&out[end..]).unwrap();
+        assert!(trailer.contains("/Size 6"));
+        assert!(trailer.contains("/Root 1 0 R"));
+        assert!(trailer.contains("/Prev "));
+    }
+
+    #[test]
+    fn catalog_and_page_gain_the_form_and_widget() {
+        let out = String::from_utf8_lossy(&signed(&fixture("", "", ""))).to_string();
+        assert!(out.contains("/AcroForm << /Fields [5 0 R] /SigFlags 3 >>"));
+        assert!(out.contains("/Annots [5 0 R]"));
+        assert!(out.contains("/P 3 0 R"));
+        let out = String::from_utf8_lossy(&signed(&fixture("", "", "/Annots [9 0 R]"))).to_string();
+        assert!(out.contains("/Annots [9 0 R 5 0 R]"));
+    }
+
+    #[test]
+    fn unsupported_inputs_get_their_errors() {
+        assert_eq!(
+            sign_pdf(&fixture("", "/Encrypt 9 0 R", ""), fake),
+            Err(PdfSignError::Encrypted)
+        );
+        assert_eq!(
+            sign_pdf(&fixture("/AcroForm << /Fields [] >>", "", ""), fake),
+            Err(PdfSignError::AcroFormExists)
+        );
+        let xref_stream = b"%PDF-1.5\n4 0 obj\n<< /Type /XRef >>\nendobj\nstartxref\n9\n%%EOF\n";
+        assert_eq!(sign_pdf(xref_stream, fake), Err(PdfSignError::XrefStream));
+        assert!(matches!(
+            sign_pdf(b"not a pdf", fake),
+            Err(PdfSignError::Unparseable(_))
+        ));
+        assert_eq!(
+            sign_pdf(&fixture("", "", ""), |_| -> Result<_, Infallible> {
+                Ok(vec![0; SIG_BYTES + 1])
+            }),
+            Err(PdfSignError::SignatureTooLarge {
+                len: SIG_BYTES + 1,
+                max: SIG_BYTES
+            })
+        );
+        assert_eq!(
+            sign_pdf(&fixture("", "", ""), |_| Err("no".to_string())),
+            Err(PdfSignError::Sign("no".to_string()))
+        );
+    }
+
+    // --- a real signature through gpgsm -----------------------------------
+
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    /// Stops the keybox's gpg-agent and removes it, also on failure.
+    struct DropKeybox(std::path::PathBuf);
+
+    impl Drop for DropKeybox {
+        fn drop(&mut self) {
+            let _ = Command::new("gpgconf")
+                .env("GNUPGHOME", &self.0)
+                .args(["--kill", "all"])
+                .status();
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn installed(tool: &str) -> bool {
+        Command::new(tool).arg("--version").output().is_ok()
+    }
+
+    /// A keybox with a self-signed certificate for `sender@hylki.invalid`.
+    fn keybox(home: &std::path::Path) -> Gpgsm {
+        let gpgsm = Gpgsm::at(home.to_path_buf());
+        let _ = std::fs::remove_dir_all(home);
+        std::fs::create_dir_all(home).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let params = home.join("params");
+        std::fs::write(
+            &params,
+            "Key-Type: RSA\nKey-Length: 2048\nKey-Usage: sign\nSerial: random\n\
+             Name-DN: CN=Sender\nName-Email: sender@hylki.invalid\n",
+        )
+        .unwrap();
+        let cert = home.join("cert.der");
+        let mut gen = gpgsm
+            .command()
+            .args(["--pinentry-mode", "loopback", "--passphrase-fd", "0"])
+            .arg("--generate-key")
+            .arg("-o")
+            .arg(&cert)
+            .arg(&params)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        gen.stdin.take().unwrap().write_all(b"\n").unwrap();
+        assert!(gen.wait().unwrap().success(), "certificate made");
+        assert!(gpgsm
+            .command()
+            .arg("--import")
+            .arg(&cert)
+            .output()
+            .unwrap()
+            .status
+            .success());
+        let listing = gpgsm
+            .command()
+            .args(["--with-colons", "-K"])
+            .output()
+            .unwrap();
+        let fpr = String::from_utf8_lossy(&listing.stdout)
+            .lines()
+            .find(|l| l.starts_with("fpr:"))
+            .and_then(|l| l.split(':').nth(9).map(str::to_string))
+            .expect("a secret key");
+        std::fs::write(home.join("trustlist.txt"), format!("{fpr} S relax\n")).unwrap();
+        gpgsm
+    }
+
+    #[test]
+    fn gpgsm_signature_verifies() {
+        if !installed("gpgsm") || !installed("openssl") {
+            eprintln!("skipped: gpgsm or openssl is not installed");
+            return;
+        }
+        let home = std::env::temp_dir().join(format!("hylki-pdfsign-{}", std::process::id()));
+        let _guard = DropKeybox(home.clone());
+        let gpgsm = keybox(&home);
+
+        let out = sign_pdf_with_gpgsm(&gpgsm, &fixture("", "", ""), "sender@hylki.invalid")
+            .expect("signed through gpgsm");
+
+        let [_, b, c, _] = byte_range(&out);
+        let hex = std::str::from_utf8(&out[b + 1..c - 1]).unwrap();
+        let der: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let mut data = out[..b].to_vec();
+        data.extend_from_slice(&out[c..]);
+
+        let dir = home.join("verify");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("sig.der"), &der).unwrap();
+        std::fs::write(dir.join("data.bin"), &data).unwrap();
+        let v = Command::new("openssl")
+            .args(["cms", "-verify", "-binary", "-inform", "DER", "-noverify"])
+            .arg("-in")
+            .arg(dir.join("sig.der"))
+            .arg("-content")
+            .arg(dir.join("data.bin"))
+            .arg("-out")
+            .arg(dir.join("out.bin"))
+            .output()
+            .unwrap();
+        assert!(v.status.success(), "{}", String::from_utf8_lossy(&v.stderr));
+
+        if installed("pdfsig") {
+            let f = dir.join("signed.pdf");
+            std::fs::write(&f, &out).unwrap();
+            let r = Command::new("pdfsig").arg(&f).output().unwrap();
+            eprintln!("pdfsig: {}", String::from_utf8_lossy(&r.stdout));
+        } else {
+            eprintln!("pdfsig is not installed; checked with openssl only");
+        }
+    }
+}
