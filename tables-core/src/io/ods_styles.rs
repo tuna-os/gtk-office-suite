@@ -147,7 +147,11 @@ pub fn parse_ods_cell_styles(content_xml: &str, data_styles: &HashMap<String, Nu
         let Some(name) = attr(&head, "style:name") else { continue };
         // This style's own body only (a pretty-printed file puts a newline,
         // not a space, before the next style's attributes).
-        let body = block.split("</style:style>").next().unwrap_or("");
+        // A self-closing style (`<style:style .../>`) has no body: reading on
+        // to `</style:style>` would take the next style's properties
+        // (bics-sectoral-consumption-estimates' plain ce1 became bold and
+        // right-aligned like the ce2 after it, #2724).
+        let body = if head.trim_end().ends_with('/') { "" } else { block.split("</style:style>").next().unwrap_or("") };
         let cell = first_tag(body, "style:table-cell-properties").unwrap_or("");
         let para = first_tag(body, "style:paragraph-properties").unwrap_or("");
         let text = first_tag(body, "style:text-properties").unwrap_or("");
@@ -242,6 +246,18 @@ mod tests {
         </style:style>
       </office:automatic-styles>
     </office:document-content>"##;
+
+    /// #2724: a self-closing style has no properties of its own; it must not
+    /// take the next style's (bold, right-aligned).
+    #[test]
+    fn a_self_closing_style_takes_nothing_from_the_next() {
+        let xml = r#"<style:style style:name="ce1" style:family="table-cell" style:parent-style-name="Default"/><style:style style:name="ce2" style:family="table-cell"><style:paragraph-properties fo:text-align="end"/><style:text-properties fo:font-weight="bold"/></style:style>"#;
+        let styles = parse_ods_cell_styles(xml, &HashMap::new());
+        assert!(!styles["ce1"].style.bold);
+        assert_eq!(styles["ce1"].style.h_align, HAlign::General);
+        assert!(styles["ce2"].style.bold);
+        assert_eq!(styles["ce2"].style.h_align, HAlign::Right);
+    }
 
     #[test]
     fn fonts_resolve_through_their_font_face() {
