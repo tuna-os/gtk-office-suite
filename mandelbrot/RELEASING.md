@@ -92,7 +92,14 @@ Mandelbrot journeys yet.
 3. Commit these version-bump changes and get them merged to the suite's `main` through a pull
    request.
 
-4. Tag the merge commit and push the tag:
+4. Nothing to tag: the suite's `.github/workflows/app-autorelease.yml` does it. Every day at
+   09:17 UTC it checks whether `mandelbrot/Cargo.toml` on `main` names a version newer than the
+   last `mandelbrot-v*` tag. If so, and the Mandelbrot workflow's push run passed at the newest
+   commit that changed what it tests, it tags `main`'s head `mandelbrot-vMAJOR.MINOR.PATCH` and
+   dispatches `publish-mandelbrot.yml` on the tag (`tools/release/app_release.py`). A version
+   with no metainfo `<release>` entry fails that run and is not tagged.
+
+   To release before the next run, tag the merge commit by hand and push the tag:
 
    ```sh
    git tag mandelbrot-vMAJOR.MINOR.PATCH
@@ -100,7 +107,9 @@ Mandelbrot journeys yet.
    ```
 
    The tag must start with `mandelbrot-v`: that is what `publish-mandelbrot.yml` triggers on. A
-   plain `v*` tag would release the office apps instead.
+   plain `v*` tag would release the office apps instead. The automation leaves Mandelbrot alone
+   until its first `mandelbrot-v*` tag, which is pushed by hand once `ghcr.io/tuna-os/mandelbrot`
+   grants this repository write access.
 
 5. Watch the **Publish Mandelbrot** run for the tag. When it finishes, the suite's
    [Releases page](https://github.com/tuna-os/gtk-office-suite/releases) shows the new release
