@@ -661,6 +661,11 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             "a:hlinkClick" if in_rpr => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.cur_style.link = run_link(e, &slide_link_rels);
+                                    // A link takes the theme's hyperlink colour
+                                    // unless the run names its own, as Impress does.
+                                    if shape.cur_style.link.is_some() && shape.cur_style.color.is_none() {
+                                        shape.cur_style.color = slide_theme.slot("hlink").map(|c| c.to_hex().to_lowercase());
+                                    }
                                 }
                             }
                             _ => {}
@@ -701,6 +706,11 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             "a:hlinkClick" if in_rpr => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.cur_style.link = run_link(e, &slide_link_rels);
+                                    // A link takes the theme's hyperlink colour
+                                    // unless the run names its own, as Impress does.
+                                    if shape.cur_style.link.is_some() && shape.cur_style.color.is_none() {
+                                        shape.cur_style.color = slide_theme.slot("hlink").map(|c| c.to_hex().to_lowercase());
+                                    }
                                 }
                             }
                             "a:srgbClr" if in_rpr || (in_bg && !in_bg_blip) => {
