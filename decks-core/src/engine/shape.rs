@@ -152,8 +152,9 @@ impl ShapeKind {
     /// How far the preset's text rectangle (DrawingML `a:rect` in
     /// presetShapeDefinitions.xml) sits inside a `w` by `h` box, as left,
     /// top, right and bottom: an ellipse's text sits in its inscribed
-    /// rectangle, a diamond's in its middle half, a rounded rectangle's
-    /// clear of its corners. Nothing for the rest.
+    /// rectangle, a diamond's in its middle half, a triangle's in the
+    /// middle half of its lower half, a rounded rectangle's clear of its
+    /// corners. Nothing for the rest.
     pub fn text_inset(&self, w: f64, h: f64) -> (f64, f64, f64, f64) {
         // 1 - cos 45°: where the ellipse's diagonals cross it.
         const ELLIPSE: f64 = 1.0 - std::f64::consts::FRAC_1_SQRT_2;
@@ -163,6 +164,12 @@ impl ShapeKind {
                 (x, y, x, y)
             }
             ShapeKind::Diamond => (w / 4.0, h / 4.0, w / 4.0, h / 4.0),
+            // l = x1 (w * adj / 200000), t = vc, r = x3 (x1 + w/2), b = b,
+            // at the default adj of 50000: the lower half's middle half,
+            // where LibreOffice wraps a triangle's text (the future
+            // delivery deck's "Department Fit/Gap" triangle, three lines
+            // in Impress and two across the whole base here).
+            ShapeKind::Triangle => (w / 4.0, h / 2.0, w / 4.0, 0.0),
             ShapeKind::RoundRect { radius } => {
                 // il = x1 * 29289 / 100000, x1 the corner's radius.
                 let i = radius.clamp(0.0, 0.5) * w.min(h) * ELLIPSE;
@@ -594,6 +601,13 @@ pub fn contains(kind: &ShapeKind, w: f64, h: f64, px: f64, py: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A triangle's text sits in the middle half of its lower half
+    /// (presetShapeDefinitions' `rect l="x1" t="vc" r="x3" b="b"`).
+    #[test]
+    fn a_triangles_text_sits_in_its_lower_middle() {
+        assert_eq!(ShapeKind::Triangle.text_inset(400.0, 100.0), (100.0, 50.0, 100.0, 0.0));
+    }
 
     #[test]
     fn colours_parse_and_print_as_drawingml_hex() {

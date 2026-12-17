@@ -1,0 +1,1 @@
+- Decks wraps a triangle's text in the preset's text rectangle, the middle half of its lower half, as PowerPoint and Impress do, rather than across the whole base. The future delivery deck's "Department Fit/Gap" triangle now breaks into three lines, like LibreOffice's, not two.
