@@ -77,7 +77,10 @@ an unchanged `main`):
    Mandelbrot's releases (`lifafa-v*`, `mandelbrot-v*`, from this repository
    too) never stay `latest`: their workflows run
    `tools/release/keep_suite_latest.sh`, which moves it back to the newest
-   `v*` release.
+   `v*` release. `.github/workflows/app-autorelease.yml` tags those two
+   every day at 09:17 UTC: Lifafa when `lifafa/` changed since its last tag,
+   Mandelbrot when its version was raised, each after its own CI passed
+   (`tools/release/app_release.py`).
 
 Merges arrive faster than a release takes (the lanes run for a while), so the
 workflow's concurrency group keeps one run going and one waiting: a burst of

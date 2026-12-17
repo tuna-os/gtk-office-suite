@@ -394,7 +394,7 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
     r_pr.push_attribute(("sz", sz.to_string().as_str()));
     if style.bold { r_pr.push_attribute(("b", "1")); } else if style.regular { r_pr.push_attribute(("b", "0")); }
     if style.italic { r_pr.push_attribute(("i", "1")); }
-    if style.underline { r_pr.push_attribute(("u", "sng")); }
+    if style.underline { r_pr.push_attribute(("u", "sng")); } else if style.no_underline { r_pr.push_attribute(("u", "none")); }
     if style.strikethrough { r_pr.push_attribute(("strike", "sngStrike")); }
     if style.caps { r_pr.push_attribute(("cap", "all")); } else if style.small_caps { r_pr.push_attribute(("cap", "small")); }
     // Character spacing, back onto the file's slide as the size is.

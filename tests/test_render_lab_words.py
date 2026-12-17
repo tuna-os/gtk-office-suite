@@ -28,6 +28,19 @@ class MatchWordsTest(unittest.TestCase):
 
         self.compare = compare
 
+    def test_detail_names_the_lost_line_and_its_missed_words(self):
+        ref = [word(t, 20 + 40 * i, 100, 0) for i, t in enumerate(("alpha", "bravo", "charlie"))]
+        ref += [word(t, 20 + 40 * i, 200, 1) for i, t in enumerate(("delta", "echo", "foxtrot"))]
+        ours = ref[3:]
+        detail = {}
+        found, _, lost = self.compare.match_words(ref, ours, detail=detail)
+        self.assertEqual((found, lost), (0.5, 1))
+        self.assertEqual(detail["missed_words"], ["alpha", "bravo", "charlie"])
+        self.assertEqual(
+            detail["lost_line_words"],
+            [[{"text": t, "found": False} for t in ("alpha", "bravo", "charlie")]],
+        )
+
     def test_one_missed_word_does_not_shift_every_later_repeat(self):
         # letters/font-sizes: "<n>pt text" on five lines, and OCR ran our
         # first line into one word. Its reference "text" must stay unpaired

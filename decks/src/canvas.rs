@@ -498,6 +498,8 @@ pub fn set_styled_text(
         return;
     }
     let mut buf = String::new();
+    // Each linked run's byte range, kept whole below.
+    let mut links: Vec<(u32, u32)> = Vec::new();
     for run in runs {
         let start = buf.len() as u32;
         buf.push_str(&run.text);
@@ -519,7 +521,9 @@ pub fn set_styled_text(
         // it underlines spaces: a PDF-converted dashboard's underlined
         // lone tab (a legend swatch's leftover) drew a rule an inch long
         // across its chart's bars.
-        if run.style.underline || run.style.link.is_some() {
+        // A link that says it has no underline (`u="none"`) is drawn
+        // without one, as Impress draws the status report's footer link.
+        if run.style.underline || (run.style.link.is_some() && !run.style.no_underline) {
             for (from, to) in untabbed_spans(&run.text) {
                 let mut a: pango::Attribute = pango::AttrInt::new_underline(pango::Underline::Single).into();
                 a.set_start_index(start + from as u32);
@@ -532,6 +536,7 @@ pub fn set_styled_text(
         // when it doesn't fit after the text before it.
         if run.style.link.is_some() {
             add(pango::AttrInt::new_allow_breaks(false).into());
+            links.push((start, end));
         }
         // The run's own typeface (pptx a:latin, theme fonts resolved; odp
         // fo:font-family). Without it every run took the master's font.
@@ -595,16 +600,49 @@ pub fn set_styled_text(
     hang_trailing_spaces(&attrs, &buf);
     layout.set_text(&buf);
     layout.set_attributes(Some(&attrs));
-    // A link longer than a whole line can't be kept whole: Impress breaks
-    // it a character at a time, where Pango would run it past the box.
-    // Let such a paragraph's links break as its other text does.
-    if layout.width() > 0 && layout.extents().1.width() > layout.width() {
+    // A link longer than a whole line can't be kept whole: Impress starts
+    // it on a line of its own and breaks it a character at a time, where
+    // the line is full, never at its hyphens or slashes; Pango would run
+    // it past the box. Such a link is kept whole a line's worth at a time,
+    // so the only places it can break are where Impress breaks it.
+    if layout.width() > 0 && !links.is_empty() && layout.extents().1.width() > layout.width() {
+        let chunks: Vec<(u32, u32)> = links.iter().flat_map(|&(s, e)| line_chunks(layout, &attrs, &buf, s, e)).collect();
         let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks);
+        for (s, e) in chunks {
+            let mut a: pango::Attribute = pango::AttrInt::new_allow_breaks(false).into();
+            a.set_start_index(s);
+            a.set_end_index(e);
+            attrs.insert(a);
+        }
         // The layout holds this very list, now edited, and keeps its lines
         // when handed a list equal to its own: clear it first.
         layout.set_attributes(None);
         layout.set_attributes(Some(&attrs));
     }
+}
+
+/// The byte ranges of `buf[start..end]`, a link, that each fill one line of
+/// `layout`'s width when the link starts a line and breaks a character at
+/// a time; the whole range when it fits on one line.
+fn line_chunks(layout: &pango::Layout, attrs: &pango::AttrList, buf: &str, start: u32, end: u32) -> Vec<(u32, u32)> {
+    let alone = pango::Layout::new(&layout.context());
+    alone.set_font_description(layout.font_description().as_ref());
+    alone.set_text(&buf[start as usize..end as usize]);
+    // The link's own attributes, moved to its text alone.
+    let own = pango::AttrList::new();
+    for mut a in attrs.attributes() {
+        if a.type_() == pango::AttrType::AllowBreaks || a.end_index() <= start || a.start_index() >= end {
+            continue;
+        }
+        a.set_start_index(a.start_index().max(start) - start);
+        a.set_end_index(a.end_index().min(end) - start);
+        own.insert(a);
+    }
+    alone.set_attributes(Some(&own));
+    alone.set_width(layout.width());
+    alone.set_wrap(pango::WrapMode::Char);
+    let starts: Vec<u32> = alone.lines_readonly().iter().map(|l| l.start_index() as u32).chain(std::iter::once(end - start)).collect();
+    starts.windows(2).filter(|w| w[1] > w[0]).map(|w| (start + w[0], start + w[1])).collect()
 }
 
 /// A superscript's or subscript's size, as a share of its run's
@@ -1021,6 +1059,9 @@ fn draw_chart_object(
             .iter()
             .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
             .collect();
+        // Hand-placed labels' offsets, fractions of the chart, in the
+        // drawing's units.
+        let label_offsets: Vec<Option<(f64, f64)>> = chart.label_offsets.iter().map(|o| o.map(|[x, y]| (x * w, y * h))).collect();
         let opts = suite_common::charts::Options {
             stacked: chart.stacked,
             labels: chart.labels,
@@ -1048,6 +1089,9 @@ fn draw_chart_object(
             legend_color: chart.legend_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
             legend_below: chart.legend_below,
             plot: chart.plot,
+            plot_outer: chart.plot_outer,
+            unlabelled: &chart.unlabelled,
+            label_offsets: &label_offsets,
         };
         suite_common::charts::draw_chart_with(cr, &categories, &series, chart.kind, w, h, &opts);
     } else {
@@ -1939,6 +1983,24 @@ mod underline_tests {
             .map(|a| (a.start_index(), a.end_index()))
             .collect();
         assert_eq!(underlined, [(2, 3), (4, 5)]);
+    }
+
+    /// A link is underlined unless it says it has no underline (`u="none"`).
+    #[test]
+    fn a_link_that_says_no_underline_is_drawn_without_one() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let link = |text: &str, no_underline: bool| Run {
+            text: text.into(),
+            style: RunStyle { link: Some("https://example.org".into()), no_underline, ..Default::default() },
+        };
+        super::set_styled_text(&layout, "ab", &[link("a", false), link("b", true)], 1.0);
+        let underlined: Vec<_> = layout.attributes().unwrap().attributes().iter()
+            .filter(|a| a.type_() == pango::AttrType::Underline)
+            .map(|a| (a.start_index(), a.end_index()))
+            .collect();
+        assert_eq!(underlined, [(0, 1)]);
     }
 }
 

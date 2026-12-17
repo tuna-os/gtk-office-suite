@@ -92,6 +92,7 @@ impl RunProps {
             bold: self.b.unwrap_or(false),
             italic: self.i.unwrap_or(false),
             underline: self.u.unwrap_or(false),
+            no_underline: self.u == Some(false),
             strikethrough: self.strike.unwrap_or(false),
             // Hundredths of a point to half-points, rounded: dividing
             // whole numbers dropped up to half a point, so a 19.84 pt run
