@@ -1343,6 +1343,7 @@ def decks(img):
     from pptx import Presentation
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
+    from pptx.enum.text import PP_ALIGN
     from pptx.oxml.ns import qn
     from pptx.util import Inches, Pt
 
@@ -1428,6 +1429,36 @@ def decks(img):
         r.text = words
         r.font.size = Pt(24)
     save(p, "line-spacing", "Three 24pt paragraphs wrapped over several lines at 90%, 100% and 150% line spacing")
+
+    # Exact line spacing (#1407): reduction of the "0%" value-axis label on
+    # slide 1 of the overpayment dashboard, which sits ~3pt off under exact
+    # (a:spcPts) spacing. Right-aligned 12pt labels in narrow boxes with a
+    # right margin (marR), spaced below and above the single line height,
+    # plus a wrapped two-line paragraph to show the gap between lines.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    cases = (("0%", 9), ("25%", 20), ("50%", 9), ("100%", 20))
+    for i, (label, pts) in enumerate(cases):
+        tf = s.shapes.add_textbox(Inches(0.6 + i * 1.6), Inches(1.5), Inches(1.2), Inches(0.8)).text_frame
+        fixed_box(tf)
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.RIGHT
+        para.line_spacing = Pt(pts)
+        para._p.get_or_add_pPr().set("marR", str(int(Inches(0.1))))
+        r = para.add_run()
+        r.text = label
+        r.font.size = Pt(12)
+    for i, pts in enumerate((9, 20)):
+        tf = s.shapes.add_textbox(Inches(0.6 + i * 3.2), Inches(3.5), Inches(1.2), Inches(1.6)).text_frame
+        fixed_box(tf)
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.RIGHT
+        para.line_spacing = Pt(pts)
+        para._p.get_or_add_pPr().set("marR", str(int(Inches(0.1))))
+        r = para.add_run()
+        r.text = "Two wrapped lines"
+        r.font.size = Pt(12)
+    save(p, "exact-line-spacing", "Four right-aligned 12pt labels (0%, 25%, 50%, 100%) at exact 9pt and 20pt line spacing with a 0.1in right margin, then two wrapped two-line paragraphs at exact 9pt and 20pt: first line sits at the exact line height, lines 9pt or 20pt apart")
 
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
