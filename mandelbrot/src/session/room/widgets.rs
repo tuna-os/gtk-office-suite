@@ -17,10 +17,9 @@ use matrix_sdk::{
 };
 use ruma::{
     api::client::state::get_state_events,
-    events::{StateEventType, SyncStateEvent, macros::EventContent},
+    events::{AnySyncStateEvent, StateEventType},
     serde::Raw,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 use tracing::{debug, error};
@@ -30,39 +29,6 @@ use crate::{APP_ID, prelude::*, session_list::SessionInfoExt, spawn, spawn_tokio
 
 /// The Matrix state event type for room widgets.
 pub(crate) const WIDGET_STATE_EVENT_TYPE: &str = "im.vector.modular.widgets";
-
-/// Content of an `im.vector.modular.widgets` state event.
-///
-/// Used as a marker type for registering typed Matrix SDK state event
-/// handlers; actual parsing is performed leniently on raw JSON so tombstoned
-/// (`{}`) and partially populated widget events never fail deserialization.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, EventContent)]
-#[ruma_event(type = "im.vector.modular.widgets", kind = State, state_key_type = String)]
-#[allow(dead_code, unexpected_cfgs)]
-pub(crate) struct ModularWidgetEventContent {
-    /// The template URL of the widget.
-    #[serde(default)]
-    pub(crate) url: Option<String>,
-    /// The widget type identifier (e.g. `m.custom`, `jitsi`).
-    #[serde(default, rename = "type")]
-    pub(crate) widget_type: Option<String>,
-    /// Human-readable display name of the widget.
-    #[serde(default)]
-    pub(crate) name: Option<String>,
-    /// Whether the client should wait for the webview load to complete before
-    /// considering the widget ready.
-    #[serde(default, rename = "waitForIframeLoad")]
-    pub(crate) wait_for_iframe_load: Option<bool>,
-    /// Arbitrary key-value data associated with the widget.
-    #[serde(default)]
-    pub(crate) data: Option<BTreeMap<String, Value>>,
-    /// Matrix user ID of the creator, if set.
-    #[serde(default, rename = "creatorUserId")]
-    pub(crate) creator_user_id: Option<String>,
-    /// Optional avatar MXC or HTTP URL for the widget.
-    #[serde(default)]
-    pub(crate) avatar_url: Option<String>,
-}
 
 /// Parsed specification of an active Matrix room widget.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,12 +47,6 @@ pub(crate) struct WidgetSpec {
     pub(crate) wait_for_iframe_load: bool,
     /// Custom `data` fields from the widget state event.
     pub(crate) data: BTreeMap<String, Value>,
-    /// Creator MXID if provided.
-    #[allow(dead_code)]
-    pub(crate) creator_user_id: Option<String>,
-    /// Optional widget avatar URL if provided.
-    #[allow(dead_code)]
-    pub(crate) avatar_url: Option<String>,
 }
 
 /// Outcome of parsing an `im.vector.modular.widgets` state event.
@@ -239,21 +199,6 @@ pub(crate) fn parse_widget_content(widget_id: &str, content: &Value) -> Option<W
         .and_then(Value::as_bool)
         .unwrap_or(true);
 
-    let creator_user_id = obj
-        .get("creatorUserId")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned);
-
-    let avatar_url = obj
-        .get("avatar_url")
-        .and_then(Value::as_str)
-        .or_else(|| data.get("avatar_url").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned);
-
     Some(WidgetSpec {
         id: widget_id.to_owned(),
         url: raw_url.to_owned(),
@@ -262,8 +207,6 @@ pub(crate) fn parse_widget_content(widget_id: &str, content: &Value) -> Option<W
         subtitle,
         wait_for_iframe_load,
         data,
-        creator_user_id,
-        avatar_url,
     })
 }
 
@@ -670,10 +613,16 @@ mod list_imp {
 
             if self.event_handler_guard.get().is_none() {
                 let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
-                let handle = matrix_room.add_event_handler(
-                    move |raw_event: Raw<SyncStateEvent<ModularWidgetEventContent>>| {
+                let handle =
+                    matrix_room.add_event_handler(move |raw_event: Raw<AnySyncStateEvent>| {
                         let obj_weak = obj_weak.clone();
                         async move {
+                            if !raw_event
+                                .get_field::<String>("type")
+                                .is_ok_and(|t| t.as_deref() == Some(WIDGET_STATE_EVENT_TYPE))
+                            {
+                                return;
+                            }
                             let Ok(value) = raw_event.deserialize_as::<Value>() else {
                                 return;
                             };
@@ -686,8 +635,7 @@ mod list_imp {
                                 });
                             });
                         }
-                    },
-                );
+                    });
 
                 let guard = matrix_room.client().event_handler_drop_guard(handle);
                 let _ = self.event_handler_guard.set(guard);
@@ -981,8 +929,6 @@ mod tests {
                     ("readOnly".to_owned(), json!(true)),
                     ("title".to_owned(), json!("Q4 Metrics")),
                 ]),
-                creator_user_id: Some("@alice:example.org".to_owned()),
-                avatar_url: Some("mxc://example.org/widget-icon".to_owned()),
             })
         );
     }
