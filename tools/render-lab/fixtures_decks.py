@@ -627,7 +627,7 @@ def decks(img):
     hole = chart._chartSpace.xpath(".//c:holeSize")[0]
     hole.set("val", "87")
     save(p, "chart-doughnut-thin-theme-colours",
-         "A thin doughnut ring (hole 87%): a 65% accent-colour arc from 12 o'clock clockwise, the other 35% a light grey, no labels or legend")
+         "A thin doughnut ring (hole 87%): a 65% accent-colour arc from 12 o'clock clockwise, the other 35% the theme's background-2 colour darkened 15%, no labels or legend")
 
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
