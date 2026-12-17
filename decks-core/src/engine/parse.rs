@@ -106,6 +106,10 @@ struct PendingShape {
     line_paras: Vec<usize>,
     /// For each run, the `a:r`/`a:fld` it came from.
     run_refs: Vec<Option<usize>>,
+    /// Per run: its own `a:schemeClr` carries modifiers (`lumMod`…), which
+    /// only the resolved style applies.
+    run_scheme_mod: Vec<bool>,
+    cur_scheme_mod: bool,
 }
 
 impl PendingShape {
@@ -174,6 +178,7 @@ impl PendingShape {
         self.pending_breaks = 0;
         self.runs.push(Run { text, style: self.cur_style.clone() });
         self.run_refs.push(self.runs_seen.checked_sub(1));
+        self.run_scheme_mod.push(self.cur_scheme_mod);
     }
 
     /// The runs styled as the file resolves them (inherited defaults under
@@ -196,7 +201,7 @@ impl PendingShape {
                     text: r.text.clone(),
                     style: RunStyle {
                         link: r.style.link.clone(),
-                        color: if r.style.link.is_some() { r.style.color.clone().or_else(|| style.color.clone()) } else { style.color.clone() },
+                        color: if r.style.link.is_some() && !self.run_scheme_mod.get(k).copied().unwrap_or(false) { r.style.color.clone().or_else(|| style.color.clone()) } else { style.color.clone() },
                         ..style.clone()
                     },
                 },
@@ -557,6 +562,8 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     runs_seen: 0,
                                     line_paras: Vec::new(),
                                     run_refs: Vec::new(),
+                                    run_scheme_mod: Vec::new(),
+                                    cur_scheme_mod: false,
                                 });
                             }
                             "p:pic" => {
@@ -685,6 +692,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             "a:rPr" => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.cur_style = parse_run_style(e);
+                                    shape.cur_scheme_mod = false;
                                     shape.note_break_look();
                                 }
                                 in_rpr = true;
@@ -692,6 +700,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             "a:schemeClr" if in_rpr => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     note_scheme_run_colour(&mut shape.cur_style, e, &slide_theme);
+                                    shape.cur_scheme_mod = true;
                                 }
                             }
                             "a:hlinkClick" if in_rpr => {
@@ -731,6 +740,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             "a:rPr" => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.cur_style = parse_run_style(e);
+                                    shape.cur_scheme_mod = false;
                                     shape.note_break_look();
                                 }
                             }

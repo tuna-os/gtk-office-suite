@@ -171,3 +171,15 @@ fn a_link_run_takes_the_theme_hyperlink_colour_unless_it_names_its_own() {
     assert_ne!(hlink, Some("4472c4".into()));
     assert_eq!(by("plain").1, None);
 }
+
+/// A link whose own `schemeClr` carries a modifier keeps the modified
+/// colour, not the bare theme slot nor the hyperlink colour.
+#[test]
+fn a_link_run_keeps_its_modified_scheme_colour() {
+    let link = r#"<a:hlinkClick r:id="rId9"/>"#;
+    let got = run_colours(&format!(
+        r#"<a:r><a:rPr><a:solidFill><a:schemeClr val="accent1"><a:lumMod val="50000"/></a:schemeClr></a:solidFill>{link}</a:rPr><a:t>dark</a:t></a:r>"#
+    ));
+    let c = got[0].1.clone();
+    assert!(c.is_some() && c != Some("4472c4".into()), "modifier lost: {got:?}");
+}
