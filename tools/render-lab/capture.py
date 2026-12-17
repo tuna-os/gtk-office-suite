@@ -347,12 +347,13 @@ def app_argv(app, doc):
 # (#2829): scored as one continuous grid against Calc's first page it can
 # only be red, so it is compared page for page, which is what it tests.
 PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
-# #2765: the real Tables documents stay on the single used-range image. A
-# trial that dumped them page by page scored 14 of 30 worse, because the page
-# model's row heights and column splits do not yet match Calc's. Set to a
-# "tables/real-" prefix to retry once they do.
-PAGED_DUMP_PREFIX = None
-PAGED_DUMP_SKIP = set()
+# #2765: real documents whose paged dump scored no worse in the trial; remove
+# an entry if the render comment shows it regressed.
+PAGED_DUMP |= {
+    "tables/real-hmt-annual-report-and-accounts-core-tables-2025",
+    "tables/real-ukhsa-government-procurement-card-gpc-transactio",
+    "tables/real-insolvency-service-transactions-april-2026",
+}
 
 
 def tier_a(app, doc, dest, env, paged=False):
@@ -531,11 +532,7 @@ def main():
         os.makedirs(dest, exist_ok=True)
         res = []
         key = fx["app"] + "/" + fx["feature"]
-        paged = key in PAGED_DUMP or bool(
-            PAGED_DUMP_PREFIX
-            and key.startswith(PAGED_DUMP_PREFIX)
-            and key not in PAGED_DUMP_SKIP
-        )
+        paged = key in PAGED_DUMP
         if "A" in tiers:
             res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
         if "B" in tiers:
