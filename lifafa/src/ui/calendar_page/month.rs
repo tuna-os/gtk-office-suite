@@ -15,9 +15,35 @@ use super::paint::{self, Font, Theme};
 use crate::calendar::model::Occ;
 use crate::calendar::time::{day_start, local_day, local_unix, local_wall};
 
-const DAY_NUMBER_H: f64 = 26.0;
-const LANE: f64 = 20.0;
-const WEEKDAYS_H: f64 = 28.0;
+const DAY_FONT: Font = Font::new(0.88).bold().tabular();
+const EVENT_FONT: Font = Font::new(0.8);
+const WEEKDAY_FONT: Font = Font::new(0.85).bold();
+
+#[derive(Clone, Copy)]
+struct MonthRows {
+    day_height: f64,
+    lane_height: f64,
+}
+
+impl MonthRows {
+    fn measure(area: &gtk::DrawingArea) -> Self {
+        let day = paint::measure(area, "28", DAY_FONT).1;
+        let event = paint::measure(area, "Ag", EVENT_FONT.bold()).1
+            .max(paint::measure(area, "Ag", EVENT_FONT).1);
+        Self {
+            day_height: (day + 10.0).max(26.0),
+            lane_height: (event + 4.0).max(20.0),
+        }
+    }
+
+    fn lane_top(self, lane: usize) -> f64 {
+        self.day_height + lane as f64 * self.lane_height
+    }
+
+    fn lanes(self, cell_height: f64) -> usize {
+        ((cell_height - self.day_height - 2.0) / self.lane_height).floor() as usize
+    }
+}
 
 #[derive(Debug, Clone)]
 struct Item {
@@ -39,6 +65,10 @@ enum Drag {
 
 struct Month {
     ctx: Shared,
+    rows: MonthRows,
+    // Use the painted bounds for picking, including on short weeks.
+    numbers: Vec<cairo::Rectangle>,
+    overflow: Vec<cairo::Rectangle>,
     month: NaiveDate,
     first: NaiveDate,
     weeks: usize,
@@ -75,10 +105,6 @@ impl Month {
 
     fn day_at(&self, week: usize, col: usize) -> NaiveDate {
         self.first + Duration::days((week * 7 + col) as i64)
-    }
-
-    fn lanes(&self, cell_h: f64) -> usize {
-        (((cell_h - DAY_NUMBER_H - 2.0) / LANE).floor().max(1.0)) as usize
     }
 
     /// Place every occurrence in its weeks: bars first, in the first lane
@@ -137,20 +163,16 @@ impl Month {
     fn item_rect(&self, it: &Item, w: f64, h: f64) -> (f64, f64, f64, f64) {
         let (cw, ch) = self.cell(w, h);
         let x = self.left() + it.first as f64 * cw + 3.0;
-        let y = it.week as f64 * ch + DAY_NUMBER_H + it.lane as f64 * LANE;
+        let y = it.week as f64 * ch + self.rows.lane_top(it.lane);
         let width = (it.last - it.first + 1) as f64 * cw - 6.0;
-        (x, y, width, LANE - 2.0)
+        (x, y, width, self.rows.lane_height - 2.0)
     }
 
     /// Whether an item fits its cells, or goes into "N more".
     fn shown(&self, it: &Item, ch: f64) -> bool {
-        let lanes = self.lanes(ch);
+        let lanes = self.rows.lanes(ch);
         let crowded = (it.first..=it.last).any(|c| {
-            self.items
-                .iter()
-                .filter(|o| o.week == it.week && o.first <= c && o.last >= c)
-                .count()
-                > lanes
+            self.items.iter().any(|o| o.week == it.week && o.first <= c && o.last >= c && o.lane >= lanes)
         });
         if crowded {
             it.lane + 1 < lanes
@@ -159,33 +181,66 @@ impl Month {
         }
     }
 
-    fn draw_head(&self, area: &gtk::DrawingArea, cr: &cairo::Context, w: f64) {
+    fn more_at(&self, x: f64, y: f64) -> bool {
+        self.overflow.iter().any(|r| {
+            x >= r.x() && x < r.x() + r.width() && y >= r.y() && y < r.y() + r.height()
+        })
+    }
+
+    fn draw_head(&self, area: &gtk::DrawingArea, cr: &cairo::Context, w: f64, h: f64) {
         let theme = Theme::of(area);
         let (cw, _) = self.cell(w, 1.0);
+        let mut height = 28;
         for c in 0..7 {
             let day = self.day_at(0, c);
             let name = weekday_short(day);
+            let text_h = paint::measure(area, &name, WEEKDAY_FONT).1;
+            height = height.max(text_h as i32 + 10);
             paint::centred(
                 cr,
                 area,
                 &name,
                 self.left() + c as f64 * cw + cw / 2.0,
-                6.0,
-                Font::new(0.85).bold(),
+                (h - text_h) / 2.0,
+                WEEKDAY_FONT,
                 theme.dim,
             );
         }
+        // CSS and font scaling can change while the calendar is open.
+        // Request the new allocation outside the draw callback.
+        if area.content_height() != height {
+            let head = area.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(head) = head.upgrade() {
+                    head.set_content_height(height);
+                }
+            });
+        }
         theme.line.set(cr);
-        cr.rectangle(0.0, WEEKDAYS_H - 1.0, w, 1.0);
+        cr.rectangle(0.0, h - 1.0, w, 1.0);
         let _ = cr.fill();
     }
 
-    fn draw(&self, area: &gtk::DrawingArea, cr: &cairo::Context, w: f64, h: f64) {
+    fn draw(&mut self, area: &gtk::DrawingArea, cr: &cairo::Context, w: f64, h: f64) {
+        self.rows = MonthRows::measure(area);
         let ctx = self.ctx.borrow();
         let theme = Theme::of(area);
         let (cw, ch) = self.cell(w, h);
+        let lanes = self.rows.lanes(ch);
         let today = chrono::Local::now().date_naive();
         let left = self.left();
+        self.numbers.clear();
+        let mut font = DAY_FONT;
+        let mut pad = 6.0;
+        if lanes == 0 {
+            // Leave space under the date for a count on a narrow day.
+            let (dw, dh) = paint::measure(area, "28", font);
+            let label = paint::measure(area, " +99", EVENT_FONT).0;
+            if cw < dw + label + 24.0 {
+                pad = 2.0;
+                font.scale *= ((cw - 12.0) / dw).min(ch * 0.56 / dh).clamp(0.4, 1.0);
+            }
+        }
         for week in 0..self.weeks {
             for c in 0..7 {
                 let day = self.day_at(week, c);
@@ -197,8 +252,10 @@ impl Month {
                     cr.rectangle(x, y, cw, ch);
                     let _ = cr.fill();
                 }
-                let font = Font::new(0.88).bold().tabular();
-                let mut num = if day.day() == 1 {
+                let _ = cr.save();
+                cr.rectangle(x, y, cw, ch);
+                cr.clip();
+                let mut num = if day.day() == 1 && lanes > 0 {
                     format!("{} {}", super::ctx::fmt(day, "%b"), day.day())
                 } else {
                     day.day().to_string()
@@ -210,15 +267,17 @@ impl Month {
                 }
                 let (nw, nh) = paint::measure(area, &num, font);
                 let nx = x + 8.0;
+                self.numbers.push(cairo::Rectangle::new(x + 3.0, y + pad - 2.0, nw + 10.0, nh + 4.0));
                 if day == today {
-                    paint::rounded(cr, nx - 5.0, y + 4.0, nw + 10.0, nh + 4.0, (nh + 4.0) / 2.0);
+                    paint::rounded(cr, nx - 5.0, y + pad - 2.0, nw + 10.0, nh + 4.0, (nh + 4.0) / 2.0);
                     theme.accent.set(cr);
                     let _ = cr.fill();
-                    paint::text(cr, area, &num, nx, y + 6.0, None, font, theme.accent_fg);
+                    paint::text(cr, area, &num, nx, y + pad, None, font, theme.accent_fg);
                 } else {
                     let tone = if other { theme.faint } else { theme.fg };
-                    paint::text(cr, area, &num, nx, y + 6.0, None, font, tone);
+                    paint::text(cr, area, &num, nx, y + pad, None, font, tone);
                 }
+                let _ = cr.restore();
             }
             if ctx.week_numbers {
                 let label = week_number(self.day_at(week, 0)).to_string();
@@ -245,9 +304,14 @@ impl Month {
             let occ = &self.occs[it.occ];
             let (x, y, iw, ih) = self.item_rect(it, w, h);
             let faded = moving.is_some_and(|(m, _)| m == idx);
+            let _ = cr.save();
+            cr.rectangle(x, y, iw.max(0.0), ih);
+            cr.clip();
             self.paint_item(area, cr, &ctx, &theme, occ, it, (x, y, iw, ih), faded);
+            let _ = cr.restore();
         }
         // "N more" where a day holds more than its cell shows.
+        self.overflow.clear();
         for week in 0..self.weeks {
             for c in 0..7 {
                 let hidden = self
@@ -256,12 +320,45 @@ impl Month {
                     .filter(|it| it.week == week && it.first <= c && it.last >= c && !self.shown(it, ch))
                     .count();
                 if hidden > 0 {
-                    let lanes = self.lanes(ch);
-                    let y = week as f64 * ch + DAY_NUMBER_H + (lanes - 1) as f64 * LANE + 2.0;
-                    let text = crate::i18n::ni18n_f("{n} more", "{n} more", hidden as u32, &[("n", &hidden.to_string())]);
-                    paint::text(cr, area, &text, left + c as f64 * cw + 8.0, y, Some(cw - 12.0), Font::new(0.78).bold(), theme.dim);
+                    let x = left + c as f64 * cw;
+                    let y = week as f64 * ch;
+                    let mut text = crate::i18n::ni18n_f(
+                        "{n} more", "{n} more", hidden as u32, &[("n", &hidden.to_string())],
+                    );
+                    let mut font = Font::new(0.78).bold();
+                    let (tw, th) = paint::measure(area, &text, font);
+                    let (dx, dy) = if lanes > 0 {
+                        (4.0, self.rows.lane_top(lanes - 1))
+                    } else {
+                        let number = self.numbers[week * 7 + c];
+                        if number.width() + tw + 14.0 <= cw {
+                            (number.width() + 6.0, 4.0)
+                        } else {
+                            // On a narrow day, put a short count below the
+                            // date, keeping both digits of the date visible.
+                            (4.0, number.height() + pad - 3.0)
+                        }
+                    };
+                    let width = (cw - dx - 2.0).max(1.0);
+                    let height = (ch - dy - 1.0).min(th + 4.0).max(1.0);
+                    if tw + 4.0 > width || th > height {
+                        text = format!("+{hidden}");
+                        let (sw, sh) = paint::measure(area, &text, font);
+                        font.scale *= ((width - 4.0) / sw).min(height / sh).clamp(0.4, 1.0);
+                    }
+                    let top = y + dy;
+                    let target = (paint::measure(area, &text, font).0 + 8.0).min(width);
+                    self.overflow.push(cairo::Rectangle::new(x + dx, top, target, height));
+                    let _ = cr.save();
+                    cr.rectangle(x + dx, top, width, height);
+                    cr.clip();
+                    paint::text(cr, area, &text, x + dx + 2.0, top, Some(width - 2.0), font, theme.dim);
+                    let _ = cr.restore();
                 }
             }
+        }
+        if lanes == 0 {
+            return;
         }
         // Where a drag would put it.
         if let Some((idx, days)) = moving {
@@ -281,11 +378,10 @@ impl Month {
                     lane: 0,
                     bar: it.bar,
                 };
-                let (x, _, iw, ih) = self.item_rect(&ghost, w, h);
-                let y = week as f64 * ch + DAY_NUMBER_H;
+                let (x, y, iw, ih) = self.item_rect(&ghost, w, h);
                 let colors = theme.event(ctx.color(occ), true, false);
                 paint::event_box(cr, &colors, x, y, iw, ih, false, false);
-                paint::text(cr, area, &occ.comp.summary, x + 6.0, y + 1.0, Some(iw - 10.0), Font::new(0.8).bold(), colors.text);
+                paint::text(cr, area, &occ.comp.summary, x + 6.0, y + 1.0, Some(iw - 10.0), EVENT_FONT.bold(), colors.text);
             }
         }
         if let Some(Drag::Create { from, to }) = &self.drag {
@@ -297,8 +393,8 @@ impl Month {
                 if (0..(self.weeks * 7) as i64).contains(&i) {
                     let (week, col) = (i as usize / 7, i as usize % 7);
                     let x = left + col as f64 * cw + 3.0;
-                    let y = week as f64 * ch + DAY_NUMBER_H;
-                    paint::event_box(cr, &colors, x, y, cw - 6.0, LANE - 2.0, false, false);
+                    let y = week as f64 * ch + self.rows.day_height;
+                    paint::event_box(cr, &colors, x, y, cw - 6.0, self.rows.lane_height - 2.0, false, false);
                 }
                 d += Duration::days(1);
             }
@@ -320,14 +416,16 @@ impl Month {
         let standing = ctx.standing(occ);
         let selected = ctx.is_selected(occ);
         let base = ctx.color(occ);
-        let colors = theme.event(base, selected, standing.faded() || faded);
+        let past = ctx.past(occ);
+        let colors = theme.event(base, selected, standing.faded() || past || faded);
         let mut title = occ.comp.summary.clone();
         if title.is_empty() {
             title = crate::i18n::i18n("Untitled");
         }
-        let font = Font::new(0.8).bold().strike(standing.struck());
+        let font = EVENT_FONT.bold().strike(standing.struck());
         let (_, th) = paint::measure(area, "Ag", font);
         let ty = y + (h - th) / 2.0;
+        let task = ctx.task(occ);
         if it.bar {
             paint::event_box(cr, &colors, x, y, w, h, standing.hatched(), false);
             let mut text = title;
@@ -337,7 +435,13 @@ impl Month {
             if !occ.all_day {
                 text = format!("{} {text}", crate::datefmt::time(occ.start));
             }
-            paint::text(cr, area, &text, x + 6.0, ty, Some(w - 10.0), font, colors.text);
+            let mut lead = 6.0;
+            if let Some(t) = task {
+                let color = super::grid_draw::check_color(t, &colors, selected);
+                paint::check(cr, x + 4.0 + paint::CHECK_R, y + h / 2.0, paint::CHECK_R, color, t.done);
+                lead = super::ctx::CHECK_ROOM;
+            }
+            paint::text(cr, area, &text, x + lead, ty, Some(w - lead - 4.0), font, colors.text);
             return;
         }
         if selected {
@@ -345,19 +449,26 @@ impl Month {
             base.set(cr);
             let _ = cr.fill();
         }
-        let dot_color = if selected { colors.text } else { base.with_alpha(if faded { 0.5 } else { 1.0 }) };
-        paint::dot(cr, x + 7.0, y + h / 2.0, 3.5, dot_color);
+        let dot_color = if selected { colors.text } else { base.with_alpha(if past || faded { 0.5 } else { 1.0 }) };
+        match task {
+            Some(t) => {
+                let color = super::grid_draw::check_color(t, &colors, selected);
+                let color = if selected || t.late { color } else { dot_color.with_alpha(colors.edge.a) };
+                paint::check(cr, x + 7.0, y + h / 2.0, paint::CHECK_R - 1.0, color, t.done);
+            }
+            None => paint::dot(cr, x + 7.0, y + h / 2.0, 3.5, dot_color),
+        }
         let time = crate::datefmt::time(occ.start);
         let tfont = Font::new(0.75).tabular();
         let (tw, _) = paint::measure(area, &time, tfont);
-        let title_color = if selected { colors.text } else { theme.fg.with_alpha(if standing.faded() || faded { 0.5 } else { 1.0 }) };
+        let title_color = if selected { colors.text } else { theme.fg.with_alpha(if standing.faded() || past || faded { 0.5 } else { 1.0 }) };
         let time_color = if selected { colors.sub } else { theme.dim };
         let room = w - 16.0;
         if room > tw + 40.0 {
-            paint::text(cr, area, &title, x + 15.0, ty, Some(room - tw - 6.0), Font::new(0.8).strike(standing.struck()), title_color);
+            paint::text(cr, area, &title, x + 15.0, ty, Some(room - tw - 6.0), EVENT_FONT.strike(standing.struck()), title_color);
             paint::text(cr, area, &time, x + w - tw - 4.0, ty + 0.5, None, tfont, time_color);
         } else {
-            paint::text(cr, area, &title, x + 15.0, ty, Some(room), Font::new(0.8), title_color);
+            paint::text(cr, area, &title, x + 15.0, ty, Some(room), EVENT_FONT, title_color);
         }
         if standing.hatched() && !selected {
             paint::hatch(cr, x, y, w, h, base.with_alpha(0.14));
@@ -367,8 +478,12 @@ impl Month {
 
 impl MonthGrid {
     pub(crate) fn new(ctx: Shared) -> MonthGrid {
+        let body = gtk::DrawingArea::new();
         let model = Rc::new(RefCell::new(Month {
             ctx,
+            rows: MonthRows::measure(&body),
+            numbers: Vec::new(),
+            overflow: Vec::new(),
             month: chrono::Local::now().date_naive(),
             first: chrono::Local::now().date_naive(),
             weeks: 6,
@@ -380,8 +495,7 @@ impl MonthGrid {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.add_css_class("calendar-month");
         let head = gtk::DrawingArea::new();
-        head.set_content_height(WEEKDAYS_H as i32);
-        let body = gtk::DrawingArea::new();
+        head.set_content_height(28);
         body.set_vexpand(true);
         root.append(&head);
         root.append(&body);
@@ -394,11 +508,22 @@ impl MonthGrid {
         };
         let m = grid.model.clone();
         grid.head
-            .set_draw_func(move |a, cr, w, _| m.borrow().draw_head(a, cr, f64::from(w)));
+            .set_draw_func(move |a, cr, w, h| m.borrow().draw_head(a, cr, f64::from(w), f64::from(h)));
         let m = grid.model.clone();
         grid.body
-            .set_draw_func(move |a, cr, w, h| m.borrow().draw(a, cr, f64::from(w), f64::from(h)));
+            .set_draw_func(move |a, cr, w, h| m.borrow_mut().draw(a, cr, f64::from(w), f64::from(h)));
         grid.connect_gestures();
+        // Events fade as they end when past ones are dimmed.
+        let body = grid.body.downgrade();
+        glib::timeout_add_seconds_local(30, move || match body.upgrade() {
+            Some(b) => {
+                if b.is_mapped() {
+                    b.queue_draw();
+                }
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
         grid
     }
 
@@ -422,6 +547,8 @@ impl MonthGrid {
             m.weeks = weeks;
             m.occs = occs;
             m.drag = None;
+            m.numbers.clear();
+            m.overflow.clear();
             m.layout();
         }
         self.redraw();
@@ -454,11 +581,13 @@ impl MonthGrid {
             x >= ix && x <= ix + iw && y >= iy && y <= iy + ih
         });
         // The "N more" line, and the day number.
-        let in_cell = y - week as f64 * ch;
-        let lanes = m.lanes(ch);
-        let more = item.is_none() && in_cell >= DAY_NUMBER_H + (lanes - 1) as f64 * LANE;
-        let number = in_cell < DAY_NUMBER_H && x - m.left() - col as f64 * cw < 40.0;
-        (day, item, more || number)
+        // A single digit paints narrower than a fingertip, so the date
+        // takes at least 32 px; a count beside it still wins the overlap.
+        let number = m.numbers.get(week * 7 + col).is_some_and(|r| {
+            let width = r.width().max(32.0);
+            x >= r.x() && x < r.x() + width && y >= r.y() && y < r.y() + r.height()
+        });
+        (day, item, m.more_at(x, y) || number)
     }
 
     fn more_or_number(&self, day: NaiveDate, x: f64, y: f64) {
@@ -467,10 +596,10 @@ impl MonthGrid {
         let (cw, ch) = m.cell(w, h);
         let week = ((y / ch).floor().max(0.0) as usize).min(m.weeks.saturating_sub(1));
         let col = (((x - m.left()) / cw).floor().max(0.0) as usize).min(6);
-        let in_cell = y - week as f64 * ch;
+        let number = !m.more_at(x, y);
         let ctx = m.ctx.clone();
         drop(m);
-        if in_cell < DAY_NUMBER_H {
+        if number {
             ctx.borrow().emit(Act::Show(day, Some(crate::calendar::prefs::View::Day)));
         } else {
             let m = self.model.borrow();
@@ -537,13 +666,19 @@ impl MonthGrid {
                 Some(Drag::Pending { .. }) if this.double.replace(false) => {}
                 Some(Drag::Pending { x, y, on }) => match on {
                     Some(item) => {
-                        let (key, anchor) = {
+                        let (key, anchor, tick) = {
                             let m = this.model.borrow();
                             let (w, h) = (f64::from(this.body.width()), f64::from(this.body.height()));
                             let (ix, iy, iw, ih) = m.item_rect(&m.items[item], w, h);
-                            (m.occs[m.items[item].occ].key.clone(), Anchor::new(&this.body, ix, iy, iw, ih))
+                            let occ = &m.occs[m.items[item].occ];
+                            let tick = m.ctx.borrow().on_check(occ, x - ix);
+                            (occ.key.clone(), Anchor::new(&this.body, ix, iy, iw, ih), tick)
                         };
-                        this.emit(Act::Select(Some(key), Some(anchor)));
+                        if tick {
+                            this.emit(Act::Tick(key));
+                        } else {
+                            this.emit(Act::Select(Some(key), Some(anchor)));
+                        }
                     }
                     None => {
                         let (day, _, special) = this.hit(x, y);
@@ -666,5 +801,57 @@ impl MonthGrid {
             glib::Propagation::Stop
         });
         self.body.add_controller(scroll);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn month_text_fits_at_desktop_font_scales() {
+        gtk::init().expect("a display");
+        let area = gtk::DrawingArea::new();
+        let settings = area.settings();
+        for dpi in [96, 120, 144, 192] {
+            settings.set_gtk_xft_dpi(dpi * 1024);
+            let sample = "予定 12:00 PM";
+            let native = area.create_pango_layout(Some(sample)).pixel_size();
+            let measured = paint::measure(&area, sample, Font::new(1.0));
+            assert_eq!(measured, (f64::from(native.0), f64::from(native.1)), "{dpi} DPI");
+            let rows = MonthRows::measure(&area);
+            assert!(rows.day_height >= 8.0 + paint::measure(&area, "27", Font::new(0.88).bold()).1);
+            assert!(rows.lane_height >= 2.0 + paint::measure(&area, sample, Font::new(0.8)).1);
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn empty_cells_have_no_overflow_target() {
+        gtk::init().expect("a display");
+        let grid = MonthGrid::new(Rc::new(RefCell::new(super::super::ctx::Ctx {
+            colors: Default::default(),
+            writable: Default::default(),
+            selected: None,
+            week_start: Weekday::Sun,
+            week_numbers: false,
+            work: (8, 18),
+            dim_past: false,
+            me: Vec::new(),
+            tasks: Default::default(),
+            act: Rc::new(|_| {}),
+        })));
+        for width in [700, 360] {
+            grid.body.allocate(width, 210, -1, None);
+            let image = cairo::ImageSurface::create(cairo::Format::ARgb32, width, 210).unwrap();
+            let cr = cairo::Context::new(&image).unwrap();
+            grid.model.borrow_mut().draw(&grid.body, &cr, f64::from(width), 210.0);
+            let m = grid.model.borrow();
+            let (cw, ch) = m.cell(f64::from(width), 210.0);
+            assert_eq!(m.rows.lanes(ch), 0);
+            assert!(!grid.hit(cw * 0.75, ch * 0.75).2);
+            assert!(grid.hit(12.0, 10.0).2);
+        }
     }
 }

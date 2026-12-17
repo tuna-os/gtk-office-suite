@@ -1,40 +1,12 @@
 //! The cache's schema and its upgrades, pinned: the tables and indexes a
 //! database ends up with, and what each version gate drops or rewrites.
 
-use std::path::PathBuf;
-
 use rusqlite::Connection;
 
 use super::at_rest::Protection;
+use super::test_util::TempDb;
 use super::{Cache, SCHEMA};
 use crate::config::golden::assert_golden;
-
-/// A database file of its own in the temp dir, removed (with its WAL
-/// sidecars) when dropped.
-struct TempDb(PathBuf);
-
-impl TempDb {
-    fn new(name: &str) -> TempDb {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        TempDb(std::env::temp_dir().join(format!(
-            "hylki-schema-{name}-{}-{nanos}.db",
-            std::process::id()
-        )))
-    }
-}
-
-impl Drop for TempDb {
-    fn drop(&mut self) {
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let mut path = self.0.as_os_str().to_os_string();
-            path.push(suffix);
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
 
 /// The user version, then every table and index with its SQL, by name.
 fn dump(conn: &Connection) -> String {
@@ -70,6 +42,63 @@ fn a_new_database_gets_the_whole_schema() {
     assert_golden("cache/testdata/schema-new.txt", &fresh);
     // The demo's in-memory cache runs the same schema.
     assert_eq!(dump(&Cache::in_memory().unwrap().conn), fresh);
+}
+
+#[test]
+fn startup_keeps_preview_separators_and_drops_mime_noise() {
+    let db = TempDb::new("previews");
+    {
+        let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+        cache.conn.execute_batch(FIXTURE).unwrap();
+        cache
+            .conn
+            .execute_batch(
+                "UPDATE messages SET preview = CASE uid
+                WHEN 1 THEN '------=_part Content-Type: text/plain'
+                WHEN 2 THEN '-------- お知らせ'
+                WHEN 4 THEN '-- Regards'
+                WHEN 5 THEN '-----'
+                ELSE preview END",
+            )
+            .unwrap();
+    }
+
+    let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+    let rows = cache.load_messages(1, "INBOX", 1);
+    let preview = |uid| rows.iter().find(|m| m.uid == uid).unwrap().preview.as_str();
+    assert_eq!(preview(2), "-------- お知らせ");
+    assert_eq!(preview(4), "-- Regards");
+    assert_eq!(preview(5), "-----");
+    assert_eq!(preview(1), "");
+    assert_eq!(preview(3), "");
+}
+
+#[test]
+fn startup_only_clears_dash_prefixes_with_mime_evidence() {
+    let db = TempDb::new("dash-prefix");
+    {
+        let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+        cache.conn.execute_batch(FIXTURE).unwrap();
+        cache
+            .conn
+            .execute_batch(
+                "UPDATE messages SET preview = CASE uid
+                 WHEN 1 THEN '--------お知らせ'
+                 WHEN 2 THEN '--署名'
+                 WHEN 3 THEN '--news-- About Content-Type: text/html'
+                 WHEN 4 THEN '--b2=_cipkABCD'
+                 ELSE '--part Content-Type: text/html' END",
+            )
+            .unwrap();
+    }
+    let cache = Cache::open_at(&db.0, Protection::Plain).unwrap();
+    let rows = cache.load_messages(1, "INBOX", 1);
+    let preview = |uid| rows.iter().find(|m| m.uid == uid).unwrap().preview.as_str();
+    assert_eq!(preview(1), "--------お知らせ");
+    assert_eq!(preview(2), "--署名");
+    assert_eq!(preview(3), "--news-- About Content-Type: text/html");
+    assert_eq!(preview(4), "");
+    assert_eq!(preview(5), "");
 }
 
 /// The three tables as layout v6 created them, before the columns that

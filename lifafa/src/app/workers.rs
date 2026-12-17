@@ -1,24 +1,27 @@
-//! The mail workers: one per account, and their events turned into AppMsg.
+//! The mail workers: one per account.
 
 use adw::prelude::*;
 use crate::relm::prelude::*;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::{AccountConfig, Protocol};
+use crate::i18n::i18n;
 use crate::models::FolderKind;
 use crate::ui::message_list::MessageListInput;
 use crate::ui::message_view::MessageViewInput;
 use crate::ui::notifications::NotifyInput;
 use crate::ui::sidebar::SidebarInput;
-use crate::worker::{self, MailRequest, WorkerEvent};
+use crate::worker::{self, MailRequest};
 
 use super::demo::demo_mode;
 use super::model::AppModel;
 use super::msg::AppMsg;
 use super::sidebar::set_sidebar_header_compact;
 use super::sidebar_peek::SIDEBAR_RAIL_WIDTH;
+use super::worker_events::map_event;
 use super::AppModelWidgets;
 
+<<<<<<< ours
 fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
     match event {
         WorkerEvent::AttachmentsScanned {
@@ -318,6 +321,8 @@ fn map_event(account_id: u32, event: WorkerEvent) -> AppMsg {
     }
 }
 
+=======
+>>>>>>> theirs
 /// A Refresh button's two faces: the icon, and the spinner shown while
 /// any account is busy.
 fn fill_refresh_faces(stack: &gtk::Stack, spinner: &gtk::Spinner) {
@@ -423,6 +428,11 @@ impl AppModel {
         let Some(worker) = self.workers.get(&account_id) else {
             return;
         };
+        // One message's body is asked for by something the user did: a
+        // passphrase prompt cancelled before may be asked again (#792).
+        if matches!(req, MailRequest::LoadBody { .. }) {
+            crate::mail::pgp::new_open();
+        }
         let taken = match &req {
             MailRequest::MoveMessage { path, uid, dest }
             | MailRequest::MarkSpam { path, uid, dest }
@@ -453,8 +463,11 @@ impl AppModel {
 
     /// Before anything reads the cache on disk: an account removed since the
     /// last start has moved the ones after it up a place, and their cached
-    /// mail has to move with them (see `Cache::claim_accounts`).
-    fn claim_cached_accounts(&self) {
+    /// mail has to move with them (see `Cache::claim_accounts`). Unmatched,
+    /// an account would read the mail of the one that held its place, so
+    /// the cache stays shut, the app's connection included, until a later
+    /// claim succeeds.
+    fn claim_cached_accounts(&mut self) {
         if self.config.is_empty() {
             return;
         }
@@ -464,9 +477,21 @@ impl AppModel {
             .enumerate()
             .map(|(i, a)| (i as u32 + 1, a.email.clone()))
             .collect();
-        if let Err(e) = crate::cache::Cache::open().and_then(|cache| cache.claim_accounts(&owners))
-        {
-            tracing::warn!("cache: could not match the cached mail to the accounts: {e}");
+        let Some(cache) = self.cache.take().or_else(|| {
+            crate::cache::Cache::open_to_claim()
+                .map_err(|e| tracing::warn!("cache unavailable to match to the accounts: {e}"))
+                .ok()
+        }) else {
+            return;
+        };
+        match cache.claim_for(&owners) {
+            Ok(()) => self.cache = Some(cache),
+            Err(e) => {
+                tracing::error!("cache: could not match the cached mail to the accounts: {e}");
+                self.notice_error(i18n(
+                    "Cached mail is not shown: it could not be matched to the accounts",
+                ));
+            }
         }
     }
 
@@ -571,6 +596,8 @@ impl AppModel {
     /// account is configured).
     fn spawn_workers(&mut self, sender: &ComponentSender<Self>) {
         self.workers.clear();
+        // What the workers dropped here have yet to say goes unheard.
+        self.worker_generation += 1;
         // Account ids can shift with the accounts changed: what is left of a
         // sweeping change is not sent on to whoever holds its id now.
         self.drop_sweeps();
@@ -585,8 +612,8 @@ impl AppModel {
         if self.config.is_empty() {
             if demo_mode() {
                 for account_id in [1, 2, 3] {
-                    self.workers
-                        .insert(account_id, Self::spawn_worker(account_id, None, sender));
+                    let worker = self.spawn_worker(account_id, None, sender);
+                    self.workers.insert(account_id, worker);
                 }
             }
         } else {
@@ -595,7 +622,7 @@ impl AppModel {
                 let Some(account) = self.worker_account(account_id) else {
                     continue;
                 };
-                let worker = Self::spawn_worker(account_id, Some(account), sender);
+                let worker = self.spawn_worker(account_id, Some(account), sender);
                 self.workers.insert(account_id, worker);
                 // Anything left queued by a previous run has to show up now, not
                 // only after the next failed send.
@@ -617,13 +644,18 @@ impl AppModel {
     }
 
     pub(super) fn spawn_worker(
+        &self,
         account_id: u32,
         account: Option<AccountConfig>,
         sender: &ComponentSender<Self>,
     ) -> UnboundedSender<MailRequest> {
         let input = sender.input_sender().clone();
+        let generation = self.worker_generation;
         worker::spawn(account_id, account, move |event| {
-            let _ = input.send(map_event(account_id, event));
+            let _ = input.send(AppMsg::FromWorker {
+                generation,
+                msg: Box::new(map_event(account_id, event)),
+            });
         })
     }
 
@@ -848,11 +880,11 @@ impl AppModel {
                 &self.sidebar_refresh,
                 &self.sidebar_rail_head,
                 self.rail_active,
-                self.account_rail_now(),
+                self.rail_column(),
             );
         }
         // The floating sidebar is the expanded one, the account rail and all.
-        let width = self.sidebar_width();
+        let width = self.peek_sidebar_width();
         widgets.peek_split.set_min_sidebar_width(width);
         widgets.peek_split.set_max_sidebar_width(width);
     }
@@ -933,6 +965,8 @@ pub(super) fn watch_system_events(sender: &ComponentSender<AppModel>) {
 mod tests {
     use super::*;
     use crate::app::children::sidebar_output_msg;
+    use crate::app::worker_events::map_event;
+    use crate::worker::WorkerEvent;
     use crate::app::types::UnifiedView;
     use crate::ui::sidebar::SidebarOutput;
 

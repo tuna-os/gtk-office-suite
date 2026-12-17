@@ -117,10 +117,12 @@ impl AppModel {
             reader_default: self.reader_default,
             reader_zoom: self.zoom_default,
             card_attachments: self.card_attachments,
+            attached_messages: self.attached_messages,
             attachment_drawer: self.drawer_enabled,
             previewer_pictures: self.previewer_pictures,
             thread_expansion: self.thread_expansion,
             thread_row_newest: self.thread_row_newest,
+            thread_sort_replies: self.thread_sort_replies,
             thread_senders: self.thread_senders,
             confirm_thread_delete: self.confirm_thread_delete,
             message_theme: self.message_theme,
@@ -178,7 +180,10 @@ impl AppModel {
             rail_dots: self.rail_dots,
             seen_counts: self.seen_counts,
             message_totals: self.message_totals,
+            trash_junk_unread: self.trash_junk_unread,
             compose_button: self.compose_button,
+            refresh_bottom: self.refresh_bottom,
+            rail_hold_lists: self.rail_hold_lists,
             rail_fold: self.rail_fold,
             reader_toolbar: self.reader_toolbar.clone(),
             focus: self.focus,
@@ -614,10 +619,22 @@ impl AppModel {
                     p.emit(PrefInput::ShowPageById(id));
                 }
             }
+            AppMsg::CustomizeShortcuts => {
+                self.open_settings_window(&sender, false, false);
+                if let Some(p) = &self.prefs {
+                    p.emit(PrefInput::OpenKeysEditor);
+                }
+            }
             AppMsg::AddCalendarAccount => {
                 if let Some(p) = &self.prefs {
                     p.emit(PrefInput::ShowPageById("accounts".into()));
                     p.emit(PrefInput::AddCalendarAccount);
+                }
+            }
+            AppMsg::ShowLocalCalendars => {
+                if let Some(p) = &self.prefs {
+                    p.emit(PrefInput::ShowPageById("accounts".into()));
+                    p.emit(PrefInput::ShowLocalCalendars);
                 }
             }
 

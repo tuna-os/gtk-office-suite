@@ -123,11 +123,14 @@ fn calendars_from(registry: &HashMap<String, String>, names: &AccountNames) -> V
                 continue;
             }
             let backend = kf.string(section, "BackendName").unwrap_or_default().to_string();
-            let account = match collection(data, registry) {
+            let collection = collection(data, registry);
+            let account = match &collection {
                 Some(Collection { enabled: false, .. }) => continue,
                 Some(c) => Some(c.name(names, |i| identities.get(i).copied().unwrap_or(0) > 1)),
                 None => None,
             };
+            let address = schedules_as(data, collection.as_ref());
+            let provider = collection.and_then(|c| c.provider);
             let kind = match backend.as_str() {
                 "local" => CalKind::Local,
                 "contacts" => CalKind::Birthdays,
@@ -148,12 +151,15 @@ fn calendars_from(registry: &HashMap<String, String>, names: &AccountNames) -> V
                 // Local calendars sit under "On This Computer", which says
                 // nothing the calendar's own name doesn't.
                 account: account.filter(|_| kind != CalKind::Local),
+                address: address.filter(|_| kind == CalKind::Remote),
                 name,
                 color,
                 writable: !READ_ONLY_BACKENDS.contains(&backend.as_str()),
                 tasks,
                 kind,
                 parent: keyfile_value(data, "Data Source", "Parent").unwrap_or_default(),
+                drops_event_color: drops_event_color(&backend, data, provider.as_deref()),
+                repeats_tasks: matches!(backend.as_str(), "microsoft365" | "ews"),
             });
         }
     }
@@ -230,6 +236,18 @@ impl Collection {
     }
 }
 
+/// The address a server's calendar schedules meetings as (#814): its own
+/// (EDS's WebDAV `EmailAddress`, the CalDAV calendar-user address), else
+/// the one its account signs in with. Nextcloud signs in as a user name
+/// and schedules as an address, iCloud may schedule as an alias.
+fn schedules_as(data: &str, collection: Option<&Collection>) -> Option<String> {
+    let looks = |a: &String| a.contains('@');
+    keyfile_value(data, "WebDAV Backend", "EmailAddress")
+        .map(|a| a.trim().to_string())
+        .filter(looks)
+        .or_else(|| collection.and_then(|c| c.identity.clone()).filter(looks))
+}
+
 /// The account collection above a source, walked up its parents.
 fn collection(data: &str, registry: &HashMap<String, String>) -> Option<Collection> {
     let mut current = data;
@@ -249,6 +267,24 @@ fn collection(data: &str, registry: &HashMap<String, String>) -> Option<Collecti
         current = parent_data;
     }
     None
+}
+
+/// Who drops an event's own color, for a calendar whose server does. Tried
+/// on 2026-12-05 (#756): Google's CalDAV gives the event back without
+/// `COLOR`, named or `#rrggbb`. The Microsoft 365 and Exchange backends
+/// carry only the fields they map, `COLOR` not among them, and read the
+/// event back from the server after a save. iCloud and Nextcloud 34 keep
+/// it, and Cyrus (Fastmail) stores it.
+fn drops_event_color(backend: &str, data: &str, provider: Option<&str>) -> Option<String> {
+    let host = keyfile_value(data, "Authentication", "Host").unwrap_or_default();
+    match backend {
+        "microsoft365" => Some("Microsoft 365".into()),
+        "ews" => Some("Exchange".into()),
+        _ if provider == Some("Google") || host.ends_with("googleusercontent.com") || host.ends_with("google.com") => {
+            Some("Google".into())
+        }
+        _ => None,
+    }
 }
 
 /// The provider of an account collection, by its backend, or for a
@@ -505,6 +541,74 @@ mod tests {
         let holidays = cals.iter().find(|c| c.uid == "holidays").unwrap();
         assert_eq!(holidays.kind, CalKind::Subscription);
         assert!(cals.iter().find(|c| c.uid == "reminders").unwrap().tasks);
+    }
+
+    #[test]
+    fn google_and_microsoft_calendars_drop_an_events_color() {
+        let mut registry = registry();
+        registry.insert(
+            "google".into(),
+            "[Data Source]\nDisplayName=Google\nEnabled=true\n\
+             [Collection]\nBackendName=google\nIdentity=ada@gmail.com\n"
+                .into(),
+        );
+        registry.insert(
+            "m365".into(),
+            "[Data Source]\nDisplayName=Microsoft 365\nEnabled=true\n\
+             [Collection]\nBackendName=microsoft365\nIdentity=ada@outlook.com\n"
+                .into(),
+        );
+        registry.insert(
+            "m365-cal".into(),
+            "[Data Source]\nDisplayName=Calendar\nEnabled=true\nParent=m365\n\
+             [Calendar]\nBackendName=microsoft365\n"
+                .into(),
+        );
+        let cals = calendars_from(&registry, &AccountNames::default());
+        let drops = |uid: &str| {
+            cals.iter()
+                .find(|c| c.uid == uid)
+                .unwrap()
+                .drops_event_color
+                .clone()
+        };
+        assert_eq!(drops("gcal").as_deref(), Some("Google"));
+        assert_eq!(drops("m365-cal").as_deref(), Some("Microsoft 365"));
+        assert_eq!(drops("work"), None);
+        assert_eq!(drops("system-calendar"), None);
+    }
+
+    /// A meeting is organized by the calendar's own account (#814): the
+    /// address the calendar schedules as, else its account's sign-in.
+    #[test]
+    fn a_calendar_schedules_as_its_accounts_address() {
+        let mut registry = registry();
+        registry.insert(
+            "nextcloud".into(),
+            "[Data Source]\nDisplayName=Nextcloud\nEnabled=true\n\
+             [Collection]\nBackendName=webdav\nIdentity=admin\n"
+                .into(),
+        );
+        registry.insert(
+            "nc-cal".into(),
+            "[Data Source]\nDisplayName=Personal\nEnabled=true\nParent=nextcloud\n\
+             [Calendar]\nBackendName=caldav\n\
+             [WebDAV Backend]\nEmailAddress=ada@example.org\n"
+                .into(),
+        );
+        registry.insert(
+            "nc-bare".into(),
+            "[Data Source]\nDisplayName=Shared\nEnabled=true\nParent=nextcloud\n\
+             [Calendar]\nBackendName=caldav\n"
+                .into(),
+        );
+        let cals = calendars_from(&registry, &AccountNames::default());
+        let address = |uid: &str| cals.iter().find(|c| c.uid == uid).unwrap().address.clone();
+        assert_eq!(address("work").as_deref(), Some("ada@icloud.com"));
+        assert_eq!(address("nc-cal").as_deref(), Some("ada@example.org"));
+        assert_eq!(address("nc-bare"), None, "a user name is no address");
+        assert_eq!(address("system-calendar"), None);
+        assert_eq!(address("holidays"), None);
     }
 
     #[test]

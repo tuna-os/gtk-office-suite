@@ -336,6 +336,10 @@ msgstr "Olvasás"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Ez a lista"
+
 msgid "Focus Mode"
 msgstr "Fókusz mód"
 
@@ -863,18 +867,23 @@ msgid "Empty"
 msgstr "Kiürítés"
 
 #, fuzzy
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
 msgstr[0] ""
 "A benne lévő összes üzenet törlődik a kiszolgálóról. Ez nem vonható vissza."
 msgstr[1] ""
 "A benne lévő összes üzenet törlődik a kiszolgálóról. Ez nem vonható vissza."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
-"A benne lévő összes üzenet törlődik a kiszolgálóról. Ez nem vonható vissza."
+"A benne lévő összes üzenet törlődik a kiszolgálóról.\n"
+"Ez nem vonható vissza."
 
 msgid "Empty Trash in Every Account?"
 msgstr ""
@@ -884,15 +893,16 @@ msgstr ""
 
 #, fuzzy
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
 "A benne lévő összes üzenet törlődik a kiszolgálóról. Ez nem vonható vissza."
 
 #, fuzzy
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "Keresés az üzenetben"
-msgstr[1] "Keresés az üzenetben"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{n} üzenet"
+msgstr[1] "{n} üzenet"
 
 msgid ""
 "The forward of filter {rule} was refused. The message stays where it is and "
@@ -1377,55 +1387,9 @@ msgstr "{n} üzenet indexelése…"
 msgid "Sending “{subject}”…"
 msgstr ""
 
-msgid "Move around"
-msgstr "Navigáció"
-
-msgid "Next message"
-msgstr "Következő üzenet"
-
-msgid "Previous message"
-msgstr "Előző üzenet"
-
-msgid "Open the selected message"
-msgstr "Kijelölt üzenet megnyitása"
-
-msgid "Back to the message list"
-msgstr "Vissza az üzenetlistához"
-
 #, fuzzy
 msgid "Open or fold a conversation in the list"
 msgstr "A teljes beszélgetés"
-
-msgid "Next message in the conversation"
-msgstr "A beszélgetés következő üzenete"
-
-msgid "Previous message in the conversation"
-msgstr "A beszélgetés előző üzenete"
-
-msgid "Search"
-msgstr "Keresés"
-
-msgid "Act on a message"
-msgstr "Művelet az üzeneten"
-
-msgid "Reply to all"
-msgstr "Válasz mindenkinek"
-
-msgid "Delete permanently, without going to Trash"
-msgstr ""
-
-msgid "Mark as spam"
-msgstr "Megjelölés levélszemétként"
-
-#, fuzzy
-msgid "Star or remove star"
-msgstr "Csillag eltávolítása"
-
-msgid "Mark as read or unread"
-msgstr "Megjelölés olvasottként vagy olvasatlanként"
-
-msgid "Select this row (for a bulk action)"
-msgstr "Sor kijelölése (csoportos művelethez)"
 
 msgid "Add or remove a tag (the first nine, in Settings order)"
 msgstr ""
@@ -1438,18 +1402,15 @@ msgstr "Minden címke eltávolítása"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Távoli tartalom megjelenítése"
+
 msgid "Print the message you are reading"
 msgstr "Olvasott üzenet nyomtatása"
 
 msgid "Preview before printing"
 msgstr ""
-
-#, fuzzy
-msgid "Writing"
-msgstr "Írás:"
-
-msgid "Compose"
-msgstr "Levélírás"
 
 #, fuzzy
 msgid "New message from a template"
@@ -1479,26 +1440,6 @@ msgstr ""
 msgid "Bold, italic, underline"
 msgstr ""
 
-msgid "Attachments"
-msgstr "Mellékletek"
-
-#, fuzzy
-msgid "Preview the highlighted attachment"
-msgstr "Mellékletek elrejtése"
-
-#, fuzzy
-msgid "Open the highlighted attachment"
-msgstr "Mellékletek elrejtése"
-
-msgid "Previous or next in the gallery’s preview"
-msgstr ""
-
-msgid "Close the gallery’s preview"
-msgstr ""
-
-msgid "Everything else"
-msgstr "Minden egyéb"
-
 msgid "Undo the last action, or the last edit while you are writing"
 msgstr ""
 "Visszavonhatja az utolsó műveletet vagy az írás közben végzett utolsó "
@@ -1513,9 +1454,6 @@ msgstr "Állapotsáv megjelenítése (vagy a Frissítés hosszan lenyomva tartá
 
 msgid "Show or hide the accounts in the sidebar"
 msgstr "Fiókok megjelenítése vagy elrejtése az oldalsávban"
-
-msgid "Check for new mail"
-msgstr "Új levelek keresése"
 
 #, fuzzy
 msgid "Collapse or expand the sidebar"
@@ -1566,29 +1504,19 @@ msgstr ""
 msgid "Command palette, actions only"
 msgstr ""
 
-msgid "This list"
-msgstr "Ez a lista"
+#, fuzzy
+msgid "Preview the highlighted attachment"
+msgstr "Mellékletek elrejtése"
 
-msgid ""
-"Move down or up the list without opening; while reading, open the next or "
-"previous conversation"
+#, fuzzy
+msgid "Open the highlighted attachment"
+msgstr "Mellékletek elrejtése"
+
+msgid "Previous or next in the gallery’s preview"
 msgstr ""
 
-#, fuzzy
-msgid "Open the message the cursor is on"
-msgstr "Megnyitja az üzenetet, amelyben már megkezdődött az átirányítás."
-
-#, fuzzy
-msgid "Close the conversation, back to the list"
-msgstr "A teljes beszélgetés"
-
-#, fuzzy
-msgid "Next or previous message in the conversation"
-msgstr "A beszélgetés előző üzenete"
-
-#, fuzzy
-msgid "Expand or collapse every message of the conversation"
-msgstr "A beszélgetés előző üzenete"
+msgid "Close the gallery’s preview"
+msgstr ""
 
 #, fuzzy
 msgid "Go to Inbox"
@@ -1614,34 +1542,6 @@ msgstr "Archiválás"
 msgid "Go to Contacts"
 msgstr "Hozzáadás a névjegyekhez"
 
-#, fuzzy
-msgid "Archive the conversation"
-msgstr "A teljes beszélgetés"
-
-#, fuzzy
-msgid "Archive the conversation and open the older one"
-msgstr "A teljes beszélgetés"
-
-#, fuzzy
-msgid "Archive the conversation and open the newer one"
-msgstr "A teljes beszélgetés"
-
-#, fuzzy
-msgid "Mark the conversation as read"
-msgstr "A teljes beszélgetés"
-
-#, fuzzy
-msgid "Mark the conversation as unread and close it"
-msgstr "Megjelölés olvasottként vagy olvasatlanként"
-
-#, fuzzy
-msgid "Mark as unread from this message on and close it"
-msgstr "Üzenet küldésének megkísérlése most"
-
-#, fuzzy
-msgid "Select this row without opening it"
-msgstr "Sor kijelölése (csoportos művelethez)"
-
 msgid "Select every row, or none"
 msgstr ""
 
@@ -1653,25 +1553,8 @@ msgstr "Beszélgetés törlése"
 msgid "Select the starred or the unstarred conversations"
 msgstr "A beszélgetés következő üzenete"
 
-#, fuzzy
-msgid "Move to a folder"
-msgstr "Mappa áthelyezése"
-
-#, fuzzy
-msgid "Undo the last action"
-msgstr "Legutóbbi áthelyezés vagy törlés visszavonása"
-
-#, fuzzy
-msgid "Reply, or reply to all, in a window"
-msgstr "Válasz és továbbítás a főablakban"
-
-#, fuzzy
-msgid "Forward in a window"
-msgstr "Válasz és továbbítás a főablakban"
-
-#, fuzzy
-msgid "Compose in a window"
-msgstr "Levélírás a főablakban"
+msgid "Attachments"
+msgstr "Mellékletek"
 
 #, fuzzy
 msgid "Action"
@@ -1783,6 +1666,14 @@ msgstr ""
 
 msgid "Your tags"
 msgstr "Saját címkék"
+
+#, fuzzy
+msgid "Customize…"
+msgstr "Egyéni szín…"
+
+#, fuzzy
+msgid "Customize Shortcuts"
+msgstr "Eszköztár testreszabása…"
 
 msgid "Hide Status Bar"
 msgstr "Állapotsáv elrejtése"
@@ -1915,6 +1806,10 @@ msgstr "A nyelvi módosítások a Hylki következő indításakor lépnek életb
 msgid "The new language applies after app restarts."
 msgstr "A nyelvi módosítások a Hylki következő indításakor lépnek életbe."
 
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Kijelölés törlése"
+
 msgid "Edit this message"
 msgstr "Üzenet szerkesztése"
 
@@ -2012,6 +1907,22 @@ msgstr "Ehhez a fiókhoz nem érhető el Beérkezett üzenetek mappa"
 msgid "No {v1} folder available for some messages"
 msgstr "Néhány üzenethez nem érhető el {v1} mappa"
 
+#, fuzzy
+msgid "Fetching the message to save…"
+msgstr "Keresés…"
+
+#, fuzzy
+msgid "Fetching {n} message to save…"
+msgid_plural "Fetching {n} messages to save…"
+msgstr[0] "{n} üzenet indexelése…"
+msgstr[1] "{n} üzenet indexelése…"
+
+#, fuzzy
+msgid "Fetched {n} of {total} message…"
+msgid_plural "Fetched {n} of {total} messages…"
+msgstr[0] "{done} mappa a {total} közül"
+msgstr[1] "{done} mappa a {total} közül"
+
 msgid "Remove Account?"
 msgstr "Eltávolítja a fiókot?"
 
@@ -2069,12 +1980,6 @@ msgid "Snooze until"
 msgstr ""
 
 #, fuzzy
-msgid "One message could not be changed on the server."
-msgid_plural "{n} messages could not be changed on the server."
-msgstr[0] "Egy üzenet nem tudott átkerülni a {account} fiókba: {error}"
-msgstr[1] "{n} üzeneteket nem sikerült áthelyezni a {account} fiókba: {error}"
-
-#, fuzzy
 msgid "Marking one message as read…"
 msgid_plural "Marking messages as read: {done} of {n}…"
 msgstr[0] "Még {n} üzenet van hátra"
@@ -2099,12 +2004,58 @@ msgstr[0] "Nyomtatás…"
 msgstr[1] "Nyomtatás…"
 
 #, fuzzy
+msgid "Moving one message to {folder}…"
+msgid_plural "Moving messages to {folder}: {done} of {n}…"
+msgstr[0] "Egy üzenet áthelyezése a {account} fiókba…"
+msgstr[1] "{n} üzenet áthelyezése a {account} fiókba…"
+
+#, fuzzy
+msgid "Erasing one message…"
+msgid_plural "Erasing messages: {done} of {n}…"
+msgstr[0] "{n} üzenet indexelése…"
+msgstr[1] "{n} üzenet indexelése…"
+
+#, fuzzy
+msgid "Adding the tag {tag} to one message…"
+msgid_plural "Adding the tag {tag} to messages: {done} of {n}…"
+msgstr[0] "Nyomtatás…"
+msgstr[1] "Nyomtatás…"
+
+#, fuzzy
+msgid "Removing the tag {tag} from one message…"
+msgid_plural "Removing the tag {tag} from messages: {done} of {n}…"
+msgstr[0] "Nyomtatás…"
+msgstr[1] "Nyomtatás…"
+
+#, fuzzy
+msgid "One message could not be changed on the server."
+msgid_plural "{n} messages could not be changed on the server."
+msgstr[0] "Egy üzenet nem tudott átkerülni a {account} fiókba: {error}"
+msgstr[1] "{n} üzeneteket nem sikerült áthelyezni a {account} fiókba: {error}"
+
+#, fuzzy
+msgid "One message could not be moved on the server."
+msgid_plural "{n} messages could not be moved on the server."
+msgstr[0] "Egy üzenet nem tudott átkerülni a {account} fiókba: {error}"
+msgstr[1] "{n} üzeneteket nem sikerült áthelyezni a {account} fiókba: {error}"
+
+#, fuzzy
+msgid "One message could not be erased on the server."
+msgid_plural "{n} messages could not be erased on the server."
+msgstr[0] "Egy üzenet nem tudott átkerülni a {account} fiókba: {error}"
+msgstr[1] "{n} üzeneteket nem sikerült áthelyezni a {account} fiókba: {error}"
+
+#, fuzzy
 msgid "Could not add the event: {e}"
 msgstr "Az üzenet nem frissíthető: {e}"
 
 #, fuzzy
 msgid "Could not add the task: {e}"
 msgstr "Nem sikerült a csillagozás: {e}"
+
+#, fuzzy
+msgid "the connection to the server was restarted"
+msgstr "Nem sikerült elérni a kiszolgálót"
 
 #, fuzzy
 msgid "One message could not be copied to {account}: {error}"
@@ -2253,6 +2204,115 @@ msgstr "Leiratkozva innen: {name}."
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr "A lista leiratkozási oldala megnyílik a böngészőben."
 
+msgid "Hylki {version} is available"
+msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "Nem érhető el a(z) {v1} mappa"
+
+msgid "A newer version of Hylki is available."
+msgstr ""
+
+msgid "Install it with Software, or in a terminal:"
+msgstr ""
+
+<<<<<<< ours
+msgid "Collapse sidebar"
+msgstr "Oldalsáv összecsukása"
+
+msgid "Main Menu"
+msgstr "Főmenü"
+
+msgid "Search messages (Ctrl+F)"
+msgstr "Üzenetek keresése (Ctrl+F)"
+=======
+msgid "Skip This Version"
+msgstr ""
+
+#, fuzzy
+msgid "Copy Command"
+msgstr "Hivatkozás másolása"
+
+msgid "Update"
+msgstr "Frissítés"
+>>>>>>> theirs
+
+#, fuzzy
+msgid "Updating to {version}"
+msgstr "OpenPGP-kulcsok"
+
+#, fuzzy
+msgid "Updating Hylki"
+msgstr "A Hylki újraindítása"
+
+msgid "Hide"
+msgstr ""
+
+#, fuzzy
+msgid "Updated to {version}"
+msgstr "OpenPGP-kulcsok"
+
+#, fuzzy
+msgid "Restart to use it."
+msgstr "Újraindítás most"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "Újraindítás most"
+
+msgid "A newer version of Hylki is installed. Restart to use it."
+msgstr ""
+
+#, fuzzy
+msgid "Close the messages you are writing first."
+msgstr "Küldd el az éppen írt üzenetet"
+
+msgid "Hylki Is Up to Date"
+msgstr ""
+
+#, fuzzy
+msgid "Version {version} is the newest."
+msgstr "Ezen a számítógépen"
+
+msgid "OK"
+msgstr "Rendben"
+
+#, fuzzy
+msgid ""
+"Could not restart automatically. Quit and open Hylki again to use the new "
+"version."
+msgstr ""
+"Nem sikerült automatikusan újraindítani — lépjen ki a Hylkiből, majd nyissa "
+"meg újra az ikonváltás befejezéséhez."
+
+msgid "Update Available…"
+msgstr ""
+
+#, fuzzy
+msgid "Updating…"
+msgstr "Feltöltés…"
+
+msgid "Restart to Update…"
+msgstr ""
+
+msgid "Check for Updates…"
+msgstr ""
+
+#, fuzzy
+msgid "Could Not Check for Updates"
+msgstr "Védelem jelszóval"
+
+msgid "Software, or flatpak update in a terminal, can install it instead."
+msgstr ""
+
+#, fuzzy
+msgid "Could Not Update"
+msgstr "Nem sikerült feltölteni: {name}"
+
 msgid "No message with the ID {id} was found"
 msgstr "Nem található üzenet ezzel az azonosítóval: {id}"
 
@@ -2276,17 +2336,24 @@ msgid ""
 "Hylki to connect again."
 msgstr ""
 
-msgid "Collapse sidebar"
-msgstr "Oldalsáv összecsukása"
+msgid "Cached mail is not shown: it could not be matched to the accounts"
+msgstr ""
 
 msgid "Main Menu"
 msgstr "Főmenü"
+
+msgid "Collapse sidebar"
+msgstr "Oldalsáv összecsukása"
 
 msgid "Search messages (Ctrl+F)"
 msgstr "Üzenetek keresése (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Keresés, szűrők és rendezés"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Nyomtatási előnézet (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -2478,6 +2545,46 @@ msgid "The file has no rows below its first."
 msgstr "A mappa nincs a kiszolgálón"
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot save the key. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot save the key. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+#, fuzzy
+msgid "encrypts"
+msgstr "Titkosítva"
+
+msgid "authenticates"
+msgstr ""
+
+#, fuzzy
+msgid "No usage set"
+msgstr "Nincs kijelölt üzenet"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2487,6 +2594,10 @@ msgstr "A GnuPG (gpg) nincs telepítve, ezért ez az üzenet nem olvasható."
 
 msgid "Decrypted with your key."
 msgstr "A saját kulcsával dekódolva."
+
+msgid ""
+"The passphrase prompt was cancelled. Open the message again to decrypt it."
+msgstr ""
 
 msgid "Encrypted to key {id}, which is not in your keyring."
 msgstr "A(z) {id} kulccsal titkosítva, amely nincs a kulcstartóján."
@@ -2527,6 +2638,13 @@ msgstr "Megbízható"
 #, fuzzy
 msgid "Your own key"
 msgstr "Saját kulcsok"
+
+#, fuzzy
+msgid "OpenPGP v{version}"
+msgstr "OpenPGP-kulcsok"
+
+msgid "{uid} ({id}, Sequoia)"
+msgstr ""
 
 msgid "No key was found in that file."
 msgstr "A fájlban nem található kulcs."
@@ -2575,6 +2693,51 @@ msgstr "A(z) {id} kulccsal aláírva."
 
 msgid "Import the sender’s public key to verify it."
 msgstr "Az ellenőrzéshez importálja a feladó nyilvános kulcsát."
+
+#, fuzzy
+msgid "No key of yours in Sequoia’s key store opened the message."
+msgstr "A feladó kulcsa importálva az üzenetből."
+
+msgid "no OpenPGP key for {addr}"
+msgstr "nincs OpenPGP-kulcs ehhez: {addr}"
+
+msgid "Key {id} cannot encrypt."
+msgstr ""
+
+msgid "There is no home directory."
+msgstr ""
+
+msgid "Sequoia’s key store has no signing key for this key."
+msgstr ""
+
+msgid ""
+"Enter the password of your OpenPGP key in Sequoia’s key store:\n"
+"{uid}\n"
+"{fingerprint}"
+msgstr ""
+
+msgid "Wrong password. Try again."
+msgstr ""
+
+#, fuzzy
+msgid "The key could not be unlocked: the password was wrong."
+msgstr "A fájl nem megnyitható"
+
+#, fuzzy
+msgid "Password:"
+msgstr "Jelszó"
+
+#, fuzzy
+msgid "Cancelled."
+msgstr "Lemondva"
+
+#, fuzzy
+msgid "gpg-agent did not answer."
+msgstr "{name} nem válaszolt: {error}"
+
+#, fuzzy
+msgid "That key is not in your keyring."
+msgstr "Ez a kulcs már nincs a kulcstartóján."
 
 msgid "Labeled"
 msgstr ""
@@ -3090,6 +3253,7 @@ msgstr "Feltétel eltávolítása"
 msgid "Addresses, separated by commas"
 msgstr ""
 
+#. Mail and folders.
 msgid "Folder"
 msgstr "Mappa"
 
@@ -3215,10 +3379,6 @@ msgstr "És ahol"
 msgid "Automatic"
 msgstr "Automatikus"
 
-#. "Disabled", not "Automatic": the rows around it auto-detect a folder
-#. from the server's markings, and this one detects nothing. It is an
-#. override that is either set or not, and unset means the Sent folder
-#. above keeps taking the copies as it always has.
 msgid "Disabled"
 msgstr "Letiltva"
 
@@ -3581,9 +3741,6 @@ msgstr ""
 "A postafiókjaidban nem találtunk olyan címkéket, amelyek még nincsenek itt "
 "beállítva."
 
-msgid "OK"
-msgstr "Rendben"
-
 msgid "Tags Found"
 msgstr "Talált címkék"
 
@@ -3906,8 +4063,8 @@ msgstr "Kulcs importálva"
 
 #, fuzzy
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "A kulcs most a kulcstartóján van. Miután ellenőrizte az ujjlenyomatát a "
 "tulajdonosával, tegye megbízhatóvá a Beállítások → OpenPGP alatt."
@@ -4244,6 +4401,10 @@ msgid "Store Unencrypted"
 msgstr "Nincs dekódolva"
 
 #, fuzzy
+msgid "Edit Task"
+msgstr "Címke szerkesztése"
+
+#, fuzzy
 msgid "New Event"
 msgstr "Új névjegy"
 
@@ -4258,6 +4419,7 @@ msgstr "Megnyitás ablakban"
 msgid "Title"
 msgstr ""
 
+#. Time.
 #, fuzzy
 msgid "Calendar"
 msgstr "Hozzáadás a naptárhoz"
@@ -4355,6 +4517,15 @@ msgid ""
 "series."
 msgstr ""
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Véglegesen törli ezt az üzenetet?"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+
 msgid "Only This Event"
 msgstr ""
 
@@ -4414,6 +4585,17 @@ msgid "Repeats"
 msgstr "Ismétlődik"
 
 #, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Megjelölés olvasatlanként"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Megjelölés olvasottként"
+
+msgid "Overdue"
+msgstr ""
+
+#, fuzzy
 msgid "Loading the calendar list"
 msgstr "Kulcs keresése ehhez: {addr}…"
 
@@ -4429,6 +4611,10 @@ msgstr[1] "Kapcsolódva erre: {name}"
 
 #, fuzzy
 msgid "Could not save the change to {calendar}: {e}"
+msgstr "Az üzenet nem frissíthető: {e}"
+
+#, fuzzy
+msgid "Could not delete “{title}”: {calendar} kept it"
 msgstr "Az üzenet nem frissíthető: {e}"
 
 #, fuzzy
@@ -4574,6 +4760,13 @@ msgstr ""
 msgid "fifth"
 msgstr ""
 
+#, fuzzy
+msgid "Calendar color"
+msgstr "Hozzáadás a naptárhoz"
+
+msgid "Not supported by {provider}"
+msgstr ""
+
 msgid "all-day"
 msgstr ""
 
@@ -4652,10 +4845,37 @@ msgstr "Az üzenet nem címkézhető: {e}"
 msgid "Calendar files"
 msgstr "Hozzáadás a naptárhoz"
 
-#. Which calendar the events go to.
+#. The file's name says which one is being imported: a file opened
+#. from Files or a browser arrives with no chooser before it.
 #, fuzzy
 msgid "Import Events"
 msgstr "Aláírás importálása"
+
+#, fuzzy
+msgid "Unsubscribe from {name}?"
+msgstr "Leiratkozás innen: {name}?"
+
+msgid "Its events go from here. The published calendar is not changed."
+msgstr ""
+
+#, fuzzy
+msgid "Delete {name}?"
+msgstr "Kiüríti ezt: „{name}”?"
+
+msgid "The calendar and every event in it are deleted from this computer."
+msgstr ""
+
+msgid "{name} Cannot Be Deleted"
+msgstr ""
+
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+
+#, fuzzy
+msgid "Open Settings"
+msgstr "Beállítások"
 
 #, fuzzy
 msgid "Could not read the file: {e}"
@@ -4674,20 +4894,6 @@ msgid "Could not import: {e}"
 msgstr "Nem importálható: {e}"
 
 #, fuzzy
-msgid "Unsubscribe from {name}?"
-msgstr "Leiratkozás innen: {name}?"
-
-msgid "Its events go from here. The published calendar is not changed."
-msgstr ""
-
-#, fuzzy
-msgid "Delete {name}?"
-msgstr "Kiüríti ezt: „{name}”?"
-
-msgid "The calendar and every event in it are deleted from this computer."
-msgstr ""
-
-#, fuzzy
 msgid "Previous Day"
 msgstr "Előző"
 
@@ -4703,12 +4909,17 @@ msgstr "Nincs semmi exportálható."
 msgid "Yesterday"
 msgstr "tegnap"
 
+msgid "No events in the week ahead."
+msgstr ""
+
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] ""
+msgstr[1] ""
+
 #, fuzzy
 msgid "Nothing Coming Up"
 msgstr "Nincs semmi exportálható."
-
-msgid "No events in the week ahead."
-msgstr ""
 
 #, fuzzy
 msgid "More Details…"
@@ -4895,6 +5106,31 @@ msgstr "Frissítés"
 msgid "Delete Calendar…"
 msgstr "Mappa törlése…"
 
+#, fuzzy
+msgid "Overdue since {date}"
+msgstr "lejár: {date}"
+
+#, fuzzy
+msgid "Due {date}"
+msgstr "lejár: {date}"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Hozzáadás a névjegyekhez"
+
+msgid "Due Tomorrow"
+msgstr ""
+
+msgid "Due in a Week"
+msgstr ""
+
+msgid "No Due Date"
+msgstr ""
+
+#, fuzzy
+msgid "New Task Here"
+msgstr "Nincs új címke"
+
 msgid "Go to today (T)"
 msgstr ""
 
@@ -4962,8 +5198,56 @@ msgid_plural "{n} minutes"
 msgstr[0] "{n} órája"
 msgstr[1] "{n} órája"
 
+#, fuzzy
+msgid "Tasks"
+msgstr "Nincs új címke"
+
+#, fuzzy
+msgid "Show tasks in the calendar"
+msgstr "Hozzáadás a naptárhoz"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+#, fuzzy
+msgid "Show completed tasks"
+msgstr "Távoli tartalom megjelenítése"
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr ""
+
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
+
+msgid "Appearance"
+msgstr "Megjelenés"
+
+#, fuzzy
+msgid "Dim past events"
+msgstr "Aláírás importálása"
+
+#, fuzzy
+msgid "Show the day's hours"
+msgstr "Mellékletek megjelenítése"
+
+#, fuzzy
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] "{n} üzenet"
+msgstr[1] "{n} üzenet"
+
+#, fuzzy
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "{n} napja"
+msgstr[1] "{n} napja"
+
+#, fuzzy
+msgid "Coming Up shows"
+msgstr "Nincs semmi exportálható."
 
 msgid "First day of the week"
 msgstr ""
@@ -5651,7 +5935,7 @@ msgstr "Mentés PDF-ként…"
 #, fuzzy
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "Nincs saját OpenPGP-kulcsa ehhez: {addr}. Hozzon létre egyet a Beállítások → "
 "OpenPGP alatt, vagy válasszon kulcsot a fiók beállításaiban."
@@ -5659,7 +5943,7 @@ msgstr ""
 #, fuzzy
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "Nincs OpenPGP-kulcs ehhez: {addr}. Kérje el a nyilvános kulcsukat, vagy "
 "kérje le a Beállítások → OpenPGP alatt."
@@ -5671,7 +5955,14 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
+msgstr ""
+
+#, fuzzy
+msgid "OpenPGP Key"
+msgstr "OpenPGP-kulcsok"
+
+msgid "In Sequoia’s key store"
 msgstr ""
 
 msgid "Send later"
@@ -6116,6 +6407,9 @@ msgstr "Végpont (port)"
 
 msgid "Search base, such as dc=example,dc=com"
 msgstr "Keresési alap, például dc=example,dc=com"
+
+msgid "Search"
+msgstr "Keresés"
 
 msgid "Whole tree"
 msgstr "Teljes fa"
@@ -6781,6 +7075,10 @@ msgstr[0] "Üzenet kezdése letöltési hivatkozással"
 msgstr[1] "Üzenet kezdése letöltési hivatkozásaival"
 
 #, fuzzy
+msgid "One Color"
+msgstr "Szín"
+
+#, fuzzy
 msgid "One message"
 msgid_plural "{n} messages"
 msgstr[0] "Új üzenet"
@@ -6800,11 +7098,183 @@ msgstr "Nincs találat"
 msgid "{sender}, {subject}, {date}"
 msgstr ""
 
+#, fuzzy
+msgid "Icon"
+msgstr "Ikonok sora"
+
+#, fuzzy
+msgid "In place of the folder icon."
+msgstr "Egyéb mappák bevonása"
+
+#, fuzzy
+msgid "Emoji…"
+msgstr "Hangulatjelek"
+
+#, fuzzy
+msgid "Symbol…"
+msgstr "Szimbolikus"
+
 msgid "Search folders"
 msgstr "Keresés a mappákban"
 
 msgid "Whole conversation"
 msgstr "A teljes beszélgetés"
+
+msgid "Move around"
+msgstr "Navigáció"
+
+msgid "Act on a message"
+msgstr "Művelet az üzeneten"
+
+#, fuzzy
+msgid "Writing"
+msgstr "Írás:"
+
+msgid "Everything else"
+msgstr "Minden egyéb"
+
+msgid "Next message"
+msgstr "Következő üzenet"
+
+msgid "Previous message"
+msgstr "Előző üzenet"
+
+#, fuzzy
+msgid "Move down the list without opening"
+msgstr "Sor kijelölése (csoportos művelethez)"
+
+#, fuzzy
+msgid "Move up the list without opening"
+msgstr "Sor kijelölése (csoportos művelethez)"
+
+#, fuzzy
+msgid "Open the message the cursor is on"
+msgstr "Megnyitja az üzenetet, amelyben már megkezdődött az átirányítás."
+
+msgid "Open the selected message"
+msgstr "Kijelölt üzenet megnyitása"
+
+#, fuzzy
+msgid "Close the conversation, back to the list"
+msgstr "A teljes beszélgetés"
+
+msgid "Back to the message list"
+msgstr "Vissza az üzenetlistához"
+
+msgid "Next message in the conversation"
+msgstr "A beszélgetés következő üzenete"
+
+msgid "Previous message in the conversation"
+msgstr "A beszélgetés előző üzenete"
+
+#, fuzzy
+msgid "Expand every message of the conversation"
+msgstr "A beszélgetés előző üzenete"
+
+#, fuzzy
+msgid "Collapse every message of the conversation"
+msgstr "A beszélgetés előző üzenete"
+
+msgid "Reply to all"
+msgstr "Válasz mindenkinek"
+
+#, fuzzy
+msgid "Reply in a window"
+msgstr "Levélírás a főablakban"
+
+#, fuzzy
+msgid "Reply to all in a window"
+msgstr "Válasz és továbbítás a főablakban"
+
+#, fuzzy
+msgid "Forward in a window"
+msgstr "Válasz és továbbítás a főablakban"
+
+#, fuzzy
+msgid "Archive the conversation"
+msgstr "A teljes beszélgetés"
+
+#, fuzzy
+msgid "Archive the conversation and open the older one"
+msgstr "A teljes beszélgetés"
+
+#, fuzzy
+msgid "Archive the conversation and open the newer one"
+msgstr "A teljes beszélgetés"
+
+msgid "Delete permanently, without going to Trash"
+msgstr ""
+
+msgid "Mark as spam"
+msgstr "Megjelölés levélszemétként"
+
+#, fuzzy
+msgid "Star or remove star"
+msgstr "Csillag eltávolítása"
+
+msgid "Mark as read or unread"
+msgstr "Megjelölés olvasottként vagy olvasatlanként"
+
+#, fuzzy
+msgid "Mark the conversation as read"
+msgstr "A teljes beszélgetés"
+
+msgid "Mark as read"
+msgstr "Megjelölés olvasottként"
+
+#, fuzzy
+msgid "Mark the conversation as unread and close it"
+msgstr "Megjelölés olvasottként vagy olvasatlanként"
+
+msgid "Mark as unread"
+msgstr "Megjelölés olvasatlanként"
+
+#, fuzzy
+msgid "Mark as unread from this message on and close it"
+msgstr "Üzenet küldésének megkísérlése most"
+
+#, fuzzy
+msgid "Mark as unread from this message on"
+msgstr "Üzenet küldésének megkísérlése most"
+
+#, fuzzy
+msgid "Select this row without opening it"
+msgstr "Sor kijelölése (csoportos művelethez)"
+
+msgid "Select this row (for a bulk action)"
+msgstr "Sor kijelölése (csoportos művelethez)"
+
+#, fuzzy
+msgid "Move to a folder"
+msgstr "Mappa áthelyezése"
+
+#, fuzzy
+msgid "Undo the last action"
+msgstr "Legutóbbi áthelyezés vagy törlés visszavonása"
+
+msgid "Compose"
+msgstr "Levélírás"
+
+#, fuzzy
+msgid "Compose in a window"
+msgstr "Levélírás a főablakban"
+
+msgid "Check for new mail"
+msgstr "Új levelek keresése"
+
+#, fuzzy
+msgid "Show the keyboard shortcuts"
+msgstr "Billentyűparancsok"
+
+#, fuzzy
+msgid "The number keys add and remove tags."
+msgstr "Címke eltávolítása"
+
+msgid "With Gmail keys, g and * start a two-key shortcut."
+msgstr ""
+
+msgid "Only a letter or a symbol can be a single-key shortcut."
+msgstr ""
 
 #, fuzzy
 msgid "Later today ({time})"
@@ -7098,6 +7568,9 @@ msgstr ""
 msgid "Older"
 msgstr "Mappa"
 
+msgid "Double-click to open in a new window"
+msgstr "Kattintson duplán az új ablakban való megnyitáshoz"
+
 #, fuzzy
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
@@ -7124,6 +7597,10 @@ msgstr "Másolva"
 
 msgid "Puts the code on the clipboard"
 msgstr ""
+
+#, fuzzy
+msgid "Not sent:"
+msgstr "Nem jelenik meg"
 
 msgid "The actions above the list apply to all of them."
 msgstr ""
@@ -7190,9 +7667,6 @@ msgstr "Elrejtés a preview text"
 #, fuzzy
 msgid "Copy Address"
 msgstr "Hivatkozás másolása"
-
-msgid "Double-click to open in a new window"
-msgstr "Kattintson duplán az új ablakban való megnyitáshoz"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -7355,8 +7829,8 @@ msgstr "A kulcs hitelesítve."
 
 #, fuzzy
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 "Először hozz létre egy saját kulcsot (Beállítások, OpenPGP): egy kulcs "
 "megbízhatóságának elismerése azt jelenti, hogy aláírod a saját kulcsoddal."
@@ -7540,21 +8014,25 @@ msgstr ""
 msgid "Status bar ({n})"
 msgstr "Állapotsáv ({n})"
 
-#, fuzzy
-msgid "Ask Again"
-msgstr "Próbáld újra"
+msgid "Paste the fingerprint they gave you"
+msgstr ""
 
 #, fuzzy
-msgid "All keys"
-msgstr "Minden típus"
+msgid "The fingerprints match."
+msgstr "A mappa nincs a kiszolgálón"
+
+msgid "The fingerprints do not match. Do not trust this key."
+msgstr ""
+
+msgid "Primary key"
+msgstr ""
+
+msgid "Subkey"
+msgstr ""
 
 #, fuzzy
-msgid "Not trusted"
-msgstr "Fordította"
-
-#, fuzzy
-msgid "Expired or revoked"
-msgstr "Aláírva, visszavont kulcs"
+msgid "created {date}"
+msgstr "lejár: {date}"
 
 msgid "expires {date}"
 msgstr "lejár: {date}"
@@ -7562,28 +8040,61 @@ msgstr "lejár: {date}"
 msgid "expired {date}"
 msgstr "lejárt: {date}"
 
-msgid "signs and encrypts"
-msgstr "aláír és titkosít"
+#, fuzzy
+msgid "Not valid"
+msgstr "Nincs telepítve"
 
-msgid "signs only: no encryption subkey"
-msgstr "csak aláír: nincs titkosítási alkulcs"
+#, fuzzy
+msgid "secret key available"
+msgstr "Nem érhető el a(z) {v1} mappa"
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "még {n} cím"
-msgstr[1] "még {n} cím"
+msgid "Fingerprint"
+msgstr ""
 
-msgid "Export public key…"
-msgstr "Nyilvános kulcs exportálása…"
+msgid "Copy Fingerprint"
+msgstr ""
 
-msgid "Delete this key"
-msgstr "Kulcs törlése"
+msgid "Version"
+msgstr ""
 
-msgid "Trust…"
-msgstr "Megbízhatóvá tétel…"
+msgid "Sequoia’s key store"
+msgstr ""
 
-msgid "Remove this key"
-msgstr "Kulcs eltávolítása"
+msgid "Sequoia’s certificate store"
+msgstr ""
+
+msgid "GnuPG"
+msgstr "GnuPG"
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+#, fuzzy
+msgid "Key Details"
+msgstr "Kiszolgáló adatai"
+
+#, fuzzy
+msgid "issued by {issuer}"
+msgstr "Aláírta: {signer}"
+
+msgid "gpgsm {version} found."
+msgstr ""
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+#, fuzzy
+msgid "No certificate of your own"
+msgstr "Értesítési gombok"
+
+msgid "Import one with gpgsm --import."
+msgstr ""
 
 msgid "2 years"
 msgstr "2 év"
@@ -7593,97 +8104,6 @@ msgstr "1 év"
 
 msgid "5 years"
 msgstr "5 év"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-#, fuzzy
-msgid "Look up recipients’ keys"
-msgstr "Címzettek keresése ebben a címjegyzékben"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr ""
-
-msgid "Also ask a keyserver"
-msgstr ""
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr ""
-
-#, fuzzy
-msgid "Finding keys"
-msgstr "Keresés az üzenetben"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr ""
-
-msgid "Your keys"
-msgstr "Saját kulcsok"
-
-#, fuzzy
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"A saját kulcsod jelzi, mit küldesz, és feloldja a számodra titkosított "
-"üzeneteket. A nyilvános kulcsfeledet küldd el azoknak, akik titkosított "
-"üzeneteket szeretnének neked írni."
-
-msgid "Import…"
-msgstr "Importálás…"
-
-msgid "Generate…"
-msgstr "Létrehozás…"
-
-msgid "Search by name, address or key ID"
-msgstr ""
-
-msgid "Other people’s keys"
-msgstr "Mások kulcsai"
-
-#, fuzzy
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-"Azok a kulcsok, amelyekkel titkosítasz és amelyekkel az aláírásokat "
-"ellenőrzöd. Egy kulcs akkor minősül megbízhatónak, ha már igazoltad; először "
-"ellenőrizd az ujjlenyomatát a tulajdonosával."
-
-msgid "Fetch by address…"
-msgstr "Lekérés cím alapján…"
-
-msgid "Unchecked keys you encrypt to"
-msgstr ""
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr ""
-
-msgid "No keys from other people yet."
-msgstr "Még nincsenek másoktól származó kulcsok."
-
-msgid "GnuPG {version} found."
-msgstr ""
-
-#, fuzzy
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-"A GnuPG nem található. A titkosított e-mailek olvasásához és az aláírások "
-"ellenőrzéséhez telepítse a gnupg csomagot; a Flatpak-verzió már tartalmazza."
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr "Még nincs saját kulcsa. Hozzon létre egyet a címéhez."
-
-msgid "Your key is ready."
-msgstr "A kulcsa elkészült."
-
-msgid "Could not generate the key: {e}"
-msgstr "A kulcs nem hozható létre: {e}"
-
-msgid "No key found: {e}"
-msgstr "Nem található kulcs: {e}"
 
 msgid "Generate a Key"
 msgstr "Kulcs létrehozása"
@@ -7718,6 +8138,130 @@ msgstr "Írja be kétszer ugyanazt a jelmondatot."
 msgid "Generating the key…"
 msgstr "Kulcs létrehozása…"
 
+#, fuzzy
+msgid "Ask Again"
+msgstr "Próbáld újra"
+
+#, fuzzy
+msgid "All keys"
+msgstr "Minden típus"
+
+#, fuzzy
+msgid "Not trusted"
+msgstr "Fordította"
+
+#, fuzzy
+msgid "Expired or revoked"
+msgstr "Aláírva, visszavont kulcs"
+
+msgid "signs and encrypts"
+msgstr "aláír és titkosít"
+
+msgid "signs only: no encryption subkey"
+msgstr "csak aláír: nincs titkosítási alkulcs"
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "még {n} cím"
+msgstr[1] "még {n} cím"
+
+msgid "Export public key…"
+msgstr "Nyilvános kulcs exportálása…"
+
+msgid "Delete this key"
+msgstr "Kulcs törlése"
+
+msgid "Trust…"
+msgstr "Megbízhatóvá tétel…"
+
+msgid "Remove this key"
+msgstr "Kulcs eltávolítása"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+#, fuzzy
+msgid "Look up recipients’ keys"
+msgstr "Címzettek keresése ebben a címjegyzékben"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr ""
+
+msgid "Also ask a keyserver"
+msgstr ""
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr ""
+
+#, fuzzy
+msgid "Finding keys"
+msgstr "Keresés az üzenetben"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr ""
+
+msgid "Your keys"
+msgstr "Saját kulcsok"
+
+msgid "Import…"
+msgstr "Importálás…"
+
+msgid "Generate…"
+msgstr "Létrehozás…"
+
+msgid "Search by name, address or key ID"
+msgstr ""
+
+msgid "Other people’s keys"
+msgstr "Mások kulcsai"
+
+msgid "Fetch by address…"
+msgstr "Lekérés cím alapján…"
+
+msgid "Unchecked keys you encrypt to"
+msgstr ""
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr ""
+
+msgid "S/MIME"
+msgstr ""
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr "Még nincsenek másoktól származó kulcsok."
+
+msgid "GnuPG {version} found."
+msgstr ""
+
+#, fuzzy
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+"A GnuPG nem található. A titkosított e-mailek olvasásához és az aláírások "
+"ellenőrzéséhez telepítse a gnupg csomagot; a Flatpak-verzió már tartalmazza."
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr "Még nincs saját kulcsa. Hozzon létre egyet a címéhez."
+
+msgid "Your key is ready."
+msgstr "A kulcsa elkészült."
+
+msgid "Could not generate the key: {e}"
+msgstr "A kulcs nem hozható létre: {e}"
+
+msgid "No key found: {e}"
+msgstr "Nem található kulcs: {e}"
+
 msgid "Import Key"
 msgstr "Kulcs importálása"
 
@@ -7729,6 +8273,16 @@ msgstr "Nyilvános kulcs exportálása"
 
 msgid "Delete Your Key?"
 msgstr "Törli a kulcsát?"
+
+#, fuzzy
+msgid ""
+"{uid} will be removed from Sequoia’s key store, secret half included, so sq "
+"loses it too. Mail encrypted to it can never be read again, unless you have "
+"a backup of the key."
+msgstr ""
+"A {uid} törlésre kerül, beleértve a titkos kulcs felét is. Az erre a címre "
+"titkosítva elküldött leveleket többé nem lehet elolvasni, hacsak nincs "
+"biztonsági másolatod a kulcsról."
 
 msgid ""
 "{uid} will be removed, secret half included. Mail encrypted to it can never "
@@ -8078,6 +8632,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Szó hozzáadása"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Oldalsáv ki/bekapcsolása"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Levélírás a főablakban"
+
 msgid "All Inboxes"
 msgstr "Összes beérkezett"
 
@@ -8168,6 +8730,53 @@ msgstr "Töltsd fel őket a felhőbe, és hozd létre hozzájuk a linkeket"
 msgid "System default"
 msgstr "Rendszer alapértelmezés"
 
+msgid "Restore Defaults"
+msgstr "Alapértelmezett beállítások visszaállítása"
+
+#. Above every group, as it is about them all.
+msgid ""
+"Click an action to give it another key. The arrow keys, the number keys for "
+"tags and the keys held with Ctrl are not editable."
+msgstr ""
+
+#, fuzzy
+msgid "Restore Default"
+msgstr "Alapértelmezett beállítások visszaállítása"
+
+msgid "Press a key for “{action}”. Backspace removes its key."
+msgstr ""
+
+#, fuzzy
+msgid "Set Shortcut"
+msgstr "Billentyűparancsok"
+
+#, fuzzy
+msgid "Remove Key"
+msgstr "Eltávolítja ezt a kulcsot?"
+
+#, fuzzy
+msgid "Replace"
+msgstr "Válasz"
+
+msgid "Keys held with Ctrl or Alt are not editable. Press a key on its own."
+msgstr ""
+
+msgid ""
+"{key} is already the key for “{action}”. Press Return to replace it, or "
+"press another key."
+msgstr ""
+
+#, fuzzy
+msgid "Restore the Default Shortcuts?"
+msgstr "Alapértelmezett beállítások visszaállítása"
+
+msgid "Every key changed here goes back to its default."
+msgstr ""
+
+#, fuzzy
+msgid "Restore"
+msgstr "Újraindítás"
+
 msgid "Filters"
 msgstr "Szűrők"
 
@@ -8181,10 +8790,13 @@ msgstr "Fordította"
 msgid "General"
 msgstr "Általános"
 
+<<<<<<< ours
 #. Rendered as Pango markup — a bare "&" breaks it.
 msgid "Appearance"
 msgstr "Megjelenés"
 
+=======
+>>>>>>> theirs
 #. The sidebar keeps the user's layout and settings; the mode only
 #. folds it, to the account rail's strip or the icon rail.
 msgid "Sidebar"
@@ -8344,9 +8956,6 @@ msgstr "Keresés a mappákban"
 msgid "Trash and Junk are hidden until you allow them."
 msgstr ""
 
-msgid "Restore Defaults"
-msgstr "Alapértelmezett beállítások visszaállítása"
-
 msgid "Reset Permissions?"
 msgstr ""
 
@@ -8396,6 +9005,12 @@ msgstr "Jelenítse meg saját válaszait az üzenetlistában"
 msgid "Off shows the last message that arrived."
 msgstr "A legutóbb beérkezett üzenetet jeleníti meg."
 
+msgid "Move conversations up when you reply"
+msgstr ""
+
+msgid "Only when sorted newest first."
+msgstr ""
+
 #, fuzzy
 msgid "Show all senders"
 msgstr "Feladói logók megjelenítése"
@@ -8430,6 +9045,14 @@ msgstr "Beszélgetés törlése"
 
 msgid "Attachments on each message"
 msgstr "Mellékletek az egyes üzenetekhez"
+
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Az üzenet megjelenítése úgy, ahogyan elküldésre kerül"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Küldd el az éppen írt üzenetet"
 
 msgid "Attachment drawer"
 msgstr "Csatolmány tároló"
@@ -8581,9 +9204,6 @@ msgstr ""
 #, fuzzy
 msgid "Leave as is"
 msgstr "Mentés PDF-ként"
-
-msgid "Mark as read"
-msgstr "Megjelölés olvasottként"
 
 msgid "Ignore senders (addresses or domains)"
 msgstr ""
@@ -8763,6 +9383,17 @@ msgstr ""
 msgid "Show New Message button"
 msgstr "Megjelenítés az üzenetben"
 
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Válasz szerkesztő"
+
+#, fuzzy
+msgid "Show folders on long press in rail"
+msgstr "Feladói logók megjelenítése"
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr "Automatikus indítás rendszerindításkor"
 
@@ -8800,6 +9431,10 @@ msgstr "Megjelenítés az üzenetben"
 
 msgid "Beside each folder's unread count."
 msgstr ""
+
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Keresés a mappákban"
 
 msgid "Highlight only new unread mail"
 msgstr ""
@@ -8855,6 +9490,12 @@ msgid "Fold up expanded items"
 msgstr "A kibontott elemek összecsukása"
 
 msgid "The items below start folded up in the rail. Long-press to open one."
+msgstr ""
+
+msgid "Disabled when classic layout is enabled"
+msgstr ""
+
+msgid "Disabled when standard layout is enabled"
 msgstr ""
 
 msgid ""
@@ -9095,6 +9736,89 @@ msgid "Insert"
 msgstr "Beszúrás"
 
 #, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Nem sikerült a csillagozás: {e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+#, fuzzy
+msgid "All Tasks"
+msgstr "Minden típus"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "lejár: {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid "Task moved"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid "Task Lists"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid "Show Only This List"
+msgstr "Csak ennek a típusnak a megjelenítése"
+
+#, fuzzy
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "Hozzáadás a naptárhoz"
+msgstr[1] "Hozzáadás a naptárhoz"
+
+#, fuzzy
+msgid "This Week"
+msgstr "Ez a mappa"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Álnév (alias) hozzáadása…"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Ez a lista"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Még nincs Microsoft 365-fiók a GNOME Internetes Fiókok között. Adjon hozzá "
+"egyet a Beállítások → Internetes Fiókok alatt; a OneDrive ezután azon "
+"keresztül jelentkezik be, és itt nincs több teendő."
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Nincs új címke"
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "Kiüríti ezt: „{name}”?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
+
+#, fuzzy
 msgid "Show or hide favorites"
 msgstr "Szűrők megjelenítése vagy elrejtése"
 
@@ -9217,13 +9941,192 @@ msgstr "Szűrő szerkesztése…"
 msgid "Delete Smart Folder…"
 msgstr "Mappa törlése…"
 
-msgid ""
-"Uses a translation service under your own key. A message’s text is sent only "
-"when you translate it."
+#, fuzzy
+msgid "Downloads"
+msgstr "Letöltés…"
+
+msgid "Music"
+msgstr ""
+
+msgid "Videos"
+msgstr ""
+
+#, fuzzy
+msgid "Projects"
+msgstr "Projekt"
+
+#, fuzzy
+msgid "Envelope"
+msgstr "Boríték, fehér"
+
+#, fuzzy
+msgid "Paper plane"
+msgstr "Egyszerű szöveg"
+
+msgid "Paperclip"
+msgstr ""
+
+#, fuzzy
+msgid "Important"
+msgstr "Kulcs importálása"
+
+msgid "Bookmark"
+msgstr ""
+
+#, fuzzy
+msgid "Conversation"
+msgstr "Beszélgetések"
+
+#. People and places.
+#, fuzzy
+msgid "Person"
+msgstr "{n} címzett"
+
+msgid "People"
+msgstr ""
+
+msgid "Heart"
+msgstr ""
+
+msgid "Smile"
+msgstr ""
+
+msgid "Network"
+msgstr ""
+
+msgid "Globe"
+msgstr ""
+
+msgid "Airplane"
+msgstr ""
+
+msgid "Travel"
+msgstr ""
+
+msgid "Food"
+msgstr ""
+
+#, fuzzy
+msgid "Nature"
+msgstr "Aláírás"
+
+msgid "Activities"
+msgstr ""
+
+msgid "Games"
+msgstr ""
+
+msgid "Bell"
+msgstr ""
+
+#. Work and things.
+#, fuzzy
+msgid "Document"
+msgstr "Dokumentumok"
+
+msgid "Spreadsheet"
+msgstr ""
+
+#, fuzzy
+msgid "Presentation"
+msgstr "Frissített meghívó"
+
+msgid "Pencil"
+msgstr ""
+
+msgid "Book"
+msgstr ""
+
+#, fuzzy
+msgid "Certificate"
+msgstr "Értesítések"
+
+msgid "Package"
+msgstr ""
+
+#, fuzzy
+msgid "Printer"
+msgstr "Nyomtatás"
+
+#, fuzzy
+msgid "Code"
+msgstr "Hivatkozás másolása"
+
+msgid "Terminal"
+msgstr ""
+
+msgid "Engineering"
+msgstr ""
+
+msgid "Science"
+msgstr ""
+
+msgid "Puzzle"
+msgstr ""
+
+#, fuzzy
+msgid "Light bulb"
+msgstr "Világos"
+
+#, fuzzy
+msgid "Computer"
+msgstr "Levélírás"
+
+msgid "Camera"
+msgstr ""
+
+msgid "Picture"
+msgstr "Kép"
+
+msgid "Music note"
+msgstr ""
+
+msgid "Cloud"
+msgstr ""
+
+#, fuzzy
+msgid "Sun"
+msgstr "Hang"
+
+msgid "Moon"
+msgstr ""
+
+#. Signs.
+msgid "Shield"
+msgstr ""
+
+msgid "Lock"
 msgstr ""
 
 msgid "Key"
 msgstr "Kulcs"
+
+#, fuzzy
+msgid "Verified"
+msgstr "Feladók keresése"
+
+msgid "Check mark"
+msgstr ""
+
+#, fuzzy
+msgid "Information"
+msgstr "Meghívás"
+
+msgid "Warning"
+msgstr ""
+
+#, fuzzy
+msgid "Question"
+msgstr "Frissített meghívó"
+
+#, fuzzy
+msgid "Symbols"
+msgstr "Szimbolikus"
+
+msgid ""
+"Uses a translation service under your own key. A message’s text is sent only "
+"when you translate it."
+msgstr ""
 
 msgid "Region (empty for a global resource)"
 msgstr ""
@@ -9477,12 +10380,9 @@ msgstr "A gpg nem írta alá az üzenetet."
 msgid "The draft could not be decrypted."
 msgstr "A fájl nem megnyitható"
 
-msgid "no OpenPGP key for {addr}"
-msgstr "nincs OpenPGP-kulcs ehhez: {addr}"
-
 #, fuzzy
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 "nincs saját OpenPGP-kulcs ehhez: {addr}; hozzon létre egyet a Beállítások → "
 "OpenPGP alatt"
@@ -9584,9 +10484,19 @@ msgstr "A melléklet eltávolítása…"
 msgid "Could not remove the attachment: {e}"
 msgstr "A melléklet eltávolítása nem sikerült: {e}"
 
+#. Signed in through Hylki's own Microsoft app (#329) rather
+#. than GNOME Online Accounts: it is Hylki's sign-in to renew.
 msgid ""
-"Microsoft did not accept the saved sign-in for {email}. Open Hylki’s "
-"Settings → Mail Accounts and sign in to it again."
+"Microsoft did not accept the saved sign-in for {email} ({reason}). Open "
+"Hylki’s Settings → Mail Accounts and sign in to it again."
+msgstr ""
+
+#. Nothing wrong with the sign-in: the network or the keyring
+#. was not ready, at login most often (#790). The bar clears
+#. at the next sync that gets through.
+msgid ""
+"Could not renew the sign-in for {email} ({reason}). Hylki tries again at the "
+"next sync."
 msgstr ""
 
 msgid "The attachment is no longer in the message on the server"
@@ -9884,6 +10794,17 @@ msgstr ""
 msgid "Message sent, but saving to Sent failed: {e}"
 msgstr "Az üzenet elküldve, de az Elküldött mappába mentés sikertelen: {e}"
 
+#, fuzzy
+msgid ""
+"This server does not store tags, so they are kept on this computer only."
+msgstr ""
+"Ez a kiszolgáló nem tárol címkéket, ezért a Hylki csak ezen a számítógépen "
+"őrzi őket"
+
+#, fuzzy
+msgid "Could not tag messages: {e}"
+msgstr "Az üzenet nem címkézhető: {e}"
+
 msgid "Could not update message: {e}"
 msgstr "Az üzenet nem frissíthető: {e}"
 
@@ -9893,13 +10814,6 @@ msgstr "Az üzenet nem frissíthető: {e}"
 
 msgid "Could not change the star: {e}"
 msgstr "Nem sikerült a csillagozás: {e}"
-
-#, fuzzy
-msgid ""
-"This server does not store tags, so they are kept on this computer only."
-msgstr ""
-"Ez a kiszolgáló nem tárol címkéket, ezért a Hylki csak ezen a számítógépen "
-"őrzi őket"
 
 msgid "Could not tag message: {e}"
 msgstr "Az üzenet nem címkézhető: {e}"
@@ -10233,7 +11147,7 @@ msgstr "Szűrő hozzáadása…"
 msgid "Run every filter over the mail already in your inboxes"
 msgstr "Futtasson minden szabályt a beérkező levelekben már meglévő leveleken"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr ""
 
 msgid "Automatic uses the key whose address matches."
@@ -10241,6 +11155,10 @@ msgstr "Az automatikus beállítás a megfelelő címhez tartozó kulcsot haszn�
 
 msgid "Sign messages by default"
 msgstr "Üzenetek aláírása alapértelmezetten"
+
+#, fuzzy
+msgid "Encrypt when every recipient has a key"
+msgstr "Titkosítás OpenPGP-vel minden címzett kulcsára"
 
 #, fuzzy
 msgid "Hide the subject of encrypted mail"
@@ -10263,10 +11181,7 @@ msgstr "Beszélgetések kibontása alapértelmezés szerint"
 msgid "Mail to people who ask for the same is encrypted."
 msgstr ""
 
-msgid "S/MIME"
-msgstr ""
-
-msgid "Certificates are managed with gpgsm."
+msgid "Certificates are listed under Encryption in the sidebar."
 msgstr ""
 
 #, fuzzy
@@ -10400,9 +11315,6 @@ msgstr "A kör megjelenítése"
 
 msgid "Initials or emoji"
 msgstr "Kezdőbetűk vagy hangulatjelek"
-
-msgid "Picture"
-msgstr "Kép"
 
 msgid "Emoji"
 msgstr "Hangulatjelek"
@@ -10662,6 +11574,13 @@ msgstr ""
 "nem érhető el."
 
 #, fuzzy
+msgid "Kept on this computer"
+msgstr "Ezen a számítógépen"
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
+#, fuzzy
 msgid "Add Account"
 msgstr "Fiók hozzáadása"
 
@@ -10718,6 +11637,10 @@ msgstr "Ezt az üzenetet még nem ellenőrizték."
 
 #, fuzzy
 msgid "Show its calendars"
+msgstr "Hozzáadás a naptárhoz"
+
+#, fuzzy
+msgid "Show its calendars and task lists"
 msgstr "Hozzáadás a naptárhoz"
 
 #, fuzzy
@@ -10882,10 +11805,6 @@ msgstr ""
 #, fuzzy
 msgid "Line above the quoted message"
 msgstr "Az idézett üzenet felett"
-
-#, fuzzy
-msgid "Restore Default"
-msgstr "Alapértelmezett beállítások visszaállítása"
 
 msgid "Send new messages from"
 msgstr "Új üzenetek küldése a következő helyről:"
@@ -11154,6 +12073,9 @@ msgstr "E-mail-cím"
 msgid "Swaps the single-key shortcuts for Gmail equivalents."
 msgstr ""
 
+msgid "Give an action another single key."
+msgstr ""
+
 #, fuzzy
 msgid "Status bar"
 msgstr "Állapotsáv ({n})"
@@ -11162,6 +12084,13 @@ msgid "Console mode"
 msgstr "Konzol mód"
 
 msgid "Shows a console in the status bar."
+msgstr ""
+
+#, fuzzy
+msgid "Check for updates"
+msgstr "Új levelek keresése"
+
+msgid "Asks the server this copy was installed from, once a day."
 msgstr ""
 
 msgid "For bug reports. Addresses are cut to their domain for privacy."
@@ -11226,9 +12155,6 @@ msgstr "Hivatkozások"
 
 msgid "Open links in"
 msgstr "Hivatkozások megnyitása"
-
-msgid "Update"
-msgstr "Frissítés"
 
 msgid "Install"
 msgstr "Telepítés"
@@ -11400,12 +12326,59 @@ msgid "Hyprlab"
 msgstr "Hyprlab"
 
 #, fuzzy
-#~ msgid "Copying the code…"
-#~ msgstr "Kapcsolat ellenőrzése…"
+#~ msgid "Plain Emoji"
+#~ msgstr "Hangulatjelek"
 
 #, fuzzy
-#~ msgid "Prefer plain text"
-#~ msgstr "Egyszerű szöveg"
+#~ msgid "In one color, like the other icons."
+#~ msgstr "Egyéb mappák bevonása"
+
+#, fuzzy
+#~ msgid "This emoji has no plain version."
+#~ msgstr "Ajánld fel ezt a fiókot a programnak "
+
+#~ msgid "This list"
+#~ msgstr "Ez a lista"
+
+#, fuzzy
+#~ msgid "Next or previous message in the conversation"
+#~ msgstr "A beszélgetés előző üzenete"
+
+#, fuzzy
+#~ msgid ""
+#~ "Evolution Data Server keeps it. Its switch under On This Computer in "
+#~ "Settings leaves it out here instead."
+#~ msgstr ""
+#~ "Az Evolution Data Server, amely a könyvtárakat tárolja, ezen a rendszeren "
+#~ "nem érhető el."
+
+#, fuzzy
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "A saját kulcsod jelzi, mit küldesz, és feloldja a számodra titkosított "
+#~ "üzeneteket. A nyilvános kulcsfeledet küldd el azoknak, akik titkosított "
+#~ "üzeneteket szeretnének neked írni."
+
+#, fuzzy
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr ""
+#~ "Azok a kulcsok, amelyekkel titkosítasz és amelyekkel az aláírásokat "
+#~ "ellenőrzöd. Egy kulcs akkor minősül megbízhatónak, ha már igazoltad; "
+#~ "először ellenőrizd az ujjlenyomatát a tulajdonosával."
+
+#, fuzzy
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "Keresés az üzenetben"
+#~ msgstr[1] "Keresés az üzenetben"
+
+#, fuzzy
+#~ msgid "Copying the code…"
+#~ msgstr "Kapcsolat ellenőrzése…"
 
 #, fuzzy
 #~ msgid "Copy every message to a folder"
@@ -11576,9 +12549,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Preview it as a PDF first"
 #~ msgstr "Először PDF-ként való megtekintés"
-
-#~ msgid "Print"
-#~ msgstr "Nyomtatás"
 
 #, fuzzy
 #~ msgid "Show or Hide the Sidebar"
@@ -11809,9 +12779,6 @@ msgstr "Hyprlab"
 #~ msgid "Add sender to Contacts"
 #~ msgstr "Feladó hozzáadása a névjegyekhez"
 
-#~ msgid "Mark as unread"
-#~ msgstr "Megjelölés olvasatlanként"
-
 #~ msgid "Remove star"
 #~ msgstr "Csillag eltávolítása"
 
@@ -11836,9 +12803,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Archive this message"
 #~ msgstr "Üzenet archiválása"
-
-#~ msgid "Show remote content"
-#~ msgstr "Távoli tartalom megjelenítése"
 
 #~ msgid "Block remote content"
 #~ msgstr "Távoli tartalom letiltása"
@@ -13147,9 +14111,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Hylki icon"
 #~ msgstr "Hylki ikonja"
-
-#~ msgid "Envelope, white"
-#~ msgstr "Boríték, fehér"
 
 #~ msgid "Envelope, black"
 #~ msgstr "Boríték, fekete"

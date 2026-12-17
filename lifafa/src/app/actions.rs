@@ -164,6 +164,13 @@ impl AppModel {
 
             AppMsg::Bulk { action, messages } => self.on_bulk(action, messages, sender),
 
+            AppMsg::BulkSettled {
+                account_id,
+                path,
+                uids,
+                ok,
+            } => self.on_bulk_settled(account_id, path, uids, ok, &sender),
+
             AppMsg::BulkComplete => {
                 self.bulk_pending = self.bulk_pending.saturating_sub(1);
                 self.update_busy_indicator();
@@ -369,7 +376,7 @@ impl AppModel {
             RowAction::MoveToInbox => self.move_to(m, FolderKind::Inbox),
             RowAction::Delete => self.delete_messages(vec![m], &sender),
             RowAction::ViewSource => self.request_source(&m),
-            RowAction::SaveAsFile => self.save_as_file(&m, conversation),
+            RowAction::SaveAsFile => self.save_as_file(&m, conversation, &sender),
             RowAction::AddContact => {
                 self.show_add_contact_dialog(&m.from_name, &m.from_addr, &sender);
             }

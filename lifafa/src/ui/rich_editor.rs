@@ -574,13 +574,15 @@ const PLACE_CARET: &str = "(function(){var b=document.body;\
     if(!r){r=document.createRange();r.setStart(b,0);r.collapse(true);}\
     s.removeAllRanges();s.addRange(r);})()";
 
-/// GTK's emoji chooser over the editor, pointing at the caret (#348).
+/// GTK's emoji chooser over the editor, pointing at the caret (#348),
+/// with the Color / One Color control every chooser has (#821).
 fn show_emoji_chooser(webview: &webkit6::WebView, anchor: &gtk::Stack) {
     let chooser = gtk::EmojiChooser::new();
+    crate::ui::emoji::style::add_control(&chooser, crate::ui::emoji::style::one_color(), |_| {});
     let weak = webview.downgrade();
     chooser.connect_emoji_picked(move |_, emoji| {
         if let Some(v) = weak.upgrade() {
-            put_at_caret(&v, emoji);
+            put_at_caret(&v, &crate::ui::emoji::as_chosen(emoji));
         }
     });
     popup_at_caret(webview, anchor, chooser.upcast());
@@ -759,7 +761,7 @@ mod pinned_tests {
         assert_eq!(fnv(HISTORY_SCRIPT), (1287, 0x8e997368982bb599));
         assert_eq!(fnv(EMOJI_SCRIPT), (1621, 0x748b009b19f3f0ec));
         assert_eq!(fnv(LINES_SCRIPT), (5153, 0xb927290405c83fda));
-        assert_eq!(fnv(PASTE_SCRIPT), (44278, 0x16e3c218ef821d8c));
+        assert_eq!(fnv(PASTE_SCRIPT), (44407, 0x3784d6ff90bc45b1));
     }
 
     #[test]

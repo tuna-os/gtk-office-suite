@@ -54,7 +54,12 @@ impl Cache {
     ///
     /// A cache from before this knew no owners: it is taken as it stands.
     pub(crate) fn claim_accounts(&self, accounts: &[(u32, String)]) -> rusqlite::Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        // The writer first: a worker still writing is waited for, and none
+        // writes between reading the owners and moving the rows.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let owners: std::collections::HashMap<u32, String> = {
             let mut stmt = tx.prepare("SELECT account_id, email FROM account_owner")?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?)))?;
@@ -178,6 +183,7 @@ impl Cache {
     /// Read the running app's cache without migrations or cleanup writes.
     /// The app initializes it before accepting assistant connections.
     pub(crate) fn open_reader() -> rusqlite::Result<Cache> {
+        Self::matched()?;
         Self::reader_at(&Self::db_path()?, at_rest::unlocked()?)
     }
 
@@ -212,8 +218,15 @@ impl Cache {
     }
 
     /// Open (creating if needed) the cache DB at `~/.local/share/hylki/cache.db`,
-    /// keyed as [`at_rest::prepare`] decided. Fails while the cache is locked.
+    /// keyed as [`at_rest::prepare`] decided. Fails while the cache is locked,
+    /// and while its rows are not matched to the accounts.
     pub(crate) fn open() -> rusqlite::Result<Cache> {
+        Self::matched()?;
+        Self::open_unchecked()
+    }
+
+    /// [`Self::open`], whether or not the rows are matched to the accounts.
+    pub(super) fn open_unchecked() -> rusqlite::Result<Cache> {
         let protection = at_rest::unlocked()?;
         Self::open_at(&Self::db_path()?, protection)
     }
@@ -627,9 +640,16 @@ fn clean_on_every_open(conn: &Connection) {
     // link instead of the message: a multipart's boundary ("--b2=_cipk…") or
     // the rendered link a marketing mail opens with ("( https://…"). Clearing
     // them shows nothing until the folder syncs again, which beats showing
-    // either.
+    // either. Dashes alone are no boundary, since a separator or a signature
+    // can open a message ("--------お知らせ"): the first word has to hold
+    // "=_", or a MIME header has to follow it.
     let _ = conn.execute(
-        "UPDATE messages SET preview = ''              WHERE preview LIKE '--%' OR preview LIKE '( http%'",
+        "UPDATE messages SET preview = '' \
+         WHERE (preview LIKE '--%' AND ( \
+                    instr(substr(preview, 1, instr(preview || ' ', ' ') - 1), '=_') > 0 \
+                    OR substr(preview, instr(preview, ' ') + 1) LIKE 'Content-Type:%' \
+                    OR substr(preview, instr(preview, ' ') + 1) LIKE 'Content-Transfer-Encoding:%')) \
+            OR preview LIKE '( http%'",
         [],
     );
     // Previews cached as the PGP/MIME version stub (#133) become the

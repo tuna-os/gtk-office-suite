@@ -306,6 +306,10 @@ msgstr "Okuma Bölmesi"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Görev listesi"
+
 msgid "Focus Mode"
 msgstr "Odak Modu"
 
@@ -795,15 +799,25 @@ msgstr "“{name}” klasörü boşaltılsın mı?"
 msgid "Empty"
 msgstr "Boşalt"
 
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
-msgstr[0] "{count} ileti sunucudan silinecek. Bu işlem geri alınamaz."
-msgstr[1] "{count} ileti sunucudan silinecek. Bu işlem geri alınamaz."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
+msgstr[0] ""
+"{count} ileti sunucudan silinecek.\n"
+"Bu işlem geri alınamaz."
+msgstr[1] ""
+"{count} ileti sunucudan silinecek.\n"
+"Bu işlem geri alınamaz."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
-msgstr "İçindeki tüm iletiler sunucudan silinecek. Bu işlem geri alınamaz."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
+msgstr ""
+"İçindeki tüm iletiler sunucudan silinecek.\n"
+"Bu işlem geri alınamaz."
 
 msgid "Empty Trash in Every Account?"
 msgstr "Tüm Hesapların Çöp Kutuları Boşaltılsın mı?"
@@ -812,14 +826,16 @@ msgid "Empty Junk in Every Account?"
 msgstr "Tüm Hesapların Gereksiz Klasörleri Boşaltılsın mı?"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
-"Bu klasörlerdeki tüm iletiler sunucudan silinecek. Bu işlem geri alınamaz."
+"Bu klasörlerdeki tüm iletiler sunucudan silinecek.\n"
+"Bu işlem geri alınamaz."
 
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "{account}: {count} ileti"
-msgstr[1] "{account}: {count} ileti"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{count} ileti"
+msgstr[1] "{count} ileti"
 
 #, fuzzy
 msgid ""
@@ -1282,54 +1298,8 @@ msgstr "İleti gönderiliyor…"
 msgid "Sending “{subject}”…"
 msgstr "“{subject}” gönderiliyor…"
 
-msgid "Move around"
-msgstr "Gezinme"
-
-msgid "Next message"
-msgstr "Sonraki ileti"
-
-msgid "Previous message"
-msgstr "Önceki ileti"
-
-msgid "Open the selected message"
-msgstr "Seçili iletiyi aç"
-
-msgid "Back to the message list"
-msgstr "İleti listesine dön"
-
 msgid "Open or fold a conversation in the list"
 msgstr "Listedeki bir ileti dizisini aç veya daralt"
-
-msgid "Next message in the conversation"
-msgstr "İleti dizisindeki sonraki ileti"
-
-msgid "Previous message in the conversation"
-msgstr "İleti dizisindeki önceki ileti"
-
-msgid "Search"
-msgstr "Ara"
-
-msgid "Act on a message"
-msgstr "İleti üzerinde işlem yap"
-
-msgid "Reply to all"
-msgstr "Tümünü yanıtla"
-
-msgid "Delete permanently, without going to Trash"
-msgstr "Çöp Kutusu'na taşımadan kalıcı olarak sil"
-
-msgid "Mark as spam"
-msgstr "İstenmeyen olarak işaretle"
-
-#, fuzzy
-msgid "Star or remove star"
-msgstr "Yıldız Ekle veya Yıldızı Kaldır"
-
-msgid "Mark as read or unread"
-msgstr "Okundu veya okunmadı olarak işaretle"
-
-msgid "Select this row (for a bulk action)"
-msgstr "Bu satırı seç (toplu işlem için)"
 
 msgid "Add or remove a tag (the first nine, in Settings order)"
 msgstr ""
@@ -1341,17 +1311,15 @@ msgstr "Tüm etiketleri kaldır"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Uzak içeriği her zaman yükle"
+
 msgid "Print the message you are reading"
 msgstr "Okuduğun iletiyi yazdır"
 
 msgid "Preview before printing"
 msgstr ""
-
-msgid "Writing"
-msgstr "Yazma"
-
-msgid "Compose"
-msgstr "Yeni İleti Oluştur"
 
 msgid "New message from a template"
 msgstr "Şablondan yeni ileti oluştur"
@@ -1382,24 +1350,6 @@ msgstr ""
 msgid "Bold, italic, underline"
 msgstr "Kalın, italik, altı çizili"
 
-msgid "Attachments"
-msgstr "Ekler"
-
-msgid "Preview the highlighted attachment"
-msgstr "Seçili eki önizle"
-
-msgid "Open the highlighted attachment"
-msgstr "Seçili eki aç"
-
-msgid "Previous or next in the gallery’s preview"
-msgstr "Galeri önizlemesinde önceki veya sonraki öğeye git"
-
-msgid "Close the gallery’s preview"
-msgstr "Galeri önizlemesini kapat"
-
-msgid "Everything else"
-msgstr "Diğer İşlemler"
-
 msgid "Undo the last action, or the last edit while you are writing"
 msgstr "Son işlemi veya yazarken yaptığınız son düzenlemeyi geri al"
 
@@ -1412,9 +1362,6 @@ msgstr "Durum çubuğunu göster (Yenile düğmesine uzun basarak da açabilirsi
 
 msgid "Show or hide the accounts in the sidebar"
 msgstr "Kenar çubuğundaki hesapları göster veya gizle"
-
-msgid "Check for new mail"
-msgstr "Yeni e-postaları kontrol et"
 
 #, fuzzy
 msgid "Collapse or expand the sidebar"
@@ -1465,27 +1412,17 @@ msgstr "Komut paleti: İşlemleri, klasörleri ve etiketleri ara"
 msgid "Command palette, actions only"
 msgstr "Komut paleti, yalnızca işlemler"
 
-msgid "This list"
-msgstr "Bu Liste"
+msgid "Preview the highlighted attachment"
+msgstr "Seçili eki önizle"
 
-msgid ""
-"Move down or up the list without opening; while reading, open the next or "
-"previous conversation"
-msgstr ""
-"İletileri açmadan listede aşağı veya yukarı git; okuma sırasında sonraki "
-"veya önceki ileti dizisini aç"
+msgid "Open the highlighted attachment"
+msgstr "Seçili eki aç"
 
-msgid "Open the message the cursor is on"
-msgstr "İmlecin bulunduğu iletiyi aç"
+msgid "Previous or next in the gallery’s preview"
+msgstr "Galeri önizlemesinde önceki veya sonraki öğeye git"
 
-msgid "Close the conversation, back to the list"
-msgstr "İleti dizisini kapat ve listeye dön"
-
-msgid "Next or previous message in the conversation"
-msgstr "İleti dizisindeki sonraki veya önceki iletiye git"
-
-msgid "Expand or collapse every message of the conversation"
-msgstr "İleti dizisindeki tüm iletileri genişlet veya daralt"
+msgid "Close the gallery’s preview"
+msgstr "Galeri önizlemesini kapat"
 
 msgid "Go to Inbox"
 msgstr "Gelen Kutusu'na git"
@@ -1505,27 +1442,6 @@ msgstr "Arşiv'e git"
 msgid "Go to Contacts"
 msgstr "Kişiler'e git"
 
-msgid "Archive the conversation"
-msgstr "İleti dizisini arşivle"
-
-msgid "Archive the conversation and open the older one"
-msgstr "İleti dizisini arşivle ve daha eski olanı aç"
-
-msgid "Archive the conversation and open the newer one"
-msgstr "İleti dizisini arşivle ve daha yeni olanı aç"
-
-msgid "Mark the conversation as read"
-msgstr "İleti dizisini okundu olarak işaretle"
-
-msgid "Mark the conversation as unread and close it"
-msgstr "İleti dizisini okunmadı olarak işaretle ve kapat"
-
-msgid "Mark as unread from this message on and close it"
-msgstr "Bu iletiden itibaren okunmadı olarak işaretle ve kapat"
-
-msgid "Select this row without opening it"
-msgstr "Bu satırı açmadan seç"
-
 msgid "Select every row, or none"
 msgstr "Tüm satırları seç veya seçimi kaldır"
 
@@ -1535,20 +1451,8 @@ msgstr "Okunmuş veya okunmamış ileti dizilerini seç"
 msgid "Select the starred or the unstarred conversations"
 msgstr "Yıldızlı veya yıldızsız ileti dizilerini seç"
 
-msgid "Move to a folder"
-msgstr "Bir klasöre taşı"
-
-msgid "Undo the last action"
-msgstr "Son işlemi geri al"
-
-msgid "Reply, or reply to all, in a window"
-msgstr "Yeni bir pencerede yanıtla veya tümünü yanıtla"
-
-msgid "Forward in a window"
-msgstr "Yeni bir pencerede ilet"
-
-msgid "Compose in a window"
-msgstr "Yeni bir pencerede ileti oluştur"
+msgid "Attachments"
+msgstr "Ekler"
 
 msgid "Action"
 msgstr "İşlem"
@@ -1645,6 +1549,14 @@ msgstr ""
 
 msgid "Your tags"
 msgstr "Etiketleriniz"
+
+#, fuzzy
+msgid "Customize…"
+msgstr "Özel…"
+
+#, fuzzy
+msgid "Customize Shortcuts"
+msgstr "Sütunları Özelleştir…"
 
 msgid "Hide Status Bar"
 msgstr "Durum Çubuğunu Gizle"
@@ -1775,6 +1687,10 @@ msgstr "Görüntüleyici ayarı, Hylki bir sonraki başlatıldığında uygulana
 msgid "The new language applies after app restarts."
 msgstr "Değişiklikler yeniden başlatmadan sonra uygulanır."
 
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Seçimi temizle"
+
 msgid "Edit this message"
 msgstr "Bu iletiyi düzenle"
 
@@ -1882,6 +1798,22 @@ msgstr "Bu hesap için kullanılabilir Gelen Kutusu klasörü yok"
 msgid "No {v1} folder available for some messages"
 msgstr "Bazı iletiler için kullanılabilir {v1} klasörü yok"
 
+#, fuzzy
+msgid "Fetching the message to save…"
+msgstr "Sunucuda aranıyor…"
+
+#, fuzzy
+msgid "Fetching {n} message to save…"
+msgid_plural "Fetching {n} messages to save…"
+msgstr[0] "{n} ileti gönderiliyor…"
+msgstr[1] "{n} ileti gönderiliyor…"
+
+#, fuzzy
+msgid "Fetched {n} of {total} message…"
+msgid_plural "Fetched {n} of {total} messages…"
+msgstr[0] "{total} iletiden {n} tanesi gönderildi"
+msgstr[1] "{total} iletiden {n} tanesi gönderildi"
+
 msgid "Remove Account?"
 msgstr "Hesap Kaldırılsın mı?"
 
@@ -1940,12 +1872,6 @@ msgid "Snooze until"
 msgstr "Şu zamana kadar ertele"
 
 #, fuzzy
-msgid "One message could not be changed on the server."
-msgid_plural "{n} messages could not be changed on the server."
-msgstr[0] "{account} hesabına bir ileti kopyalanamadı: {error}"
-msgstr[1] "{account} hesabına {n} ileti kopyalanamadı: {error}"
-
-#, fuzzy
 msgid "Marking one message as read…"
 msgid_plural "Marking messages as read: {done} of {n}…"
 msgstr[0] "{n} ileti okundu olarak işaretlendi"
@@ -1969,11 +1895,59 @@ msgid_plural "Removing the star from messages: {done} of {n}…"
 msgstr[0] "İletiden Filtre Oluştur…"
 msgstr[1] "İletiden Filtre Oluştur…"
 
+#, fuzzy
+msgid "Moving one message to {folder}…"
+msgid_plural "Moving messages to {folder}: {done} of {n}…"
+msgstr[0] "{account} hesabına bir ileti taşınıyor…"
+msgstr[1] "{account} hesabına {n} ileti taşınıyor…"
+
+#, fuzzy
+msgid "Erasing one message…"
+msgid_plural "Erasing messages: {done} of {n}…"
+msgstr[0] "{n} ileti gönderiliyor…"
+msgstr[1] "{n} ileti gönderiliyor…"
+
+#, fuzzy
+msgid "Adding the tag {tag} to one message…"
+msgid_plural "Adding the tag {tag} to messages: {done} of {n}…"
+msgstr[0] "İletiden Filtre Oluştur…"
+msgstr[1] "İletiden Filtre Oluştur…"
+
+#, fuzzy
+msgid "Removing the tag {tag} from one message…"
+msgid_plural "Removing the tag {tag} from messages: {done} of {n}…"
+msgstr[0] "İletiden Filtre Oluştur…"
+msgstr[1] "İletiden Filtre Oluştur…"
+
+#, fuzzy
+msgid "One message could not be changed on the server."
+msgid_plural "{n} messages could not be changed on the server."
+msgstr[0] "{account} hesabına bir ileti kopyalanamadı: {error}"
+msgstr[1] "{account} hesabına {n} ileti kopyalanamadı: {error}"
+
+#, fuzzy
+msgid "One message could not be moved on the server."
+msgid_plural "{n} messages could not be moved on the server."
+msgstr[0] "{account} hesabına bir ileti kopyalanamadı: {error}"
+msgstr[1] "{account} hesabına {n} ileti kopyalanamadı: {error}"
+
+#, fuzzy
+msgid "One message could not be erased on the server."
+msgid_plural "{n} messages could not be erased on the server."
+msgstr[0] "{account} hesabına bir ileti kopyalanamadı: {error}"
+msgstr[1] "{account} hesabına {n} ileti kopyalanamadı: {error}"
+
 msgid "Could not add the event: {e}"
 msgstr "Etkinlik eklenemedi: {e}"
 
 msgid "Could not add the task: {e}"
 msgstr "Görev eklenemedi: {e}"
+
+#, fuzzy
+msgid "the connection to the server was restarted"
+msgstr ""
+"{account} hesabıyla bağlantı, dahili bir hata nedeniyle kesildi ve yeniden "
+"başlatıldı."
 
 msgid "One message could not be copied to {account}: {error}"
 msgid_plural "{n} messages could not be copied to {account}: {error}"
@@ -2114,6 +2088,115 @@ msgstr "{name} aboneliğinden çıkıldı."
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr "Listenin abonelikten çıkma sayfası tarayıcınızda açık."
 
+msgid "Hylki {version} is available"
+msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "Önizleme kullanılamıyor"
+
+msgid "A newer version of Hylki is available."
+msgstr ""
+
+msgid "Install it with Software, or in a terminal:"
+msgstr ""
+
+<<<<<<< ours
+msgid "Collapse sidebar"
+msgstr "Kenar çubuğunu daralt"
+
+msgid "Main Menu"
+msgstr "Ana Menü"
+
+msgid "Search messages (Ctrl+F)"
+msgstr "İletilerde ara (Ctrl+F)"
+=======
+msgid "Skip This Version"
+msgstr ""
+
+#, fuzzy
+msgid "Copy Command"
+msgstr "Adresi Kopyala"
+
+msgid "Update"
+msgstr "Güncelle"
+>>>>>>> theirs
+
+#, fuzzy
+msgid "Updating to {version}"
+msgstr "OpenPGP anahtarları"
+
+#, fuzzy
+msgid "Updating Hylki"
+msgstr "Hylki Yeniden Başlatılıyor"
+
+msgid "Hide"
+msgstr ""
+
+#, fuzzy
+msgid "Updated to {version}"
+msgstr "OpenPGP anahtarları"
+
+#, fuzzy
+msgid "Restart to use it."
+msgstr "Şimdi Yeniden Başlat"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "Şimdi Yeniden Başlat"
+
+msgid "A newer version of Hylki is installed. Restart to use it."
+msgstr ""
+
+#, fuzzy
+msgid "Close the messages you are writing first."
+msgstr "Yazdığın iletiyi gönder"
+
+msgid "Hylki Is Up to Date"
+msgstr ""
+
+#, fuzzy
+msgid "Version {version} is the newest."
+msgstr "Sürüm {version}, bu bilgisayarda."
+
+msgid "OK"
+msgstr "Tamam"
+
+#, fuzzy
+msgid ""
+"Could not restart automatically. Quit and open Hylki again to use the new "
+"version."
+msgstr ""
+"Otomatik olarak yeniden başlatılamadı. Simge değişikliğini tamamlamak için "
+"Hylki'den çıkıp uygulamayı yeniden açın."
+
+msgid "Update Available…"
+msgstr ""
+
+#, fuzzy
+msgid "Updating…"
+msgstr "Yükleniyor…"
+
+msgid "Restart to Update…"
+msgstr ""
+
+msgid "Check for Updates…"
+msgstr ""
+
+#, fuzzy
+msgid "Could Not Check for Updates"
+msgstr "Parola okunamadı"
+
+msgid "Software, or flatpak update in a terminal, can install it instead."
+msgstr ""
+
+#, fuzzy
+msgid "Could Not Update"
+msgstr "{name} yüklenemedi"
+
 msgid "No message with the ID {id} was found"
 msgstr "{id} kimliğine sahip ileti bulunamadı"
 
@@ -2146,17 +2229,24 @@ msgstr ""
 "{account} hesabıyla bağlantı, dahili bir hata nedeniyle sürekli kesiliyor. "
 "Yeniden bağlanmak için Hylki'yi yeniden başlatın."
 
-msgid "Collapse sidebar"
-msgstr "Kenar çubuğunu daralt"
+msgid "Cached mail is not shown: it could not be matched to the accounts"
+msgstr ""
 
 msgid "Main Menu"
 msgstr "Ana Menü"
+
+msgid "Collapse sidebar"
+msgstr "Kenar çubuğunu daralt"
 
 msgid "Search messages (Ctrl+F)"
 msgstr "İletilerde ara (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Arama, filtreler ve sıralama"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Yazdırma Önizlemesi (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -2333,6 +2423,46 @@ msgid "The file has no rows below its first."
 msgstr "Dosyada ilk satırın altında başka satır yok."
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot save the key. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot save the key. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+#, fuzzy
+msgid "encrypts"
+msgstr "Şifrele"
+
+msgid "authenticates"
+msgstr ""
+
+#, fuzzy
+msgid "No usage set"
+msgstr "İleti seçilmedi"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2344,6 +2474,10 @@ msgstr "GnuPG (gpg) yüklü olmadığından bu ileti okunamıyor."
 
 msgid "Decrypted with your key."
 msgstr "Anahtarınızla şifresi çözüldü."
+
+msgid ""
+"The passphrase prompt was cancelled. Open the message again to decrypt it."
+msgstr ""
 
 msgid "Encrypted to key {id}, which is not in your keyring."
 msgstr ""
@@ -2380,6 +2514,13 @@ msgstr "Güvenilir"
 
 msgid "Your own key"
 msgstr "Kendi Anahtarınız"
+
+#, fuzzy
+msgid "OpenPGP v{version}"
+msgstr "OpenPGP anahtarları"
+
+msgid "{uid} ({id}, Sequoia)"
+msgstr ""
 
 msgid "No key was found in that file."
 msgstr "Bu dosyada anahtar bulunamadı."
@@ -2428,6 +2569,52 @@ msgstr "{id} anahtarıyla imzalandı."
 
 msgid "Import the sender’s public key to verify it."
 msgstr "Doğrulamak için gönderenin açık anahtarını içe aktarın."
+
+#, fuzzy
+msgid "No key of yours in Sequoia’s key store opened the message."
+msgstr "Gönderenin anahtarı iletiden alındı."
+
+msgid "no OpenPGP key for {addr}"
+msgstr "{addr} için OpenPGP anahtarı yok"
+
+msgid "Key {id} cannot encrypt."
+msgstr ""
+
+#, fuzzy
+msgid "There is no home directory."
+msgstr "Yükleme yapılacak bir klasör yok."
+
+msgid "Sequoia’s key store has no signing key for this key."
+msgstr ""
+
+msgid ""
+"Enter the password of your OpenPGP key in Sequoia’s key store:\n"
+"{uid}\n"
+"{fingerprint}"
+msgstr ""
+
+msgid "Wrong password. Try again."
+msgstr ""
+
+#, fuzzy
+msgid "The key could not be unlocked: the password was wrong."
+msgstr "Dosya okunamadı: {error}"
+
+#, fuzzy
+msgid "Password:"
+msgstr "Parola"
+
+#, fuzzy
+msgid "Cancelled."
+msgstr "İptal Edildi"
+
+#, fuzzy
+msgid "gpg-agent did not answer."
+msgstr "{name} yanıt vermedi: {error}"
+
+#, fuzzy
+msgid "That key is not in your keyring."
+msgstr "Bu anahtar artık anahtarlığınızda bulunmuyor."
 
 msgid "Labeled"
 msgstr "Etiketlenmiş"
@@ -2935,6 +3122,7 @@ msgstr "İşlemi kaldır"
 msgid "Addresses, separated by commas"
 msgstr "Virgülle ayrılmış adresler"
 
+#. Mail and folders.
 msgid "Folder"
 msgstr "Klasör"
 
@@ -3059,10 +3247,6 @@ msgstr "Ve şu alanda"
 msgid "Automatic"
 msgstr "Otomatik"
 
-#. "Disabled", not "Automatic": the rows around it auto-detect a folder
-#. from the server's markings, and this one detects nothing. It is an
-#. override that is either set or not, and unset means the Sent folder
-#. above keeps taking the copies as it always has.
 msgid "Disabled"
 msgstr "Devre dışı"
 
@@ -3417,9 +3601,6 @@ msgstr "Yeni Etiket Yok"
 msgid "Every tag in your mailboxes is already set up here."
 msgstr "Posta kutularınızdaki tüm etiketler zaten burada tanımlı."
 
-msgid "OK"
-msgstr "Tamam"
-
 msgid "Tags Found"
 msgstr "Bulunan Etiketler"
 
@@ -3717,8 +3898,8 @@ msgstr "Anahtar içe aktarıldı"
 
 #, fuzzy
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "Anahtar artık anahtarlığınızda. Parmak izini sahibiyle doğruladıktan sonra "
 "Ayarlar → OpenPGP bölümünden bu anahtarı güvenilir olarak işaretleyin."
@@ -4066,6 +4247,10 @@ msgstr "Postalar Şifrelenmeden Saklansın mı?"
 msgid "Store Unencrypted"
 msgstr "Şifrelemeden Sakla"
 
+#, fuzzy
+msgid "Edit Task"
+msgstr "Etiketi Düzenle"
+
 msgid "New Event"
 msgstr "Yeni Etkinlik"
 
@@ -4078,6 +4263,7 @@ msgstr "Takvimde Aç"
 msgid "Title"
 msgstr "Başlık"
 
+#. Time.
 msgid "Calendar"
 msgstr "Takvim"
 
@@ -4166,6 +4352,15 @@ msgid ""
 "series."
 msgstr ""
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Kalıcı Olarak Sil"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+
 msgid "Only This Event"
 msgstr ""
 
@@ -4227,6 +4422,17 @@ msgid "Repeats"
 msgstr "Tekrarlanma"
 
 #, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Posta Önbelleği Dönüştürülemedi"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Okundu Olarak İşaretle"
+
+msgid "Overdue"
+msgstr ""
+
+#, fuzzy
 msgid "Loading the calendar list"
 msgstr "Kişi defterleri aranıyor…"
 
@@ -4243,6 +4449,10 @@ msgstr[1] "{name} üzerinde {n} adres defteri bulundu"
 #, fuzzy
 msgid "Could not save the change to {calendar}: {e}"
 msgstr "İleti kaydedilemedi: {e}"
+
+#, fuzzy
+msgid "Could not delete “{title}”: {calendar} kept it"
+msgstr "Etkinlik eklenemedi: {e}"
 
 #, fuzzy
 msgid "{n} minutes after"
@@ -4387,6 +4597,13 @@ msgstr ""
 msgid "fifth"
 msgstr ""
 
+#, fuzzy
+msgid "Calendar color"
+msgstr "Takvim"
+
+msgid "Not supported by {provider}"
+msgstr ""
+
 msgid "all-day"
 msgstr ""
 
@@ -4465,10 +4682,41 @@ msgstr "Çeviri yapılamadı: {why}"
 msgid "Calendar files"
 msgstr "Takvim"
 
-#. Which calendar the events go to.
+#. The file's name says which one is being imported: a file opened
+#. from Files or a browser arrives with no chooser before it.
 #, fuzzy
 msgid "Import Events"
 msgstr "Şuraya içe aktar"
+
+#, fuzzy
+msgid "Unsubscribe from {name}?"
+msgstr "{name} aboneliğinden çıkılsın mı?"
+
+msgid "Its events go from here. The published calendar is not changed."
+msgstr ""
+
+#, fuzzy
+msgid "Delete {name}?"
+msgstr "“{name}” silinsin mi?"
+
+msgid "The calendar and every event in it are deleted from this computer."
+msgstr ""
+
+#, fuzzy
+msgid "{name} Cannot Be Deleted"
+msgstr "Posta Önbelleğinin Kilidi Açılamıyor"
+
+#, fuzzy
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+"Bu ileti dizisindeki ileti silinecek. Bu uyarıyı Ayarlar bölümünden "
+"kapatabilirsiniz."
+
+#, fuzzy
+msgid "Open Settings"
+msgstr "Ayarlar"
 
 #, fuzzy
 msgid "Could not read the file: {e}"
@@ -4486,20 +4734,6 @@ msgid "Could not import: {e}"
 msgstr "İçe aktarılamadı: {e}"
 
 #, fuzzy
-msgid "Unsubscribe from {name}?"
-msgstr "{name} aboneliğinden çıkılsın mı?"
-
-msgid "Its events go from here. The published calendar is not changed."
-msgstr ""
-
-#, fuzzy
-msgid "Delete {name}?"
-msgstr "“{name}” silinsin mi?"
-
-msgid "The calendar and every event in it are deleted from this computer."
-msgstr ""
-
-#, fuzzy
 msgid "Previous Day"
 msgstr "Önceki"
 
@@ -4514,12 +4748,17 @@ msgstr "Dışa aktarılacak bir şey yok."
 msgid "Yesterday"
 msgstr "Dün"
 
+msgid "No events in the week ahead."
+msgstr ""
+
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] ""
+msgstr[1] ""
+
 #, fuzzy
 msgid "Nothing Coming Up"
 msgstr "Dışa aktarılacak bir şey yok."
-
-msgid "No events in the week ahead."
-msgstr ""
 
 #, fuzzy
 msgid "More Details…"
@@ -4705,6 +4944,33 @@ msgstr "Yenile"
 msgid "Delete Calendar…"
 msgstr "Klasörü Sil…"
 
+#, fuzzy
+msgid "Overdue since {date}"
+msgstr "{date} tarihinden itibaren"
+
+#, fuzzy
+msgid "Due {date}"
+msgstr "Tarih: {date}"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Bugün"
+
+#, fuzzy
+msgid "Due Tomorrow"
+msgstr "yarın"
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "No Due Date"
+msgstr "Son Tarih"
+
+#, fuzzy
+msgid "New Task Here"
+msgstr "Yeni Görev"
+
 msgid "Go to today (T)"
 msgstr ""
 
@@ -4772,8 +5038,56 @@ msgid_plural "{n} minutes"
 msgstr[0] "{n} dakika önce"
 msgstr[1] "{n} dakika önce"
 
+#, fuzzy
+msgid "Tasks"
+msgstr "Yeni Görev"
+
+#, fuzzy
+msgid "Show tasks in the calendar"
+msgstr "Takvim"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+#, fuzzy
+msgid "Show completed tasks"
+msgstr "Alıntılanan metni göster"
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr ""
+
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
+
+msgid "Appearance"
+msgstr "Görünüm"
+
+#, fuzzy
+msgid "Dim past events"
+msgstr "Şuraya içe aktar"
+
+#, fuzzy
+msgid "Show the day's hours"
+msgstr "Ekleri göster"
+
+#, fuzzy
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] "{n} hafta önce"
+msgstr[1] "{n} hafta önce"
+
+#, fuzzy
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "{n} gün önce"
+msgstr[1] "{n} gün önce"
+
+#, fuzzy
+msgid "Coming Up shows"
+msgstr "Dışa aktarılacak bir şey yok."
 
 msgid "First day of the week"
 msgstr ""
@@ -5434,7 +5748,7 @@ msgstr "Bir CSV Dosyası Seç…"
 #, fuzzy
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "{addr} adresi için size ait bir OpenPGP anahtarı bulunmuyor. Ayarlar > "
 "OpenPGP bölümünden bir anahtar oluşturun veya hesap ayarlarından bir anahtar "
@@ -5443,7 +5757,7 @@ msgstr ""
 #, fuzzy
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "{addr} adresi için bir OpenPGP anahtarı bulunmuyor. Karşı taraftan açık "
 "anahtarını isteyin veya Ayarlar > OpenPGP bölümünden anahtarı alın."
@@ -5456,7 +5770,7 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
 msgstr ""
 "{addresses} adresleri için kullanılan anahtarların gerçekten bu kişilere ait "
 "olduğunu doğrulayan bir bilgi yok. Anahtarlardan biri başka birine aitse bu "
@@ -5464,6 +5778,13 @@ msgstr ""
 "için parmak izini sahibiyle karşılaştırın ve Ayarlar > OpenPGP bölümünden "
 "anahtara güvenin. Yine de Gönder seçeneğini kullanırsanız bu anahtarlar "
 "hakkında tekrar uyarı gösterilmez."
+
+#, fuzzy
+msgid "OpenPGP Key"
+msgstr "OpenPGP anahtarları"
+
+msgid "In Sequoia’s key store"
+msgstr ""
 
 msgid "Send later"
 msgstr "Daha Sonra Gönder"
@@ -5893,6 +6214,9 @@ msgstr "Bağlantı Noktası"
 
 msgid "Search base, such as dc=example,dc=com"
 msgstr "Arama tabanı; örneğin dc=example,dc=com"
+
+msgid "Search"
+msgstr "Ara"
 
 msgid "Whole tree"
 msgstr "Tüm ağaç"
@@ -6547,6 +6871,10 @@ msgstr[0] "Bir indirme bağlantısı içeren yeni bir ileti oluştur"
 msgstr[1] "İndirme bağlantıları içeren yeni bir ileti oluştur"
 
 #, fuzzy
+msgid "One Color"
+msgstr "Renk"
+
+#, fuzzy
 msgid "One message"
 msgid_plural "{n} messages"
 msgstr[0] "Yeni bir ileti"
@@ -6566,11 +6894,170 @@ msgstr "Sonuç Yok"
 msgid "{sender}, {subject}, {date}"
 msgstr ""
 
+#, fuzzy
+msgid "Icon"
+msgstr "Simge şeridi"
+
+#, fuzzy
+msgid "In place of the folder icon."
+msgstr "Diğer klasörleri dahil et"
+
+#, fuzzy
+msgid "Emoji…"
+msgstr "Emoji"
+
+#, fuzzy
+msgid "Symbol…"
+msgstr "Sembolik"
+
 msgid "Search folders"
 msgstr "Klasörlerde ara"
 
 msgid "Whole conversation"
 msgstr "Tüm konuşma"
+
+msgid "Move around"
+msgstr "Gezinme"
+
+msgid "Act on a message"
+msgstr "İleti üzerinde işlem yap"
+
+msgid "Writing"
+msgstr "Yazma"
+
+msgid "Everything else"
+msgstr "Diğer İşlemler"
+
+msgid "Next message"
+msgstr "Sonraki ileti"
+
+msgid "Previous message"
+msgstr "Önceki ileti"
+
+#, fuzzy
+msgid "Move down the list without opening"
+msgstr "Bu satırı açmadan seç"
+
+#, fuzzy
+msgid "Move up the list without opening"
+msgstr "Bu satırı açmadan seç"
+
+msgid "Open the message the cursor is on"
+msgstr "İmlecin bulunduğu iletiyi aç"
+
+msgid "Open the selected message"
+msgstr "Seçili iletiyi aç"
+
+msgid "Close the conversation, back to the list"
+msgstr "İleti dizisini kapat ve listeye dön"
+
+msgid "Back to the message list"
+msgstr "İleti listesine dön"
+
+msgid "Next message in the conversation"
+msgstr "İleti dizisindeki sonraki ileti"
+
+msgid "Previous message in the conversation"
+msgstr "İleti dizisindeki önceki ileti"
+
+#, fuzzy
+msgid "Expand every message of the conversation"
+msgstr "İleti dizisindeki tüm iletileri genişlet veya daralt"
+
+#, fuzzy
+msgid "Collapse every message of the conversation"
+msgstr "İleti dizisindeki tüm iletileri genişlet veya daralt"
+
+msgid "Reply to all"
+msgstr "Tümünü yanıtla"
+
+#, fuzzy
+msgid "Reply in a window"
+msgstr "Yeni bir pencerede ileti oluştur"
+
+#, fuzzy
+msgid "Reply to all in a window"
+msgstr "Yeni bir pencerede yanıtla veya tümünü yanıtla"
+
+msgid "Forward in a window"
+msgstr "Yeni bir pencerede ilet"
+
+msgid "Archive the conversation"
+msgstr "İleti dizisini arşivle"
+
+msgid "Archive the conversation and open the older one"
+msgstr "İleti dizisini arşivle ve daha eski olanı aç"
+
+msgid "Archive the conversation and open the newer one"
+msgstr "İleti dizisini arşivle ve daha yeni olanı aç"
+
+msgid "Delete permanently, without going to Trash"
+msgstr "Çöp Kutusu'na taşımadan kalıcı olarak sil"
+
+msgid "Mark as spam"
+msgstr "İstenmeyen olarak işaretle"
+
+#, fuzzy
+msgid "Star or remove star"
+msgstr "Yıldız Ekle veya Yıldızı Kaldır"
+
+msgid "Mark as read or unread"
+msgstr "Okundu veya okunmadı olarak işaretle"
+
+msgid "Mark the conversation as read"
+msgstr "İleti dizisini okundu olarak işaretle"
+
+msgid "Mark as read"
+msgstr "Okundu olarak işaretle"
+
+msgid "Mark the conversation as unread and close it"
+msgstr "İleti dizisini okunmadı olarak işaretle ve kapat"
+
+#, fuzzy
+msgid "Mark as unread"
+msgstr "Okunmadı Olarak İşaretle"
+
+msgid "Mark as unread from this message on and close it"
+msgstr "Bu iletiden itibaren okunmadı olarak işaretle ve kapat"
+
+#, fuzzy
+msgid "Mark as unread from this message on"
+msgstr "Bu iletiden itibaren okunmadı olarak işaretle ve kapat"
+
+msgid "Select this row without opening it"
+msgstr "Bu satırı açmadan seç"
+
+msgid "Select this row (for a bulk action)"
+msgstr "Bu satırı seç (toplu işlem için)"
+
+msgid "Move to a folder"
+msgstr "Bir klasöre taşı"
+
+msgid "Undo the last action"
+msgstr "Son işlemi geri al"
+
+msgid "Compose"
+msgstr "Yeni İleti Oluştur"
+
+msgid "Compose in a window"
+msgstr "Yeni bir pencerede ileti oluştur"
+
+msgid "Check for new mail"
+msgstr "Yeni e-postaları kontrol et"
+
+#, fuzzy
+msgid "Show the keyboard shortcuts"
+msgstr "Klavye Kısayolları"
+
+#, fuzzy
+msgid "The number keys add and remove tags."
+msgstr "Etiket ekle ve kaldır"
+
+msgid "With Gmail keys, g and * start a two-key shortcut."
+msgstr ""
+
+msgid "Only a letter or a symbol can be a single-key shortcut."
+msgstr ""
 
 msgid "Later today ({time})"
 msgstr "Bugün daha sonra ({time})"
@@ -6834,6 +7321,9 @@ msgstr "Son 14 Gün"
 msgid "Older"
 msgstr "Daha Eski"
 
+msgid "Double-click to open in a new window"
+msgstr "Yeni bir pencerede açmak için çift tıklayın"
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] "{n} konuşma seçildi"
@@ -6858,6 +7348,10 @@ msgstr "Kopyalandı"
 
 msgid "Puts the code on the clipboard"
 msgstr ""
+
+#, fuzzy
+msgid "Not sent:"
+msgstr "Gösterilmiyor"
 
 msgid "The actions above the list apply to all of them."
 msgstr "Listenin üzerindeki işlemler bunların tümüne uygulanır."
@@ -6920,9 +7414,6 @@ msgstr "Alıntılanan metni gizle"
 
 msgid "Copy Address"
 msgstr "Adresi Kopyala"
-
-msgid "Double-click to open in a new window"
-msgstr "Yeni bir pencerede açmak için çift tıklayın"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -7082,8 +7573,8 @@ msgstr "Anahtara güvenildi."
 
 #, fuzzy
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 "Önce kendinize ait bir anahtar oluşturun (Ayarlar, OpenPGP). Bir anahtara "
 "güvenmek, onu kendi anahtarınızla imzalamak anlamına gelir."
@@ -7259,17 +7750,25 @@ msgstr ""
 msgid "Status bar ({n})"
 msgstr "Durum çubuğu ({n})"
 
-msgid "Ask Again"
-msgstr "Tekrar Sor"
+msgid "Paste the fingerprint they gave you"
+msgstr ""
 
-msgid "All keys"
-msgstr "Tüm Anahtarlar"
+#, fuzzy
+msgid "The fingerprints match."
+msgstr "Dosya boş."
 
-msgid "Not trusted"
-msgstr "Güvenilmeyen"
+msgid "The fingerprints do not match. Do not trust this key."
+msgstr ""
 
-msgid "Expired or revoked"
-msgstr "Süresi Dolmuş veya İptal Edilmiş"
+msgid "Primary key"
+msgstr ""
+
+msgid "Subkey"
+msgstr ""
+
+#, fuzzy
+msgid "created {date}"
+msgstr "Tarih: {date}"
 
 msgid "expires {date}"
 msgstr "{date} tarihinde süresi doluyor"
@@ -7277,28 +7776,62 @@ msgstr "{date} tarihinde süresi doluyor"
 msgid "expired {date}"
 msgstr "{date} tarihinde süresi doldu"
 
-msgid "signs and encrypts"
-msgstr "İmzalar ve şifreler"
+#, fuzzy
+msgid "Not valid"
+msgstr "Kurulu değil"
 
-msgid "signs only: no encryption subkey"
-msgstr "Yalnızca imzalar: şifreleme alt anahtarı yok"
+#, fuzzy
+msgid "secret key available"
+msgstr "Önizleme kullanılamıyor"
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "{n} adres daha"
-msgstr[1] "{n} adres daha"
+msgid "Fingerprint"
+msgstr ""
 
-msgid "Export public key…"
-msgstr "Genel anahtarı dışa aktar…"
+msgid "Copy Fingerprint"
+msgstr ""
 
-msgid "Delete this key"
-msgstr "Bu anahtarı sil"
+msgid "Version"
+msgstr ""
 
-msgid "Trust…"
-msgstr "Güven…"
+msgid "Sequoia’s key store"
+msgstr ""
 
-msgid "Remove this key"
-msgstr "Bu anahtarı kaldır"
+msgid "Sequoia’s certificate store"
+msgstr ""
+
+msgid "GnuPG"
+msgstr "GnuPG"
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+#, fuzzy
+msgid "Key Details"
+msgstr "Ayrıntılar"
+
+#, fuzzy
+msgid "issued by {issuer}"
+msgstr "{signer} tarafından imzalanmış"
+
+#, fuzzy
+msgid "gpgsm {version} found."
+msgstr "GnuPG {version} bulundu."
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+#, fuzzy
+msgid "No certificate of your own"
+msgstr "Bildirim Düğmeleri"
+
+msgid "Import one with gpgsm --import."
+msgstr ""
 
 msgid "2 years"
 msgstr "2 yıl"
@@ -7308,92 +7841,6 @@ msgstr "1 yıl"
 
 msgid "5 years"
 msgstr "5 yıl"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-msgid "Look up recipients’ keys"
-msgstr "Alıcıların anahtarlarını ara"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr "Her alıcının etki alanı (WKD), kendisine e-posta yazdığınızı öğrenir."
-
-msgid "Also ask a keyserver"
-msgstr "Bir anahtar sunucusuna da sor"
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr "keys.openpgp.org, kime e-posta yazdığınızı öğrenir."
-
-msgid "Finding keys"
-msgstr "Anahtarları bulma"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr "Burada bulunan anahtarlar anahtarlığınızdan ayrı tutulur."
-
-msgid "Your keys"
-msgstr "Anahtarlarınız"
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"Anahtarınız gönderdiklerinizi imzalar ve size gönderilen şifreli iletilerin "
-"şifresini çözer. Açık anahtarınızı size e-posta gönderen kişilerle paylaşın."
-
-msgid "Import…"
-msgstr "İçe Aktar…"
-
-msgid "Generate…"
-msgstr "Oluştur…"
-
-msgid "Search by name, address or key ID"
-msgstr "Ada, adrese veya anahtar kimliğine göre ara"
-
-msgid "Other people’s keys"
-msgstr "Başkalarının anahtarları"
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-"İletileri şifrelemek ve imzaları doğrulamak için kullandığınız anahtarlar. "
-"Güvenmeden önce anahtarın parmak izini sahibiyle karşılaştırın."
-
-msgid "Fetch by address…"
-msgstr "Adrese göre al…"
-
-msgid "Unchecked keys you encrypt to"
-msgstr "Şifreleme için kullandığınız doğrulanmamış anahtarlar"
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr "Yine de Gönder seçeneği bu anahtarlar için uyarıyı devre dışı bıraktı."
-
-msgid "No keys from other people yet."
-msgstr "Henüz başkalarına ait bir anahtar yok."
-
-msgid "GnuPG {version} found."
-msgstr "GnuPG {version} bulundu."
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-"GnuPG bulunamadı. Şifrelenmiş e-postaları okumak ve imzaları doğrulamak için "
-"gnupg paketini yükleyin."
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr ""
-"Henüz kendinize ait bir anahtarınız yok. Adresiniz için bir anahtar "
-"oluşturun."
-
-msgid "Your key is ready."
-msgstr "Anahtarınız hazır."
-
-msgid "Could not generate the key: {e}"
-msgstr "Anahtar oluşturulamadı: {e}"
-
-msgid "No key found: {e}"
-msgstr "Anahtar bulunamadı: {e}"
 
 msgid "Generate a Key"
 msgstr "Anahtar Oluştur"
@@ -7426,6 +7873,125 @@ msgstr "Aynı parolayı iki kez girin."
 msgid "Generating the key…"
 msgstr "Anahtar oluşturuluyor…"
 
+msgid "Ask Again"
+msgstr "Tekrar Sor"
+
+msgid "All keys"
+msgstr "Tüm Anahtarlar"
+
+msgid "Not trusted"
+msgstr "Güvenilmeyen"
+
+msgid "Expired or revoked"
+msgstr "Süresi Dolmuş veya İptal Edilmiş"
+
+msgid "signs and encrypts"
+msgstr "İmzalar ve şifreler"
+
+msgid "signs only: no encryption subkey"
+msgstr "Yalnızca imzalar: şifreleme alt anahtarı yok"
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "{n} adres daha"
+msgstr[1] "{n} adres daha"
+
+msgid "Export public key…"
+msgstr "Genel anahtarı dışa aktar…"
+
+msgid "Delete this key"
+msgstr "Bu anahtarı sil"
+
+msgid "Trust…"
+msgstr "Güven…"
+
+msgid "Remove this key"
+msgstr "Bu anahtarı kaldır"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+msgid "Look up recipients’ keys"
+msgstr "Alıcıların anahtarlarını ara"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr "Her alıcının etki alanı (WKD), kendisine e-posta yazdığınızı öğrenir."
+
+msgid "Also ask a keyserver"
+msgstr "Bir anahtar sunucusuna da sor"
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr "keys.openpgp.org, kime e-posta yazdığınızı öğrenir."
+
+msgid "Finding keys"
+msgstr "Anahtarları bulma"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr "Burada bulunan anahtarlar anahtarlığınızdan ayrı tutulur."
+
+msgid "Your keys"
+msgstr "Anahtarlarınız"
+
+msgid "Import…"
+msgstr "İçe Aktar…"
+
+msgid "Generate…"
+msgstr "Oluştur…"
+
+msgid "Search by name, address or key ID"
+msgstr "Ada, adrese veya anahtar kimliğine göre ara"
+
+msgid "Other people’s keys"
+msgstr "Başkalarının anahtarları"
+
+msgid "Fetch by address…"
+msgstr "Adrese göre al…"
+
+msgid "Unchecked keys you encrypt to"
+msgstr "Şifreleme için kullandığınız doğrulanmamış anahtarlar"
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr "Yine de Gönder seçeneği bu anahtarlar için uyarıyı devre dışı bıraktı."
+
+msgid "S/MIME"
+msgstr ""
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr "Henüz başkalarına ait bir anahtar yok."
+
+msgid "GnuPG {version} found."
+msgstr "GnuPG {version} bulundu."
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+"GnuPG bulunamadı. Şifrelenmiş e-postaları okumak ve imzaları doğrulamak için "
+"gnupg paketini yükleyin."
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr ""
+"Henüz kendinize ait bir anahtarınız yok. Adresiniz için bir anahtar "
+"oluşturun."
+
+msgid "Your key is ready."
+msgstr "Anahtarınız hazır."
+
+msgid "Could not generate the key: {e}"
+msgstr "Anahtar oluşturulamadı: {e}"
+
+msgid "No key found: {e}"
+msgstr "Anahtar bulunamadı: {e}"
+
 msgid "Import Key"
 msgstr "Anahtarı İçe Aktar"
 
@@ -7437,6 +8003,15 @@ msgstr "Genel Anahtarı Dışa Aktar"
 
 msgid "Delete Your Key?"
 msgstr "Anahtarınız silinsin mi?"
+
+#, fuzzy
+msgid ""
+"{uid} will be removed from Sequoia’s key store, secret half included, so sq "
+"loses it too. Mail encrypted to it can never be read again, unless you have "
+"a backup of the key."
+msgstr ""
+"{uid} ve gizli anahtar bölümü silinecek. Anahtarın yedeğine sahip değilseniz "
+"bu anahtarla şifrelenmiş e-postalar bir daha okunamayacak."
 
 msgid ""
 "{uid} will be removed, secret half included. Mail encrypted to it can never "
@@ -7766,6 +8341,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Sözcük ekle"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Kenar çubuğunu göster/gizle"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Pencerenin altı"
+
 msgid "All Inboxes"
 msgstr "Tüm Gelen Kutuları"
 
@@ -7849,6 +8432,52 @@ msgstr "Bulut depolamaya yükle ve bağlantı ver"
 msgid "System default"
 msgstr "Sistem varsayılanı"
 
+msgid "Restore Defaults"
+msgstr "Varsayılanları Geri Yükle"
+
+#. Above every group, as it is about them all.
+msgid ""
+"Click an action to give it another key. The arrow keys, the number keys for "
+"tags and the keys held with Ctrl are not editable."
+msgstr ""
+
+msgid "Restore Default"
+msgstr "Varsayılanı Geri Yükle"
+
+msgid "Press a key for “{action}”. Backspace removes its key."
+msgstr ""
+
+#, fuzzy
+msgid "Set Shortcut"
+msgstr "Klavye Kısayolları"
+
+#, fuzzy
+msgid "Remove Key"
+msgstr "Bu anahtar kaldırılsın mı?"
+
+#, fuzzy
+msgid "Replace"
+msgstr "Yanıtlandı"
+
+msgid "Keys held with Ctrl or Alt are not editable. Press a key on its own."
+msgstr ""
+
+msgid ""
+"{key} is already the key for “{action}”. Press Return to replace it, or "
+"press another key."
+msgstr ""
+
+#, fuzzy
+msgid "Restore the Default Shortcuts?"
+msgstr "Varsayılanları Geri Yükle"
+
+msgid "Every key changed here goes back to its default."
+msgstr ""
+
+#, fuzzy
+msgid "Restore"
+msgstr "Yeniden Başlat"
+
 msgid "Filters"
 msgstr "Süzgeçler"
 
@@ -7861,10 +8490,13 @@ msgstr "Çeviri"
 msgid "General"
 msgstr "Genel"
 
+<<<<<<< ours
 #. Rendered as Pango markup — a bare "&" breaks it.
 msgid "Appearance"
 msgstr "Görünüm"
 
+=======
+>>>>>>> theirs
 #. The sidebar keeps the user's layout and settings; the mode only
 #. folds it, to the account rail's strip or the icon rail.
 msgid "Sidebar"
@@ -8019,9 +8651,6 @@ msgstr "Çöp Kutusu ve Gereksiz dışındaki tümü"
 msgid "Trash and Junk are hidden until you allow them."
 msgstr "Siz izin verene kadar Gereksizler ve Çöp Kutusu gizlidir."
 
-msgid "Restore Defaults"
-msgstr "Varsayılanları Geri Yükle"
-
 msgid "Reset Permissions?"
 msgstr "İzinler sıfırlansın mı?"
 
@@ -8071,6 +8700,12 @@ msgstr "Kendi yanıtlarınızı ileti listesinde göster"
 msgid "Off shows the last message that arrived."
 msgstr "Kapalıyken gelen son ileti gösterilir."
 
+msgid "Move conversations up when you reply"
+msgstr ""
+
+msgid "Only when sorted newest first."
+msgstr ""
+
 #, fuzzy
 msgid "Show all senders"
 msgstr "Gönderen logolarını göster"
@@ -8101,6 +8736,14 @@ msgstr "Okuma sırasını izlemek onu konuşmanın bittiği yere yerleştirir."
 
 msgid "Attachments on each message"
 msgstr "Her iletideki ekler"
+
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "İletiyi gönderileceği biçimde göster"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Yazdığın iletiyi gönder"
 
 msgid "Attachment drawer"
 msgstr "Ek çekmecesi"
@@ -8248,9 +8891,6 @@ msgstr ""
 #, fuzzy
 msgid "Leave as is"
 msgstr "PDF olarak kaydet"
-
-msgid "Mark as read"
-msgstr "Okundu olarak işaretle"
 
 msgid "Ignore senders (addresses or domains)"
 msgstr ""
@@ -8422,6 +9062,17 @@ msgstr ""
 msgid "Show New Message button"
 msgstr "İletiyi Göster"
 
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Yanıt düzenleyici konumu"
+
+#, fuzzy
+msgid "Show folders on long press in rail"
+msgstr "Gönderen logolarını göster"
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr "Başlangıçta aç"
 
@@ -8461,6 +9112,10 @@ msgstr "İletiyi Göster"
 
 msgid "Beside each folder's unread count."
 msgstr ""
+
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Bu Hesap (Çöp Kutusu ve Gereksiz Posta Hariç)"
 
 msgid "Highlight only new unread mail"
 msgstr "Yalnızca yeni okunmamış postaları vurgula"
@@ -8518,6 +9173,12 @@ msgstr "Genişletilmiş öğeleri yukarı katla"
 
 msgid "The items below start folded up in the rail. Long-press to open one."
 msgstr "Aşağıdaki öğeler şeritte katlanmış başlar. Açmak için uzun basın."
+
+msgid "Disabled when classic layout is enabled"
+msgstr ""
+
+msgid "Disabled when standard layout is enabled"
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -8742,6 +9403,89 @@ msgid "Insert"
 msgstr "Ekle"
 
 #, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Görev eklenemedi: {e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+#, fuzzy
+msgid "All Tasks"
+msgstr "Tüm Anahtarlar"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "{date} tarihinde süresi doluyor"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Görev listesi"
+
+#, fuzzy
+msgid "Task moved"
+msgstr "Görev listesi"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Görev listesi"
+
+#, fuzzy
+msgid "Task Lists"
+msgstr "Görev listesi"
+
+#, fuzzy
+msgid "Show Only This List"
+msgstr "Yalnızca bu türü göster"
+
+#, fuzzy
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "Takvim"
+msgstr[1] "Takvim"
+
+#, fuzzy
+msgid "This Week"
+msgstr "Bu Klasör"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Takma Ad Ekle"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Görev listesi"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Google ve Microsoft 365 hesaplarında oturum açma işlemi GNOME Çevrimiçi "
+"Hesaplar üzerinden yapılır. Hesabınızı oradan ekleyip Kişiler seçeneğini "
+"etkinleştirdiğinizde burada listelenir."
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Yeni Görev"
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "“{name}” silinsin mi?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
+
+#, fuzzy
 msgid "Show or hide favorites"
 msgstr "Klasörleri göster veya gizle"
 
@@ -8856,15 +9600,196 @@ msgstr "Akıllı Klasörü Düzenle…"
 msgid "Delete Smart Folder…"
 msgstr "Akıllı Klasörü Sil…"
 
+#, fuzzy
+msgid "Downloads"
+msgstr "İndir"
+
+msgid "Music"
+msgstr ""
+
+msgid "Videos"
+msgstr ""
+
+#, fuzzy
+msgid "Projects"
+msgstr "Proje"
+
+msgid "Envelope"
+msgstr ""
+
+#, fuzzy
+msgid "Paper plane"
+msgstr "Düz metin"
+
+msgid "Paperclip"
+msgstr ""
+
+#, fuzzy
+msgid "Important"
+msgstr "Önem"
+
+msgid "Bookmark"
+msgstr ""
+
+#, fuzzy
+msgid "Conversation"
+msgstr "Konuşmalar"
+
+#. People and places.
+#, fuzzy
+msgid "Person"
+msgstr "Kişisel"
+
+msgid "People"
+msgstr ""
+
+msgid "Heart"
+msgstr ""
+
+msgid "Smile"
+msgstr ""
+
+msgid "Network"
+msgstr ""
+
+msgid "Globe"
+msgstr ""
+
+msgid "Airplane"
+msgstr ""
+
+msgid "Travel"
+msgstr ""
+
+msgid "Food"
+msgstr ""
+
+#, fuzzy
+msgid "Nature"
+msgstr "İmza"
+
+msgid "Activities"
+msgstr ""
+
+msgid "Games"
+msgstr ""
+
+msgid "Bell"
+msgstr ""
+
+#. Work and things.
+#, fuzzy
+msgid "Document"
+msgstr "Belgeler"
+
+msgid "Spreadsheet"
+msgstr ""
+
+#, fuzzy
+msgid "Presentation"
+msgstr "hedef"
+
+msgid "Pencil"
+msgstr ""
+
+msgid "Book"
+msgstr ""
+
+#, fuzzy
+msgid "Certificate"
+msgstr "Bildirimler"
+
+msgid "Package"
+msgstr ""
+
+#, fuzzy
+msgid "Printer"
+msgstr "Yazdır"
+
+#, fuzzy
+msgid "Code"
+msgstr "Adresi Kopyala"
+
+msgid "Terminal"
+msgstr ""
+
+msgid "Engineering"
+msgstr ""
+
+msgid "Science"
+msgstr ""
+
+msgid "Puzzle"
+msgstr ""
+
+#, fuzzy
+msgid "Light bulb"
+msgstr "Açık"
+
+#, fuzzy
+msgid "Computer"
+msgstr "Yeni İleti Oluştur"
+
+msgid "Camera"
+msgstr ""
+
+msgid "Picture"
+msgstr "Resim"
+
+#, fuzzy
+msgid "Music note"
+msgstr "eşit değildir"
+
+msgid "Cloud"
+msgstr ""
+
+#, fuzzy
+msgid "Sun"
+msgstr "Ses"
+
+msgid "Moon"
+msgstr ""
+
+#. Signs.
+#, fuzzy
+msgid "Shield"
+msgstr "Alanlar"
+
+msgid "Lock"
+msgstr ""
+
+msgid "Key"
+msgstr "Anahtar"
+
+#, fuzzy
+msgid "Verified"
+msgstr "Doğrulanmış Gönderen"
+
+#, fuzzy
+msgid "Check mark"
+msgstr "Denetleyici"
+
+#, fuzzy
+msgid "Information"
+msgstr "Davet"
+
+msgid "Warning"
+msgstr ""
+
+#, fuzzy
+msgid "Question"
+msgstr "Öneri yok"
+
+#, fuzzy
+msgid "Symbols"
+msgstr "Sembolik"
+
 msgid ""
 "Uses a translation service under your own key. A message’s text is sent only "
 "when you translate it."
 msgstr ""
 "Kendi anahtarınızla bir çeviri hizmeti kullanır. İleti metni yalnızca siz "
 "çevirdiğinizde gönderilir."
-
-msgid "Key"
-msgstr "Anahtar"
 
 msgid "Region (empty for a global resource)"
 msgstr "Bölge (küresel kaynak için boş bırakın)"
@@ -9120,12 +10045,9 @@ msgstr "Taslak bir OpenPGP iletisi değil."
 msgid "The draft could not be decrypted."
 msgstr "Taslağın şifresi çözülemedi."
 
-msgid "no OpenPGP key for {addr}"
-msgstr "{addr} için OpenPGP anahtarı yok"
-
 #, fuzzy
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 "{addr} için size ait OpenPGP anahtarı yok; Ayarlar, OpenPGP altında bir tane "
 "oluşturun"
@@ -9224,12 +10146,26 @@ msgstr "Ek kaldırılıyor…"
 msgid "Could not remove the attachment: {e}"
 msgstr "Ek kaldırılamadı: {e}"
 
+#. Signed in through Hylki's own Microsoft app (#329) rather
+#. than GNOME Online Accounts: it is Hylki's sign-in to renew.
+#, fuzzy
 msgid ""
-"Microsoft did not accept the saved sign-in for {email}. Open Hylki’s "
-"Settings → Mail Accounts and sign in to it again."
+"Microsoft did not accept the saved sign-in for {email} ({reason}). Open "
+"Hylki’s Settings → Mail Accounts and sign in to it again."
 msgstr ""
 "Microsoft, {email} için kaydedilmiş oturumu kabul etmedi. Hylki'nin Ayarlar "
 "→ Posta Hesapları bölümünü açın ve yeniden oturum açın."
+
+#. Nothing wrong with the sign-in: the network or the keyring
+#. was not ready, at login most often (#790). The bar clears
+#. at the next sync that gets through.
+#, fuzzy
+msgid ""
+"Could not renew the sign-in for {email} ({reason}). Hylki tries again at the "
+"next sync."
+msgstr ""
+"{email} için parola anahtarlıktan okunamadı ({e}). Hylki sonraki bağlantıda "
+"yeniden dener."
 
 msgid "The attachment is no longer in the message on the server"
 msgstr "Ek artık sunucudaki iletide bulunmuyor"
@@ -9537,6 +10473,17 @@ msgstr ""
 msgid "Message sent, but saving to Sent failed: {e}"
 msgstr "İleti gönderildi, ancak Gönderilenler'e kaydedilemedi: {e}"
 
+#, fuzzy
+msgid ""
+"This server does not store tags, so they are kept on this computer only."
+msgstr ""
+"Bu sunucu etiketleri saklamaz, bu nedenle Hylki bunları yalnızca bu "
+"bilgisayarda tutar"
+
+#, fuzzy
+msgid "Could not tag messages: {e}"
+msgstr "İleti etiketlenemedi: {e}"
+
 msgid "Could not update message: {e}"
 msgstr "İleti güncellenemedi: {e}"
 
@@ -9546,13 +10493,6 @@ msgstr "İleti güncellenemedi: {e}"
 
 msgid "Could not change the star: {e}"
 msgstr "Yıldız değiştirilemedi: {e}"
-
-#, fuzzy
-msgid ""
-"This server does not store tags, so they are kept on this computer only."
-msgstr ""
-"Bu sunucu etiketleri saklamaz, bu nedenle Hylki bunları yalnızca bu "
-"bilgisayarda tutar"
 
 msgid "Could not tag message: {e}"
 msgstr "İleti etiketlenemedi: {e}"
@@ -9864,7 +10804,8 @@ msgstr "Süzgeç Ekle…"
 msgid "Run every filter over the mail already in your inboxes"
 msgstr "Her kuralı gelen kutularınızdaki mevcut postalar üzerinde çalıştır"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+#, fuzzy
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr "Anahtarlar kenar çubuğundaki OpenPGP altından yönetilir."
 
 msgid "Automatic uses the key whose address matches."
@@ -9872,6 +10813,10 @@ msgstr "Otomatik, adresi eşleşen anahtarı kullanır."
 
 msgid "Sign messages by default"
 msgstr "İletileri varsayılan olarak imzala"
+
+#, fuzzy
+msgid "Encrypt when every recipient has a key"
+msgstr "Her alıcının anahtarını kullanarak OpenPGP ile şifrele"
 
 msgid "Hide the subject of encrypted mail"
 msgstr "Şifreli postaların konusunu gizle"
@@ -9892,11 +10837,9 @@ msgstr "Varsayılan olarak şifrele"
 msgid "Mail to people who ask for the same is encrypted."
 msgstr "Aynısını isteyen kişilere gönderilen postalar şifrelenir."
 
-msgid "S/MIME"
-msgstr ""
-
-msgid "Certificates are managed with gpgsm."
-msgstr ""
+#, fuzzy
+msgid "Certificates are listed under Encryption in the sidebar."
+msgstr "Anahtarlar kenar çubuğundaki OpenPGP altından yönetilir."
 
 msgid "The Send menu turns it off for one message."
 msgstr ""
@@ -10020,9 +10963,6 @@ msgstr "Çemberde gösterilen"
 
 msgid "Initials or emoji"
 msgstr "Baş harfler veya emoji"
-
-msgid "Picture"
-msgstr "Resim"
 
 msgid "Emoji"
 msgstr "Emoji"
@@ -10259,6 +11199,13 @@ msgid "Evolution Data Server keeps it; its sign-in is changed in Evolution."
 msgstr ""
 
 #, fuzzy
+msgid "Kept on this computer"
+msgstr "Bu bilgisayardaki klasörler"
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
+#, fuzzy
 msgid "Add Account"
 msgstr "Hesap ekle"
 
@@ -10315,6 +11262,10 @@ msgstr "İleti henüz yüklenmedi."
 
 #, fuzzy
 msgid "Show its calendars"
+msgstr "Takvim"
+
+#, fuzzy
+msgid "Show its calendars and task lists"
 msgstr "Takvim"
 
 #, fuzzy
@@ -10469,9 +11420,6 @@ msgstr "{name}, {address}, {date} ve {time} özgün iletiden doldurulur."
 
 msgid "Line above the quoted message"
 msgstr "Alıntılanan iletinin üstündeki satır"
-
-msgid "Restore Default"
-msgstr "Varsayılanı Geri Yükle"
 
 msgid "Send new messages from"
 msgstr "Yeni iletileri şuradan gönder"
@@ -10725,6 +11673,9 @@ msgstr "Gmail tuşları"
 msgid "Swaps the single-key shortcuts for Gmail equivalents."
 msgstr "Tek tuşlu kısayolları Gmail karşılıklarıyla değiştirir."
 
+msgid "Give an action another single key."
+msgstr ""
+
 msgid "Status bar"
 msgstr "Durum çubuğu"
 
@@ -10733,6 +11684,13 @@ msgstr "Konsol kipi"
 
 msgid "Shows a console in the status bar."
 msgstr "Durum çubuğunda bir konsol gösterir."
+
+#, fuzzy
+msgid "Check for updates"
+msgstr "Yeni e-postaları kontrol et"
+
+msgid "Asks the server this copy was installed from, once a day."
+msgstr ""
 
 msgid "For bug reports. Addresses are cut to their domain for privacy."
 msgstr ""
@@ -10796,9 +11754,6 @@ msgstr "Bağlantılar"
 
 msgid "Open links in"
 msgstr "Bağlantıları şurada aç"
-
-msgid "Update"
-msgstr "Güncelle"
 
 msgid "Install"
 msgstr "Kur"
@@ -10965,6 +11920,52 @@ msgid "Hyprlab"
 msgstr "Hyprlab"
 
 #, fuzzy
+#~ msgid "Plain Emoji"
+#~ msgstr "Emoji"
+
+#, fuzzy
+#~ msgid "In one color, like the other icons."
+#~ msgstr "Diğer klasörleri dahil et"
+
+#, fuzzy
+#~ msgid "This emoji has no plain version."
+#~ msgstr "Bu hesapta en üst düzeyde klasör oluşturulamaz."
+
+#~ msgid "This list"
+#~ msgstr "Bu Liste"
+
+#~ msgid ""
+#~ "Move down or up the list without opening; while reading, open the next or "
+#~ "previous conversation"
+#~ msgstr ""
+#~ "İletileri açmadan listede aşağı veya yukarı git; okuma sırasında sonraki "
+#~ "veya önceki ileti dizisini aç"
+
+#~ msgid "Next or previous message in the conversation"
+#~ msgstr "İleti dizisindeki sonraki veya önceki iletiye git"
+
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "Anahtarınız gönderdiklerinizi imzalar ve size gönderilen şifreli "
+#~ "iletilerin şifresini çözer. Açık anahtarınızı size e-posta gönderen "
+#~ "kişilerle paylaşın."
+
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr ""
+#~ "İletileri şifrelemek ve imzaları doğrulamak için kullandığınız "
+#~ "anahtarlar. Güvenmeden önce anahtarın parmak izini sahibiyle "
+#~ "karşılaştırın."
+
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "{account}: {count} ileti"
+#~ msgstr[1] "{account}: {count} ileti"
+
+#, fuzzy
 #~ msgid ""
 #~ "Off, the + above the message list starts one. Toggle with Ctrl+Shift+B or "
 #~ "the main menu."
@@ -10975,10 +11976,6 @@ msgstr "Hyprlab"
 #, fuzzy
 #~ msgid "Copying the code…"
 #~ msgstr "Bağlantı denetleniyor…"
-
-#, fuzzy
-#~ msgid "Prefer plain text"
-#~ msgstr "Düz metin"
 
 #, fuzzy
 #~ msgid "Copy every message to a folder"
@@ -11160,9 +12157,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Preview it as a PDF first"
 #~ msgstr "Önce PDF olarak önizle"
-
-#~ msgid "Print"
-#~ msgstr "Yazdır"
 
 #~ msgid "Show or Hide the Sidebar"
 #~ msgstr "Kenar Çubuğunu Göster veya Gizle"

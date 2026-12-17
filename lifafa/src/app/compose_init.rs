@@ -89,6 +89,7 @@ fn account_identities(
     let confidential_default = cfg.is_some_and(|c| !c.unconfidential_by_default);
     let smime_sign = cfg.is_some_and(|c| c.smime_sign);
     let autocrypt_mutual = cfg.is_some_and(|c| c.autocrypt && c.autocrypt_mutual);
+    let encrypt_with_keys = cfg.is_some_and(|c| c.encrypt_with_keys);
     let mut identities = vec![ComposeAccount {
         id,
         label,
@@ -99,6 +100,7 @@ fn account_identities(
         sign_default,
         smime_sign,
         autocrypt_mutual,
+        encrypt_with_keys,
         alias_from: None,
         tuta,
         confidential_default,
@@ -125,6 +127,7 @@ fn account_identities(
             sign_default,
             smime_sign,
             autocrypt_mutual,
+            encrypt_with_keys,
             alias_from: Some(display),
             tuta,
             confidential_default,
@@ -162,6 +165,7 @@ fn account_identities(
             sign_default,
             smime_sign,
             autocrypt_mutual,
+            encrypt_with_keys,
             alias_from: Some(display),
             tuta,
             confidential_default,
