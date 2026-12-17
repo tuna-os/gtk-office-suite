@@ -1,4 +1,7 @@
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use futures_util::StreamExt;
 use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
@@ -7,8 +10,13 @@ use matrix_sdk::{
     sync::{RoomUpdates, State},
 };
 use matrix_sdk_ui::spaces::SpaceService;
-use ruma::{OwnedRoomId, RoomId, events::AnyRoomAccountDataEvent, serde::Raw};
+use ruma::{
+    OwnedRoomId, RoomId,
+    events::{AnyRoomAccountDataEvent, StateEventType},
+    serde::Raw,
+};
 use serde::Deserialize;
+use serde_json::Value as JsonValue;
 use tokio::task::AbortHandle;
 use tokio_stream::wrappers::BroadcastStream;
 use tracing::warn;
@@ -626,6 +634,23 @@ async fn load_joined_spaces(client: &Client) -> Vec<JoinedSpace> {
     let mut spaces = Vec::new();
 
     for room in client.joined_space_rooms() {
+        // The SDK graph keeps `m.space.child` events with an empty or missing
+        // `via`, which is how a child is removed from a space, so drop them.
+        let removed = match room.get_state_events(StateEventType::SpaceChild).await {
+            Ok(events) => {
+                removed_children(events.iter().filter_map(|e| serde_json::to_value(e).ok()))
+            }
+            Err(error) => {
+                warn!(
+                    "Could not load the children of space {}: {error}",
+                    room.room_id()
+                );
+                HashSet::new()
+            }
+        };
+        let mut children = children_by_space.remove(room.room_id()).unwrap_or_default();
+        children.retain(|id| !removed.contains(id));
+
         // The SDK only applies the MSC3230 order to the top-level spaces, but
         // the sidebar also orders subspaces, so the order is still read here.
         let mut order_events = Vec::with_capacity(SPACE_ORDER_EVENT_TYPES.len());
@@ -644,12 +669,27 @@ async fn load_joined_spaces(client: &Client) -> Vec<JoinedSpace> {
 
         spaces.push(JoinedSpace {
             room_id: room.room_id().to_owned(),
-            children: children_by_space.remove(room.room_id()).unwrap_or_default(),
+            children,
             order: space_order(order_events),
         });
     }
 
     spaces
+}
+
+/// The children removed from a space, from its `m.space.child` events as JSON.
+///
+/// A child is removed by an event with an empty or missing `via`.
+fn removed_children(events: impl Iterator<Item = JsonValue>) -> HashSet<OwnedRoomId> {
+    events
+        .filter(|event| {
+            event
+                .pointer("/content/via")
+                .and_then(JsonValue::as_array)
+                .is_none_or(|via| via.is_empty())
+        })
+        .filter_map(|event| event.get("state_key")?.as_str()?.parse().ok())
+        .collect()
 }
 
 /// The MSC3230 order of a space from its room account data, in the order of
@@ -677,7 +717,7 @@ fn space_order(events: Vec<Option<Raw<AnyRoomAccountDataEvent>>>) -> Option<Stri
 
 #[cfg(test)]
 mod tests {
-    use serde_json::{Value as JsonValue, json};
+    use serde_json::json;
 
     use super::*;
 
@@ -734,6 +774,19 @@ mod tests {
 
         let non_ascii = order_event(SPACE_ORDER_EVENT_TYPES[1], &json!("\u{e9}"));
         assert_eq!(space_order(vec![None, Some(non_ascii)]), None);
+    }
+
+    #[test]
+    fn removed_children_have_no_via() {
+        let events = vec![
+            json!({"state_key": "!ok:x", "content": {"via": ["x"]}}),
+            json!({"state_key": "!no-via:x", "content": {"via": []}}),
+            json!({"state_key": "!missing-via:x", "content": {}}),
+        ];
+        let removed = removed_children(events.into_iter());
+        assert_eq!(removed.len(), 2);
+        assert!(removed.contains(<&RoomId>::try_from("!no-via:x").unwrap()));
+        assert!(removed.contains(<&RoomId>::try_from("!missing-via:x").unwrap()));
     }
 
     #[test]
