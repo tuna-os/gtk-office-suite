@@ -1601,8 +1601,13 @@ fn paint_path(
         if let Some(stroke) = style.stroke {
             let (r, g, b) = stroke.color.to_f64();
             cr.set_source_rgb(r, g, b);
-            cr.set_line_width((stroke.width * scale).max(0.5));
+            let line_width = (stroke.width * scale).max(0.5);
+            cr.set_line_width(line_width);
+            // A preset dash is in multiples of the line's width.
+            let dashes: Vec<f64> = stroke.dash.pattern().iter().map(|d| d * line_width).collect();
+            cr.set_dash(&dashes, 0.0);
             cr.stroke_preserve().unwrap();
+            cr.set_dash(&[], 0.0);
         }
     }
 }
@@ -2565,7 +2570,7 @@ mod line_tests {
             let style = ShapeStyle { glow: None, shadow: None, fill_alpha: None,
                 fill: Some(Color(68, 114, 196)),
                 gradient: None,
-                stroke: Some(Stroke { color: Color(255, 255, 255), width: 2.0 }),
+                stroke: Some(Stroke { color: Color(255, 255, 255), width: 2.0, dash: Default::default() }),
                 fill_src: None,
                 stroke_src: None,
             };
@@ -2581,6 +2586,35 @@ mod line_tests {
         assert_eq!(px(50, 20), (255, 255, 255), "the middle of the diagonal, in white");
         assert_eq!(px(80, 5), (0, 0, 0), "no box: its top edge is not drawn");
         assert_eq!(px(70, 30), (0, 0, 0), "nothing filled below the line");
+    }
+
+    /// A `dash` outline (4 on, 3 off, in line widths) leaves gaps along a
+    /// line; a solid one does not. The dashed boxes on the future-delivery
+    /// deck's slide 4 drew solid.
+    #[test]
+    fn a_dashed_outline_leaves_gaps() {
+        use decks_core::engine::shape::LineDash;
+        let lit = |dash: LineDash| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 100, 20).unwrap();
+            {
+                let cr = cairo::Context::new(&surface).unwrap();
+                cr.set_source_rgb(0.0, 0.0, 0.0);
+                cr.paint().unwrap();
+                let style = ShapeStyle {
+                    stroke: Some(Stroke { color: Color(255, 255, 255), width: 2.0, dash }),
+                    ..ShapeStyle::default()
+                };
+                draw_shape(&cr, &ShapeKind::Other("line".into()), &style, (0.0, 10.0, 98.0, 0.0), 1.0);
+            }
+            let mut surface = surface;
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            (0..98).filter(|x| data[10 * stride + x * 4 + 1] > 128).count()
+        };
+        assert!(lit(LineDash::Solid) >= 96, "solid: {}", lit(LineDash::Solid));
+        // 8 px on of every 14: about 56 of 98.
+        let dashed = lit(LineDash::Dash);
+        assert!((50..=62).contains(&dashed), "dash: {dashed} of 98 lit");
     }
 }
 
