@@ -39,7 +39,12 @@ Then, for tag runs only, the `github-release` job writes the GitHub Release for 
   `mandelbrot/build-aux/release-notes.py`, followed by install instructions;
 * the notes list, per architecture, the `<tag>-<arch>` image and its immutable digest
   (`ghcr.io/tuna-os/mandelbrot@sha256:…`), read back from GHCR with `skopeo inspect`;
-* releases whose metainfo `type` is not `stable` are marked as pre-releases.
+* releases whose metainfo `type` is not `stable` are marked as pre-releases;
+* it is never this repository's `releases/latest`, which FlatPark's resolvers for Letters, Tables
+  and Decks read: the reusable workflow creates the release as latest, so the job's last step,
+  `tools/release/keep_suite_latest.sh`, moves `latest` back to the newest `v*` release, also
+  after a failed publish. Mandelbrot's FlatPark resolver picks the newest `mandelbrot-v*` release
+  instead.
 
 A manual dispatch builds both architectures. It pushes to GHCR only when it runs on a tag with
 `publish` ticked (see Recovery); a dispatch from a branch, such as `main`, never pushes, even with
