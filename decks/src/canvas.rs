@@ -1905,6 +1905,32 @@ mod table_tests {
         let lowest = (0..200).rev().find(|&y| data[y * stride + 10 * 4 + 3] > 0).unwrap();
         assert!(lowest > 45, "the rule ends at y = {lowest}");
     }
+
+    #[test]
+    fn an_explicit_cell_edge_can_be_thinner_than_a_canvas_pixel() {
+        use decks_core::engine::{shape::Color, table::CellEdge};
+
+        // A third of a pixel at scale 1, drawn at the half-pixel minimum.
+        let edge = CellEdge { color: Some(Color(0, 0, 0)), width_pt: 0.25 };
+        let cell = TableCell { edges: [Some(edge), None, None, None], ..Default::default() };
+        let table = TableData {
+            col_widths: vec![60.0],
+            row_heights: vec![40.0],
+            rows: vec![vec![cell]],
+            style_id: Some("{2D5ABB26-0587-4C30-8999-92F81FD0307C}".into()),
+            ..Default::default()
+        };
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 80, 60).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            let font = pango::FontDescription::from_string("Sans 8");
+            super::draw_table(&cr, &table, (10.5, 10.0, 60.0, 40.0), 1.0, &font);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let alpha = (u32::from_ne_bytes(data[30 * stride + 40..30 * stride + 44].try_into().unwrap()) >> 24) as u8;
+        assert!((120..=136).contains(&alpha), "half-pixel border coverage: {alpha}");
+    }
 }
 
 #[cfg(test)]

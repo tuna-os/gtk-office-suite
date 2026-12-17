@@ -97,6 +97,8 @@ fn a_cells_own_edges_and_no_fill_survive_a_pptx_save() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("e.pptx");
     let mut d = deck();
+    // On a 20-inch slide a model point is two points in the file.
+    d.page_size = Some((18_288_000.0, 10_287_000.0));
     let black = CellEdge { color: Some(Color(0, 0, 0)), width_pt: 1.0 };
     let none = CellEdge { color: None, width_pt: 1.0 };
     if let SlideObject::Table { table, .. } = &mut d.slides[0].objects[0] {
@@ -105,6 +107,9 @@ fn a_cells_own_edges_and_no_fill_survive_a_pptx_save() {
         cell.no_fill = true;
     }
     write_pptx(path.to_str().unwrap(), &d).unwrap();
+    let mut pptx = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    let slide = std::io::read_to_string(pptx.by_name("ppt/slides/slide1.xml").unwrap()).unwrap();
+    assert!(slide.contains(r#"<a:lnL w="25400">"#), "{slide}");
     let back = cell(&read_pptx(path.to_str().unwrap()).unwrap());
     assert_eq!(back.edges, [Some(black), Some(black), None, Some(none)]);
     assert!(back.no_fill);

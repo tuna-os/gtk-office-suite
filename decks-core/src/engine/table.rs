@@ -52,8 +52,8 @@ pub struct TableCell {
     pub edges: [Option<CellEdge>; 4],
 }
 
-/// One edge a cell states: a line in `color`, `width_pt` wide, or with no
-/// colour an explicit no-line (`a:ln*` holding `a:noFill`).
+/// One edge a cell states: a line in `color`, `width_pt` model points
+/// wide, or with no colour an explicit no-line (`a:ln*` holding `a:noFill`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct CellEdge {

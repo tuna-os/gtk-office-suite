@@ -533,6 +533,20 @@ def decks(img):
             t.cell(r, c).text = f"R{r + 1}C{c + 1}"
     save(p, "table", "A 3x3 table with a styled header row")
 
+    # The overpayment dashboard's wide slide (#1391): the table's explicit
+    # strokes are file points, not points on Decks' normalized slide.
+    p = deck()
+    p.slide_width, p.slide_height = Inches(22), Inches(12.375)
+    s = p.slides.add_slide(p.slide_layouts[6])
+    table = s.shapes.add_table(1, 2, Inches(2), Inches(3), Inches(18), Inches(4)).table
+    table._tbl.tblPr.find(qn("a:tableStyleId")).text = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"
+    for i, pt in enumerate((1, 2)):
+        tc_pr = table.cell(0, i)._tc.get_or_add_tcPr()
+        for side in ("lnL", "lnR", "lnT", "lnB"):
+            tc_pr.append(parse_xml(f'<a:{side} {a_ns} w="{12700 * pt}">'
+                                   f'<a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:{side}>'))
+    save(p, "wide-slide-table-edges", "Two cells on a 22-inch slide with explicit black 1pt and 2pt borders")
+
     # A one-cell table as a text panel (the HR delegations deck's
     # objectives): its style draws the first row as a white bold header,
     # but the runs state black and regular, one phrase bold pink, and the

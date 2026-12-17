@@ -817,9 +817,9 @@ pub(crate) fn table_style_bold(xml: &str) -> std::collections::HashMap<String, (
         .collect()
 }
 
-/// A cell edge (`a:lnL` and the like): a line in its colour and width
-/// (EMU, default 12700, 1 pt), or an explicit no-line. An edge stating
-/// neither is the style's, `None`.
+/// A cell edge (`a:lnL` and the like): a line in its colour and file
+/// width (EMU, default 12700, 1 pt), or an explicit no-line. An edge
+/// stating neither is the style's, `None`.
 fn cell_edge(ln: &Node, theme: &Theme) -> Option<super::table::CellEdge> {
     let width_pt = ln.attr("w").and_then(crate::engine::file_number).unwrap_or(12700.0) / 12700.0;
     if ln.child("a:noFill").is_some() {
@@ -1222,6 +1222,12 @@ mod tests {
         assert_eq!(cell.edges, [Some(line), Some(line), None, Some(CellEdge { color: None, width_pt: 0.5 })]);
         assert!(cell.no_fill);
         assert_eq!(t[0].table.cell_paint(0, 0).fill, None, "the band doesn't paint a cell that states no fill");
+
+        let scale = super::super::SlideScale::from_emu(18_288_000.0, 10_287_000.0);
+        let mut wide = frame_tables(&xml, &theme(THEME_2007), &Default::default(), scale);
+        scale.table(&mut wide[0].table);
+        let line = CellEdge { width_pt: 0.25, ..line };
+        assert_eq!(wide[0].table.rows[0][0].edges, [Some(line), Some(line), None, Some(CellEdge { color: None, ..line })]);
     }
 
     #[test]

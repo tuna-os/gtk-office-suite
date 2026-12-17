@@ -1,0 +1,1 @@
+- Decks: explicit PowerPoint table borders keep their intended weight on large slides instead of drawing too thick.
