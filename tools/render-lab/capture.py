@@ -350,9 +350,7 @@ PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
 # #2765: real documents whose paged dump scored no worse in the trial; remove
 # an entry if the render comment shows it regressed.
 PAGED_DUMP |= {
-    "tables/real-hmt-annual-report-and-accounts-core-tables-2025",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
-    "tables/real-insolvency-service-transactions-april-2026",
 }
 
 
