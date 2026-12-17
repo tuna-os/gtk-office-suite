@@ -352,6 +352,10 @@ PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
 # If a real document scores worse, narrow this to the ones that improved;
 # to revert, set it to None.
 PAGED_DUMP_PREFIX = "tables/real-"
+# Dumping the 93-page avian-influenza workbook made the compare step run past
+# the job timeout (the run was cancelled), so long documents stay on the
+# single used-range image until the page model matches Calc's.
+PAGED_DUMP_SKIP = {"tables/real-avian-influenza-in-wild-birds-2026"}
 
 
 def tier_a(app, doc, dest, env, paged=False):
@@ -530,7 +534,11 @@ def main():
         os.makedirs(dest, exist_ok=True)
         res = []
         key = fx["app"] + "/" + fx["feature"]
-        paged = key in PAGED_DUMP or bool(PAGED_DUMP_PREFIX and key.startswith(PAGED_DUMP_PREFIX))
+        paged = key in PAGED_DUMP or bool(
+            PAGED_DUMP_PREFIX
+            and key.startswith(PAGED_DUMP_PREFIX)
+            and key not in PAGED_DUMP_SKIP
+        )
         if "A" in tiers:
             res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
         if "B" in tiers:
