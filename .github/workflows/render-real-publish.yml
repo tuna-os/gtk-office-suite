@@ -1,0 +1,71 @@
+name: Publish real-document render results
+
+# Publishes the real-document pixel scoreboards and render-real issues from
+# the default branch after `Render parity (real documents)` completes (#1678,
+# #1690). Keeping write scopes out of render-real.yml enforces the
+# workflow_dispatch boundary.
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] job if: requires non-PR run on main; checks out main and downloads artifacts only
+    workflows: ["Render parity (real documents)"]
+    types: [completed]
+
+concurrency:
+  group: render-real-publish-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish real-document results (${{ matrix.app }})
+    if: >-
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [letters, tables, decks]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the report
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: render-real-${{ matrix.app }}
+          path: render-lab-out
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the pixel scoreboard
+        if: hashFiles('render-lab-out/pixel-scores.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP: ${{ matrix.app }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: >
+          python3 tools/render-lab/pixel_board.py publish
+          render-lab-out/pixel-scoreboard.md render-lab-out/pixel-scores.json
+          --key "real-${APP}" --title "Pixel scoreboard: ${APP} real documents"
+          --repo "${GITHUB_REPOSITORY}"
+          --run-url "${RUN_URL}"
+
+      - name: Sync render-real issues
+        if: always() && hashFiles('render-lab-out/run-ok') != '' && hashFiles('render-lab-out/summary.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: >
+          python3 tools/render-lab/sync_issues.py render-lab-out/summary.json --mode real
+          --repo "${GITHUB_REPOSITORY}"
+          --run-url "${RUN_URL}"

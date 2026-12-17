@@ -488,13 +488,11 @@ by hand:
 | `wan probe - namespaces, netem, iptables, iroh-relay` | `collab-spike.yml` → `wan-probe` | optional | Path-filtered to tools/collab-spike, docs/collab-spec and its own workflow (RFC-0004 spikes, not wired into the apps); it reports nothing on other pull requests, so requiring it would block them forever. Runs only on a schedule, a dispatch, or a [wan] commit message (and [smoke], [growth]); skipped otherwise. It needs sudo for network namespaces, tc netem and iptables. |
 | `drop` | `drop-bot-review-requests.yml` → `drop` | optional | Bot-authored pull requests only, and only on open/reopen/ready: housekeeping, not a check of the change. |
 | `image` | `feature-verification.yml` → `image` | optional | Runs only when the verify-video label asks for a recording; skipped, with no runner, otherwise. |
-| `publish` | `feature-verification.yml` → `publish` | optional | Posts the recorded clips; runs only after a recording. |
 | `record` | `feature-verification.yml` → `record` | optional | Needs the label-gated image job; skipped otherwise. Recording never decides a verdict (docs/CI-VIDEO-EVIDENCE.md). |
 | `corpus (decks)` | `file-corpus.yml` → `corpus` | optional | Path-filtered to the corpus and GUI harness; it reports nothing on other pull requests, so requiring it would block them forever. |
 | `corpus (letters)` | `file-corpus.yml` → `corpus` | optional | Path-filtered to the corpus and GUI harness; it reports nothing on other pull requests, so requiring it would block them forever. |
 | `corpus (tables)` | `file-corpus.yml` → `corpus` | optional | Path-filtered to the corpus and GUI harness; it reports nothing on other pull requests, so requiring it would block them forever. |
 | `build` | `gui-container.yml` → `build` | optional | Path-filtered to the test container's own files. |
-| `publish` | `gui-container.yml` → `publish` | optional | Skipped on pull requests by design (`if: github.event_name != 'pull_request'`): it holds `packages: write` and pushes the image, which a pull request must not (#1684). |
 | `vlm-audit (decks)` | `gui-tests.yml` → `vlm-audit` | optional | Scheduled/dispatch only and continue-on-error: model judgments flake and need API keys, so they inform rather than gate (AGENTS.md). |
 | `vlm-audit (letters)` | `gui-tests.yml` → `vlm-audit` | optional | Scheduled/dispatch only and continue-on-error: model judgments flake and need API keys, so they inform rather than gate (AGENTS.md). |
 | `vlm-audit (tables)` | `gui-tests.yml` → `vlm-audit` | optional | Scheduled/dispatch only and continue-on-error: model judgments flake and need API keys, so they inform rather than gate (AGENTS.md). |
@@ -524,8 +522,6 @@ by hand:
 | `Flatpak bundle (decks)` | `render-parity.yml` → `flatpak` | optional | Runs only on the schedule or a dispatch that asks for the VM tier; skipped on pull requests. |
 | `Flatpak bundle (letters)` | `render-parity.yml` → `flatpak` | optional | Runs only on the schedule or a dispatch that asks for the VM tier; skipped on pull requests. |
 | `Flatpak bundle (tables)` | `render-parity.yml` → `flatpak` | optional | Runs only on the schedule or a dispatch that asks for the VM tier; skipped on pull requests. |
-| `Post the export parity report` | `render-parity.yml` → `export-report-post` | optional | Only posts what `export-report` found with the write token `export-report` does not get (#1678); it judges nothing, and a fork's pull request skips it. |
-| `Post the render parity report` | `render-parity.yml` → `report-post` | optional | Only posts what `report` found (the sticky comment, and on main the scoreboard and issue sync) with the write token `report` does not get (#1678); it judges nothing, and a fork's pull request skips it. |
 | `Prior-release bundle (decks)` | `render-parity.yml` → `flatpak-prior` | optional | Runs only on the schedule or a dispatch that asks for the VM tier; skipped on pull requests. |
 | `Prior-release bundle (letters)` | `render-parity.yml` → `flatpak-prior` | optional | Runs only on the schedule or a dispatch that asks for the VM tier; skipped on pull requests. |
 | `Prior-release bundle (tables)` | `render-parity.yml` → `flatpak-prior` | optional | Runs only on the schedule or a dispatch that asks for the VM tier; skipped on pull requests. |
@@ -533,9 +529,6 @@ by hand:
 | `Tier C real documents (Flatpak in a GNOME VM)` | `render-parity.yml` → `vm-real` | optional | Tier C over the real documents: needs the bundles above and is continue-on-error; it never runs on an ordinary pull request. |
 | `export-lab (name not derivable)` | `render-parity.yml` → `export-lab` | optional | Started only for the apps a pull request reaches, like `lab`. `export-report` is the required verdict: it runs on every pull request and fails when an export lab in scope did not succeed. |
 | `lab (name not derivable)` | `render-parity.yml` → `lab` | optional | Started only for the apps a pull request reaches (tools/render-lab/real_scope.py), so its check names are not known before the run. `report` is the required verdict: it runs on every pull request and fails when a lab in scope did not succeed. |
-| `Publish real-document results (decks)` | `render-real.yml` → `publish` | optional | Main only (schedule or a dispatch on main): publishes the scoreboards and syncs issues with the write token `lab` does not get (#1678). Skipped on pull requests. |
-| `Publish real-document results (letters)` | `render-real.yml` → `publish` | optional | Main only (schedule or a dispatch on main): publishes the scoreboards and syncs issues with the write token `lab` does not get (#1678). Skipped on pull requests. |
-| `Publish real-document results (tables)` | `render-real.yml` → `publish` | optional | Main only (schedule or a dispatch on main): publishes the scoreboards and syncs issues with the write token `lab` does not get (#1678). Skipped on pull requests. |
 
 <!-- required-checks:end -->
 <!-- required-checks:end -->

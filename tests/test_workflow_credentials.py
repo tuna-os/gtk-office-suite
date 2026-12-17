@@ -25,7 +25,9 @@ import yaml
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(REPO_ROOT, ".github", "workflows")
 PUBLISH = os.path.join(WORKFLOWS, "publish-flatpak.yml")
+PUBLISH_RELEASE = os.path.join(WORKFLOWS, "publish-flatpak-release.yml")
 FEATURE = os.path.join(WORKFLOWS, "feature-verification.yml")
+FEATURE_PUBLISH = os.path.join(WORKFLOWS, "feature-verification-publish.yml")
 WRITE_SCOPES = {"contents", "packages", "pull-requests", "actions", "id-token"}
 
 
@@ -46,14 +48,16 @@ def writes(permissions):
 class PublishFlatpakCredentials(unittest.TestCase):
     def setUp(self):
         self.wf = workflow(PUBLISH)
-        self.publish = self.wf["jobs"]["publish"]
+        self.release_wf = workflow(PUBLISH_RELEASE)
+        self.publish = self.release_wf["jobs"]["publish"]
 
     def test_workflow_default_is_read_only(self):
-        self.assertEqual(
-            writes(self.wf.get("permissions")), set(),
-            "workflow-level permissions reach every job, including the "
-            "evidence gate and build-only dispatches; grant writes per job",
-        )
+        for wf in (self.wf, self.release_wf):
+            self.assertEqual(
+                writes(wf.get("permissions")), set(),
+                "workflow-level permissions reach every job, including the "
+                "evidence gate and build-only dispatches; grant writes per job",
+            )
 
     def test_publish_job_has_exactly_the_scopes_it_uses(self):
         self.assertEqual(writes(self.publish.get("permissions")), {"packages"})
@@ -64,7 +68,13 @@ class PublishFlatpakCredentials(unittest.TestCase):
     def test_publish_does_not_update_the_retired_tuna_os_index(self):
         """The tuna-os Flatpak remote (tunaos.org/flatpak) is retired: no
         publish job writes its index in tuna-os/docs or holds its key."""
-        for name in ("publish-flatpak.yml", "lifafa-flatpak.yml", "publish-mandelbrot.yml"):
+        for name in (
+            "publish-flatpak.yml",
+            "publish-flatpak-release.yml",
+            "lifafa-flatpak.yml",
+            "lifafa-release.yml",
+            "publish-mandelbrot.yml",
+        ):
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as handle:
                 text = handle.read()
             with self.subTest(workflow=name):
@@ -80,6 +90,7 @@ class PublishFlatpakCredentials(unittest.TestCase):
 class FeatureVerificationCredentials(unittest.TestCase):
     def setUp(self):
         self.jobs = workflow(FEATURE)["jobs"]
+        self.publish_wf = workflow(FEATURE_PUBLISH)
 
     def test_image_job_cannot_publish_the_shared_image(self):
         image = self.jobs["image"]
@@ -93,7 +104,8 @@ class FeatureVerificationCredentials(unittest.TestCase):
             self.assertEqual(writes(self.jobs[name].get("permissions")), set(), name)
 
     def test_publish_job_runs_base_branch_scripts(self):
-        publish = self.jobs["publish"]
+        self.assertEqual(triggers(self.publish_wf), {"workflow_run"})
+        publish = self.publish_wf["jobs"]["publish"]
         self.assertTrue(writes(publish.get("permissions")), "precondition: publish writes")
         checkouts = [
             step for step in publish["steps"]
@@ -102,42 +114,14 @@ class FeatureVerificationCredentials(unittest.TestCase):
         self.assertTrue(checkouts)
         for step in checkouts:
             ref = str((step.get("with") or {}).get("ref", ""))
-            self.assertIn(
-                "pull_request.base.sha", ref,
-                "the job holding write scopes must not check out the pull "
-                "request's head and run its scripts",
+            self.assertEqual(
+                ref, "",
+                "the job holding write scopes must check out the default "
+                "branch, never the pull request's head",
             )
             self.assertIs((step.get("with") or {}).get("persist-credentials"), False)
 
 
-# Every job below predates the gate: it holds a write scope in a workflow a
-# user with write access can start by hand on a branch of their choosing
-# (#1690). The set may only shrink. A new workflow, or a new job, that grants
-# write to a dispatchable workflow fails the test; so does an entry whose job
-# no longer needs it, so a fix has to delete its line here.
-DISPATCH_WRITE_KNOWN = {
-    ("autorelease.yml", "release"),
-    ("feature-verification.yml", "publish"),
-    ("gui-container.yml", "publish"),
-    ("gui-stress.yml", "image"),
-    ("lifafa-flatpak.yml", "publish"),
-    ("lifafa-flatpak.yml", "pages"),
-    ("lifafa-upstream-sync.yml", "sync"),
-    ("overview-videos.yml", "record"),
-    ("publish-flatpak.yml", "soak"),
-    ("publish-flatpak.yml", "publish"),
-    ("publish-flatpak.yml", "release"),
-    ("publish-mandelbrot.yml", "publish"),
-    ("publish-mandelbrot.yml", "github-release"),
-    ("release-evidence.yml", "visual"),
-    ("release-evidence.yml", "publish"),
-    ("release-soak.yml", "image"),
-    ("render-parity.yml", "report-post"),
-    ("render-parity.yml", "export-report-post"),
-    ("render-real.yml", "publish"),
-    ("screenshots.yml", "capture"),
-    ("visual-matrix.yml", "image"),
-}
 ISSUES_WRITE = WRITE_SCOPES | {"issues"}
 
 
@@ -167,7 +151,7 @@ def dispatchable(workflows):
         for name in list(reach):
             for job in (workflows[name].get("jobs") or {}).values():
                 uses = str(job.get("uses", ""))
-                if uses.startswith("./.github/workflows/"):
+                if uses.startswith(("./.github/workflows/", "$/.github/workflows/")):
                     callee = uses.rsplit("/", 1)[1]
                     if callee in workflows and callee not in reach:
                         reach.add(callee)
@@ -200,22 +184,13 @@ class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
             if job_writes(cls.workflows[name], job)
         }
 
-    def test_no_new_write_job_in_a_dispatchable_workflow(self):
-        new = sorted(self.found - DISPATCH_WRITE_KNOWN)
+    def test_no_write_job_in_a_dispatchable_workflow(self):
         self.assertEqual(
-            new, [],
+            sorted(self.found), [],
             "these jobs hold a write scope in a workflow that can be run "
             "manually on any branch; move the write steps into a "
             "default-branch workflow_run publisher that only downloads "
-            "artifacts (do not add them to DISPATCH_WRITE_KNOWN)",
-        )
-
-    def test_known_list_has_no_stale_entries(self):
-        stale = sorted(DISPATCH_WRITE_KNOWN - self.found)
-        self.assertEqual(
-            stale, [],
-            "these jobs no longer hold writes in a dispatchable workflow; "
-            "delete them from DISPATCH_WRITE_KNOWN so the gate tightens",
+            "artifacts",
         )
 
 

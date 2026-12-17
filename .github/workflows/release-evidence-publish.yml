@@ -1,0 +1,80 @@
+name: Publish release evidence
+
+# Attaches the release-evidence bundle to a GitHub Release from the default
+# branch after `Release evidence` finishes (#1690). Keeping write scopes out
+# of release-evidence.yml enforces the workflow_dispatch trust boundary.
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] verify job ensures head_branch is a real tag whose commit matches head_sha
+    workflows: ["Release evidence"]
+    types: [completed]
+
+concurrency:
+  group: release-evidence-publish-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download attach intent
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-evidence-intent
+          path: release-evidence-intent
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify release tag
+        id: tag
+        env:
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ ! -f release-evidence-intent/intent.json ]; then
+            echo "attach=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          TAG="$(python3 -c 'import json; print(json.load(open("release-evidence-intent/intent.json"))["tag"])')"
+          if [ -z "$TAG" ] || [ "$TAG" != "$HEAD_BRANCH" ]; then
+            echo "::error::intent tag '$TAG' does not match workflow_run head_branch '$HEAD_BRANCH'"
+            exit 1
+          fi
+          peeled="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}^{}" | awk '{print $1}')"
+          direct="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}" | awk '{print $1}')"
+          tag_sha="${peeled:-$direct}"
+          if [ -z "$tag_sha" ] || [ "$tag_sha" != "$HEAD_SHA" ]; then
+            echo "::error::tag refs/tags/$TAG ($tag_sha) does not match workflow_run head_sha ($HEAD_SHA)"
+            exit 1
+          fi
+          echo "attach=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download evidence bundle
+        if: steps.tag.outputs.attach == 'true'
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: release-evidence
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Attach it to the release
+        if: steps.tag.outputs.attach == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "evidence-$TAG.tar.gz" --clobber
+          else
+            echo "No release for $TAG: the bundle is the release-evidence artifact only." >> "$GITHUB_STEP_SUMMARY"
+          fi

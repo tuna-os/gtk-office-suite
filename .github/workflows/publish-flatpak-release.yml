@@ -1,0 +1,154 @@
+name: Release Flatpaks
+
+# Pushes OCI Flatpak images to GHCR, attaches bundles/tarballs to the release,
+# and dispatches release-evidence.yml and overview-videos.yml from the default
+# branch after `Publish Flatpaks` passes (#1690). Keeping write scopes out of
+# publish-flatpak.yml enforces the workflow_dispatch trust boundary.
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] verify job ensures head_branch is a real v* tag whose commit matches head_sha
+    workflows: ["Publish Flatpaks"]
+    types: [completed]
+
+concurrency:
+  group: publish-flatpak-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - name: Download publish intent
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: publish-intent
+          path: publish-intent
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Verify the run built a real release tag
+        id: check
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ ! -f publish-intent/intent.json ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Only an actual v* tag pointing to the run's head_sha may publish,
+          # so a branch named v* cannot trigger publishing via workflow_dispatch.
+          peeled="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}^{}" | awk '{print $1}')"
+          direct="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}" | awk '{print $1}')"
+          tag_sha="${peeled:-$direct}"
+          if [ -z "$tag_sha" ] || [ "$tag_sha" != "$HEAD_SHA" ]; then
+            echo "::error::tag refs/tags/$TAG ($tag_sha) does not match workflow_run head_sha ($HEAD_SHA)"
+            exit 1
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: verify
+    if: needs.verify.outputs.publish == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [letters, tables, decks]
+        arch: [x86_64, aarch64]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/tuna-os/${{ matrix.app }}
+      APP: ${{ matrix.app }}
+      ARCH: ${{ matrix.arch }}
+      TAG: ${{ needs.verify.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/release
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: oci-${{ matrix.app }}-${{ matrix.arch }}
+          path: oci-${{ matrix.app }}-${{ matrix.arch }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Check the image is this app's
+        run: python3 tools/release/check_oci_ref.py "oci-$APP-$ARCH" "app/org.tunaos.$APP/$ARCH/"
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/auth.json
+        run: echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Push OCI to the registry
+        env:
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/auth.json
+        run: |
+          set -euo pipefail
+          dir="oci-$APP-$ARCH"
+          skopeo copy "oci:$dir" "docker://$IMAGE:latest-$ARCH"
+          skopeo copy "oci:$dir" "docker://$IMAGE:$TAG-$ARCH"
+          if [ "$ARCH" = x86_64 ]; then
+            skopeo copy "oci:$dir" "docker://$IMAGE:latest"
+          fi
+
+  release:
+    needs: [verify, publish]
+    if: needs.verify.outputs.publish == 'true' && needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: tarball-*
+          merge-multiple: true
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: bundle-*
+          merge-multiple: true
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Attach the bundles and tarballs and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(ls org.tunaos.*-*.flatpak | wc -l)" -eq 6
+          test "$(ls ./*.tar.gz | wc -l)" -eq 6
+          gh release upload "$TAG" --clobber -R "$GITHUB_REPOSITORY" -- \
+            org.tunaos.*.flatpak *.tar.gz *.tar.gz.sha256
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' >> "$GITHUB_STEP_SUMMARY"
+      - name: Gather the release's evidence and overview videos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh workflow run release-evidence.yml -R "$GITHUB_REPOSITORY" --ref "$TAG" \
+            -f tag="$TAG" -f attach=true
+          gh workflow run overview-videos.yml -R "$GITHUB_REPOSITORY" --ref "$TAG"

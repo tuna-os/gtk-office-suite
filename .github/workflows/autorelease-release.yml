@@ -1,0 +1,86 @@
+name: Autorelease tag
+
+# Commits the release metadata, tags v<version> and dispatches
+# publish-flatpak.yml from the default branch after `Autorelease` passes
+# (#1690). Keeping write scopes out of autorelease.yml enforces the
+# workflow_dispatch trust boundary.
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] job if: requires head_branch == 'main' and verifies plan SHA matches head_sha
+    workflows: ["Autorelease"]
+    types: [completed]
+
+concurrency:
+  group: autorelease-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # push the tag
+      actions: write    # dispatch the publish on it
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - name: Download release plan
+        continue-on-error: true
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: autorelease-plan
+          path: autorelease-plan
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/checkout@v7.0.1  # zizmor: ignore[artipacked] release job commits, tags and pushes with the checkout credentials
+        if: hashFiles('autorelease-plan/meta.json') != ''
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Commit the release metadata on top of the tested revision
+        if: hashFiles('autorelease-plan/meta.json') != ''
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c 'import json; print(json.load(open("autorelease-plan/meta.json"))["version"])')"
+          PLAN_SHA="$(python3 -c 'import json; print(json.load(open("autorelease-plan/meta.json"))["sha"])')"
+          if [ "$PLAN_SHA" != "$HEAD_SHA" ]; then
+            echo "::error::plan SHA $PLAN_SHA != workflow_run head_sha $HEAD_SHA"
+            exit 1
+          fi
+          rm -rf autorelease-plan
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 tools/release/cut_release.py --version "$VERSION" --revision "$HEAD_SHA" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          git commit -a -m "release: v$VERSION" \
+            -m "The oracle and collaboration journeys passed at $HEAD_SHA ($RUN_URL)."
+          python3 conformance/validate_capabilities.py \
+            --lanes conformance/lanes.json --release-revision "$(git rev-parse HEAD)"
+          git tag -a "v$VERSION" -m "v$VERSION" -m "Automatic release of $HEAD_SHA ($RUN_URL)."
+          git push origin "refs/tags/v$VERSION"
+
+      - name: Publish the tag
+        if: hashFiles('autorelease-plan/meta.json') != ''
+        run: |
+          set -euo pipefail
+          # meta.json was removed above; read version from the tag we just created.
+          VERSION="$(git describe --tags --exact-match HEAD)"
+          VERSION="${VERSION#v}"
+          if ! gh release create "v$VERSION" --draft --verify-tag --generate-notes --title "v$VERSION"; then
+            echo "::warning::generated release notes were refused; using a short note"
+            last="$(git tag --list 'v*' --sort=-v:refname | sed -n 2p)"
+            gh release create "v$VERSION" --draft --verify-tag --title "v$VERSION" \
+              --notes "Changes since ${last:-the previous release}: https://github.com/${GITHUB_REPOSITORY}/compare/${last:-v$VERSION}...v$VERSION"
+          fi
+          gh workflow run publish-flatpak.yml --ref "v$VERSION" -f publish=true
+          gh workflow run release-gate.yml --ref "v$VERSION"
+          echo "Dispatched publish-flatpak.yml and release-gate.yml on v$VERSION." >> "$GITHUB_STEP_SUMMARY"

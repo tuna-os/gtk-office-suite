@@ -32,16 +32,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
-      contents: write        # push the sync branch
-      pull-requests: write   # open its pull request
-    env:
-      GH_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
-      GH_REPO: ${{ github.repository }}
-      BRANCH: lifafa-upstream-sync
+      contents: read
     steps:
-      - uses: actions/checkout@v7.0.1  # zizmor: ignore[artipacked] this job pushes the sync branch with the checkout credentials
+      - uses: actions/checkout@v7.0.1
         with:
-          token: ${{ secrets.UPSTREAM_SYNC_TOKEN || github.token }}
+          persist-credentials: false
 
       - name: Apply upstream's changes
         id: sync
@@ -71,7 +66,7 @@ jobs:
             echo "after=$after"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Push the branch and open the pull request
+      - name: Package synced tree
         if: steps.sync.outputs.changed == 'true'
         env:
           BEFORE: ${{ steps.sync.outputs.before }}
@@ -79,20 +74,27 @@ jobs:
           CONFLICTS: ${{ steps.sync.outputs.conflicts }}
         run: |
           set -euo pipefail
-          git checkout -B "$BRANCH"
-          git add -A lifafa/
-          git commit -q -m "lifafa: merge hyprlab/hylki ${AFTER:0:12}" \
-            -m "Upstream's changes from ${BEFORE:0:12} to ${AFTER:0:12}, applied by lifafa/fork/sync-upstream.sh."
-          git push --force origin "$BRANCH"
-          body="Upstream Hylki from \`${BEFORE:0:12}\` to \`${AFTER:0:12}\` ([compare](https://github.com/hyprlab/hylki/compare/${BEFORE}...${AFTER})), applied three-way under \`lifafa/\` by \`lifafa/fork/sync-upstream.sh\`."
-          if [ "$CONFLICTS" = true ]; then
-            body="$body
+          mkdir -p lifafa-sync
+          python3 - <<'PY'
+          import json, os
+          with open("lifafa-sync/meta.json", "w", encoding="utf-8") as f:
+              json.dump({
+                  "before": os.environ["BEFORE"],
+                  "after": os.environ["AFTER"],
+                  "conflicts": os.environ["CONFLICTS"] == "true",
+              }, f)
+          PY
+          git diff --name-only --diff-filter=D -- lifafa/ > lifafa-sync/deleted.txt
+          git ls-files --modified --others --exclude-standard -z -- lifafa/ > lifafa-sync/changed.list
+          if [ -s lifafa-sync/changed.list ]; then
+            tar --null -T lifafa-sync/changed.list -czf lifafa-sync/files.tar.gz
+          fi
+          rm -f lifafa-sync/changed.list
 
-          **It left conflicts**: search the diff for \`<<<<<<<\`. Resolve them on this branch before merging; \`lifafa.yml\` fails until they are."
-          fi
-          if gh pr view "$BRANCH" --json state --jq .state 2>/dev/null | grep -qx OPEN; then
-            gh pr edit "$BRANCH" --body "$body"
-          else
-            gh pr create --head "$BRANCH" --base main \
-              --title "lifafa: merge hyprlab/hylki ${AFTER:0:12}" --body "$body"
-          fi
+      - name: Upload synced tree
+        if: steps.sync.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: lifafa-upstream-sync
+          path: lifafa-sync
+          retention-days: 7

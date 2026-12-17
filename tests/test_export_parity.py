@@ -283,7 +283,11 @@ class ReportsSkipCancelledRuns(unittest.TestCase):
         jobs = wf["jobs"]
         reports = {name: job for name, job in jobs.items()
                    if any(n in ("lab", "export-lab") for n in ([job.get("needs")] if isinstance(job.get("needs"), str) else job.get("needs") or []))}
-        self.assertEqual(sorted(reports), ["export-report", "export-report-post", "report", "report-post"])
+        self.assertEqual(sorted(reports), ["export-report", "report"])
         for name, job in reports.items():
             with self.subTest(job=name):
                 self.assertIn("!cancelled()", str(job.get("if", "")), f"{name} would compare a cancelled run's partial captures")
+        post = yaml.safe_load(open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "render-parity-post.yml")))
+        for name, job in post["jobs"].items():
+            with self.subTest(post_job=name):
+                self.assertIn("conclusion != 'cancelled'", str(job.get("if", "")), f"{name} would post on a cancelled run")
