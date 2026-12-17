@@ -782,7 +782,11 @@ fn place_inner(
         }
         let col_x = column as f64 * (inner_w + gap);
         let marker = marker.map(|m| Marker { x: m.x + col_x - overhang, ..m });
-        let after = st.space_after.resolve(size_px / font_k / scale) * scale * spacing_k;
+        // The last paragraph's space after is not the text's: Impress
+        // counts a paragraph's lower spacing "not in the last" (editeng's
+        // `CalcHeight`), so a box's text ends at its last line, where it
+        // fits a shrunk box and anchors a centred or bottom one.
+        let after = if i + 1 < paras.len() { st.space_after.resolve(size_px / font_k / scale) * scale * spacing_k } else { 0.0 };
         placed.push(Placed { layout, marker, x: g.text_x + col_x - overhang, y: y + top });
         y += h + after;
     }
@@ -1624,6 +1628,25 @@ mod tests {
             assert!((baselines[2] - baselines[1] - 21.6).abs() < 0.5, "{family}: {baselines:?}");
             assert!((h - 0.9 * 1.2 * 80.0).abs() < 0.5, "{family}: {h}");
         }
+    }
+
+    /// The last paragraph's space after is not part of the text: Impress
+    /// counts a paragraph's lower spacing "not in the last", so text
+    /// anchored to a box's foot ends at its last line, and a centred box
+    /// centres its lines alone. A paragraph's space after still parts it
+    /// from the next.
+    #[test]
+    fn the_last_paragraphs_space_after_is_not_the_texts() {
+        use decks_core::engine::Spacing;
+        let para = ParaStyle { space_after: Spacing::Units(20.0), ..Default::default() };
+        let body = |anchor: Anchor, n: usize| TextBody { anchor, paras: vec![para.clone(); n], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let one = place_inner(&ctx(), "One", &runs("One"), &body(Anchor::Top, 1), (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), None, Pitch::Slide);
+        let two = place_inner(&ctx(), "One\nTwo", &runs("One\nTwo"), &body(Anchor::Top, 2), (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), None, Pitch::Slide);
+        let line = one.1;
+        assert!((two.0[1].y - two.0[0].y - line - 20.0).abs() < 0.5, "the space after still parts paragraphs");
+        assert!((two.1 - 2.0 * line - 20.0).abs() < 0.5, "two lines and one gap: {} for {line}", two.1);
+        let foot = place_inner(&ctx(), "One", &runs("One"), &body(Anchor::Bottom, 1), (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), None, Pitch::Slide);
+        assert!((foot.0[0].y + line - 300.0).abs() < 0.5, "the line sits on the box's foot: {}", foot.0[0].y);
     }
 
     /// A line breaks where Impress's 600 dpi measure breaks it
