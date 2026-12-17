@@ -9,6 +9,7 @@ use std::{
 use mandelbrot_bridges::{
     Error,
     beeper::BeeperClient,
+    error::MAX_REPLY_BYTES,
     provisioning::{Backfill, LoginStepType, ProvisioningClient, http_client},
 };
 use tokio::{
@@ -672,4 +673,99 @@ async fn submit_step_without_txn_id_is_not_resent() {
         .unwrap_err();
     assert!(matches!(err, Error::Http(_)), "{err:?}");
     assert_eq!(targets.lock().unwrap().len(), 1);
+}
+
+const WHOAMI: &str = r#"{"network":{"displayname":"Signal","network_id":"signal"},
+    "homeserver":"example.org","bridge_bot":"@signalbot:example.org","logins":[]}"#;
+
+/// Answers one request with `status` and a body of `fill` spaces followed by
+/// `tail`.
+///
+/// The task returns how many bytes of the body the connection took before it
+/// ended. That tells a reply that was refused at the limit from one that was
+/// read to its end and refused then.
+async fn serve_long(
+    status: u16,
+    fill: usize,
+    tail: &'static str,
+) -> (String, tokio::task::JoinHandle<usize>) {
+    init_tls();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let sent = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut head = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = sock.read(&mut chunk).await.unwrap();
+            if n == 0 {
+                return 0;
+            }
+            head.extend_from_slice(&chunk[..n]);
+        }
+        let reply = format!(
+            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            fill + tail.len()
+        );
+        sock.write_all(reply.as_bytes()).await.unwrap();
+        let spaces = vec![b' '; 64 * 1024];
+        let mut sent = 0;
+        while sent < fill {
+            let piece = &spaces[..spaces.len().min(fill - sent)];
+            if sock.write_all(piece).await.is_err() {
+                return sent;
+            }
+            sent += piece.len();
+        }
+        if sock.write_all(tail.as_bytes()).await.is_ok() {
+            sent += tail.len();
+        }
+        sent
+    });
+    (format!("http://127.0.0.1:{}", addr.port()), sent)
+}
+
+#[tokio::test]
+async fn a_reply_of_exactly_the_limit_is_read() {
+    let (base, _) = serve_long(200, MAX_REPLY_BYTES - WHOAMI.len(), WHOAMI).await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "tok").unwrap();
+
+    let whoami = client.whoami().await.unwrap();
+    assert_eq!(whoami.network.display_name, "Signal");
+}
+
+#[tokio::test]
+async fn a_reply_one_byte_over_the_limit_is_refused() {
+    let (base, _) = serve_long(200, MAX_REPLY_BYTES - WHOAMI.len() + 1, WHOAMI).await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "tok").unwrap();
+
+    let err = client.whoami().await.unwrap_err();
+    assert!(matches!(err, Error::Decode(_)), "{err:?}");
+    assert!(err.to_string().contains("longer than"), "{err}");
+}
+
+#[tokio::test]
+async fn a_long_reply_is_not_read_to_its_end() {
+    let (base, sent) = serve_long(200, 4 * MAX_REPLY_BYTES, WHOAMI).await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "tok").unwrap();
+
+    let err = client.whoami().await.unwrap_err();
+    assert!(matches!(err, Error::Decode(_)), "{err:?}");
+    // The server offered four times the limit. What it got to send is the
+    // limit and what was on its way when the reading stopped.
+    let sent = sent.await.unwrap();
+    assert!(sent < 2 * MAX_REPLY_BYTES, "the server sent {sent} bytes");
+}
+
+#[tokio::test]
+async fn a_long_error_reply_keeps_its_status_and_is_not_read_to_its_end() {
+    let (base, sent) = serve_long(502, 4 * MAX_REPLY_BYTES, WHOAMI).await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "tok").unwrap();
+
+    let err = client.whoami().await.unwrap_err();
+    assert!(matches!(err, Error::Api(_)), "{err:?}");
+    assert_eq!(err.status(), Some(502));
+    assert_eq!(err.errcode(), None);
+    let sent = sent.await.unwrap();
+    assert!(sent < 2 * MAX_REPLY_BYTES, "the server sent {sent} bytes");
 }
