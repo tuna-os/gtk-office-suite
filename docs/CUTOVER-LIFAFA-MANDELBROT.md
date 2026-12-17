@@ -145,7 +145,11 @@ The questions those answer:
   this repository already sees. Here, `lifafa-upstream-sync.yml` falls back
   to `github.token` without `UPSTREAM_SYNC_TOKEN`, and the Pages job needs
   `LIFAFA_GPG_PRIVATE_KEY` and `LIFAFA_PAGES_DEPLOY_KEY` (a write deploy key
-  on tuna-os/lifafa), neither set yet.
+  on tuna-os/lifafa), neither set yet. Decided 2026-12-17: Lifafa releases
+  go out without them. With neither secret set, a `lifafa-v*` tag skips the
+  Pages repository and ships the release bundles and the GHCR image only;
+  installs from tuna-os.github.io/lifafa stay on the last release published
+  there.
 - [ ] GHCR package permissions: this repository's workflows can push to
   `ghcr.io/tuna-os/mandelbrot` (and to Lifafa's package if it moves to OCI).
   Each existing package's settings, "Manage Actions access", must list
