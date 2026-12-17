@@ -8,7 +8,7 @@
 //! marker, and the anchor needs the block's height before anything is drawn.
 
 use crate::canvas::set_styled_text;
-use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
+use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs, ParaGeometry};
 use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, Run, TextBody};
 use gtk4::{cairo, pango};
 
@@ -266,6 +266,28 @@ fn first_line_size_px(
     }
 }
 
+fn paragraph_layout(
+    cr: &cairo::Context,
+    desc: &pango::FontDescription,
+    g: &ParaGeometry,
+    align: ParaAlign,
+    tab_interval: f64,
+) -> pango::Layout {
+    let layout = text_layout(cr);
+    layout.set_font_description(Some(desc));
+    layout.set_width((g.text_width * pango::SCALE as f64) as i32);
+    layout.set_wrap(pango::WrapMode::WordChar);
+    layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
+    set_default_tabs(&layout, tab_interval);
+    match align {
+        ParaAlign::Left => layout.set_alignment(pango::Alignment::Left),
+        ParaAlign::Center => layout.set_alignment(pango::Alignment::Center),
+        ParaAlign::Right => layout.set_alignment(pango::Alignment::Right),
+        ParaAlign::Justify => layout.set_justify(true),
+    }
+    layout
+}
+
 /// The height of a slide paragraph's lines after its first, spaced as
 /// Impress spaces them (`slide_lines`): `para` is the paragraph's runs, its
 /// style and the style of the run before it; `text_scale` the scale its
@@ -438,24 +460,13 @@ fn place_inner(
     for (i, (para, st)) in paras.iter().zip(&styles).enumerate() {
         let para_text: String = para.iter().map(|r| r.text.as_str()).collect();
         let g = st.geometry(inner_w, scale, marks[i].is_some());
-        let layout = text_layout(cr);
-        layout.set_font_description(Some(desc));
-        layout.set_width((g.text_width * pango::SCALE as f64) as i32);
-        layout.set_wrap(pango::WrapMode::WordChar);
-        layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        set_default_tabs(&layout, st.tab_interval_in(body.text_factor) * scale);
+        let layout = paragraph_layout(cr, desc, &g, st.align, st.tab_interval_in(body.text_factor) * scale);
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {
             Some(decks_core::engine::Spacing::Lines(f)) => Some(f),
             _ => None,
         };
-        match st.align {
-            ParaAlign::Left => layout.set_alignment(pango::Alignment::Left),
-            ParaAlign::Center => layout.set_alignment(pango::Alignment::Center),
-            ParaAlign::Right => layout.set_alignment(pango::Alignment::Right),
-            ParaAlign::Justify => layout.set_justify(true),
-        }
         // An empty paragraph still has its runs' height: give it a space,
         // in the run its break was written in.
         if para_text.is_empty() {
@@ -529,11 +540,10 @@ fn place_inner(
             let baseline = whole - (single - single_base);
             (baseline - ascent, whole)
         };
-        // Space above the first paragraph is not drawn: the inset is the
-        // box's top margin, as PowerPoint lays it out.
-        if i > 0 {
-            let before = st.space_before.resolve(line_h / scale) * scale * spacing_k;
-            y += before;
+        // Unless the body opts into outer spacing, the inset is the text
+        // block's top margin.
+        if i > 0 || body.space_at_edges {
+            y += st.space_before.resolve(line_h / scale) * scale * spacing_k;
         }
         // The marker takes the first run's font, size and colour unless it
         // has its own, and sits on the first line's baseline.
@@ -590,9 +600,13 @@ fn place_inner(
             m.x += col_x;
             m
         });
-        let after = st.space_after.resolve(line_h / scale) * scale * spacing_k;
         placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
-        y += h + after;
+        y += h;
+        // Impress leaves the last paragraph's space-after out of a slide
+        // text box even with spcFirstLastPara set. Table cells still count it.
+        if i + 1 < paras.len() || pitch == Pitch::Font {
+            y += st.space_after.resolve(line_h / scale) * scale * spacing_k;
+        }
     }
     let content_h = y.max(tallest);
     let dy = body.anchor.offset(inner_h, content_h);
@@ -1093,6 +1107,69 @@ mod tests {
         // A 12 px line is 14.4 tall, its baseline 12 down.
         let baseline = placed[0].y + placed[0].layout.baseline() as f64 / pango::SCALE as f64;
         assert!((baseline - ((200.0 - 14.4) / 2.0 + 12.0)).abs() < 1e-6, "{baseline}");
+    }
+
+    #[test]
+    fn centred_slide_text_keeps_inner_spacing_and_only_flags_leading_spacing() {
+        use decks_core::engine::Spacing;
+        let text = "First heading\nSecond heading";
+        let rect = (0.0, 0.0, 300.0, 200.0);
+        for fit in [None, Some(Autofit { font_scale: 1.0, line_reduction: 0.1 })] {
+            let spacing_k = 1.0 - fit.map_or(0.0, |a| a.line_reduction);
+            let mut body = TextBody { anchor: Anchor::Middle, ..Default::default() };
+            let positions = |body: &TextBody| {
+                let (placed, _) = place_inner(&ctx(), text, &runs(text), body, rect, 1.0, &desc(), fit, Pitch::Slide);
+                (placed[0].y, placed[1].y)
+            };
+            let (first, second) = positions(&body);
+            body.paras = vec![
+                ParaStyle { space_before: Spacing::Units(10.0), space_after: Spacing::Units(12.0), ..Default::default() },
+                ParaStyle { space_after: Spacing::Units(30.0), ..Default::default() },
+            ];
+            let (a, b) = positions(&body);
+            let half_gap = 6.0 * spacing_k;
+            assert!((a - (first - half_gap)).abs() < 1e-6 && (b - (second + half_gap)).abs() < 1e-6, "only the inner gap: {a}, {b}");
+            body.space_at_edges = true;
+            let (c, d) = positions(&body);
+            let shift = 5.0 * spacing_k;
+            assert!((c - (a + shift)).abs() < 1e-6 && (d - (b + shift)).abs() < 1e-6, "only leading spacing shifts the block: {c}, {d}");
+        }
+    }
+
+    #[test]
+    fn trailing_percent_spacing_centres_slide_text_the_same_but_adds_cell_height() {
+        use decks_core::engine::Spacing;
+        let cr = ctx();
+        let font = desc();
+        let text = "Heading";
+        let runs = runs(text);
+        let rect = (0.0, 0.0, 300.0, 200.0);
+        for space_at_edges in [false, true] {
+            let mut body = TextBody { paras: vec![ParaStyle::default()], anchor: Anchor::Middle, space_at_edges, ..Default::default() };
+            let slide_y = |body: &TextBody| place(&cr, text, &runs, body, rect, 1.0, &font)[0].y;
+            let cell_height = |body: &TextBody| text_body_height(&cr, text, &runs, body, rect.2, 1.0, &font);
+            let (control_y, control_height) = (slide_y(&body), cell_height(&body));
+            body.paras[0].space_after = Spacing::Lines(0.35);
+            assert_eq!(slide_y(&body), control_y, "flag: {space_at_edges}");
+            assert!(cell_height(&body) > control_height, "flag: {space_at_edges}");
+        }
+    }
+
+    #[test]
+    fn a_wide_slides_default_tab_uses_the_file_inch() {
+        use decks_core::engine::text_body::FileTextFactor;
+
+        let mut body = TextBody { text_factor: FileTextFactor(Some(500)), ..Default::default() };
+        let text = "\tX";
+        let rect = (0.0, 0.0, 300.0, 200.0);
+        let scale = 1.25;
+        let after_tab = |body: &TextBody| {
+            range_rects(&ctx(), text, &runs(text), body, rect, scale, &desc(), (1, 1))[0].0
+        };
+        assert!((after_tab(&body) - (DEFAULT_INSET.0 + 48.0) * scale).abs() < 0.01);
+
+        body.paras = vec![ParaStyle { tab_size: Some(32.0), ..Default::default() }];
+        assert!((after_tab(&body) - (DEFAULT_INSET.0 + 32.0) * scale).abs() < 0.01);
     }
 
     #[test]
