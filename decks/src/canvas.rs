@@ -1679,6 +1679,7 @@ pub fn draw_table(
             paras: cell.paras.clone(),
             anchor: cell.anchor,
             insets: Some(decks_core::engine::Insets { left: l, top: t, right: rr, bottom: b }),
+            text_factor: table.text_factor,
             ..Default::default()
         };
         // A style's bold header, on each run that doesn't state itself
