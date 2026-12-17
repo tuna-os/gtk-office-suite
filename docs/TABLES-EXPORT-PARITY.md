@@ -50,21 +50,24 @@ print-pipeline path, for the same reason.
 page — not the current viewport.** Rationale:
 
 - The existing `test-render-dump` action in `tables/src/window.rs`
-  restores the saved view (`grid_render::restore_saved_view`), computes
-  the used range's far edge
+  scrolls to where the sheet's print starts
+  (`grid_render::scroll_to_print_origin`: the print area's top-left, or
+  A1), computes the used range's far edge
   (`sheet.used_extent()` → `col_x + col_width`, `row_y + row_height`),
   and snapshots the rect `(0, 0, w.min(aw), h.min(ah))` — the used range
   clipped to the drawing area. The export draws **that same rect**: it is
   "the rendered sheet", and for the three in-scope fixtures the used range
   fits the window, so rect and viewport coincide in practice.
-- The rect must be computed **after** `restore_saved_view`, as the
-  render-dump does. The `tables/frozen` fixture is saved scrolled
-  (`pane.topLeftCell = E20`, `freeze_panes = B2` in
-  `tools/render-lab/fixtures.py`): without the restore, the grid shows
-  A1:I39 instead of row 1 + column A beside E20:I39 and most words go
-  missing. Calc-side print titles (`print_title_rows/cols`) and print area
-  (`E20:I39`) are the print form of that freeze and need no app-side
-  equivalent — restoring the saved view already shows what Calc prints.
+- The rect must be computed **after** `scroll_to_print_origin`, as the
+  render-dump does. The `tables/frozen` fixture has the print area
+  `E20:I39` beside `freeze_panes = B2` (and is saved scrolled there,
+  `pane.topLeftCell = E20`, in `tools/render-lab/fixtures.py`): without
+  the scroll, the grid shows A1:I39 instead of row 1 + column A beside
+  E20:I39 and most words go missing. Calc-side print titles
+  (`print_title_rows/cols`) are the print form of that freeze and need no
+  app-side equivalent. The saved view itself is not what Calc prints: a
+  workbook saved scrolled with no print area still prints from A1
+  (`real-avian-influenza-in-wild-birds-2026`, saved at A1058, #1332).
 - Drawn with `show_gridlines = false`. Both sides agree on this today:
   `fixtures.py` sets `sheet.print_options.gridLines = False` (gridlines
   are view furniture; Calc prints them black, screens draw them faint, and

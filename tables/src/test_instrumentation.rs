@@ -53,9 +53,13 @@ pub fn attach(
             let path = suite_common::render_dump::page_path(&dir, 0);
             let (aw, ah) = (area.width() as f64, area.height() as f64);
             let state = ctl.borrow().state.clone();
-            crate::grid_render::restore_saved_view(&state, &h, &v);
+            // Where LibreOffice's printed reference starts: the print
+            // area, or A1. Not the view the file was saved in, which no
+            // print shows (#1332: saved at A1058, the capture showed rows
+            // the scored page never holds).
+            crate::grid_render::scroll_to_print_origin(&state, &h, &v);
             // To the used range's far edge as it is on screen: past a
-            // frozen pane and the scroll the file's view asked for.
+            // frozen pane and that scroll.
             let used = {
                 let state = state.borrow();
                 let sheet = state.sheet();
@@ -103,8 +107,8 @@ pub fn attach(
         app.add_action(&act);
         // Headless `--export-pdf <out>` (docs/TABLES-EXPORT-PARITY.md):
         // the used-range rect `test-render-dump` snapshots — computed
-        // after `restore_saved_view`, so the frozen fixture's saved
-        // scroll is honoured — written as a PDF to GTK_OFFICE_EXPORT_PDF
+        // after `scroll_to_print_origin`, so the frozen fixture's print
+        // area (E20) is where it starts — written as a PDF to GTK_OFFICE_EXPORT_PDF
         // through the grid path (`render_sheet_pdf` on a PDF surface).
         // main.rs schedules this after the window settles.
         let (area, ctl, h, v) = (drawing_area.clone(), controller.clone(), h_adj.clone(), v_adj.clone());
@@ -112,7 +116,7 @@ pub fn attach(
         act.connect_activate(move |_, _| {
             let Some(out) = std::env::var_os(suite_common::render_dump::EXPORT_PDF_ENV) else { return };
             let state = ctl.borrow().state.clone();
-            crate::grid_render::restore_saved_view(&state, &h, &v);
+            crate::grid_render::scroll_to_print_origin(&state, &h, &v);
             let (aw, ah) = (area.width() as f64, area.height() as f64);
             let accent = suite_common::accent_rgb(&area);
             if let Err(e) = crate::grid_render::render_sheet_pdf(
