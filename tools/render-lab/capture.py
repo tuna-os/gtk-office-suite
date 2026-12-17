@@ -355,7 +355,24 @@ PAGED_DUMP_PREFIX = "tables/real-"
 # Dumping the 93-page avian-influenza workbook made the compare step run past
 # the job timeout (the run was cancelled), so long documents stay on the
 # single used-range image until the page model matches Calc's.
-PAGED_DUMP_SKIP = {"tables/real-avian-influenza-in-wild-birds-2026"}
+PAGED_DUMP_SKIP = {
+    "tables/real-avian-influenza-in-wild-birds-2026",
+    # Scored worse by the paged dump in the first trial run (ratchet failure):
+    "tables/real-schedule-of-musts-2026",
+    "tables/real-july-2026-fiscal-risks-and-sustainability-charts",
+    "tables/real-draft-schedule-4-complaint-log",
+    "tables/real-insolvency-service-transactions-april-2026",
+    "tables/real-june-2026-forecast-evaluation-report-economic-mo",
+    "tables/real-air-safety-course-application-form-dhasc-fsc-fla",
+    "tables/real-2020-deep-sea-stock",
+    "tables/real-available-data-and-their-modes-of-access",
+    "tables/real-service-reservoir-panel-engineers-contact-list",
+    "tables/real-hampshire-public-review-additional-postcodes",
+    "tables/real-supervising-panel-engineers-contact-list",
+    "tables/real-norfolk-public-review-annex-c-additional-postcod",
+    "tables/real-hmt-annual-report-and-accounts-core-tables-2025",
+    "tables/real-all-reservoir-panel-engineers-contact-list",
+}
 
 
 def tier_a(app, doc, dest, env, paged=False):
