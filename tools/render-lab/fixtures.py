@@ -917,8 +917,9 @@ def tables(img=None):
     wb, ws = book()
     # #1349: the supervising panel engineers contact list sets landscape A4
     # with fit-to-width (ODF scale-to-X="1", fitToWidth=1, fitToHeight=0).
-    # Calc scales wide sheets down so all columns fit across one page width,
-    # fitting far more rows onto page 1 than the editor's 100% on-screen grid.
+    # The screen tiers (A/B) compare an unscaled copy (lo_render.py
+    # unscaled_copy), so cells are compared at 100%; fit-to-width scaling
+    # is exercised by the export lab (--keep-print-scale).
     # Keep cells, rows and text simple to isolate fit-to-width print scaling.
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.orientation = "landscape"

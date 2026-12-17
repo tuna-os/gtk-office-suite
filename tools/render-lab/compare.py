@@ -690,6 +690,18 @@ def diff_overlay(app, lo_path, ours_path, dest):
     Image.fromarray(out).save(dest)
 
 
+def format_lost_lines(m):
+    """One line naming a tier's lost OCR lines (missed words in ~~..~~) and
+    its missed words; "" when nothing was lost."""
+    if not m or not m.get("lost_lines"):
+        return ""
+    lines = [
+        "[" + " ".join(f"~~{w['text']}~~" if not w.get("found") else w["text"] for w in ln) + "]"
+        for ln in m.get("lost_line_words") or []
+    ]
+    return f"lost: {' '.join(lines)} missed: {', '.join(m.get('missed_words') or [])}"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("fixtures")
@@ -717,6 +729,10 @@ def main():
         if printed[key] is not None:
             line += f"  A~PDF:{printed[key]:.2f}"
         print(f"{key:32} {line}")
+        for t in TIERS:
+            detail = format_lost_lines(results[key][t])
+            if detail:
+                print(f"    {t} {detail}")
 
     totals = write_report(args.out, manifest, results, agreement, diff_overlay)
     # Nothing captured at all is a broken pipeline, not a clean result: the
