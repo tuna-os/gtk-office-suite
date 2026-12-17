@@ -682,6 +682,14 @@ fn write_geometry_and_paint<W: std::io::Write>(
             gd.push_attribute(("fmla", format!("val {}", (radius * 100_000.0).round() as i64).as_str()));
             writer.write_event(Event::Empty(gd))?;
         }
+        if let ShapeKind::Adjusted { adjust, .. } = kind {
+            for (name, value) in adjust {
+                let mut gd = BytesStart::new("a:gd");
+                gd.push_attribute(("name", name.as_str()));
+                gd.push_attribute(("fmla", format!("val {}", value.round() as i64).as_str()));
+                writer.write_event(Event::Empty(gd))?;
+            }
+        }
         writer.write_event(Event::End(BytesEnd::new("a:avLst")))?;
         writer.write_event(Event::End(BytesEnd::new("a:prstGeom")))?;
     }
