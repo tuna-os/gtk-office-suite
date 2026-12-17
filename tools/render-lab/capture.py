@@ -347,6 +347,11 @@ def app_argv(app, doc):
 # (#2829): scored as one continuous grid against Calc's first page it can
 # only be red, so it is compared page for page, which is what it tests.
 PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
+# Trial (#2765): every real Tables document is dumped page by page too, so
+# CI's render comment scores the page model against LibreOffice's pages.
+# If a real document scores worse, narrow this to the ones that improved;
+# to revert, set it to None.
+PAGED_DUMP_PREFIX = "tables/real-"
 
 
 def tier_a(app, doc, dest, env, paged=False):
@@ -524,7 +529,8 @@ def main():
         dest = os.path.abspath(os.path.join(args.out, fx["app"], fx["feature"]))
         os.makedirs(dest, exist_ok=True)
         res = []
-        paged = fx["app"] + "/" + fx["feature"] in PAGED_DUMP
+        key = fx["app"] + "/" + fx["feature"]
+        paged = key in PAGED_DUMP or bool(PAGED_DUMP_PREFIX and key.startswith(PAGED_DUMP_PREFIX))
         if "A" in tiers:
             res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
         if "B" in tiers:

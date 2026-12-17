@@ -224,4 +224,29 @@ mod tests {
         assert_eq!(p[down].row_start, 0, "the next column run starts at the top");
         assert!(p[down].col_start > 0);
     }
+
+    /// A landscape sheet at 67% with tall wrapped rows (the shape of
+    /// schedule-of-musts-2026, whose page 1 LibreOffice ends after the
+    /// 11th row): rows the page cannot hold are pushed to the next page.
+    #[test]
+    fn tall_rows_at_a_reduced_scale_end_page_one_after_the_eleventh_row() {
+        use suite_common_core::print::Orientation;
+        let setup = PageSetup {
+            orientation: Orientation::Landscape,
+            margin_top_mm: 19.05,
+            margin_bottom_mm: 19.05,
+            margin_left_mm: 17.78,
+            margin_right_mm: 17.78,
+            scale: 0.67,
+            ..PageSetup::default()
+        };
+        let mut s = sheet(30, 4, setup);
+        // Area: (210 - 38.1) mm at 67% = ~970 px of rows; 11 x 85 fits, 12 do not.
+        for r in 0..30 {
+            s.row_heights[r] = 85.0;
+        }
+        let p = pages(&s);
+        assert_eq!((p[0].row_start, p[0].row_end), (0, 10));
+        assert_eq!(p[1].row_start, 11);
+    }
 }
