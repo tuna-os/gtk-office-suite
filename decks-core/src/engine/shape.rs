@@ -132,6 +132,11 @@ pub enum ShapeKind {
     Triangle,
     Diamond,
     Other(String),
+    /// A preset `Other` draws, at adjustments of its own (`a:avLst`): each
+    /// guide's name and its value as the file writes it (`val 18900000`).
+    /// A block arc's ends, a chevron's point, are where the file puts them,
+    /// not at the preset's defaults.
+    Adjusted { prst: String, adjust: Vec<(String, f64)> },
     /// A custom geometry (`a:custGeom`): its own paths, stretched to the
     /// box.
     Freeform(Vec<super::freeform::FreePath>),
@@ -180,6 +185,24 @@ impl ShapeKind {
     }
 
     /// The DrawingML preset name to write back.
+    /// The preset's name and its own adjustments, for a preset drawn by
+    /// name (`Other`, `Adjusted`).
+    pub fn preset(&self) -> Option<(&str, &[(String, f64)])> {
+        match self {
+            ShapeKind::Other(prst) => Some((prst, &[])),
+            ShapeKind::Adjusted { prst, adjust } => Some((prst, adjust)),
+            _ => None,
+        }
+    }
+
+    /// `prst` at `adjust`: `Other` when the file states no adjustment.
+    pub fn adjusted(prst: &str, adjust: Vec<(String, f64)>) -> ShapeKind {
+        match ShapeKind::from_prst(prst) {
+            ShapeKind::Other(prst) if !adjust.is_empty() => ShapeKind::Adjusted { prst, adjust },
+            kind => kind,
+        }
+    }
+
     pub fn prst(&self) -> &str {
         match self {
             ShapeKind::Rect => "rect",
@@ -187,7 +210,7 @@ impl ShapeKind {
             ShapeKind::Ellipse => "ellipse",
             ShapeKind::Triangle => "triangle",
             ShapeKind::Diamond => "diamond",
-            ShapeKind::Other(name) => name,
+            ShapeKind::Other(name) | ShapeKind::Adjusted { prst: name, .. } => name,
             // Written as its paths, not a preset (`freeform::to_cust_geom`).
             ShapeKind::Freeform(_) => "rect",
         }
@@ -338,9 +361,18 @@ pub fn polygon(kind: &ShapeKind, w: f64, h: f64) -> Option<Vec<Point>> {
         return None;
     }
     match kind {
+        // Our own outlines are drawn at the default adjustments: a preset
+        // at its own takes BetterOffice's, which follow them.
+        ShapeKind::Adjusted { prst, adjust } => Some(
+            borrowed_outline(prst, adjust, w, h)
+                .filter(|layers| layers.len() == 1 && layers[0].len() == 1)
+                .map(|mut layers| layers.remove(0).remove(0))
+                .or_else(|| preset_polygon(prst, w, h))
+                .unwrap_or_else(|| vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]),
+        ),
         ShapeKind::Other(prst) => Some(
             preset_polygon(prst, w, h)
-                .or_else(|| borrowed_outline(prst, w, h).filter(|layers| layers.len() == 1 && layers[0].len() == 1).map(|mut layers| layers.remove(0).remove(0)))
+                .or_else(|| borrowed_outline(prst, &[], w, h).filter(|layers| layers.len() == 1 && layers[0].len() == 1).map(|mut layers| layers.remove(0).remove(0)))
                 .unwrap_or_else(|| vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]),
         ),
         ShapeKind::Rect => Some(vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]),
@@ -357,12 +389,18 @@ pub fn polygon(kind: &ShapeKind, w: f64, h: f64) -> Option<Vec<Point>> {
 /// ring, so it stays open) and painted over the one before (a cube's faces),
 /// for the kinds `polygon` draws; `None` for the curved kinds, as there.
 pub fn outline(kind: &ShapeKind, w: f64, h: f64) -> Option<Vec<Vec<Vec<Point>>>> {
-    if let ShapeKind::Other(prst) = kind {
-        if !is_elliptical(kind) && preset_polygon(prst, w, h).is_none() {
-            if let Some(layers) = borrowed_outline(prst, w, h) {
+    match kind {
+        ShapeKind::Other(prst) if !is_elliptical(kind) && preset_polygon(prst, w, h).is_none() => {
+            if let Some(layers) = borrowed_outline(prst, &[], w, h) {
                 return Some(layers);
             }
         }
+        ShapeKind::Adjusted { prst, adjust } if !is_elliptical(kind) => {
+            if let Some(layers) = borrowed_outline(prst, adjust, w, h) {
+                return Some(layers);
+            }
+        }
+        _ => {}
     }
     polygon(kind, w, h).map(|poly| vec![vec![poly]])
 }
@@ -377,15 +415,20 @@ const CURVE_STEPS: usize = 16;
 
 /// The outline of preset `prst` from BetterOffice's DrawingML crate
 /// (Apache-2.0, see `THIRD-PARTY-NOTICES.md`), at the preset's default
-/// adjustments, for the presets our own `preset_polygon` doesn't draw:
-/// its filled layers, with curves flattened, scaled to the box. `None` when
-/// it has no filled outline for `prst` either.
-fn borrowed_outline(prst: &str, w: f64, h: f64) -> Option<Vec<Vec<Vec<Point>>>> {
+/// adjustments over the preset's defaults (as the file writes them, in
+/// 100000ths: BetterOffice takes them as fractions), for the presets our
+/// own `preset_polygon` doesn't draw or a file adjusts: its filled layers,
+/// with curves flattened, scaled to the box. `None` when it has no filled
+/// outline for `prst` either.
+fn borrowed_outline(prst: &str, adjust: &[(String, f64)], w: f64, h: f64) -> Option<Vec<Vec<Vec<Point>>>> {
     use ooxml_drawingml::PresetPathFill;
     if !(w > 0.0 && h > 0.0) || BORROWED_WRONG.contains(&prst) {
         return None;
     }
-    let adjustments = ooxml_drawingml::preset_geometry_default_adjustments(prst);
+    let mut adjustments = ooxml_drawingml::preset_geometry_default_adjustments(prst);
+    for (name, value) in adjust {
+        adjustments.insert(name.clone(), value / 100_000.0);
+    }
     let aspect = w / h;
     let layers: Vec<Vec<ooxml_drawingml::GeometryPathCommand>> = match ooxml_drawingml::preset_geometry_layers(prst, &adjustments, aspect) {
         Some(layers) => layers.into_iter().filter(|layer| layer.fill != PresetPathFill::None).map(|layer| layer.commands).collect(),
@@ -457,7 +500,7 @@ fn flatten(commands: Vec<ooxml_drawingml::GeometryPathCommand>, w: f64, h: f64) 
 /// connector. It has no area, only an outline, so it is stroked, never
 /// filled.
 pub fn is_line(kind: &ShapeKind) -> bool {
-    matches!(kind, ShapeKind::Other(prst) if prst == "line" || prst == "straightConnector1")
+    matches!(kind.preset(), Some((prst, _)) if prst == "line" || prst == "straightConnector1")
 }
 
 /// Whether `kind` is drawn as an ellipse filling its box: the ellipse, and
@@ -465,7 +508,7 @@ pub fn is_line(kind: &ShapeKind) -> bool {
 pub fn is_elliptical(kind: &ShapeKind) -> bool {
     match kind {
         ShapeKind::Ellipse => true,
-        ShapeKind::Other(prst) => prst == "flowChartConnector",
+        ShapeKind::Other(prst) | ShapeKind::Adjusted { prst, .. } => prst == "flowChartConnector",
         _ => false,
     }
 }

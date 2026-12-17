@@ -615,6 +615,9 @@ pub(crate) struct SpStyle {
     /// `roundRect`'s corner adjustment (`adj`), as a fraction of the
     /// shorter side, when the shape states one.
     pub round_adj: Option<f64>,
+    /// The preset's own adjustments (`a:prstGeom/a:avLst/a:gd`), each
+    /// guide's name and value as the file writes them.
+    pub adjust: Vec<(String, f64)>,
 }
 
 /// A layout's or master's placeholder paint, when its own `p:spPr` states
@@ -710,6 +713,15 @@ fn resolve_sp(sp: &Node, theme: &Theme, scale: f64, group_fill: Option<&Fill>) -
     // A stated outline with no width anywhere is DrawingML's default, 9525 EMU.
     let stroke = color.flatten().map(|color| Stroke { color, width: width.unwrap_or(9525.0) * scale });
 
+    let adjust: Vec<(String, f64)> = sppr
+        .and_then(|p| p.child("a:prstGeom"))
+        .and_then(|g| g.child("a:avLst"))
+        .map(|av| {
+            av.children_named("a:gd")
+                .filter_map(|gd| Some((gd.attr("name")?.to_string(), crate::engine::file_number(gd.attr("fmla")?.strip_prefix("val ")?.trim())?)))
+                .collect()
+        })
+        .unwrap_or_default();
     let round_adj = sppr
         .and_then(|p| p.find("a:gd"))
         .filter(|gd| gd.attr("name") == Some("adj"))
@@ -731,7 +743,7 @@ fn resolve_sp(sp: &Node, theme: &Theme, scale: f64, group_fill: Option<&Fill>) -
         _ => None,
     };
 
-    SpStyle { style: ShapeStyle { glow, shadow, fill, gradient, stroke, fill_src, stroke_src, fill_alpha }, round_adj }
+    SpStyle { style: ShapeStyle { glow, shadow, fill, gradient, stroke, fill_src, stroke_src, fill_alpha }, round_adj, adjust }
 }
 
 // ── Tables ────────────────────────────────────────────────────────────────
