@@ -36,6 +36,7 @@ impl From<&RunStyle> for neutral::RunStyle {
             vert_align: s.vert_align,
             // Letters has no character spacing in its run model yet.
             letter_spacing_cpt: None,
+            link_color: None,
         }
     }
 }

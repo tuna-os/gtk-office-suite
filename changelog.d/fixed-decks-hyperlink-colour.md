@@ -1,0 +1,1 @@
+- Decks draws PowerPoint hyperlinks in the slide theme’s hyperlink colour, including in table cells. Links set to use the text colour keep it, and saving preserves the original text fill.

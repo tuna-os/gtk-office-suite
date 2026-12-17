@@ -11,7 +11,8 @@ use std::io::{Read, Write};
 use zip::write::SimpleFileOptions;
 use quick_xml::events::{Event, BytesStart, BytesEnd, BytesDecl, BytesText};
 use quick_xml::Writer;
-use suite_common_core::document::{Run, RunStyle};
+use suite_common_core::document::{LinkColor, Run, RunStyle};
+use super::shape_xml::{HLINK_COLOR_EXT, HLINK_COLOR_NS};
 use super::text_body::{Anchor, Bullet, Insets, MarkerSize, ParaAlign, ParaStyle, Spacing, TextBody};
 
 /// A slide's text hyperlinks: each link target's relationship id
@@ -425,7 +426,22 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
         if let Some(rel) = link {
             let mut click = BytesStart::new("a:hlinkClick");
             click.push_attribute(("r:id", rel.as_str()));
-            writer.write_event(Event::Empty(click))?;
+            if style.link_color == Some(LinkColor::Text) {
+                writer.write_event(Event::Start(click))?;
+                writer.write_event(Event::Start(BytesStart::new("a:extLst")))?;
+                let mut ext = BytesStart::new("a:ext");
+                ext.push_attribute(("uri", HLINK_COLOR_EXT));
+                writer.write_event(Event::Start(ext))?;
+                let mut clr = BytesStart::new("ahyp:hlinkClr");
+                clr.push_attribute(("xmlns:ahyp", HLINK_COLOR_NS));
+                clr.push_attribute(("val", "tx"));
+                writer.write_event(Event::Empty(clr))?;
+                writer.write_event(Event::End(BytesEnd::new("a:ext")))?;
+                writer.write_event(Event::End(BytesEnd::new("a:extLst")))?;
+                writer.write_event(Event::End(BytesEnd::new("a:hlinkClick")))?;
+            } else {
+                writer.write_event(Event::Empty(click))?;
+            }
         }
         writer.write_event(Event::End(BytesEnd::new("a:rPr")))?;
     } else {

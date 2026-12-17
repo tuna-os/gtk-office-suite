@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use decks_core::engine::{BackgroundPicture, Slide, SlideObject, MasterSlide};
 use decks_core::engine::Run;
 use decks_core::engine::VertAlign;
+use decks_core::engine::{shape::Color, theme::run_draw_color};
 
 // ── Image loading with cache ─────────────────────────────────────────
 
@@ -584,12 +585,9 @@ pub fn set_styled_text(
                 }
             }
         }
-        // The run's own colour. The readers have always stored it (pptx
-        // a:rPr solidFill, odp fo:color) and the writers write it back,
-        // but nothing drew it: every run took the canvas text colour
-        // (render lab decks/text-styles: red and blue text drawn black).
-        if let Some((r, g, b)) = run.style.color.as_deref().and_then(hex_rgb16) {
-            add(pango::AttrColor::new_foreground(r, g, b).into());
+        if let Some(Color(r, g, b)) = run_draw_color(&run.style) {
+            let channel = |v| u16::from(v) * 257;
+            add(pango::AttrColor::new_foreground(channel(r), channel(g), channel(b)).into());
         }
     }
     hang_trailing_spaces(&attrs, &buf);
@@ -643,16 +641,6 @@ fn hang_trailing_spaces(attrs: &pango::AttrList, text: &str) {
     a.set_start_index(kept as u32);
     a.set_end_index(text.len() as u32);
     attrs.insert(a);
-}
-
-/// `RRGGBB` (optionally `#`-prefixed) as Pango's 16-bit colour channels.
-fn hex_rgb16(hex: &str) -> Option<(u16, u16, u16)> {
-    let hex = hex.trim().trim_start_matches('#');
-    if hex.len() != 6 {
-        return None;
-    }
-    let c = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok().map(|v| v as u16 * 257);
-    Some((c(0)?, c(2)?, c(4)?))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2225,8 +2213,6 @@ mod font_tests {
         let c = fg[0].downcast_ref::<pango::AttrColor>().unwrap().color();
         assert_eq!((c.red(), c.green(), c.blue()), (0xC8 * 257, 0, 0));
         assert_eq!((fg[0].start_index(), fg[0].end_index()), (6, 9), "only the red run");
-        assert_eq!(hex_rgb16("#0000c8"), Some((0, 0, 0xC8 * 257)));
-        assert_eq!(hex_rgb16("bad"), None);
     }
 
     /// A run's typeface reaches the layout as a family attribute over

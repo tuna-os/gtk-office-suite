@@ -1413,6 +1413,31 @@ def decks(img):
         r.font.color.rgb = RGBColor(*rgb)
     save(p, "text-styles", "Three lines: 14pt black, 32pt red, 54pt blue")
 
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    theme = s.slide_layout.slide_master.part.part_related_by(RT.THEME)
+    theme_xml = etree.fromstring(theme.blob)
+    theme_xml.find(f".//{qn('a:hlink')}/{qn('a:srgbClr')}").set("val", "003764")
+    theme._blob = etree.tostring(theme_xml)
+    box = s.shapes.add_textbox(Inches(1), Inches(1), Inches(9), Inches(2)).text_frame
+    fixed_box(box)
+    for i, (label, use_text) in enumerate((("Theme hyperlink", False), ("Explicit text colour", True))):
+        para = box.paragraphs[0] if i == 0 else box.add_paragraph()
+        run = para.add_run()
+        run.text = label
+        run.font.size = Pt(32)
+        run.font.color.rgb = RGBColor(0xA6, 0x26, 0x39)
+        run.font.underline = True
+        run.hyperlink.address = "https://example.org"
+        if use_text:
+            click = run._r.get_or_add_rPr().find(qn("a:hlinkClick"))
+            ext_list = etree.SubElement(click, qn("a:extLst"))
+            ext = etree.SubElement(ext_list, qn("a:ext"), uri="{A12FA001-AC4F-418D-AE19-62706E023703}")
+            ns = "http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor"
+            etree.SubElement(ext, f"{{{ns}}}hlinkClr", nsmap={"ahyp": ns}, val="tx")
+    save(p, "hyperlink-colour", "The first link is theme blue; the second opts out and stays red")
+
     # Line spacing (#2353): Office's themes set text at 90%; a paragraph may
     # set its own. Three wrapped paragraphs at 90%, 100% and 150%, side by
     # side, so each column's lines sit at their own pitch.

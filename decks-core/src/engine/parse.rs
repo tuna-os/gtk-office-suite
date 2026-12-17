@@ -187,9 +187,15 @@ impl PendingShape {
             .zip(&resolved)
             .enumerate()
             .map(|(k, (r, own))| match own {
-                // The resolved look, with the run's own link: a link is
-                // never inherited, so the resolver does not carry it.
-                Some(style) => Run { text: r.text.clone(), style: RunStyle { link: r.style.link.clone(), ..style.clone() } },
+                // Keep only the paint of a click whose target was kept.
+                Some(style) => Run {
+                    text: r.text.clone(),
+                    style: RunStyle {
+                        link_color: r.style.link.as_ref().and(style.link_color),
+                        link: r.style.link.clone(),
+                        ..style.clone()
+                    },
+                },
                 // A run of breaks alone (`a:br` with no run before it in
                 // its paragraph, a title opening on an empty line) takes
                 // the look of the text it breaks, the next run's, else the
