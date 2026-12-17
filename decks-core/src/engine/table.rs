@@ -82,6 +82,8 @@ impl TableCell {
 
 /// How far past its frame a table's rows, grown to their text, may reach and
 /// still be held to the frame's height (`TableData::laid_out_rows`).
+/// The same bound holds a frame taller than rows that grew: past it the
+/// frame is out of date and isn't fitted.
 const FRAME_OVERSHOOT: f64 = 1.2;
 
 /// A table's grid and content. Geometry is in model units; column widths
@@ -346,14 +348,16 @@ impl TableData {
     /// PowerPoint stores the frame at the size its rows grew to, so
     /// stretching the stated heights to it and then growing them again
     /// for their text doubled a header row (#1409). Nor are rows that need
-    /// less than the frame stretched to it: Impress sizes an imported
-    /// table by its rows and ignores the frame's height (LibreOffice's
-    /// tdf#90403), so the status report's guideline tables, whose frames
-    /// stand 20 pt taller than their rows, keep their stated rows. A table
+    /// less than the frame stretched to it when none grew: Impress sizes
+    /// an imported table by its rows and ignores the frame's height
+    /// (LibreOffice's tdf#90403), so the status report's guideline tables,
+    /// whose frames stand 20 pt taller than their rows, keep their stated
+    /// rows. When a row did grow, the rows are scaled alike to the frame. A table
     /// made taller here has its rows scaled with it (`scale_rows`).
     pub fn laid_out_rows(&self, w: f64, h: f64, mut needed: impl FnMut(usize, usize, f64) -> Option<f64>) -> Vec<f64> {
         let (cols, _) = self.fitted(w, h);
-        let mut rows = self.stated_rows(w, h);
+        let stated = self.stated_rows(w, h);
+        let mut rows = stated.clone();
         let owners = self.owners();
         let owner = |r: usize, c: usize| owners.get(r).and_then(|o| o.get(c)).copied().unwrap_or((r, c));
         for (r, row_h) in rows.iter_mut().enumerate() {
@@ -370,7 +374,18 @@ impl TableData {
             }
         }
         let natural: f64 = rows.iter().sum();
-        if natural > h && natural <= h * FRAME_OVERSHOOT {
+        let grew = rows.iter().zip(&stated).any(|(r, s)| *r > s + 1e-6);
+        if grew && natural < h && h <= natural * FRAME_OVERSHOOT {
+            // A row grew for its text: PowerPoint stored the frame at the
+            // height its rows grew to, and Impress fits the grown rows to
+            // it, each scaled alike (the PMC Vanguard deck's annex tables,
+            // every row 1.062 times its laid-out height). A frame far past
+            // the rows is out of date, and the rows keep their heights.
+            let k = h / natural;
+            for row_h in &mut rows {
+                *row_h *= k;
+            }
+        } else if natural > h && natural <= h * FRAME_OVERSHOOT {
             // Rows a little taller than the frame are our text measuring a
             // little taller than PowerPoint's, which stored the frame at the
             // height the rows grew to: they keep their shares and the
@@ -483,8 +498,11 @@ mod tests {
         assert!((rows[0] - 34.0 * 40.0 / 44.0).abs() < 1e-9 && (rows.iter().sum::<f64>() - 40.0).abs() < 1e-9, "{rows:?}");
         let rows = t.laid_out_rows(100.0, 40.0, |r, _, _| (r == 0).then_some(50.0));
         assert_eq!(rows, vec![50.0, 10.0]);
-        // A frame taller than the rows leaves the rest empty, as Impress
-        // draws it, whether or not a row grew for its text.
+        // A frame a little taller than rows that grew (40 in 44) fits
+        // them, each scaled alike; one far taller (40 in 60) is out of
+        // date and leaves the rest empty, as rows that fit as stated do.
+        let rows = t.laid_out_rows(100.0, 44.0, |r, _, _| (r == 0).then_some(30.0));
+        assert!((rows[0] - 33.0).abs() < 1e-9 && (rows[1] - 11.0).abs() < 1e-9, "{rows:?}");
         let rows = t.laid_out_rows(100.0, 60.0, |r, _, _| (r == 0).then_some(30.0));
         assert_eq!(rows, vec![30.0, 10.0]);
         let rows = t.laid_out_rows(100.0, 60.0, |r, _, _| (r == 0).then_some(8.0));
