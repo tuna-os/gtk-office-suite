@@ -7,6 +7,12 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Fixed: a Tuta or Proton account could look added when it was not.**
+  Sign In only checks the password and opens a session; Save is what adds
+  the account. After a sign-in the editor said "signed in" and nothing
+  more, so closing it lost the account and its session. It now says to
+  press Save.
+
 - **Fixed: Proton mail to a contact whose key you pinned could go out
   unencrypted.** When a Proton contact pins a key and also says not to
   encrypt to untrusted keys, and Proton's key server offers that same
@@ -18,6 +24,7 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
   extension's Go was 1.27.3, which cannot build this helper and lacks
   three fixes in the HTTP client the helper talks to Proton with
   (GO-2026-7049, GO-2026-7051, GO-2026-7052) (#3027).
+
 - **Fixed: a message could leave a Tuta or Proton account without the
   signature or encryption you asked for.** OpenPGP signing and encryption
   and S/MIME signing do not work on these accounts, because the provider
