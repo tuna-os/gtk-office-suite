@@ -429,6 +429,24 @@ fn unrounded_height(layout: &pango::Layout, first_h: f64, h: f64) -> f64 {
     })
 }
 
+/// Widen `layout` from the box's `width` to its longest line, for a box that
+/// does not wrap (`wrap="none"`): its lines end only where the text does.
+/// A line longer than the box runs out of it as Impress grows such a box,
+/// from its left edge, both sides of its centre or its right edge, as the
+/// paragraph is aligned. Returns how far left of the box the layout starts.
+fn unwrap(layout: &pango::Layout, width: f64, align: ParaAlign) -> f64 {
+    layout.set_width(-1);
+    let natural = layout.size().0 as f64 / pango::SCALE as f64;
+    let overhang = (natural - width).max(0.0);
+    layout.set_width(((width + overhang) * pango::SCALE as f64).ceil() as i32 + 1);
+    overhang
+        * match align {
+            ParaAlign::Center => 0.5,
+            ParaAlign::Right => 1.0,
+            ParaAlign::Left | ParaAlign::Justify => 0.0,
+        }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn place_inner(
     cr: &cairo::Context,
@@ -530,6 +548,7 @@ fn place_inner(
         } else {
             set_styled_text(&layout, &para_text, para, text_scale);
         }
+        let overhang = if body.no_wrap { unwrap(&layout, g.text_width, st.align) } else { 0.0 };
         let line_h = layout
             .line_readonly(0)
             .map(|line| line.pixel_extents().1.height() as f64)
@@ -651,16 +670,13 @@ fn place_inner(
             (tallest, column, y) = (tallest.max(y), column + 1, 0.0);
         }
         let col_x = column as f64 * (inner_w + gap);
-        let marker = marker.map(|mut m| {
-            m.x += col_x;
-            m
-        });
+        let marker = marker.map(|m| Marker { x: m.x + col_x - overhang, ..m });
         // The last paragraph's space after is not the text's: Impress
         // counts a paragraph's lower spacing "not in the last" (editeng's
         // `CalcHeight`), so a box's text ends at its last line, where it
         // fits a shrunk box and anchors a centred or bottom one.
         let after = if i + 1 < paras.len() { st.space_after.resolve(size_px / font_k / scale) * scale * spacing_k } else { 0.0 };
-        placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
+        placed.push(Placed { layout, marker, x: g.text_x + col_x - overhang, y: y + top });
         y += h + after;
     }
     let content_h = y.max(tallest);
@@ -1217,6 +1233,32 @@ mod tests {
         assert_eq!(placed[1].layout.alignment(), pango::Alignment::Right);
         assert!(placed[1].y > placed[0].y);
         assert_eq!(placed[0].x, DEFAULT_INSET.0, "no insets stated: DrawingML's 0.1 inch");
+    }
+
+    /// A box that does not wrap (`wrap="none"`) keeps a line longer than
+    /// itself whole, and a centred one runs out of both sides alike: the
+    /// children's survey deck's "NATURAL ENVIRONMENT" label, a hair wider
+    /// than its box, stays on one line in Impress.
+    #[test]
+    fn a_box_that_does_not_wrap_keeps_a_long_line_whole() {
+        let zero = Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+        let text = "a line far longer than its box";
+        let centred = vec![ParaStyle { align: ParaAlign::Center, ..Default::default() }];
+        let wrapping = TextBody { paras: centred.clone(), insets: Some(zero), ..Default::default() };
+        let placed = place(&ctx(), text, &runs(text), &wrapping, (0.0, 0.0, 40.0, 200.0), 1.0, &desc());
+        assert!(placed[0].layout.line_count() > 1, "a wrapping box breaks it");
+
+        let body = TextBody { paras: centred, insets: Some(zero), no_wrap: true, ..Default::default() };
+        let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 40.0, 200.0), 1.0, &desc());
+        let layout = &placed[0].layout;
+        assert_eq!(layout.line_count(), 1);
+        let (ink, _) = layout.pixel_extents();
+        let (left, right) = (placed[0].x + ink.x() as f64, placed[0].x + (ink.x() + ink.width()) as f64);
+        assert!(right - left > 40.0, "{left}..{right}");
+        assert!(((0.0 - left) - (right - 40.0)).abs() <= 2.0, "centred on the box: {left}..{right}");
+
+        let short = place(&ctx(), "a", &runs("a"), &body, (0.0, 0.0, 40.0, 200.0), 1.0, &desc());
+        assert_eq!(short[0].x, 0.0, "a line that fits is aligned in the box as before");
     }
 
     /// A bullet with no margin to hang in (marL 0, a negative indent)

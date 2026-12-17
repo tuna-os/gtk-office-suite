@@ -472,6 +472,11 @@ pub struct TextBody {
     /// [`FileTextFactor`]: it is where the box came from, not what it is.
     #[serde(skip)]
     pub text_factor: FileTextFactor,
+    /// `a:bodyPr wrap="none"`: lines end only at paragraph ends and line
+    /// breaks, never at the box's width. A line longer than the box runs
+    /// out of it on the side its alignment leaves open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wrap: bool,
 }
 
 /// A text body's columns.
@@ -500,6 +505,7 @@ impl TextBody {
             && self.insets.is_none()
             && self.autofit.is_none()
             && self.columns.is_none()
+            && !self.no_wrap
             && self.paras.iter().all(|p| *p == ParaStyle::default())
     }
 

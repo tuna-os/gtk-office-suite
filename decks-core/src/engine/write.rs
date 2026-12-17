@@ -172,6 +172,9 @@ fn write_body_pr<W: std::io::Write>(writer: &mut Writer<W>, body: &TextBody) -> 
     if body.anchor != Anchor::Top || body.placeholder.is_some() {
         b.push_attribute(("anchor", body.anchor.to_drawingml()));
     }
+    if body.no_wrap {
+        b.push_attribute(("wrap", "none"));
+    }
     if let Some(cols) = body.columns {
         b.push_attribute(("numCol", cols.count.to_string().as_str()));
         if cols.gap > 0.0 {
