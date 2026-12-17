@@ -47,6 +47,27 @@ class RealDocumentIssues(unittest.TestCase):
         _, fx = a_real_document()
         self.assertEqual(si.worst(fx["verdicts"]), "red")
 
+    def test_lost_lines_and_page_columns(self):
+        _, fx = a_real_document()
+        fx["metrics"]["A"].update(lost_lines=3, page_count_match=False, pages_ours=5, pages_lo=6)
+        for mode in ("real", "render", "export"):
+            text = si.body(fx, None, mode)
+            self.assertIn("| lost lines | pages |", text)
+            rows = [l for l in text.splitlines() if l.startswith("| A |") or l.startswith("| B |")]
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(rows[0].endswith("| 3 | 5/6 |"), rows[0])
+            # B lacks the new keys: no lost-line count, pages assumed ok
+            self.assertTrue(rows[1].endswith("| – | ok |"), rows[1])
+
+    def test_mismatch_without_counts(self):
+        self.assertEqual(si.pages_cell({"page_count_match": False}), "mismatch")
+
+    def test_empty_row_matches_header_width(self):
+        fx = {**a_real_document()[1], "metrics": {}}
+        text = si.body(fx, None, "real")
+        row = next(l for l in text.splitlines() if "missing" in l and l.startswith("| –"))
+        self.assertEqual(row.count("|"), 11)
+
 
 if __name__ == "__main__":
     unittest.main()
