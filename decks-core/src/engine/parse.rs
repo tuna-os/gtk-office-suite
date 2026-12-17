@@ -189,7 +189,17 @@ impl PendingShape {
             .map(|(k, (r, own))| match own {
                 // The resolved look, with the run's own link: a link is
                 // never inherited, so the resolver does not carry it.
-                Some(style) => Run { text: r.text.clone(), style: RunStyle { link: r.style.link.clone(), ..style.clone() } },
+                // A link also keeps the colour the slide walker settled on
+                // (its own, else the theme's `hlink`): that outranks
+                // anything the paragraph or list style inherits.
+                Some(style) => Run {
+                    text: r.text.clone(),
+                    style: RunStyle {
+                        link: r.style.link.clone(),
+                        color: if r.style.link.is_some() { r.style.color.clone().or_else(|| style.color.clone()) } else { style.color.clone() },
+                        ..style.clone()
+                    },
+                },
                 // A run of breaks alone (`a:br` with no run before it in
                 // its paragraph, a title opening on an empty line) takes
                 // the look of the text it breaks, the next run's, else the
@@ -221,6 +231,27 @@ impl PendingShape {
     }
 }
 
+
+/// Remember a run's own `a:schemeClr` (modifiers ignored) so a link that
+/// names a theme colour is not forced to `hlink`.
+fn note_scheme_run_colour(style: &mut RunStyle, e: &quick_xml::events::BytesStart, theme: &Theme) {
+    if style.color.is_some() {
+        return;
+    }
+    if let Some(val) = e.attributes().filter_map(|a| a.ok()).find(|a| a.key.as_ref() == "val") {
+        style.color = theme.slot(&val.value.to_lowercase()).map(|c| c.to_hex().to_lowercase());
+    }
+}
+
+/// Link a run to the `a:hlinkClick` `e` and give it the theme's
+/// hyperlink colour unless it names its own (`a:srgbClr` or
+/// `a:schemeClr`), as Impress does.
+fn apply_run_link(style: &mut RunStyle, e: &quick_xml::events::BytesStart, rels: &std::collections::HashMap<String, String>, theme: &Theme) {
+    style.link = run_link(e, rels);
+    if style.link.is_some() && style.color.is_none() {
+        style.color = theme.slot("hlink").map(|c| c.to_hex().to_lowercase());
+    }
+}
 
 /// The placeholders of a slide layout and of the master it belongs to, for
 /// resolving slide placeholders that carry no geometry of their own.
@@ -658,14 +689,14 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 }
                                 in_rpr = true;
                             }
+                            "a:schemeClr" if in_rpr => {
+                                if let Some(shape) = current_shape.as_mut() {
+                                    note_scheme_run_colour(&mut shape.cur_style, e, &slide_theme);
+                                }
+                            }
                             "a:hlinkClick" if in_rpr => {
                                 if let Some(shape) = current_shape.as_mut() {
-                                    shape.cur_style.link = run_link(e, &slide_link_rels);
-                                    // A link takes the theme's hyperlink colour
-                                    // unless the run names its own, as Impress does.
-                                    if shape.cur_style.link.is_some() && shape.cur_style.color.is_none() {
-                                        shape.cur_style.color = slide_theme.slot("hlink").map(|c| c.to_hex().to_lowercase());
-                                    }
+                                    apply_run_link(&mut shape.cur_style, e, &slide_link_rels, &slide_theme);
                                 }
                             }
                             _ => {}
@@ -703,14 +734,14 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     shape.note_break_look();
                                 }
                             }
+                            "a:schemeClr" if in_rpr => {
+                                if let Some(shape) = current_shape.as_mut() {
+                                    note_scheme_run_colour(&mut shape.cur_style, e, &slide_theme);
+                                }
+                            }
                             "a:hlinkClick" if in_rpr => {
                                 if let Some(shape) = current_shape.as_mut() {
-                                    shape.cur_style.link = run_link(e, &slide_link_rels);
-                                    // A link takes the theme's hyperlink colour
-                                    // unless the run names its own, as Impress does.
-                                    if shape.cur_style.link.is_some() && shape.cur_style.color.is_none() {
-                                        shape.cur_style.color = slide_theme.slot("hlink").map(|c| c.to_hex().to_lowercase());
-                                    }
+                                    apply_run_link(&mut shape.cur_style, e, &slide_link_rels, &slide_theme);
                                 }
                             }
                             "a:srgbClr" if in_rpr || (in_bg && !in_bg_blip) => {

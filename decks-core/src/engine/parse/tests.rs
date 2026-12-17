@@ -112,3 +112,62 @@ fn test_pptx_roundtrip() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+/// A one-slide package holding `runs` (the inside of one paragraph) and a
+/// theme whose `hlink` slot is 112233.
+fn pptx_with_runs(path: &Path, runs: &str) {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let opts = zip::write::SimpleFileOptions::default();
+    let slide = format!(
+        r#"<p:sld xmlns:a="a" xmlns:p="p" xmlns:r="r"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="t"/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm></p:spPr>
+        <p:txBody><a:p>{runs}</a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#
+    );
+    let parts: [(&str, String); 5] = [
+        ("[Content_Types].xml", "<Types/>".into()),
+        ("ppt/presentation.xml", r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#.into()),
+        ("ppt/_rels/presentation.xml.rels", r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>"#.into()),
+        ("ppt/slides/_rels/slide1.xml.rels", r#"<Relationships><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/></Relationships>"#.into()),
+        ("ppt/slides/slide1.xml", slide),
+    ];
+    for (name, body) in parts {
+        zip.start_file(name, opts).unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+fn run_colours(runs: &str) -> Vec<(String, Option<String>, Option<String>)> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("link.pptx");
+    pptx_with_runs(&path, runs);
+    let deck = read_pptx(path.to_str().unwrap()).unwrap();
+    deck.slides[0].objects.iter().flat_map(|o| match o {
+        SlideObject::TextBox { runs, .. } => runs.iter().map(|r| (r.text.clone(), r.style.color.clone(), r.style.link.clone())).collect(),
+        _ => Vec::new(),
+    }).collect()
+}
+
+/// A link run with no colour of its own draws in the theme's hyperlink
+/// colour; one with its own `srgbClr` keeps it; plain text is untouched.
+/// A link naming a `schemeClr` keeps that theme colour.
+#[test]
+fn a_link_run_takes_the_theme_hyperlink_colour_unless_it_names_its_own() {
+    let link = r#"<a:hlinkClick r:id="rId9"/>"#;
+    let got = run_colours(&format!(
+        r#"<a:r><a:rPr>{link}</a:rPr><a:t>bare</a:t></a:r>
+           <a:r><a:rPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>{link}</a:rPr><a:t>own</a:t></a:r>
+           <a:r><a:rPr><a:solidFill><a:schemeClr val="accent1"/></a:solidFill>{link}</a:rPr><a:t>scheme</a:t></a:r>
+           <a:r><a:rPr/><a:t>plain</a:t></a:r>"#
+    ));
+    let url = Some("https://example.com/".to_string());
+    let hlink = got.iter().find(|r| r.0 == "bare").and_then(|r| r.1.clone());
+    assert!(hlink.is_some(), "no hlink colour applied: {got:?}");
+    let by = |t: &str| got.iter().find(|r| r.0 == t).cloned().unwrap();
+    assert_eq!(by("bare"), ("bare".into(), hlink.clone(), url.clone()));
+    assert_eq!(by("own"), ("own".into(), Some("ff0000".into()), url.clone()));
+    assert_eq!(by("scheme"), ("scheme".into(), Some("4472c4".into()), url));
+    assert_ne!(hlink, Some("4472c4".into()));
+    assert_eq!(by("plain").1, None);
+}
