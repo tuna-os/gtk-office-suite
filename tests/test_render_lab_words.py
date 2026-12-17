@@ -41,6 +41,17 @@ class MatchWordsTest(unittest.TestCase):
             [[{"text": t, "found": False} for t in ("alpha", "bravo", "charlie")]],
         )
 
+    def test_format_lost_lines_names_lost_and_missed_words(self):
+        m = {
+            "lost_lines": 1,
+            "missed_words": ["R7C3"],
+            "lost_line_words": [[{"text": "R7C2", "found": True}, {"text": "R7C3", "found": False}]],
+        }
+        out = self.compare.format_lost_lines(m)
+        self.assertIn("[R7C2 ~~R7C3~~]", out)
+        self.assertIn("missed: R7C3", out)
+        self.assertEqual(self.compare.format_lost_lines({"lost_lines": 0}), "")
+
     def test_one_missed_word_does_not_shift_every_later_repeat(self):
         # letters/font-sizes: "<n>pt text" on five lines, and OCR ran our
         # first line into one word. Its reference "text" must stay unpaired

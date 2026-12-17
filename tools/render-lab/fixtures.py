@@ -917,8 +917,9 @@ def tables(img=None):
     wb, ws = book()
     # #1349: the supervising panel engineers contact list sets landscape A4
     # with fit-to-width (ODF scale-to-X="1", fitToWidth=1, fitToHeight=0).
-    # Calc scales wide sheets down so all columns fit across one page width,
-    # fitting far more rows onto page 1 than the editor's 100% on-screen grid.
+    # The screen tiers (A/B) compare an unscaled copy (lo_render.py
+    # unscaled_copy), so cells are compared at 100%; fit-to-width scaling
+    # is exercised by the export lab (--keep-print-scale).
     # Keep cells, rows and text simple to isolate fit-to-width print scaling.
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.orientation = "landscape"
@@ -1077,6 +1078,16 @@ def tables(img=None):
     ws.row_dimensions[3].height = 60
     ws["B3"] = "wide and tall"
     save(wb, "col-row-size", "Column B is ~3x default width, row 3 ~3x default height")
+
+    # #2724 (bics-sectoral-consumption-estimates): ~90 one-line rows of
+    # Arial 11 at 14.25 pt, Calc's fitted height for that face. The row
+    # pitch must match, or the editor shows fewer rows than Calc's page.
+    wb, ws = book()
+    ws.column_dimensions["A"].width = 40
+    for i in range(1, 91):
+        ws.cell(i, 1, f"Sector {i}").font = Font(name="Arial", size=11)
+        ws.row_dimensions[i].height = 14.25
+    save(wb, "row-pitch-optimal", "90 one-line Arial 11 rows at 14.25 pt; row pitch matches LibreOffice's")
 
     wb, ws = book()
     for i in range(1, 11):

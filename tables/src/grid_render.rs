@@ -452,6 +452,22 @@ const FIT_ROW_PAD: f64 = 2.0;
 /// july-2026-fiscal-risks' Tier A red in CI.
 const GROW_ROW_PAD: f64 = 6.0;
 
+/// Whether Pango's line height for this layout already equals Calc's (about
+/// 1.22 x the font size, as Carlito's own metrics give). Calc's wrapped rows
+/// are then exactly lines x line height, so the grown row's pad would put the
+/// bottom-aligned text below Calc's (tables/wrap-merged). Faces with a
+/// shorter Pango line (Liberation's 1.15) keep the pad.
+fn pango_line_matches_calc(layout: &pango::Layout) -> bool {
+    let lines = layout.line_count().max(1) as f64;
+    let line_h = layout.size().1 as f64 / pango::SCALE as f64 / lines;
+    let size_px = layout
+        .font_description()
+        .or_else(|| layout.context().font_description())
+        .map(|d| d.size() as f64 / pango::SCALE as f64 * pangocairo::functions::context_get_resolution(&layout.context()) / 72.0);
+    // The description's size is in points; the layout height is in pixels.
+    size_px.is_some_and(|s| s > 0.0 && line_h >= s * 1.2)
+}
+
 /// Grow each row to fit cells that need more than the default height (a
 /// wrapped cell, or a font size of its own), unless the row already has a
 /// height of its own (anything other than the default), as spreadsheets
@@ -518,7 +534,14 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                 }
                 continue;
             }
-            need = need.max(layout.pixel_size().1 as f64 + if fit { FIT_ROW_PAD } else { GROW_ROW_PAD });
+            let pad = if fit {
+                FIT_ROW_PAD
+            } else if layout.line_count() > 1 && pango_line_matches_calc(&layout) {
+                0.0
+            } else {
+                GROW_ROW_PAD
+            };
+            need = need.max(layout.pixel_size().1 as f64 + pad);
         }
         if need > 0.0 {
             sheet.row_heights[r] = need;
@@ -1213,6 +1236,25 @@ mod tests {
         sheet.row_heights[0] = 40.0;
         fit_rows_to_content(&mut sheet);
         assert_eq!(sheet.row_heights[0], 40.0, "a height set by hand stays");
+    }
+
+    /// #2724: an ods optimal-height row of one Arial 11 line (stored
+    /// 14.25 pt = 19 px, as in bics-sectoral-consumption-estimates) fits to
+    /// Calc's height, within a pixel of the stored one.
+    #[test]
+    fn an_optimal_one_line_row_pitch_matches_calc() {
+        let mut sheet = SheetModel::new("S", 3, 1, 0);
+        sheet.default_font_family = "Arial".into();
+        sheet.default_font_size = 11.0;
+        for r in 0..3 {
+            sheet.data[r][0] = format!("Sector {r}");
+            sheet.row_heights[r] = 19.0;
+            sheet.fit_rows.insert(r);
+        }
+        fit_rows_to_content(&mut sheet);
+        for r in 0..3 {
+            assert!((sheet.row_heights[r] - 19.0).abs() <= 1.0, "row {r}: {}", sheet.row_heights[r]);
+        }
     }
 
     /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a
