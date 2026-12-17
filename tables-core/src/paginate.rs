@@ -225,9 +225,10 @@ mod tests {
         assert!(p[down].col_start > 0);
     }
 
-    /// A landscape sheet at 67% with tall wrapped rows (the shape of
-    /// schedule-of-musts-2026, whose page 1 LibreOffice ends after the
-    /// 11th row): rows the page cannot hold are pushed to the next page.
+    /// Synthetic: landscape at 67% with uniform 85 px rows (heights chosen so
+    /// 11 fit; NOT measured from schedule-of-musts-2026). It pins that rows
+    /// the page cannot hold move to the next page; it does not show the page
+    /// model matches LibreOffice.
     #[test]
     fn tall_rows_at_a_reduced_scale_end_page_one_after_the_eleventh_row() {
         use suite_common_core::print::Orientation;

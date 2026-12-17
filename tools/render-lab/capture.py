@@ -347,32 +347,12 @@ def app_argv(app, doc):
 # (#2829): scored as one continuous grid against Calc's first page it can
 # only be red, so it is compared page for page, which is what it tests.
 PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
-# Trial (#2765): every real Tables document is dumped page by page too, so
-# CI's render comment scores the page model against LibreOffice's pages.
-# If a real document scores worse, narrow this to the ones that improved;
-# to revert, set it to None.
-PAGED_DUMP_PREFIX = "tables/real-"
-# Dumping the 93-page avian-influenza workbook made the compare step run past
-# the job timeout (the run was cancelled), so long documents stay on the
-# single used-range image until the page model matches Calc's.
-PAGED_DUMP_SKIP = {
-    "tables/real-avian-influenza-in-wild-birds-2026",
-    # Scored worse by the paged dump in the first trial run (ratchet failure):
-    "tables/real-schedule-of-musts-2026",
-    "tables/real-july-2026-fiscal-risks-and-sustainability-charts",
-    "tables/real-draft-schedule-4-complaint-log",
-    "tables/real-insolvency-service-transactions-april-2026",
-    "tables/real-june-2026-forecast-evaluation-report-economic-mo",
-    "tables/real-air-safety-course-application-form-dhasc-fsc-fla",
-    "tables/real-2020-deep-sea-stock",
-    "tables/real-available-data-and-their-modes-of-access",
-    "tables/real-service-reservoir-panel-engineers-contact-list",
-    "tables/real-hampshire-public-review-additional-postcodes",
-    "tables/real-supervising-panel-engineers-contact-list",
-    "tables/real-norfolk-public-review-annex-c-additional-postcod",
-    "tables/real-hmt-annual-report-and-accounts-core-tables-2025",
-    "tables/real-all-reservoir-panel-engineers-contact-list",
-}
+# #2765: the real Tables documents stay on the single used-range image. A
+# trial that dumped them page by page scored 14 of 30 worse, because the page
+# model's row heights and column splits do not yet match Calc's. Set to a
+# "tables/real-" prefix to retry once they do.
+PAGED_DUMP_PREFIX = None
+PAGED_DUMP_SKIP = set()
 
 
 def tier_a(app, doc, dest, env, paged=False):
