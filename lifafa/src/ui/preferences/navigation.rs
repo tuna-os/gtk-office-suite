@@ -49,7 +49,7 @@ pub(super) const SIDE_PAGES: &[(&str, &[SidePage])] = &[
             },
             SidePage {
                 id: "openpgp",
-                title: i18n_noop("OpenPGP"),
+                title: i18n_noop("Encryption"),
                 icon: "channel-secure-symbolic",
                 accounts: false,
             },
@@ -318,6 +318,11 @@ impl Preferences {
         if let Some(page) = self.pending_accounts_page.take() {
             let _ = accounts.send(crate::ui::accounts::AccountsInput::ShowPage(page));
         }
+        if let Some(email) = self.pending_account_encryption.take() {
+            let _ = accounts.send(crate::ui::accounts::AccountsInput::EditAccountEncryption(
+                email,
+            ));
+        }
         self.accounts_sender = Some(accounts);
         self.host_account_groups(&panel);
     }
@@ -360,22 +365,30 @@ impl Preferences {
         }
     }
 
-    pub(super) fn on_select_page(&mut self, id: String, sender: ComponentSender<Self>) {
+    /// Show category `id`. `again` is a click on the category already
+    /// shown, which leaves any page opened over it as a click on another
+    /// category would.
+    pub(super) fn on_select_page(
+        &mut self,
+        id: String,
+        again: bool,
+        sender: ComponentSender<Self>,
+    ) {
         // The Contacts and Calendars accounts' pages open over Settings →
         // Accounts.
-        if self.contacts_open && !self.editor_open && id != "accounts" {
+        if self.contacts_open && !self.editor_open && (again || id != "accounts") {
             // A Contacts page with nothing to save closes on its
             // own, so the window's header comes back for the next.
             if let Some(c) = &self.contacts {
                 c.emit(crate::ui::contact_sources::ContactSourcesInput::CloseEditor);
             }
         }
-        if self.calendar_open && !self.editor_open && id != "accounts" {
+        if self.calendar_open && !self.editor_open && (again || id != "accounts") {
             if let Some(c) = &self.calendar_accounts {
                 c.close_editor();
             }
         }
-        if self.editor_open && id != editor_home(self.editor_page) {
+        if self.editor_open && (again || id != editor_home(self.editor_page)) {
             // The accounts panel's editors can tell whether anything
             // was actually changed, and answer with either
             // LeaveEditorTo or LeaveEditorPrompt. The cloud and
@@ -404,6 +417,18 @@ impl Preferences {
         if let Some(group) = self.columns_group.clone() {
             gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || {
                 scroll_to(&group)
+            });
+        }
+    }
+
+    /// System, with Customize Shortcuts opened over it once the page is
+    /// shown (#803).
+    pub(super) fn on_open_keys_editor(&mut self) {
+        self.ensure_page("system");
+        self.select_row("system");
+        if let Some(row) = self.keys_editor_row.clone() {
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || {
+                row.emit_by_name::<()>("activated", &[]);
             });
         }
     }

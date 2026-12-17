@@ -25,6 +25,7 @@ mod hover_editor;
 mod init_layout;
 mod init_message_rows;
 mod init_rows;
+mod keys_editor;
 mod lazy;
 mod messages;
 mod navigation;
@@ -51,7 +52,7 @@ use pages::{
     GeneralPage, ListPage, PrivacyPage, ReadingPage, SidebarPage, SystemPage,
 };
 use rows::{compose_font_setup, middle_ellipsize, widen_combo_value, widen_page};
-pub(crate) use search::NOT_SEARCHED;
+pub(crate) use search::{scroll_to, NOT_SEARCHED};
 
 /// The tags of the Contacts and Calendars accounts' pages, which open over
 /// Settings → Accounts beside the mail accounts' own.
@@ -69,7 +70,7 @@ pub(crate) fn take_off_page(group: &adw::PreferencesGroup) {
         page.remove(group);
     }
 }
-use search::{scroll_to, SettingsSearch};
+use search::SettingsSearch;
 use spelling::{rebuild_personal_words, SpellLangRows};
 use system::hide_edit_icon;
 
@@ -181,6 +182,9 @@ pub(crate) struct Preferences {
     view_sender: Option<ViewSender>,
     /// An account page asked for before the accounts panel was there.
     pending_accounts_page: Option<String>,
+    /// The account whose encryption settings Settings → Encryption asked
+    /// for, opened once the accounts panel shows (#759).
+    pending_account_encryption: Option<String>,
     /// The sidebar list, for selecting a category from update().
     side_list: Option<gtk::ListBox>,
     /// The settings search in the sidebar (#260).
@@ -195,7 +199,7 @@ pub(crate) struct Preferences {
     /// The content header bar; hidden while the accounts editor subpage is
     /// open, whose own header takes over.
     host_header: Option<adw::HeaderBar>,
-    /// The OpenPGP page (#133), kept alive with the window.
+    /// The Encryption page (#133, #759), kept alive with the window.
     pgp_keys: Option<Controller<crate::ui::pgp_keys::PgpKeys>>,
     /// (name, address) per enabled account and alias, the rows of the
     /// "Send new messages from" combo after its first (#157).
@@ -238,6 +242,9 @@ pub(crate) struct Preferences {
     /// but one set from `#[watch]` on every update hung GTK's list-item
     /// manager in an unmapped window.
     files_rows: Option<(adw::ComboRow, adw::ComboRow, adw::SpinRow)>,
+    /// System's Customize Shortcuts row, which the shortcut list opens
+    /// (#803).
+    keys_editor_row: Option<adw::ActionRow>,
     /// Composing → Spelling → Languages, kept to follow a change made from
     /// a composer's right-click menu (#365).
     spell_langs: Option<SpellLangRows>,
@@ -456,6 +463,7 @@ impl Component for Preferences {
             nautilus_cmd: crate::desktop::platform::nautilus_python_install_command(),
             files: init.files,
             files_rows: None,
+            keys_editor_row: None,
             search_start: init.list_search_start,
             search_start_row: None,
             lone_account: init.lone_account,
@@ -514,6 +522,7 @@ impl Component for Preferences {
             init: None,
             view_sender: None,
             pending_accounts_page: None,
+            pending_account_encryption: None,
             side_list: None,
             search: None,
             content_page: None,
@@ -551,7 +560,7 @@ impl Component for Preferences {
 
         model.panels_stack = Some(widgets.panels_stack.clone());
         model.accounts_slot = Some(widgets.accounts_slot.clone());
-        model.init_side_list(&widgets, &root);
+        model.init_side_list(&widgets, &root, &sender);
         model.init_search_and_first_page(&widgets, init, &sender, &root);
 
         tracing::debug!("settings window: preferences init {:?}", t_init.elapsed());
@@ -789,9 +798,17 @@ impl Component for Preferences {
             PrefInput::ShowAccounts(accounts) => {
                 self.select_row(if accounts { "accounts" } else { "general" });
             }
-            PrefInput::SelectPage(id) => self.on_select_page(id, sender),
+            PrefInput::SelectPage(id) => self.on_select_page(id, false, sender),
+            PrefInput::ReselectPage(id) => self.on_select_page(id, true, sender),
             PrefInput::ShowPageById(id) => self.select_row(&id),
+            PrefInput::EditAccountEncryption(email) => {
+                self.pending_account_encryption = Some(email);
+                // Selecting the row shows the accounts page, which then
+                // opens the editor.
+                self.select_row("accounts");
+            }
             PrefInput::RevealColumns => self.on_reveal_columns(),
+            PrefInput::OpenKeysEditor => self.on_open_keys_editor(),
             PrefInput::LeaveEditorPrompt(id) => self.ask_to_leave_editor(&id, &sender),
             PrefInput::LeaveEditorTo(id) => self.on_leave_editor_to(id, sender),
             PrefInput::EditorOpen(page) => self.on_editor_open(page),
@@ -801,6 +818,12 @@ impl Component for Preferences {
                 self.ensure_calendar();
                 if let Some(c) = &self.calendar_accounts {
                     c.add();
+                }
+            }
+            PrefInput::ShowLocalCalendars => {
+                self.ensure_calendar();
+                if let Some(c) = &self.calendar_accounts {
+                    c.open_local();
                 }
             }
             PrefInput::Contacts(out) => self.on_contacts(out, sender),

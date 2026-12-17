@@ -6,16 +6,27 @@
 use super::*;
 
 impl Preferences {
-    /// Settings → OpenPGP (#133).
+    /// Settings → Encryption (#133, #759).
     pub(super) fn ensure_pgp(&mut self) {
         if self.pgp_keys.is_some() {
             return;
         }
+        let Some(input) = self
+            .view_sender
+            .as_ref()
+            .map(|s| s.inner.input_sender().clone())
+        else {
+            return;
+        };
         let pgp = crate::ui::pgp_keys::PgpKeys::builder()
             .launch(crate::ui::pgp_keys::PgpKeysInit {
                 identities: self.identities.clone(),
             })
-            .detach();
+            .forward(&input, |o| match o {
+                crate::ui::pgp_keys::PgpKeysOutput::EditAccount(email) => {
+                    PrefInput::EditAccountEncryption(email)
+                }
+            });
         self.slot("openpgp").set_child(Some(pgp.widget()));
         self.pgp_keys = Some(pgp);
     }
@@ -153,6 +164,11 @@ impl Preferences {
                 let _ = accounts.send(crate::ui::accounts::AccountsInput::ShowPage(
                     page.to_string(),
                 ));
+                if let Some(email) = self.pending_account_encryption.take() {
+                    let _ = accounts.send(
+                        crate::ui::accounts::AccountsInput::EditAccountEncryption(email),
+                    );
+                }
             }
             None => {
                 let first = self.pending_accounts_page.is_none();
@@ -175,7 +191,12 @@ impl Preferences {
 
     /// The category sidebar (#141): a heading per section, a row per
     /// category; then the narrow-window breakpoint.
-    pub(super) fn init_side_list(&mut self, widgets: &PreferencesWidgets, root: &adw::Window) {
+    pub(super) fn init_side_list(
+        &mut self,
+        widgets: &PreferencesWidgets,
+        root: &adw::Window,
+        sender: &ComponentSender<Self>,
+    ) {
         for (section, pages) in SIDE_PAGES {
             let heading = gtk::ListBoxRow::new();
             heading.set_selectable(false);
@@ -198,6 +219,30 @@ impl Preferences {
                 row.set_child(Some(&line));
                 widgets.side_list.append(&row);
             }
+        }
+        // A click selects its row and then activates it. Only an
+        // activation with no selection before it is a click on the row
+        // already chosen, which selection alone never reports (#801).
+        let just_selected = Rc::new(std::cell::Cell::new(false));
+        {
+            let flag = just_selected.clone();
+            widgets.side_list.connect_row_selected(move |_, _| {
+                flag.set(true);
+                // A selection made from code is followed by no activation.
+                let flag = flag.clone();
+                gtk::glib::idle_add_local_once(move || flag.set(false));
+            });
+        }
+        {
+            let sender = sender.clone();
+            widgets.side_list.connect_row_activated(move |_, row| {
+                if just_selected.replace(false) {
+                    return;
+                }
+                if let Some(id) = row.widget_name().strip_prefix("page:") {
+                    sender.input(PrefInput::ReselectPage(id.to_string()));
+                }
+            });
         }
         // One pane under 640sp: the sidebar first, a category on top of it.
         let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(

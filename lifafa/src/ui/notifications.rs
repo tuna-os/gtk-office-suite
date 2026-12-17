@@ -111,6 +111,9 @@ pub(crate) struct NotificationCenter {
     transient_text: String,
     transient_error: bool,
     transient_visible: bool,
+    /// The passing message is an error that waits for the user to close it
+    /// rather than going after a few seconds (#802).
+    transient_held: bool,
     /// Current ongoing activity (connecting/syncing). Never auto-shown; only
     /// visible when the user opens the panel.
     status_text: String,
@@ -161,6 +164,11 @@ pub(crate) enum NotifyInput {
         error: bool,
         connectivity: bool,
     },
+    /// An error that keeps the bar down, whole, until the user closes it: a
+    /// send that failed (#802). Also adds a card.
+    Hold(String),
+    /// The bar's X on a held error.
+    CloseHeld,
     /// Updates the ongoing-activity text without auto-showing anything.
     SetStatus(String),
     /// Connectivity restored: drop any connection/sync error cards.
@@ -392,12 +400,197 @@ impl SimpleComponent for NotificationCenter {
     type Root = gtk::Revealer;
     type Widgets = NotificationCenterWidgets;
 
+<<<<<<< ours
     fn init_root() -> Self::Root {
         gtk::Revealer::new()
     }
 
     fn update_view(&self, widgets: &mut Self::Widgets, _sender: ComponentSender<Self>) {
         widgets.apply(self);
+=======
+    view! {
+        // At the window's foot by default, so the bar coming up never moves
+        // what is being read or written (#433); the cards and the console
+        // open away from the window's edge. Settings can put it at the top.
+        gtk::Revealer {
+            #[watch]
+            set_transition_type: model.slide(),
+            #[watch]
+            set_reveal_child: model.transient_visible || model.panel_open,
+
+            #[name = "area"]
+            gtk::Box {
+                set_orientation: gtk::Orientation::Vertical,
+                #[watch]
+                set_css_classes: &model.area_classes(),
+
+                // Only the cards section expands; an empty panel stays at bar
+                // height (just shows the status / "Status bar (0)" row).
+                gtk::Revealer {
+                    #[watch]
+                    set_transition_type: model.slide(),
+                    #[watch]
+                    set_reveal_child: model.panel_open
+                        && !model.console_open
+                        && !model.ids.is_empty(),
+
+                    gtk::ScrolledWindow {
+                        set_propagate_natural_height: true,
+                        set_max_content_height: 320,
+                        set_hscrollbar_policy: gtk::PolicyType::Never,
+
+                        #[local_ref]
+                        cards_box -> gtk::Box {
+                            set_orientation: gtk::Orientation::Vertical,
+                            set_spacing: 8,
+                            add_css_class: "notify-cards",
+                        },
+                    },
+                },
+
+                // Console mode: the dracula terminal, expanding the bar
+                // further. Selectable text; a CSS-scanline + drawn-grain
+                // overlay gives it the old-CRT cast.
+                gtk::Revealer {
+                    #[watch]
+                    set_transition_type: model.slide(),
+                    set_transition_duration: 350,
+                    #[watch]
+                    set_reveal_child: model.console_open,
+
+                    #[name = "console_box"]
+                    gtk::Box {
+                        set_orientation: gtk::Orientation::Vertical,
+
+                        // Drag grip: pull the console taller (160px floor).
+                        #[name = "console_grip"]
+                        gtk::Box {
+                            add_css_class: "console-grip",
+                            set_cursor_from_name: Some("ns-resize"),
+                            set_halign: gtk::Align::Fill,
+
+                            gtk::Box {
+                                add_css_class: "console-grip-bar",
+                                set_halign: gtk::Align::Center,
+                                set_valign: gtk::Align::Center,
+                                set_hexpand: true,
+                            },
+                        },
+
+                        gtk::Overlay {
+                            #[name = "console_scroll"]
+                            gtk::ScrolledWindow {
+                                set_min_content_height: 160,
+                                set_max_content_height: 160,
+                                set_hscrollbar_policy: gtk::PolicyType::Never,
+
+                                gtk::TextView {
+                                    set_buffer: Some(&console_buf),
+                                    add_css_class: "console-view",
+                                    set_editable: false,
+                                    set_cursor_visible: false,
+                                    set_monospace: true,
+                                    set_wrap_mode: gtk::WrapMode::WordChar,
+                                    set_left_margin: 10,
+                                    set_right_margin: 10,
+                                    set_top_margin: 8,
+                                    set_bottom_margin: 8,
+                                },
+                            },
+
+                            add_overlay = &gtk::Box {
+                                add_css_class: "console-scanlines",
+                                set_can_target: false,
+                            },
+
+                            #[name = "console_grain"]
+                            add_overlay = &gtk::DrawingArea {
+                                set_can_target: false,
+                            },
+                        },
+                    },
+                },
+
+                // A WindowHandle so the bar can drag the window, like a title bar.
+                // Interactive children (the buttons) still receive their clicks.
+                #[name = "bar"]
+                gtk::WindowHandle {
+                    gtk::Box {
+                        add_css_class: "notify-bar",
+                        set_spacing: 8,
+
+                        gtk::Image {
+                            #[watch]
+                            set_icon_name: Some(model.bar_icon()),
+                        },
+
+                        gtk::Label {
+                            #[watch]
+                            set_label: &model.bar_label(),
+                            set_hexpand: true,
+                            set_halign: gtk::Align::Start,
+                            set_xalign: 0.0,
+                            // The offline explanation and a held error are
+                            // read whole; anything else is one line.
+                            #[watch]
+                            set_wrap: model.reads_whole(),
+                            #[watch]
+                            set_ellipsize: if model.reads_whole() {
+                                gtk::pango::EllipsizeMode::None
+                            } else {
+                                gtk::pango::EllipsizeMode::End
+                            },
+                        },
+
+                        gtk::Button {
+                            #[watch]
+                            set_visible: model.panel_open && !model.ids.is_empty(),
+                            set_label: &i18n("Clear All"),
+                            add_css_class: "flat",
+                            connect_clicked => NotifyInput::ClearAll,
+                        },
+
+                        // While the console is open: save its log to a file.
+                        gtk::Button {
+                            #[watch]
+                            set_visible: model.console_enabled && model.console_open,
+                            set_icon_name: "document-save-symbolic",
+                            set_tooltip_text: Some(i18n("Export log").as_str()),
+                            add_css_class: "flat",
+                            connect_clicked => NotifyInput::ExportLog,
+                        },
+                        // Console mode: the verbose live log.
+                        gtk::Button {
+                            #[watch]
+                            set_visible: model.console_enabled,
+                            set_icon_name: "code-symbolic",
+                            set_tooltip_text: Some(i18n("Console").as_str()),
+                            add_css_class: "flat",
+                            connect_clicked => NotifyInput::ShowConsole,
+                        },
+                        // A held error goes only when it is closed.
+                        gtk::Button {
+                            #[watch]
+                            set_visible: model.showing_held(),
+                            set_icon_name: "window-close-symbolic",
+                            set_valign: gtk::Align::Start,
+                            set_tooltip_text: Some(i18n("Close").as_str()),
+                            add_css_class: "flat",
+                            connect_clicked => NotifyInput::CloseHeld,
+                        },
+                        // The bar's own toggle, always last.
+                        gtk::Button {
+                            #[watch]
+                            set_icon_name: model.chevron(),
+                            set_tooltip_text: Some(i18n("Collapse status bar").as_str()),
+                            add_css_class: "flat",
+                            connect_clicked => NotifyInput::TogglePanel,
+                        },
+                    },
+                },
+            },
+        }
+>>>>>>> theirs
     }
 
     fn init(
@@ -421,6 +614,7 @@ impl SimpleComponent for NotificationCenter {
             transient_text: String::new(),
             transient_error: false,
             transient_visible: false,
+            transient_held: false,
             status_text: String::new(),
             offline: !crate::desktop::power::online(),
             panel_open: false,
@@ -526,7 +720,9 @@ impl NotificationCenter {
                 text,
                 error,
                 connectivity,
-            } => self.on_push(text, error, connectivity, sender),
+            } => self.on_push(text, error, connectivity, false, sender),
+            NotifyInput::Hold(text) => self.on_push(text, true, false, true, sender),
+            NotifyInput::CloseHeld => self.on_close_held(),
             NotifyInput::SetStatus(text) => {
                 self.status_text = text;
             }
@@ -581,6 +777,16 @@ impl NotificationCenter {
         (self.transient_visible && self.transient_error)
             || !self.ids.is_empty()
             || self.showing_offline()
+    }
+
+    /// Whether the bar's line is a held error, waiting to be closed.
+    fn showing_held(&self) -> bool {
+        self.transient_held && self.transient_visible && !self.panel_open
+    }
+
+    /// Whether the bar's line wraps rather than being cut to one line.
+    fn reads_whole(&self) -> bool {
+        self.showing_offline() || self.showing_held()
     }
 
     /// Whether the bar's own line is the offline explanation: the bar was

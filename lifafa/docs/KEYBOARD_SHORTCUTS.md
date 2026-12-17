@@ -35,6 +35,32 @@ are reading, opening a folded one; outside a conversation they move along the
 list. The keys keep working after a click in the message, apart from the ones
 that scroll it (the arrows, Page Up and Down, Space).
 
+## Changing the keys
+
+**Settings → System → Customize Shortcuts**, or **Customize…** in the list
+that <kbd>Ctrl+?</kbd> opens, gives any single-key action another key. It
+lists every action a single key can run, with its key, under Hylki's keys or
+Gmail's, whichever **Gmail keys** has on. The two keep their changes apart,
+so switching between them loses neither.
+
+Click an action and press its new key. A key no other action has is taken at
+once. A key another action has is named first: <kbd>Enter</kbd> or
+**Replace** moves it, and the other action is left without a key until it is
+given one. <kbd>Backspace</kbd> or **Remove Key** leaves the action without a
+key, <kbd>Esc</kbd> keeps it as it was. An action with a key other than its
+default has a button that gives it the default back, and **Restore Defaults**
+at the end puts every key back. For example, the action **Mark as read**,
+which has no key of its own, can be given <kbd>r</kbd> in place of Reply,
+which then keeps <kbd>Ctrl+R</kbd>.
+
+The single keys are letters and symbols, with or without Shift. The digits
+stay with the tags, the arrow keys, <kbd>Esc</kbd> and <kbd>Delete</kbd> do
+as the tables above say, and keys held with <kbd>Ctrl</kbd> or <kbd>Alt</kbd>
+do not change. Under Gmail keys, <kbd>g</kbd> and <kbd>*</kbd> stay the
+start of the two-key shortcuts. The menus and the list under
+<kbd>Ctrl+?</kbd> name the keys as they are set. The changes are stored as
+`key_changes` in `privacy.toml`.
+
 ## Gmail keys
 
 **Settings → System → Gmail keys** swaps in Gmail's single keys. It needs
@@ -195,6 +221,7 @@ These work with or without single-key shortcuts too:
 | <kbd>←</kbd> <kbd>→</kbd> | Fold the date section of a message whose conversation is folded or that stands alone, and open a folded section from its heading, with the list grouped by date |
 | <kbd>Shift+Delete</kbd> | Delete the selected messages permanently, without going to Trash, after asking |
 | <kbd>Ctrl+F</kbd> | Search the message list, or find in the message when it has the focus; in the message source, find in the source |
+| <kbd>Ctrl+I</kbd> | Load the blocked remote content of the message you are reading, as the bar's **Load** does, in the main window or a message's own |
 | <kbd>Ctrl+P</kbd> | Print the message you are reading |
 | <kbd>Ctrl+Shift+P</kbd> | Preview before printing |
 | <kbd>Ctrl+Z</kbd> | Undo the last action (a move, a delete, a star) |
@@ -288,3 +315,7 @@ shortcuts.
 | <kbd>Ctrl</kbd>+<kbd>R</kbd> | Read every calendar again, and ask the servers for changes |
 | <kbd>Ctrl</kbd>+wheel | Taller or shorter hours (Day and Week) |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | Show or hide the day panel, anywhere but the calendar |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | Show or hide the [task panel](DOCUMENTATION.md#tasks), anywhere |
+
+In the task panel, <kbd>Enter</kbd> on a task opens it and <kbd>Delete</kbd>
+deletes it.

@@ -31,11 +31,26 @@ fn cal(uid: &str, name: &str, account: Option<&str>, color: &str, kind: CalKind)
         uid: uid.into(),
         name: name.into(),
         account: account.map(Into::into),
+        address: None,
         color: color.into(),
         writable: matches!(kind, CalKind::Local | CalKind::Remote),
         tasks: false,
         kind,
         parent: account.unwrap_or("local").into(),
+        drops_event_color: None,
+        repeats_tasks: false,
+    }
+}
+
+fn list(uid: &str, name: &str, account: Option<&str>, color: &str) -> CalInfo {
+    let kind = if account.is_some() {
+        CalKind::Remote
+    } else {
+        CalKind::Local
+    };
+    CalInfo {
+        tasks: true,
+        ..cal(uid, name, account, color, kind)
     }
 }
 
@@ -46,6 +61,8 @@ fn seed() -> Demo {
         cal("family", "Family", Some("Nextcloud"), "#2ec27e", CalKind::Remote),
         cal("holidays", "Holidays", None, "#c01c28", CalKind::Subscription),
         cal("birthdays", "Birthdays", None, "#9141ac", CalKind::Birthdays),
+        list("my-tasks", "My Tasks", Some("Hyprlab"), "#3584e4"),
+        list("groceries", "Groceries", None, "#2ec27e"),
     ];
     let today = Local::now().date_naive();
     let monday = today - Duration::days(i64::from(today.weekday().num_days_from_monday()));
@@ -188,6 +205,45 @@ fn seed() -> Demo {
             ev("Sam Okafor", born(d(16))),
         ],
     );
+    let todo = |uid: &str, summary: &str, body: String| -> Node {
+        Node::parse(&format!(
+            "BEGIN:VTODO\nUID:{uid}\nSUMMARY:{summary}\n{body}END:VTODO\n"
+        ))
+        .unwrap_or_default()
+    };
+    let due = |day: NaiveDate| format!("DUE;VALUE=DATE:{}\nSTATUS:NEEDS-ACTION\n", f(day));
+    nodes.insert(
+        "my-tasks".into(),
+        vec![
+            todo("t1", "Send the release notes", due(today - Duration::days(1))),
+            todo(
+                "t2",
+                "Book the offsite venue",
+                format!("{}DESCRIPTION:Lakeside lodge or the farm\\, whichever has the rooms.\n", due(today)),
+            ),
+            todo("t3", "Ask Sam about the logo", "RELATED-TO:t2\nSTATUS:NEEDS-ACTION\n".into()),
+            todo("t4", "Water the plants", format!("{}RRULE:FREQ=WEEKLY\n", due(today + Duration::days(2)))),
+            todo("t5", "Renew the passport", due(today + Duration::days(20))),
+            todo("t6", "Read the design doc", "STATUS:NEEDS-ACTION\n".into()),
+            todo(
+                "t8",
+                "Call the dentist",
+                format!("DUE:{}T150000\nSTATUS:NEEDS-ACTION\n", f(today + Duration::days(1))),
+            ),
+            todo(
+                "t7",
+                "Reply to Grace",
+                format!("STATUS:COMPLETED\nCOMPLETED:{}T090000Z\n", f(today - Duration::days(1))),
+            ),
+        ],
+    );
+    nodes.insert(
+        "groceries".into(),
+        vec![
+            todo("g1", "Oat milk", "STATUS:NEEDS-ACTION\n".into()),
+            todo("g2", "Coffee beans", due(today + Duration::days(1))),
+        ],
+    );
     Demo { calendars, nodes }
 }
 
@@ -209,6 +265,7 @@ pub(crate) fn load(cal: &CalInfo) -> Loaded {
         zones,
         writable: Some(cal.writable),
         watch: None,
+        read_at: None,
     }
 }
 

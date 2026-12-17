@@ -566,6 +566,7 @@ mod tests {
                 },
             },
             peer_keys: Vec::new(),
+            pgp_key: None,
         };
         let tuta = m.tuta.clone();
         let rich = unsent_prefill(

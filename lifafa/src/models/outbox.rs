@@ -171,6 +171,7 @@ impl OutboxItem {
 
 /// Folder id for the Outbox's synthetic rows. Real folders are numbered from 1
 /// by the worker, so this can't collide.
+<<<<<<< ours
 pub(super) const OUTBOX_FOLDER_ID: u32 = u32::MAX;
 
 // Fork-only modules, declared here so that models.rs and message.rs stay
@@ -179,3 +180,6 @@ mod tuta_delivery;
 mod tuta_key;
 pub(crate) use tuta_delivery::*;
 pub(crate) use tuta_key::*;
+=======
+pub(crate) const OUTBOX_FOLDER_ID: u32 = u32::MAX;
+>>>>>>> theirs

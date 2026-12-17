@@ -328,6 +328,10 @@ msgstr "Læserude"
 msgid "Day Panel"
 msgstr "Dagspanel"
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Dagspanel"
+
 msgid "Focus Mode"
 msgstr "Fokustilstand"
 
@@ -801,15 +805,25 @@ msgstr "Tøm »{name}«?"
 msgid "Empty"
 msgstr "Tøm"
 
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
-msgstr[0] "{count} meddelelse slettes fra serveren. Dette kan ikke fortrydes."
-msgstr[1] "{count} meddelelser slettes fra serveren. Dette kan ikke fortrydes."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
+msgstr[0] ""
+"{count} meddelelse slettes fra serveren.\n"
+"Dette kan ikke fortrydes."
+msgstr[1] ""
+"{count} meddelelser slettes fra serveren.\n"
+"Dette kan ikke fortrydes."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
-msgstr "Alle meddelelser i den slettes fra serveren. Dette kan ikke fortrydes."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
+msgstr ""
+"Alle meddelelser i den slettes fra serveren.\n"
+"Dette kan ikke fortrydes."
 
 msgid "Empty Trash in Every Account?"
 msgstr "Tøm papirkurven på alle konti?"
@@ -818,13 +832,16 @@ msgid "Empty Junk in Every Account?"
 msgstr "Tøm spammappen på alle konti?"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
-msgstr "Alle meddelelser i dem slettes fra serveren. Dette kan ikke fortrydes."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
+msgstr ""
+"Alle meddelelser i dem slettes fra serveren.\n"
+"Dette kan ikke fortrydes."
 
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "{account}: {count} meddelelse"
-msgstr[1] "{account}: {count} meddelelser"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{count} meddelelse"
+msgstr[1] "{count} meddelelser"
 
 msgid ""
 "The forward of filter {rule} was refused. The message stays where it is and "
@@ -1265,53 +1282,8 @@ msgstr "Sender meddelelse…"
 msgid "Sending “{subject}”…"
 msgstr "Sender »{subject}«…"
 
-msgid "Move around"
-msgstr "Naviger"
-
-msgid "Next message"
-msgstr "Næste meddelelse"
-
-msgid "Previous message"
-msgstr "Forrige meddelelse"
-
-msgid "Open the selected message"
-msgstr "Åbn den valgte meddelelse"
-
-msgid "Back to the message list"
-msgstr "Tilbage til meddelelseslisten"
-
 msgid "Open or fold a conversation in the list"
 msgstr "Åbn eller fold en samtale sammen i listen"
-
-msgid "Next message in the conversation"
-msgstr "Næste meddelelse i samtalen"
-
-msgid "Previous message in the conversation"
-msgstr "Forrige meddelelse i samtalen"
-
-msgid "Search"
-msgstr "Søg"
-
-msgid "Act on a message"
-msgstr "Handlinger på meddelelser"
-
-msgid "Reply to all"
-msgstr "Svar alle"
-
-msgid "Delete permanently, without going to Trash"
-msgstr "Slet permanent uden at bruge papirkurven"
-
-msgid "Mark as spam"
-msgstr "Markér som spam"
-
-msgid "Star or remove star"
-msgstr "Tilføj eller fjern stjernemarkering"
-
-msgid "Mark as read or unread"
-msgstr "Markér som læst eller ulæst"
-
-msgid "Select this row (for a bulk action)"
-msgstr "Markér denne række (til massehandlinger)"
 
 msgid "Add or remove a tag (the first nine, in Settings order)"
 msgstr ""
@@ -1323,17 +1295,15 @@ msgstr "Fjern alle mærkater"
 msgid "Show the plain text or the formatted text"
 msgstr "Vis ren eller formateret tekst"
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Indlæs altid eksternt indhold"
+
 msgid "Print the message you are reading"
 msgstr "Udskriv den meddelelse, du læser"
 
 msgid "Preview before printing"
 msgstr "Vis udskrift før udskrivning"
-
-msgid "Writing"
-msgstr "Skrivning"
-
-msgid "Compose"
-msgstr "Skriv"
 
 msgid "New message from a template"
 msgstr "Ny meddelelse fra en skabelon"
@@ -1364,24 +1334,6 @@ msgstr ""
 msgid "Bold, italic, underline"
 msgstr "Fed, kursiv, understreget"
 
-msgid "Attachments"
-msgstr "Vedhæftede filer"
-
-msgid "Preview the highlighted attachment"
-msgstr "Vis den fremhævede vedhæftede fil"
-
-msgid "Open the highlighted attachment"
-msgstr "Åbn den fremhævede vedhæftede fil"
-
-msgid "Previous or next in the gallery’s preview"
-msgstr "Forrige eller næste i galleriets forhåndsvisning"
-
-msgid "Close the gallery’s preview"
-msgstr "Luk galleriets forhåndsvisning"
-
-msgid "Everything else"
-msgstr "Øvrige handlinger"
-
 msgid "Undo the last action, or the last edit while you are writing"
 msgstr "Fortryd seneste handling eller seneste redigering, mens du skriver"
 
@@ -1393,9 +1345,6 @@ msgstr "Vis statuslinjen (eller hold Opdatér nede)"
 
 msgid "Show or hide the accounts in the sidebar"
 msgstr "Vis eller skjul konti i sidepanelet"
-
-msgid "Check for new mail"
-msgstr "Tjek for ny mail"
 
 msgid "Collapse or expand the sidebar"
 msgstr "Fold sidepanelet sammen eller ud"
@@ -1439,27 +1388,17 @@ msgstr "Kommandopalet: søg i handlinger, mapper og mærkater"
 msgid "Command palette, actions only"
 msgstr "Kommandopalet, kun handlinger"
 
-msgid "This list"
-msgstr "Denne liste"
+msgid "Preview the highlighted attachment"
+msgstr "Vis den fremhævede vedhæftede fil"
 
-msgid ""
-"Move down or up the list without opening; while reading, open the next or "
-"previous conversation"
-msgstr ""
-"Gå ned eller op på listen uden at åbne; åbn næste eller forrige samtale "
-"under læsning"
+msgid "Open the highlighted attachment"
+msgstr "Åbn den fremhævede vedhæftede fil"
 
-msgid "Open the message the cursor is on"
-msgstr "Åbn meddelelsen ved markøren"
+msgid "Previous or next in the gallery’s preview"
+msgstr "Forrige eller næste i galleriets forhåndsvisning"
 
-msgid "Close the conversation, back to the list"
-msgstr "Luk samtalen, og gå tilbage til listen"
-
-msgid "Next or previous message in the conversation"
-msgstr "Næste eller forrige meddelelse i samtalen"
-
-msgid "Expand or collapse every message of the conversation"
-msgstr "Fold alle meddelelser i samtalen ud eller sammen"
+msgid "Close the gallery’s preview"
+msgstr "Luk galleriets forhåndsvisning"
 
 msgid "Go to Inbox"
 msgstr "Gå til indbakke"
@@ -1479,27 +1418,6 @@ msgstr "Gå til arkiv"
 msgid "Go to Contacts"
 msgstr "Gå til kontakter"
 
-msgid "Archive the conversation"
-msgstr "Arkivér samtalen"
-
-msgid "Archive the conversation and open the older one"
-msgstr "Arkivér samtalen, og åbn den ældre"
-
-msgid "Archive the conversation and open the newer one"
-msgstr "Arkivér samtalen, og åbn den nyere"
-
-msgid "Mark the conversation as read"
-msgstr "Markér samtalen som læst"
-
-msgid "Mark the conversation as unread and close it"
-msgstr "Markér samtalen som ulæst, og luk den"
-
-msgid "Mark as unread from this message on and close it"
-msgstr "Markér fra denne meddelelse og frem som ulæst, og luk samtalen"
-
-msgid "Select this row without opening it"
-msgstr "Markér denne række uden at åbne den"
-
 msgid "Select every row, or none"
 msgstr "Markér alle eller ingen rækker"
 
@@ -1509,20 +1427,8 @@ msgstr "Markér læste eller ulæste samtaler"
 msgid "Select the starred or the unstarred conversations"
 msgstr "Markér samtaler med eller uden stjerne"
 
-msgid "Move to a folder"
-msgstr "Flyt til en mappe"
-
-msgid "Undo the last action"
-msgstr "Fortryd seneste handling"
-
-msgid "Reply, or reply to all, in a window"
-msgstr "Svar eller svar alle i et vindue"
-
-msgid "Forward in a window"
-msgstr "Videresend i et vindue"
-
-msgid "Compose in a window"
-msgstr "Skriv i et vindue"
+msgid "Attachments"
+msgstr "Vedhæftede filer"
 
 msgid "Action"
 msgstr "Handling"
@@ -1613,6 +1519,14 @@ msgstr ""
 
 msgid "Your tags"
 msgstr "Dine mærkater"
+
+#, fuzzy
+msgid "Customize…"
+msgstr "Brugerdefineret…"
+
+#, fuzzy
+msgid "Customize Shortcuts"
+msgstr "Tilpas kolonner…"
 
 msgid "Hide Status Bar"
 msgstr "Skjul statuslinje"
@@ -1735,6 +1649,10 @@ msgstr "Den nye visningsmotor bruges efter genstart."
 msgid "The new language applies after app restarts."
 msgstr "Det nye sprog bruges efter genstart."
 
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Fjern markering"
+
 msgid "Edit this message"
 msgstr "Rediger denne meddelelse"
 
@@ -1840,6 +1758,22 @@ msgstr "Ingen indbakke er tilgængelig for denne konto"
 msgid "No {v1} folder available for some messages"
 msgstr "Ingen {v1}-mappe tilgængelig for visse meddelelser"
 
+#, fuzzy
+msgid "Fetching the message to save…"
+msgstr "Søger på serveren…"
+
+#, fuzzy
+msgid "Fetching {n} message to save…"
+msgid_plural "Fetching {n} messages to save…"
+msgstr[0] "Sender {n} meddelelse…"
+msgstr[1] "Sender {n} meddelelser…"
+
+#, fuzzy
+msgid "Fetched {n} of {total} message…"
+msgid_plural "Fetched {n} of {total} messages…"
+msgstr[0] "Sendte {n} af {total} meddelelse"
+msgstr[1] "Sendte {n} af {total} meddelelser"
+
 msgid "Remove Account?"
 msgstr "Fjern konto?"
 
@@ -1894,12 +1828,6 @@ msgid "Snooze until"
 msgstr "Udskyd til"
 
 #, fuzzy
-msgid "One message could not be changed on the server."
-msgid_plural "{n} messages could not be changed on the server."
-msgstr[0] "Én meddelelse kunne ikke kopieres til {account}: {error}"
-msgstr[1] "{n} meddelelser kunne ikke kopieres til {account}: {error}"
-
-#, fuzzy
 msgid "Marking one message as read…"
 msgid_plural "Marking messages as read: {done} of {n}…"
 msgstr[0] "markerede {n} meddelelse som læst"
@@ -1923,11 +1851,58 @@ msgid_plural "Removing the star from messages: {done} of {n}…"
 msgstr[0] "Opret filter fra meddelelse…"
 msgstr[1] "Opret filter fra meddelelse…"
 
+#, fuzzy
+msgid "Moving one message to {folder}…"
+msgid_plural "Moving messages to {folder}: {done} of {n}…"
+msgstr[0] "Flytter én meddelelse til {account}…"
+msgstr[1] "Flytter {n} meddelelser til {account}…"
+
+#, fuzzy
+msgid "Erasing one message…"
+msgid_plural "Erasing messages: {done} of {n}…"
+msgstr[0] "Sender {n} meddelelse…"
+msgstr[1] "Sender {n} meddelelser…"
+
+#, fuzzy
+msgid "Adding the tag {tag} to one message…"
+msgid_plural "Adding the tag {tag} to messages: {done} of {n}…"
+msgstr[0] "Opret filter fra meddelelse…"
+msgstr[1] "Opret filter fra meddelelse…"
+
+#, fuzzy
+msgid "Removing the tag {tag} from one message…"
+msgid_plural "Removing the tag {tag} from messages: {done} of {n}…"
+msgstr[0] "Opret filter fra meddelelse…"
+msgstr[1] "Opret filter fra meddelelse…"
+
+#, fuzzy
+msgid "One message could not be changed on the server."
+msgid_plural "{n} messages could not be changed on the server."
+msgstr[0] "Én meddelelse kunne ikke kopieres til {account}: {error}"
+msgstr[1] "{n} meddelelser kunne ikke kopieres til {account}: {error}"
+
+#, fuzzy
+msgid "One message could not be moved on the server."
+msgid_plural "{n} messages could not be moved on the server."
+msgstr[0] "Én meddelelse kunne ikke kopieres til {account}: {error}"
+msgstr[1] "{n} meddelelser kunne ikke kopieres til {account}: {error}"
+
+#, fuzzy
+msgid "One message could not be erased on the server."
+msgid_plural "{n} messages could not be erased on the server."
+msgstr[0] "Én meddelelse kunne ikke kopieres til {account}: {error}"
+msgstr[1] "{n} meddelelser kunne ikke kopieres til {account}: {error}"
+
 msgid "Could not add the event: {e}"
 msgstr "Kunne ikke tilføje begivenheden: {e}"
 
 msgid "Could not add the task: {e}"
 msgstr "Kunne ikke tilføje opgaven: {e}"
+
+#, fuzzy
+msgid "the connection to the server was restarted"
+msgstr ""
+"Forbindelsen til {account} stoppede efter en intern fejl og blev genstartet."
 
 msgid "One message could not be copied to {account}: {error}"
 msgid_plural "{n} messages could not be copied to {account}: {error}"
@@ -2060,6 +2035,115 @@ msgstr "Afmeldt {name}."
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr "Listens afmeldingsside er åben i browseren."
 
+msgid "Hylki {version} is available"
+msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "Ingen forhåndsvisning tilgængelig"
+
+msgid "A newer version of Hylki is available."
+msgstr ""
+
+msgid "Install it with Software, or in a terminal:"
+msgstr ""
+
+msgid "Skip This Version"
+msgstr ""
+
+<<<<<<< ours
+msgid "Collapse sidebar"
+msgstr "Fold sidepanelet sammen"
+
+msgid "Main Menu"
+msgstr "Hovedmenu"
+
+msgid "Search messages (Ctrl+F)"
+msgstr "Søg i meddelelser (Ctrl+F)"
+=======
+#, fuzzy
+msgid "Copy Command"
+msgstr "Kopiér kode"
+
+msgid "Update"
+msgstr "Opdatér"
+
+#, fuzzy
+msgid "Updating to {version}"
+msgstr "OpenPGP-nøgler"
+>>>>>>> theirs
+
+#, fuzzy
+msgid "Updating Hylki"
+msgstr "Genstarter Hylki"
+
+msgid "Hide"
+msgstr ""
+
+#, fuzzy
+msgid "Updated to {version}"
+msgstr "OpenPGP-nøgler"
+
+#, fuzzy
+msgid "Restart to use it."
+msgstr "Genstart nu"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "Genstart nu"
+
+msgid "A newer version of Hylki is installed. Restart to use it."
+msgstr ""
+
+#, fuzzy
+msgid "Close the messages you are writing first."
+msgstr "Send den meddelelse, du skriver"
+
+msgid "Hylki Is Up to Date"
+msgstr ""
+
+#, fuzzy
+msgid "Version {version} is the newest."
+msgstr "Version {version}, på denne computer."
+
+msgid "OK"
+msgstr "OK"
+
+#, fuzzy
+msgid ""
+"Could not restart automatically. Quit and open Hylki again to use the new "
+"version."
+msgstr ""
+"Kunne ikke genstarte automatisk. Afslut og genåbn Hylki for at fuldføre "
+"ikonskiftet."
+
+msgid "Update Available…"
+msgstr ""
+
+#, fuzzy
+msgid "Updating…"
+msgstr "Uploader…"
+
+msgid "Restart to Update…"
+msgstr ""
+
+msgid "Check for Updates…"
+msgstr ""
+
+#, fuzzy
+msgid "Could Not Check for Updates"
+msgstr "Kunne ikke gemme din adgangskode"
+
+msgid "Software, or flatpak update in a terminal, can install it instead."
+msgstr ""
+
+#, fuzzy
+msgid "Could Not Update"
+msgstr "Kunne ikke uploade {name}"
+
 msgid "No message with the ID {id} was found"
 msgstr "Ingen meddelelse med id'et {id} blev fundet"
 
@@ -2091,17 +2175,24 @@ msgstr ""
 "Forbindelsen til {account} stopper gentagne gange efter en intern fejl. "
 "Genstart Hylki for at oprette forbindelse igen."
 
-msgid "Collapse sidebar"
-msgstr "Fold sidepanelet sammen"
+msgid "Cached mail is not shown: it could not be matched to the accounts"
+msgstr ""
 
 msgid "Main Menu"
 msgstr "Hovedmenu"
+
+msgid "Collapse sidebar"
+msgstr "Fold sidepanelet sammen"
 
 msgid "Search messages (Ctrl+F)"
 msgstr "Søg i meddelelser (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Søgning, filtre og sortering"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Dagspanel (Ctrl+Shift+D)"
 
 msgid "Day Panel (Ctrl+Shift+D)"
 msgstr "Dagspanel (Ctrl+Shift+D)"
@@ -2275,6 +2366,46 @@ msgid "The file has no rows below its first."
 msgstr "Filen indeholder kun den første række."
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot save the key. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot save the key. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+#, fuzzy
+msgid "encrypts"
+msgstr "Krypter"
+
+msgid "authenticates"
+msgstr ""
+
+#, fuzzy
+msgid "No usage set"
+msgstr "Ingen meddelelse valgt"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2286,6 +2417,10 @@ msgstr "GnuPG (gpg) er ikke installeret, så meddelelsen kan ikke læses."
 
 msgid "Decrypted with your key."
 msgstr "Dekrypteret med din nøgle."
+
+msgid ""
+"The passphrase prompt was cancelled. Open the message again to decrypt it."
+msgstr ""
 
 msgid "Encrypted to key {id}, which is not in your keyring."
 msgstr "Krypteret med nøglen {id}, som ikke findes i din nøglering."
@@ -2321,6 +2456,13 @@ msgstr "Betroet"
 
 msgid "Your own key"
 msgstr "Din egen nøgle"
+
+#, fuzzy
+msgid "OpenPGP v{version}"
+msgstr "OpenPGP-nøgler"
+
+msgid "{uid} ({id}, Sequoia)"
+msgstr ""
 
 msgid "No key was found in that file."
 msgstr "Ingen nøgle fundet i filen."
@@ -2367,6 +2509,52 @@ msgstr "Signeret med nøglen {id}."
 
 msgid "Import the sender’s public key to verify it."
 msgstr "Importér afsenderens offentlige nøgle for at bekræfte signaturen."
+
+#, fuzzy
+msgid "No key of yours in Sequoia’s key store opened the message."
+msgstr "Afsenderens nøgle blev hentet fra meddelelsen."
+
+msgid "no OpenPGP key for {addr}"
+msgstr "ingen OpenPGP-nøgle til {addr}"
+
+msgid "Key {id} cannot encrypt."
+msgstr ""
+
+#, fuzzy
+msgid "There is no home directory."
+msgstr "Der er ingen mappe at installere i."
+
+msgid "Sequoia’s key store has no signing key for this key."
+msgstr ""
+
+msgid ""
+"Enter the password of your OpenPGP key in Sequoia’s key store:\n"
+"{uid}\n"
+"{fingerprint}"
+msgstr ""
+
+msgid "Wrong password. Try again."
+msgstr ""
+
+#, fuzzy
+msgid "The key could not be unlocked: the password was wrong."
+msgstr "Filen kunne ikke læses: {error}"
+
+#, fuzzy
+msgid "Password:"
+msgstr "Adgangskode"
+
+#, fuzzy
+msgid "Cancelled."
+msgstr "Aflyst"
+
+#, fuzzy
+msgid "gpg-agent did not answer."
+msgstr "{name} svarede ikke: {error}"
+
+#, fuzzy
+msgid "That key is not in your keyring."
+msgstr "Nøglen findes ikke længere i din nøglering."
 
 msgid "Labeled"
 msgstr "Mærket"
@@ -2856,6 +3044,7 @@ msgstr "Fjern handling"
 msgid "Addresses, separated by commas"
 msgstr "Adresser, adskilt med komma"
 
+#. Mail and folders.
 msgid "Folder"
 msgstr "Mappe"
 
@@ -2974,10 +3163,6 @@ msgstr "Og hvor"
 msgid "Automatic"
 msgstr "Automatisk"
 
-#. "Disabled", not "Automatic": the rows around it auto-detect a folder
-#. from the server's markings, and this one detects nothing. It is an
-#. override that is either set or not, and unset means the Sent folder
-#. above keeps taking the copies as it always has.
 msgid "Disabled"
 msgstr "Deaktiveret"
 
@@ -3313,9 +3498,6 @@ msgstr "Ingen nye mærkater"
 msgid "Every tag in your mailboxes is already set up here."
 msgstr "Alle mærkater i dine postkasser er allerede konfigureret her."
 
-msgid "OK"
-msgstr "OK"
-
 msgid "Tags Found"
 msgstr "Fundne mærkater"
 
@@ -3608,9 +3790,10 @@ msgstr "Slet fra server…"
 msgid "Key imported"
 msgstr "Nøgle importeret"
 
+#, fuzzy
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "Nøglen ligger nu i din nøglering. Markér den som betroet under Indstillinger "
 "→ OpenPGP, når du har kontrolleret dens fingeraftryk med ejeren."
@@ -3950,6 +4133,10 @@ msgstr "Gem mail ukrypteret?"
 msgid "Store Unencrypted"
 msgstr "Gem ukrypteret"
 
+#, fuzzy
+msgid "Edit Task"
+msgstr "Rediger mærkat"
+
 msgid "New Event"
 msgstr "Ny begivenhed"
 
@@ -3962,6 +4149,7 @@ msgstr "Åbn i kalender"
 msgid "Title"
 msgstr "Titel"
 
+#. Time.
 msgid "Calendar"
 msgstr "Kalender"
 
@@ -4050,6 +4238,18 @@ msgstr ""
 "Slet kun denne begivenhed, denne og de efterfølgende eller alle begivenheder "
 "i serien."
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Rediger en tilbagevendende begivenhed?"
+
+#, fuzzy
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+"Rediger kun denne begivenhed, denne og de efterfølgende eller alle "
+"begivenheder i serien."
+
 msgid "Only This Event"
 msgstr "Kun denne begivenhed"
 
@@ -4101,6 +4301,17 @@ msgstr "I morgen"
 msgid "Repeats"
 msgstr "Gentages"
 
+#, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Mailcachen er ikke konverteret"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Markér som læst"
+
+msgid "Overdue"
+msgstr ""
+
 msgid "Loading the calendar list"
 msgstr "Indlæser kalenderlisten"
 
@@ -4114,6 +4325,10 @@ msgstr[1] "Indlæser kalendere: {names}"
 
 msgid "Could not save the change to {calendar}: {e}"
 msgstr "Kunne ikke gemme ændringen i {calendar}: {e}"
+
+#, fuzzy
+msgid "Could not delete “{title}”: {calendar} kept it"
+msgstr "Kunne ikke føje til kalenderen: {e}"
 
 msgid "{n} minutes after"
 msgstr "{n} minutter efter"
@@ -4239,6 +4454,13 @@ msgstr "fjerde"
 msgid "fifth"
 msgstr "femte"
 
+#, fuzzy
+msgid "Calendar color"
+msgstr "Kalender"
+
+msgid "Not supported by {provider}"
+msgstr ""
+
 msgid "all-day"
 msgstr "heldags"
 
@@ -4305,9 +4527,39 @@ msgstr "Kunne ikke abonnere: {e}"
 msgid "Calendar files"
 msgstr "Kalenderfiler"
 
-#. Which calendar the events go to.
+#. The file's name says which one is being imported: a file opened
+#. from Files or a browser arrives with no chooser before it.
 msgid "Import Events"
 msgstr "Importér begivenheder"
+
+msgid "Unsubscribe from {name}?"
+msgstr "Afmeld {name}?"
+
+msgid "Its events go from here. The published calendar is not changed."
+msgstr ""
+"Begivenhederne fjernes herfra. Den offentliggjorte kalender ændres ikke."
+
+msgid "Delete {name}?"
+msgstr "Slet {name}?"
+
+msgid "The calendar and every event in it are deleted from this computer."
+msgstr "Kalenderen og alle dens begivenheder slettes fra denne computer."
+
+#, fuzzy
+msgid "{name} Cannot Be Deleted"
+msgstr "Mailcachen kan ikke låses op"
+
+#, fuzzy
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+"Meddelelsen i denne samtale slettes. Du kan slå denne advarsel fra i "
+"Indstillinger."
+
+#, fuzzy
+msgid "Open Settings"
+msgstr "Indstillinger"
 
 msgid "Could not read the file: {e}"
 msgstr "Kunne ikke læse filen: {e}"
@@ -4323,19 +4575,6 @@ msgstr[1] "Importerede {n} begivenheder i {calendar}"
 msgid "Could not import: {e}"
 msgstr "Kunne ikke importere: {e}"
 
-msgid "Unsubscribe from {name}?"
-msgstr "Afmeld {name}?"
-
-msgid "Its events go from here. The published calendar is not changed."
-msgstr ""
-"Begivenhederne fjernes herfra. Den offentliggjorte kalender ændres ikke."
-
-msgid "Delete {name}?"
-msgstr "Slet {name}?"
-
-msgid "The calendar and every event in it are deleted from this computer."
-msgstr "Kalenderen og alle dens begivenheder slettes fra denne computer."
-
 msgid "Previous Day"
 msgstr "Forrige dag"
 
@@ -4348,11 +4587,17 @@ msgstr "Kommende"
 msgid "Yesterday"
 msgstr "I går"
 
-msgid "Nothing Coming Up"
-msgstr "Intet planlagt"
-
 msgid "No events in the week ahead."
 msgstr "Ingen begivenheder i den kommende uge."
+
+#, fuzzy
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] "Ingen begivenheder de næste 60 dage."
+msgstr[1] "Ingen begivenheder de næste 60 dage."
+
+msgid "Nothing Coming Up"
+msgstr "Intet planlagt"
 
 msgid "More Details…"
 msgstr "Flere detaljer…"
@@ -4505,6 +4750,33 @@ msgstr "Opdatér"
 msgid "Delete Calendar…"
 msgstr "Slet kalender…"
 
+#, fuzzy
+msgid "Overdue since {date}"
+msgstr "Siden {date}"
+
+#, fuzzy
+msgid "Due {date}"
+msgstr "Dato: {date}"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "I dag"
+
+#, fuzzy
+msgid "Due Tomorrow"
+msgstr "I morgen"
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "No Due Date"
+msgstr "Forfaldsdato"
+
+#, fuzzy
+msgid "New Task Here"
+msgstr "Ny opgave"
+
 msgid "Go to today (T)"
 msgstr "Gå til i dag (T)"
 
@@ -4563,9 +4835,58 @@ msgid_plural "{n} minutes"
 msgstr[0] "{n} minut"
 msgstr[1] "{n} minutter"
 
+#, fuzzy
+msgid "Tasks"
+msgstr "Ny opgave"
+
+#, fuzzy
+msgid "Show tasks in the calendar"
+msgstr "Vis kontoens kalendere"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+#, fuzzy
+msgid "Show completed tasks"
+msgstr "Vis formateret tekst"
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+#, fuzzy
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr "Bruges kun, når klassisk layout er aktiveret."
+
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
 "Ved deaktivering fjernes den fra sidepanelet, og dens påmindelser stoppes."
+
+msgid "Appearance"
+msgstr "Udseende"
+
+#, fuzzy
+msgid "Dim past events"
+msgstr "Importér begivenheder"
+
+#, fuzzy
+msgid "Show the day's hours"
+msgstr "Vis de vedhæftede filer"
+
+#, fuzzy
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] "{n} uge før"
+msgstr[1] "{n} uger før"
+
+#, fuzzy
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "for {n} dag siden"
+msgstr[1] "for {n} dage siden"
+
+#, fuzzy
+msgid "Coming Up shows"
+msgstr "Kommende"
 
 msgid "First day of the week"
 msgstr "Første dag i ugen"
@@ -5196,16 +5517,18 @@ msgstr "Kontaktgrupper"
 msgid "Choose a CSV File…"
 msgstr "Vælg en CSV-fil…"
 
+#, fuzzy
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "Du har ingen egen OpenPGP-nøgle til {addr}. Generér en under Indstillinger → "
 "OpenPGP, eller vælg en nøgle i kontoindstillingerne."
 
+#, fuzzy
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "Der findes ingen OpenPGP-nøgle til {addr}. Bed modtageren om den offentlige "
 "nøgle, eller hent den under Indstillinger → OpenPGP."
@@ -5213,11 +5536,12 @@ msgstr ""
 msgid "Encrypt to Keys You Have Not Checked?"
 msgstr "Krypter med nøgler, du ikke har kontrolleret?"
 
+#, fuzzy
 msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
 msgstr ""
 "Det er ikke bekræftet, at nøglerne til {addresses} tilhører modtagerne. Hvis "
 "en nøgle tilhører en anden, kan denne person læse meddelelsen, mens "
@@ -5225,6 +5549,13 @@ msgstr ""
 "fingeraftryk med ejeren, og markér den som betroet under Indstillinger → "
 "OpenPGP. Send alligevel betyder, at du ikke bliver spurgt om disse nøgler "
 "igen."
+
+#, fuzzy
+msgid "OpenPGP Key"
+msgstr "OpenPGP-nøgler"
+
+msgid "In Sequoia’s key store"
+msgstr ""
 
 msgid "Send later"
 msgstr "Send senere"
@@ -5641,6 +5972,9 @@ msgstr "Port"
 
 msgid "Search base, such as dc=example,dc=com"
 msgstr "Søgebase, f.eks. dc=example,dc=com"
+
+msgid "Search"
+msgstr "Søg"
 
 msgid "Whole tree"
 msgstr "Hele træet"
@@ -6273,6 +6607,10 @@ msgid_plural "Start a message with download links"
 msgstr[0] "Start en meddelelse med et downloadlink"
 msgstr[1] "Start en meddelelse med downloadlinks"
 
+#, fuzzy
+msgid "One Color"
+msgstr "Farve"
+
 msgid "One message"
 msgid_plural "{n} messages"
 msgstr[0] "Én meddelelse"
@@ -6290,11 +6628,169 @@ msgstr "Ingen resultater"
 msgid "{sender}, {subject}, {date}"
 msgstr "{sender}, {subject}, {date}"
 
+#, fuzzy
+msgid "Icon"
+msgstr "Ikonbjælke"
+
+#, fuzzy
+msgid "In place of the folder icon."
+msgstr "Medtag andre mapper"
+
+#, fuzzy
+msgid "Emoji…"
+msgstr "Emoji"
+
+#, fuzzy
+msgid "Symbol…"
+msgstr "Symbolsk"
+
 msgid "Search folders"
 msgstr "Søg i mapper"
 
 msgid "Whole conversation"
 msgstr "Hele samtalen"
+
+msgid "Move around"
+msgstr "Naviger"
+
+msgid "Act on a message"
+msgstr "Handlinger på meddelelser"
+
+msgid "Writing"
+msgstr "Skrivning"
+
+msgid "Everything else"
+msgstr "Øvrige handlinger"
+
+msgid "Next message"
+msgstr "Næste meddelelse"
+
+msgid "Previous message"
+msgstr "Forrige meddelelse"
+
+#, fuzzy
+msgid "Move down the list without opening"
+msgstr "Markér denne række uden at åbne den"
+
+#, fuzzy
+msgid "Move up the list without opening"
+msgstr "Markér denne række uden at åbne den"
+
+msgid "Open the message the cursor is on"
+msgstr "Åbn meddelelsen ved markøren"
+
+msgid "Open the selected message"
+msgstr "Åbn den valgte meddelelse"
+
+msgid "Close the conversation, back to the list"
+msgstr "Luk samtalen, og gå tilbage til listen"
+
+msgid "Back to the message list"
+msgstr "Tilbage til meddelelseslisten"
+
+msgid "Next message in the conversation"
+msgstr "Næste meddelelse i samtalen"
+
+msgid "Previous message in the conversation"
+msgstr "Forrige meddelelse i samtalen"
+
+#, fuzzy
+msgid "Expand every message of the conversation"
+msgstr "Fold alle meddelelser i samtalen ud eller sammen"
+
+#, fuzzy
+msgid "Collapse every message of the conversation"
+msgstr "Fold alle meddelelser i samtalen ud eller sammen"
+
+msgid "Reply to all"
+msgstr "Svar alle"
+
+#, fuzzy
+msgid "Reply in a window"
+msgstr "Skriv i et vindue"
+
+#, fuzzy
+msgid "Reply to all in a window"
+msgstr "Svar eller svar alle i et vindue"
+
+msgid "Forward in a window"
+msgstr "Videresend i et vindue"
+
+msgid "Archive the conversation"
+msgstr "Arkivér samtalen"
+
+msgid "Archive the conversation and open the older one"
+msgstr "Arkivér samtalen, og åbn den ældre"
+
+msgid "Archive the conversation and open the newer one"
+msgstr "Arkivér samtalen, og åbn den nyere"
+
+msgid "Delete permanently, without going to Trash"
+msgstr "Slet permanent uden at bruge papirkurven"
+
+msgid "Mark as spam"
+msgstr "Markér som spam"
+
+msgid "Star or remove star"
+msgstr "Tilføj eller fjern stjernemarkering"
+
+msgid "Mark as read or unread"
+msgstr "Markér som læst eller ulæst"
+
+msgid "Mark the conversation as read"
+msgstr "Markér samtalen som læst"
+
+msgid "Mark as read"
+msgstr "Markér som læst"
+
+msgid "Mark the conversation as unread and close it"
+msgstr "Markér samtalen som ulæst, og luk den"
+
+#, fuzzy
+msgid "Mark as unread"
+msgstr "Markér som ulæst"
+
+msgid "Mark as unread from this message on and close it"
+msgstr "Markér fra denne meddelelse og frem som ulæst, og luk samtalen"
+
+#, fuzzy
+msgid "Mark as unread from this message on"
+msgstr "Markér fra denne meddelelse og frem som ulæst, og luk samtalen"
+
+msgid "Select this row without opening it"
+msgstr "Markér denne række uden at åbne den"
+
+msgid "Select this row (for a bulk action)"
+msgstr "Markér denne række (til massehandlinger)"
+
+msgid "Move to a folder"
+msgstr "Flyt til en mappe"
+
+msgid "Undo the last action"
+msgstr "Fortryd seneste handling"
+
+msgid "Compose"
+msgstr "Skriv"
+
+msgid "Compose in a window"
+msgstr "Skriv i et vindue"
+
+msgid "Check for new mail"
+msgstr "Tjek for ny mail"
+
+#, fuzzy
+msgid "Show the keyboard shortcuts"
+msgstr "Tastaturgenveje"
+
+#, fuzzy
+msgid "The number keys add and remove tags."
+msgstr "Tilføj og fjern mærkater"
+
+msgid "With Gmail keys, g and * start a two-key shortcut."
+msgstr ""
+
+msgid "Only a letter or a symbol can be a single-key shortcut."
+msgstr ""
 
 msgid "Later today ({time})"
 msgstr "Senere i dag ({time})"
@@ -6552,6 +7048,9 @@ msgstr "Seneste 14 dage"
 msgid "Older"
 msgstr "Ældre"
 
+msgid "Double-click to open in a new window"
+msgstr "Dobbeltklik for at åbne i et nyt vindue"
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] "{n} samtale valgt"
@@ -6576,6 +7075,10 @@ msgstr "Kopieret"
 
 msgid "Puts the code on the clipboard"
 msgstr "Kopierer koden til udklipsholderen"
+
+#, fuzzy
+msgid "Not sent:"
+msgstr "Vises ikke"
 
 msgid "The actions above the list apply to all of them."
 msgstr "Handlingerne over listen gælder for alle de valgte meddelelser."
@@ -6636,9 +7139,6 @@ msgstr "Skjul citeret tekst"
 
 msgid "Copy Address"
 msgstr "Kopiér adresse"
-
-msgid "Double-click to open in a new window"
-msgstr "Dobbeltklik for at åbne i et nyt vindue"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -6787,9 +7287,10 @@ msgstr "Nøglen findes ikke længere i din nøglering."
 msgid "Key trusted."
 msgstr "Nøgle betroet."
 
+#, fuzzy
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 "Generér først din egen nøgle (Indstillinger → OpenPGP): At markere en nøgle "
 "som betroet betyder, at du signerer den med din egen."
@@ -6958,17 +7459,25 @@ msgstr ""
 msgid "Status bar ({n})"
 msgstr "Statuslinje ({n})"
 
-msgid "Ask Again"
-msgstr "Spørg igen"
+msgid "Paste the fingerprint they gave you"
+msgstr ""
 
-msgid "All keys"
-msgstr "Alle nøgler"
+#, fuzzy
+msgid "The fingerprints match."
+msgstr "Filen er tom."
 
-msgid "Not trusted"
-msgstr "Ikke betroet"
+msgid "The fingerprints do not match. Do not trust this key."
+msgstr ""
 
-msgid "Expired or revoked"
-msgstr "Udløbet eller tilbagekaldt"
+msgid "Primary key"
+msgstr ""
+
+msgid "Subkey"
+msgstr ""
+
+#, fuzzy
+msgid "created {date}"
+msgstr "Dato: {date}"
 
 msgid "expires {date}"
 msgstr "udløber {date}"
@@ -6976,28 +7485,62 @@ msgstr "udløber {date}"
 msgid "expired {date}"
 msgstr "udløb {date}"
 
-msgid "signs and encrypts"
-msgstr "signerer og krypterer"
+#, fuzzy
+msgid "Not valid"
+msgstr "Ikke installeret"
 
-msgid "signs only: no encryption subkey"
-msgstr "kun signering: ingen krypteringsundernøgle"
+#, fuzzy
+msgid "secret key available"
+msgstr "Ingen forhåndsvisning tilgængelig"
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "{n} adresse mere"
-msgstr[1] "{n} adresser mere"
+msgid "Fingerprint"
+msgstr ""
 
-msgid "Export public key…"
-msgstr "Eksportér offentlig nøgle…"
+msgid "Copy Fingerprint"
+msgstr ""
 
-msgid "Delete this key"
-msgstr "Slet denne nøgle"
+msgid "Version"
+msgstr ""
 
-msgid "Trust…"
-msgstr "Betro…"
+msgid "Sequoia’s key store"
+msgstr ""
 
-msgid "Remove this key"
-msgstr "Fjern denne nøgle"
+msgid "Sequoia’s certificate store"
+msgstr ""
+
+msgid "GnuPG"
+msgstr "GnuPG"
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+#, fuzzy
+msgid "Key Details"
+msgstr "Detaljer"
+
+#, fuzzy
+msgid "issued by {issuer}"
+msgstr "Signeret af {signer}"
+
+#, fuzzy
+msgid "gpgsm {version} found."
+msgstr "GnuPG {version} fundet."
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+#, fuzzy
+msgid "No certificate of your own"
+msgstr "Notifikationsknapper"
+
+msgid "Import one with gpgsm --import."
+msgstr ""
 
 msgid "2 years"
 msgstr "2 år"
@@ -7007,91 +7550,6 @@ msgstr "1 år"
 
 msgid "5 years"
 msgstr "5 år"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-msgid "Look up recipients’ keys"
-msgstr "Slå modtagernes nøgler op"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr ""
-"Hver modtagers domæne (WKD) får kendskab til, at du skriver til modtageren."
-
-msgid "Also ask a keyserver"
-msgstr "Spørg også en nøgleserver"
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr "keys.openpgp.org får oplysninger om, hvem du skriver til."
-
-msgid "Finding keys"
-msgstr "Finder nøgler"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr "Nøgler fundet her opbevares adskilt fra din nøglering."
-
-msgid "Your keys"
-msgstr "Dine nøgler"
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"Din nøgle signerer det, du sender, og åbner det, der er krypteret til dig. "
-"Del den offentlige del med personer, der skriver til dig."
-
-msgid "Import…"
-msgstr "Importér…"
-
-msgid "Generate…"
-msgstr "Generér…"
-
-msgid "Search by name, address or key ID"
-msgstr "Søg efter navn, adresse eller nøgle-id"
-
-msgid "Other people’s keys"
-msgstr "Andres nøgler"
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-"Nøgler, du krypterer til og kontrollerer signaturer med. Kontrollér en "
-"nøgles fingeraftryk med ejeren, inden du markerer den som betroet."
-
-msgid "Fetch by address…"
-msgstr "Hent efter adresse…"
-
-msgid "Unchecked keys you encrypt to"
-msgstr "Ikke-kontrollerede nøgler, du krypterer med"
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr "Send alligevel har deaktiveret advarslen for disse nøgler."
-
-msgid "No keys from other people yet."
-msgstr "Ingen nøgler fra andre endnu."
-
-msgid "GnuPG {version} found."
-msgstr "GnuPG {version} fundet."
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-"GnuPG blev ikke fundet. Installér pakken gnupg for at læse krypteret mail og "
-"kontrollere signaturer."
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr "Du har endnu ingen egen nøgle. Generér en til din adresse."
-
-msgid "Your key is ready."
-msgstr "Din nøgle er klar."
-
-msgid "Could not generate the key: {e}"
-msgstr "Kunne ikke generere nøglen: {e}"
-
-msgid "No key found: {e}"
-msgstr "Ingen nøgle fundet: {e}"
 
 msgid "Generate a Key"
 msgstr "Generér en nøgle"
@@ -7124,6 +7582,124 @@ msgstr "Indtast samme adgangssætning to gange."
 msgid "Generating the key…"
 msgstr "Genererer nøglen…"
 
+msgid "Ask Again"
+msgstr "Spørg igen"
+
+msgid "All keys"
+msgstr "Alle nøgler"
+
+msgid "Not trusted"
+msgstr "Ikke betroet"
+
+msgid "Expired or revoked"
+msgstr "Udløbet eller tilbagekaldt"
+
+msgid "signs and encrypts"
+msgstr "signerer og krypterer"
+
+msgid "signs only: no encryption subkey"
+msgstr "kun signering: ingen krypteringsundernøgle"
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "{n} adresse mere"
+msgstr[1] "{n} adresser mere"
+
+msgid "Export public key…"
+msgstr "Eksportér offentlig nøgle…"
+
+msgid "Delete this key"
+msgstr "Slet denne nøgle"
+
+msgid "Trust…"
+msgstr "Betro…"
+
+msgid "Remove this key"
+msgstr "Fjern denne nøgle"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+msgid "Look up recipients’ keys"
+msgstr "Slå modtagernes nøgler op"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr ""
+"Hver modtagers domæne (WKD) får kendskab til, at du skriver til modtageren."
+
+msgid "Also ask a keyserver"
+msgstr "Spørg også en nøgleserver"
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr "keys.openpgp.org får oplysninger om, hvem du skriver til."
+
+msgid "Finding keys"
+msgstr "Finder nøgler"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr "Nøgler fundet her opbevares adskilt fra din nøglering."
+
+msgid "Your keys"
+msgstr "Dine nøgler"
+
+msgid "Import…"
+msgstr "Importér…"
+
+msgid "Generate…"
+msgstr "Generér…"
+
+msgid "Search by name, address or key ID"
+msgstr "Søg efter navn, adresse eller nøgle-id"
+
+msgid "Other people’s keys"
+msgstr "Andres nøgler"
+
+msgid "Fetch by address…"
+msgstr "Hent efter adresse…"
+
+msgid "Unchecked keys you encrypt to"
+msgstr "Ikke-kontrollerede nøgler, du krypterer med"
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr "Send alligevel har deaktiveret advarslen for disse nøgler."
+
+msgid "S/MIME"
+msgstr "S/MIME"
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr "Ingen nøgler fra andre endnu."
+
+msgid "GnuPG {version} found."
+msgstr "GnuPG {version} fundet."
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+"GnuPG blev ikke fundet. Installér pakken gnupg for at læse krypteret mail og "
+"kontrollere signaturer."
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr "Du har endnu ingen egen nøgle. Generér en til din adresse."
+
+msgid "Your key is ready."
+msgstr "Din nøgle er klar."
+
+msgid "Could not generate the key: {e}"
+msgstr "Kunne ikke generere nøglen: {e}"
+
+msgid "No key found: {e}"
+msgstr "Ingen nøgle fundet: {e}"
+
 msgid "Import Key"
 msgstr "Importér nøgle"
 
@@ -7135,6 +7711,15 @@ msgstr "Eksportér offentlig nøgle"
 
 msgid "Delete Your Key?"
 msgstr "Slet din nøgle?"
+
+#, fuzzy
+msgid ""
+"{uid} will be removed from Sequoia’s key store, secret half included, so sq "
+"loses it too. Mail encrypted to it can never be read again, unless you have "
+"a backup of the key."
+msgstr ""
+"{uid} fjernes, inklusive den private del. Mail krypteret til nøglen kan "
+"aldrig læses igen, medmindre du har en sikkerhedskopi af nøglen."
 
 msgid ""
 "{uid} will be removed, secret half included. Mail encrypted to it can never "
@@ -7461,6 +8046,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Tilføj et ord"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Fold sidepanelet sammen"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Nederst i vinduet"
+
 msgid "All Inboxes"
 msgstr "Alle indbakker"
 
@@ -7544,6 +8137,52 @@ msgstr "Upload til cloudlager, og indsæt links"
 msgid "System default"
 msgstr "Systemstandard"
 
+msgid "Restore Defaults"
+msgstr "Gendan standardindstillinger"
+
+#. Above every group, as it is about them all.
+msgid ""
+"Click an action to give it another key. The arrow keys, the number keys for "
+"tags and the keys held with Ctrl are not editable."
+msgstr ""
+
+msgid "Restore Default"
+msgstr "Gendan standard"
+
+msgid "Press a key for “{action}”. Backspace removes its key."
+msgstr ""
+
+#, fuzzy
+msgid "Set Shortcut"
+msgstr "Tastaturgenveje"
+
+#, fuzzy
+msgid "Remove Key"
+msgstr "Fjern denne nøgle?"
+
+#, fuzzy
+msgid "Replace"
+msgstr "Besvaret"
+
+msgid "Keys held with Ctrl or Alt are not editable. Press a key on its own."
+msgstr ""
+
+msgid ""
+"{key} is already the key for “{action}”. Press Return to replace it, or "
+"press another key."
+msgstr ""
+
+#, fuzzy
+msgid "Restore the Default Shortcuts?"
+msgstr "Gendan standardindstillinger"
+
+msgid "Every key changed here goes back to its default."
+msgstr ""
+
+#, fuzzy
+msgid "Restore"
+msgstr "Genstart"
+
 msgid "Filters"
 msgstr "Filtre"
 
@@ -7556,10 +8195,13 @@ msgstr "Oversættelse"
 msgid "General"
 msgstr "Generelt"
 
+<<<<<<< ours
 #. Rendered as Pango markup — a bare "&" breaks it.
 msgid "Appearance"
 msgstr "Udseende"
 
+=======
+>>>>>>> theirs
 #. The sidebar keeps the user's layout and settings; the mode only
 #. folds it, to the account rail's strip or the icon rail.
 msgid "Sidebar"
@@ -7705,9 +8347,6 @@ msgstr "Alle mapper undtagen papirkurv og spam."
 msgid "Trash and Junk are hidden until you allow them."
 msgstr "Papirkurv og Spam er skjult, indtil du giver adgang."
 
-msgid "Restore Defaults"
-msgstr "Gendan standardindstillinger"
-
 msgid "Reset Permissions?"
 msgstr "Nulstil tilladelser?"
 
@@ -7757,6 +8396,12 @@ msgstr "Vis dine egne svar i meddelelseslisten"
 msgid "Off shows the last message that arrived."
 msgstr "Når slået fra, vises den senest modtagne meddelelse."
 
+msgid "Move conversations up when you reply"
+msgstr ""
+
+msgid "Only when sorted newest first."
+msgstr ""
+
 msgid "Show all senders"
 msgstr "Vis alle afsendere"
 
@@ -7786,6 +8431,14 @@ msgstr "Når læserækkefølgen følges, placeres den, hvor samtalen slutter."
 
 msgid "Attachments on each message"
 msgstr "Vedhæftede filer på hver meddelelse"
+
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Vis meddelelsen, som den sendes"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Send den meddelelse, du skriver"
 
 msgid "Attachment drawer"
 msgstr "Panel med vedhæftede filer"
@@ -7926,9 +8579,6 @@ msgstr "Efter kopiering fra en notifikation"
 
 msgid "Leave as is"
 msgstr "Lad være uændret"
-
-msgid "Mark as read"
-msgstr "Markér som læst"
 
 msgid "Ignore senders (addresses or domains)"
 msgstr "Ignorer afsendere (adresser eller domæner)"
@@ -8099,6 +8749,17 @@ msgstr ""
 msgid "Show New Message button"
 msgstr "Vis knappen Ny meddelelse"
 
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Placering af svarfeltet"
+
+#, fuzzy
+msgid "Show folders on long press in rail"
+msgstr "Vis afsenderlogoer"
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr "Åbn ved start"
 
@@ -8136,6 +8797,10 @@ msgstr "Vis samlet antal meddelelser"
 
 msgid "Beside each folder's unread count."
 msgstr "Ved siden af antallet af ulæste i hver mappe."
+
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Denne konto (undtagen papirkurv og spam)"
 
 msgid "Highlight only new unread mail"
 msgstr "Fremhæv kun ny ulæst mail"
@@ -8192,6 +8857,14 @@ msgid "The items below start folded up in the rail. Long-press to open one."
 msgstr ""
 "Elementerne nedenfor er foldet sammen i ikonbjælken ved opstart. Hold et "
 "element nede for at åbne det."
+
+#, fuzzy
+msgid "Disabled when classic layout is enabled"
+msgstr "Bruges kun, når klassisk layout er aktiveret."
+
+#, fuzzy
+msgid "Disabled when standard layout is enabled"
+msgstr "Bruges kun, når klassisk layout er aktiveret."
 
 msgid ""
 "Inside the Flatpak sandbox, links open through the desktop’s chooser. With "
@@ -8411,6 +9084,88 @@ msgstr "Indsæt link"
 msgid "Insert"
 msgstr "Indsæt"
 
+#, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Kunne ikke tilføje opgaven: {e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+#, fuzzy
+msgid "All Tasks"
+msgstr "Alle nøgler"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "udløber {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Opgaveliste"
+
+#, fuzzy
+msgid "Task moved"
+msgstr "Opgaveliste"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Opgaveliste"
+
+#, fuzzy
+msgid "Task Lists"
+msgstr "Opgaveliste"
+
+#, fuzzy
+msgid "Show Only This List"
+msgstr "Vis kun denne type"
+
+#, fuzzy
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "Kalendere: {n} skjult"
+msgstr[1] "Kalendere: {n} skjulte"
+
+#, fuzzy
+msgid "This Week"
+msgstr "Uge"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Tilføj alias"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Opgaveliste"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Login på Google og Microsoft 365 sker via GNOME Onlinekonti. Tilføj kontoen "
+"dér med Kalender aktiveret, så vises dens kalendere her."
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Ny opgave"
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "Slet »{name}«?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
+
 msgid "Show or hide favorites"
 msgstr "Vis eller skjul favoritter"
 
@@ -8525,15 +9280,196 @@ msgstr "Rediger smartmappe…"
 msgid "Delete Smart Folder…"
 msgstr "Slet smartmappe…"
 
+#, fuzzy
+msgid "Downloads"
+msgstr "Hent"
+
+msgid "Music"
+msgstr ""
+
+msgid "Videos"
+msgstr ""
+
+#, fuzzy
+msgid "Projects"
+msgstr "Projekt"
+
+msgid "Envelope"
+msgstr ""
+
+#, fuzzy
+msgid "Paper plane"
+msgstr "Indsæt som ren tekst"
+
+msgid "Paperclip"
+msgstr ""
+
+#, fuzzy
+msgid "Important"
+msgstr "Prioritet"
+
+msgid "Bookmark"
+msgstr ""
+
+#, fuzzy
+msgid "Conversation"
+msgstr "Samtaler"
+
+#. People and places.
+#, fuzzy
+msgid "Person"
+msgstr "Personlig"
+
+msgid "People"
+msgstr ""
+
+msgid "Heart"
+msgstr ""
+
+msgid "Smile"
+msgstr ""
+
+msgid "Network"
+msgstr ""
+
+msgid "Globe"
+msgstr ""
+
+msgid "Airplane"
+msgstr ""
+
+msgid "Travel"
+msgstr ""
+
+msgid "Food"
+msgstr ""
+
+#, fuzzy
+msgid "Nature"
+msgstr "Signatur"
+
+msgid "Activities"
+msgstr ""
+
+msgid "Games"
+msgstr ""
+
+msgid "Bell"
+msgstr ""
+
+#. Work and things.
+#, fuzzy
+msgid "Document"
+msgstr "Dokumenter"
+
+msgid "Spreadsheet"
+msgstr ""
+
+#, fuzzy
+msgid "Presentation"
+msgstr "destination"
+
+msgid "Pencil"
+msgstr ""
+
+msgid "Book"
+msgstr ""
+
+#, fuzzy
+msgid "Certificate"
+msgstr "Bekræftelseskode"
+
+msgid "Package"
+msgstr ""
+
+#, fuzzy
+msgid "Printer"
+msgstr "Udskriv…"
+
+#, fuzzy
+msgid "Code"
+msgstr "Kopiér kode"
+
+msgid "Terminal"
+msgstr ""
+
+msgid "Engineering"
+msgstr ""
+
+msgid "Science"
+msgstr ""
+
+msgid "Puzzle"
+msgstr ""
+
+#, fuzzy
+msgid "Light bulb"
+msgstr "Lys"
+
+#, fuzzy
+msgid "Computer"
+msgstr "Skrivevindue"
+
+msgid "Camera"
+msgstr ""
+
+msgid "Picture"
+msgstr "Billede"
+
+#, fuzzy
+msgid "Music note"
+msgstr "er ikke"
+
+msgid "Cloud"
+msgstr ""
+
+#, fuzzy
+msgid "Sun"
+msgstr "Lyd"
+
+msgid "Moon"
+msgstr ""
+
+#. Signs.
+#, fuzzy
+msgid "Shield"
+msgstr "Felter"
+
+msgid "Lock"
+msgstr ""
+
+msgid "Key"
+msgstr "Nøgle"
+
+#, fuzzy
+msgid "Verified"
+msgstr "Bekræftet afsender"
+
+#, fuzzy
+msgid "Check mark"
+msgstr "Kontrolværktøj"
+
+#, fuzzy
+msgid "Information"
+msgstr "Invitation"
+
+msgid "Warning"
+msgstr ""
+
+#, fuzzy
+msgid "Question"
+msgstr "Ingen forslag"
+
+#, fuzzy
+msgid "Symbols"
+msgstr "Symbolsk"
+
 msgid ""
 "Uses a translation service under your own key. A message’s text is sent only "
 "when you translate it."
 msgstr ""
 "Bruger en oversættelsestjeneste med din egen nøgle. En meddelelses tekst "
 "sendes kun, når du oversætter den."
-
-msgid "Key"
-msgstr "Nøgle"
 
 msgid "Region (empty for a global resource)"
 msgstr "Region (tom for en global ressource)"
@@ -8778,11 +9714,9 @@ msgstr "Kladden er ikke en OpenPGP-meddelelse."
 msgid "The draft could not be decrypted."
 msgstr "Kladden kunne ikke dekrypteres."
 
-msgid "no OpenPGP key for {addr}"
-msgstr "ingen OpenPGP-nøgle til {addr}"
-
+#, fuzzy
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 "ingen egen OpenPGP-nøgle til {addr}; generér en under Indstillinger → OpenPGP"
 
@@ -8883,12 +9817,26 @@ msgstr "Fjerner den vedhæftede fil…"
 msgid "Could not remove the attachment: {e}"
 msgstr "Kunne ikke fjerne den vedhæftede fil: {e}"
 
+#. Signed in through Hylki's own Microsoft app (#329) rather
+#. than GNOME Online Accounts: it is Hylki's sign-in to renew.
+#, fuzzy
 msgid ""
-"Microsoft did not accept the saved sign-in for {email}. Open Hylki’s "
-"Settings → Mail Accounts and sign in to it again."
+"Microsoft did not accept the saved sign-in for {email} ({reason}). Open "
+"Hylki’s Settings → Mail Accounts and sign in to it again."
 msgstr ""
 "Microsoft accepterede ikke det gemte login til {email}. Åbn Indstillinger → "
 "Mailkonti i Hylki, og log ind på kontoen igen."
+
+#. Nothing wrong with the sign-in: the network or the keyring
+#. was not ready, at login most often (#790). The bar clears
+#. at the next sync that gets through.
+#, fuzzy
+msgid ""
+"Could not renew the sign-in for {email} ({reason}). Hylki tries again at the "
+"next sync."
+msgstr ""
+"Kunne ikke læse adgangskoden til {email} fra nøgleringen ({e}). Der prøves "
+"igen ved næste forbindelse."
 
 msgid "The attachment is no longer in the message on the server"
 msgstr "Den vedhæftede fil findes ikke længere i meddelelsen på serveren"
@@ -9193,6 +10141,14 @@ msgstr ""
 msgid "Message sent, but saving to Sent failed: {e}"
 msgstr "Meddelelsen er sendt, men kunne ikke gemmes i Sendt: {e}"
 
+msgid ""
+"This server does not store tags, so they are kept on this computer only."
+msgstr "Serveren gemmer ikke mærkater, så de opbevares kun på denne computer."
+
+#, fuzzy
+msgid "Could not tag messages: {e}"
+msgstr "Kunne ikke mærke meddelelsen: {e}"
+
 msgid "Could not update message: {e}"
 msgstr "Kunne ikke opdatere meddelelsen: {e}"
 
@@ -9202,10 +10158,6 @@ msgstr "Kunne ikke opdatere meddelelsen: {e}"
 
 msgid "Could not change the star: {e}"
 msgstr "Kunne ikke ændre stjernemarkeringen: {e}"
-
-msgid ""
-"This server does not store tags, so they are kept on this computer only."
-msgstr "Serveren gemmer ikke mærkater, så de opbevares kun på denne computer."
 
 msgid "Could not tag message: {e}"
 msgstr "Kunne ikke mærke meddelelsen: {e}"
@@ -9514,7 +10466,8 @@ msgstr "Tilføj filter…"
 msgid "Run every filter over the mail already in your inboxes"
 msgstr "Kør alle filtre på den mail, der allerede ligger i dine indbakker"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+#, fuzzy
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr "Nøgler administreres under OpenPGP i sidepanelet."
 
 msgid "Automatic uses the key whose address matches."
@@ -9522,6 +10475,10 @@ msgstr "Automatisk bruger nøglen med den matchende adresse."
 
 msgid "Sign messages by default"
 msgstr "Signér meddelelser som standard"
+
+#, fuzzy
+msgid "Encrypt when every recipient has a key"
+msgstr "Krypter med alle modtageres OpenPGP-nøgler"
 
 msgid "Hide the subject of encrypted mail"
 msgstr "Skjul emnet i krypteret mail"
@@ -9541,11 +10498,9 @@ msgstr "Krypter som standard"
 msgid "Mail to people who ask for the same is encrypted."
 msgstr "Mail til personer, der også ønsker kryptering, krypteres."
 
-msgid "S/MIME"
-msgstr "S/MIME"
-
-msgid "Certificates are managed with gpgsm."
-msgstr "Certifikater administreres med gpgsm."
+#, fuzzy
+msgid "Certificates are listed under Encryption in the sidebar."
+msgstr "Nøgler administreres under OpenPGP i sidepanelet."
 
 msgid "The Send menu turns it off for one message."
 msgstr "Brug menuen Send til at slå det fra for én meddelelse."
@@ -9665,9 +10620,6 @@ msgstr "Cirkelikonet viser"
 
 msgid "Initials or emoji"
 msgstr "Initialer eller emoji"
-
-msgid "Picture"
-msgstr "Billede"
 
 msgid "Emoji"
 msgstr "Emoji"
@@ -9893,6 +10845,13 @@ msgstr "Konfigureret i Evolution"
 msgid "Evolution Data Server keeps it; its sign-in is changed in Evolution."
 msgstr "Evolution Data Server opbevarer den; login ændres i Evolution."
 
+#, fuzzy
+msgid "Kept on this computer"
+msgstr "Gemt på denne computer."
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
 msgid "Add Account"
 msgstr "Tilføj konto"
 
@@ -9936,6 +10895,10 @@ msgid "Their calendars are not added yet."
 msgstr "Deres kalendere er endnu ikke tilføjet."
 
 msgid "Show its calendars"
+msgstr "Vis kontoens kalendere"
+
+#, fuzzy
+msgid "Show its calendars and task lists"
 msgstr "Vis kontoens kalendere"
 
 msgid "A CardDAV account in Settings → Contacts"
@@ -10082,9 +11045,6 @@ msgstr ""
 
 msgid "Line above the quoted message"
 msgstr "Linje over den citerede meddelelse"
-
-msgid "Restore Default"
-msgstr "Gendan standard"
 
 msgid "Send new messages from"
 msgstr "Send nye meddelelser fra"
@@ -10330,6 +11290,9 @@ msgstr "Gmail-tastaturgenveje"
 msgid "Swaps the single-key shortcuts for Gmail equivalents."
 msgstr "Erstatter enkelt-tast-genvejene med de tilsvarende Gmail-genveje."
 
+msgid "Give an action another single key."
+msgstr ""
+
 msgid "Status bar"
 msgstr "Statuslinje"
 
@@ -10338,6 +11301,13 @@ msgstr "Konsoltilstand"
 
 msgid "Shows a console in the status bar."
 msgstr "Viser en konsol i statuslinjen."
+
+#, fuzzy
+msgid "Check for updates"
+msgstr "Tjek for ny mail"
+
+msgid "Asks the server this copy was installed from, once a day."
+msgstr ""
 
 msgid "For bug reports. Addresses are cut to their domain for privacy."
 msgstr ""
@@ -10400,9 +11370,6 @@ msgstr "Links"
 
 msgid "Open links in"
 msgstr "Åbn links i"
-
-msgid "Update"
-msgstr "Opdatér"
 
 msgid "Install"
 msgstr "Installér"
@@ -10564,3 +11531,56 @@ msgstr "Den samlede indbakke i lys tilstand"
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+#, fuzzy
+#~ msgid "Plain Emoji"
+#~ msgstr "Emoji"
+
+#, fuzzy
+#~ msgid "In one color, like the other icons."
+#~ msgstr "Medtag andre mapper"
+
+#, fuzzy
+#~ msgid "This emoji has no plain version."
+#~ msgstr "Denne konto har ingen skabelonmappe."
+
+#~ msgid "This list"
+#~ msgstr "Denne liste"
+
+#~ msgid ""
+#~ "Move down or up the list without opening; while reading, open the next or "
+#~ "previous conversation"
+#~ msgstr ""
+#~ "Gå ned eller op på listen uden at åbne; åbn næste eller forrige samtale "
+#~ "under læsning"
+
+#~ msgid "Next or previous message in the conversation"
+#~ msgstr "Næste eller forrige meddelelse i samtalen"
+
+#, fuzzy
+#~ msgid ""
+#~ "Evolution Data Server keeps it. Its switch under On This Computer in "
+#~ "Settings leaves it out here instead."
+#~ msgstr "Evolution Data Server opbevarer den; login ændres i Evolution."
+
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "Din nøgle signerer det, du sender, og åbner det, der er krypteret til "
+#~ "dig. Del den offentlige del med personer, der skriver til dig."
+
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr ""
+#~ "Nøgler, du krypterer til og kontrollerer signaturer med. Kontrollér en "
+#~ "nøgles fingeraftryk med ejeren, inden du markerer den som betroet."
+
+#~ msgid "Certificates are managed with gpgsm."
+#~ msgstr "Certifikater administreres med gpgsm."
+
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "{account}: {count} meddelelse"
+#~ msgstr[1] "{account}: {count} meddelelser"

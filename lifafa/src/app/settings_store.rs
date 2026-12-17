@@ -35,6 +35,7 @@ impl AppModel {
             threads_expanded: self.threads_expanded,
             thread_expansion: self.thread_expansion,
             thread_row_newest: self.thread_row_newest,
+            thread_sort_replies: self.thread_sort_replies,
             thread_senders: self.thread_senders,
             thread_newest_first: self.thread_newest_first,
             fold_messages: self.fold_messages,
@@ -53,6 +54,7 @@ impl AppModel {
             reader_default: self.reader_default,
             reader_zoom: self.zoom_default,
             card_attachments: self.card_attachments,
+            attached_messages: self.attached_messages,
             attachment_drawer: self.drawer_enabled,
             previewer_pictures: self.previewer_pictures,
             confirm_thread_delete: self.confirm_thread_delete,
@@ -132,6 +134,7 @@ impl AppModel {
             list_column_widths: config::list_column_widths_to(&self.list_column_widths),
             single_key_shortcuts: self.single_key.get(),
             gmail_keys: self.gmail_keys.get(),
+            key_changes: crate::ui::keymap::key_changes(),
             keep_downloads_days: self.keep_downloads_days,
             run_in_background: self.run_in_background.get(),
             autostart: self.autostart,
@@ -154,7 +157,10 @@ impl AppModel {
             rail_dots: self.rail_dots,
             seen_counts: self.seen_counts,
             message_totals: self.message_totals,
+            trash_junk_unread: self.trash_junk_unread,
             compose_button: self.compose_button,
+            refresh_bottom: self.refresh_bottom,
+            rail_hold_lists: self.rail_hold_lists,
             rail_fold: self.rail_fold,
             app_theme: self.app_theme,
             text_scale: self.text_scale,
@@ -250,6 +256,8 @@ impl AppModel {
         self.message_list
             .emit(MessageListInput::SetThreadRowNewest(self.thread_row_newest));
         self.message_list
+            .emit(MessageListInput::SetThreadSortReplies(self.thread_sort_replies));
+        self.message_list
             .emit(MessageListInput::SetThreadSenders(self.thread_senders));
         self.message_list
             .emit(MessageListInput::SetThreadsExpanded(self.threads_expanded));
@@ -293,6 +301,8 @@ impl AppModel {
             .emit(MessageViewInput::SetCardAttachmentsShown(
                 self.card_attachments,
             ));
+        self.message_view
+            .emit(MessageViewInput::SetAttachedShown(self.attached_messages));
         self.message_view
             .emit(MessageViewInput::SetAttachmentDrawer(self.drawer_enabled));
         self.message_view

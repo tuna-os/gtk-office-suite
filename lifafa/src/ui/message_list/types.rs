@@ -34,6 +34,9 @@ pub(crate) enum BulkAction {
     Unsnooze,
 }
 
+/// A row's slot and the keywords and labels it now has.
+pub(crate) type KeywordsChange = ((u32, u32, u32), Vec<String>, Vec<String>);
+
 #[derive(Debug)]
 pub(crate) enum MessageListInput {
     /// The header's quick filters (#97, #441), with your contacts'
@@ -104,6 +107,10 @@ pub(crate) enum MessageListInput {
     /// Whether a conversation's row speaks for the newest message anywhere in
     /// the account, the replies you sent included (#236).
     SetThreadRowNewest(bool),
+    /// Whether a reply you sent moves its conversation up (#809).
+    SetThreadSortReplies(bool),
+    /// What each account's sent mail answers, and when (#809).
+    SetReplyTimes(super::activity::ReplyTimes),
     /// Whether a conversation's row names everyone who wrote in it (#752).
     SetThreadSenders(bool),
     /// Gmail's keys (#392): Enter on a row the cursor is on opens it in the
@@ -403,6 +410,9 @@ pub(crate) enum MessageListInput {
         keywords: Vec<String>,
         labels: Vec<String>,
     },
+    /// [`SetKeywords`](Self::SetKeywords) for many rows at once, in one
+    /// pass: a tag put on thousands.
+    SetKeywordsMany(Vec<KeywordsChange>),
     /// The tag definitions changed: rows rebuild their chips.
     SetTags(Vec<crate::config::Tag>),
     /// A message's paperclip, found by where it lives: its own folder and

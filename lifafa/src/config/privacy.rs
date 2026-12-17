@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use super::hover_actions::default_hover_actions;
+use super::keys::KeyChanges;
 use super::look::{
     default_list_columns, default_text_scale, AppTheme, ClockStyle, DateStyle, ListLayout,
     MessageTheme, ReadingPane, TrayIcon,
@@ -118,6 +119,11 @@ pub(crate) struct PrivacyFile {
     /// default, so the row goes on describing the last mail that arrived.
     #[serde(default)]
     pub(crate) thread_row_newest: bool,
+    /// Whether a reply you sent moves its conversation up the list, by the
+    /// time it was sent, as the row with `thread_row_newest` already says
+    /// (#809). Off by default.
+    #[serde(default)]
+    pub(crate) thread_sort_replies: bool,
     /// Whether a conversation's row names everyone who wrote in it, as
     /// "Ann … Carol, me", rather than only who wrote last (#752).
     #[serde(default = "default_on")]
@@ -192,6 +198,9 @@ pub(crate) struct PrivacyFile {
     /// (#213), so which file came with which message is never in doubt.
     #[serde(default = "default_on")]
     pub(crate) card_attachments: bool,
+    /// Messages attached to a message are shown in full beneath it (#778).
+    #[serde(default = "default_on")]
+    pub(crate) attached_messages: bool,
     /// The attachment drawer beneath the reader, gathering every attachment
     /// in the open conversation (#213).
     #[serde(default = "default_on")]
@@ -427,10 +436,24 @@ pub(crate) struct PrivacyFile {
     /// by default.
     #[serde(default)]
     pub(crate) message_totals: bool,
+    /// Unread chips on Trash and Junk. Off by default: mail there is being
+    /// thrown away, and its count is noise.
+    #[serde(default)]
+    pub(crate) trash_junk_unread: bool,
     /// The sidebar's New Message button (#750). Off, the + in the message
     /// list header stands in for it all the time.
     #[serde(default = "default_on")]
     pub(crate) compose_button: bool,
+    /// Refresh at the foot of the account rail, above Settings, rather than
+    /// at the top of the sidebar (#780). The classic layout has it at the
+    /// top either way.
+    #[serde(default)]
+    pub(crate) refresh_bottom: bool,
+    /// A long press on an account rail item lists its folders (or, on the
+    /// unified button, each inbox) under it in the strip, as the classic
+    /// icon rail does. Off by default.
+    #[serde(default)]
+    pub(crate) rail_hold_lists: bool,
     /// Icon rail: the sections folded up by themselves when the sidebar
     /// collapses, one switch each.
     #[serde(default)]
@@ -553,6 +576,9 @@ pub(crate) struct PrivacyFile {
     /// then a letter goes to a folder. Off by default.
     #[serde(default)]
     pub(crate) gmail_keys: bool,
+    /// The single keys changed in Settings (#803), for each scheme.
+    #[serde(default, skip_serializing_if = "KeyChanges::is_empty")]
+    pub(crate) key_changes: KeyChanges,
     /// How many days downloaded mail (bodies and attachment files) is kept
     /// on this computer (#394); 0 keeps it. The message index always stays.
     #[serde(default)]
@@ -834,6 +860,7 @@ impl Default for PrivacyFile {
             threads_expanded: false,
             thread_expansion: default_thread_expansion(),
             thread_row_newest: false,
+            thread_sort_replies: false,
             thread_senders: true,
             thread_newest_first: false,
             fold_messages: FoldMessages::Never,
@@ -852,6 +879,7 @@ impl Default for PrivacyFile {
             reader_default: ReaderDefault::default(),
             reader_zoom: default_reader_zoom(),
             card_attachments: true,
+            attached_messages: true,
             attachment_drawer: true,
             previewer_pictures: false,
             confirm_thread_delete: true,
@@ -908,7 +936,10 @@ impl Default for PrivacyFile {
             rail_dots: true,
             seen_counts: false,
             message_totals: false,
+            trash_junk_unread: false,
             compose_button: true,
+            refresh_bottom: false,
+            rail_hold_lists: false,
             rail_fold: RailFold::default(),
             app_theme: AppTheme::default(),
             text_scale: default_text_scale(),
@@ -939,6 +970,7 @@ impl Default for PrivacyFile {
             list_column_widths: Default::default(),
             single_key_shortcuts: true,
             gmail_keys: false,
+            key_changes: KeyChanges::default(),
             keep_downloads_days: 0,
             run_in_background: false,
             autostart: false,

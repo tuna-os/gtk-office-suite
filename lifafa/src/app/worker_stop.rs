@@ -51,7 +51,7 @@ impl AppModel {
         self.update_busy_indicator();
         match account.filter(|_| restart) {
             Some(account) => {
-                let worker = Self::spawn_worker(account_id, Some(account), sender);
+                let worker = self.spawn_worker(account_id, Some(account), sender);
                 self.workers.insert(account_id, worker);
                 self.send_to(account_id, MailRequest::LoadOutbox);
                 self.send_to(account_id, MailRequest::FlushOutbox { id: None });
@@ -62,6 +62,7 @@ impl AppModel {
                 self.workers.remove(&account_id);
             }
         }
+        self.fail_stalled_transfers(account_id);
         let kept = !tickets.is_empty();
         // Settled after the restart, so a merge hands its next message to the
         // new worker.
@@ -93,6 +94,7 @@ impl AppModel {
             account_id,
             text,
             connectivity: false,
+            stays: false,
         });
     }
 }

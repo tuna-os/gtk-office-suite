@@ -7,7 +7,11 @@
 #   python3 flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
 #   flatpak install flathub org.gnome.Sdk//50 org.gnome.Platform//50 \
 #       org.freedesktop.Sdk.Extension.rust-stable//25.08 \
+<<<<<<< ours
 #       org.freedesktop.Sdk.Extension.golang//25.08
+=======
+#       org.freedesktop.Sdk.Extension.llvm20//25.08
+>>>>>>> theirs
 #   flatpak-builder --user --install --force-clean build-dir co.hyprlab.Hylki.yml
 #   flatpak run co.hyprlab.Hylki
 id: co.hyprlab.Hylki
@@ -16,7 +20,13 @@ runtime-version: '50'
 sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
+<<<<<<< ours
   - org.freedesktop.Sdk.Extension.golang
+=======
+  # libclang, which Sequoia's OpenSSL bindings are generated with at build
+  # time (#759). The GNOME SDK does not carry it.
+  - org.freedesktop.Sdk.Extension.llvm20
+>>>>>>> theirs
 command: hylki
 # Keep the message catalogues in the app itself. By default flatpak-builder
 # moves /app/share/locale into a .Locale extension of which Flatpak installs
@@ -54,6 +64,15 @@ finish-args:
   # the host's gpg-agent (passphrases, pinentry) over its socket.
   - --filesystem=~/.gnupg
   - --filesystem=xdg-run/gnupg
+  # With no agent running on the host, gpg starts one in the sandbox, and
+  # its pinentry asks for the passphrase through GNOME Shell's prompt (#792).
+  - --talk-name=org.gnome.keyring.SystemPrompter
+  # Keys gpg cannot hold (OpenPGP v6, #759) go into the certificate store
+  # `sq` and `gpg-sq` share.
+  - --filesystem=xdg-data/pgp.cert.d:create
+  # The user's own v6 keys are in Sequoia's key store, which signs and
+  # decrypts with them.
+  - --filesystem=xdg-data/sequoia/keystore:create
   - --filesystem=xdg-data/evolution:ro
   - --filesystem=xdg-cache/evolution:ro
   - --filesystem=xdg-config/evolution:ro
@@ -89,9 +108,10 @@ finish-args:
   - --filesystem=/media:ro
 
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
   env:
     CARGO_HOME: /run/build/hylki/cargo
+    LIBCLANG_PATH: /usr/lib/sdk/llvm20/lib
     # No Google OAuth client is bundled — Google sign-in goes through GNOME Online
     # Accounts (the account editor guides users there). Microsoft's client ID is
     # built into the source and works out of the box.
@@ -236,12 +256,18 @@ modules:
       - cargo --offline fetch --manifest-path Cargo.toml --verbose
       - cargo --offline build --release --verbose
       - install -Dm755 target/release/hylki /app/bin/hylki
+      # Found ahead of the runtime's flatpak-spawn, which it runs: WebKit
+      # aborts the app when one of its processes fails to start, so a failed
+      # start is tried again (#774).
+      - install -Dm755 target/release/hylki-flatpak-spawn /app/bin/flatpak-spawn
       # Translations: each po/<lang>.po becomes a message catalogue under
       # /app/share/locale (kept in the app: separate-locales above),
       # and the launcher and metainfo get their translated fields merged in
       # (see po/README.md).
       - for po in po/*.po; do [ -e "$po" ] || continue; lang=$(basename "$po" .po); install -d /app/share/locale/$lang/LC_MESSAGES; msgfmt -o /app/share/locale/$lang/LC_MESSAGES/hylki.mo "$po"; done
       - install -d /app/share/applications && msgfmt --desktop --template=data/co.hyprlab.Hylki.desktop -d po -o /app/share/applications/co.hyprlab.Hylki.desktop
+      # The calendar's hidden entry, which GNOME Settings offers as a calendar application (#767).
+      - install -Dm644 data/co.hyprlab.Hylki.Calendar.desktop /app/share/applications/co.hyprlab.Hylki.Calendar.desktop
       - install -Dm644 data/icons/hicolor/256x256/apps/co.hyprlab.Hylki.png /app/share/icons/hicolor/256x256/apps/co.hyprlab.Hylki.png
       - install -Dm644 data/icons/hicolor/512x512/apps/co.hyprlab.Hylki.png /app/share/icons/hicolor/512x512/apps/co.hyprlab.Hylki.png
       - install -Dm644 data/icons/hicolor/scalable/apps/co.hyprlab.Hylki.svg /app/share/icons/hicolor/scalable/apps/co.hyprlab.Hylki.svg
@@ -261,8 +287,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/hyprlab/hylki.git
-        tag: v2.0.0
-        commit: 75810b741cc8b7c9da3e6d03277936dd8953ea75
+        tag: v2.1.3
+        commit: 798d3ec0a036009cde58d8abb88e9b1228523c9d
       # Vendored crate sources for the offline Flatpak build. Generate with:
       #   flatpak-cargo-generator.py Cargo.lock -o cargo-sources.json
       - cargo-sources.json

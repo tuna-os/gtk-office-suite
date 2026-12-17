@@ -128,7 +128,11 @@ echo "==> Installing build and runtime dependencies"
 # en_GB come free with these packages and are kept. enchant finds them all
 # under share/hunspell inside the bundle.
 pacman -Syu --noconfirm --needed \
+<<<<<<< ours
     base-devel git rust go pkgconf patchelf wget strace file xorg-server-xvfb \
+=======
+    base-devel git rust pkgconf clang patchelf wget strace file xorg-server-xvfb \
+>>>>>>> theirs
     gtk4 libadwaita webkitgtk-6.0 poppler-glib poppler-data \
     enchant hunspell \
     hunspell-de hunspell-el hunspell-en_us hunspell-en_gb hunspell-es_es \

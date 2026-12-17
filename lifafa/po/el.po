@@ -334,6 +334,10 @@ msgstr "Παράθυρο ανάγνωσης"
 msgid "Day Panel"
 msgstr ""
 
+#, fuzzy
+msgid "Task Panel"
+msgstr "Λίστα εργασιών"
+
 msgid "Focus Mode"
 msgstr "Λειτουργία συγκέντρωσης"
 
@@ -854,9 +858,12 @@ msgid "Empty"
 msgstr "Άδειασμα"
 
 #, fuzzy
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
 msgstr[0] ""
 "Κάθε μήνυμα σε αυτόν θα διαγραφεί από τον διακομιστή. Αυτή η ενέργεια δεν "
 "αναιρείται."
@@ -865,10 +872,11 @@ msgstr[1] ""
 "αναιρείται."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
-"Κάθε μήνυμα σε αυτόν θα διαγραφεί από τον διακομιστή. Αυτή η ενέργεια δεν "
-"αναιρείται."
+"Κάθε μήνυμα σε αυτόν θα διαγραφεί από τον διακομιστή.\n"
+"Αυτή η ενέργεια δεν αναιρείται."
 
 msgid "Empty Trash in Every Account?"
 msgstr "Άδειασμα κάδου σε όλους τους λογαριασμούς;"
@@ -877,16 +885,17 @@ msgid "Empty Junk in Every Account?"
 msgstr "Άδειασμα ανεπιθύμητων σε όλους τους λογαριασμούς;"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
-"Κάθε μήνυμα σε αυτούς θα διαγραφεί από τον διακομιστή. Αυτό δεν μπορεί να "
-"αναιρεθεί."
+"Κάθε μήνυμα σε αυτούς θα διαγραφεί από τον διακομιστή.\n"
+"Αυτό δεν μπορεί να αναιρεθεί."
 
 #, fuzzy
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "{n} μη αναγνωσμένο μήνυμα"
-msgstr[1] "{n} μη αναγνωσμένα μηνύματα"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{n} μήνυμα"
+msgstr[1] "{n} μηνύματα"
 
 #, fuzzy
 msgid ""
@@ -1344,54 +1353,8 @@ msgstr "Αποστολή μηνύματος…"
 msgid "Sending “{subject}”…"
 msgstr "Αποστολή «{subject}»…"
 
-msgid "Move around"
-msgstr "Μετακίνηση"
-
-msgid "Next message"
-msgstr "Επόμενο μήνυμα"
-
-msgid "Previous message"
-msgstr "Προηγούμενο μήνυμα"
-
-msgid "Open the selected message"
-msgstr "Άνοιγμα επιλεγμένου μηνύματος"
-
-msgid "Back to the message list"
-msgstr "Επιστροφή στη λίστα μηνυμάτων"
-
 msgid "Open or fold a conversation in the list"
 msgstr "Άνοιγμα ή σύμπτυξη συζήτησης στη λίστα"
-
-msgid "Next message in the conversation"
-msgstr "Επόμενο μήνυμα στη συνομιλία"
-
-msgid "Previous message in the conversation"
-msgstr "Προηγούμενο μήνυμα στη συνομιλία"
-
-msgid "Search"
-msgstr "Αναζήτηση"
-
-msgid "Act on a message"
-msgstr "Ενέργεια σε μήνυμα"
-
-msgid "Reply to all"
-msgstr "Απάντηση σε όλους"
-
-msgid "Delete permanently, without going to Trash"
-msgstr "Οριστική διαγραφή χωρίς μεταφορά στον Κάδο"
-
-msgid "Mark as spam"
-msgstr "Σήμανση ως ανεπιθύμητο"
-
-#, fuzzy
-msgid "Star or remove star"
-msgstr "Προσθήκη ή αφαίρεση αστεριού"
-
-msgid "Mark as read or unread"
-msgstr "Σήμανση ως αναγνωσμένο ή μη αναγνωσμένο"
-
-msgid "Select this row (for a bulk action)"
-msgstr "Επιλογή αυτής της σειράς (για μαζική ενέργεια)"
 
 msgid "Add or remove a tag (the first nine, in Settings order)"
 msgstr ""
@@ -1403,17 +1366,15 @@ msgstr "Αφαίρεση όλων των ετικετών"
 msgid "Show the plain text or the formatted text"
 msgstr ""
 
+#, fuzzy
+msgid "Load remote content"
+msgstr "Εμφάνιση απομακρυσμένου περιεχομένου"
+
 msgid "Print the message you are reading"
 msgstr "Εκτύπωση του μηνύματος που διαβάζετε"
 
 msgid "Preview before printing"
 msgstr ""
-
-msgid "Writing"
-msgstr "Σύνταξη"
-
-msgid "Compose"
-msgstr "Σύνταξη"
 
 msgid "New message from a template"
 msgstr "Νέο μήνυμα από πρότυπο"
@@ -1445,25 +1406,6 @@ msgstr ""
 msgid "Bold, italic, underline"
 msgstr "Έντονα, πλάγια, υπογραμμισμένα"
 
-msgid "Attachments"
-msgstr "Συνημμένα"
-
-msgid "Preview the highlighted attachment"
-msgstr "Προεπισκόπηση του επιλεγμένου συνημμένου"
-
-#, fuzzy
-msgid "Open the highlighted attachment"
-msgstr "Προεπισκόπηση του επιλεγμένου συνημμένου"
-
-msgid "Previous or next in the gallery’s preview"
-msgstr "Προηγούμενο ή επόμενο στην προεπισκόπηση της συλλογής"
-
-msgid "Close the gallery’s preview"
-msgstr "Κλείσιμο της προεπισκόπησης της συλλογής"
-
-msgid "Everything else"
-msgstr "Όλα τα υπόλοιπα"
-
 msgid "Undo the last action, or the last edit while you are writing"
 msgstr ""
 "Αναίρεση της τελευταίας ενέργειας ή της τελευταίας επεξεργασίας κατά τη "
@@ -1479,9 +1421,6 @@ msgstr ""
 
 msgid "Show or hide the accounts in the sidebar"
 msgstr "Εμφάνιση ή απόκρυψη λογαριασμών στην πλευρική στήλη"
-
-msgid "Check for new mail"
-msgstr "Έλεγχος για νέα μηνύματα"
 
 #, fuzzy
 msgid "Collapse or expand the sidebar"
@@ -1533,27 +1472,18 @@ msgstr "Παλέτα εντολών: αναζήτηση ενεργειών, φα
 msgid "Command palette, actions only"
 msgstr "Παλέτα εντολών, μόνο ενέργειες"
 
-msgid "This list"
-msgstr "Αυτή η λίστα"
+msgid "Preview the highlighted attachment"
+msgstr "Προεπισκόπηση του επιλεγμένου συνημμένου"
 
-msgid ""
-"Move down or up the list without opening; while reading, open the next or "
-"previous conversation"
-msgstr ""
-"Μετακίνηση προς τα πάνω ή κάτω στη λίστα χωρίς άνοιγμα· κατά την ανάγνωση, "
-"άνοιγμα της επόμενης ή προηγούμενης συνομιλίας"
+#, fuzzy
+msgid "Open the highlighted attachment"
+msgstr "Προεπισκόπηση του επιλεγμένου συνημμένου"
 
-msgid "Open the message the cursor is on"
-msgstr "Άνοιγμα του μηνύματος στο οποίο βρίσκεται ο δρομέας"
+msgid "Previous or next in the gallery’s preview"
+msgstr "Προηγούμενο ή επόμενο στην προεπισκόπηση της συλλογής"
 
-msgid "Close the conversation, back to the list"
-msgstr "Κλείσιμο συζήτησης και επιστροφή στη λίστα"
-
-msgid "Next or previous message in the conversation"
-msgstr "Επόμενο ή προηγούμενο μήνυμα στη συνομιλία"
-
-msgid "Expand or collapse every message of the conversation"
-msgstr "Ανάπτυξη ή σύμπτυξη όλων των μηνυμάτων της συνομιλίας"
+msgid "Close the gallery’s preview"
+msgstr "Κλείσιμο της προεπισκόπησης της συλλογής"
 
 msgid "Go to Inbox"
 msgstr "Μετάβαση στα Εισερχόμενα"
@@ -1573,27 +1503,6 @@ msgstr "Μετάβαση στο Αρχείο"
 msgid "Go to Contacts"
 msgstr "Μετάβαση στις Επαφές"
 
-msgid "Archive the conversation"
-msgstr "Αρχειοθέτηση της συνομιλίας"
-
-msgid "Archive the conversation and open the older one"
-msgstr "Αρχειοθέτηση της συζήτησης και άνοιγμα της παλαιότερης"
-
-msgid "Archive the conversation and open the newer one"
-msgstr "Αρχειοθέτηση της συζήτησης και άνοιγμα της νεότερης"
-
-msgid "Mark the conversation as read"
-msgstr "Σήμανση της συνομιλίας ως αναγνωσμένης"
-
-msgid "Mark the conversation as unread and close it"
-msgstr "Σήμανση της συζήτησης ως μη αναγνωσμένης και κλείσιμο"
-
-msgid "Mark as unread from this message on and close it"
-msgstr "Σήμανση ως μη αναγνωσμένων από αυτό το μήνυμα και μετά και κλείσιμο"
-
-msgid "Select this row without opening it"
-msgstr "Επιλογή αυτής της γραμμής χωρίς άνοιγμα"
-
 msgid "Select every row, or none"
 msgstr "Επιλογή όλων των γραμμών ή καμίας"
 
@@ -1603,20 +1512,8 @@ msgstr "Επιλογή των αναγνωσμένων ή μη αναγνωσμ�
 msgid "Select the starred or the unstarred conversations"
 msgstr "Επιλογή των συζητήσεων με ή χωρίς αστέρι"
 
-msgid "Move to a folder"
-msgstr "Μετακίνηση σε φάκελο"
-
-msgid "Undo the last action"
-msgstr "Αναίρεση της τελευταίας ενέργειας"
-
-msgid "Reply, or reply to all, in a window"
-msgstr "Απάντηση ή απάντηση σε όλους σε νέο παράθυρο"
-
-msgid "Forward in a window"
-msgstr "Προώθηση σε νέο παράθυρο"
-
-msgid "Compose in a window"
-msgstr "Σύνταξη σε νέο παράθυρο"
+msgid "Attachments"
+msgstr "Συνημμένα"
 
 msgid "Action"
 msgstr "Ενέργεια"
@@ -1713,6 +1610,14 @@ msgstr ""
 
 msgid "Your tags"
 msgstr "Οι ετικέτες σας"
+
+#, fuzzy
+msgid "Customize…"
+msgstr "Προσαρμοσμένο…"
+
+#, fuzzy
+msgid "Customize Shortcuts"
+msgstr "Προσαρμογή στηλών…"
 
 msgid "Hide Status Bar"
 msgstr "Απόκρυψη γραμμής κατάστασης"
@@ -1847,6 +1752,10 @@ msgstr ""
 msgid "The new language applies after app restarts."
 msgstr "Οι αλλαγές εφαρμόζονται μετά από επανεκκίνηση."
 
+#, fuzzy
+msgid "Quote Selection"
+msgstr "Εκκαθάριση επιλογής"
+
 msgid "Edit this message"
 msgstr "Επεξεργασία αυτού του μηνύματος"
 
@@ -1950,6 +1859,22 @@ msgstr "Δεν υπάρχει φάκελος Εισερχομένων για α�
 msgid "No {v1} folder available for some messages"
 msgstr "Δεν υπάρχει διαθέσιμος φάκελος {v1} για ορισμένα μηνύματα"
 
+#, fuzzy
+msgid "Fetching the message to save…"
+msgstr "Αναζήτηση στον διακομιστή…"
+
+#, fuzzy
+msgid "Fetching {n} message to save…"
+msgid_plural "Fetching {n} messages to save…"
+msgstr[0] "Αποστολή {n} μηνύματος…"
+msgstr[1] "Αποστολή {n} μηνυμάτων…"
+
+#, fuzzy
+msgid "Fetched {n} of {total} message…"
+msgid_plural "Fetched {n} of {total} messages…"
+msgstr[0] "Εισαγωγή {done} από {total} μηνύματα…"
+msgstr[1] "Εισαγωγή {done} από {total} μηνύματα…"
+
 msgid "Remove Account?"
 msgstr "Αφαίρεση λογαριασμού;"
 
@@ -2008,12 +1933,6 @@ msgid "Snooze until"
 msgstr "Αναβολή έως"
 
 #, fuzzy
-msgid "One message could not be changed on the server."
-msgid_plural "{n} messages could not be changed on the server."
-msgstr[0] "Δεν ήταν δυνατή η αντιγραφή ενός μηνύματος στο {account}: {error}"
-msgstr[1] "Δεν ήταν δυνατή η αντιγραφή {n} μηνυμάτων στο {account}: {error}"
-
-#, fuzzy
 msgid "Marking one message as read…"
 msgid_plural "Marking messages as read: {done} of {n}…"
 msgstr[0] "Επισημάνθηκε {n} μήνυμα ως αναγνωσμένο"
@@ -2037,11 +1956,57 @@ msgid_plural "Removing the star from messages: {done} of {n}…"
 msgstr[0] "Δημιουργία φίλτρου από μήνυμα…"
 msgstr[1] "Δημιουργία φίλτρου από μήνυμα…"
 
+#, fuzzy
+msgid "Moving one message to {folder}…"
+msgid_plural "Moving messages to {folder}: {done} of {n}…"
+msgstr[0] "Μετακίνηση ενός μηνύματος στο {account}…"
+msgstr[1] "Μετακίνηση {n} μηνυμάτων στο {account}…"
+
+#, fuzzy
+msgid "Erasing one message…"
+msgid_plural "Erasing messages: {done} of {n}…"
+msgstr[0] "Αποστολή {n} μηνύματος…"
+msgstr[1] "Αποστολή {n} μηνυμάτων…"
+
+#, fuzzy
+msgid "Adding the tag {tag} to one message…"
+msgid_plural "Adding the tag {tag} to messages: {done} of {n}…"
+msgstr[0] "Δημιουργία φίλτρου από μήνυμα…"
+msgstr[1] "Δημιουργία φίλτρου από μήνυμα…"
+
+#, fuzzy
+msgid "Removing the tag {tag} from one message…"
+msgid_plural "Removing the tag {tag} from messages: {done} of {n}…"
+msgstr[0] "Δημιουργία φίλτρου από μήνυμα…"
+msgstr[1] "Δημιουργία φίλτρου από μήνυμα…"
+
+#, fuzzy
+msgid "One message could not be changed on the server."
+msgid_plural "{n} messages could not be changed on the server."
+msgstr[0] "Δεν ήταν δυνατή η αντιγραφή ενός μηνύματος στο {account}: {error}"
+msgstr[1] "Δεν ήταν δυνατή η αντιγραφή {n} μηνυμάτων στο {account}: {error}"
+
+#, fuzzy
+msgid "One message could not be moved on the server."
+msgid_plural "{n} messages could not be moved on the server."
+msgstr[0] "Δεν ήταν δυνατή η αντιγραφή ενός μηνύματος στο {account}: {error}"
+msgstr[1] "Δεν ήταν δυνατή η αντιγραφή {n} μηνυμάτων στο {account}: {error}"
+
+#, fuzzy
+msgid "One message could not be erased on the server."
+msgid_plural "{n} messages could not be erased on the server."
+msgstr[0] "Δεν ήταν δυνατή η αντιγραφή ενός μηνύματος στο {account}: {error}"
+msgstr[1] "Δεν ήταν δυνατή η αντιγραφή {n} μηνυμάτων στο {account}: {error}"
+
 msgid "Could not add the event: {e}"
 msgstr "Δεν ήταν δυνατή η προσθήκη του συμβάντος: {e}"
 
 msgid "Could not add the task: {e}"
 msgstr "Δεν ήταν δυνατή η προσθήκη της εργασίας: {e}"
+
+#, fuzzy
+msgid "the connection to the server was restarted"
+msgstr "Δεν ήταν δυνατή η σύνδεση με τον διακομιστή."
 
 msgid "One message could not be copied to {account}: {error}"
 msgid_plural "{n} messages could not be copied to {account}: {error}"
@@ -2188,6 +2153,115 @@ msgid "The list’s unsubscribe page is open in your browser."
 msgstr ""
 "Η σελίδα διαγραφής από τη λίστα είναι ανοιχτή στο πρόγραμμα περιήγησής σας."
 
+msgid "Hylki {version} is available"
+msgstr ""
+
+msgid "You have {old}."
+msgstr ""
+
+#, fuzzy
+msgid "Update Available"
+msgstr "Δεν υπάρχει διαθέσιμος φάκελος {v1}"
+
+msgid "A newer version of Hylki is available."
+msgstr ""
+
+msgid "Install it with Software, or in a terminal:"
+msgstr ""
+
+<<<<<<< ours
+msgid "Collapse sidebar"
+msgstr "Σύμπτυξη πλευρικής στήλης"
+
+msgid "Main Menu"
+msgstr "Κύριο μενού"
+
+msgid "Search messages (Ctrl+F)"
+msgstr "Αναζήτηση μηνυμάτων (Ctrl+F)"
+=======
+msgid "Skip This Version"
+msgstr ""
+
+#, fuzzy
+msgid "Copy Command"
+msgstr "Αντιγραφή διεύθυνσης"
+
+msgid "Update"
+msgstr "Ενημέρωση"
+>>>>>>> theirs
+
+#, fuzzy
+msgid "Updating to {version}"
+msgstr "Κλειδιά OpenPGP"
+
+#, fuzzy
+msgid "Updating Hylki"
+msgstr "Επανεκκίνηση Hylki"
+
+msgid "Hide"
+msgstr ""
+
+#, fuzzy
+msgid "Updated to {version}"
+msgstr "Κλειδιά OpenPGP"
+
+#, fuzzy
+msgid "Restart to use it."
+msgstr "Επανεκκίνηση τώρα"
+
+#, fuzzy
+msgid "Restart to Update"
+msgstr "Επανεκκίνηση τώρα"
+
+msgid "A newer version of Hylki is installed. Restart to use it."
+msgstr ""
+
+#, fuzzy
+msgid "Close the messages you are writing first."
+msgstr "Αποστολή του μηνύματος που συντάσσετε"
+
+msgid "Hylki Is Up to Date"
+msgstr ""
+
+#, fuzzy
+msgid "Version {version} is the newest."
+msgstr "Έκδοση {version}, σε αυτόν τον υπολογιστή."
+
+msgid "OK"
+msgstr "Εντάξει"
+
+#, fuzzy
+msgid ""
+"Could not restart automatically. Quit and open Hylki again to use the new "
+"version."
+msgstr ""
+"Δεν ήταν δυνατή η αυτόματη επανεκκίνηση — κλείστε και ανοίξτε ξανά το Hylki "
+"για να ολοκληρωθεί η αλλαγή εικονιδίου."
+
+msgid "Update Available…"
+msgstr ""
+
+#, fuzzy
+msgid "Updating…"
+msgstr "Μεταφόρτωση…"
+
+msgid "Restart to Update…"
+msgstr ""
+
+msgid "Check for Updates…"
+msgstr ""
+
+#, fuzzy
+msgid "Could Not Check for Updates"
+msgstr "Το Hylki δεν μπόρεσε να αποθηκεύσει τον κωδικό πρόσβασής σας"
+
+msgid "Software, or flatpak update in a terminal, can install it instead."
+msgstr ""
+
+#, fuzzy
+msgid "Could Not Update"
+msgstr "Δεν ήταν δυνατή η μεταφόρτωση του {name}"
+
 msgid "No message with the ID {id} was found"
 msgstr "Δεν βρέθηκε μήνυμα με αναγνωριστικό {id}"
 
@@ -2211,17 +2285,24 @@ msgid ""
 "Hylki to connect again."
 msgstr ""
 
-msgid "Collapse sidebar"
-msgstr "Σύμπτυξη πλευρικής στήλης"
+msgid "Cached mail is not shown: it could not be matched to the accounts"
+msgstr ""
 
 msgid "Main Menu"
 msgstr "Κύριο μενού"
+
+msgid "Collapse sidebar"
+msgstr "Σύμπτυξη πλευρικής στήλης"
 
 msgid "Search messages (Ctrl+F)"
 msgstr "Αναζήτηση μηνυμάτων (Ctrl+F)"
 
 msgid "Search, filters and sort"
 msgstr "Αναζήτηση, φίλτρα και ταξινόμηση"
+
+#, fuzzy
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Προεπισκόπηση εκτύπωσης (Ctrl+Shift+P)"
 
 #, fuzzy
 msgid "Day Panel (Ctrl+Shift+D)"
@@ -2397,6 +2478,46 @@ msgid "The file has no rows below its first."
 msgstr "Το αρχείο δεν περιέχει γραμμές μετά την πρώτη."
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot save the key. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot save the key. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+
+msgid "certifies"
+msgstr ""
+
+msgid "signs"
+msgstr ""
+
+#, fuzzy
+msgid "encrypts"
+msgstr "Κρυπτογραφημένο"
+
+msgid "authenticates"
+msgstr ""
+
+#, fuzzy
+msgid "No usage set"
+msgstr "Δεν έχει επιλεγεί μήνυμα"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2408,6 +2529,10 @@ msgstr ""
 
 msgid "Decrypted with your key."
 msgstr "Αποκρυπτογραφήθηκε με το κλειδί σας."
+
+msgid ""
+"The passphrase prompt was cancelled. Open the message again to decrypt it."
+msgstr ""
 
 msgid "Encrypted to key {id}, which is not in your keyring."
 msgstr ""
@@ -2445,6 +2570,13 @@ msgstr "Έμπιστο"
 
 msgid "Your own key"
 msgstr "Το δικό σας κλειδί"
+
+#, fuzzy
+msgid "OpenPGP v{version}"
+msgstr "Κλειδιά OpenPGP"
+
+msgid "{uid} ({id}, Sequoia)"
+msgstr ""
 
 msgid "No key was found in that file."
 msgstr "Δεν βρέθηκε κλειδί σε αυτό το αρχείο."
@@ -2492,6 +2624,52 @@ msgstr "Υπογεγραμμένο με το κλειδί {id}."
 
 msgid "Import the sender’s public key to verify it."
 msgstr "Εισαγάγετε το δημόσιο κλειδί του αποστολέα για να το επαληθεύσετε."
+
+#, fuzzy
+msgid "No key of yours in Sequoia’s key store opened the message."
+msgstr "Το κλειδί του αποστολέα εισήχθη από το μήνυμα."
+
+msgid "no OpenPGP key for {addr}"
+msgstr "δεν υπάρχει κλειδί OpenPGP για τη διεύθυνση {addr}"
+
+msgid "Key {id} cannot encrypt."
+msgstr ""
+
+#, fuzzy
+msgid "There is no home directory."
+msgstr "Δεν υπάρχει φάκελος εγκατάστασης."
+
+msgid "Sequoia’s key store has no signing key for this key."
+msgstr ""
+
+msgid ""
+"Enter the password of your OpenPGP key in Sequoia’s key store:\n"
+"{uid}\n"
+"{fingerprint}"
+msgstr ""
+
+msgid "Wrong password. Try again."
+msgstr ""
+
+#, fuzzy
+msgid "The key could not be unlocked: the password was wrong."
+msgstr "Δεν ήταν δυνατή η ανάγνωση του αρχείου: {error}"
+
+#, fuzzy
+msgid "Password:"
+msgstr "Κωδικός πρόσβασης"
+
+#, fuzzy
+msgid "Cancelled."
+msgstr "Ακυρώθηκε"
+
+#, fuzzy
+msgid "gpg-agent did not answer."
+msgstr "Το {name} δεν αποκρίθηκε: {error}"
+
+#, fuzzy
+msgid "That key is not in your keyring."
+msgstr "Αυτό το κλειδί δεν βρίσκεται πλέον στην κλειδοθήκη σας."
 
 msgid "Labeled"
 msgstr "Με ετικέτα"
@@ -3006,6 +3184,7 @@ msgstr "Αφαίρεση ενέργειας"
 msgid "Addresses, separated by commas"
 msgstr "Διευθύνσεις χωρισμένες με κόμματα"
 
+#. Mail and folders.
 msgid "Folder"
 msgstr "Φάκελος"
 
@@ -3126,10 +3305,6 @@ msgstr "Και όπου"
 msgid "Automatic"
 msgstr "Αυτόματα"
 
-#. "Disabled", not "Automatic": the rows around it auto-detect a folder
-#. from the server's markings, and this one detects nothing. It is an
-#. override that is either set or not, and unset means the Sent folder
-#. above keeps taking the copies as it always has.
 msgid "Disabled"
 msgstr "Απενεργοποιημένο"
 
@@ -3485,9 +3660,6 @@ msgstr "Δεν υπάρχουν νέες ετικέτες"
 msgid "Every tag in your mailboxes is already set up here."
 msgstr "Όλες οι ετικέτες στα γραμματοκιβώτιά σας έχουν ήδη ρυθμιστεί εδώ."
 
-msgid "OK"
-msgstr "Εντάξει"
-
 msgid "Tags Found"
 msgstr "Βρέθηκαν ετικέτες"
 
@@ -3797,8 +3969,8 @@ msgstr "Το κλειδί εισήχθη"
 
 #, fuzzy
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "Το κλειδί βρίσκεται πλέον στην κλειδοθήκη σας. Αφού επαληθεύσετε το "
 "αποτύπωμά του με τον κάτοχό του, ορίστε το ως έμπιστο στις Ρυθμίσεις, στην "
@@ -4128,6 +4300,10 @@ msgstr ""
 msgid "Store Unencrypted"
 msgstr "Δεν έχει αποκρυπτογραφηθεί"
 
+#, fuzzy
+msgid "Edit Task"
+msgstr "Επεξεργασία ετικέτας"
+
 msgid "New Event"
 msgstr "Νέο συμβάν"
 
@@ -4140,6 +4316,7 @@ msgstr "Άνοιγμα στο Ημερολόγιο"
 msgid "Title"
 msgstr "Τίτλος"
 
+#. Time.
 msgid "Calendar"
 msgstr "Ημερολόγιο"
 
@@ -4228,6 +4405,15 @@ msgid ""
 "series."
 msgstr ""
 
+#, fuzzy
+msgid "Answer a Repeating Event?"
+msgstr "Οριστική διαγραφή"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+
 msgid "Only This Event"
 msgstr ""
 
@@ -4288,6 +4474,17 @@ msgid "Repeats"
 msgstr "Επαναλαμβάνεται"
 
 #, fuzzy
+msgid "Mark as Not Completed"
+msgstr "Έχει επισημανθεί ως μη αξιόπιστο"
+
+#, fuzzy
+msgid "Mark as Completed"
+msgstr "Σήμανση ως αναγνωσμένο"
+
+msgid "Overdue"
+msgstr ""
+
+#, fuzzy
 msgid "Loading the calendar list"
 msgstr "Αναζήτηση καταλόγων διευθύνσεων…"
 
@@ -4304,6 +4501,10 @@ msgstr[1] "Βρέθηκαν {n} κατάλογοι διευθύνσεων για
 #, fuzzy
 msgid "Could not save the change to {calendar}: {e}"
 msgstr "Δεν ήταν δυνατή η αποθήκευση του μηνύματος: {e}"
+
+#, fuzzy
+msgid "Could not delete “{title}”: {calendar} kept it"
+msgstr "Δεν ήταν δυνατή η προσθήκη του συμβάντος: {e}"
 
 #, fuzzy
 msgid "{n} minutes after"
@@ -4448,6 +4649,13 @@ msgstr ""
 msgid "fifth"
 msgstr ""
 
+#, fuzzy
+msgid "Calendar color"
+msgstr "Ημερολόγιο"
+
+msgid "Not supported by {provider}"
+msgstr ""
+
 msgid "all-day"
 msgstr ""
 
@@ -4526,10 +4734,37 @@ msgstr "Δεν ήταν δυνατή η μετάφραση: {why}"
 msgid "Calendar files"
 msgstr "Ημερολόγιο"
 
-#. Which calendar the events go to.
+#. The file's name says which one is being imported: a file opened
+#. from Files or a browser arrives with no chooser before it.
 #, fuzzy
 msgid "Import Events"
 msgstr "Εισαγωγή υπογραφής"
+
+#, fuzzy
+msgid "Unsubscribe from {name}?"
+msgstr "Κατάργηση εγγραφής από {name};"
+
+msgid "Its events go from here. The published calendar is not changed."
+msgstr ""
+
+#, fuzzy
+msgid "Delete {name}?"
+msgstr "Διαγραφή του «{name}»;"
+
+msgid "The calendar and every event in it are deleted from this computer."
+msgstr ""
+
+msgid "{name} Cannot Be Deleted"
+msgstr ""
+
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+
+#, fuzzy
+msgid "Open Settings"
+msgstr "Ρυθμίσεις"
 
 #, fuzzy
 msgid "Could not read the file: {e}"
@@ -4547,20 +4782,6 @@ msgid "Could not import: {e}"
 msgstr "Δεν ήταν δυνατή η εισαγωγή: {e}"
 
 #, fuzzy
-msgid "Unsubscribe from {name}?"
-msgstr "Κατάργηση εγγραφής από {name};"
-
-msgid "Its events go from here. The published calendar is not changed."
-msgstr ""
-
-#, fuzzy
-msgid "Delete {name}?"
-msgstr "Διαγραφή του «{name}»;"
-
-msgid "The calendar and every event in it are deleted from this computer."
-msgstr ""
-
-#, fuzzy
 msgid "Previous Day"
 msgstr "Προηγούμενο"
 
@@ -4575,12 +4796,17 @@ msgstr "Δεν υπάρχει τίποτα για εξαγωγή."
 msgid "Yesterday"
 msgstr "Χθες"
 
+msgid "No events in the week ahead."
+msgstr ""
+
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] ""
+msgstr[1] ""
+
 #, fuzzy
 msgid "Nothing Coming Up"
 msgstr "Δεν υπάρχει τίποτα για εξαγωγή."
-
-msgid "No events in the week ahead."
-msgstr ""
 
 #, fuzzy
 msgid "More Details…"
@@ -4766,6 +4992,32 @@ msgstr "Ανανέωση"
 msgid "Delete Calendar…"
 msgstr "Διαγραφή φακέλου…"
 
+#, fuzzy
+msgid "Overdue since {date}"
+msgstr "Από {date}"
+
+#, fuzzy
+msgid "Due {date}"
+msgstr "Ημερομηνία: {date}"
+
+#, fuzzy
+msgid "Due Today"
+msgstr "Σήμερα"
+
+msgid "Due Tomorrow"
+msgstr ""
+
+msgid "Due in a Week"
+msgstr ""
+
+#, fuzzy
+msgid "No Due Date"
+msgstr "Ημερομηνία λήξης"
+
+#, fuzzy
+msgid "New Task Here"
+msgstr "Νέα εργασία"
+
 msgid "Go to today (T)"
 msgstr ""
 
@@ -4833,8 +5085,56 @@ msgid_plural "{n} minutes"
 msgstr[0] "πριν από {n} λεπτά"
 msgstr[1] "πριν από {n} λεπτά"
 
+#, fuzzy
+msgid "Tasks"
+msgstr "Νέα εργασία"
+
+#, fuzzy
+msgid "Show tasks in the calendar"
+msgstr "Ημερολόγιο"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+
+#, fuzzy
+msgid "Show completed tasks"
+msgstr "Εμφάνιση παρατιθέμενου κειμένου"
+
+msgid "Show overdue tasks on today"
+msgstr ""
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr ""
+
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
+
+msgid "Appearance"
+msgstr "Εμφάνιση"
+
+#, fuzzy
+msgid "Dim past events"
+msgstr "Εισαγωγή υπογραφής"
+
+#, fuzzy
+msgid "Show the day's hours"
+msgstr "Εμφάνιση συνημμένων"
+
+#, fuzzy
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] "{n} εβδομάδα πριν"
+msgstr[1] "{n} εβδομάδες πριν"
+
+#, fuzzy
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "Πριν από {n} ημέρες"
+msgstr[1] "Πριν από {n} ημέρες"
+
+#, fuzzy
+msgid "Coming Up shows"
+msgstr "Δεν υπάρχει τίποτα για εξαγωγή."
 
 msgid "First day of the week"
 msgstr ""
@@ -5519,7 +5819,7 @@ msgstr "Επιλογή αρχείου CSV…"
 #, fuzzy
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "Δεν υπάρχει δικό σας κλειδί OpenPGP για τη διεύθυνση {addr}. Δημιουργήστε "
 "ένα στις Ρυθμίσεις, OpenPGP ή επιλέξτε κλειδί στις ρυθμίσεις του λογαριασμού."
@@ -5527,7 +5827,7 @@ msgstr ""
 #, fuzzy
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "Δεν υπάρχει κλειδί OpenPGP για τη διεύθυνση {addr}. Ζητήστε το δημόσιο "
 "κλειδί ή ανακτήστε το στις Ρυθμίσεις, OpenPGP."
@@ -5539,7 +5839,14 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
+msgstr ""
+
+#, fuzzy
+msgid "OpenPGP Key"
+msgstr "Κλειδιά OpenPGP"
+
+msgid "In Sequoia’s key store"
 msgstr ""
 
 msgid "Send later"
@@ -5983,6 +6290,9 @@ msgstr "Θύρα"
 
 msgid "Search base, such as dc=example,dc=com"
 msgstr "Βάση αναζήτησης, όπως dc=example,dc=com"
+
+msgid "Search"
+msgstr "Αναζήτηση"
 
 msgid "Whole tree"
 msgstr "Ολόκληρο το δέντρο"
@@ -6656,6 +6966,10 @@ msgstr[0] "Έναρξη μηνύματος με σύνδεσμο λήψης"
 msgstr[1] "Έναρξη μηνύματος με σύνδεσμο λήψης"
 
 #, fuzzy
+msgid "One Color"
+msgstr "Χρώμα"
+
+#, fuzzy
 msgid "One message"
 msgid_plural "{n} messages"
 msgstr[0] "Νέο μήνυμα"
@@ -6675,11 +6989,168 @@ msgstr "Δεν βρέθηκαν αποτελέσματα"
 msgid "{sender}, {subject}, {date}"
 msgstr ""
 
+#, fuzzy
+msgid "Icon"
+msgstr "Γραμμή εικονιδίων"
+
+#, fuzzy
+msgid "In place of the folder icon."
+msgstr "Συμπερίληψη άλλων φακέλων"
+
+#, fuzzy
+msgid "Emoji…"
+msgstr "Emoji"
+
+#, fuzzy
+msgid "Symbol…"
+msgstr "Συμβολικό"
+
 msgid "Search folders"
 msgstr "Αναζήτηση φακέλων"
 
 msgid "Whole conversation"
 msgstr "Ολόκληρη συζήτηση"
+
+msgid "Move around"
+msgstr "Μετακίνηση"
+
+msgid "Act on a message"
+msgstr "Ενέργεια σε μήνυμα"
+
+msgid "Writing"
+msgstr "Σύνταξη"
+
+msgid "Everything else"
+msgstr "Όλα τα υπόλοιπα"
+
+msgid "Next message"
+msgstr "Επόμενο μήνυμα"
+
+msgid "Previous message"
+msgstr "Προηγούμενο μήνυμα"
+
+#, fuzzy
+msgid "Move down the list without opening"
+msgstr "Επιλογή αυτής της γραμμής χωρίς άνοιγμα"
+
+#, fuzzy
+msgid "Move up the list without opening"
+msgstr "Επιλογή αυτής της γραμμής χωρίς άνοιγμα"
+
+msgid "Open the message the cursor is on"
+msgstr "Άνοιγμα του μηνύματος στο οποίο βρίσκεται ο δρομέας"
+
+msgid "Open the selected message"
+msgstr "Άνοιγμα επιλεγμένου μηνύματος"
+
+msgid "Close the conversation, back to the list"
+msgstr "Κλείσιμο συζήτησης και επιστροφή στη λίστα"
+
+msgid "Back to the message list"
+msgstr "Επιστροφή στη λίστα μηνυμάτων"
+
+msgid "Next message in the conversation"
+msgstr "Επόμενο μήνυμα στη συνομιλία"
+
+msgid "Previous message in the conversation"
+msgstr "Προηγούμενο μήνυμα στη συνομιλία"
+
+#, fuzzy
+msgid "Expand every message of the conversation"
+msgstr "Ανάπτυξη ή σύμπτυξη όλων των μηνυμάτων της συνομιλίας"
+
+#, fuzzy
+msgid "Collapse every message of the conversation"
+msgstr "Ανάπτυξη ή σύμπτυξη όλων των μηνυμάτων της συνομιλίας"
+
+msgid "Reply to all"
+msgstr "Απάντηση σε όλους"
+
+#, fuzzy
+msgid "Reply in a window"
+msgstr "Σύνταξη σε νέο παράθυρο"
+
+#, fuzzy
+msgid "Reply to all in a window"
+msgstr "Απάντηση ή απάντηση σε όλους σε νέο παράθυρο"
+
+msgid "Forward in a window"
+msgstr "Προώθηση σε νέο παράθυρο"
+
+msgid "Archive the conversation"
+msgstr "Αρχειοθέτηση της συνομιλίας"
+
+msgid "Archive the conversation and open the older one"
+msgstr "Αρχειοθέτηση της συζήτησης και άνοιγμα της παλαιότερης"
+
+msgid "Archive the conversation and open the newer one"
+msgstr "Αρχειοθέτηση της συζήτησης και άνοιγμα της νεότερης"
+
+msgid "Delete permanently, without going to Trash"
+msgstr "Οριστική διαγραφή χωρίς μεταφορά στον Κάδο"
+
+msgid "Mark as spam"
+msgstr "Σήμανση ως ανεπιθύμητο"
+
+#, fuzzy
+msgid "Star or remove star"
+msgstr "Προσθήκη ή αφαίρεση αστεριού"
+
+msgid "Mark as read or unread"
+msgstr "Σήμανση ως αναγνωσμένο ή μη αναγνωσμένο"
+
+msgid "Mark the conversation as read"
+msgstr "Σήμανση της συνομιλίας ως αναγνωσμένης"
+
+msgid "Mark as read"
+msgstr "Σήμανση ως αναγνωσμένο"
+
+msgid "Mark the conversation as unread and close it"
+msgstr "Σήμανση της συζήτησης ως μη αναγνωσμένης και κλείσιμο"
+
+msgid "Mark as unread"
+msgstr "Σήμανση ως μη αναγνωσμένο"
+
+msgid "Mark as unread from this message on and close it"
+msgstr "Σήμανση ως μη αναγνωσμένων από αυτό το μήνυμα και μετά και κλείσιμο"
+
+msgid "Mark as unread from this message on"
+msgstr "Σήμανση ως μη αναγνωσμένων από αυτό το μήνυμα και μετά"
+
+msgid "Select this row without opening it"
+msgstr "Επιλογή αυτής της γραμμής χωρίς άνοιγμα"
+
+msgid "Select this row (for a bulk action)"
+msgstr "Επιλογή αυτής της σειράς (για μαζική ενέργεια)"
+
+msgid "Move to a folder"
+msgstr "Μετακίνηση σε φάκελο"
+
+msgid "Undo the last action"
+msgstr "Αναίρεση της τελευταίας ενέργειας"
+
+msgid "Compose"
+msgstr "Σύνταξη"
+
+msgid "Compose in a window"
+msgstr "Σύνταξη σε νέο παράθυρο"
+
+msgid "Check for new mail"
+msgstr "Έλεγχος για νέα μηνύματα"
+
+#, fuzzy
+msgid "Show the keyboard shortcuts"
+msgstr "Συντομεύσεις πληκτρολογίου"
+
+#, fuzzy
+msgid "The number keys add and remove tags."
+msgstr "Αφαίρεση ετικέτας"
+
+msgid "With Gmail keys, g and * start a two-key shortcut."
+msgstr ""
+
+msgid "Only a letter or a symbol can be a single-key shortcut."
+msgstr ""
 
 msgid "Later today ({time})"
 msgstr "Αργότερα σήμερα ({time})"
@@ -6950,6 +7421,9 @@ msgstr "Τελευταίες 14 ημέρες"
 msgid "Older"
 msgstr "Παλαιότερα"
 
+msgid "Double-click to open in a new window"
+msgstr "Διπλό κλικ για άνοιγμα σε νέο παράθυρο"
+
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
 msgstr[0] "Επιλέχθη {n} συνομιλία"
@@ -6974,6 +7448,10 @@ msgstr "Αντιγράφηκε"
 
 msgid "Puts the code on the clipboard"
 msgstr ""
+
+#, fuzzy
+msgid "Not sent:"
+msgstr "Δεν εμφανίζεται"
 
 msgid "The actions above the list apply to all of them."
 msgstr "Οι ενέργειες πάνω από τη λίστα εφαρμόζονται σε όλα."
@@ -7039,9 +7517,6 @@ msgstr "Απόκρυψη παρατιθέμενου κειμένου"
 
 msgid "Copy Address"
 msgstr "Αντιγραφή διεύθυνσης"
-
-msgid "Double-click to open in a new window"
-msgstr "Διπλό κλικ για άνοιγμα σε νέο παράθυρο"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -7201,8 +7676,8 @@ msgstr "Το κλειδί ορίστηκε ως έμπιστο."
 
 #, fuzzy
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
 "Δημιουργήστε πρώτα δικό σας κλειδί (Ρυθμίσεις, OpenPGP): η εμπιστοσύνη ενός "
 "κλειδιού σημαίνει ότι το υπογράφετε με το δικό σας."
@@ -7380,18 +7855,25 @@ msgstr ""
 msgid "Status bar ({n})"
 msgstr "Γραμμή κατάστασης ({n})"
 
+msgid "Paste the fingerprint they gave you"
+msgstr ""
+
 #, fuzzy
-msgid "Ask Again"
-msgstr "Δοκιμή ξανά"
+msgid "The fingerprints match."
+msgstr "Το αρχείο είναι κενό."
 
-msgid "All keys"
-msgstr "Όλα τα κλειδιά"
+msgid "The fingerprints do not match. Do not trust this key."
+msgstr ""
 
-msgid "Not trusted"
-msgstr "Μη έμπιστο"
+msgid "Primary key"
+msgstr ""
 
-msgid "Expired or revoked"
-msgstr "Έχει λήξει ή ανακληθεί"
+msgid "Subkey"
+msgstr ""
+
+#, fuzzy
+msgid "created {date}"
+msgstr "Ημερομηνία: {date}"
 
 msgid "expires {date}"
 msgstr "λήγει στις {date}"
@@ -7399,28 +7881,62 @@ msgstr "λήγει στις {date}"
 msgid "expired {date}"
 msgstr "έληξε στις {date}"
 
-msgid "signs and encrypts"
-msgstr "υπογράφει και κρυπτογραφεί"
+#, fuzzy
+msgid "Not valid"
+msgstr "Δεν είναι εγκατεστημένο"
 
-msgid "signs only: no encryption subkey"
-msgstr "μόνο υπογραφή: χωρίς δευτερεύον κλειδί κρυπτογράφησης"
+#, fuzzy
+msgid "secret key available"
+msgstr "Δεν υπάρχει διαθέσιμος φάκελος {v1}"
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "{n} ακόμη διεύθυνση"
-msgstr[1] "{n} ακόμη διευθύνσεις"
+msgid "Fingerprint"
+msgstr ""
 
-msgid "Export public key…"
-msgstr "Εξαγωγή δημόσιου κλειδιού…"
+msgid "Copy Fingerprint"
+msgstr ""
 
-msgid "Delete this key"
-msgstr "Διαγραφή αυτού του κλειδιού"
+msgid "Version"
+msgstr ""
 
-msgid "Trust…"
-msgstr "Ορισμός ως έμπιστου…"
+msgid "Sequoia’s key store"
+msgstr ""
 
-msgid "Remove this key"
-msgstr "Αφαίρεση αυτού του κλειδιού"
+msgid "Sequoia’s certificate store"
+msgstr ""
+
+msgid "GnuPG"
+msgstr "GnuPG"
+
+msgid "Kept by"
+msgstr ""
+
+msgid "User IDs"
+msgstr ""
+
+msgid "Keys"
+msgstr ""
+
+#, fuzzy
+msgid "Key Details"
+msgstr "Λεπτομέρειες"
+
+#, fuzzy
+msgid "issued by {issuer}"
+msgstr "Υπογεγραμμένο από {signer}"
+
+#, fuzzy
+msgid "gpgsm {version} found."
+msgstr "Βρέθηκε το GnuPG {version}."
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+
+#, fuzzy
+msgid "No certificate of your own"
+msgstr "Κουμπιά ειδοποιήσεων"
+
+msgid "Import one with gpgsm --import."
+msgstr ""
 
 msgid "2 years"
 msgstr "2 έτη"
@@ -7430,93 +7946,6 @@ msgstr "1 έτος"
 
 msgid "5 years"
 msgstr "5 έτη"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-#, fuzzy
-msgid "Look up recipients’ keys"
-msgstr "Αναζήτηση παραληπτών σε αυτόν τον κατάλογο"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr ""
-
-msgid "Also ask a keyserver"
-msgstr ""
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr ""
-
-#, fuzzy
-msgid "Finding keys"
-msgstr "Εύρεση στο μήνυμα"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr ""
-
-msgid "Your keys"
-msgstr "Τα κλειδιά σας"
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"Το κλειδί σας υπογράφει όσα στέλνετε και ανοίγει όσα είναι κρυπτογραφημένα "
-"για εσάς. Μοιραστείτε το δημόσιο μέρος του με όσους σας γράφουν."
-
-msgid "Import…"
-msgstr "Εισαγωγή…"
-
-msgid "Generate…"
-msgstr "Δημιουργία…"
-
-msgid "Search by name, address or key ID"
-msgstr "Αναζήτηση κατά όνομα, διεύθυνση ή αναγνωριστικό κλειδιού"
-
-msgid "Other people’s keys"
-msgstr "Κλειδιά άλλων ατόμων"
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-"Κλειδιά για κρυπτογράφηση και επαλήθευση υπογραφών. Ελέγξτε το αποτύπωμα με "
-"τον κάτοχό τους πριν τα εμπιστευτείτε."
-
-msgid "Fetch by address…"
-msgstr "Ανάκτηση κατά διεύθυνση…"
-
-msgid "Unchecked keys you encrypt to"
-msgstr ""
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr ""
-
-msgid "No keys from other people yet."
-msgstr "Δεν υπάρχουν ακόμη κλειδιά άλλων ατόμων."
-
-msgid "GnuPG {version} found."
-msgstr "Βρέθηκε το GnuPG {version}."
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-"Δεν βρέθηκε το GnuPG. Εγκαταστήστε το πακέτο gnupg για ανάγνωση "
-"κρυπτογραφημένης αλληλογραφίας και έλεγχο υπογραφών."
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr ""
-"Δεν έχετε ακόμη δικό σας κλειδί. Δημιουργήστε ένα για τη διεύθυνσή σας."
-
-msgid "Your key is ready."
-msgstr "Το κλειδί σας είναι έτοιμο."
-
-msgid "Could not generate the key: {e}"
-msgstr "Δεν ήταν δυνατή η δημιουργία του κλειδιού: {e}"
-
-msgid "No key found: {e}"
-msgstr "Δεν βρέθηκε κλειδί: {e}"
 
 msgid "Generate a Key"
 msgstr "Δημιουργία κλειδιού"
@@ -7549,6 +7978,127 @@ msgstr "Πληκτρολογήστε την ίδια φράση πρόσβαση
 msgid "Generating the key…"
 msgstr "Δημιουργία κλειδιού…"
 
+#, fuzzy
+msgid "Ask Again"
+msgstr "Δοκιμή ξανά"
+
+msgid "All keys"
+msgstr "Όλα τα κλειδιά"
+
+msgid "Not trusted"
+msgstr "Μη έμπιστο"
+
+msgid "Expired or revoked"
+msgstr "Έχει λήξει ή ανακληθεί"
+
+msgid "signs and encrypts"
+msgstr "υπογράφει και κρυπτογραφεί"
+
+msgid "signs only: no encryption subkey"
+msgstr "μόνο υπογραφή: χωρίς δευτερεύον κλειδί κρυπτογράφησης"
+
+msgid "in Sequoia’s key store"
+msgstr ""
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "{n} ακόμη διεύθυνση"
+msgstr[1] "{n} ακόμη διευθύνσεις"
+
+msgid "Export public key…"
+msgstr "Εξαγωγή δημόσιου κλειδιού…"
+
+msgid "Delete this key"
+msgstr "Διαγραφή αυτού του κλειδιού"
+
+msgid "Trust…"
+msgstr "Ορισμός ως έμπιστου…"
+
+msgid "Remove this key"
+msgstr "Αφαίρεση αυτού του κλειδιού"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+
+#, fuzzy
+msgid "Look up recipients’ keys"
+msgstr "Αναζήτηση παραληπτών σε αυτόν τον κατάλογο"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr ""
+
+msgid "Also ask a keyserver"
+msgstr ""
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr ""
+
+#, fuzzy
+msgid "Finding keys"
+msgstr "Εύρεση στο μήνυμα"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr ""
+
+msgid "Your keys"
+msgstr "Τα κλειδιά σας"
+
+msgid "Import…"
+msgstr "Εισαγωγή…"
+
+msgid "Generate…"
+msgstr "Δημιουργία…"
+
+msgid "Search by name, address or key ID"
+msgstr "Αναζήτηση κατά όνομα, διεύθυνση ή αναγνωριστικό κλειδιού"
+
+msgid "Other people’s keys"
+msgstr "Κλειδιά άλλων ατόμων"
+
+msgid "Fetch by address…"
+msgstr "Ανάκτηση κατά διεύθυνση…"
+
+msgid "Unchecked keys you encrypt to"
+msgstr ""
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr ""
+
+msgid "S/MIME"
+msgstr ""
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+
+msgid "No keys from other people yet."
+msgstr "Δεν υπάρχουν ακόμη κλειδιά άλλων ατόμων."
+
+msgid "GnuPG {version} found."
+msgstr "Βρέθηκε το GnuPG {version}."
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+"Δεν βρέθηκε το GnuPG. Εγκαταστήστε το πακέτο gnupg για ανάγνωση "
+"κρυπτογραφημένης αλληλογραφίας και έλεγχο υπογραφών."
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr ""
+"Δεν έχετε ακόμη δικό σας κλειδί. Δημιουργήστε ένα για τη διεύθυνσή σας."
+
+msgid "Your key is ready."
+msgstr "Το κλειδί σας είναι έτοιμο."
+
+msgid "Could not generate the key: {e}"
+msgstr "Δεν ήταν δυνατή η δημιουργία του κλειδιού: {e}"
+
+msgid "No key found: {e}"
+msgstr "Δεν βρέθηκε κλειδί: {e}"
+
 msgid "Import Key"
 msgstr "Εισαγωγή κλειδιού"
 
@@ -7560,6 +8110,16 @@ msgstr "Εξαγωγή δημόσιου κλειδιού"
 
 msgid "Delete Your Key?"
 msgstr "Διαγραφή του κλειδιού σας;"
+
+#, fuzzy
+msgid ""
+"{uid} will be removed from Sequoia’s key store, secret half included, so sq "
+"loses it too. Mail encrypted to it can never be read again, unless you have "
+"a backup of the key."
+msgstr ""
+"Το {uid} θα αφαιρεθεί, μαζί με το μυστικό μέρος. Τα μηνύματα που έχουν "
+"κρυπτογραφηθεί για αυτό δεν θα μπορούν να διαβαστούν ποτέ ξανά, εκτός αν "
+"έχετε αντίγραφο ασφαλείας του κλειδιού."
 
 msgid ""
 "{uid} will be removed, secret half included. Mail encrypted to it can never "
@@ -7893,6 +8453,14 @@ msgstr ""
 msgid "Add a word"
 msgstr "Προσθήκη λέξης"
 
+#, fuzzy
+msgid "Top of the sidebar"
+msgstr "Εναλλαγή πλευρικής στήλης"
+
+#, fuzzy
+msgid "Bottom of the sidebar"
+msgstr "Στο κάτω μέρος του παραθύρου"
+
 msgid "All Inboxes"
 msgstr "Όλα τα Εισερχόμενα"
 
@@ -7976,6 +8544,52 @@ msgstr "Μεταφόρτωση στην αποθήκευση cloud και προ
 msgid "System default"
 msgstr "Προεπιλογή συστήματος"
 
+msgid "Restore Defaults"
+msgstr "Επαναφορά προεπιλογών"
+
+#. Above every group, as it is about them all.
+msgid ""
+"Click an action to give it another key. The arrow keys, the number keys for "
+"tags and the keys held with Ctrl are not editable."
+msgstr ""
+
+msgid "Restore Default"
+msgstr "Επαναφορά προεπιλογής"
+
+msgid "Press a key for “{action}”. Backspace removes its key."
+msgstr ""
+
+#, fuzzy
+msgid "Set Shortcut"
+msgstr "Συντομεύσεις πληκτρολογίου"
+
+#, fuzzy
+msgid "Remove Key"
+msgstr "Αφαίρεση αυτού του κλειδιού;"
+
+#, fuzzy
+msgid "Replace"
+msgstr "Απαντήθηκε"
+
+msgid "Keys held with Ctrl or Alt are not editable. Press a key on its own."
+msgstr ""
+
+msgid ""
+"{key} is already the key for “{action}”. Press Return to replace it, or "
+"press another key."
+msgstr ""
+
+#, fuzzy
+msgid "Restore the Default Shortcuts?"
+msgstr "Επαναφορά προεπιλογών"
+
+msgid "Every key changed here goes back to its default."
+msgstr ""
+
+#, fuzzy
+msgid "Restore"
+msgstr "Επανεκκίνηση"
+
 msgid "Filters"
 msgstr "Φίλτρα"
 
@@ -7988,10 +8602,13 @@ msgstr "Μετάφραση"
 msgid "General"
 msgstr "Γενικά"
 
+<<<<<<< ours
 #. Rendered as Pango markup — a bare "&" breaks it.
 msgid "Appearance"
 msgstr "Εμφάνιση"
 
+=======
+>>>>>>> theirs
 #. The sidebar keeps the user's layout and settings; the mode only
 #. folds it, to the account rail's strip or the icon rail.
 msgid "Sidebar"
@@ -8149,9 +8766,6 @@ msgstr "Αναζήτηση σε όλους τους φακέλους εκτός 
 msgid "Trash and Junk are hidden until you allow them."
 msgstr ""
 
-msgid "Restore Defaults"
-msgstr "Επαναφορά προεπιλογών"
-
 msgid "Reset Permissions?"
 msgstr ""
 
@@ -8202,6 +8816,13 @@ msgid "Off shows the last message that arrived."
 msgstr "Ανενεργό: εμφανίζεται το τελευταίο μήνυμα που έφτασε."
 
 #, fuzzy
+msgid "Move conversations up when you reply"
+msgstr "Σήμανση της συνομιλίας ως μη αναγνωσμένης"
+
+msgid "Only when sorted newest first."
+msgstr ""
+
+#, fuzzy
 msgid "Show all senders"
 msgstr "Εμφάνιση λογοτύπων αποστολέων"
 
@@ -8231,6 +8852,14 @@ msgstr "Η ακολουθία ανάγνωσης τοποθετεί το πλα�
 
 msgid "Attachments on each message"
 msgstr "Συνημμένα σε κάθε μήνυμα"
+
+#, fuzzy
+msgid "Show attached messages in full"
+msgstr "Εμφάνιση του μηνύματος όπως θα σταλεί"
+
+#, fuzzy
+msgid "Below the message they came with."
+msgstr "Αποστολή του μηνύματος που συντάσσετε"
 
 msgid "Attachment drawer"
 msgstr "Συρτάρι συνημμένων"
@@ -8383,9 +9012,6 @@ msgstr ""
 #, fuzzy
 msgid "Leave as is"
 msgstr "Αποθήκευση ως PDF"
-
-msgid "Mark as read"
-msgstr "Σήμανση ως αναγνωσμένο"
 
 msgid "Ignore senders (addresses or domains)"
 msgstr ""
@@ -8566,6 +9192,17 @@ msgstr ""
 msgid "Show New Message button"
 msgstr "Εμφάνιση στο μήνυμα"
 
+#, fuzzy
+msgid "Refresh button position"
+msgstr "Θέση επεξεργαστή απάντησης"
+
+#, fuzzy
+msgid "Show folders on long press in rail"
+msgstr "Εμφάνιση λογοτύπων αποστολέων"
+
+msgid "Disabled when sidebar is expanded"
+msgstr ""
+
 msgid "Open at startup"
 msgstr "Άνοιγμα κατά την εκκίνηση"
 
@@ -8606,6 +9243,10 @@ msgstr "Εμφάνιση στο μήνυμα"
 
 msgid "Beside each folder's unread count."
 msgstr ""
+
+#, fuzzy
+msgid "Show unread counts on Trash and Junk"
+msgstr "Όλοι οι φάκελοι (εκτός από Κάδο και Ανεπιθύμητα)"
 
 msgid "Highlight only new unread mail"
 msgstr "Επισήμανση μόνο νέας μη αναγνωσμένης αλληλογραφίας"
@@ -8665,6 +9306,12 @@ msgid "The items below start folded up in the rail. Long-press to open one."
 msgstr ""
 "Τα παρακάτω στοιχεία ξεκινούν συμπτυγμένα στη λωρίδα. Πατήστε παρατεταμένα "
 "για να ανοίξετε ένα."
+
+msgid "Disabled when classic layout is enabled"
+msgstr ""
+
+msgid "Disabled when standard layout is enabled"
+msgstr ""
 
 #, fuzzy
 msgid ""
@@ -8892,6 +9539,89 @@ msgid "Insert"
 msgstr "Εισαγωγή"
 
 #, fuzzy
+msgid "Could not read the task lists: {e}"
+msgstr "Δεν ήταν δυνατή η προσθήκη της εργασίας: {e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+#, fuzzy
+msgid "All Tasks"
+msgstr "Όλα τα κλειδιά"
+
+#, fuzzy
+msgid "Next due {date}"
+msgstr "λήγει στις {date}"
+
+#, fuzzy
+msgid "Task completed"
+msgstr "Λίστα εργασιών"
+
+#, fuzzy
+msgid "Task moved"
+msgstr "Λίστα εργασιών"
+
+#, fuzzy
+msgid "Task deleted"
+msgstr "Λίστα εργασιών"
+
+#, fuzzy
+msgid "Task Lists"
+msgstr "Λίστα εργασιών"
+
+#, fuzzy
+msgid "Show Only This List"
+msgstr "Εμφάνιση μόνο αυτού του τύπου"
+
+#, fuzzy
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "Ημερολόγιο"
+msgstr[1] "Ημερολόγιο"
+
+#, fuzzy
+msgid "This Week"
+msgstr "Αυτός ο φάκελος"
+
+msgid "Completed ({n})"
+msgstr ""
+
+#, fuzzy
+msgid "Add to {list}"
+msgstr "Προσθήκη ψευδωνύμου"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+
+#, fuzzy
+msgid "No Task Lists"
+msgstr "Λίστα εργασιών"
+
+#, fuzzy
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"Η σύνδεση Google και Microsoft 365 γίνεται μέσω των Διαδικτυακών λογαριασμών "
+"GNOME. Προσθέστε εκεί τον λογαριασμό με ενεργές τις Επαφές και θα εμφανιστεί "
+"εδώ."
+
+msgid "Every Task List Hidden"
+msgstr ""
+
+#, fuzzy
+msgid "No Tasks"
+msgstr "Νέα εργασία"
+
+#, fuzzy
+msgid "Delete “{task}”?"
+msgstr "Διαγραφή του «{name}»;"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] ""
+msgstr[1] ""
+
+#, fuzzy
 msgid "Show or hide favorites"
 msgstr "Εμφάνιση ή απόκρυψη φίλτρων"
 
@@ -9006,15 +9736,196 @@ msgstr "Επεξεργασία έξυπνου φακέλου…"
 msgid "Delete Smart Folder…"
 msgstr "Διαγραφή έξυπνου φακέλου…"
 
+#, fuzzy
+msgid "Downloads"
+msgstr "Λήψη"
+
+msgid "Music"
+msgstr ""
+
+msgid "Videos"
+msgstr ""
+
+#, fuzzy
+msgid "Projects"
+msgstr "Έργο"
+
+#, fuzzy
+msgid "Envelope"
+msgstr "Φάκελος, λευκός"
+
+#, fuzzy
+msgid "Paper plane"
+msgstr "Απλό κείμενο"
+
+msgid "Paperclip"
+msgstr ""
+
+#, fuzzy
+msgid "Important"
+msgstr "Σπουδαιότητα"
+
+msgid "Bookmark"
+msgstr ""
+
+#, fuzzy
+msgid "Conversation"
+msgstr "Συζητήσεις"
+
+#. People and places.
+#, fuzzy
+msgid "Person"
+msgstr "Προσωπικό"
+
+msgid "People"
+msgstr ""
+
+msgid "Heart"
+msgstr ""
+
+msgid "Smile"
+msgstr ""
+
+msgid "Network"
+msgstr ""
+
+msgid "Globe"
+msgstr ""
+
+msgid "Airplane"
+msgstr ""
+
+msgid "Travel"
+msgstr ""
+
+msgid "Food"
+msgstr ""
+
+#, fuzzy
+msgid "Nature"
+msgstr "Υπογραφή"
+
+msgid "Activities"
+msgstr ""
+
+msgid "Games"
+msgstr ""
+
+msgid "Bell"
+msgstr ""
+
+#. Work and things.
+#, fuzzy
+msgid "Document"
+msgstr "Έγγραφα"
+
+msgid "Spreadsheet"
+msgstr ""
+
+#, fuzzy
+msgid "Presentation"
+msgstr "προορισμός"
+
+msgid "Pencil"
+msgstr ""
+
+msgid "Book"
+msgstr ""
+
+#, fuzzy
+msgid "Certificate"
+msgstr "Ειδοποιήσεις"
+
+msgid "Package"
+msgstr ""
+
+#, fuzzy
+msgid "Printer"
+msgstr "Εκτύπωση"
+
+#, fuzzy
+msgid "Code"
+msgstr "Αντιγραφή διεύθυνσης"
+
+msgid "Terminal"
+msgstr ""
+
+msgid "Engineering"
+msgstr ""
+
+msgid "Science"
+msgstr ""
+
+msgid "Puzzle"
+msgstr ""
+
+#, fuzzy
+msgid "Light bulb"
+msgstr "Φωτεινό"
+
+#, fuzzy
+msgid "Computer"
+msgstr "Σύνταξη"
+
+msgid "Camera"
+msgstr ""
+
+msgid "Picture"
+msgstr "Εικόνα"
+
+msgid "Music note"
+msgstr ""
+
+msgid "Cloud"
+msgstr ""
+
+#, fuzzy
+msgid "Sun"
+msgstr "Ήχος"
+
+msgid "Moon"
+msgstr ""
+
+#. Signs.
+#, fuzzy
+msgid "Shield"
+msgstr "Πεδία"
+
+msgid "Lock"
+msgstr ""
+
+msgid "Key"
+msgstr "Κλειδί"
+
+#, fuzzy
+msgid "Verified"
+msgstr "Αποστολέας επαληθευμένος"
+
+#, fuzzy
+msgid "Check mark"
+msgstr "Ελεγκτής"
+
+#, fuzzy
+msgid "Information"
+msgstr "Πρόσκληση"
+
+msgid "Warning"
+msgstr ""
+
+#, fuzzy
+msgid "Question"
+msgstr "Δεν υπάρχουν προτάσεις"
+
+#, fuzzy
+msgid "Symbols"
+msgstr "Συμβολικό"
+
 msgid ""
 "Uses a translation service under your own key. A message’s text is sent only "
 "when you translate it."
 msgstr ""
 "Χρησιμοποιεί υπηρεσία μετάφρασης με δικό σας κλειδί. Το κείμενο ενός "
 "μηνύματος αποστέλλεται μόνο όταν ζητάτε μετάφραση."
-
-msgid "Key"
-msgstr "Κλειδί"
 
 msgid "Region (empty for a global resource)"
 msgstr "Περιοχή (κενό για καθολικό πόρο)"
@@ -9280,12 +10191,9 @@ msgstr "δεν είναι μήνυμα Outlook"
 msgid "The draft could not be decrypted."
 msgstr "Δεν ήταν δυνατό το άνοιγμα του αρχείου"
 
-msgid "no OpenPGP key for {addr}"
-msgstr "δεν υπάρχει κλειδί OpenPGP για τη διεύθυνση {addr}"
-
 #, fuzzy
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 "δεν υπάρχει δικό σας κλειδί OpenPGP για τη διεύθυνση {addr}· δημιουργήστε "
 "ένα στις Ρυθμίσεις, OpenPGP"
@@ -9384,10 +10292,23 @@ msgstr "Αφαίρεση του συνημμένου…"
 msgid "Could not remove the attachment: {e}"
 msgstr "Δεν ήταν δυνατή η αφαίρεση του συνημμένου: {e}"
 
+#. Signed in through Hylki's own Microsoft app (#329) rather
+#. than GNOME Online Accounts: it is Hylki's sign-in to renew.
 msgid ""
-"Microsoft did not accept the saved sign-in for {email}. Open Hylki’s "
-"Settings → Mail Accounts and sign in to it again."
+"Microsoft did not accept the saved sign-in for {email} ({reason}). Open "
+"Hylki’s Settings → Mail Accounts and sign in to it again."
 msgstr ""
+
+#. Nothing wrong with the sign-in: the network or the keyring
+#. was not ready, at login most often (#790). The bar clears
+#. at the next sync that gets through.
+#, fuzzy
+msgid ""
+"Could not renew the sign-in for {email} ({reason}). Hylki tries again at the "
+"next sync."
+msgstr ""
+"Δεν ήταν δυνατή η ανάγνωση του κωδικού πρόσβασης για το {email} από την "
+"κλειδοθήκη ({e}). Το Hylki θα προσπαθήσει ξανά στην επόμενη σύνδεση."
 
 msgid "The attachment is no longer in the message on the server"
 msgstr "Το συνημμένο δεν υπάρχει πλέον στο μήνυμα στον διακομιστή"
@@ -9693,6 +10614,17 @@ msgstr ""
 msgid "Message sent, but saving to Sent failed: {e}"
 msgstr "Το μήνυμα στάλθηκε, αλλά η αποθήκευση στα Απεσταλμένα απέτυχε: {e}"
 
+#, fuzzy
+msgid ""
+"This server does not store tags, so they are kept on this computer only."
+msgstr ""
+"Αυτός ο διακομιστής δεν αποθηκεύει ετικέτες, επομένως το Hylki τις διατηρεί "
+"μόνο σε αυτόν τον υπολογιστή"
+
+#, fuzzy
+msgid "Could not tag messages: {e}"
+msgstr "Δεν ήταν δυνατή η προσθήκη ετικέτας στο μήνυμα: {e}"
+
 msgid "Could not update message: {e}"
 msgstr "Δεν ήταν δυνατή η ενημέρωση του μηνύματος: {e}"
 
@@ -9702,13 +10634,6 @@ msgstr "Δεν ήταν δυνατή η ενημέρωση του μηνύματ
 
 msgid "Could not change the star: {e}"
 msgstr "Δεν ήταν δυνατή η αλλαγή του αστεριού: {e}"
-
-#, fuzzy
-msgid ""
-"This server does not store tags, so they are kept on this computer only."
-msgstr ""
-"Αυτός ο διακομιστής δεν αποθηκεύει ετικέτες, επομένως το Hylki τις διατηρεί "
-"μόνο σε αυτόν τον υπολογιστή"
 
 msgid "Could not tag message: {e}"
 msgstr "Δεν ήταν δυνατή η προσθήκη ετικέτας στο μήνυμα: {e}"
@@ -10041,7 +10966,8 @@ msgid "Run every filter over the mail already in your inboxes"
 msgstr ""
 "Εφαρμογή κάθε κανόνα στην αλληλογραφία που βρίσκεται ήδη στα εισερχόμενά σας"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
+#, fuzzy
+msgid "Keys are managed under Encryption in the sidebar."
 msgstr ""
 "Η διαχείριση των κλειδιών γίνεται στην ενότητα OpenPGP της πλευρικής στήλης."
 
@@ -10051,6 +10977,10 @@ msgstr ""
 
 msgid "Sign messages by default"
 msgstr "Υπογραφή μηνυμάτων από προεπιλογή"
+
+#, fuzzy
+msgid "Encrypt when every recipient has a key"
+msgstr "Κρυπτογράφηση με OpenPGP για το κλειδί κάθε παραλήπτη"
 
 msgid "Hide the subject of encrypted mail"
 msgstr "Απόκρυψη του θέματος κρυπτογραφημένων μηνυμάτων"
@@ -10073,11 +11003,10 @@ msgstr "Ανάπτυξη συζητήσεων από προεπιλογή"
 msgid "Mail to people who ask for the same is encrypted."
 msgstr ""
 
-msgid "S/MIME"
+#, fuzzy
+msgid "Certificates are listed under Encryption in the sidebar."
 msgstr ""
-
-msgid "Certificates are managed with gpgsm."
-msgstr ""
+"Η διαχείριση των κλειδιών γίνεται στην ενότητα OpenPGP της πλευρικής στήλης."
 
 #, fuzzy
 msgid "The Send menu turns it off for one message."
@@ -10204,9 +11133,6 @@ msgstr "Ο κύκλος εμφανίζει"
 
 msgid "Initials or emoji"
 msgstr "Αρχικά ή emoji"
-
-msgid "Picture"
-msgstr "Εικόνα"
 
 msgid "Emoji"
 msgstr "Emoji"
@@ -10457,6 +11383,13 @@ msgstr ""
 "διαθέσιμος σε αυτό το σύστημα."
 
 #, fuzzy
+msgid "Kept on this computer"
+msgstr "Φάκελοι σε αυτόν τον υπολογιστή"
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+
+#, fuzzy
 msgid "Add Account"
 msgstr "Προσθήκη λογαριασμού"
 
@@ -10513,6 +11446,10 @@ msgstr "Το μήνυμα δεν έχει φορτωθεί ακόμη."
 
 #, fuzzy
 msgid "Show its calendars"
+msgstr "Ημερολόγιο"
+
+#, fuzzy
+msgid "Show its calendars and task lists"
 msgstr "Ημερολόγιο"
 
 #, fuzzy
@@ -10679,9 +11616,6 @@ msgstr ""
 
 msgid "Line above the quoted message"
 msgstr "Γραμμή πάνω από το παρατιθέμενο μήνυμα"
-
-msgid "Restore Default"
-msgstr "Επαναφορά προεπιλογής"
 
 msgid "Send new messages from"
 msgstr "Αποστολή νέων μηνυμάτων από"
@@ -10944,6 +11878,9 @@ msgid "Swaps the single-key shortcuts for Gmail equivalents."
 msgstr ""
 "Αντικαθιστά τις συντομεύσεις ενός πλήκτρου με τις αντίστοιχες του Gmail."
 
+msgid "Give an action another single key."
+msgstr ""
+
 msgid "Status bar"
 msgstr "Γραμμή κατάστασης"
 
@@ -10952,6 +11889,13 @@ msgstr "Λειτουργία κονσόλας"
 
 msgid "Shows a console in the status bar."
 msgstr "Εμφανίζει κονσόλα στη γραμμή κατάστασης."
+
+#, fuzzy
+msgid "Check for updates"
+msgstr "Έλεγχος για νέα μηνύματα"
+
+msgid "Asks the server this copy was installed from, once a day."
+msgstr ""
 
 msgid "For bug reports. Addresses are cut to their domain for privacy."
 msgstr ""
@@ -11017,9 +11961,6 @@ msgstr "Σύνδεσμοι"
 
 msgid "Open links in"
 msgstr "Άνοιγμα συνδέσμων σε"
-
-msgid "Update"
-msgstr "Ενημέρωση"
 
 msgid "Install"
 msgstr "Εγκατάσταση"
@@ -11190,6 +12131,60 @@ msgid "Hyprlab"
 msgstr "Hyprlab"
 
 #, fuzzy
+#~ msgid "Plain Emoji"
+#~ msgstr "Emoji"
+
+#, fuzzy
+#~ msgid "In one color, like the other icons."
+#~ msgstr "Συμπερίληψη άλλων φακέλων"
+
+#, fuzzy
+#~ msgid "This emoji has no plain version."
+#~ msgstr "Αυτός ο λογαριασμός δεν επιτρέπει φακέλους στο ανώτατο επίπεδο."
+
+#~ msgid "This list"
+#~ msgstr "Αυτή η λίστα"
+
+#~ msgid ""
+#~ "Move down or up the list without opening; while reading, open the next or "
+#~ "previous conversation"
+#~ msgstr ""
+#~ "Μετακίνηση προς τα πάνω ή κάτω στη λίστα χωρίς άνοιγμα· κατά την "
+#~ "ανάγνωση, άνοιγμα της επόμενης ή προηγούμενης συνομιλίας"
+
+#~ msgid "Next or previous message in the conversation"
+#~ msgstr "Επόμενο ή προηγούμενο μήνυμα στη συνομιλία"
+
+#, fuzzy
+#~ msgid ""
+#~ "Evolution Data Server keeps it. Its switch under On This Computer in "
+#~ "Settings leaves it out here instead."
+#~ msgstr ""
+#~ "Ο Evolution Data Server, ο οποίος διαχειρίζεται τους καταλόγους, δεν "
+#~ "είναι διαθέσιμος σε αυτό το σύστημα."
+
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "Το κλειδί σας υπογράφει όσα στέλνετε και ανοίγει όσα είναι "
+#~ "κρυπτογραφημένα για εσάς. Μοιραστείτε το δημόσιο μέρος του με όσους σας "
+#~ "γράφουν."
+
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr ""
+#~ "Κλειδιά για κρυπτογράφηση και επαλήθευση υπογραφών. Ελέγξτε το αποτύπωμα "
+#~ "με τον κάτοχό τους πριν τα εμπιστευτείτε."
+
+#, fuzzy
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "{n} μη αναγνωσμένο μήνυμα"
+#~ msgstr[1] "{n} μη αναγνωσμένα μηνύματα"
+
+#, fuzzy
 #~ msgid ""
 #~ "Off, the + above the message list starts one. Toggle with Ctrl+Shift+B or "
 #~ "the main menu."
@@ -11200,10 +12195,6 @@ msgstr "Hyprlab"
 #, fuzzy
 #~ msgid "Copying the code…"
 #~ msgstr "Έλεγχος σύνδεσης…"
-
-#, fuzzy
-#~ msgid "Prefer plain text"
-#~ msgstr "Απλό κείμενο"
 
 #, fuzzy
 #~ msgid "Copy every message to a folder"
@@ -11376,9 +12367,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Preview it as a PDF first"
 #~ msgstr "Προεπισκόπηση πρώτα ως PDF"
-
-#~ msgid "Print"
-#~ msgstr "Εκτύπωση"
 
 #~ msgid "Show or Hide the Sidebar"
 #~ msgstr "Εμφάνιση ή απόκρυψη της πλευρικής στήλης"
@@ -11747,9 +12735,6 @@ msgstr "Hyprlab"
 #~ msgid "Add sender to Contacts"
 #~ msgstr "Προσθήκη αποστολέα στις Επαφές"
 
-#~ msgid "Mark as unread"
-#~ msgstr "Σήμανση ως μη αναγνωσμένο"
-
 #~ msgid "Remove star"
 #~ msgstr "Αφαίρεση αστεριού"
 
@@ -11773,9 +12758,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Archive this message"
 #~ msgstr "Αρχειοθέτηση αυτού του μηνύματος"
-
-#~ msgid "Show remote content"
-#~ msgstr "Εμφάνιση απομακρυσμένου περιεχομένου"
 
 #~ msgid "Block remote content"
 #~ msgstr "Αποκλεισμός απομακρυσμένου περιεχομένου"
@@ -13142,12 +14124,6 @@ msgstr "Hyprlab"
 #~ msgid "Sort messages"
 #~ msgstr "Ταξινόμηση μηνυμάτων"
 
-#~ msgid "Mark the conversation as unread"
-#~ msgstr "Σήμανση της συνομιλίας ως μη αναγνωσμένης"
-
-#~ msgid "Mark as unread from this message on"
-#~ msgstr "Σήμανση ως μη αναγνωσμένων από αυτό το μήνυμα και μετά"
-
 #~ msgid ""
 #~ "The sender's organization labeled this message, without saying the "
 #~ "label's name. Hylki shows the label but does not apply its rules."
@@ -13255,9 +14231,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Hylki icon"
 #~ msgstr "Εικονίδιο Hylki"
-
-#~ msgid "Envelope, white"
-#~ msgstr "Φάκελος, λευκός"
 
 #~ msgid "Envelope, black"
 #~ msgstr "Φάκελος, μαύρος"
