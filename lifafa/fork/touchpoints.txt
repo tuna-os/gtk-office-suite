@@ -147,6 +147,7 @@ src/contacts/graph_directory.rs
 src/contacts/group_tests.rs
 src/desktop.rs
 src/desktop/nautilus_ext.rs
+src/mail.rs
 src/mail/flowed.rs
 src/mail/markdown/dom.rs
 src/mail/outlook_msg.rs

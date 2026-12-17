@@ -8,7 +8,7 @@
 //!
 //! Out of scope here, each with its own error: encrypted PDFs,
 //! cross-reference streams, a PDF that already has an `/AcroForm`.
-#![allow(dead_code)] // used by the reply flow in a later slice
+#![cfg_attr(not(test), expect(dead_code, reason = "used by the reply flow in a later slice"))]
 
 use std::collections::HashMap;
 
