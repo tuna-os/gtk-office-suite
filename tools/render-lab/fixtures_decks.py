@@ -597,6 +597,44 @@ def decks(img):
             r.font.size, r.font.name = Pt(20), "Arial"
     save(p, "autofit-search", "Twelve boxes 80 to 135pt tall, five 20pt lines each, shrunk to fit: 15, 13, 14, 14, 17, 16 / 19, 18, 19, 19, 20, 20pt")
 
+    # Deep shrink-to-fit (#1401): slide 12 of a real deck has two side by
+    # side normAutofit boxes of long paragraphs stored at fontScale 47.5%,
+    # lines 20% closer. Heading lines are bold; the rest are 18pt prose.
+    sentences = (
+        "A committee works best when its members know what they are asked to decide and how their advice will be used.",
+        "Early in the pilot, the group met every month to review requests, share what it had learned and agree on next steps.",
+        "Members reported that clear notes and a steady schedule made it much easier to follow up on each open question.",
+        "Over six months the team gathered comments from staff, compared them with earlier results and wrote a short summary.",
+        "Most people said the process felt fair, although a few asked for more time to read the material before each meeting.",
+        "Based on this experience the group proposes to keep the same structure and to extend it to more regional offices.",
+    )
+
+    def long_para(k):
+        return " ".join(sentences[(k + j) % len(sentences)] for j in range(4))
+
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for col, x in enumerate((36, 36 + 408 + 36)):
+        tf = s.shapes.add_textbox(Pt(x), Pt(36), Pt(408), Pt(307)).text_frame
+        tf.word_wrap = True
+        body = tf._txBody.bodyPr
+        for child in list(body):
+            body.remove(child)
+        fit = etree.SubElement(body, qn("a:normAutofit"))
+        fit.set("fontScale", "47500")
+        fit.set("lnSpcReduction", "20000")
+        n_paras = 8 if col == 0 else 5
+        for n in range(n_paras):
+            para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+            r = para.add_run()
+            if n % 2 == 0:
+                r.text = f"Heading {col * 4 + n // 2 + 1}"
+                r.font.bold = True
+            else:
+                r.text = long_para(n + col)
+            r.font.size, r.font.name = Pt(18), "Arial"
+    save(p, "autofit-deep", "Two side-by-side boxes of long paragraphs shrunk to fit at about 47.5% with lines 20% closer; every line visible, none cut off at the bottom")
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(5), Inches(2.5), Inches(3), Inches(2))
