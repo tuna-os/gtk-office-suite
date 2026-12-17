@@ -40,7 +40,7 @@ mod imp {
         /// The widget currently displayed in this panel.
         #[property(get, nullable)]
         widget: BoundObject<RoomWidget>,
-        /// Ephemeral WebKit network session shared across widgets opened in
+        /// Ephemeral `WebKit` network session shared across widgets opened in
         /// this panel, keeping widget storage isolated from the system browser.
         network_session: OnceCell<webkit6::NetworkSession>,
         /// Active `WebKitWebView`, created on open and destroyed on close.
@@ -89,13 +89,13 @@ mod imp {
                 .is_none_or(|widget| widget.wait_for_iframe_load())
         }
 
-        /// Get or initialize the isolated ephemeral WebKit network session.
+        /// Get or initialize the isolated ephemeral `WebKit` network session.
         fn network_session(&self) -> &webkit6::NetworkSession {
             self.network_session
                 .get_or_init(webkit6::NetworkSession::new_ephemeral)
         }
 
-        /// Build a hardened WebKitGTK webview wired to this panel's state.
+        /// Build a hardened `WebKitGTK` webview wired to this panel's state.
         fn create_web_view(&self) -> webkit6::WebView {
             let settings = webkit6::Settings::new();
             settings.set_enable_javascript(true);
@@ -173,7 +173,7 @@ mod imp {
             web_view
         }
 
-        /// Handle WebKit load lifecycle events, respecting `waitForIframeLoad`.
+        /// Handle `WebKit` load lifecycle events, respecting `waitForIframeLoad`.
         fn handle_load_changed(&self, event: webkit6::LoadEvent) {
             match event {
                 webkit6::LoadEvent::Started => {
@@ -197,7 +197,7 @@ mod imp {
             }
         }
 
-        /// Handle WebKit load errors for the main widget resource.
+        /// Handle `WebKit` load errors for the main widget resource.
         fn handle_load_failed(
             &self,
             view: &webkit6::WebView,
@@ -434,7 +434,7 @@ mod imp {
 }
 
 glib::wrapper! {
-    /// A panel rendering an active Matrix room widget inside a WebKitGTK webview.
+    /// A panel rendering an active Matrix room widget inside a `WebKitGTK` webview.
     pub struct WidgetPanel(ObjectSubclass<imp::WidgetPanel>)
         @extends gtk::Widget, adw::Bin,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;

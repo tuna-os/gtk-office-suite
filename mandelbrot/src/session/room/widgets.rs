@@ -280,7 +280,7 @@ pub(crate) fn substitute_widget_url(
     );
 
     let mut ordered_vars: Vec<(&str, String)> = vars.into_iter().collect();
-    ordered_vars.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    ordered_vars.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
 
     let mut substituted = String::with_capacity(raw_url.len());
     let mut rest = raw_url;
@@ -493,8 +493,10 @@ impl RoomWidget {
         let client_language = glib::language_names()
             .into_iter()
             .find(|lang| lang.as_str() != "C" && lang.as_str() != "POSIX")
-            .map(|lang| posix_locale_to_bcp47(lang.as_str()))
-            .unwrap_or_else(|| "en".to_owned());
+            .map_or_else(
+                || "en".to_owned(),
+                |lang| posix_locale_to_bcp47(lang.as_str()),
+            );
 
         let ctx = WidgetTemplateContext {
             widget_id: self.id(),
