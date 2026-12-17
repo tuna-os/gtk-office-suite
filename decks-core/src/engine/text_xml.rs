@@ -236,6 +236,8 @@ struct BodyProps {
     /// `numCol` and `spcCol` (EMU), when stated.
     num_col: Option<u8>,
     spc_col: Option<f64>,
+    /// `wrap`: `Some(true)` for "none", `Some(false)` for "square".
+    no_wrap: Option<bool>,
 }
 
 impl BodyProps {
@@ -258,9 +260,13 @@ impl BodyProps {
             },
             num_col: b.attr("numCol").and_then(|v| v.parse::<u8>().ok()).map(|n| n.clamp(1, 16)),
             spc_col: num("spcCol"),
+            no_wrap: b.attr("wrap").map(|w| w == "none"),
         }
     }
     fn over(&mut self, top: &BodyProps) {
+        if top.no_wrap.is_some() {
+            self.no_wrap = top.no_wrap;
+        }
         if top.num_col.is_some() {
             self.num_col = top.num_col;
         }
@@ -391,6 +397,7 @@ pub(crate) struct SpText {
     pub insets: Option<Insets>,
     pub columns: Option<super::text_body::Columns>,
     pub autofit: Option<Autofit>,
+    pub no_wrap: bool,
 }
 
 impl SpText {
@@ -409,6 +416,7 @@ impl SpText {
             frame: None,
             // The slide's scale stamps this (SlideScale::text_body).
             text_factor: Default::default(),
+            no_wrap: self.no_wrap,
         }
     }
 }
@@ -505,6 +513,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
             (!ins.is_drawingml()).then_some(ins)
         },
         columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
+        no_wrap: body.no_wrap.unwrap_or(false),
         ..SpText::default()
     };
     let Some(tx) = tx else { return out };

@@ -328,6 +328,7 @@ fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(f64) -> f6
     layout.set_line_spacing(0.0);
     // A copy: Pango keeps its lines when handed the list it already has.
     let attrs = layout.attributes().and_then(|a| a.copy()).unwrap_or_default();
+    let seams = justified_seams(layout, &lines);
     let mut below = lines[0].3;
     let mut total = 0.0;
     for (n, &(start, end, ascent, descent)) in lines.iter().enumerate().skip(1) {
@@ -337,12 +338,50 @@ fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(f64) -> f6
         let line_h = 2.0 * (gap - below) - ascent + descent;
         below = (line_h - ascent + descent) / 2.0;
         let mut attr = pango::AttrInt::new_line_height_absolute((line_h * f64::from(pango::SCALE)).round() as i32);
-        attr.set_start_index(start);
-        attr.set_end_index(end);
+        attr.set_start_index(seams[n].map_or(start, |(_, after)| after));
+        attr.set_end_index(seams.get(n + 1).copied().flatten().map_or(end, |(before, _)| before));
         attrs.insert(attr);
+        if let Some((before, after)) = seams[n] {
+            // One unit tall: a thin strip at the middle of its font's box,
+            // inside both lines' extents, so it moves neither.
+            let mut seam = pango::AttrInt::new_line_height_absolute(1);
+            seam.set_start_index(before);
+            seam.set_end_index(after);
+            attrs.insert(seam);
+        }
     }
     layout.set_attributes(Some(&attrs));
     total
+}
+
+/// Where a justified paragraph's line-height attributes meet around each
+/// break after its first line (`lines` by byte range): from the end of the
+/// line before's text, before its trailing space, to after the next line's
+/// first character; None where a break is not after a space, or the line
+/// after it is no more than that character.
+///
+/// Pango 1.52 justifies a line that breaks where its attributes change as
+/// if its trailing space still took room: the line it measured when it
+/// broke there still counts the space it then drops. Each line ended one
+/// space short of the right margin, and the future delivery deck's
+/// justified overview read ragged by 4 pt against Impress's (#1392).
+fn justified_seams(layout: &pango::Layout, lines: &[(u32, u32, f64, f64)]) -> Vec<Option<(u32, u32)>> {
+    let mut seams = vec![None; lines.len()];
+    if !layout.is_justify() {
+        return seams;
+    }
+    let text = layout.text();
+    let text = text.as_str();
+    let slice = |a: u32, b: u32| text.get(a as usize..b as usize).unwrap_or("");
+    for n in 1..lines.len() {
+        let (before, (start, end)) = (slice(lines[n - 1].0, lines[n - 1].1), (lines[n].0, lines[n].1));
+        let space = before.len() - before.trim_end().len();
+        let first = slice(start, end).chars().next().map_or(0, char::len_utf8);
+        if space > 0 && first > 0 && slice(start, end).trim_end().len() > first {
+            seams[n] = Some((start - space as u32, start + first as u32));
+        }
+    }
+    seams
 }
 
 /// `runs` sized so that a shrunk box's `font_k` draws each at the whole
@@ -367,6 +406,17 @@ fn round_run_sizes(runs: &[Run], font_k: f64, k: f64) -> Vec<Run> {
         .collect()
 }
 
+/// `st` with its end mark sized as a shrunk box draws it: an empty
+/// paragraph's line takes the box's font scale as its runs do, rounded to
+/// the nearest point (editeng's `SeekCursor` for the empty line).
+fn round_end_mark(mut st: decks_core::engine::ParaStyle, fit: Option<Autofit>, k: f64) -> decks_core::engine::ParaStyle {
+    if let (Some(a), Some(end)) = (fit.filter(|a| a.font_scale < 1.0), st.end_run.as_mut()) {
+        let mark = [Run { text: String::new(), style: end.clone() }];
+        *end = round_run_sizes(&mark, a.font_scale, k)[0].style.clone();
+    }
+    st
+}
+
 /// A paragraph's height as `place_inner` counts it (`h` in whole pixels,
 /// its first line `first_h`), unrounded, as Impress measures. Whole pixels
 /// per line put a box that just holds its lines over at a small zoom and
@@ -377,6 +427,24 @@ fn unrounded_height(layout: &pango::Layout, first_h: f64, h: f64) -> f64 {
         let first = l.extents().1.height() as f64 / pango::SCALE as f64;
         first_h + layout.size().1 as f64 / pango::SCALE as f64 - first
     })
+}
+
+/// Widen `layout` from the box's `width` to its longest line, for a box that
+/// does not wrap (`wrap="none"`): its lines end only where the text does.
+/// A line longer than the box runs out of it as Impress grows such a box,
+/// from its left edge, both sides of its centre or its right edge, as the
+/// paragraph is aligned. Returns how far left of the box the layout starts.
+fn unwrap(layout: &pango::Layout, width: f64, align: ParaAlign) -> f64 {
+    layout.set_width(-1);
+    let natural = layout.size().0 as f64 / pango::SCALE as f64;
+    let overhang = (natural - width).max(0.0);
+    layout.set_width(((width + overhang) * pango::SCALE as f64).ceil() as i32 + 1);
+    overhang
+        * match align {
+            ParaAlign::Center => 0.5,
+            ParaAlign::Right => 1.0,
+            ParaAlign::Left | ParaAlign::Justify => 0.0,
+        }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -409,7 +477,7 @@ fn place_inner(
         paragraphs(runs)
     };
     let lead = paragraph_lead_styles(runs);
-    let styles: Vec<_> = (0..paras.len()).map(|i| body.para(i)).collect();
+    let styles: Vec<_> = (0..paras.len()).map(|i| round_end_mark(body.para(i), fit, body.text_factor.get())).collect();
     let empty: Vec<bool> = paras.iter().map(|p| p.iter().all(|r| r.text.trim().is_empty())).collect();
     let marks = markers(&styles, &empty);
 
@@ -480,6 +548,7 @@ fn place_inner(
         } else {
             set_styled_text(&layout, &para_text, para, text_scale);
         }
+        let overhang = if body.no_wrap { unwrap(&layout, g.text_width, st.align) } else { 0.0 };
         let line_h = layout
             .line_readonly(0)
             .map(|line| line.pixel_extents().1.height() as f64)
@@ -497,18 +566,25 @@ fn place_inner(
         });
         let size_px = first_line_size_px(para, first_line, st.end_run.as_ref(), lead.get(i).and_then(|r| r.as_ref()), desc, text_scale);
         let ascent = layout.baseline() as f64 / pango::SCALE as f64;
+        // An empty paragraph keeps its own line spacing whole in a shrunk
+        // box: Impress lays its line out apart from the others
+        // (`CreateAndInsertEmptyLine`), with the paragraph's proportional
+        // or fixed spacing and not the box's spacing scale, so a blank
+        // line in a box at 80% stands a fifth of a line taller than the
+        // text around it closes (#3010).
+        let (line_k, line_reduction) = if para_text.is_empty() { (1.0, 0.0) } else { (spacing_k, fit.map_or(0.0, |a| a.line_reduction)) };
         let exact = matches!(st.line_spacing, Some(decks_core::engine::Spacing::Units(_)));
         let (top, first_h) = if exact || line_h <= 0.0 || size_px <= 0.0 {
             let units = match st.line_spacing {
-                Some(decks_core::engine::Spacing::Units(u)) => Some(u * scale * spacing_k),
+                Some(decks_core::engine::Spacing::Units(u)) => Some(u * scale * line_k),
                 _ => None,
             };
-            exact_line(&layout, units, (line_h, ascent, size_px), pitch, fit.map_or(0.0, |a| a.line_reduction))
+            exact_line(&layout, units, (line_h, ascent, size_px), pitch, line_reduction)
         } else {
             // The paragraph's own spacing (a:lnSpc 90% is 0.9 of single),
             // times a shrunk box's spacing scale, as Impress multiplies
             // them (90% in a box at 80% is 72%).
-            let fraction = (fraction.unwrap_or(1.0) * spacing_k).max(0.1);
+            let fraction = (fraction.unwrap_or(1.0) * line_k).max(0.1);
             // A single line, and its baseline's depth in it (`Pitch`).
             let slide = (SINGLE_LINE * size_px, size_px);
             let (single, single_base) = if pitch == Pitch::Slide { slide } else { font_line(&layout, size_px).unwrap_or((line_h, ascent)) };
@@ -531,8 +607,16 @@ fn place_inner(
         };
         // Space above the first paragraph is not drawn: the inset is the
         // box's top margin, as PowerPoint lays it out.
+        //
+        // A percentage (`spcPct`) is of the type's size, as LibreOffice
+        // imports it (20% of 36 pt is 7.2 pt, where 20% of its 43.2 pt line
+        // stood 1.4 pt further apart), and of its size before a shrunk box
+        // scales it: Impress makes it a distance at import and the box's
+        // spacing scale alone closes it, so a box shrunk to a quarter keeps
+        // that 7.2 pt at 90% where taking it of the shrunk line left 2 pt
+        // and drew 9 pt type where Impress fits 6 (#3010).
         if i > 0 {
-            let before = st.space_before.resolve(line_h / scale) * scale * spacing_k;
+            let before = st.space_before.resolve(size_px / font_k / scale) * scale * spacing_k;
             y += before;
         }
         // The marker takes the first run's font, size and colour unless it
@@ -586,12 +670,9 @@ fn place_inner(
             (tallest, column, y) = (tallest.max(y), column + 1, 0.0);
         }
         let col_x = column as f64 * (inner_w + gap);
-        let marker = marker.map(|mut m| {
-            m.x += col_x;
-            m
-        });
-        let after = st.space_after.resolve(line_h / scale) * scale * spacing_k;
-        placed.push(Placed { layout, marker, x: g.text_x + col_x, y: y + top });
+        let marker = marker.map(|m| Marker { x: m.x + col_x - overhang, ..m });
+        let after = st.space_after.resolve(size_px / font_k / scale) * scale * spacing_k;
+        placed.push(Placed { layout, marker, x: g.text_x + col_x - overhang, y: y + top });
         y += h + after;
     }
     let content_h = y.max(tallest);
@@ -1070,6 +1151,45 @@ mod tests {
         }
     }
 
+    /// A percentage of space before is of the type's size, not its line,
+    /// and of its size before a shrunk box scales it, as LibreOffice turns
+    /// it into a distance at import (#3010): 20% of 15 pt is 3 pt (4 px)
+    /// at full size and in a box drawn at 60%.
+    #[test]
+    fn a_percent_of_space_before_is_of_the_unshrunk_size() {
+        use decks_core::engine::Spacing;
+        let para = ParaStyle { space_before: Spacing::Lines(0.2), ..Default::default() };
+        let body = TextBody { paras: vec![para.clone(), para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let runs = vec![Run { text: "a\nb".into(), style: RunStyle { font_size_hp: Some(30), ..Default::default() } }];
+        let gap = |fit: Option<Autofit>| {
+            let (placed, _) = place_inner(&ctx(), "a\nb", &runs, &body, (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), fit, Pitch::Slide);
+            placed[1].y - placed[0].y
+        };
+        // A 20 px (15 pt) line 1.2 sizes tall, then 4 px.
+        assert!((gap(None) - 28.0).abs() < 0.01, "{}", gap(None));
+        // At 60% the line is 9 pt (12 px), 14.4 px tall; the 4 px stays.
+        let shrunk = gap(Some(Autofit { font_scale: 0.6, line_reduction: 0.0 }));
+        assert!((shrunk - 18.4).abs() < 0.01, "{shrunk}");
+    }
+
+    /// An empty paragraph keeps its line whole in a box whose spacing is
+    /// closed: Impress lays the empty line out with the paragraph's own
+    /// spacing and not the box's spacing scale (`CreateAndInsertEmptyLine`),
+    /// so from the first line to the third only the first closes (#3010).
+    #[test]
+    fn an_empty_paragraphs_line_is_not_closed_with_the_box() {
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let runs = vec![Run { text: "a\n\nb".into(), style: RunStyle { font_size_hp: Some(30), ..Default::default() } }];
+        let span = |reduction: f64| {
+            let fit = Some(Autofit { font_scale: 1.0, line_reduction: reduction });
+            let (placed, _) = place_inner(&ctx(), "a\n\nb", &runs, &body, (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), fit, Pitch::Slide);
+            placed[2].y - placed[0].y
+        };
+        // Two 24 px lines whole; at 80% the first line gives up 4.8 px and
+        // the empty one none.
+        assert!((span(0.0) - span(0.2) - 4.8).abs() < 0.01, "{} {}", span(0.0), span(0.2));
+    }
+
     #[test]
     fn a_stale_autofit_cache_is_recomputed_not_honoured() {
         let big = vec![Run { text: "a\nb".into(), style: RunStyle { font_size_hp: Some(48), ..Default::default() } }];
@@ -1109,6 +1229,32 @@ mod tests {
         assert_eq!(placed[1].layout.alignment(), pango::Alignment::Right);
         assert!(placed[1].y > placed[0].y);
         assert_eq!(placed[0].x, DEFAULT_INSET.0, "no insets stated: DrawingML's 0.1 inch");
+    }
+
+    /// A box that does not wrap (`wrap="none"`) keeps a line longer than
+    /// itself whole, and a centred one runs out of both sides alike: the
+    /// children's survey deck's "NATURAL ENVIRONMENT" label, a hair wider
+    /// than its box, stays on one line in Impress.
+    #[test]
+    fn a_box_that_does_not_wrap_keeps_a_long_line_whole() {
+        let zero = Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+        let text = "a line far longer than its box";
+        let centred = vec![ParaStyle { align: ParaAlign::Center, ..Default::default() }];
+        let wrapping = TextBody { paras: centred.clone(), insets: Some(zero), ..Default::default() };
+        let placed = place(&ctx(), text, &runs(text), &wrapping, (0.0, 0.0, 40.0, 200.0), 1.0, &desc());
+        assert!(placed[0].layout.line_count() > 1, "a wrapping box breaks it");
+
+        let body = TextBody { paras: centred, insets: Some(zero), no_wrap: true, ..Default::default() };
+        let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 40.0, 200.0), 1.0, &desc());
+        let layout = &placed[0].layout;
+        assert_eq!(layout.line_count(), 1);
+        let (ink, _) = layout.pixel_extents();
+        let (left, right) = (placed[0].x + ink.x() as f64, placed[0].x + (ink.x() + ink.width()) as f64);
+        assert!(right - left > 40.0, "{left}..{right}");
+        assert!(((0.0 - left) - (right - 40.0)).abs() <= 2.0, "centred on the box: {left}..{right}");
+
+        let short = place(&ctx(), "a", &runs("a"), &body, (0.0, 0.0, 40.0, 200.0), 1.0, &desc());
+        assert_eq!(short[0].x, 0.0, "a line that fits is aligned in the box as before");
     }
 
     /// A bullet with no margin to hang in (marL 0, a negative indent)
@@ -1335,6 +1481,40 @@ mod tests {
             assert!((baselines[2] - baselines[1] - 21.6).abs() < 0.5, "{family}: {baselines:?}");
             assert!((h - 0.9 * 1.2 * 80.0).abs() < 0.5, "{family}: {h}");
         }
+    }
+
+    /// A justified paragraph's wrapped lines run to the right margin, its
+    /// spaced lines after the first included: Pango justified a line that
+    /// broke where their line heights changed as if its dropped trailing
+    /// space still took room, and each ended a space short (#1392). The
+    /// lines keep the baselines they had.
+    #[test]
+    fn justified_lines_reach_the_margin_and_keep_their_baselines() {
+        use decks_core::engine::Spacing;
+        let text = "The Departmental Readiness and Deployment workstream encompasses multiple elements that will support the successful business transformation and deployment of the Dayforce solution across departments within the GC.";
+        let style = RunStyle { font_size_hp: Some(28), font_family: Some("Liberation Sans".into()), ..Default::default() };
+        let rs = vec![Run { text: text.into(), style }];
+        let place = |align: ParaAlign| {
+            let para = ParaStyle { align, line_spacing: Some(Spacing::Lines(0.9)), ..Default::default() };
+            let body = TextBody { paras: vec![para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+            place_inner(&ctx(), text, &rs, &body, (0.0, 0.0, 300.0, 400.0), 1.0, &desc(), None, Pitch::Slide).0.remove(0).layout
+        };
+        let (just, left) = (place(ParaAlign::Justify), place(ParaAlign::Left));
+        let lines = just.lines_readonly();
+        assert!(lines.len() >= 3, "wraps: {}", lines.len());
+        for line in &lines[..lines.len() - 1] {
+            let drawn: i32 = line.runs().iter().map(|r| r.glyph_string().width()).sum();
+            assert!((f64::from(drawn) / f64::from(pango::SCALE) - 300.0).abs() < 0.1, "a line {drawn} of 300 px");
+        }
+        let baselines = |l: &pango::Layout| {
+            let mut iter = l.iter();
+            let mut b = vec![iter.baseline()];
+            while iter.next_line() {
+                b.push(iter.baseline());
+            }
+            b
+        };
+        assert_eq!(baselines(&just), baselines(&left));
     }
 
     /// A shrunk box draws every run at the whole point of its file's type
