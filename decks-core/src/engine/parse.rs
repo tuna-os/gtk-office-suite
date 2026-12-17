@@ -924,7 +924,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                         ShapeKind::Freeform(paths)
                                     }
                                     None => {
-                                        let mut kind = ShapeKind::from_prst(&prst.unwrap_or_else(|| "rect".to_string()));
+                                        let mut kind = ShapeKind::adjusted(&prst.unwrap_or_else(|| "rect".to_string()), paint.adjust.clone());
                                         if let (ShapeKind::RoundRect { radius }, Some(adj)) = (&mut kind, paint.round_adj) {
                                             *radius = adj.clamp(0.0, 0.5);
                                         }
