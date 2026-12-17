@@ -569,6 +569,38 @@ impl Anchor {
     }
 }
 
+/// The most pieces one layout's underlines are cut into at tabs. Pango
+/// keeps an attribute for each piece, and its layout takes time that grows
+/// with the square of their count: a 5 KB .pptx whose one underlined run
+/// holds 32,000 tabs took 8.8 s to lay out once, against 0.07 s with the
+/// run underlined whole, and a box that shrinks to fit is laid out up to
+/// 31 times. At 1,024 pieces a layout takes about a hundredth of a second.
+pub const MAX_UNDERLINE_SPANS: usize = 1024;
+
+/// The byte ranges of an underlined run's `text` to underline: the text
+/// between its tabs, empty ranges left out, as Impress underlines no tab.
+/// `left` is how many ranges the layout may still take, and this run's are
+/// taken off it. A run with more ranges than are left is underlined whole,
+/// its tabs too, as every run was before tabs were left out (#3007); `left`
+/// then stays as it is, since one range costs no more than the run does.
+/// The count is the layout's and not the run's, so that a paragraph of
+/// many runs cannot add up what one run may not hold.
+pub fn underline_spans(text: &str, left: &mut usize) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices('\t').chain(std::iter::once((text.len(), ""))) {
+        if at > from {
+            if spans.len() == *left {
+                return vec![(0, text.len())];
+            }
+            spans.push((from, at));
+        }
+        from = at + 1;
+    }
+    *left -= spans.len();
+    spans
+}
+
 /// `runs` cut into paragraphs at every `'\n'`, the breaks themselves
 /// dropped. There is always at least one (possibly empty) paragraph, and
 /// `n` newlines make `n + 1` paragraphs, as `text.split('\n')` does.
@@ -976,5 +1008,50 @@ mod tests {
         }
         assert_eq!(Spacing::Lines(0.2).resolve(50.0), 10.0);
         assert_eq!(Spacing::Units(7.0).resolve(50.0), 7.0);
+    }
+
+    #[test]
+    fn a_runs_spans_between_tabs_leave_the_tabs_out() {
+        let spans = |text: &str| {
+            let mut left = MAX_UNDERLINE_SPANS;
+            underline_spans(text, &mut left)
+        };
+        assert_eq!(spans("UL\t"), [(0, 2)]);
+        assert_eq!(spans("A\tB"), [(0, 1), (2, 3)]);
+        assert_eq!(spans("\t\t"), []);
+        assert_eq!(spans(""), []);
+        assert_eq!(spans("a  b"), [(0, 4)], "spaces are underlined");
+    }
+
+    /// One layout's underlines are cut into a bounded count of pieces,
+    /// whatever the file holds: a run with more tabs than that is
+    /// underlined whole, and the runs before it count against the runs
+    /// after. Pango's layout slows with the square of the pieces, so a
+    /// 5 KB .pptx of one underlined run and 32,000 tabs took 8.8 s for each
+    /// layout of its box (#2999).
+    #[test]
+    fn a_layouts_underlines_are_cut_into_a_bounded_count_of_pieces() {
+        let many = "a\t".repeat(1_000_000);
+        let mut left = MAX_UNDERLINE_SPANS;
+        assert_eq!(underline_spans(&many, &mut left), [(0, many.len())]);
+        assert_eq!(left, MAX_UNDERLINE_SPANS, "a run underlined whole takes nothing off the count");
+
+        // The count is shared by the runs of one layout: each run here is
+        // small, and together they get no more pieces than one run would.
+        let mut pieces = 0;
+        for _ in 0..1_000 {
+            pieces += underline_spans("a\tb\tc\td\te\tf\tg\th", &mut left).len();
+        }
+        assert_eq!(pieces, MAX_UNDERLINE_SPANS + (1_000 - MAX_UNDERLINE_SPANS / 8), "eight to a run, then one");
+        assert_eq!(left, 0);
+        assert_eq!(underline_spans("a\tb", &mut left), [(0, 3)], "nothing is left: the run is underlined whole");
+
+        // A run that fits exactly is cut; one piece more is not.
+        let fits = "a\t".repeat(MAX_UNDERLINE_SPANS);
+        let mut left = MAX_UNDERLINE_SPANS;
+        assert_eq!(underline_spans(&fits, &mut left).len(), MAX_UNDERLINE_SPANS);
+        assert_eq!(left, 0);
+        let mut left = MAX_UNDERLINE_SPANS;
+        assert_eq!(underline_spans(&format!("{fits}a"), &mut left), [(0, fits.len() + 1)]);
     }
 }

@@ -1,0 +1,1 @@
+- Decks: a deck of a few kilobytes no longer hangs Decks through one underlined or linked run that holds many tabs. One layout cuts its underlines at tabs into 1,024 pieces at most, and a run past that count is underlined whole (#2999).
