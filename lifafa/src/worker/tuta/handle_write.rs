@@ -58,7 +58,6 @@ impl<E: Fn(WorkerEvent)> TutaWorker<E> {
                     &uids,
                     on,
                     self.cache.as_ref(),
-                    emit,
                 )
                 .await;
                 applied.len() == uids.len()
