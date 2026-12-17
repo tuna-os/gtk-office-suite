@@ -347,8 +347,11 @@ def app_argv(app, doc):
 # (#2829): scored as one continuous grid against Calc's first page it can
 # only be red, so it is compared page for page, which is what it tests.
 PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
-# #2765: real documents whose paged dump scored no worse in the trial; remove
-# an entry if the render comment shows it regressed.
+# #2765 first slice: tables/real-hmt-annual-report-and-accounts-core-tables-2025
+# and tables/real-insolvency-service-transactions-april-2026 were tried and
+# dropped after the CI render trial. Remove this entry if the render comment
+# shows it regressed, and widen the list only once Calc's print
+# row-height/column-split model is fixed.
 PAGED_DUMP |= {
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
 }
