@@ -1413,6 +1413,27 @@ def decks(img):
     fit.set("lnSpcReduction", "20000")
     save(p, "autofit", "Ten bullets shrunk to fit the body: 62.5% text, lines 20% closer")
 
+    # Reduction of the real annual-report deck's title offset (#1393): the
+    # master centres the title, the layout top-anchors its ctrTitle, and the
+    # slide shrinks the text with normAutofit. The anchor must come from the
+    # layout (nearest ancestor), not the master.
+    p = deck()
+    p.slide_master.placeholders[0].text_frame._bodyPr.set("anchor", "ctr")
+    s = p.slides.add_slide(p.slide_layouts[0])
+    for ph in p.slide_layouts[0].placeholders:
+        if ph.placeholder_format.type is not None and "TITLE" in str(ph.placeholder_format.type):
+            ph.text_frame._bodyPr.set("anchor", "t")
+            break
+    s.shapes.title.text = "Centre title"
+    s.shapes.title.text_frame.paragraphs[0].runs[0].font.size = Pt(48)
+    fit = etree.SubElement(s.shapes.title.text_frame._bodyPr, qn("a:normAutofit"))
+    fit.set("fontScale", "90000")
+    save(
+        p,
+        "ctrtitle-autofit-anchor",
+        "A 48pt centre title shrunk to 90%, top-anchored by its layout over a centred master: the text sits at the top of the box",
+    )
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     tb = s.shapes.add_textbox(Inches(1), Inches(1), Inches(8), Inches(3)).text_frame
