@@ -165,6 +165,7 @@ impl SlideScale {
     pub fn table(&self, table: &mut crate::engine::table::TableData) {
         table.cell_margins = Some((91440.0 * self.x, 45720.0 * self.y));
         let k = self.text_factor();
+        table.text_factor = self.text_body(super::super::text_body::TextBody::default()).text_factor;
         for cell in table.rows.iter_mut().flatten() {
             cell.runs = self.text_runs(&cell.runs);
             // An empty paragraph's end mark is sized as the runs are.

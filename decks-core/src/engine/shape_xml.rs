@@ -941,6 +941,7 @@ pub(crate) fn frame_tables(xml: &str, theme: &Theme, links: &std::collections::H
                     cell_margins: None,
                     style_id: style_id.filter(|_| style.is_some()),
                     file_bold: None,
+                    text_factor: Default::default(),
                 },
             })
         })

@@ -120,6 +120,11 @@ pub struct TableData {
     /// package doesn't define the style: its built-in look then applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_bold: Option<(bool, bool)>,
+    /// Model units per point of the type in the file the table was read
+    /// from, as a text box records it (`TextBody::text_factor`): its cells
+    /// break lines as Impress measures the file's sizes.
+    #[serde(skip)]
+    pub text_factor: super::text_body::FileTextFactor,
 }
 
 /// The default table style's GUID: "Medium Style 2 - Accent 1".
@@ -400,6 +405,7 @@ mod tests {
             cell_margins: None,
             style_id: None,
             file_bold: None,
+            text_factor: Default::default(),
         }
     }
 

@@ -406,6 +406,38 @@ fn round_run_sizes(runs: &[Run], font_k: f64, k: f64) -> Vec<Run> {
         .collect()
 }
 
+/// The size Impress measures type of `pt` points at when it breaks lines.
+/// It lays a slide's text out on a 600 dpi reference device, where the
+/// font's height, already in whole hundredths of a millimetre, is a whole
+/// number of pixels: 14 pt is 494 hundredths, 116.69 pixels, measured as
+/// 117 (14.04 pt). Measured against LibreOffice 24.2, a line of 14 pt Arial
+/// wraps unless its box is 0.29% wider than the line, 20 pt (167 pixels
+/// for 166.77) 0.2%; 12, 18 and 24 pt, whole pixels already, wrap only
+/// when they overrun, and 13, 16 and 28 pt, rounded down, fit 0.1% over.
+/// Drawn, the type keeps its own size.
+fn measured_pt(pt: f64) -> f64 {
+    let mm100 = (pt * 2540.0 / 72.0).round();
+    let px = (mm100 * 600.0 / 2540.0).round();
+    if px > 0.0 { px * 72.0 / 600.0 } else { pt }
+}
+
+/// How much wider than drawn Impress measures `para`'s type
+/// (`measured_pt`), its runs weighed by length: `font_k` is a shrunk box's
+/// scale and `k` model points per point of the file's type, the size
+/// Impress sees.
+fn measure_ratio(para: &[Run], font_k: f64, k: f64) -> f64 {
+    let (mut sum, mut chars) = (0.0, 0.0);
+    for r in para {
+        let (Some(pt), n) = (r.style.size_pt(), r.text.chars().count() as f64) else { continue };
+        let file_pt = pt / k * font_k;
+        if file_pt > 0.0 && n > 0.0 {
+            sum += measured_pt(file_pt) / file_pt * n;
+            chars += n;
+        }
+    }
+    if chars > 0.0 { sum / chars } else { 1.0 }
+}
+
 /// `st` with its end mark sized as a shrunk box draws it: an empty
 /// paragraph's line takes the box's font scale as its runs do, rounded to
 /// the nearest point (editeng's `SeekCursor` for the empty line).
@@ -508,7 +540,12 @@ fn place_inner(
         let g = st.geometry(inner_w, scale, marks[i].is_some());
         let layout = text_layout(cr);
         layout.set_font_description(Some(desc));
-        layout.set_width((g.text_width * pango::SCALE as f64) as i32);
+        // Impress breaks lines as its 600 dpi reference device measures the
+        // type, a little wider or narrower than it draws it: wrapping at the
+        // width that measure leaves breaks where Impress does. Pango
+        // stretches a justified line to that width, so those keep the box's.
+        let ratio = if matches!(st.align, ParaAlign::Justify) { 1.0 } else { measure_ratio(para, font_k, body.text_factor.get()) };
+        layout.set_width((g.text_width / ratio * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
         set_default_tabs(&layout, st.tab_interval_in(body.text_factor) * scale);
@@ -1481,6 +1518,29 @@ mod tests {
             assert!((baselines[2] - baselines[1] - 21.6).abs() < 0.5, "{family}: {baselines:?}");
             assert!((h - 0.9 * 1.2 * 80.0).abs() < 0.5, "{family}: {h}");
         }
+    }
+
+    /// A line breaks where Impress's 600 dpi measure breaks it
+    /// (`measured_pt`): in a box 0.15% wider than the line, 14 pt (measured
+    /// as 14.04) wraps its last word and 18 pt (150 pixels, exact) keeps
+    /// it, as LibreOffice 24.2 lays both out; 13 pt (measured as 12.96)
+    /// keeps it in a box 0.1% narrower than the line.
+    #[test]
+    fn a_line_breaks_where_impress_measures_it() {
+        let line = "enterprise deployment of this scale and magnitude requires a robust";
+        let text = format!("{line} next");
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let run = |t: &str, hp: u16| vec![Run { text: t.into(), style: RunStyle { font_size_hp: Some(hp), font_family: Some("Liberation Sans".into()), ..Default::default() } }];
+        let first_line = |hp: u16, slack: f64| {
+            let wide = place_inner(&ctx(), line, &run(line, hp), &body, (0.0, 0.0, 4000.0, 400.0), 1.0, &desc(), None, Pitch::Slide).0;
+            let w = f64::from(wide[0].layout.line_readonly(0).unwrap().extents().1.width()) / f64::from(pango::SCALE);
+            let placed = place_inner(&ctx(), &text, &run(&text, hp), &body, (0.0, 0.0, w * (1.0 + slack), 400.0), 1.0, &desc(), None, Pitch::Slide).0;
+            let l = placed[0].layout.line_readonly(0).unwrap();
+            text[..(l.start_index() + l.length()) as usize].trim_end().to_string()
+        };
+        assert!(!first_line(28, 0.0015).ends_with("robust"), "14 pt wraps");
+        assert!(first_line(36, 0.0015).ends_with("robust"), "18 pt fits");
+        assert!(first_line(26, -0.001).ends_with("robust"), "13 pt fits");
     }
 
     /// A justified paragraph's wrapped lines run to the right margin, its

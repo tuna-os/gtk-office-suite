@@ -75,6 +75,7 @@ fn deck_with_links() -> Deck {
                 cell_margins: None,
                 style_id: None,
                 file_bold: None,
+                text_factor: Default::default(),
             },
         },
     ];

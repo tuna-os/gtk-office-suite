@@ -1952,6 +1952,7 @@ fn recovery_rich_state_round_trip() {
                     cell_margins: None,
                     style_id: None,
                     file_bold: None,
+                    text_factor: Default::default(),
                 },
             },
         ],
