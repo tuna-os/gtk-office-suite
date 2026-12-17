@@ -4,14 +4,10 @@ use futures_util::StreamExt;
 use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
 use matrix_sdk::{
     Client,
-    deserialized_responses::RawSyncOrStrippedState,
     sync::{RoomUpdates, State},
 };
-use ruma::{
-    OwnedRoomId, RoomId,
-    events::{AnyRoomAccountDataEvent, SyncStateEvent, space::child::SpaceChildEventContent},
-    serde::Raw,
-};
+use matrix_sdk_ui::spaces::SpaceService;
+use ruma::{OwnedRoomId, RoomId, events::AnyRoomAccountDataEvent, serde::Raw};
 use serde::Deserialize;
 use tokio::task::AbortHandle;
 use tokio_stream::wrappers::BroadcastStream;
@@ -609,24 +605,28 @@ fn is_space_order_type(event_type: serde_json::Result<Option<String>>) -> bool {
 }
 
 /// Load the data of the joined spaces of the given client from the store.
+///
+/// The children of the spaces come from the space graph of the SDK's
+/// [`SpaceService`], which parses the `m.space.child` and `m.space.parent`
+/// state events and drops invalid and redacted ones.
 async fn load_joined_spaces(client: &Client) -> Vec<JoinedSpace> {
+    let service = SpaceService::new(client.clone()).await;
+
+    let mut children_by_space = HashMap::<OwnedRoomId, Vec<OwnedRoomId>>::new();
+    for room in client.rooms() {
+        for parent in service.joined_parent_ids_of_child(room.room_id()).await {
+            children_by_space
+                .entry(parent)
+                .or_default()
+                .push(room.room_id().to_owned());
+        }
+    }
+
     let mut spaces = Vec::new();
 
     for room in client.joined_space_rooms() {
-        let children = match room
-            .get_state_events_static::<SpaceChildEventContent>()
-            .await
-        {
-            Ok(events) => space_children(events),
-            Err(error) => {
-                warn!(
-                    "Could not load the children of space {}: {error}",
-                    room.room_id()
-                );
-                Vec::new()
-            }
-        };
-
+        // The SDK only applies the MSC3230 order to the top-level spaces, but
+        // the sidebar also orders subspaces, so the order is still read here.
         let mut order_events = Vec::with_capacity(SPACE_ORDER_EVENT_TYPES.len());
         for event_type in SPACE_ORDER_EVENT_TYPES {
             match room.account_data(event_type.into()).await {
@@ -643,34 +643,12 @@ async fn load_joined_spaces(client: &Client) -> Vec<JoinedSpace> {
 
         spaces.push(JoinedSpace {
             room_id: room.room_id().to_owned(),
-            children,
+            children: children_by_space.remove(room.room_id()).unwrap_or_default(),
             order: space_order(order_events),
         });
     }
 
     spaces
-}
-
-/// The IDs of the children of a space from its `m.space.child` state events.
-///
-/// Redacted events and events without `via` are ignored, since they are not
-/// valid children per the Matrix specification.
-fn space_children(events: Vec<RawSyncOrStrippedState<SpaceChildEventContent>>) -> Vec<OwnedRoomId> {
-    events
-        .into_iter()
-        .filter_map(|event| {
-            let RawSyncOrStrippedState::Sync(raw) = event else {
-                return None;
-            };
-
-            match raw.deserialize() {
-                Ok(SyncStateEvent::Original(event)) if !event.content.via.is_empty() => {
-                    Some(event.state_key)
-                }
-                _ => None,
-            }
-        })
-        .collect()
 }
 
 /// The MSC3230 order of a space from its room account data, in the order of
@@ -698,7 +676,6 @@ fn space_order(events: Vec<Option<Raw<AnyRoomAccountDataEvent>>>) -> Option<Stri
 
 #[cfg(test)]
 mod tests {
-    use ruma::owned_room_id;
     use serde_json::{Value as JsonValue, json};
 
     use super::*;
@@ -707,67 +684,11 @@ mod tests {
         Raw::from_json_string(value.to_string()).unwrap()
     }
 
-    fn child_event(
-        child: &str,
-        content: &JsonValue,
-    ) -> RawSyncOrStrippedState<SpaceChildEventContent> {
-        RawSyncOrStrippedState::Sync(raw(&json!({
-            "type": "m.space.child",
-            "state_key": child,
-            "content": content,
-            "event_id": format!("$event-{child}"),
-            "sender": "@admin:x",
-            "origin_server_ts": 1,
-        })))
-    }
-
     fn order_event(event_type: &str, order: &JsonValue) -> Raw<AnyRoomAccountDataEvent> {
         raw(&json!({
             "type": event_type,
             "content": { "order": order },
         }))
-    }
-
-    #[test]
-    fn space_children_ignores_invalid_children() {
-        let redacted = RawSyncOrStrippedState::Sync(raw(&json!({
-            "type": "m.space.child",
-            "state_key": "!redacted:x",
-            "content": {},
-            "event_id": "$redacted",
-            "sender": "@admin:x",
-            "origin_server_ts": 1,
-            "unsigned": {
-                "redacted_because": {
-                    "type": "m.room.redaction",
-                    "redacts": "$redacted",
-                    "content": {},
-                    "event_id": "$redaction",
-                    "sender": "@admin:x",
-                    "origin_server_ts": 2,
-                },
-            },
-        })));
-        let stripped = RawSyncOrStrippedState::Stripped(raw(&json!({
-            "type": "m.space.child",
-            "state_key": "!stripped:x",
-            "content": { "via": ["x"] },
-            "sender": "@admin:x",
-        })));
-
-        let children = space_children(vec![
-            child_event("!valid:x", &json!({ "via": ["x"] })),
-            child_event("!no-via:x", &json!({ "via": [] })),
-            child_event("!missing-via:x", &json!({})),
-            child_event("!suggested:x", &json!({ "via": ["x"], "suggested": true })),
-            redacted,
-            stripped,
-        ]);
-
-        assert_eq!(
-            children,
-            vec![owned_room_id!("!valid:x"), owned_room_id!("!suggested:x")]
-        );
     }
 
     #[test]
