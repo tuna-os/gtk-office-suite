@@ -521,7 +521,9 @@ pub fn set_styled_text(
         // it underlines spaces: a PDF-converted dashboard's underlined
         // lone tab (a legend swatch's leftover) drew a rule an inch long
         // across its chart's bars.
-        if run.style.underline || run.style.link.is_some() {
+        // A link that says it has no underline (`u="none"`) is drawn
+        // without one, as Impress draws the status report's footer link.
+        if run.style.underline || (run.style.link.is_some() && !run.style.no_underline) {
             for (from, to) in untabbed_spans(&run.text) {
                 let mut a: pango::Attribute = pango::AttrInt::new_underline(pango::Underline::Single).into();
                 a.set_start_index(start + from as u32);
@@ -1981,6 +1983,24 @@ mod underline_tests {
             .map(|a| (a.start_index(), a.end_index()))
             .collect();
         assert_eq!(underlined, [(2, 3), (4, 5)]);
+    }
+
+    /// A link is underlined unless it says it has no underline (`u="none"`).
+    #[test]
+    fn a_link_that_says_no_underline_is_drawn_without_one() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let link = |text: &str, no_underline: bool| Run {
+            text: text.into(),
+            style: RunStyle { link: Some("https://example.org".into()), no_underline, ..Default::default() },
+        };
+        super::set_styled_text(&layout, "ab", &[link("a", false), link("b", true)], 1.0);
+        let underlined: Vec<_> = layout.attributes().unwrap().attributes().iter()
+            .filter(|a| a.type_() == pango::AttrType::Underline)
+            .map(|a| (a.start_index(), a.end_index()))
+            .collect();
+        assert_eq!(underlined, [(0, 1)]);
     }
 }
 
