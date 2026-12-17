@@ -1,0 +1,1 @@
+- CI: a Lifafa release tag without the Pages signing and deploy keys skips the signed Pages repository and still publishes the GitHub Release bundles and the GHCR image, instead of failing.

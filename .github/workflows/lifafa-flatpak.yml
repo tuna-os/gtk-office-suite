@@ -269,6 +269,12 @@ jobs:
   # lifafa-dry-run, an environment with no secrets and no rules, and signs
   # with a key it makes and throws away, so the same steps are exercised
   # and what it keeps as an artifact is signed by nothing an install trusts.
+  #
+  # A tag whose environment holds neither secret skips the Pages repository
+  # and still writes the GitHub Release, with the build job's own bundles: the
+  # release then reaches people through the bundles and ghcr.io/tuna-os/lifafa
+  # only, and installs from the Pages repository stay on the last release
+  # published there. Both secrets present publishes both; one alone fails.
   pages:
     name: Lifafa Pages repository
     needs: build
@@ -333,7 +339,29 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "assembling the Pages repository for $version${tag:+, release $tag}"
 
+      - name: Check for the release keys
+        id: keys
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          GPG_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/lifafa-v') && secrets.LIFAFA_GPG_PRIVATE_KEY || '' }}
+          DEPLOY_KEY: ${{ startsWith(github.ref, 'refs/tags/lifafa-v') && secrets.LIFAFA_PAGES_DEPLOY_KEY || '' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAG" ]; then
+            pages=true
+          elif [ -n "$GPG_PRIVATE_KEY" ] && [ -n "$DEPLOY_KEY" ]; then
+            pages=true
+          elif [ -z "$GPG_PRIVATE_KEY" ] && [ -z "$DEPLOY_KEY" ]; then
+            pages=false
+            echo "::warning::no release keys in lifafa-release: $TAG skips the Pages repository and ships as release bundles and the GHCR image only"
+          else
+            echo "::error::lifafa-release holds only one of LIFAFA_GPG_PRIVATE_KEY and LIFAFA_PAGES_DEPLOY_KEY; set both, or neither to skip the Pages repository"
+            exit 1
+          fi
+          echo "pages=$pages" >> "$GITHUB_OUTPUT"
+
       - name: Sign into the Flatpak repository
+        if: steps.keys.outputs.pages == 'true'
         env:
           GPG_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/lifafa-v') && secrets.LIFAFA_GPG_PRIVATE_KEY || '' }}
           TAG: ${{ steps.version.outputs.tag }}
@@ -403,7 +431,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish the Flatpak repository
-        if: steps.version.outputs.tag != ''
+        if: steps.version.outputs.tag != '' && steps.keys.outputs.pages == 'true'
         working-directory: publish/site
         env:
           DEPLOY_KEY: ${{ secrets.LIFAFA_PAGES_DEPLOY_KEY }}
@@ -437,6 +465,21 @@ jobs:
             "git@github.com:$PAGES_REPO.git" published:refs/heads/gh-pages
           rm -rf "$ssh_dir"
 
+      # Without the Pages repository, the release carries the build job's
+      # bundles, named as flatpak-repo.sh names its own.
+      - name: Gather the bundles without the Pages repository
+        if: steps.version.outputs.tag != '' && steps.keys.outputs.pages == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          release="$GITHUB_WORKSPACE/publish/release"
+          mkdir -p "$release"
+          cp "bundles/$APP_ID-x86_64.flatpak" "$release/$APP_ID-$VERSION.flatpak"
+          cp "bundles/$APP_ID-aarch64.flatpak" "$release/$APP_ID-$VERSION-aarch64.flatpak"
+          (cd "$release" && sha256sum ./*.flatpak | tee SHA256SUMS)
+          test "$(wc -l < "$release/SHA256SUMS")" -eq 2
+
       # A draft until the downloads are on it, as autorelease.yml does for the
       # suite's releases, and then published without becoming
       # `releases/latest`: FlatPark's resolvers for Letters, Tables and Decks
@@ -450,11 +493,17 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
+          PAGES: ${{ steps.keys.outputs.pages }}
         run: |
           set -euo pipefail
+          about="$APP_NAME $VERSION, the TunaOS office suite's email client: Hylki by hyprlab (https://github.com/hyprlab/hylki) with native Tuta and Proton Mail accounts, for x86_64 and aarch64, now built from this repository (lifafa/)."
+          if [ "$PAGES" = true ]; then
+            notes="$about Install with \`flatpak install --user $BASE_URL/$APP_ID.flatpakref\` and \`flatpak update\` keeps it current. The bundles below install the same build and update from the signed Pages repository."
+          else
+            notes="$about Install a bundle below with \`flatpak install --user <bundle>\`. The same build is on ghcr.io/tuna-os/lifafa. It is not in the Pages repository at $BASE_URL, so installs from there do not update to it."
+          fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --draft --verify-tag --title "$APP_NAME $VERSION" \
-              --notes "$APP_NAME $VERSION, the TunaOS office suite's email client: Hylki by hyprlab (https://github.com/hyprlab/hylki) with native Tuta and Proton Mail accounts, for x86_64 and aarch64, now built from this repository (lifafa/). Install with \`flatpak install --user $BASE_URL/$APP_ID.flatpakref\` and \`flatpak update\` keeps it current. The bundles below install the same build and update from the signed Pages repository."
+            gh release create "$TAG" --draft --verify-tag --title "$APP_NAME $VERSION" --notes "$notes"
           fi
           gh release upload "$TAG" ./*.flatpak SHA256SUMS --clobber
           gh release upload "$TAG" "$GITHUB_WORKSPACE"/lifafa/app-tarballs/lifafa-*.tar.gz --clobber
