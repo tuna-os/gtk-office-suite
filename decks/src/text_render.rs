@@ -328,6 +328,7 @@ fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(f64) -> f6
     layout.set_line_spacing(0.0);
     // A copy: Pango keeps its lines when handed the list it already has.
     let attrs = layout.attributes().and_then(|a| a.copy()).unwrap_or_default();
+    let seams = justified_seams(layout, &lines);
     let mut below = lines[0].3;
     let mut total = 0.0;
     for (n, &(start, end, ascent, descent)) in lines.iter().enumerate().skip(1) {
@@ -337,12 +338,50 @@ fn slide_lines(layout: &pango::Layout, sizes: &[f64], height: &dyn Fn(f64) -> f6
         let line_h = 2.0 * (gap - below) - ascent + descent;
         below = (line_h - ascent + descent) / 2.0;
         let mut attr = pango::AttrInt::new_line_height_absolute((line_h * f64::from(pango::SCALE)).round() as i32);
-        attr.set_start_index(start);
-        attr.set_end_index(end);
+        attr.set_start_index(seams[n].map_or(start, |(_, after)| after));
+        attr.set_end_index(seams.get(n + 1).copied().flatten().map_or(end, |(before, _)| before));
         attrs.insert(attr);
+        if let Some((before, after)) = seams[n] {
+            // One unit tall: a thin strip at the middle of its font's box,
+            // inside both lines' extents, so it moves neither.
+            let mut seam = pango::AttrInt::new_line_height_absolute(1);
+            seam.set_start_index(before);
+            seam.set_end_index(after);
+            attrs.insert(seam);
+        }
     }
     layout.set_attributes(Some(&attrs));
     total
+}
+
+/// Where a justified paragraph's line-height attributes meet around each
+/// break after its first line (`lines` by byte range): from the end of the
+/// line before's text, before its trailing space, to after the next line's
+/// first character; None where a break is not after a space, or the line
+/// after it is no more than that character.
+///
+/// Pango 1.52 justifies a line that breaks where its attributes change as
+/// if its trailing space still took room: the line it measured when it
+/// broke there still counts the space it then drops. Each line ended one
+/// space short of the right margin, and the future delivery deck's
+/// justified overview read ragged by 4 pt against Impress's (#1392).
+fn justified_seams(layout: &pango::Layout, lines: &[(u32, u32, f64, f64)]) -> Vec<Option<(u32, u32)>> {
+    let mut seams = vec![None; lines.len()];
+    if !layout.is_justify() {
+        return seams;
+    }
+    let text = layout.text();
+    let text = text.as_str();
+    let slice = |a: u32, b: u32| text.get(a as usize..b as usize).unwrap_or("");
+    for n in 1..lines.len() {
+        let (before, (start, end)) = (slice(lines[n - 1].0, lines[n - 1].1), (lines[n].0, lines[n].1));
+        let space = before.len() - before.trim_end().len();
+        let first = slice(start, end).chars().next().map_or(0, char::len_utf8);
+        if space > 0 && first > 0 && slice(start, end).trim_end().len() > first {
+            seams[n] = Some((start - space as u32, start + first as u32));
+        }
+    }
+    seams
 }
 
 /// `runs` sized so that a shrunk box's `font_k` draws each at the whole
@@ -1423,6 +1462,40 @@ mod tests {
         assert!((two.1 - 2.0 * line - 20.0).abs() < 0.5, "two lines and one gap: {} for {line}", two.1);
         let foot = place_inner(&ctx(), "One", &runs("One"), &body(Anchor::Bottom, 1), (0.0, 0.0, 300.0, 300.0), 1.0, &desc(), None, Pitch::Slide);
         assert!((foot.0[0].y + line - 300.0).abs() < 0.5, "the line sits on the box's foot: {}", foot.0[0].y);
+    }
+
+    /// A justified paragraph's wrapped lines run to the right margin, its
+    /// spaced lines after the first included: Pango justified a line that
+    /// broke where their line heights changed as if its dropped trailing
+    /// space still took room, and each ended a space short (#1392). The
+    /// lines keep the baselines they had.
+    #[test]
+    fn justified_lines_reach_the_margin_and_keep_their_baselines() {
+        use decks_core::engine::Spacing;
+        let text = "The Departmental Readiness and Deployment workstream encompasses multiple elements that will support the successful business transformation and deployment of the Dayforce solution across departments within the GC.";
+        let style = RunStyle { font_size_hp: Some(28), font_family: Some("Liberation Sans".into()), ..Default::default() };
+        let rs = vec![Run { text: text.into(), style }];
+        let place = |align: ParaAlign| {
+            let para = ParaStyle { align, line_spacing: Some(Spacing::Lines(0.9)), ..Default::default() };
+            let body = TextBody { paras: vec![para], insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+            place_inner(&ctx(), text, &rs, &body, (0.0, 0.0, 300.0, 400.0), 1.0, &desc(), None, Pitch::Slide).0.remove(0).layout
+        };
+        let (just, left) = (place(ParaAlign::Justify), place(ParaAlign::Left));
+        let lines = just.lines_readonly();
+        assert!(lines.len() >= 3, "wraps: {}", lines.len());
+        for line in &lines[..lines.len() - 1] {
+            let drawn: i32 = line.runs().iter().map(|r| r.glyph_string().width()).sum();
+            assert!((f64::from(drawn) / f64::from(pango::SCALE) - 300.0).abs() < 0.1, "a line {drawn} of 300 px");
+        }
+        let baselines = |l: &pango::Layout| {
+            let mut iter = l.iter();
+            let mut b = vec![iter.baseline()];
+            while iter.next_line() {
+                b.push(iter.baseline());
+            }
+            b
+        };
+        assert_eq!(baselines(&just), baselines(&left));
     }
 
     /// A shrunk box draws every run at the whole point of its file's type
