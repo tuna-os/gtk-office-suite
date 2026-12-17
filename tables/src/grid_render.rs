@@ -224,8 +224,6 @@ fn draw_sort_arrow(cr: &Context, cx: f64, cy: f64, dir: SortDirection, color: (f
 /// A cell's value through its number format, in a bounded Pango layout
 /// clipped to `rect` (x, y, w, h). Clipping and ellipsizing keep long values
 /// inside their cell; the text sits at the top, as the grid always drew it.
-/// Pixels per indent level: three characters, as in Excel.
-const INDENT_PX: f64 = 21.0;
 /// Space between a cell's left edge and left-aligned text, and between
 /// right-aligned text and its right edge. Measured on Calc's print of the
 /// render lab's fixtures (tables/values, tables/fills): left-aligned text
@@ -322,7 +320,7 @@ fn draw_text_box(cr: &Context, sheet: &SheetModel, text_box: &tables_core::sheet
 
 /// `auto` is the automatic text colour, for runs with a font but no colour
 /// of their own; `None` where only the layout's size matters.
-fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str, width: f64, auto: Option<(f64, f64, f64)>) -> pango::Layout {
+fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str, width: f64, auto: Option<(f64, f64, f64)>) -> (pango::Layout, f64) {
     use tables_core::style::HAlign;
     let style = &sheet.styles[r][c];
     let layout = text_layout(cr);
@@ -337,6 +335,16 @@ fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str,
         font.set_style(pango::Style::Italic);
     }
     layout.set_font_description(Some(&font));
+    let align = sheet.resolved_h_align(r, c);
+    // XLSX indent levels are three spaces in the cell font, not three
+    // average characters. Measuring only indented cells keeps the common
+    // case on the normal layout path.
+    let indent = if style.indent != 0 && align != HAlign::Center {
+        layout.set_text("   ");
+        layout.size().0 as f64 / pango::SCALE as f64 * f64::from(style.indent)
+    } else {
+        0.0
+    };
     let attrs = pango::AttrList::new();
     if style.underline {
         attrs.insert(pango::AttrInt::new_underline(pango::Underline::Single));
@@ -350,7 +358,7 @@ fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str,
     layout.set_attributes(Some(&attrs));
     layout.set_text(text);
     layout.set_width(
-        ((width - CELL_PAD_LEFT - CELL_PAD_RIGHT - style.indent as f64 * INDENT_PX).max(1.0) * pango::SCALE as f64) as i32,
+        ((width - CELL_PAD_LEFT - CELL_PAD_RIGHT - indent).max(1.0) * pango::SCALE as f64) as i32,
     );
     if style.wrap {
         layout.set_wrap(pango::WrapMode::WordChar);
@@ -358,12 +366,12 @@ fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str,
         layout.set_ellipsize(EllipsizeMode::End);
         layout.set_single_paragraph_mode(true);
     }
-    layout.set_alignment(match sheet.resolved_h_align(r, c) {
+    layout.set_alignment(match align {
         HAlign::Center => pango::Alignment::Center,
         HAlign::Right => pango::Alignment::Right,
         _ => pango::Alignment::Left,
     });
-    layout
+    (layout, indent)
 }
 
 /// Where a cell's text layout starts, for text `text_h` px tall in a row
@@ -405,12 +413,12 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
     cr.set_source_rgb(red, green, blue);
     let formatted = sheet.formats[r][c].format(val);
     let auto = Some(link.unwrap_or(color));
-    let mut layout = cell_layout(cr, sheet, r, c, &formatted, cw, auto);
+    let (mut layout, indent) = cell_layout(cr, sheet, r, c, &formatted, cw, auto);
     // A number that doesn't fit is never truncated: a clipped "1,234,56…"
     // reads as a different number. Calc shows ### instead (Excel fills the
     // cell with #; Calc's form is the reference here).
     if sheet.aligns_right(r, c) && !style.wrap && layout.is_ellipsized() {
-        layout = cell_layout(cr, sheet, r, c, "###", cw, auto);
+        layout = cell_layout(cr, sheet, r, c, "###", cw, auto).0;
     }
     // Text that doesn't fit is cut at the cell's edge, as Calc and Excel
     // cut it, not ended with "…": the ellipsis took the place of the last
@@ -424,14 +432,13 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
         let text_w = layout.size().0 as f64 / pango::SCALE as f64;
         placed = Some(match sheet.resolved_h_align(r, c) {
             HAlign::Center => cx + (cw - text_w) / 2.0,
-            HAlign::Right => cx + cw - CELL_PAD_RIGHT - text_w,
-            _ => cx + CELL_PAD_LEFT + style.indent as f64 * INDENT_PX,
+            HAlign::Right => cx + cw - CELL_PAD_RIGHT - text_w - indent,
+            _ => cx + CELL_PAD_LEFT + indent,
         });
     }
     // The layout's exact logical height, not rounded up to whole pixels.
     let text_h = layout.size().1 as f64 / pango::SCALE as f64;
     let y = cell_text_top(style.v_align, cy, rh, text_h);
-    let indent = style.indent as f64 * INDENT_PX;
     let x = placed.unwrap_or(if sheet.resolved_h_align(r, c) == HAlign::Right { cx + CELL_PAD_LEFT } else { cx + CELL_PAD_LEFT + indent });
     cr.save().unwrap();
     cr.rectangle(cx + 1.0, cy + 1.0, (cw - 2.0).max(1.0), (rh - 2.0).max(1.0));
@@ -447,9 +454,7 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
 /// Liberation Sans, Serif and Carlito alike): Pango's lines for those sizes
 /// are 16.9 and 30.6 px.
 const FIT_ROW_PAD: f64 = 2.0;
-/// What any other grown row adds (an xlsx row with no height of its own
-/// holding wrapped or resized text). Taking Calc's 2 here too turned
-/// july-2026-fiscal-risks' Tier A red in CI.
+/// Padding for rows grown to fit wrapped text or edited in the grid.
 const GROW_ROW_PAD: f64 = 6.0;
 
 /// Grow each row to fit cells that need more than the default height (a
@@ -473,10 +478,6 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
         let grow = sheet.grow_rows.contains(&r);
         let at_builtin = (sheet.row_heights[r] - tables_core::sheet::ROW_HEIGHT).abs() <= 0.5;
         let own_height = !grow && !at_builtin;
-        // A sheet default equal to the built-in height changes nothing: such
-        // a row grows as it always did, to a larger font as well as to
-        // wrapped lines (cell-fonts' 20 pt rows, print-fit-page).
-        let grow = grow && !at_builtin;
         if !fit && own_height {
             continue;
         }
@@ -494,7 +495,7 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                 None => sheet.col_width(c),
             };
             let text = sheet.formats[r][c].format(sheet.cell(r, c));
-            let layout = cell_layout(&cr, sheet, r, c, &text, width, None);
+            let (layout, _) = cell_layout(&cr, sheet, r, c, &text, width, None);
             // One line in a font no larger than the sheet's default already
             // sits in a row at the default height, and Calc leaves the row
             // as it is: Arial 11 rows under openpyxl's Calibri 11 default
@@ -503,14 +504,10 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             if !fit && layout.line_count() <= 1 && !style.font_size.is_some_and(|s| s > sheet.default_font_size) {
                 continue;
             }
-            // A row at the sheet's own default grows by the grown row's
-            // padding only for text that wraps onto more lines: that
-            // padding would make every one-line row taller than Calc draws
-            // it (planning-inspectorate, ukhsa-gpc). One line in a larger
-            // font than the default still doesn't fit, so Calc fits that
-            // row to the line with its own small pad: ukhsa-gpc's 12 pt
-            // Arial rows are 20 px in Calc, where its 14.5 pt default is
-            // 19.3 (#2430). Never shorter than the row already is.
+            // XLSX rows with one larger line get Calc's single-line pad,
+            // even when the sheet's default equals the built-in height.
+            // The 15- and 16-point Contents headings in #1326 were
+            // treated as wrapped rows and grew by several extra pixels.
             if grow && !fit && layout.line_count() <= 1 {
                 if style.font_size.is_some_and(|s| s > sheet.default_font_size) {
                     let line = layout.size().1 as f64 / pango::SCALE as f64;
@@ -1215,21 +1212,24 @@ mod tests {
         assert_eq!(sheet.row_heights[0], 40.0, "a height set by hand stays");
     }
 
-    /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a
-    /// row growing as it always did: a 20 pt line makes it taller, though it
-    /// is one line (the cell-fonts fixture went amber when it didn't).
+    /// Imported rows grow to one larger line with the same padding
+    /// whether their sheet declares 15 pt or a smaller default height.
     #[test]
     fn a_row_at_the_built_in_default_still_grows_to_a_larger_font() {
-        let mut sheet = SheetModel::new("S", 1, 1, 0);
-        sheet.data[0][0] = "Big".into();
-        sheet.styles[0][0].font_size = Some(20.0);
-        sheet.grow_rows.insert(0);
+        let mut sheet = SheetModel::new("S", 2, 1, 0);
+        sheet.row_heights[1] = 19.0;
+        for r in 0..2 {
+            sheet.data[r][0] = "Big".into();
+            sheet.styles[r][0].font_size = Some(20.0);
+            sheet.grow_rows.insert(r);
+        }
         fit_rows_to_content(&mut sheet);
         assert!(
             sheet.row_heights[0] > tables_core::sheet::ROW_HEIGHT + 1.0,
             "a 20 pt line grows the row: {}",
             sheet.row_heights[0]
         );
+        assert_eq!(sheet.row_heights[0], sheet.row_heights[1]);
     }
 
     /// A row at the built-in default holding one line in a font no larger

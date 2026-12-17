@@ -66,6 +66,7 @@ from compare_ocr import (  # noqa: F401  (re-exported: tests and export_compare 
     match_words,
     norm_word,
     ocr_crop_text,
+    ocr_gray,
     ocr_pass,
     ocr_words,
     printed_words,
@@ -236,6 +237,17 @@ def window_to_page(ref, ours, scale):
     return ref, window, k
 
 
+def has_left_frame(dark):
+    """Top, left and bottom of a border enclosing the ink box."""
+    # Look just inside the ink box: AA and a border centred on the cell's
+    # edge can leave the outermost pixels lighter than the border itself.
+    return (
+        dark[:4].mean(axis=1).max() >= 0.95
+        and dark[-4:].mean(axis=1).max() >= 0.95
+        and dark[:, :4].mean(axis=0).max() >= 0.95
+    )
+
+
 def align(app, lo_path, ours_path, page_window=False):
     """Put both renderings in one coordinate space; returns (ref, ours,
     scale) where scale is our size / LibreOffice's for the same content
@@ -291,6 +303,16 @@ def align(app, lo_path, ours_path, page_window=False):
         v_complete = len(ys_c) and ys_c.max() < cells.height - 1
         ref_h_clipped = len(xs_r) and xs_r.max() >= ref_raw.width - 4
         ours_h_clipped = len(xs_c) and xs_c.max() >= cells.width - 4 and ours.width >= 960
+        if ruled and ref_h_clipped and has_left_frame(dark) and len(xs):
+            # Matching frames locate the left edge and the full row span.
+            # The screen tiers print unscaled at the capture's 96 DPI: cut
+            # to the paper's width without using row height differences to
+            # stretch the columns. Keep that difference in the scale metric.
+            frame = cells.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+            if ref.width < frame.width and has_left_frame(np.asarray(frame.convert("L")) < 128):
+                ours = frame.crop((0, 0, ref.width, frame.height))
+                scale = frame.height / ref.height
+                page_window = False
         if complete and not ruled:
             ours = cells.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
             scale = (ours.width / ref.width + ours.height / ref.height) / 2
@@ -458,7 +480,7 @@ def page_bag(path):
     which page shows a sheet, not to score it (None without tesseract)."""
     if not shutil.which("tesseract"):
         return None
-    return Counter(text for text, *_ in ocr_pass(load(path).convert("L"), 2, "6"))
+    return Counter(text for text, *_ in ocr_pass(ocr_gray(load(path)), 2, "6"))
 
 
 def ink_box(img):

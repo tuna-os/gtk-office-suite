@@ -373,8 +373,8 @@
     "C": "amber"
   },
   "tables/real-july-2026-fiscal-risks-and-sustainability-charts": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-june-2026-forecast-evaluation-report-economic-mo": {
@@ -393,8 +393,8 @@
     "C": "green"
   },
   "tables/real-nbs-chis-kpi-submission-template": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green"
   },
   "tables/real-norfolk-public-review-annex-c-additional-postcod": {
     "A": "green",
@@ -422,8 +422,8 @@
     "C": "green"
   },
   "tables/real-schedule-of-musts-2026": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-service-reservoir-panel-engineers-contact-list": {

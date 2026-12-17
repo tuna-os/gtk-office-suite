@@ -1,0 +1,1 @@
+- Tables: imported XLSX rows with a single large heading no longer get the extra padding meant for wrapped text. Cell indentation follows the font's space width rather than a fixed number of pixels (#1326).
