@@ -498,6 +498,8 @@ pub fn set_styled_text(
         return;
     }
     let mut buf = String::new();
+    // Each linked run's byte range, kept whole below.
+    let mut links: Vec<(u32, u32)> = Vec::new();
     for run in runs {
         let start = buf.len() as u32;
         buf.push_str(&run.text);
@@ -532,6 +534,7 @@ pub fn set_styled_text(
         // when it doesn't fit after the text before it.
         if run.style.link.is_some() {
             add(pango::AttrInt::new_allow_breaks(false).into());
+            links.push((start, end));
         }
         // The run's own typeface (pptx a:latin, theme fonts resolved; odp
         // fo:font-family). Without it every run took the master's font.
@@ -595,16 +598,49 @@ pub fn set_styled_text(
     hang_trailing_spaces(&attrs, &buf);
     layout.set_text(&buf);
     layout.set_attributes(Some(&attrs));
-    // A link longer than a whole line can't be kept whole: Impress breaks
-    // it a character at a time, where Pango would run it past the box.
-    // Let such a paragraph's links break as its other text does.
-    if layout.width() > 0 && layout.extents().1.width() > layout.width() {
+    // A link longer than a whole line can't be kept whole: Impress starts
+    // it on a line of its own and breaks it a character at a time, where
+    // the line is full, never at its hyphens or slashes; Pango would run
+    // it past the box. Such a link is kept whole a line's worth at a time,
+    // so the only places it can break are where Impress breaks it.
+    if layout.width() > 0 && !links.is_empty() && layout.extents().1.width() > layout.width() {
+        let chunks: Vec<(u32, u32)> = links.iter().flat_map(|&(s, e)| line_chunks(layout, &attrs, &buf, s, e)).collect();
         let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks);
+        for (s, e) in chunks {
+            let mut a: pango::Attribute = pango::AttrInt::new_allow_breaks(false).into();
+            a.set_start_index(s);
+            a.set_end_index(e);
+            attrs.insert(a);
+        }
         // The layout holds this very list, now edited, and keeps its lines
         // when handed a list equal to its own: clear it first.
         layout.set_attributes(None);
         layout.set_attributes(Some(&attrs));
     }
+}
+
+/// The byte ranges of `buf[start..end]`, a link, that each fill one line of
+/// `layout`'s width when the link starts a line and breaks a character at
+/// a time; the whole range when it fits on one line.
+fn line_chunks(layout: &pango::Layout, attrs: &pango::AttrList, buf: &str, start: u32, end: u32) -> Vec<(u32, u32)> {
+    let alone = pango::Layout::new(&layout.context());
+    alone.set_font_description(layout.font_description().as_ref());
+    alone.set_text(&buf[start as usize..end as usize]);
+    // The link's own attributes, moved to its text alone.
+    let own = pango::AttrList::new();
+    for mut a in attrs.attributes() {
+        if a.type_() == pango::AttrType::AllowBreaks || a.end_index() <= start || a.start_index() >= end {
+            continue;
+        }
+        a.set_start_index(a.start_index().max(start) - start);
+        a.set_end_index(a.end_index().min(end) - start);
+        own.insert(a);
+    }
+    alone.set_attributes(Some(&own));
+    alone.set_width(layout.width());
+    alone.set_wrap(pango::WrapMode::Char);
+    let starts: Vec<u32> = alone.lines_readonly().iter().map(|l| l.start_index() as u32).chain(std::iter::once(end - start)).collect();
+    starts.windows(2).filter(|w| w[1] > w[0]).map(|w| (start + w[0], start + w[1])).collect()
 }
 
 /// A superscript's or subscript's size, as a share of its run's

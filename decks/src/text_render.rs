@@ -1063,6 +1063,14 @@ mod tests {
         let (w, _) = placed[0].layout.pixel_size();
         assert!(lines.len() > 2, "broken over lines: {lines:?}");
         assert!(w <= 241, "within the box: {w}");
+        // As Impress breaks a field: on a line of its own, then a full
+        // line at a time, not back at its last slash or hyphen.
+        assert_eq!(lines[0], "See ", "{lines:?}");
+        assert_eq!(lines[1..].concat(), url);
+        for i in 1..lines.len() - 1 {
+            let line_w = placed[0].layout.line_readonly(i as i32).unwrap().pixel_extents().1.width();
+            assert!(line_w > 225, "line {i} full: {line_w} px, {lines:?}");
+        }
     }
 
     /// A paragraph at 150% stands half a line further from the one before
