@@ -39,3 +39,6 @@ render-lab-out/
 
 # Local user-site tooling
 .local/
+
+# Stray LibreOffice profile from running soffice with HOME in the repo
+/.config/libreoffice/
