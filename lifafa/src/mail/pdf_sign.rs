@@ -11,12 +11,14 @@
 //! read from there and rewritten as a plain object, so the update leaves the
 //! stream itself untouched.
 //!
-//! A PDF that already has an inline `/AcroForm` keeps it: the widget joins
-//! its `/Fields` and earlier signatures stay in place.
+//! A PDF that already has an `/AcroForm` keeps it: the widget joins its
+//! `/Fields` and earlier signatures stay in place. The form, its `/Fields`
+//! and the page's `/Annots` may each be inline or an indirect object; an
+//! indirect one is rewritten in the update under its own number.
 //!
 //! Out of scope here, each with its own error: encrypted PDFs, hybrid
-//! `/XRefStm` files, an `/AcroForm` (or its `/Fields`) that is an indirect
-//! object.
+//! `/XRefStm` files, an `/AcroForm`, `/Fields` or `/Annots` that cannot be
+//! read and extended (a dangling reference, or not a dictionary or array).
 
 use std::collections::HashMap;
 
@@ -32,7 +34,8 @@ pub(crate) enum PdfSignError<E> {
     /// The PDF is a hybrid file (`/XRefStm`) or has a cross-reference stream
     /// this module does not decode.
     XrefStream,
-    /// The catalog's `/AcroForm` (or its `/Fields`) is an indirect object.
+    /// The catalog's `/AcroForm` (or its `/Fields`) cannot be read and
+    /// extended.
     AcroFormExists,
     /// The structure is not one this module reads.
     Unparseable(&'static str),
@@ -100,15 +103,31 @@ pub(crate) fn sign_pdf<E>(
 
     let sig_num = size;
     let widget_num = size + 1;
+    let mut edit = Edit {
+        pdf,
+        xref: &xref,
+        taken: vec![root, page],
+        rewrites: Vec::new(),
+    };
+    let widget_ref = format!("{widget_num} 0 R");
     let new_catalog = match find_key(&catalog, b"/AcroForm") {
         None => with_entry(
             &catalog,
-            format!("/AcroForm << /Fields [{widget_num} 0 R] /SigFlags 3 >>").as_bytes(),
+            format!("/AcroForm << /Fields [{widget_ref}] /SigFlags 3 >>").as_bytes(),
         )
         .ok_or(Unparseable("catalog is not a dictionary"))?,
-        Some(k) => extend_acroform(&catalog, k, widget_num).ok_or(AcroFormExists)?,
+        Some(k) => edit
+            .acroform(&catalog, k, &widget_ref)
+            .ok_or(AcroFormExists)?,
     };
-    let new_page = add_annot(&page_body, widget_num).ok_or(Unparseable("page /Annots"))?;
+    let new_page = match find_key(&page_body, b"/Annots") {
+        None => with_entry(&page_body, format!("/Annots [{widget_ref}]").as_bytes())
+            .ok_or(Unparseable("page /Annots"))?,
+        Some(k) => edit
+            .push_to_array(&page_body, k, &widget_ref)
+            .ok_or(Unparseable("page /Annots"))?,
+    };
+    let rewrites = edit.rewrites;
 
     let mut out = pdf.to_vec();
     if out.last() != Some(&b'\n') {
@@ -152,6 +171,13 @@ pub(crate) fn sign_pdf<E>(
     out.extend_from_slice(format!("{page} {page_gen} obj\n").as_bytes());
     out.extend_from_slice(&new_page);
     out.extend_from_slice(b"\nendobj\n");
+
+    for (n, g, body) in &rewrites {
+        offsets.push((*n, *g, out.len()));
+        out.extend_from_slice(format!("{n} {g} obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
 
     let new_xref = out.len();
     offsets.sort_unstable();
@@ -616,66 +642,104 @@ fn with_entry(dict: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
     Some(v)
 }
 
-/// `catalog` with the inline `/AcroForm` dictionary (its value starts after
-/// `key_end`) extended: the widget joins `/Fields` and `/SigFlags` gains
-/// bits 1 and 2, so signatures already in the form keep their fields.
-/// `None` for a form that is an indirect object or has an indirect `/Fields`.
-fn extend_acroform(catalog: &[u8], key_end: usize, widget: u32) -> Option<Vec<u8>> {
-    let start = skip_ws(catalog, key_end);
-    let end = dict_end(catalog, start).filter(|_| catalog[start..].starts_with(b"<<"))?;
-    let mut form = catalog[start..end].to_vec();
-
-    let entry = format!("{widget} 0 R");
-    form = match find_key(&form, b"/Fields") {
-        None => with_entry(&form, format!("/Fields [{entry}]").as_bytes())?,
-        Some(k) => {
-            let open = skip_ws(&form, k);
-            if form.get(open) != Some(&b'[') {
-                return None;
-            }
-            let close = open + form[open..].iter().position(|&b| b == b']')?;
-            let mut v = form[..close].to_vec();
-            v.push(b' ');
-            v.extend_from_slice(entry.as_bytes());
-            v.extend_from_slice(&form[close..]);
-            v
-        }
-    };
-    form = match find_key(&form, b"/SigFlags") {
-        None => with_entry(&form, b"/SigFlags 3")?,
-        Some(k) => {
-            let mut e = k;
-            let flags = read_uint(&form, &mut e)? | 3;
-            let mut v = form[..k].to_vec();
-            v.extend_from_slice(format!(" {flags}").as_bytes());
-            v.extend_from_slice(&form[e..]);
-            v
-        }
-    };
-
-    let mut out = catalog[..start].to_vec();
-    out.extend_from_slice(&form);
-    out.extend_from_slice(&catalog[end..]);
-    Some(out)
+/// Objects the update rewrites besides the signature, widget, catalog and
+/// page: an indirect `/AcroForm`, `/Fields` or `/Annots` that gains the widget.
+struct Edit<'a> {
+    pdf: &'a [u8],
+    xref: &'a Xref,
+    /// Object numbers already rewritten; none is rewritten twice.
+    taken: Vec<u32>,
+    rewrites: Vec<(u32, u16, Vec<u8>)>,
 }
 
-/// The page dictionary with widget `num` in an inline or new `/Annots`.
-fn add_annot(page: &[u8], num: u32) -> Option<Vec<u8>> {
-    let widget = format!("{num} 0 R");
-    match find_key(page, b"/Annots") {
-        None => with_entry(page, format!("/Annots [{widget}]").as_bytes()),
-        Some(k) => {
-            let open = skip_ws(page, k);
-            if page.get(open) != Some(&b'[') {
-                return None; // an indirect array: not rewritten here
-            }
-            let close = open + page[open..].iter().position(|&b| b == b']')?;
-            let mut v = page[..close].to_vec();
-            v.push(b' ');
-            v.extend_from_slice(widget.as_bytes());
-            v.extend_from_slice(&page[close..]);
-            Some(v)
+impl Edit<'_> {
+    /// The body and generation of object `num`, which is then marked as
+    /// rewritten. `None` when it was already or cannot be read.
+    fn take(&mut self, num: u32) -> Option<(Vec<u8>, u16)> {
+        if self.taken.contains(&num) {
+            return None;
         }
+        let body = object_body::<()>(self.pdf, self.xref, num).ok()?;
+        self.taken.push(num);
+        let gen = match self.xref.get(&num) {
+            Some(XrefEntry::Direct { gen, .. }) => *gen,
+            _ => 0,
+        };
+        Some((body, gen))
+    }
+
+    /// `d` with `entry` added to the array that follows the key ending at
+    /// `key_end`. An inline array is edited in `d`. An indirect one is read,
+    /// extended and queued as a rewrite, and `d` comes back unchanged.
+    fn push_to_array(&mut self, d: &[u8], key_end: usize, entry: &str) -> Option<Vec<u8>> {
+        let open = skip_ws(d, key_end);
+        if d.get(open) == Some(&b'[') {
+            let close = open + d[open..].iter().position(|&b| b == b']')?;
+            let mut v = d[..close].to_vec();
+            v.push(b' ');
+            v.extend_from_slice(entry.as_bytes());
+            v.extend_from_slice(&d[close..]);
+            return Some(v);
+        }
+        let (num, _) = ref_at(d, open)?;
+        let (body, gen) = self.take(num)?;
+        if !body.starts_with(b"[") || !body.ends_with(b"]") {
+            return None;
+        }
+        let mut v = body[..body.len() - 1].to_vec();
+        v.push(b' ');
+        v.extend_from_slice(entry.as_bytes());
+        v.push(b']');
+        self.rewrites.push((num, gen, v));
+        Some(d.to_vec())
+    }
+
+    /// `catalog` with its `/AcroForm` (whose value follows `key_end`)
+    /// extended by `widget`. An indirect form is queued as a rewrite and the
+    /// catalog comes back unchanged. `None` for a form that is not a
+    /// dictionary or cannot be read.
+    fn acroform(&mut self, catalog: &[u8], key_end: usize, widget: &str) -> Option<Vec<u8>> {
+        let start = skip_ws(catalog, key_end);
+        if catalog[start..].starts_with(b"<<") {
+            let end = dict_end(catalog, start)?;
+            let form = self.extend_form(&catalog[start..end], widget)?;
+            let mut out = catalog[..start].to_vec();
+            out.extend_from_slice(&form);
+            out.extend_from_slice(&catalog[end..]);
+            return Some(out);
+        }
+        let (num, _) = ref_at(catalog, start)?;
+        let (body, gen) = self.take(num)?;
+        if !body.starts_with(b"<<") || dict_end(&body, 0)? != body.len() {
+            return None;
+        }
+        let form = self.extend_form(&body, widget)?;
+        self.rewrites.push((num, gen, form));
+        Some(catalog.to_vec())
+    }
+
+    /// The form dictionary with `widget` in `/Fields` and bits 1 and 2 set
+    /// in `/SigFlags`, so signatures already in the form keep their fields.
+    fn extend_form(&mut self, form: &[u8], widget: &str) -> Option<Vec<u8>> {
+        let mut form = match find_key(form, b"/Fields") {
+            None => with_entry(form, format!("/Fields [{widget}]").as_bytes())?,
+            Some(k) => self.push_to_array(form, k, widget)?,
+        };
+        form = match find_key(&form, b"/SigFlags") {
+            None => with_entry(&form, b"/SigFlags 3")?,
+            Some(k) => {
+                if ref_at(&form, skip_ws(&form, k)).is_some() {
+                    return None; // an indirect number: not rewritten here
+                }
+                let mut e = k;
+                let flags = read_uint(&form, &mut e)? | 3;
+                let mut v = form[..k].to_vec();
+                v.extend_from_slice(format!(" {flags}").as_bytes());
+                v.extend_from_slice(&form[e..]);
+                v
+            }
+        };
+        Some(form)
     }
 }
 
@@ -820,6 +884,118 @@ mod tests {
             .as_bytes(),
         );
         pdf
+    }
+
+    /// Like [`fixture`] with classic-xref objects 4, 5, ... from `extra`.
+    fn fixture_with(catalog_extra: &str, page_extra: &str, extra: &[&str]) -> Vec<u8> {
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offs = Vec::new();
+        let mut bodies = vec![
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra} >>"),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {page_extra} >>"),
+        ];
+        bodies.extend(extra.iter().map(|b| b.to_string()));
+        for body in &bodies {
+            offs.push(pdf.len());
+            let n = offs.len();
+            pdf.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let xref = pdf.len();
+        let size = bodies.len() + 1;
+        pdf.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+        for o in offs {
+            pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n")
+                .as_bytes(),
+        );
+        pdf
+    }
+
+    /// The text of object `n` as the newest xref entry points at it.
+    fn newest_object(out: &[u8], n: u32) -> String {
+        let sx = rfind(out, b"startxref").unwrap();
+        let mut p = sx + 9;
+        let at = read_uint(out, &mut p).unwrap() as usize;
+        let end = at + find(&out[at..], b"trailer").unwrap();
+        let toks: Vec<&str> = std::str::from_utf8(&out[at + 5..end])
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        let e = toks
+            .chunks(5)
+            .find(|e| e[0] == n.to_string())
+            .unwrap_or_else(|| panic!("object {n} not in the update"));
+        let off: usize = e[2].parse().unwrap();
+        let stop = off + find(&out[off..], b"endobj").unwrap();
+        String::from_utf8_lossy(&out[off..stop]).to_string()
+    }
+
+    #[test]
+    fn an_indirect_acroform_with_indirect_fields_is_rewritten() {
+        // 4: the form, 5: its /Fields, 6: the page's /Annots.
+        let pdf = fixture_with(
+            "/AcroForm 4 0 R",
+            "/Annots 6 0 R",
+            &[
+                "<< /Fields 5 0 R /NeedAppearances true /SigFlags 1 >>",
+                "[ 8 0 R ]",
+                "[ 9 0 R ]",
+            ],
+        );
+        let out = signed(&pdf);
+        assert!(out.starts_with(&pdf));
+        // The catalog and page keep pointing at the same objects.
+        let catalog = newest_object(&out, 1);
+        assert!(catalog.contains("/AcroForm 4 0 R"), "{catalog}");
+        assert!(!catalog.contains("/Fields"), "{catalog}");
+        assert!(newest_object(&out, 3).contains("/Annots 6 0 R"));
+        // The widget is object 7 (/Size was 7).
+        let form = newest_object(&out, 4);
+        assert!(form.contains("/Fields 5 0 R"), "{form}");
+        assert!(form.contains("/NeedAppearances true"), "{form}");
+        assert!(form.contains("/SigFlags 3"), "{form}");
+        assert!(newest_object(&out, 5).contains("[ 8 0 R 7 0 R]"));
+        assert!(newest_object(&out, 6).contains("[ 9 0 R 7 0 R]"));
+        assert!(String::from_utf8_lossy(&out).contains("/Size 11"));
+    }
+
+    #[test]
+    fn an_indirect_acroform_with_inline_fields_is_rewritten() {
+        let pdf = fixture_with(
+            "/AcroForm 4 0 R",
+            "",
+            &["<< /Fields [8 0 R] >>"],
+        );
+        let out = signed(&pdf);
+        let form = newest_object(&out, 4);
+        assert!(form.contains("/Fields [8 0 R 5 0 R]"), "{form}");
+        assert!(form.contains("/SigFlags 3"), "{form}");
+        assert!(newest_object(&out, 1).contains("/AcroForm 4 0 R"));
+    }
+
+    #[test]
+    fn an_unreadable_indirect_form_still_errors() {
+        // Object 4 is an array, not a dictionary.
+        assert_eq!(
+            sign_pdf(&fixture_with("/AcroForm 4 0 R", "", &["[ 1 2 ]"]), fake),
+            Err(PdfSignError::AcroFormExists)
+        );
+        // /Fields points at a dictionary.
+        assert_eq!(
+            sign_pdf(
+                &fixture_with("/AcroForm 4 0 R", "", &["<< /Fields 5 0 R >>", "<< >>"]),
+                fake
+            ),
+            Err(PdfSignError::AcroFormExists)
+        );
+        // /Annots is an indirect non-array.
+        assert!(matches!(
+            sign_pdf(&fixture_with("", "/Annots 4 0 R", &["<< >>"]), fake),
+            Err(PdfSignError::Unparseable(_))
+        ));
     }
 
     fn fake(_: &[u8]) -> Result<Vec<u8>, Infallible> {
