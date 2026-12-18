@@ -25,7 +25,8 @@ document hash, so it regenerates only when the corpus changes) and
 `--refs-out` writes a small manifest of those selected Office reference
 PDFs. This is the publisher-PDF-only reference source (free, no
 licence/runner decision); non-publisher sources (Graph/Wine/Windows) need
-a maintainer choice.
+a maintainer choice. `office_render.py <refs.json> <out>` then renders those
+PDFs as pages beside LibreOffice's and reports where the two disagree.
 
 Standard library only. Producer is read from the Info dictionary and the XMP
 packet, looking inside Flate-compressed streams too (object streams hold the
