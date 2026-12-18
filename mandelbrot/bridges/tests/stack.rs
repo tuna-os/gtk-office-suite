@@ -114,3 +114,297 @@ async fn provisioning_against_dummybridge() {
 
     matrix_logout(&http, &token).await;
 }
+
+/// Percent-encode a path segment (room IDs, user IDs, event types).
+fn seg(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+fn api(path: &str) -> String {
+    format!("{HOMESERVER}/_matrix/client/v3/{path}")
+}
+
+async fn put_json(
+    http: &reqwest::Client,
+    token: &str,
+    path: &str,
+    body: &serde_json::Value,
+) -> serde_json::Value {
+    let response = http
+        .put(api(path))
+        .bearer_auth(token)
+        .json(body)
+        .send()
+        .await
+        .expect("homeserver reachable");
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    assert!(status.is_success(), "PUT {path}: {status} {text}");
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+async fn get_json(http: &reqwest::Client, token: &str, path: &str) -> serde_json::Value {
+    let response = http
+        .get(api(path))
+        .bearer_auth(token)
+        .send()
+        .await
+        .expect("homeserver reachable");
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    assert!(status.is_success(), "GET {path}: {status} {text}");
+    serde_json::from_str(&text).expect("JSON body")
+}
+
+/// Poll until `check` returns `Some`, for at most `secs` seconds.
+async fn wait_for<T, F, Fut>(secs: u64, mut check: F) -> Option<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Option<T>>,
+{
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        if let Some(value) = check().await {
+            return Some(value);
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
+/// Recent room events, newest first.
+async fn recent_events(http: &reqwest::Client, token: &str, room: &str) -> Vec<serde_json::Value> {
+    let path = format!("rooms/{}/messages?dir=b&limit=50", seg(room));
+    get_json(http, token, &path).await["chunk"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Wait for the bridge's `com.beeper.message_send_status` for `event_id`.
+async fn send_status_for(http: &reqwest::Client, token: &str, room: &str, event_id: &str) -> bool {
+    wait_for(15, || async {
+        recent_events(http, token, room)
+            .await
+            .iter()
+            .any(|event| {
+                event["type"] == mandelbrot_bridges::room::MESSAGE_SEND_STATUS_EVENT_TYPE
+                    && event["content"]["m.relates_to"]["event_id"] == event_id
+            })
+            .then_some(())
+    })
+    .await
+    .is_some()
+}
+
+/// Send a bridge action and return its event ID.
+async fn send_action(
+    http: &reqwest::Client,
+    token: &str,
+    room: &str,
+    event_type: &str,
+    content: &serde_json::Value,
+) -> String {
+    let path = format!(
+        "rooms/{}/send/{}/{}",
+        seg(room),
+        seg(event_type),
+        seg(&format!("e2e-{event_type}"))
+    );
+    let response = put_json(http, token, &path, content).await;
+    response["event_id"].as_str().expect("event_id").to_owned()
+}
+
+/// The inbox actions (#2594) round-trip through the homeserver and, for the
+/// ones the bridge handles, to the network.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::too_many_lines)]
+async fn inbox_actions_against_dummybridge() {
+    use mandelbrot_bridges::{
+        beeper::INBOX_DONE_TYPE,
+        room::{MUTE_ACCOUNT_DATA_TYPE, ROOM_FEATURES_EVENT_TYPE, RoomFeatures},
+    };
+
+    if !enabled() {
+        eprintln!("MANDELBROT_BRIDGE_STACK is not set; skipping");
+        return;
+    }
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let http = http_client();
+    let (user_id, token) = matrix_login(&http).await;
+    let parsed = ruma::UserId::parse(&user_id).expect("valid user ID");
+    let client = ProvisioningClient::with_access_token(http.clone(), BRIDGE, &parsed, &token)
+        .expect("valid bridge address");
+
+    // A portal room: log in to the network and start a chat.
+    let step = client.start_login("password", None).await.expect("start");
+    let mut values = BTreeMap::new();
+    values.insert("username".to_owned(), "e2e-inbox-user".to_owned());
+    values.insert("password".to_owned(), "e2e-password".to_owned());
+    let step = client.submit_step(&step, &values).await.expect("submit");
+    let login_id = step
+        .complete
+        .and_then(|c| c.user_login_id)
+        .expect("login ID");
+    let contact = client
+        .create_dm("e2e-inbox-contact", Some(&login_id))
+        .await
+        .expect("create DM");
+    let room = contact
+        .dm_room_id
+        .expect("the bridge made a DM room")
+        .to_string();
+    // Joining is a no-op if the bridge already put us in.
+    let _ = http
+        .post(api(&format!("join/{}", seg(&room))))
+        .bearer_auth(&token)
+        .json(&serde_json::json!({}))
+        .send()
+        .await;
+
+    // Room features, as the app reads them.
+    let features: Option<RoomFeatures> = wait_for(15, || async {
+        let state = get_json(&http, &token, &format!("rooms/{}/state", seg(&room))).await;
+        state
+            .as_array()?
+            .iter()
+            .find(|event| event["type"] == ROOM_FEATURES_EVENT_TYPE)
+            .and_then(|event| serde_json::from_value(event["content"].clone()).ok())
+    })
+    .await;
+    if features.is_none() {
+        eprintln!("skipping feature-gated actions: dummybridge sent no {ROOM_FEATURES_EVENT_TYPE}");
+    }
+    let features = features.unwrap_or_default();
+
+    let account_data = |event_type: &str| {
+        format!(
+            "user/{}/rooms/{}/account_data/{}",
+            seg(&user_id),
+            seg(&room),
+            seg(event_type)
+        )
+    };
+
+    // (a) Archive: low-priority tag and com.beeper.inbox.done. Plain Matrix
+    // account data; the homeserver stores both, which is all the app relies on.
+    if features.archive {
+        let tag = format!(
+            "user/{}/rooms/{}/tags/m.lowpriority",
+            seg(&user_id),
+            seg(&room)
+        );
+        put_json(&http, &token, &tag, &serde_json::json!({"order": 0.5})).await;
+        let tags = get_json(
+            &http,
+            &token,
+            &format!("user/{}/rooms/{}/tags", seg(&user_id), seg(&room)),
+        )
+        .await;
+        assert!(tags["tags"].get("m.lowpriority").is_some(), "{tags}");
+
+        let done = serde_json::json!({"updated_ts": 1_000, "at_ts": 1_000});
+        put_json(&http, &token, &account_data(INBOX_DONE_TYPE), &done).await;
+        let read = get_json(&http, &token, &account_data(INBOX_DONE_TYPE)).await;
+        assert_eq!(read, done);
+        assert_eq!(
+            mandelbrot_bridges::beeper::inbox_done_at(&read),
+            Some(1_000)
+        );
+    } else {
+        eprintln!("skipping archive: dummybridge does not advertise `archive`");
+    }
+
+    // (b) Mark unread.
+    if features.mark_as_unread {
+        let unread = serde_json::json!({"unread": true});
+        put_json(&http, &token, &account_data("m.marked_unread"), &unread).await;
+        assert_eq!(
+            get_json(&http, &token, &account_data("m.marked_unread")).await,
+            unread
+        );
+    } else {
+        eprintln!("skipping mark unread: dummybridge does not advertise `mark_as_unread`");
+    }
+
+    // (c) Mute is account data on the homeserver; no room feature gates it.
+    let mute = serde_json::json!({"end": -1});
+    put_json(&http, &token, &account_data(MUTE_ACCOUNT_DATA_TYPE), &mute).await;
+    assert_eq!(
+        get_json(&http, &token, &account_data(MUTE_ACCOUNT_DATA_TYPE)).await,
+        mute
+    );
+
+    // (d) Message requests: accept, then block.
+    let accept_with_button = features
+        .message_request
+        .as_ref()
+        .is_some_and(|r| r.accept_with_button.is_usable());
+    if accept_with_button {
+        let id = send_action(
+            &http,
+            &token,
+            &room,
+            "com.beeper.accept_message_request",
+            &serde_json::json!({}),
+        )
+        .await;
+        assert!(
+            send_status_for(&http, &token, &room, &id).await,
+            "no send status for the accept request"
+        );
+    } else {
+        eprintln!(
+            "skipping accept message request: dummybridge does not advertise `message_request.accept_with_button`"
+        );
+    }
+    if features.block_user {
+        let id = send_action(
+            &http,
+            &token,
+            &room,
+            "com.beeper.block_user",
+            &serde_json::json!({}),
+        )
+        .await;
+        assert!(
+            send_status_for(&http, &token, &room, &id).await,
+            "no send status for the block request"
+        );
+    } else {
+        eprintln!("skipping block user: dummybridge does not advertise `block_user`");
+    }
+
+    // (e) Delete chat: the bridge removes us from the room. Last, because
+    // it ends the room.
+    if features.delete_chat {
+        send_action(
+            &http,
+            &token,
+            &room,
+            "com.beeper.delete_chat",
+            &serde_json::json!({"delete_for_everyone": false}),
+        )
+        .await;
+        let gone = wait_for(20, || async {
+            let joined = get_json(&http, &token, "joined_rooms").await;
+            let still_in = joined["joined_rooms"]
+                .as_array()?
+                .iter()
+                .any(|r| r.as_str() == Some(room.as_str()));
+            (!still_in).then_some(())
+        })
+        .await;
+        assert!(
+            gone.is_some(),
+            "the bridge did not remove us after delete_chat"
+        );
+    } else {
+        eprintln!("skipping delete chat: dummybridge does not advertise `delete_chat`");
+    }
+
+    let _ = client.logout(&login_id).await;
+    matrix_logout(&http, &token).await;
+}
