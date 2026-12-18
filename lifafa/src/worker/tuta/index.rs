@@ -325,7 +325,11 @@ pub(super) fn apply_first_page(
         return (messages, complete);
     };
     if let Some(ids) = &page.all_ids {
-        c.set_folder_total(account_id, path, u32::try_from(ids.len()).unwrap_or(u32::MAX));
+        c.set_folder_total(
+            account_id,
+            path,
+            u32::try_from(ids.len()).unwrap_or(u32::MAX),
+        );
         let server: HashSet<u32> = ids.iter().map(|id| hash_uid(id)).collect();
         let cached = c.cached_uid_times(account_id, path);
         for uid in listing_gone(&cached, &server, since) {
@@ -337,9 +341,26 @@ pub(super) fn apply_first_page(
     (c.load_messages(account_id, path, folder_id), complete)
 }
 
+/// [`tuta_sync_folder_inner`] inside a heap-peak window for the memory report.
+pub(super) async fn tuta_sync_folder(
+    account: &AccountConfig,
+    account_id: u32,
+    folder_id: u32,
+    path: &str,
+    cache: Option<&Cache>,
+    state: &mut TutaState,
+    emit: &impl Fn(WorkerEvent),
+) -> Result<(Vec<Message>, bool), HelperError> {
+    let mark = crate::desktop::memory_report::begin_cycle();
+    let result =
+        tuta_sync_folder_inner(account, account_id, folder_id, path, cache, state, emit).await;
+    crate::desktop::memory_report::end_cycle(mark, "tuta", path);
+    result
+}
+
 /// List a folder's newest page and fold it into the cache: the folder as
 /// it now stands, and whether the page was all of it.
-pub(super) async fn tuta_sync_folder(
+pub(super) async fn tuta_sync_folder_inner(
     account: &AccountConfig,
     account_id: u32,
     folder_id: u32,
