@@ -116,10 +116,11 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
     };
     let scale = print_scale(sheet);
     let (rows, cols) = printed_rows_cols(sheet, range);
-    let widths: Vec<String> = cols
-        .iter()
-        .map(|&c| typst_pt(sheet.col_width(c) * PT_PER_PX * scale))
-        .collect();
+    out.push_str(&format!(
+        "#set text(size: {})\n#set table(inset: {})\n",
+        typst_pt(sheet.default_font_size * scale),
+        typst_pt(5.0 * scale),
+    ));
     // Print title rows (#2922) repeat at the top of every page, as a
     // repeating table header: in their place when the printed rows hold
     // them (Typst repeats a header from where it stands onwards), or
@@ -128,54 +129,73 @@ pub fn to_typst_for_sheet_in(ss: &TablesEngine, sheet: &SheetModel, ctx: &crate:
         .print_title_rows
         .map(|(t0, t1)| (t0..=t1).filter(|&r| !sheet.is_row_hidden(r)).collect())
         .unwrap_or_default();
-    out.push_str(&format!(
-        "#set text(size: {})\n#set table(inset: {})\n",
-        typst_pt(sheet.default_font_size * scale),
-        typst_pt(5.0 * scale),
-    ));
-    // They repeat only where they fit on a page (#2984). Typst does not
-    // break a header: one taller than the page is laid out whole on every
-    // page, running off its foot, with one row of the sheet under it and
-    // out of sight, so the pages and the work grow with the rows times the
-    // title rows. Title rows that do not fit are rows like the others:
-    // they print once, where they stand, and break over pages. Only Typst
-    // knows how tall they are (a row is as tall as its wrapped text), so
-    // it measures them, the same rows in the same columns, which it allows
-    // only in a context.
-    let table = if titles.is_empty() {
-        "#table("
-    } else {
+    let in_place = !titles.is_empty() && titles.iter().all(|t| rows.contains(t));
+    let above = !in_place && !titles.is_empty() && titles.iter().all(|&t| t < range.0);
+    // Typst cannot break a header that is taller than the page (#2984).
+    // Measure the title cells with each run's own widths (which determine
+    // wrapping) and emit them as ordinary rows if they do not fit.
+    let table = if in_place || above {
         let (_, area_h) = setup.content_area_mm();
         out.push_str(&format!(
             "#let print-titles(columns, ..rows) = if measure(table(columns: columns, ..rows)).height < {} {{ (table.header(..rows),) }} else {{ rows.pos() }}\n",
             typst_pt(area_h / MM_PER_PX * PT_PER_PX),
         ));
         "#context table("
+    } else {
+        "#table("
     };
-    out.push_str(&format!("{table}\n  columns: ({},),\n", widths.join(", ")));
-    let row_cells = |r: usize| {
-        let cells: Vec<String> = cols.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
-        format!("[{}],", cells.join("], ["))
-    };
-    let header = |rows: &[usize]| {
-        format!("  ..print-titles(({},),\n{}  ),\n", widths.join(", "), rows.iter().map(|&r| format!("    {}\n", row_cells(r))).collect::<String>())
-    };
-    let in_place = !titles.is_empty() && titles.iter().all(|t| rows.contains(t));
-    if !in_place && !titles.is_empty() && titles.iter().all(|&t| t < range.0) {
-        out.push_str(&header(&titles));
-    }
-    for &r in &rows {
-        if in_place && titles.contains(&r) {
-            if r == titles[0] {
-                out.push_str(&header(&titles));
-            }
+    // Down, then across, as Calc prints (#2839): each run of columns the
+    // page model fits across a page is a table of its own, starting on a
+    // new page, and Typst flows its rows down the pages. One table for the
+    // whole range would run off the right edge of the paper and lose every
+    // column past it.
+    let mut first = true;
+    for (col_start, col_end) in crate::paginate::column_runs(sheet) {
+        let start = cols.partition_point(|&c| c < col_start);
+        let end = cols.partition_point(|&c| c <= col_end);
+        let run = &cols[start..end];
+        if run.is_empty() {
             continue;
         }
-        out.push_str("  ");
-        out.push_str(&row_cells(r));
-        out.push('\n');
+        if !first {
+            out.push_str("#pagebreak()\n");
+        }
+        first = false;
+        let row_cells = |r: usize| {
+            let cells: Vec<String> = run.iter().map(|&c| escape_typst_cell(&ss.cell(r, c))).collect();
+            format!("[{}],", cells.join("], ["))
+        };
+        let widths = run
+            .iter()
+            .map(|&c| typst_pt(sheet.col_width(c) * PT_PER_PX * scale))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let header = |out: &mut String| {
+            out.push_str(&format!("  ..print-titles(({widths},),\n"));
+            for &r in &titles {
+                out.push_str("    ");
+                out.push_str(&row_cells(r));
+                out.push('\n');
+            }
+            out.push_str("  ),\n");
+        };
+        out.push_str(&format!("{table}\n  columns: ({widths},),\n"));
+        if above {
+            header(&mut out);
+        }
+        for &r in &rows {
+            if in_place && titles.contains(&r) {
+                if r == titles[0] {
+                    header(&mut out);
+                }
+                continue;
+            }
+            out.push_str("  ");
+            out.push_str(&row_cells(r));
+            out.push('\n');
+        }
+        out.push_str(")\n");
     }
-    out.push_str(")\n");
     out
 }
 
@@ -273,6 +293,17 @@ mod tests {
         assert!(!src.contains("[r0]") && !src.contains("[r2]"), "{src}");
         let dir = tempfile::tempdir().unwrap();
         suite_export::compile_pdf_to_file(&src, dir.path().join("titles.pdf").to_str().unwrap()).expect("a header Typst compiles");
+
+        sheet.print_area = Some((0, 0, 2, 0));
+        sheet.print_title_rows = Some((2, 3));
+        let src = to_typst_for_sheet(&ss, &sheet);
+        assert!(!src.contains("..print-titles(("), "partially included titles must not repeat: {src}");
+        assert!(src.contains("  [r2],") && !src.contains("[r3]"), "{src}");
+
+        sheet.print_title_rows = Some((3, 4));
+        let src = to_typst_for_sheet(&ss, &sheet);
+        assert!(!src.contains("..print-titles(("), "titles below the range must not repeat: {src}");
+        assert!(!src.contains("[r3]") && !src.contains("[r4]"), "{src}");
     }
 
     /// Title rows repeat only where they fit on a page (#2984). Typst lays
@@ -294,8 +325,7 @@ mod tests {
             }
             sheet.print_title_rows = titles;
             let pdf = suite_export::compile_pdf(&to_typst_for_sheet(&ss, &sheet)).expect("the sheet compiles");
-            let marker = b"/Type/Page";
-            pdf.windows(marker.len() + 1).filter(|w| w.starts_with(marker) && w[marker.len()] != b's').count()
+            pdf_page_count(&pdf)
         };
         let plain = pages("r0", None);
         assert!(plain > 1, "the sheet takes more than a page: {plain}");
@@ -521,6 +551,7 @@ mod tests {
         assert!(scale < 0.62, "fit, not the stored scale: {scale}");
         let out = to_typst_for_sheet(&e, &sheet);
         assert!(out.contains(&format!("columns: ({},", typst_pt(400.0 * 0.75 * scale))), "{out}");
+        assert_eq!(out.matches("#table(").count(), 1, "the columns fill one page across: {out}");
     }
 
     #[test]
@@ -542,5 +573,79 @@ mod tests {
         let pdf = suite_export::compile_pdf(&to_typst_for_sheet(&TablesEngine::new(1, 1).unwrap(), &empty))
             .expect("empty sheet compiles");
         assert!(pdf.starts_with(b"%PDF-"));
+    }
+
+    /// A sheet wider than the paper prints down, then across (#2839): each
+    /// run of columns that fits across the page is a table starting on a
+    /// page of its own, and every column prints once. Eight 200 px columns
+    /// on A4 portrait with 1 in margins (about 602 px across) fit three to
+    /// a page.
+    #[test]
+    fn a_sheet_wider_than_the_page_prints_its_columns_down_then_across() {
+        let mut e = TablesEngine::new(3, 8).unwrap();
+        for r in 0..3 {
+            for c in 0..8 {
+                e.set_cell_text(r, c, &format!("{}", (r + 1) * 10 + c + 1)).unwrap();
+            }
+        }
+        let mut sheet = SheetModel::new("S", 30, 10, 0);
+        sheet.sync_from_engine(&e);
+        sheet.col_widths[..8].fill(200.0);
+        assert_eq!(crate::paginate::column_runs(&sheet), vec![(0, 2), (3, 5), (6, 7)]);
+        let out = to_typst_for_sheet(&e, &sheet);
+        assert_eq!(out.matches("#table(").count(), 3, "{out}");
+        assert_eq!(out.matches("#pagebreak()").count(), 2, "{out}");
+        assert!(out.contains("columns: (150pt, 150pt, 150pt,)"), "{out}");
+        assert!(out.contains("columns: (150pt, 150pt,)"), "{out}");
+        assert!(out.contains("[11], [12], [13],\n  [21], [22], [23],"), "first run, down the rows: {out}");
+        assert!(out.contains("[14], [15], [16],"), "{out}");
+        assert!(out.contains("[37], [38],\n)"), "last run: {out}");
+        for v in (1..=3).flat_map(|r| (1..=8).map(move |c| r * 10 + c)) {
+            assert_eq!(out.matches(&format!("[{v}]")).count(), 1, "{v} prints once: {out}");
+        }
+        let pdf = suite_export::compile_pdf(&out).expect("the column runs compile");
+        assert_eq!(pdf_page_count(&pdf), 3, "a page per column run");
+    }
+
+    #[test]
+    fn print_titles_fit_their_own_column_run() {
+        let mut e = TablesEngine::new(120, 2).unwrap();
+        let title = "word ".repeat(250);
+        for c in 0..2 {
+            e.set_cell_text(0, c, &title).unwrap();
+            for r in 1..120 {
+                e.set_cell_text(r, c, "body").unwrap();
+            }
+        }
+        let mut sheet = SheetModel::new("S", 120, 2, 0);
+        sheet.sync_from_engine(&e);
+        // Together these columns exceed the printable width. The same
+        // title wraps past one page only in the narrow column.
+        sheet.col_widths[..2].copy_from_slice(&[80.0, 550.0]);
+        let pages = |sheet: &SheetModel| {
+            let pdf = suite_export::compile_pdf(&to_typst_for_sheet(&e, sheet)).expect("the sheet compiles");
+            pdf_page_count(&pdf)
+        };
+        sheet.print_area = Some((0, 0, 119, 0));
+        let narrow_plain = pages(&sheet);
+        sheet.print_title_rows = Some((0, 0));
+        assert_eq!(pages(&sheet), narrow_plain, "the narrow title does not fit");
+
+        sheet.print_area = Some((0, 1, 119, 1));
+        let wide_with_title = pages(&sheet);
+        sheet.print_title_rows = None;
+        assert!(wide_with_title > pages(&sheet), "the wide title fits and repeats");
+
+        sheet.print_title_rows = Some((0, 0));
+        sheet.print_area = None;
+        assert_eq!(pages(&sheet), narrow_plain + wide_with_title, "each run measures and lays out only its own title cells");
+    }
+
+    /// The number of pages in a PDF Typst wrote.
+    fn pdf_page_count(pdf: &[u8]) -> usize {
+        let marker = b"/Type/Page";
+        pdf.windows(marker.len() + 1)
+            .filter(|w| w.starts_with(marker) && w[marker.len()] != b's')
+            .count()
     }
 }
