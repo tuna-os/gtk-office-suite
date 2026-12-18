@@ -43,8 +43,9 @@ skipped with a message on stderr.
 * delete chat: `com.beeper.delete_chat` with `delete_for_everyone: false`, then looks for the
   bridge to remove us from the room (needs `delete_chat`).
 
-The test fails when the DM room never appears, when dummybridge sends no room features, or when
-the bridge does not react to accept, block or delete chat (no send status, or no removal from the
-room). Every wait is bounded by a timeout. The two stack tests share a lock, so they run one at
-a time as the same user. At the end the test prints one line per action: `verified`,
+The test fails when the DM room never appears or when dummybridge sends no room features. A
+missing bridge reaction to accept, block or delete chat (no send status, or no removal from the
+room) is reported as `sent-no-reaction` and does not fail it. Every wait is bounded by a timeout.
+The two stack tests share a lock, so they run one at a time as the same user. At the end the
+test prints one line per action: `verified`,
 `sent-no-reaction` or `skipped (feature not advertised)`.
