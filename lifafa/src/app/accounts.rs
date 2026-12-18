@@ -330,7 +330,7 @@ impl AppModel {
 
     /// The one-time offer to keep running in the background so new-mail
     /// notifications still arrive with the window closed (#3041).
-    #[allow(deprecated)] // adw::MessageDialog, as the keyring tip
+    #[expect(deprecated)] // adw::MessageDialog, see crate::ui::dialog
     fn show_background_offer(&self, sender: &ComponentSender<Self>) {
         config::mark_background_offer_shown();
         let dialog = crate::ui::dialog::message_dialog(
