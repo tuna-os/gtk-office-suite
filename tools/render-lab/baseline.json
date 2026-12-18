@@ -36,6 +36,10 @@
     "A": "green",
     "B": "green"
   },
+  "decks/hyperlink-theme-colour": {
+    "A": "red",
+    "B": "red"
+  },
   "decks/image": {
     "A": "green",
     "B": "green",

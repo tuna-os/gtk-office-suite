@@ -96,6 +96,25 @@ def decks(img):
         "A 48pt centre title shrunk to 90%, top-anchored by its layout over a centred master: the text sits at the top of the box",
     )
 
+    # Reduces #1393's hyperlink diff: a run with an external link must be
+    # drawn in the theme hyperlink colour and underlined, not plain black.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tb = s.shapes.add_textbox(Inches(1), Inches(1), Inches(11), Inches(1.5)).text_frame
+    fixed_box(tb)
+    para = tb.paragraphs[0]
+    for text, link in (("Plain text, ", False), ("an external link", True), (", plain text again", False)):
+        r = para.add_run()
+        r.text = text
+        r.font.size = Pt(24)
+        if link:
+            r.hyperlink.address = "https://example.org/"
+    save(
+        p,
+        "hyperlink-theme-colour",
+        "One line of 24pt black text whose middle run is an external link, drawn in the theme hyperlink colour and underlined as LibreOffice does",
+    )
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     tb = s.shapes.add_textbox(Inches(1), Inches(1), Inches(8), Inches(3)).text_frame
