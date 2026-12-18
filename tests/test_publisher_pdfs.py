@@ -57,6 +57,19 @@ class PublisherPdfsTest(unittest.TestCase):
         self.assertIsNone(pp.revision_check({}, 5))
         self.assertIsNone(pp.revision_check({"lo_pages": 6}, None))
 
+    def test_document_text_and_overlap(self):
+        import tempfile, zipfile
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "a.docx")
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("word/document.xml", "<w:p><w:r><w:t>Crime Supervisor Declaration</w:t></w:r></w:p>")
+            text = pp.document_text(f)
+            self.assertEqual(text, "Crime Supervisor Declaration")
+            self.assertEqual(pp.text_overlap(text, "declaration of the crime supervisor"), 1.0)
+            self.assertAlmostEqual(pp.text_overlap(text, "crime only"), 1 / 3)
+            self.assertIsNone(pp.text_overlap("", "x yy"))
+            self.assertEqual(pp.document_text(os.path.join(d, "missing.docx")), "")
+
 
 if __name__ == "__main__":
     unittest.main()
