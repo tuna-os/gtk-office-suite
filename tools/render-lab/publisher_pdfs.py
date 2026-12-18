@@ -18,12 +18,22 @@ document's OOXML `docProps/core.xml`). A row's `office_page_match`,
 those checks. Date matching is a revision hint, not proof: a match means a
 date is shared; `None` means no comparable date was found.
 
+When a row has an Office candidate not ruled out by page count, the script
+selects the best revision-matched candidate (`selected`). `--download-dir`
+caches the selected PDF as `<doc-sha256>.pdf` (keyed by the source
+document hash, so it regenerates only when the corpus changes) and
+`--refs-out` writes a small manifest of those selected Office reference
+PDFs. This is the publisher-PDF-only reference source (free, no
+licence/runner decision); non-publisher sources (Graph/Wine/Windows) need
+a maintainer choice.
+
 Standard library only. Producer is read from the Info dictionary and the XMP
 packet, looking inside Flate-compressed streams too (object streams hold the
 Info dictionary in many PDFs). A PDF where neither names a producer is
 reported as `unknown`.
 
 Usage: publisher_pdfs.py [--app APP] [--out FILE] [--max-pdf-mb N]
+       [--fixtures DIR] [--download-dir DIR] [--refs-out FILE]
 Writes JSON to --out (default: stdout) and a summary table to stderr.
 """
 
@@ -235,20 +245,121 @@ def text_overlap(doc_text, pdf_txt):
     return len(a & b) / len(a)
 
 
+def _match_score(cand):
+    """Rank an Office candidate: higher is a better revision match.
+
+    Page-count mismatch is a hard rejection (handled by caller). Among
+    candidates not ruled out, prefer stronger evidence: page match, then
+    text match, then a date hint. Unknown checks score 0 so they never
+    outrank a positive match.
+    """
+    return (
+        1 if cand.get("pages_match") is True else 0,
+        1 if cand.get("text_match") is True else 0,
+        1 if cand.get("date_match") is True else 0,
+    )
+
+
+def select_office_candidate(candidates):
+    """Best Office-made candidate not ruled out by revision checks, or None.
+
+    A candidate is ruled out only by an explicit page-count mismatch
+    (pages_match is False). Text/date mismatches lower confidence but do
+    not rule a candidate out on their own, because extraction can be
+    incomplete. When several survive, the one with the strongest match
+    evidence wins; ties keep the first (page order).
+    """
+    best = None
+    best_score = None
+    for cand in candidates:
+        if not cand.get("office"):
+            continue
+        if cand.get("pages_match") is False:
+            continue
+        score = _match_score(cand)
+        if best is None or score > best_score:
+            best, best_score = cand, score
+    return best
+
+
+def cached_pdf_path(cache_dir, doc_sha256):
+    """Where a publisher Office PDF is cached for a corpus document hash."""
+    return os.path.join(cache_dir, doc_sha256 + ".pdf")
+
+
+def download_selected(row, cache_dir, max_pdf_bytes, timeout=60):
+    """Download the selected Office PDF into cache_dir/<doc-sha256>.pdf.
+
+    Returns the cache path when a selected PDF is available (already
+    cached or freshly downloaded), else None. The cache key is the source
+    document sha256, so a changed corpus document gets a new key and the
+    stale PDF is never reused (satisfies #1534 regenerate only when the
+    corpus changes).
+    """
+    sel = row.get("selected")
+    sha = row.get("sha256")
+    if not sel or not sha or not cache_dir:
+        return None
+    dest = cached_pdf_path(cache_dir, sha)
+    if os.path.exists(dest) and os.path.getsize(dest) > 0:
+        row["cached_pdf"] = dest
+        return dest
+    os.makedirs(cache_dir, exist_ok=True)
+    tmp = dest + ".part"
+    pdf = get(sel["url"], max_pdf_bytes, timeout=timeout)
+    with open(tmp, "wb") as f:
+        f.write(pdf)
+    os.replace(tmp, dest)
+    row["cached_pdf"] = dest
+    return dest
+
+
+def refs_manifest(results):
+    """A small manifest of selected publisher Office PDFs, keyed by document.
+
+    Only rows with a selected Office candidate are included. This is the
+    publisher-PDF-only reference source recommended in #1534: free, no
+    licence/runner decision needed. Downstream tooling can render these
+    PDFs to images and compare them as an Office reference tier.
+    """
+    refs = []
+    for r in results:
+        sel = r.get("selected")
+        if not sel:
+            continue
+        ref = {
+            "app": r["app"],
+            "feature": r["feature"],
+            "sha256": r.get("sha256"),
+            "url": sel["url"],
+            "pages": sel.get("pages"),
+            "pages_match": sel.get("pages_match"),
+            "text_match": sel.get("text_match"),
+            "date_match": sel.get("date_match"),
+        }
+        if r.get("cached_pdf"):
+            ref["cached_pdf"] = r["cached_pdf"]
+        refs.append(ref)
+    return refs
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--app")
     ap.add_argument("--out")
     ap.add_argument("--fixtures", help="directory holding the fetched corpus files, for text-overlap matching")
     ap.add_argument("--max-pdf-mb", type=int, default=40)
+    ap.add_argument("--download-dir", help="cache selected Office PDFs here as <doc-sha256>.pdf")
+    ap.add_argument("--refs-out", help="write a JSON manifest of selected Office reference PDFs")
     args = ap.parse_args()
 
     corpus = [e for e in json.load(open(CORPUS)) if not args.app or e["app"] == args.app]
     pages = {}
     results = []
     for e in corpus:
-        row = {"app": e["app"], "feature": e["feature"], "page": e["page"], "candidates": [],
-               "office": False, "office_page_match": False, "office_text_match": False, "office_date_match": False}
+        row = {"app": e["app"], "feature": e["feature"], "sha256": e.get("sha256"), "page": e["page"], "candidates": [],
+               "office": False, "office_page_match": False, "office_text_match": False, "office_date_match": False,
+               "selected": None}
         try:
             if e["page"] not in pages:
                 pages[e["page"]] = get(e["page"]).decode("utf-8", "replace")
@@ -290,6 +401,16 @@ def main():
                 cand.get("office", False) and cand.get("pages_match") is True and cand.get("text_match") is True)
             row["office_date_match"] = row.get("office_date_match", False) or (
                 cand.get("office", False) and cand.get("date_match") is True)
+        sel = select_office_candidate(row["candidates"])
+        if sel:
+            row["selected"] = {"url": sel["url"], "pages_match": sel.get("pages_match"),
+                               "text_match": sel.get("text_match"), "date_match": sel.get("date_match"),
+                               "pages": sel.get("pages")}
+            if args.download_dir:
+                try:
+                    download_selected(row, args.download_dir, args.max_pdf_mb << 20)
+                except Exception as ex:
+                    row["download_error"] = str(ex)
         results.append(row)
 
     out = json.dumps(results, indent=1)
@@ -297,14 +418,19 @@ def main():
         open(args.out, "w").write(out + "\n")
     else:
         print(out)
-    print(f"{'app':8} {'documents':>9} {'with PDF link':>13} {'Office PDF':>10} {'page match':>10} {'text match':>10} {'date match':>10}", file=sys.stderr)
+    if args.refs_out:
+        refs = refs_manifest(results)
+        open(args.refs_out, "w").write(json.dumps(refs, indent=1) + "\n")
+        print(f"refs: {len(refs)} selected Office PDFs -> {args.refs_out}", file=sys.stderr)
+    print(f"{'app':8} {'documents':>9} {'with PDF link':>13} {'Office PDF':>10} {'page match':>10} {'text match':>10} {'date match':>10} {'selected':>9}", file=sys.stderr)
     for app in sorted({r["app"] for r in results}):
         rs = [r for r in results if r["app"] == app]
         print(f"{app:8} {len(rs):9} {sum(bool(r['candidates']) for r in rs):13} "
               f"{sum(r['office'] for r in rs):10} "
               f"{sum(r['office_page_match'] for r in rs):10} "
               f"{sum(r['office_text_match'] for r in rs):10} "
-              f"{sum(r['office_date_match'] for r in rs):10}", file=sys.stderr)
+              f"{sum(r['office_date_match'] for r in rs):10} "
+              f"{sum(bool(r.get('selected')) for r in rs):9}", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -98,6 +98,65 @@ class PublisherPdfsTest(unittest.TestCase):
         self.assertIsNone(pp.date_match(["2025-01-20"], []))
         self.assertIsNone(pp.date_match([], []))
 
+    def test_select_office_candidate(self):
+        candidates = [
+            {"url": "http://x/a.pdf", "office": True, "pages_match": True, "text_match": False, "date_match": None},
+            {"url": "http://x/b.pdf", "office": True, "pages_match": True, "text_match": True, "date_match": True},
+            {"url": "http://x/c.pdf", "office": False, "pages_match": True, "text_match": True, "date_match": True},
+            {"url": "http://x/d.pdf", "office": True, "pages_match": False, "text_match": True, "date_match": True},
+        ]
+        best = pp.select_office_candidate(candidates)
+        self.assertEqual(best["url"], "http://x/b.pdf")
+        # no office
+        self.assertIsNone(pp.select_office_candidate([{"office": False}]))
+        # office but page mismatch ruled out
+        self.assertIsNone(pp.select_office_candidate([{"office": True, "pages_match": False}]))
+        # page unknown but no disproof - acceptable as weak match
+        weak = {"url": "http://x/w.pdf", "office": True, "pages_match": None, "text_match": None, "date_match": None}
+        self.assertEqual(pp.select_office_candidate([weak])["url"], "http://x/w.pdf")
+        # text match beats page-only
+        cands2 = [
+            {"url": "http://x/p.pdf", "office": True, "pages_match": True, "text_match": None, "date_match": None},
+            {"url": "http://x/t.pdf", "office": True, "pages_match": True, "text_match": True, "date_match": False},
+        ]
+        self.assertEqual(pp.select_office_candidate(cands2)["url"], "http://x/t.pdf")
+
+    def test_cached_pdf_path(self):
+        self.assertEqual(pp.cached_pdf_path("/cache", "abc123"), os.path.join("/cache", "abc123.pdf"))
+
+    def test_download_selected_caches_by_doc_hash(self):
+        import tempfile
+        calls = []
+        orig = pp.get
+        try:
+            pp.get = lambda url, limit=None, timeout=60: calls.append((url, limit)) or b"%PDF-1.4 fake"
+            with tempfile.TemporaryDirectory() as d:
+                row = {"sha256": "deadbeef", "selected": {"url": "https://example.org/a.pdf"}}
+                p1 = pp.download_selected(row, d, 1024)
+                self.assertEqual(p1, os.path.join(d, "deadbeef.pdf"))
+                self.assertTrue(os.path.exists(p1))
+                self.assertEqual(row["cached_pdf"], p1)
+                # second call uses cache, no new download
+                row2 = {"sha256": "deadbeef", "selected": {"url": "https://example.org/a.pdf"}}
+                p2 = pp.download_selected(row2, d, 1024)
+                self.assertEqual(p2, p1)
+                self.assertEqual(len(calls), 1)
+        finally:
+            pp.get = orig
+
+    def test_refs_manifest(self):
+        results = [
+            {"app": "letters", "feature": "real-x", "sha256": "aaa", "selected": {
+                "url": "https://example.org/x.pdf", "pages": 2, "pages_match": True, "text_match": True, "date_match": None
+            }, "cached_pdf": "/cache/aaa.pdf"},
+            {"app": "letters", "feature": "real-y", "sha256": "bbb", "selected": None},
+        ]
+        refs = pp.refs_manifest(results)
+        self.assertEqual(len(refs), 1)
+        self.assertEqual(refs[0]["feature"], "real-x")
+        self.assertEqual(refs[0]["cached_pdf"], "/cache/aaa.pdf")
+        self.assertEqual(refs[0]["text_match"], True)
+
 
 if __name__ == "__main__":
     unittest.main()
