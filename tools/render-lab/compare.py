@@ -473,7 +473,31 @@ def ink_box(img):
     return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1) if len(xs) else None
 
 
-def stitch_sheet_strips(lo_pages, dest_png):
+def our_column_edges(ours):
+    """Where each of our columns ends, in px from the first cell's left edge.
+
+    The column-header band is one flat shade with a separator line (a few
+    px wide, a slightly different shade) at each column's right edge. Read
+    from a row inside the band; [] when the capture shows no band."""
+    ox, oy = our_cell_origin(ours)
+    if not (0 < ox < ours.width and oy > 2):
+        return []
+    row = np.asarray(ours.convert("L")).astype(int)[min(2, oy - 1)]
+    shade = row[2]
+    edges, run = [], []
+    for x in range(ox, len(row)):
+        if abs(row[x] - shade) > 4:
+            run.append(x)
+            continue
+        if run:
+            edges.append(int(round(sum(run) / len(run))) - ox)
+            run = []
+    if run:
+        edges.append(int(round(sum(run) / len(run))) - ox)
+    return edges
+
+
+def stitch_sheet_strips(lo_pages, dest_png, edges=None):
     """One reference for a sheet LibreOffice split across the page width.
 
     Calc prints a sheet wider than the paper in column strips, each strip
@@ -484,7 +508,15 @@ def stitch_sheet_strips(lo_pages, dest_png):
     the strips share to its last ink and set beside the others, top-aligned,
     in `dest_png` (its text layer goes beside it). None when the pages do not
     fall into two or more equal strips, so a sheet that is one strip, or an
-    odd print, is scored as before."""
+    odd print, is scored as before.
+
+    `edges` (our_column_edges) are where our columns end. A strip's page is
+    cut at its ink, short of its column's right edge (BICS column B: 616 px
+    of ink in a 639 px column), so strips set 8 px apart put columns C-F
+    10 px left of ours and every word there read as displaced (#2724).
+    Given the edges, each strip is instead as wide as the columns it holds:
+    the first edge past its ink, when that is within 15% of the ink's width
+    (a sheet printed scaled has none), and the strips sit edge to edge."""
     n = len(lo_pages)
     if n < 2:
         return None
@@ -525,16 +557,24 @@ def stitch_sheet_strips(lo_pages, dest_png):
     top = min(boxes[i][1] for i in tops)
     rights = [max(b[2] for b in boxes[i : i + per]) for i in tops]
     crops = [load(lo_pages[i]).crop((left, top, r, boxes[i][3])) for i, r in zip(tops, rights)]
+    widths = [c.width for c in crops]
     gap = 8
+    if edges:
+        gap, cursor = 0, 0
+        for i, w in enumerate(widths[:-1]):
+            end = next((e for e in sorted(edges) if e >= cursor + w - 2), None)
+            if end is not None and end - cursor <= w * 1.15 + 8:
+                widths[i] = max(w, end - cursor)
+            cursor += widths[i]
     canvas = Image.new(
         "RGB",
-        (sum(c.width for c in crops) + gap * (len(crops) - 1), max(c.height for c in crops)),
+        (sum(widths) + gap * (len(crops) - 1), max(c.height for c in crops)),
         (255, 255, 255),
     )
     x = 0
-    for c in crops:
+    for c, w in zip(crops, widths):
         canvas.paste(c, (x, 0))
-        x += c.width + gap
+        x += w + gap
     canvas.save(dest_png)
     text = ""
     for i in tops:
@@ -614,7 +654,11 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
         # (BICS: 0.11 against 0.73 joined), while a form printed over many
         # pages also stitches into strips that share a little more (0.33
         # against 0.49) and picture nothing we draw (#1343).
-        stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"))
+        try:
+            edges = our_column_edges(load(ours_pages[0]))
+        except OSError:  # an unreadable capture: strips are set apart as before
+            edges = []
+        stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"), edges)
         if stitched and word_overlap(stitched, ours_pages[0]) >= STRIPS_WORD_GAIN * word_overlap(best, ours_pages[0]):
             best, lo_page = stitched, None
         lo_pages = [best]
