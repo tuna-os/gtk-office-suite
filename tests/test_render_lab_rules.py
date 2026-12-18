@@ -569,13 +569,24 @@ class TableCellContentControlFixtureTest(unittest.TestCase):
             self.assertEqual(len(doc.tables), 1)
             table = doc.tables[0]
             self.assertEqual(len(table.rows), 3)
-            self.assertEqual(table.cell(0, 0).paragraphs[0].text, "Date of activity")
-            self.assertEqual(table.cell(1, 0).paragraphs[0].text, "General Licence")
-            self.assertEqual(table.cell(2, 0).paragraphs[0].text, "Description of activity")
+            # python-docx's grid lookup skips sdt-wrapped cells, so read the
+            # first direct cell of each row.
+            firsts = [row._tr.tc_lst[0].xpath("string(.)") for row in table.rows]
+            self.assertEqual(firsts, ["Date of activity", "General Licence", "Description of activity"])
 
             # Check raw XML in the file for w:sdt containing w:tc
             with zipfile.ZipFile(Path(tmp_path) / entry["file"]) as z:
                 xml = z.read("word/document.xml").decode("utf-8")
+                import re
+                # A real two-column grid, as in the real document: with one
+                # gridCol LibreOffice drops the sdt-wrapped cells' text.
+                grid = re.findall(r'<w:gridCol w:w="(\d+)"', xml)
+                self.assertEqual(grid, ["2990", "5885"])
+                rows = re.findall(r"<w:tr[ >].*?</w:tr>", xml, re.S)
+                self.assertEqual(len(rows), 3)
+                for row in rows:
+                    self.assertEqual(len(re.findall(r"<w:tc>", row)), 2, row)
+                    self.assertEqual(re.findall(r'<w:tcW w:w="(\d+)"', row), ["2990", "5885"])
                 self.assertIn("<w:sdt>", xml)
                 self.assertIn("<w:sdtContent>", xml)
                 self.assertIn("Click or tap to enter a date.", xml)
