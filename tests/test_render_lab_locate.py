@@ -101,7 +101,7 @@ class WindowTest(unittest.TestCase):
         capture dropped the last rows and their words."""
         import capture
 
-        grid_chrome = 1700 - 1520  # the window less the grid's own area
+        grid_chrome = 1700 - 1520  # measured constant (not derived): window height less the grid area
         self.assertGreaterEqual(capture.window("tables")[1] - grid_chrome, 20 + 87 * 18.4)
 
 
