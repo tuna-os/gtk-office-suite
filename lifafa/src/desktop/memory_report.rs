@@ -191,7 +191,10 @@ static CYCLE_PEAKS: std::sync::Mutex<Vec<CyclePeak>> = std::sync::Mutex::new(Vec
 /// Start a sync-cycle window: note the live heap and restart the window's
 /// high-water mark from it. The counters are process-wide, so cycles of
 /// accounts syncing at once blur together: a peak may include another
-/// account's allocations. Racy-but-safe, like the rest of the counter.
+/// account's allocations, and a later `begin_cycle` resets the shared
+/// high-water mark, so an earlier window's peak can also be under-reported.
+/// Treat the numbers as approximate. Racy-but-safe, like the rest of the
+/// counter.
 pub(crate) fn begin_cycle() -> CycleMark {
     use std::sync::atomic::Ordering::Relaxed;
     let live = RUST_LIVE.load(Relaxed);
@@ -766,5 +769,22 @@ mod tests {
             empty + 5 + std::mem::size_of::<String>() + 4
         );
         assert_eq!(messages_bytes([&m, &m]), (2, 2 * message_bytes(&m)));
+    }
+
+    #[test]
+    fn a_window_records_a_peak_of_what_was_allocated_and_freed_inside_it() {
+        let size = 8 * 1024 * 1024;
+        let mark = begin_cycle();
+        let v = vec![1u8; size];
+        std::hint::black_box(&v);
+        drop(v);
+        end_cycle(mark, "test-window-backend", "test-window-folder");
+        let kept = CYCLE_PEAKS.lock().unwrap();
+        let c = kept
+            .iter()
+            .find(|c| c.backend == "test-window-backend")
+            .expect("the cycle is recorded");
+        // Parallel tests may add allocations, never remove this one.
+        assert!(c.peak >= size, "peak {} below {size}", c.peak);
     }
 }
