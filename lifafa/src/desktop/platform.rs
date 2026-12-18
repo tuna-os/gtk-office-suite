@@ -107,10 +107,10 @@ fn text_is_mint(text: &str) -> bool {
 }
 
 /// Whether the given os-release text describes Tuna OS. The exact `ID` is not
-/// documented in this repository, so any `ID` or `ID_LIKE` token that is
-/// `tuna` or starts with `tuna` (`tuna`, `tunaos`, `tuna-os`) matches.
+/// defined in this repository, so only these exact `ID` / `ID_LIKE` tokens
+/// match (no prefix match, so `tunafish` does not): `tuna`, `tunaos`, `tuna-os`.
 fn text_is_tuna(text: &str) -> bool {
-    let is_tuna_id = |id: &str| id.starts_with("tuna");
+    let is_tuna_id = |id: &str| matches!(id, "tuna" | "tunaos" | "tuna-os");
     field_in(text, "ID").is_some_and(|v| is_tuna_id(&v))
         || field_in(text, "ID_LIKE").is_some_and(|v| v.split_whitespace().any(is_tuna_id))
 }
@@ -229,6 +229,8 @@ PRETTY_NAME="Linux Mint 22.3""#;
         assert!(text_is_tuna("ID=other\nID_LIKE=\"fedora tuna\"\n"));
         assert!(text_is_tuna("ID=tunaos\n"));
         assert!(text_is_tuna("ID=\"tuna-os\"\n"));
+        assert!(!text_is_tuna("ID=tunafish\n"));
+        assert!(!text_is_tuna("ID=tunaxyz\nID_LIKE=\"tunafish\"\n"));
         assert!(!text_is_tuna(FEDORA));
         assert!(!text_is_tuna(MINT));
     }
