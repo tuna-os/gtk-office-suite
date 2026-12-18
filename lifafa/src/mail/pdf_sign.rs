@@ -10,8 +10,12 @@
 //! cross-reference stream. Objects kept inside object streams cannot be
 //! rewritten, so a catalog or page stored there is an error.
 //!
+//! A PDF that already has an inline `/AcroForm` keeps it: the widget joins
+//! its `/Fields` and earlier signatures stay in place.
+//!
 //! Out of scope here, each with its own error: encrypted PDFs, hybrid
-//! `/XRefStm` files, a PDF that already has an `/AcroForm`.
+//! `/XRefStm` files, an `/AcroForm` (or its `/Fields`) that is an indirect
+//! object.
 
 use std::collections::HashMap;
 
@@ -27,7 +31,7 @@ pub(crate) enum PdfSignError<E> {
     /// The PDF is a hybrid file (`/XRefStm`) or has a cross-reference stream
     /// this module does not decode.
     XrefStream,
-    /// The catalog already has an `/AcroForm`.
+    /// The catalog's `/AcroForm` (or its `/Fields`) is an indirect object.
     AcroFormExists,
     /// The structure is not one this module reads.
     Unparseable(&'static str),
@@ -69,9 +73,6 @@ pub(crate) fn sign_pdf<E>(
     let (root, root_gen) = ref_after(trailer, b"/Root").ok_or(Unparseable("no /Root"))?;
 
     let catalog = object_body(pdf, &xref, root)?;
-    if find_key(catalog, b"/AcroForm").is_some() {
-        return Err(AcroFormExists);
-    }
     let (pages, _) = ref_after(catalog, b"/Pages").ok_or(Unparseable("no /Pages"))?;
 
     // The first leaf of the page tree.
@@ -95,11 +96,14 @@ pub(crate) fn sign_pdf<E>(
 
     let sig_num = size;
     let widget_num = size + 1;
-    let new_catalog = with_entry(
-        catalog,
-        format!("/AcroForm << /Fields [{widget_num} 0 R] /SigFlags 3 >>").as_bytes(),
-    )
-    .ok_or(Unparseable("catalog is not a dictionary"))?;
+    let new_catalog = match find_key(catalog, b"/AcroForm") {
+        None => with_entry(
+            catalog,
+            format!("/AcroForm << /Fields [{widget_num} 0 R] /SigFlags 3 >>").as_bytes(),
+        )
+        .ok_or(Unparseable("catalog is not a dictionary"))?,
+        Some(k) => extend_acroform(catalog, k, widget_num).ok_or(AcroFormExists)?,
+    };
     let new_page = add_annot(page_body, widget_num).ok_or(Unparseable("page /Annots"))?;
 
     let mut out = pdf.to_vec();
@@ -471,11 +475,54 @@ fn with_entry(dict: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
     if !dict.starts_with(b"<<") || !dict.ends_with(b">>") {
         return None;
     }
-    let mut v = dict[..dict.len() - 2].to_vec();
+    let mut v = trim(&dict[..dict.len() - 2]).to_vec();
     v.push(b' ');
     v.extend_from_slice(entry);
     v.extend_from_slice(b" >>");
     Some(v)
+}
+
+/// `catalog` with the inline `/AcroForm` dictionary (its value starts after
+/// `key_end`) extended: the widget joins `/Fields` and `/SigFlags` gains
+/// bits 1 and 2, so signatures already in the form keep their fields.
+/// `None` for a form that is an indirect object or has an indirect `/Fields`.
+fn extend_acroform(catalog: &[u8], key_end: usize, widget: u32) -> Option<Vec<u8>> {
+    let start = skip_ws(catalog, key_end);
+    let end = dict_end(catalog, start).filter(|_| catalog[start..].starts_with(b"<<"))?;
+    let mut form = catalog[start..end].to_vec();
+
+    let entry = format!("{widget} 0 R");
+    form = match find_key(&form, b"/Fields") {
+        None => with_entry(&form, format!("/Fields [{entry}]").as_bytes())?,
+        Some(k) => {
+            let open = skip_ws(&form, k);
+            if form.get(open) != Some(&b'[') {
+                return None;
+            }
+            let close = open + form[open..].iter().position(|&b| b == b']')?;
+            let mut v = form[..close].to_vec();
+            v.push(b' ');
+            v.extend_from_slice(entry.as_bytes());
+            v.extend_from_slice(&form[close..]);
+            v
+        }
+    };
+    form = match find_key(&form, b"/SigFlags") {
+        None => with_entry(&form, b"/SigFlags 3")?,
+        Some(k) => {
+            let mut e = k;
+            let flags = read_uint(&form, &mut e)? | 3;
+            let mut v = form[..k].to_vec();
+            v.extend_from_slice(format!(" {flags}").as_bytes());
+            v.extend_from_slice(&form[e..]);
+            v
+        }
+    };
+
+    let mut out = catalog[..start].to_vec();
+    out.extend_from_slice(&form);
+    out.extend_from_slice(&catalog[end..]);
+    Some(out)
 }
 
 /// The page dictionary with widget `num` in an inline or new `/Annots`.
@@ -733,6 +780,19 @@ mod tests {
         assert!(out.contains("/Annots [9 0 R 5 0 R]"));
     }
 
+    #[test]
+    fn an_inline_acroform_is_extended_not_replaced() {
+        let form = "/AcroForm << /Fields [8 0 R] /NeedAppearances true /SigFlags 1 >>";
+        let out = String::from_utf8_lossy(&signed(&fixture(form, "", ""))).to_string();
+        assert!(
+            out.contains("/AcroForm << /Fields [8 0 R 5 0 R] /NeedAppearances true /SigFlags 3 >>")
+        );
+        // No /Fields and no /SigFlags: both are added to the existing form.
+        let out = String::from_utf8_lossy(&signed(&fixture("/AcroForm << /DA (x) >>", "", "")))
+            .to_string();
+        assert!(out.contains("/AcroForm << /DA (x) /Fields [5 0 R] /SigFlags 3 >>"));
+    }
+
     /// A one-page PDF whose only cross-reference is a stream (object 4),
     /// optionally Flate-compressed with the PNG "up" predictor.
     fn stream_fixture(flate: bool) -> Vec<u8> {
@@ -817,7 +877,11 @@ mod tests {
             Err(PdfSignError::Encrypted)
         );
         assert_eq!(
-            sign_pdf(&fixture("/AcroForm << /Fields [] >>", "", ""), fake),
+            sign_pdf(&fixture("/AcroForm 9 0 R", "", ""), fake),
+            Err(PdfSignError::AcroFormExists)
+        );
+        assert_eq!(
+            sign_pdf(&fixture("/AcroForm << /Fields 9 0 R >>", "", ""), fake),
             Err(PdfSignError::AcroFormExists)
         );
         assert_eq!(
