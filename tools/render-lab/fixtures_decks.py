@@ -924,6 +924,46 @@ def decks(img):
         add_par(tf, n, text, 18, True)
     save(p, "autofit-over-columns", "A body shrunk to fit at 55% with lines 20% closer ends above a two-column bullet list; the body's last line and the list do not overlap and every line is readable")
 
+    # Slide 5 of the real deck in #1406: a 26 pt bold lead and 22 pt bold
+    # sub-heads over 22 pt paragraphs, 6 pt before and after each, shrunk by
+    # a stored 92.5% with lines 20% closer. Impress settles on 22/19 pt at
+    # 90% line spacing; the fit's other candidate, 83.87% at full spacing,
+    # must measure as overflowing for it to pick that.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tf = s.shapes.add_textbox(Pt(66), Pt(148), Pt(850), Pt(373)).text_frame
+    tf.word_wrap = True
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    fit = etree.SubElement(body, qn("a:normAutofit"))
+    fit.set("fontScale", "92500")
+    fit.set("lnSpcReduction", "20000")
+    for n, (text, size, bold, indent) in enumerate((
+        ("The stakeholders identified as relevant to the Virtual Assistant prototype phase include:", 26, True, False),
+        ("Compensation Advisors, Pay Experts, and Management Teams", 22, True, True),
+        ("This includes individual compensation advisors, pay center team leads and coaches along with the Pay Administration Branch (Pay Systems Access and Compliance Team, Reporting and Analytics Team, Pay Support and Data Integrity Team).", 22, False, False),
+        ("Clients", 22, True, True),
+        ("This includes individuals whose cases will be impacted by the Virtual Assistant.", 22, False, False),
+        ("Government of Canada Executives at Public Services and Procurement Canada", 22, True, True),
+        ("This includes the executive cadre ultimately responsible for the design and sound management of Pay Operations at PSPC.", 22, False, False),
+        ("Technical and Subject Matter Experts", 22, True, True),
+        ("Includes individuals and teams whether at PSPC or elsewhere, who provide technical and subject matter expertise on pay systems, data and policy.", 22, False, False),
+    )):
+        para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+        ppr = para._p.get_or_add_pPr()
+        if indent or n == 0:
+            ppr.set("marL", "457200" if indent else "0")
+            ppr.set("indent", "0")
+        for tag in ("a:spcBef", "a:spcAft"):
+            etree.SubElement(etree.SubElement(ppr, qn(tag)), qn("a:spcPts")).set("val", "600")
+        if indent or n == 0:
+            etree.SubElement(ppr, qn("a:buNone"))
+        r = para.add_run()
+        r.text = text
+        r.font.size, r.font.bold, r.font.name = Pt(size), bold, "Arial"
+    save(p, "autofit-stakeholders", "A body of 26 and 22 pt paragraphs with 6 pt spacing, stored at 92.5% with lines 20% closer, is drawn at 22/19 pt with lines 10% closer, as LibreOffice draws it; every line is readable")
+
     from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])

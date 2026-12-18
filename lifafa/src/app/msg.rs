@@ -87,6 +87,13 @@ pub(crate) enum AppMsg {
         folder_id: u32,
         message_id: u32,
     },
+    /// A notification's Accept, Tentative or Decline button (#3041).
+    NotificationInvite {
+        account_id: u32,
+        folder_id: u32,
+        message_id: u32,
+        rsvp: crate::models::Rsvp,
+    },
     /// A notification's Copy Code button put the message's verification
     /// code on the clipboard: what Settings asks to happen to the message
     /// now.
