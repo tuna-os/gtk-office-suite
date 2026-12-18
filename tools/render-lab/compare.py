@@ -515,6 +515,12 @@ def stitch_sheet_strips(lo_pages, dest_png):
     # the strip, not the first page's: column B is 639 px wide and its first
     # page's longest text ends at 517, so the strip came out 122 px short and
     # we were scored against a sheet whose columns C-F sat that much closer.
+    # That widest ink is the sheet's own: LibreOffice's PDF holds no viewer
+    # chrome, and a header or footer the document defines prints on every
+    # page alike, so it cannot make one page of a strip wider than the
+    # strip's first. A footer below the sheet would run every page's ink
+    # down to the footer, leaving no page shorter than the first, so the
+    # strips would not be recognised at all (StitchSheetStripsTest pins it).
     left = min(boxes[i][0] for i in tops)
     top = min(boxes[i][1] for i in tops)
     rights = [max(b[2] for b in boxes[i : i + per]) for i in tops]
