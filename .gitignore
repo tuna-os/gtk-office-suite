@@ -36,3 +36,6 @@ render-lab-out/
 
 # Machine-local fontconfig cache
 .fontconfig/
+
+# Local user-site tooling
+.local/
