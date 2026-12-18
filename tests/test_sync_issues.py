@@ -94,6 +94,25 @@ class RealDocumentIssues(unittest.TestCase):
         self.assertNotIn("x30", sec)
         self.assertEqual(sec.count("…"), 2)
 
+    def test_amber_on_words_lists_missed_words(self):
+        sec = si.lost_section({"A": {"words": 0.82, "lost_lines": 0, "missed_words": ["a|b", "c"]}})
+        self.assertIn("Tier A: found 82% of LibreOffice's words. Missed words: a b, c", sec)
+
+    def test_words_at_threshold_list_nothing(self):
+        self.assertEqual(si.lost_section({"A": {"words": 0.95, "missed_words": ["a"]}}), "")
+        self.assertEqual(si.lost_section({"A": {"words": 0.90, "missed_words": ["a"]}}), "")
+        self.assertEqual(si.lost_section({"A": {"words": 0.5}}), "")
+
+    def test_amber_on_words_truncates(self):
+        sec = si.lost_section({"A": {"words": 0.5, "missed_words": [f"x{i}" for i in range(40)]}})
+        self.assertIn("x29", sec)
+        self.assertNotIn("x30", sec)
+        self.assertEqual(sec.count("…"), 1)
+
+    def test_lost_lines_do_not_repeat_missed_words(self):
+        m = {"words": 0.5, "lost_lines": 1, "lost_line_words": [[{"text": "w", "found": False}]], "missed_words": ["zz"]}
+        self.assertEqual(si.lost_section({"A": m}).count("zz"), 1)
+
     def test_empty_row_matches_header_width(self):
         fx = {**a_real_document()[1], "metrics": {}}
         text = si.body(fx, None, "real")
