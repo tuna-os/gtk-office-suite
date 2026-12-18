@@ -33,11 +33,14 @@ its `com.beeper.room_features`, and round-trips each inbox action with plain
 Matrix client-server calls. An action the room features don't advertise is
 skipped with a message on stderr.
 
-* archive: `m.lowpriority` tag and `com.beeper.inbox.done` account data, read back (needs `archive`);
+* archive: `m.lowpriority` tag and `com.beeper.inbox.done` account data, read back (needs
+  `archive`);
 * mark unread: `m.marked_unread` account data, read back (needs `mark_as_unread`);
 * mute: `com.beeper.mute` account data, read back (always);
-* accept message request: `com.beeper.accept_message_request`, then waits for the bridge's `com.beeper.message_send_status` (needs `message_request.accept_with_button`);
+* accept message request: `com.beeper.accept_message_request`, then waits for the bridge's
+  `com.beeper.message_send_status` (needs `message_request.accept_with_button`);
 * block: `com.beeper.block_user`, then waits for the send status (needs `block_user`);
-* delete chat: `com.beeper.delete_chat` with `delete_for_everyone: false`, then waits for the bridge to remove us from the room (needs `delete_chat`).
+* delete chat: `com.beeper.delete_chat` with `delete_for_everyone: false`, then waits for the
+  bridge to remove us from the room (needs `delete_chat`).
 
 Every wait is bounded by a timeout.
