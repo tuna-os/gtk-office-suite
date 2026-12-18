@@ -1119,6 +1119,33 @@ def tables(img=None):
             c.alignment = Alignment(horizontal="right")
     save(wb, "narrow-text-columns", "Bold year-range headings and range strings fit 72 px columns, right-aligned under merged headings")
 
+    # #2724, #1343: a sheet wider than the paper. Columns A and B together
+    # (12 + 85 chars, about 517 pt) are wider than the A4 portrait text
+    # area (about 487 pt), so Calc prints column A alone, then B, then C-F
+    # as column strips, each strip down the 85 rows over two pages, the
+    # second page short so stitch_sheet_strips() recognises the strips
+    # (90 rows exactly fill both pages, and equal-height pages look like
+    # one strip). The lab stitches the first page of each strip side by
+    # side (compare.stitch_sheet_strips) and scores that against our one
+    # continuous grid.
+    wb, ws = book()
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = "portrait"
+    ws.sheet_properties.pageSetUpPr.fitToPage = False
+    ws.column_dimensions["A"].width = 12
+    ws.column_dimensions["B"].width = 85
+    for col in "CDEF":
+        ws.column_dimensions[col].width = 9.5
+    arial = Font(name="Arial", size=11)
+    for i in range(1, 86):
+        ws.cell(i, 1, str(1000 + i)).font = arial
+        ws.cell(i, 2, f"Manufacture of item {i} and related products").font = arial
+        for k in range(4):
+            c = ws.cell(i, 3 + k, f"{i}.{k} - {i + 1}.{k}")
+            c.font = arial
+            c.alignment = Alignment(horizontal="right")
+    save(wb, "column-strips", "85 rows wider than an A4 portrait page: column A prints alone, then B, then C-F, each strip over two pages with a short final page")
+
     wb, ws = book()
     for i in range(1, 11):
         ws.cell(i, 1, i * 10)
