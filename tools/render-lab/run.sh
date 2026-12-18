@@ -14,6 +14,10 @@
 # (default .cache/render-lab-corpus), no edit journeys, and ratcheted
 # against tools/render-lab/baseline-real.json.
 #
+# RENDER_LAB_OFFICE_REFS=<refs.json> (from `publisher_pdfs.py --refs-out`)
+# also renders those publisher Office PDFs as office-<n>.png and writes
+# render-lab-out/office-vs-lo.json, where Office and LibreOffice disagree.
+#
 # Output: render-lab-out/report.html and render-lab-out/scorecard.json.
 # The committed baseline (tools/render-lab/baseline.json, verdicts only) is
 # the ratchet; --update-baseline rewrites it after an improvement.
@@ -35,6 +39,7 @@ if [ -z "${RENDER_LAB:-}" ]; then
         -e RENDER_LAB_OUT="/workspace/$(realpath --relative-to="$REPO" "$OUT")" \
         -e RENDER_LAB_SKIP_BUILD="${RENDER_LAB_SKIP_BUILD:-}" \
         -e RENDER_LAB_CORPUS="${RENDER_LAB_CORPUS:-}" \
+        -e RENDER_LAB_OFFICE_REFS="${RENDER_LAB_OFFICE_REFS:+/workspace/$(realpath --relative-to="$REPO" "${RENDER_LAB_OFFICE_REFS}")}" \
         -e RENDER_LAB_CORPUS_CACHE="${RENDER_LAB_CORPUS_CACHE:+/workspace/$(realpath --relative-to="$REPO" "${RENDER_LAB_CORPUS_CACHE}")}" \
         -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
         -w /workspace "$IMAGE" tools/render-lab/run.sh "$@"
@@ -86,6 +91,13 @@ if [ -z "$REAL" ]; then
 fi
 echo "== LibreOffice reference"
 python3 "$LAB/lo_render.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" || echo "(some references failed; see above)"
+if [ -n "${RENDER_LAB_OFFICE_REFS:-}" ]; then
+    # Publisher PDFs made by Microsoft Office (publisher_pdfs.py --refs-out,
+    # #1534): rendered beside LibreOffice's pages, and a report of where the
+    # two disagree. Informational: it never changes a verdict.
+    echo "== Office reference (publisher PDFs)"
+    python3 "$LAB/office_render.py" "$RENDER_LAB_OFFICE_REFS" "$OUT" || echo "(office reference failed; see above)"
+fi
 echo "== capture"
 python3 "$LAB/capture.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" "${TIER_ARGS[@]}"
 echo "== compare"
