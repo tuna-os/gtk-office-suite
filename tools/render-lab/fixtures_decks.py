@@ -656,6 +656,62 @@ def decks(img):
             r.font.size, r.font.name = Pt(18), "Arial"
     save(p, "autofit-deep", "Two side-by-side boxes of long paragraphs shrunk to fit at about 47.5% with lines 20% closer; every line visible, none cut off at the bottom")
 
+    # Reduced from slide 4 of decks/real-results-of-the-inclusion-and-
+    # integration-committ (#1401): the lost lines are there because the
+    # shrunk body's last paragraph collides with the two-column box below it.
+    def bullet(para):
+        ppr = para._p.get_or_add_pPr()
+        ppr.set("marL", "457200")
+        ppr.set("indent", "-457200")
+        etree.SubElement(ppr, qn("a:buChar")).set("char", "•")
+
+    def add_par(tf, n, text, size, bulleted=False):
+        para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+        if bulleted:
+            bullet(para)
+        if text:
+            r = para.add_run()
+            r.text = text
+            r.font.size, r.font.name = Pt(size), "Arial"
+        else:
+            end = etree.SubElement(para._p, qn("a:endParaRPr"))
+            end.set("sz", str(size * 100))
+        return para
+
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tf = s.shapes.add_textbox(Pt(298), Pt(23), Pt(647), Pt(371)).text_frame
+    tf.word_wrap = True
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    fit = etree.SubElement(body, qn("a:normAutofit"))
+    fit.set("fontScale", "55000")
+    fit.set("lnSpcReduction", "20000")
+    for n, (text, size, bl) in enumerate((
+        ("The pilot project proposal was approved by IIC on July 22, 2021 and officially began September 2021.", 36, False),
+        ("", 36, False),
+        ("The Directive on OpenGov requires:", 36, False),
+        ("Maximizing release of open data and open information", 29, True),
+        ("Ensuring open data and information is released in accessible and reusable formats", 29, True),
+        ("", 36, False),
+        ("What is Publish with a Purpose?", 36, False),
+        ("The goal of publish with a purpose is not to publish all assets, but to identify, develop, and publish assets that are of value and informed by public interest, to the OpenGov Portal.", 29, True),
+        ("", 36, False),
+        ("Available OpenGov tools provided to Presenters for identifying and developing assets for OpenGov:", 36, False),
+    )):
+        add_par(tf, n, text, size, bl)
+    tf = s.shapes.add_textbox(Pt(298), Pt(347), Pt(529), Pt(95)).text_frame
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    body.set("wrap", "square")
+    body.set("numCol", "2")
+    etree.SubElement(body, qn("a:spAutoFit"))
+    for n, text in enumerate(("Meeting with OGS", "Themes/Assessment tool", "Accessibility PowerPoint Guide", "Accessibility toolkit", "IIC pilot flow chart", "User guide")):
+        add_par(tf, n, text, 18, True)
+    save(p, "autofit-over-columns", "A body shrunk to fit at 55% with lines 20% closer ends above a two-column bullet list; the body's last line and the list do not overlap and every line is readable")
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(5), Inches(2.5), Inches(3), Inches(2))
