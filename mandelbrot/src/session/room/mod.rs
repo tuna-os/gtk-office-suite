@@ -43,6 +43,8 @@ mod moderation;
 mod permissions;
 mod timeline;
 mod typing_list;
+#[allow(dead_code)]
+mod widgets;
 
 pub(crate) use self::{
     aliases::{AddAltAliasError, RegisterLocalAliasError, RoomAliases},
