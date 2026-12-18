@@ -68,6 +68,31 @@ fn marker_glyph(font: Option<&str>, label: &str) -> (String, Option<String>) {
     }
 }
 
+/// The style a bullet or number draws in: the paragraph's first run's, with
+/// the marker's own font, size and colour over it. A marker's size keeps the
+/// hundredths of a point it works out to (75% of 6.56 pt is 4.92 pt, not the
+/// half-point 5), as a run's does.
+fn marker_run_style(
+    first: &decks_core::engine::RunStyle,
+    ms: &decks_core::engine::MarkerStyle,
+    marker_font: Option<String>,
+    text_pt: f64,
+) -> decks_core::engine::RunStyle {
+    let mut style = decks_core::engine::RunStyle {
+        bold: false,
+        italic: false,
+        underline: false,
+        font_family: marker_font.or(first.font_family.clone()),
+        color: ms.color.clone().or(first.color.clone()),
+        ..first.clone()
+    };
+    if let Some(pt) = ms.size.map(|s| s.points(text_pt)) {
+        style.font_size_hp = Some((pt * 2.0).round().max(1.0) as u16);
+        style.font_size_cpt = Some((pt * 100.0).round().max(1.0) as u32);
+    }
+    style
+}
+
 /// A bullet or number: its layout, left edge, and how far below the
 /// paragraph's top it starts so that the two baselines line up.
 struct Marker {
@@ -740,15 +765,7 @@ fn place_inner(
             let ms = &st.marker;
             let (label, marker_font) = marker_glyph(ms.font.as_deref(), label);
             let label = &label;
-            let style = decks_core::engine::RunStyle {
-                bold: false,
-                italic: false,
-                underline: false,
-                font_family: marker_font.or(first.font_family.clone()),
-                font_size_hp: ms.size.map(|s| (s.points(text_pt) * 2.0).round().max(1.0) as u16).or(first.font_size_hp),
-                color: ms.color.clone().or(first.color.clone()),
-                ..first.clone()
-            };
+            let style = marker_run_style(&first, ms, marker_font, text_pt);
             set_styled_text(&ml, label, &[Run { text: label.clone(), style }], text_scale);
             // A marker wider than the room it hangs in pushes the first
             // line past it, as LibreOffice lays it out: a bullet with no
@@ -1504,6 +1521,19 @@ mod tests {
         }
         assert_eq!(marker_glyph(Some("Symbol"), "\u{B7}"), ("\u{2022}".to_string(), None));
         assert_eq!(marker_glyph(Some("Arial"), "-"), ("-".to_string(), Some("Arial".to_string())));
+    }
+
+    /// A bullet sized as a percentage of 6.56 pt type (the overpayment
+    /// dashboard's captions, #1407) is 4.92 pt, not the half point 5.
+    #[test]
+    fn marker_size_keeps_hundredths_of_a_point() {
+        use decks_core::engine::{MarkerSize, MarkerStyle, RunStyle};
+        let first = RunStyle { font_size_hp: Some(13), font_size_cpt: Some(656), ..Default::default() };
+        let ms = MarkerStyle { size: Some(MarkerSize::Relative(0.75)), ..Default::default() };
+        let style = marker_run_style(&first, &ms, None, first.size_pt().unwrap());
+        assert!((style.size_pt().unwrap() - 4.92).abs() < 1e-9, "{:?}", style.size_pt());
+        let plain = marker_run_style(&first, &MarkerStyle::default(), None, 6.56);
+        assert_eq!(plain.size_pt(), Some(6.56));
     }
 
     /// A box set in columns that just holds its lines fills each column
