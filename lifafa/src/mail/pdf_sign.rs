@@ -941,8 +941,8 @@ mod tests {
             "/Annots 6 0 R",
             &[
                 "<< /Fields 5 0 R /NeedAppearances true /SigFlags 1 >>",
-                "[ 8 0 R ]",
-                "[ 9 0 R ]",
+                "[ 2 0 R ]",
+                "[ 3 0 R ]",
             ],
         );
         let out = signed(&pdf);
@@ -952,13 +952,13 @@ mod tests {
         assert!(catalog.contains("/AcroForm 4 0 R"), "{catalog}");
         assert!(!catalog.contains("/Fields"), "{catalog}");
         assert!(newest_object(&out, 3).contains("/Annots 6 0 R"));
-        // The widget is object 7 (/Size was 7).
+        // The signature is object 7 (/Size was 7), the widget object 8.
         let form = newest_object(&out, 4);
         assert!(form.contains("/Fields 5 0 R"), "{form}");
         assert!(form.contains("/NeedAppearances true"), "{form}");
         assert!(form.contains("/SigFlags 3"), "{form}");
-        assert!(newest_object(&out, 5).contains("[ 8 0 R 7 0 R]"));
-        assert!(newest_object(&out, 6).contains("[ 9 0 R 7 0 R]"));
+        assert!(newest_object(&out, 5).contains("[ 2 0 R 8 0 R]"));
+        assert!(newest_object(&out, 6).contains("[ 3 0 R 8 0 R]"));
         assert!(String::from_utf8_lossy(&out).contains("/Size 11"));
     }
 
@@ -967,11 +967,11 @@ mod tests {
         let pdf = fixture_with(
             "/AcroForm 4 0 R",
             "",
-            &["<< /Fields [8 0 R] >>"],
+            &["<< /Fields [2 0 R] >>"],
         );
         let out = signed(&pdf);
         let form = newest_object(&out, 4);
-        assert!(form.contains("/Fields [8 0 R 5 0 R]"), "{form}");
+        assert!(form.contains("/Fields [2 0 R 6 0 R]"), "{form}");
         assert!(form.contains("/SigFlags 3"), "{form}");
         assert!(newest_object(&out, 1).contains("/AcroForm 4 0 R"));
     }
@@ -1095,7 +1095,7 @@ mod tests {
         let form = "/AcroForm << /Fields [8 0 R] /NeedAppearances true /SigFlags 1 >>";
         let out = String::from_utf8_lossy(&signed(&fixture(form, "", ""))).to_string();
         assert!(
-            out.contains("/AcroForm << /Fields [8 0 R 5 0 R] /NeedAppearances true /SigFlags 3 >>")
+            out.contains("/AcroForm << /Fields [2 0 R 6 0 R] /NeedAppearances true /SigFlags 3 >>")
         );
         // No /Fields and no /SigFlags: both are added to the existing form.
         let out = String::from_utf8_lossy(&signed(&fixture("/AcroForm << /DA (x) >>", "", "")))
