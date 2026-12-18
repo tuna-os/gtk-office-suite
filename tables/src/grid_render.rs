@@ -458,14 +458,39 @@ const GROW_ROW_PAD: f64 = 6.0;
 /// bottom-aligned text below Calc's (tables/wrap-merged). Faces with a
 /// shorter Pango line (Liberation's 1.15) keep the pad.
 fn pango_line_matches_calc(layout: &pango::Layout) -> bool {
+    let Some((line_h, size_pt, dpi)) = layout_line_metrics(layout) else { return false };
+    line_matches_calc(line_h, size_pt, dpi)
+}
+
+/// Per-line pixel height, font size in points and the resolution in dpi.
+fn layout_line_metrics(layout: &pango::Layout) -> Option<(f64, f64, f64)> {
     let lines = layout.line_count().max(1) as f64;
     let line_h = layout.size().1 as f64 / pango::SCALE as f64 / lines;
-    let size_px = layout
+    let size_pt = layout
         .font_description()
         .or_else(|| layout.context().font_description())
-        .map(|d| d.size() as f64 / pango::SCALE as f64 * pangocairo::functions::context_get_resolution(&layout.context()) / 72.0);
-    // The description's size is in points; the layout height is in pixels.
-    size_px.is_some_and(|s| s > 0.0 && line_h >= s * 1.2)
+        .map(|d| d.size() as f64 / pango::SCALE as f64)?;
+    let ctx = layout.context();
+    let mut dpi = pangocairo::functions::context_get_resolution(&ctx);
+    if dpi <= 0.0 {
+        // The grid's layouts never set a context resolution (it reads -1);
+        // the font map's is what Pango then renders with.
+        dpi = ctx
+            .font_map()
+            .and_then(|m| gtk4::glib::object::Cast::downcast::<pangocairo::FontMap>(m).ok())
+            .map(|m| pangocairo::prelude::PangoCairoFontMapExt::resolution(&m))
+            .unwrap_or(96.0);
+    }
+    Some((line_h, size_pt, dpi))
+}
+
+/// The threshold maths of `pango_line_matches_calc`: a line of `line_h_px`
+/// for a `size_pt` font at `dpi` is at least 1.2 x the font size in px. A
+/// non-positive dpi is read as 96.
+fn line_matches_calc(line_h_px: f64, size_pt: f64, dpi: f64) -> bool {
+    let dpi = if dpi > 0.0 { dpi } else { 96.0 };
+    let size_px = size_pt * dpi / 72.0;
+    size_px > 0.0 && line_h_px >= size_px * 1.2
 }
 
 /// Grow each row to fit cells that need more than the default height (a
@@ -1498,6 +1523,20 @@ mod tests {
     /// (Carlito), a wrapped merged cell's row is exactly its text's height,
     /// with no grown-row pad.
     #[test]
+    fn line_matches_calc_thresholds() {
+        assert!(line_matches_calc(18.0, 11.0, 96.0));
+        assert!(!line_matches_calc(16.9, 11.0, 96.0));
+    }
+
+    #[test]
+    fn line_matches_calc_ignores_an_unset_resolution() {
+        // A dpi of -1 must not make the size negative (and so always false).
+        assert!(line_matches_calc(18.0, 11.0, -1.0));
+        assert!(line_matches_calc(18.0, 11.0, 0.0));
+        assert!(!line_matches_calc(16.9, 11.0, -1.0));
+    }
+
+    #[test]
     fn wrapped_merged_row_has_no_pad_when_pango_line_matches_calc() {
         suite_common::gtk_test::run(|| {
             let mut sheet = SheetModel::new("S", 1, 2, 0);
@@ -1516,7 +1555,13 @@ mod tests {
             let text = sheet.formats[0][0].format(sheet.cell(0, 0));
             let layout = cell_layout(&cr, &sheet, 0, 0, &text, width, None);
             if layout.line_count() <= 1 || !pango_line_matches_calc(&layout) {
-                eprintln!("skipping: Carlito is not installed, so Pango's line height differs from Calc's");
+                let m = layout_line_metrics(&layout);
+                eprintln!(
+                    "skipping: {} line(s); per-line height / font size px / dpi = {:?}, \
+                     needs a line of at least 1.2 x the size",
+                    layout.line_count(),
+                    m.map(|(h, pt, dpi)| (h, pt * if dpi > 0.0 { dpi } else { 96.0 } / 72.0, dpi)),
+                );
                 return;
             }
             let expected = layout.pixel_size().1 as f64;

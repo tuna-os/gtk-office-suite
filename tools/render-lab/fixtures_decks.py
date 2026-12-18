@@ -143,6 +143,58 @@ def decks(img):
         r.font.size = Pt(24)
     save(p, "line-spacing", "Three 24pt paragraphs wrapped over several lines at 90%, 100% and 150% line spacing")
 
+    from pptx.enum.text import PP_ALIGN
+
+    # Exact line spacing (#1407): reduction of the "0%" value-axis label on
+    # slide 1 of the overpayment dashboard, which sits ~3pt off under exact
+    # (a:spcPts) spacing. Right-aligned 12pt labels in narrow boxes with a
+    # right margin (marR), spaced below and above the single line height,
+    # plus a wrapped two-line paragraph to show the gap between lines.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    cases = (("0%", 9), ("25%", 20), ("50%", 9), ("100%", 20))
+    for i, (label, pts) in enumerate(cases):
+        tf = s.shapes.add_textbox(Inches(0.6 + i * 1.6), Inches(1.5), Inches(1.2), Inches(0.8)).text_frame
+        fixed_box(tf)
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.RIGHT
+        para.line_spacing = Pt(pts)
+        para._p.get_or_add_pPr().set("marR", str(int(Inches(0.1))))
+        r = para.add_run()
+        r.text = label
+        r.font.size = Pt(12)
+    for i, pts in enumerate((9, 20)):
+        tf = s.shapes.add_textbox(Inches(0.6 + i * 3.2), Inches(3.5), Inches(1.2), Inches(1.6)).text_frame
+        fixed_box(tf)
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.RIGHT
+        para.line_spacing = Pt(pts)
+        para._p.get_or_add_pPr().set("marR", str(int(Inches(0.1))))
+        r = para.add_run()
+        r.text = "Two wrapped lines"
+        r.font.size = Pt(12)
+    save(p, "exact-line-spacing", "Four right-aligned 12pt labels (0%, 25%, 50%, 100%) at exact 9pt and 20pt line spacing with a 0.1in right margin, then two wrapped two-line paragraphs at exact 9pt and 20pt: first line sits at the exact line height, lines 9pt or 20pt apart")
+
+    # DCK-004, reduced from the HR and pay monthly status report: its
+    # highlights are one text box set in two columns (a:bodyPr numCol="2").
+    # Decks ran the text down one column the box's width and off its foot.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    box = s.shapes.add_textbox(Inches(0.5), Inches(0.6), Inches(9), Inches(2.4))
+    tb = box.text_frame
+    fixed_box(tb)
+    tb.word_wrap = True
+    body_pr = tb._txBody.bodyPr
+    body_pr.set("numCol", "2")
+    body_pr.set("spcCol", "228600")
+    for k in range(8):
+        para = tb.paragraphs[0] if k == 0 else tb.add_paragraph()
+        run = para.add_run()
+        run.text = f"Item {k + 1}: the workstream reported its progress this period."
+        run.font.size = Pt(16)
+    save(p, "text-columns",
+         "Eight 16pt paragraphs in one box set in two columns: items 1 to 4 down the left, 5 to 8 down the right")
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     for kind, x, color in ((MSO_SHAPE.RECTANGLE, 1, (220, 40, 40)), (MSO_SHAPE.OVAL, 5, (40, 160, 60)), (MSO_SHAPE.ROUNDED_RECTANGLE, 9, (40, 80, 220))):
@@ -674,6 +726,62 @@ def decks(img):
                 r.text = long_para(n + col)
             r.font.size, r.font.name = Pt(18), "Arial"
     save(p, "autofit-deep", "Two side-by-side boxes of long paragraphs shrunk to fit at about 47.5% with lines 20% closer; every line visible, none cut off at the bottom")
+
+    # Reduced from slide 4 of decks/real-results-of-the-inclusion-and-
+    # integration-committ (#1401): the lost lines are there because the
+    # shrunk body's last paragraph collides with the two-column box below it.
+    def bullet(para):
+        ppr = para._p.get_or_add_pPr()
+        ppr.set("marL", "457200")
+        ppr.set("indent", "-457200")
+        etree.SubElement(ppr, qn("a:buChar")).set("char", "•")
+
+    def add_par(tf, n, text, size, bulleted=False):
+        para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+        if bulleted:
+            bullet(para)
+        if text:
+            r = para.add_run()
+            r.text = text
+            r.font.size, r.font.name = Pt(size), "Arial"
+        else:
+            end = etree.SubElement(para._p, qn("a:endParaRPr"))
+            end.set("sz", str(size * 100))
+        return para
+
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tf = s.shapes.add_textbox(Pt(298), Pt(23), Pt(647), Pt(371)).text_frame
+    tf.word_wrap = True
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    fit = etree.SubElement(body, qn("a:normAutofit"))
+    fit.set("fontScale", "55000")
+    fit.set("lnSpcReduction", "20000")
+    for n, (text, size, bl) in enumerate((
+        ("The pilot project proposal was approved by IIC on July 22, 2021 and officially began September 2021.", 36, False),
+        ("", 36, False),
+        ("The Directive on OpenGov requires:", 36, False),
+        ("Maximizing release of open data and open information", 29, True),
+        ("Ensuring open data and information is released in accessible and reusable formats", 29, True),
+        ("", 36, False),
+        ("What is Publish with a Purpose?", 36, False),
+        ("The goal of publish with a purpose is not to publish all assets, but to identify, develop, and publish assets that are of value and informed by public interest, to the OpenGov Portal.", 29, True),
+        ("", 36, False),
+        ("Available OpenGov tools provided to Presenters for identifying and developing assets for OpenGov:", 36, False),
+    )):
+        add_par(tf, n, text, size, bl)
+    tf = s.shapes.add_textbox(Pt(298), Pt(347), Pt(529), Pt(95)).text_frame
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    body.set("wrap", "square")
+    body.set("numCol", "2")
+    etree.SubElement(body, qn("a:spAutoFit"))
+    for n, text in enumerate(("Meeting with OGS", "Themes/Assessment tool", "Accessibility PowerPoint Guide", "Accessibility toolkit", "IIC pilot flow chart", "User guide")):
+        add_par(tf, n, text, 18, True)
+    save(p, "autofit-over-columns", "A body shrunk to fit at 55% with lines 20% closer ends above a two-column bullet list; the body's last line and the list do not overlap and every line is readable")
 
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])

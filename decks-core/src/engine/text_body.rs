@@ -848,6 +848,27 @@ mod tests {
         }
     }
 
+    /// Models slide 12 of the real deck in #1401 (`decks/autofit-deep`):
+    /// a 408 x 307 pt box of four one-line headings alternating with four
+    /// ~450 character paragraphs, stored at fontScale 47500 and
+    /// lnSpcReduction 20000. The search has to shrink deeply and still fit.
+    #[test]
+    fn the_fit_shrinks_long_paragraphs_deeply() {
+        let inner_h = 307.0 - 7.2;
+        let chars = [20.0_f64, 450.0, 20.0, 450.0, 20.0, 450.0, 20.0, 450.0];
+        let mut measure = |a: Autofit| {
+            let pt = (18.0 * a.font_scale).round();
+            let lines: f64 = chars.iter().map(|c| (c * 0.5 * pt / (408.0 - 14.4)).ceil().max(1.0)).sum();
+            lines * 1.2 * pt * (1.0 - a.line_reduction)
+        };
+        for stored in [None, Some(Autofit { font_scale: 0.475, line_reduction: 0.2 })] {
+            let got = fit_like_impress(inner_h, 1.417, Some(18.0), stored, &mut measure);
+            assert!(measure(got) - 1.417 <= inner_h, "fits: {got:?}");
+            assert!(got.font_scale < 0.6, "deep shrink: {got:?}");
+            assert!(got.font_scale > 0.3, "not needlessly small: {got:?}");
+        }
+    }
+
     #[test]
     fn fitting_text_keeps_full_size() {
         let got = shrink_font_to_fit(100.0, &mut |s| 60.0 * s);

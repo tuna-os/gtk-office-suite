@@ -4,6 +4,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/autofit-deep": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/autofit-search": {
     "A": "green",
     "B": "green"
@@ -24,8 +28,8 @@
     "C": "green"
   },
   "decks/ctrtitle-autofit-anchor": {
-    "A": "red",
-    "B": "red"
+    "A": "green",
+    "B": "green"
   },
   "decks/delegated-authorities-reduced-dark-mode-window": {
     "A": "green",
@@ -33,6 +37,10 @@
     "C": "green"
   },
   "decks/edited-journey": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/exact-line-spacing": {
     "A": "green",
     "B": "green"
   },
@@ -139,7 +147,8 @@
     "C": "green"
   },
   "decks/text-columns": {
-    "A": "green"
+    "A": "green",
+    "B": "green"
   },
   "decks/text-styles": {
     "A": "green",
@@ -532,6 +541,10 @@
     "A": "green",
     "B": "green",
     "C": "red"
+  },
+  "tables/row-pitch-optimal": {
+    "A": "green",
+    "B": "green"
   },
   "tables/tall-unheaded-postcodes": {
     "A": "green",

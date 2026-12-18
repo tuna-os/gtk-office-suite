@@ -82,6 +82,8 @@ impl TableCell {
 
 /// How far past its frame a table's rows, grown to their text, may reach and
 /// still be held to the frame's height (`TableData::laid_out_rows`).
+/// The same bound holds a frame taller than rows that grew: past it the
+/// frame is out of date and isn't fitted.
 const FRAME_OVERSHOOT: f64 = 1.2;
 
 /// A table's grid and content. Geometry is in model units; column widths
@@ -323,6 +325,19 @@ impl TableData {
         })
     }
 
+    /// The rows' stated heights for a grid `w` wide, in the units of its
+    /// columns; with no columns or no heights stated, the frame's `h`
+    /// shared out evenly.
+    pub fn stated_rows(&self, w: f64, h: f64) -> Vec<f64> {
+        let col_sum: f64 = self.col_widths.iter().sum();
+        let row_sum: f64 = self.row_heights.iter().sum();
+        if col_sum > 0.0 && row_sum > 0.0 {
+            self.row_heights.iter().map(|r| r * w / col_sum).collect()
+        } else {
+            self.fitted(w, h).1
+        }
+    }
+
     /// Row heights for a grid `w` wide in a frame `h` tall, given what
     /// each cell's text needs (`needed(row, col, cell_width)`).
     ///
@@ -332,13 +347,17 @@ impl TableData {
     /// fit what wraps. They are not first stretched to the frame:
     /// PowerPoint stores the frame at the size its rows grew to, so
     /// stretching the stated heights to it and then growing them again
-    /// for their text doubled a header row (#1409). A frame taller than
-    /// the rows need (a table made taller here) shares the rest out by the
-    /// stated heights.
+    /// for their text doubled a header row (#1409). Nor are rows that need
+    /// less than the frame stretched to it when none grew: Impress sizes
+    /// an imported table by its rows and ignores the frame's height
+    /// (LibreOffice's tdf#90403), so the status report's guideline tables,
+    /// whose frames stand 20 pt taller than their rows, keep their stated
+    /// rows. When a row did grow, the rows are scaled alike to the frame. A table
+    /// made taller here has its rows scaled with it (`scale_rows`).
     pub fn laid_out_rows(&self, w: f64, h: f64, mut needed: impl FnMut(usize, usize, f64) -> Option<f64>) -> Vec<f64> {
-        let (cols, fitted) = self.fitted(w, h);
-        let col_sum: f64 = self.col_widths.iter().sum();
-        let mut rows: Vec<f64> = if col_sum > 0.0 { self.row_heights.iter().map(|r| r * w / col_sum).collect() } else { fitted };
+        let (cols, _) = self.fitted(w, h);
+        let stated = self.stated_rows(w, h);
+        let mut rows = stated.clone();
         let owners = self.owners();
         let owner = |r: usize, c: usize| owners.get(r).and_then(|o| o.get(c)).copied().unwrap_or((r, c));
         for (r, row_h) in rows.iter_mut().enumerate() {
@@ -355,10 +374,16 @@ impl TableData {
             }
         }
         let natural: f64 = rows.iter().sum();
-        let stated: f64 = self.row_heights.iter().sum();
-        if natural < h && stated > 0.0 {
-            for (row_h, s) in rows.iter_mut().zip(&self.row_heights) {
-                *row_h += (h - natural) * s / stated;
+        let grew = rows.iter().zip(&stated).any(|(r, s)| *r > s + 1e-6);
+        if grew && natural < h && h <= natural * FRAME_OVERSHOOT {
+            // A row grew for its text: PowerPoint stored the frame at the
+            // height its rows grew to, and Impress fits the grown rows to
+            // it, each scaled alike (the PMC Vanguard deck's annex tables,
+            // every row 1.062 times its laid-out height). A frame far past
+            // the rows is out of date, and the rows keep their heights.
+            let k = h / natural;
+            for row_h in &mut rows {
+                *row_h *= k;
             }
         } else if natural > h && natural <= h * FRAME_OVERSHOOT {
             // Rows a little taller than the frame are our text measuring a
@@ -373,6 +398,16 @@ impl TableData {
             }
         }
         rows
+    }
+
+    /// Scale the stated row heights by `k`: a table's frame made `k` times
+    /// as tall, and its rows with it.
+    pub fn scale_rows(&mut self, k: f64) {
+        if k.is_finite() && k > 0.0 {
+            for r in &mut self.row_heights {
+                *r *= k;
+            }
+        }
     }
 
     /// Column widths and row heights scaled so the grid fills a `w`×`h` box.
@@ -463,9 +498,15 @@ mod tests {
         assert!((rows[0] - 34.0 * 40.0 / 44.0).abs() < 1e-9 && (rows.iter().sum::<f64>() - 40.0).abs() < 1e-9, "{rows:?}");
         let rows = t.laid_out_rows(100.0, 40.0, |r, _, _| (r == 0).then_some(50.0));
         assert_eq!(rows, vec![50.0, 10.0]);
-        // A frame taller than the rows need shares the rest out.
+        // A frame a little taller than rows that grew (40 in 44) fits
+        // them, each scaled alike; one far taller (40 in 60) is out of
+        // date and leaves the rest empty, as rows that fit as stated do.
+        let rows = t.laid_out_rows(100.0, 44.0, |r, _, _| (r == 0).then_some(30.0));
+        assert!((rows[0] - 33.0).abs() < 1e-9 && (rows[1] - 11.0).abs() < 1e-9, "{rows:?}");
         let rows = t.laid_out_rows(100.0, 60.0, |r, _, _| (r == 0).then_some(30.0));
-        assert_eq!(rows, vec![40.0, 20.0]);
+        assert_eq!(rows, vec![30.0, 10.0]);
+        let rows = t.laid_out_rows(100.0, 60.0, |r, _, _| (r == 0).then_some(8.0));
+        assert_eq!(rows, vec![10.0, 10.0]);
         // The stated heights are in the columns' units.
         let rows = t.laid_out_rows(50.0, 10.0, |_, _, _| None);
         assert_eq!(rows, vec![5.0, 5.0]);

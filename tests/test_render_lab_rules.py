@@ -1147,6 +1147,16 @@ class StitchSheetStripsTest(unittest.TestCase):
             self.assertIsNotNone(out)
             self.assertEqual(Image.open(out).size, (50 + 80 + 60 + 16, 300))
 
+    def test_a_narrow_first_strip_sets_the_canvas_size(self):
+        """The #2724 geometry: column A alone is far narrower than the strips after it."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(tmp, [350, 120, 300, 100, 330, 110], [30, 30, 300, 300, 120, 120])
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
+            self.assertIsNotNone(out)
+            self.assertEqual(Image.open(out).size, (30 + 300 + 120 + 16, 350))
+
     def test_a_single_strip_is_left_alone(self):
         import tempfile
 
