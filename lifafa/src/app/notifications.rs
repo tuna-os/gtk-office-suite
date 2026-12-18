@@ -671,9 +671,6 @@ impl AppModel {
         }
     }
 
-    /// GNOME keeps a notification after the app that posted it has quit,
-    /// and a new instance knows nothing of what it pointed at, so it
-    /// could only linger (#333). New mail since is notified afresh.
     /// A notification's Reply, once the body is known: the compact Quick
     /// reply window (#3040).
     pub(super) fn notified_reply(&self, m: Message, sender: &ComponentSender<Self>) {
@@ -701,6 +698,9 @@ impl AppModel {
         );
     }
 
+    /// GNOME keeps a notification after the app that posted it has quit,
+    /// and a new instance knows nothing of what it pointed at, so it
+    /// could only linger (#333). New mail since is notified afresh.
     pub(super) fn withdraw_stale_notifications(&self) {
         for a in &self.accounts {
             crate::desktop::notify::withdraw_mail(a.id);
