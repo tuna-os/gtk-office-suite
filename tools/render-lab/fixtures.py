@@ -225,6 +225,23 @@ def tables(img=None):
     save(wb, "default-row-height",
          "14.5pt default rows, including blank rows; row 7 overrides with 36pt")
 
+    wb, ws = book()
+    # Reduced from the Planning Inspectorate workbook (#1328): an underlined
+    # hyperlink in B11 (no wrap, left aligned, column B narrower than the
+    # text, C11 onward empty) on an unheaded sheet, with short labels above.
+    ws.sheet_format.defaultRowHeight = 14.5
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 18
+    for row, text in ((1, "Heading"), (4, "Notes"), (7, "Other information"),
+                      (10, "Contacts")):
+        ws.cell(row, 1, text)
+    c = ws.cell(11, 2, "https://www.gov.uk/government/publications/planning-inspectorate-ad-hoc-analysis-and-statistics")
+    c.hyperlink = "https://www.gov.uk/government/publications/planning-inspectorate-ad-hoc-analysis-and-statistics"
+    c.font = Font(color="0563C1", underline="single")
+    save(wb, "hyperlink-overflow-unheaded",
+         "A long underlined hyperlink in B11, wider than column B with empty cells to its right, on an unheaded sheet",
+         headings=False)
+
     # Reduced from Hampshire Public Review: additional postcodes (#1347):
     # a 251-row, 2-column unheaded list of postcodes and premises counts
     # paginates across 6 portrait A4 pages in LibreOffice Calc when headings

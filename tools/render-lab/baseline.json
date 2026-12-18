@@ -498,6 +498,11 @@
     "B": "green",
     "C": "green"
   },
+  "tables/hyperlink-overflow-unheaded": {
+    "A": "amber",
+    "B": "amber",
+    "C": "amber"
+  },
   "tables/hyperlink-theme-colors": {
     "A": "green",
     "B": "green",
