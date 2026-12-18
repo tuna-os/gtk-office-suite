@@ -181,13 +181,69 @@ pub enum Pitch {
     Font,
 }
 
+/// A font's vertical metrics from its OS/2 table, as fractions of the
+/// type's size: `(line height, ascent)`. Impress takes a font's line from
+/// the OS/2 win metrics (usWinAscent + usWinDescent), or from the typo
+/// metrics plus the line gap where the font sets USE_TYPO_METRICS. Pango's
+/// own ascent and descent come from hhea, which leaves the line gap out:
+/// Carlito's line is 1.0 of its size there and 1.22 in Impress (#1393).
+fn os2_line(font: &pango::Font) -> Option<(f64, f64)> {
+    use pango::glib::translate::ToGlibPtr;
+    use std::os::raw::{c_char, c_uint, c_void};
+    #[link(name = "harfbuzz")]
+    extern "C" {
+        fn hb_font_get_face(font: *mut c_void) -> *mut c_void;
+        fn hb_face_reference_table(face: *const c_void, tag: c_uint) -> *mut c_void;
+        fn hb_blob_get_data(blob: *mut c_void, len: *mut c_uint) -> *const c_char;
+        fn hb_blob_destroy(blob: *mut c_void);
+    }
+    let table = |tag: &[u8; 4]| -> Option<Vec<u8>> {
+        let hb = unsafe { pango::ffi::pango_font_get_hb_font(font.to_glib_none().0) };
+        if hb.is_null() {
+            return None;
+        }
+        let tag = u32::from_be_bytes(*tag);
+        // SAFETY: `hb` is the font's own harfbuzz font, alive as long as
+        // `font`; the blob's data is copied before the blob is released.
+        unsafe {
+            let face = hb_font_get_face(hb.cast_mut().cast());
+            let blob = hb_face_reference_table(face, tag);
+            let mut len: c_uint = 0;
+            let data = hb_blob_get_data(blob, &mut len);
+            let bytes = (!data.is_null() && len > 0).then(|| std::slice::from_raw_parts(data.cast::<u8>(), len as usize).to_vec());
+            hb_blob_destroy(blob);
+            bytes
+        }
+    };
+    let (head, os2) = (table(b"head")?, table(b"OS/2")?);
+    let be16 = |t: &[u8], at: usize| t.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
+    let upem = f64::from(be16(&head, 18)?);
+    if upem <= 0.0 || os2.len() < 78 {
+        return None;
+    }
+    let signed = |at: usize| be16(&os2, at).map(|v| f64::from(v as i16));
+    let unsigned = |at: usize| be16(&os2, at).map(f64::from);
+    if be16(&os2, 62)? & (1 << 7) != 0 {
+        let (asc, desc, gap) = (signed(68)?, signed(70)?, signed(72)?);
+        Some(((asc - desc + gap) / upem, asc / upem))
+    } else {
+        let (asc, desc) = (unsigned(74)?, unsigned(76)?);
+        Some(((asc + desc) / upem, asc / upem))
+    }
+}
+
 /// The first line's font's own line, `(height, ascent)` in pixels for type
-/// `size_px` tall: its ascent and descent unrounded. A cairo context hints
+/// `size_px` tall: the font's OS/2 line (`os2_line`), or where that cannot
+/// be read Pango's ascent and descent unrounded. A cairo context hints
 /// metrics to whole pixels, which put Inter's 29.04 px lines at 18 pt 30 px
 /// apart; measured at 1000 px the rounding is lost.
 fn font_line(layout: &pango::Layout, size_px: f64) -> Option<(f64, f64)> {
     let run = layout.line_readonly(0)?.runs().into_iter().next()?;
-    let mut d = pango::prelude::FontExt::describe(&run.item().analysis().font());
+    let font = run.item().analysis().font();
+    if let Some((h, a)) = os2_line(&font) {
+        return Some((h * size_px, a * size_px));
+    }
+    let mut d = pango::prelude::FontExt::describe(&font);
     d.set_absolute_size(1000.0 * pango::SCALE as f64);
     let m = layout.context().metrics(Some(&d), None);
     let k = size_px / 1000.0 / pango::SCALE as f64;
@@ -1149,6 +1205,37 @@ mod tests {
         assert!((second - first - line).abs() < 0.5, "a line is the font's height on: {}", second - first);
         let third = baseline(&placed[1], 0);
         assert!((third - second - line).abs() < 0.5, "so is the next paragraph's: {}", third - second);
+    }
+
+    /// A table cell's line is the font's OS/2 win height, not hhea's:
+    /// Carlito's 1.22 sizes (Impress), Liberation Sans's 1.12 (#1393).
+    #[test]
+    fn a_table_cells_line_is_the_os2_height() {
+        for (family, want) in [("Carlito", 2500.0 / 2048.0), ("Liberation Sans", 2288.0 / 2048.0)] {
+            if !std::path::Path::new("/usr/share/fonts").exists() || !font_installed(family) {
+                eprintln!("skipping {family}: not installed");
+                continue;
+            }
+            let mut d = pango::FontDescription::from_string(family);
+            d.set_absolute_size(40.0 * pango::SCALE as f64);
+            let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+            let text = format!("One{}Two", decks_core::engine::LINE_BREAK);
+            let placed = place_with(&ctx(), (&text, &runs(&text)), &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d, Pitch::Font);
+            let mut iter = placed[0].layout.iter();
+            let first = iter.baseline() as f64 / pango::SCALE as f64;
+            iter.next_line();
+            let pitch = iter.baseline() as f64 / pango::SCALE as f64 - first;
+            assert!((pitch / 40.0 - want).abs() < 0.03, "{family}: a line is {} sizes", pitch / 40.0);
+        }
+    }
+
+    fn font_installed(family: &str) -> bool {
+        let layout = text_layout(&ctx());
+        layout.set_font_description(Some(&pango::FontDescription::from_string(family)));
+        layout.set_text("x");
+        layout.line_readonly(0).and_then(|l| l.runs().into_iter().next()).is_some_and(|r| {
+            pango::prelude::FontExt::describe(&r.item().analysis().font()).family().is_some_and(|f| f.eq_ignore_ascii_case(family))
+        })
     }
 
     /// Below single spacing the first line is lifted too: at 80% a 40 px
