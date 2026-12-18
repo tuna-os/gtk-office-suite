@@ -99,6 +99,12 @@ pub(crate) fn invite_answerable(invite: &crate::models::Invite) -> bool {
             .is_some_and(|o| !o.email.trim().is_empty())
 }
 
+/// Whether the Copy Code button is posted. An invitation's three answers
+/// all have to fit, so they take its place when the message has both.
+fn copy_code_button(has_code: bool, invite_buttons: bool) -> bool {
+    has_code && !invite_buttons
+}
+
 /// The first non-empty line of a list preview, trimmed.
 fn first_line(preview: &str) -> &str {
     preview
@@ -374,9 +380,11 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
     let target = (account_id, folder_id, message_id).to_variant();
     n.set_default_action_and_target_value(&format!("app.{OPEN_MESSAGE_ACTION}"), Some(&target));
     let mut room = crate::config::NotificationButtons::MAX;
+    let invite_buttons = others == 0 && in_place && !notice.code_only && notice.invite;
     // The code's button comes first and takes the place of the last of
-    // the user's three. It needs nothing of where the message is.
-    if let Some(code) = code {
+    // the user's three. It needs nothing of where the message is. Not on an
+    // invitation: Accept, Tentative and Decline all have to appear.
+    if let Some(code) = code.filter(|_| copy_code_button(true, invite_buttons)) {
         let copy_target = (account_id, folder_id, message_id, code.to_string()).to_variant();
         n.add_button_with_target_value(
             &i18n("Copy Code"),
@@ -390,7 +398,7 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
     // the newest would do less than it says — and only when that message is
     // still where the buttons will look for it. Which appear, up to three,
     // is the user's choice (#244).
-    if others == 0 && in_place && !notice.code_only && notice.invite {
+    if invite_buttons {
         // An invitation's three answers take the place of the user's buttons.
         for (label, action) in [
             (i18n("Accept"), INVITE_ACCEPT_ACTION),
@@ -695,8 +703,15 @@ fn send(id: &str, notification: &gio::Notification) {
 
 #[cfg(test)]
 mod tests {
-    use super::{compose_new_mail, invite_answerable, summary_body};
+    use super::{compose_new_mail, copy_code_button, invite_answerable, summary_body};
     use crate::models::{Invite, InvitePerson};
+
+    #[test]
+    fn copy_code_yields_to_invite_answers() {
+        assert!(copy_code_button(true, false));
+        assert!(!copy_code_button(true, true));
+        assert!(!copy_code_button(false, false));
+    }
 
     fn request() -> Invite {
         Invite {
