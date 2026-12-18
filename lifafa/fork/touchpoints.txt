@@ -36,7 +36,11 @@ src/cache/testdata/schema-new.txt
 src/cache/testdata/schema-upgraded.txt
 src/config/accounts.rs
 src/config/filter_tests.rs
+src/config/state.rs
+src/config/testdata/state-default.toml
+src/config/testdata/state-empty-file.toml
 src/config/secrets.rs
+src/desktop/background.rs
 src/desktop/brand.rs
 src/desktop/platform.rs
 src/main.rs
