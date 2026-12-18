@@ -1089,6 +1089,36 @@ def tables(img=None):
         ws.row_dimensions[i].height = 14.25
     save(wb, "row-pitch-optimal", "90 one-line Arial 11 rows at 14.25 pt; row pitch matches LibreOffice's")
 
+    # #2724: text that nearly fills a narrow column. Bold right-aligned
+    # "2027-2028" headings and "2.9 - 4.2" range strings sit in 72 px
+    # columns under a bold heading centred across all four, with the two
+    # label columns merged down over both heading rows.
+    wb, ws = book()
+    ws.column_dimensions["A"].width = 12
+    ws.column_dimensions["B"].width = 40
+    for col in "CDEF":
+        ws.column_dimensions[col].width = 9.5
+    arial, arial_b = Font(name="Arial", size=11), Font(name="Arial", size=11, bold=True)
+    for ref, text in (("A1", "Code"), ("B1", "Description"), ("C1", "Range (GWh)")):
+        ws[ref] = text
+        ws[ref].font = arial_b
+        ws[ref].alignment = Alignment(horizontal="center")
+    ws.merge_cells("A1:A2")
+    ws.merge_cells("B1:B2")
+    ws.merge_cells("C1:F1")
+    for k, col in enumerate("CDEF"):
+        ws[f"{col}2"] = f"{2027 + k}-{2028 + k}"
+        ws[f"{col}2"].font = arial_b
+        ws[f"{col}2"].alignment = Alignment(horizontal="right")
+    for i in range(3, 13):
+        ws.cell(i, 1, str(1000 + i)).font = arial
+        ws.cell(i, 2, f"Manufacture of item {i}").font = arial
+        for k in range(4):
+            c = ws.cell(i, 3 + k, f"{i}.{k} - {i + 1}.{k}")
+            c.font = arial
+            c.alignment = Alignment(horizontal="right")
+    save(wb, "narrow-text-columns", "Bold year-range headings and range strings fit 72 px columns, right-aligned under merged headings")
+
     wb, ws = book()
     for i in range(1, 11):
         ws.cell(i, 1, i * 10)
