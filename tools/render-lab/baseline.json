@@ -4,6 +4,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/autofit-deep": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/autofit-search": {
     "A": "green",
     "B": "green"
@@ -24,8 +28,8 @@
     "C": "green"
   },
   "decks/ctrtitle-autofit-anchor": {
-    "A": "red",
-    "B": "red"
+    "A": "green",
+    "B": "green"
   },
   "decks/delegated-authorities-reduced-dark-mode-window": {
     "A": "green",
