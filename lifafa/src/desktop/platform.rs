@@ -106,10 +106,13 @@ fn text_is_mint(text: &str) -> bool {
             .is_some_and(|v| v.split_whitespace().any(|id| id == "linuxmint"))
 }
 
-/// Whether the given os-release text describes Tuna OS.
+/// Whether the given os-release text describes Tuna OS. The exact `ID` is not
+/// documented in this repository, so any `ID` or `ID_LIKE` token that is
+/// `tuna` or starts with `tuna` (`tuna`, `tunaos`, `tuna-os`) matches.
 fn text_is_tuna(text: &str) -> bool {
-    field_in(text, "ID").as_deref() == Some("tuna")
-        || field_in(text, "ID_LIKE").is_some_and(|v| v.split_whitespace().any(|id| id == "tuna"))
+    let is_tuna_id = |id: &str| id.starts_with("tuna");
+    field_in(text, "ID").is_some_and(|v| is_tuna_id(&v))
+        || field_in(text, "ID_LIKE").is_some_and(|v| v.split_whitespace().any(is_tuna_id))
 }
 
 /// True on Tuna OS, where background running is offered at first run.
@@ -224,7 +227,10 @@ PRETTY_NAME="Linux Mint 22.3""#;
         assert!(!text_is_mint(""));
         assert!(text_is_tuna("ID=tuna\n"));
         assert!(text_is_tuna("ID=other\nID_LIKE=\"fedora tuna\"\n"));
+        assert!(text_is_tuna("ID=tunaos\n"));
+        assert!(text_is_tuna("ID=\"tuna-os\"\n"));
         assert!(!text_is_tuna(FEDORA));
+        assert!(!text_is_tuna(MINT));
     }
 
     #[test]
