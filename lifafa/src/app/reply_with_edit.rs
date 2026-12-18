@@ -74,15 +74,16 @@ impl AppModel {
         // A PDF can be signed first, through gpgsm (#2537); the key stays in
         // gpg-agent, which asks for its passphrase itself.
         // Offered only when gpgsm holds a certificate for the address.
-        let signer = self
-            .email_of(account_id)
-            .filter(|_| is_pdf_name(&name))
-            .filter(|email| {
-                crate::mail::smime::has_signing_certificate(
-                    &crate::mail::smime::Gpgsm::system(),
-                    email,
-                )
-            });
+        // Any of the account's addresses will do, its own first, so a
+        // certificate issued for a send-as alias is found too.
+        let signer = if is_pdf_name(&name) {
+            let gpgsm = crate::mail::smime::Gpgsm::system();
+            pick_signer(&self.own_identities(account_id), |a| {
+                crate::mail::smime::has_signing_certificate(&gpgsm, a)
+            })
+        } else {
+            None
+        };
         let dialog = adw::AlertDialog::new(
             Some(&i18n_f("Reply with the changed “{name}”?", &[("name", &name)])),
             Some(&i18n(
@@ -171,6 +172,11 @@ fn sign_for_reply(pdf: &[u8], signer: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// The first of `identities` that `has_certificate` accepts.
+fn pick_signer(identities: &[String], has_certificate: impl Fn(&str) -> bool) -> Option<String> {
+    identities.iter().find(|a| has_certificate(a)).cloned()
+}
+
 /// Why the changed attachment could not be made ready for the reply.
 #[derive(Debug, PartialEq, Eq)]
 enum PrepareError {
@@ -197,7 +203,7 @@ fn prepare_reply_file(
 
 #[cfg(test)]
 mod tests {
-    use super::{PrepareError, is_pdf_name, prepare_reply_file, signed_notice};
+    use super::{PrepareError, is_pdf_name, pick_signer, prepare_reply_file, signed_notice};
     use std::path::PathBuf;
 
     #[test]
@@ -218,6 +224,17 @@ mod tests {
             |d| (d == b"xS").then(|| PathBuf::from("/t")),
         );
         assert_eq!(r, Ok(PathBuf::from("/t")));
+    }
+
+    #[test]
+    fn signer_is_the_first_address_with_a_certificate() {
+        let ids = ["me@x.example".to_string(), "alias@x.example".to_string()];
+        assert_eq!(
+            pick_signer(&ids, |a| a == "alias@x.example").as_deref(),
+            Some("alias@x.example")
+        );
+        assert_eq!(pick_signer(&ids, |_| true).as_deref(), Some("me@x.example"));
+        assert_eq!(pick_signer(&ids, |_| false), None);
     }
 
     #[test]
