@@ -9,10 +9,14 @@ read its publication page, find the PDF links, download each candidate and
 read its Producer. A PDF counts as made by Office when the Producer names
 Microsoft Office (Word, Excel, PowerPoint or "Microsoft 365").
 
-It mostly counts. Revision matching has started with page count only: each
-candidate records `pages` and `pages_match` (equal to the manifest's
-`lo_pages`), and a row's `office_page_match` says an Office PDF has the right
-page count. Text overlap (with --fixtures) is next; dates are still to do.
+It mostly counts. Revision matching has page count, and text overlap when
+`--fixtures DIR` names the fetched corpus files. Each candidate records
+`pages`/`pages_match`, and with fixtures `text_overlap`/`text_match` plus
+`pdf_dates`/`document_dates`/`date_match` (from PDF info/XMP and the
+document's OOXML `docProps/core.xml`). A row's `office_page_match`,
+`office_text_match` and `office_date_match` say an Office PDF matched on
+those checks. Date matching is a revision hint, not proof: a match means a
+date is shared; `None` means no comparable date was found.
 
 Standard library only. Producer is read from the Info dictionary and the XMP
 packet, looking inside Flate-compressed streams too (object streams hold the
@@ -95,6 +99,8 @@ def producers(pdf):
 
 PAGE_LEAF = re.compile(rb"/Type\s*/Page(?![A-Za-z])")
 PAGES_COUNT = re.compile(rb"/Type\s*/Pages(?![A-Za-z])[^>]*?/Count\s+(\d+)|/Count\s+(\d+)[^>]*?/Type\s*/Pages(?![A-Za-z])", re.S)
+PDF_DATE = re.compile(rb"/(?:CreationDate|ModDate)\s*\((D:[^)]*)\)")
+XMP_DATE = re.compile(rb"<(?:xmp:CreateDate|xmp:ModifyDate|xmp:MetadataDate|dc:date)>([^<]+)<")
 
 
 def _chunks(pdf):
@@ -126,6 +132,67 @@ def revision_check(entry, pages):
     if not want or not pages:
         return None
     return pages == want
+
+
+def _ymd(value):
+    """A YYYY-MM-DD date parsed from a PDF date (D:YYYYMMDD...), ISO string, or None."""
+    if not value:
+        return None
+    s = value.decode("latin-1", "replace") if isinstance(value, bytes) else value
+    m = re.search(r"D:?(\d{4})(\d{2})(\d{2})", s) or re.search(r"(\d{4})-(\d{2})-(\d{2})", s)
+    if not m:
+        return None
+    y, mo, d = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    if not (1900 <= y <= 2100 and 1 <= mo <= 12 and 1 <= d <= 31):
+        return None
+    return f"{y:04d}-{mo:02d}-{d:02d}"
+
+
+def pdf_dates(pdf):
+    """Distinct YYYY-MM-DD dates found in the PDF's Info dictionary and XMP."""
+    found = []
+    for c in _chunks(pdf):
+        found += [_ymd(m.group(1)) for m in PDF_DATE.finditer(c)]
+        found += [_ymd(m.group(1)) for m in XMP_DATE.finditer(c)]
+    out = []
+    for d in found:
+        if d and d not in out:
+            out.append(d)
+    return out
+
+
+def document_dates(path):
+    """Distinct YYYY-MM-DD dates from an OOXML document's docProps/core.xml."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            core = z.read("docProps/core.xml")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return []
+    # Pull dcterms:created/modified values (W3CDTF). Keep it simple/stdlib.
+    vals = []
+    for tag in (b"dcterms:created", b"dcterms:modified"):
+        m = re.search(rb"<" + tag + rb"\b[^>]*>([^<]+)<", core)
+        if m:
+            vals.append(m.group(1))
+    out = []
+    for v in vals:
+        d = _ymd(v)
+        if d and d not in out:
+            out.append(d)
+    return out
+
+
+def date_match(doc_dates, pdf_dts):
+    """Revision hint: does any document date appear in the PDF's dates?
+
+    True when a date is shared, False when both sides have dates but none
+    match, None when either side has no comparable date. A shared date is
+    evidence, not proof (a PDF can be regenerated later).
+    """
+    if not doc_dates or not pdf_dts:
+        return None
+    doc = set(doc_dates)
+    return any(d in doc for d in pdf_dts)
 
 
 MIN_OVERLAP = 0.8
@@ -180,7 +247,8 @@ def main():
     pages = {}
     results = []
     for e in corpus:
-        row = {"app": e["app"], "feature": e["feature"], "page": e["page"], "candidates": [], "office": False, "office_page_match": False, "office_text_match": False}
+        row = {"app": e["app"], "feature": e["feature"], "page": e["page"], "candidates": [],
+               "office": False, "office_page_match": False, "office_text_match": False, "office_date_match": False}
         try:
             if e["page"] not in pages:
                 pages[e["page"]] = get(e["page"]).decode("utf-8", "replace")
@@ -189,6 +257,7 @@ def main():
             row["error"] = f"page: {ex}"
             results.append(row)
             continue
+        doc_text = doc_dates = None
         for url in links[:25]:
             cand = {"url": url}
             try:
@@ -198,10 +267,17 @@ def main():
                 cand["office"] = any(OFFICE.search(f) for f in found)
                 cand["pages"] = page_count(pdf)
                 cand["pages_match"] = revision_check(e, cand["pages"])
+                cand["pdf_dates"] = pdf_dates(pdf)
                 if args.fixtures and cand["office"] and cand["pages_match"] is not False:
-                    ov = text_overlap(document_text(os.path.join(args.fixtures, e["file"])), pdf_text(pdf))
+                    src = os.path.join(args.fixtures, e["file"])
+                    if doc_text is None:
+                        doc_text = document_text(src)
+                        doc_dates = document_dates(src)
+                    ov = text_overlap(doc_text, pdf_text(pdf))
                     cand["text_overlap"] = None if ov is None else round(ov, 3)
                     cand["text_match"] = None if ov is None else ov >= MIN_OVERLAP
+                    cand["document_dates"] = doc_dates
+                    cand["date_match"] = date_match(doc_dates, cand["pdf_dates"])
                 if not found:
                     cand["note"] = "unknown"
             except Exception as ex:
@@ -212,6 +288,8 @@ def main():
                 cand.get("office", False) and cand.get("pages_match") is True)
             row["office_text_match"] = row.get("office_text_match", False) or (
                 cand.get("office", False) and cand.get("pages_match") is True and cand.get("text_match") is True)
+            row["office_date_match"] = row.get("office_date_match", False) or (
+                cand.get("office", False) and cand.get("date_match") is True)
         results.append(row)
 
     out = json.dumps(results, indent=1)
@@ -219,13 +297,14 @@ def main():
         open(args.out, "w").write(out + "\n")
     else:
         print(out)
-    print(f"{'app':8} {'documents':>9} {'with PDF link':>13} {'Office PDF':>10} {'page match':>10} {'text match':>10}", file=sys.stderr)
+    print(f"{'app':8} {'documents':>9} {'with PDF link':>13} {'Office PDF':>10} {'page match':>10} {'text match':>10} {'date match':>10}", file=sys.stderr)
     for app in sorted({r["app"] for r in results}):
         rs = [r for r in results if r["app"] == app]
         print(f"{app:8} {len(rs):9} {sum(bool(r['candidates']) for r in rs):13} "
               f"{sum(r['office'] for r in rs):10} "
               f"{sum(r['office_page_match'] for r in rs):10} "
-              f"{sum(r['office_text_match'] for r in rs):10}", file=sys.stderr)
+              f"{sum(r['office_text_match'] for r in rs):10} "
+              f"{sum(r['office_date_match'] for r in rs):10}", file=sys.stderr)
 
 
 if __name__ == "__main__":

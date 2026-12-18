@@ -70,6 +70,34 @@ class PublisherPdfsTest(unittest.TestCase):
             self.assertIsNone(pp.text_overlap("", "x yy"))
             self.assertEqual(pp.document_text(os.path.join(d, "missing.docx")), "")
 
+    def test_pdf_dates_and_document_dates(self):
+        import tempfile, zipfile
+        pdf = b"%PDF-1.7\n1 0 obj<</CreationDate(D:20250124103000Z)/ModDate(D:20250125)>>endobj"
+        self.assertEqual(pp.pdf_dates(pdf), ["2025-01-24", "2025-01-25"])
+        xmp = b"<xmp:CreateDate>2025-01-24T10:30:00Z</xmp:CreateDate><xmp:ModifyDate>2025-01-26</xmp:ModifyDate>"
+        self.assertEqual(pp.pdf_dates(xmp), ["2025-01-24", "2025-01-26"])
+        self.assertEqual(pp.pdf_dates(b"%PDF-1.4"), [])
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "a.docx")
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("docProps/core.xml",
+                    "<?xml version='1.0'?><cp:coreProperties "
+                    "xmlns:cp='http://schemas.openxmlformats.org/package/2006/metadata/core-properties' "
+                    "xmlns:dcterms='http://purl.org/dc/terms/' "
+                    "xmlns:xsi='http://www.w3.org/2001/XMLSchema-instance'>"
+                    "<dcterms:created xsi:type='dcterms:W3CDTF'>2025-01-20T09:00:00Z</dcterms:created>"
+                    "<dcterms:modified xsi:type='dcterms:W3CDTF'>2025-01-24T12:00:00Z</dcterms:modified>"
+                    "</cp:coreProperties>")
+            self.assertEqual(pp.document_dates(f), ["2025-01-20", "2025-01-24"])
+            self.assertEqual(pp.document_dates(os.path.join(d, "missing.docx")), [])
+
+    def test_date_match(self):
+        self.assertTrue(pp.date_match(["2025-01-20", "2025-01-24"], ["2025-01-24", "2025-01-25"]))
+        self.assertFalse(pp.date_match(["2025-01-20"], ["2025-01-24", "2025-01-25"]))
+        self.assertIsNone(pp.date_match([], ["2025-01-24"]))
+        self.assertIsNone(pp.date_match(["2025-01-20"], []))
+        self.assertIsNone(pp.date_match([], []))
+
 
 if __name__ == "__main__":
     unittest.main()
