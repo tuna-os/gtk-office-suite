@@ -27,6 +27,11 @@ pub(crate) const SPAM_ACTION: &str = "notify-spam";
 /// its own (`crate::ui::code_copied`), not the main one. Its target is
 /// `(account_id, folder_id, message_id, code)`, `(uuus)`.
 pub(crate) const COPY_CODE_ACTION: &str = "notify-copy-code";
+/// The invitation's buttons (#3041): answer a meeting request without
+/// raising the window. Same `(uuu)` target as [`OPEN_MESSAGE_ACTION`].
+pub(crate) const INVITE_ACCEPT_ACTION: &str = "notify-invite-accept";
+pub(crate) const INVITE_TENTATIVE_ACTION: &str = "notify-invite-tentative";
+pub(crate) const INVITE_DECLINE_ACTION: &str = "notify-invite-decline";
 /// App action (bare name) that raises the window and the newest composer:
 /// the click on a "message ready" alert ([`compose_ready`]).
 pub(crate) const PRESENT_COMPOSE_ACTION: &str = "present-compose";
@@ -81,6 +86,107 @@ fn compose_new_mail(
     }
 }
 
+/// Whether a message's calendar part is an invitation that is worth answering
+/// from a notification: a live (not cancelled) iTIP REQUEST with an organizer
+/// to answer and an event identity to answer about.
+pub(crate) fn invite_answerable(invite: &crate::models::Invite) -> bool {
+    invite.method.eq_ignore_ascii_case("REQUEST")
+        && !invite.cancelled
+        && !invite.uid.is_empty()
+        && invite
+            .organizer
+            .as_ref()
+            .is_some_and(|o| !o.email.trim().is_empty())
+}
+
+/// The first non-empty line of a list preview, trimmed.
+fn first_line(preview: &str) -> &str {
+    preview
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+}
+
+/// The longest first line a banner is given before it is cut with an ellipsis.
+const PREVIEW_CHARS: usize = 120;
+
+/// The body of a one-message notification: sender, subject, the first line of
+/// the preview and a note when the message has attachments. With `markup`
+/// (the shell advertises `body-markup`) the sender and subject are bold and
+/// the text is escaped; without it the same lines come out as plain text.
+fn summary_body(
+    from: &str,
+    subject: &str,
+    preview: &str,
+    has_attachment: bool,
+    markup: bool,
+) -> String {
+    let mut preview_line = first_line(preview).to_string();
+    if preview_line.chars().count() > PREVIEW_CHARS {
+        preview_line = preview_line.chars().take(PREVIEW_CHARS).collect::<String>() + "…";
+    }
+    let esc = |t: &str| {
+        if markup {
+            gtk::glib::markup_escape_text(t).to_string()
+        } else {
+            t.to_string()
+        }
+    };
+    let mut lines: Vec<String> = Vec::new();
+    if !from.is_empty() {
+        lines.push(esc(from));
+    }
+    if !subject.is_empty() {
+        lines.push(esc(subject));
+    }
+    // The first line leads, in bold.
+    if markup {
+        if let Some(first) = lines.first_mut() {
+            *first = format!("<b>{first}</b>");
+        }
+    }
+    if !preview_line.is_empty() {
+        lines.push(esc(&preview_line));
+    }
+    if has_attachment {
+        lines.push(i18n("Has attachments"));
+    }
+    lines.join("\n")
+}
+
+/// Whether the notification server advertises `body-markup`, asked once. The
+/// desktop portal (Flatpak) carries no markup, so there it is never used.
+fn body_markup_supported() -> bool {
+    thread_local! {
+        static SUPPORTED: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() };
+    }
+    SUPPORTED.with(|c| {
+        *c.get_or_init(|| {
+            if std::path::Path::new("/.flatpak-info").exists() {
+                return false;
+            }
+            let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+                return false;
+            };
+            bus.call_sync(
+                Some("org.freedesktop.Notifications"),
+                "/org/freedesktop/Notifications",
+                "org.freedesktop.Notifications",
+                "GetCapabilities",
+                None,
+                None,
+                gio::DBusCallFlags::NONE,
+                500,
+                gio::Cancellable::NONE,
+            )
+            .ok()
+            .and_then(|r| r.child_value(0).get::<Vec<String>>())
+            .is_some_and(|caps| caps.iter().any(|c| c == "body-markup"))
+        })
+    })
+}
+
 /// Notification id for an account's new-mail toast (one per account, so a later
 /// batch replaces the previous rather than stacking).
 fn mail_id(account_id: u32) -> String {
@@ -113,6 +219,12 @@ pub(crate) struct MailNotice {
     /// Posted for its code alone, Desktop notifications being off: no
     /// sound and none of the user's buttons, which that switch dims.
     pub(crate) code_only: bool,
+    /// The list preview, whose first line the body shows.
+    pub(crate) preview: String,
+    pub(crate) has_attachment: bool,
+    /// The message carries an invitation that [`invite_answerable`] accepts:
+    /// the notification offers Accept, Tentative and Decline.
+    pub(crate) invite: bool,
 }
 
 thread_local! {
@@ -191,6 +303,32 @@ pub(crate) fn add_code(account_id: u32, folder_id: u32, uid: u32, code: String) 
     }
 }
 
+/// The body of the notified message turned out to carry an answerable
+/// invitation: post the notification again with its buttons, and no sound.
+pub(crate) fn add_invite(account_id: u32, folder_id: u32, uid: u32) {
+    let notice = NOTICES.with(|n| {
+        n.borrow()
+            .get(&account_id)
+            .filter(|n| n.folder_id == folder_id && n.uid == uid && !n.invite)
+            .cloned()
+    });
+    if let Some(mut notice) = notice {
+        notice.invite = true;
+        post_mail(notice, false);
+    }
+}
+
+/// The notified message of an account, as `(folder_id, uid)`, while it is
+/// about one message that has no invitation buttons yet.
+pub(crate) fn invite_wanted(account_id: u32) -> Option<(u32, u32)> {
+    NOTICES.with(|n| {
+        n.borrow()
+            .get(&account_id)
+            .filter(|n| n.others == 0 && !n.invite)
+            .map(|n| (n.folder_id, n.uid))
+    })
+}
+
 fn post_mail(notice: MailNotice, with_sound: bool) {
     let MailNotice {
         account_id,
@@ -203,6 +341,18 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
     let with_sound = with_sound && !notice.code_only;
     let show_content = crate::config::load_privacy().notification_content;
     let (title, mut body) = compose_new_mail(&notice.from, &notice.subject, others, show_content);
+    // One message: sender, subject, first preview line and attachments,
+    // in the markup the shell can draw (#3041). The title already names
+    // the sender, so the body leads with the subject.
+    if show_content && others == 0 {
+        body = summary_body(
+            "",
+            &notice.subject,
+            &notice.preview,
+            notice.has_attachment,
+            body_markup_supported(),
+        );
+    }
     // Only on a notification about one message: on a summary of several,
     // which message the code is from would be anybody's guess.
     let code = notice.code.as_deref().filter(|_| others == 0);
@@ -240,7 +390,19 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
     // the newest would do less than it says — and only when that message is
     // still where the buttons will look for it. Which appear, up to three,
     // is the user's choice (#244).
-    if others == 0 && in_place && !notice.code_only {
+    if others == 0 && in_place && !notice.code_only && notice.invite {
+        // An invitation's three answers take the place of the user's buttons.
+        for (label, action) in [
+            (i18n("Accept"), INVITE_ACCEPT_ACTION),
+            (i18n("Tentative"), INVITE_TENTATIVE_ACTION),
+            (i18n("Decline"), INVITE_DECLINE_ACTION),
+        ]
+        .into_iter()
+        .take(room)
+        {
+            n.add_button_with_target_value(&label, &format!("app.{action}"), Some(&target));
+        }
+    } else if others == 0 && in_place && !notice.code_only {
         use crate::config::NotificationButton;
         let buttons = crate::config::load_notification_buttons();
         for button in NotificationButton::ALL
@@ -533,7 +695,70 @@ fn send(id: &str, notification: &gio::Notification) {
 
 #[cfg(test)]
 mod tests {
-    use super::compose_new_mail;
+    use super::{compose_new_mail, invite_answerable, summary_body};
+    use crate::models::{Invite, InvitePerson};
+
+    fn request() -> Invite {
+        Invite {
+            method: "REQUEST".into(),
+            uid: "abc".into(),
+            organizer: Some(InvitePerson {
+                email: "boss@example.com".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn invite_buttons_only_for_valid_requests() {
+        assert!(invite_answerable(&request()));
+        let mut i = request();
+        i.method = "reply".into();
+        assert!(!invite_answerable(&i));
+        i.method = "PUBLISH".into();
+        assert!(!invite_answerable(&i));
+        let mut i = request();
+        i.cancelled = true;
+        assert!(!invite_answerable(&i));
+        let mut i = request();
+        i.organizer = None;
+        assert!(!invite_answerable(&i));
+        let mut i = request();
+        i.uid.clear();
+        assert!(!invite_answerable(&i));
+    }
+
+    #[test]
+    fn summary_plain_without_markup_support() {
+        let b = summary_body(
+            "Al <a@b>",
+            "Hi & bye",
+            "\n first line \nsecond",
+            true,
+            false,
+        );
+        assert_eq!(
+            b,
+            format!(
+                "Al <a@b>\nHi & bye\nfirst line\n{}",
+                crate::i18n::i18n("Has attachments")
+            )
+        );
+    }
+
+    #[test]
+    fn summary_markup_escapes() {
+        let b = summary_body("Al <a@b>", "Hi & bye", "x<y", false, true);
+        assert_eq!(b, "<b>Al &lt;a@b&gt;</b>\nHi &amp; bye\nx&lt;y");
+    }
+
+    #[test]
+    fn summary_cuts_long_preview() {
+        let b = summary_body("", "", &"x".repeat(300), false, false);
+        assert_eq!(b.chars().count(), 121);
+        assert!(b.ends_with('…'));
+    }
 
     #[test]
     fn single_message_shows_sender_and_subject() {
