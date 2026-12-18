@@ -73,7 +73,16 @@ impl AppModel {
             .unwrap_or_default();
         // A PDF can be signed first, through gpgsm (#2537); the key stays in
         // gpg-agent, which asks for its passphrase itself.
-        let signer = self.email_of(account_id).filter(|_| is_pdf_name(&name));
+        // Offered only when gpgsm holds a certificate for the address.
+        let signer = self
+            .email_of(account_id)
+            .filter(|_| is_pdf_name(&name))
+            .filter(|email| {
+                crate::mail::smime::has_signing_certificate(
+                    &crate::mail::smime::Gpgsm::system(),
+                    email,
+                )
+            });
         let dialog = adw::AlertDialog::new(
             Some(&i18n_f("Reply with the changed “{name}”?", &[("name", &name)])),
             Some(&i18n(
