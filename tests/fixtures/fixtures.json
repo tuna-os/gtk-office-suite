@@ -2,6 +2,16 @@
   "schema": 1,
   "about": "Whole Markdown documents for Letters' Markdown reader and writer.",
   "fixtures": {
+    "ci_queue_jobs.json": {
+      "author": {"app": "hand-written", "version": null},
+      "format": "json",
+      "features": ["tables/ci-queue-metrics"],
+      "semantics": [
+        "a list of CI queue jobs used to compute queue-time metrics"
+      ],
+      "permitted_losses": [],
+      "used_by": ["tests/test_ci_queue_metrics.py"]
+    },
     "example_letter.md": {
       "author": {"app": "hand-written", "version": null},
       "format": "markdown",
