@@ -1857,6 +1857,10 @@ mod tests {
     /// in boxes 1828572 and 2382055 EMU wide with the default insets.
     #[test]
     fn narrow_bold_titles_wrap_at_the_words_libreoffice_wraps_at() {
+        if !font_installed("Carlito") {
+            eprintln!("skipping: Carlito not installed");
+            return;
+        }
         let emu_px = |emu: f64| emu / 9525.0;
         for (text, width, want) in [
             ("Areas of Improvements", 1_828_572.0, vec!["Areas of ", "Improvements"]),
