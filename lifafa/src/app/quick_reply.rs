@@ -81,6 +81,20 @@ pub(super) fn voice_endpoint(p: &PrivacyFile) -> Result<String, VoiceRefusal> {
     }
 }
 
+/// `file` with the voice settings from Preferences → Privacy; every other
+/// setting is kept. The endpoint is trimmed.
+pub(crate) fn with_voice_settings(
+    mut file: PrivacyFile,
+    on: bool,
+    endpoint: &str,
+    allow_remote: bool,
+) -> PrivacyFile {
+    file.voice_reply = on;
+    file.voice_endpoint = endpoint.trim().to_string();
+    file.voice_allow_remote = allow_remote;
+    file
+}
+
 /// Whether the URL's host is this machine. Anything unparseable is not.
 fn endpoint_is_loopback(url: &str) -> bool {
     // WHATWG parsers (reqwest) treat `\` as `/`, so it could hide the real host.
@@ -136,6 +150,21 @@ mod tests {
         assert!(p
             .body_html
             .starts_with("<div>Sounds &lt;good&gt;<br>thanks</div>"));
+    }
+
+    #[test]
+    fn preferences_voice_settings_keep_the_rest_and_obey_the_guard() {
+        let base = || PrivacyFile {
+            gravatar: true,
+            ..PrivacyFile::default()
+        };
+        let f = with_voice_settings(base(), true, " http://127.0.0.1:9/v1 ", false);
+        assert!(f.gravatar);
+        assert_eq!(voice_endpoint(&f).unwrap(), "http://127.0.0.1:9/v1");
+        let f = with_voice_settings(base(), true, "https://example.com/v1", false);
+        assert_eq!(voice_endpoint(&f), Err(VoiceRefusal::Remote));
+        let f = with_voice_settings(base(), false, "", false);
+        assert_eq!(voice_endpoint(&f), Err(VoiceRefusal::Off));
     }
 
     #[test]
