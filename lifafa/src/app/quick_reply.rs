@@ -56,6 +56,41 @@ pub(super) fn quick_reply_prefill(
     Some(p)
 }
 
+/// The message a quick reply sends: `prefill` (from [`quick_reply_prefill`])
+/// as the full composer would hand it over, the plain-text alternative made
+/// from the same HTML, and the signature (HTML, may be empty) under the
+/// typed text and above the quote.
+pub(super) fn quick_reply_outgoing(
+    prefill: ComposePrefill,
+    account_id: u32,
+    from_alias: Option<String>,
+    signature_html: &str,
+) -> crate::worker::OutgoingMessage {
+    let mut html = prefill.body_html;
+    if !signature_html.trim().is_empty() {
+        // The typed text is the first block.
+        if let Some(end) = html.find("</div>") {
+            let at = end + "</div>".len();
+            html.insert_str(
+                at,
+                &format!("<div class=\"hylki-sig\"><br>{signature_html}</div>"),
+            );
+        }
+    }
+    let mut out = super::send::machine_message(
+        account_id,
+        from_alias,
+        prefill.to,
+        prefill.subject,
+        crate::mail::markdown::html_to_text(&html),
+        prefill.in_reply_to,
+    );
+    out.references = prefill.references;
+    out.html = html;
+    out.encrypt = prefill.encrypt;
+    out
+}
+
 /// The endpoint voice input is used with, in the OpenAI-compatible
 /// transcription shape. `Err` says why there is none.
 #[derive(Debug, PartialEq, Eq)]
@@ -165,6 +200,28 @@ mod tests {
         assert_eq!(voice_endpoint(&f), Err(VoiceRefusal::Remote));
         let f = with_voice_settings(base(), false, "", false);
         assert_eq!(voice_endpoint(&f), Err(VoiceRefusal::Off));
+    }
+
+    #[test]
+    fn quick_reply_message_carries_threading_identity_and_signature() {
+        let mut m = msg(1, 1, 7);
+        m.message_id = "b@x".into();
+        m.references = "a@x".into();
+        m.from_addr = "ada@example.com".into();
+        m.subject = "Plans".into();
+        let p = quick_reply_prefill(&m, &[], "", "Sounds good").unwrap();
+        let out = quick_reply_outgoing(p, 3, Some("Me <me@alias.example>".into()), "Grace");
+        assert_eq!(out.from_account_id, 3);
+        assert_eq!(out.from_alias.as_deref(), Some("Me <me@alias.example>"));
+        assert_eq!(out.to, "ada@example.com");
+        assert_eq!(out.subject, "Re: Plans");
+        assert_eq!(out.in_reply_to, "b@x");
+        assert_eq!(out.references, "a@x b@x");
+        assert!(out
+            .html
+            .starts_with("<div>Sounds good</div><div class=\"hylki-sig\">"));
+        assert!(out.html.contains("Grace"));
+        assert!(out.body.contains("Sounds good"));
     }
 
     #[test]
