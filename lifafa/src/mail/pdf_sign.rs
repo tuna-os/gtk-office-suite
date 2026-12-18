@@ -7,8 +7,9 @@
 //! S/MIME path (`smime::sign_detached`), so the key stays in gpg-agent.
 //!
 //! A PDF with a cross-reference stream gets its update as a new (unfiltered)
-//! cross-reference stream. Objects kept inside object streams cannot be
-//! rewritten, so a catalog or page stored there is an error.
+//! cross-reference stream. A catalog or page kept inside an object stream is
+//! read from there and rewritten as a plain object, so the update leaves the
+//! stream itself untouched.
 //!
 //! A PDF that already has an inline `/AcroForm` keeps it: the widget joins
 //! its `/Fields` and earlier signatures stay in place.
@@ -73,38 +74,41 @@ pub(crate) fn sign_pdf<E>(
     let (root, root_gen) = ref_after(trailer, b"/Root").ok_or(Unparseable("no /Root"))?;
 
     let catalog = object_body(pdf, &xref, root)?;
-    let (pages, _) = ref_after(catalog, b"/Pages").ok_or(Unparseable("no /Pages"))?;
+    let (pages, _) = ref_after(&catalog, b"/Pages").ok_or(Unparseable("no /Pages"))?;
 
     // The first leaf of the page tree.
     let mut page = pages;
     let mut depth = 0;
     let page_body = loop {
         let body = object_body(pdf, &xref, page)?;
-        if name_after(body, b"/Type") == Some(&b"Page"[..]) {
+        if name_after(&body, b"/Type") == Some(&b"Page"[..]) {
             break body;
         }
         depth += 1;
-        let kids = find_key(body, b"/Kids").ok_or(Unparseable("page tree without /Kids"))?;
-        let mut q = skip_ws(body, kids);
+        let kids = find_key(&body, b"/Kids").ok_or(Unparseable("page tree without /Kids"))?;
+        let mut q = skip_ws(&body, kids);
         if depth > 32 || body.get(q) != Some(&b'[') {
             return Err(Unparseable("page tree"));
         }
         q += 1;
-        page = ref_at(body, q).ok_or(Unparseable("empty /Kids"))?.0;
+        page = ref_at(&body, q).ok_or(Unparseable("empty /Kids"))?.0;
     };
-    let page_gen = xref[&page].map(|(_, g)| g).unwrap_or(0);
+    let page_gen = match xref.get(&page) {
+        Some(XrefEntry::Direct { gen, .. }) => *gen,
+        _ => 0,
+    };
 
     let sig_num = size;
     let widget_num = size + 1;
-    let new_catalog = match find_key(catalog, b"/AcroForm") {
+    let new_catalog = match find_key(&catalog, b"/AcroForm") {
         None => with_entry(
-            catalog,
+            &catalog,
             format!("/AcroForm << /Fields [{widget_num} 0 R] /SigFlags 3 >>").as_bytes(),
         )
         .ok_or(Unparseable("catalog is not a dictionary"))?,
-        Some(k) => extend_acroform(catalog, k, widget_num).ok_or(AcroFormExists)?,
+        Some(k) => extend_acroform(&catalog, k, widget_num).ok_or(AcroFormExists)?,
     };
-    let new_page = add_annot(page_body, widget_num).ok_or(Unparseable("page /Annots"))?;
+    let new_page = add_annot(&page_body, widget_num).ok_or(Unparseable("page /Annots"))?;
 
     let mut out = pdf.to_vec();
     if out.last() != Some(&b'\n') {
@@ -213,7 +217,16 @@ pub(crate) fn sign_pdf<E>(
     Ok(out)
 }
 
-type Xref = HashMap<u32, Option<(usize, u16)>>;
+/// Where the cross-reference says an object lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum XrefEntry {
+    Free,
+    Direct { off: usize, gen: u16 },
+    /// Inside object stream `stm`, at index `idx`.
+    Compressed { stm: u32, idx: u32 },
+}
+
+type Xref = HashMap<u32, XrefEntry>;
 
 /// The merged cross-reference sections (newest wins), the newest trailer
 /// (or cross-reference stream dictionary), and whether the newest section
@@ -259,8 +272,11 @@ fn read_xref_chain<E>(pdf: &[u8], first: usize) -> Result<(Xref, &[u8], bool), P
                 let flag = *pdf.get(p).ok_or(Unparseable("xref entry"))?;
                 p += 1;
                 let entry = match flag {
-                    b'n' => Some((off as usize, gen as u16)),
-                    b'f' => None,
+                    b'n' => XrefEntry::Direct {
+                        off: off as usize,
+                        gen: gen as u16,
+                    },
+                    b'f' => XrefEntry::Free,
                     _ => return Err(Unparseable("xref entry flag")),
                 };
                 xref.entry((first_obj + i) as u32).or_insert(entry);
@@ -292,8 +308,7 @@ fn read_xref_chain<E>(pdf: &[u8], first: usize) -> Result<(Xref, &[u8], bool), P
 }
 
 /// Reads the cross-reference stream object at `p` into `xref` (entries
-/// already present win) and gives its dictionary. Entries for objects inside
-/// object streams are recorded as absent, so reading them is an error.
+/// already present win) and gives its dictionary.
 fn read_xref_stream<'a, E>(
     pdf: &'a [u8],
     mut p: usize,
@@ -381,11 +396,15 @@ fn read_xref_stream<'a, E>(
             let r = rows.next().ok_or(Unparseable("xref stream too short"))?;
             let kind = if w[0] == 0 { 1 } else { field(r, 0, w[0]) };
             let entry = match kind {
-                1 => Some((
-                    field(r, w[0], w[1]) as usize,
-                    field(r, w[0] + w[1], w[2]) as u16,
-                )),
-                _ => None,
+                1 => XrefEntry::Direct {
+                    off: field(r, w[0], w[1]) as usize,
+                    gen: field(r, w[0] + w[1], w[2]) as u16,
+                },
+                2 => XrefEntry::Compressed {
+                    stm: field(r, w[0], w[1]) as u32,
+                    idx: field(r, w[0] + w[1], w[2]) as u32,
+                },
+                _ => XrefEntry::Free,
             };
             xref.entry((pair[0] + i) as u32).or_insert(entry);
         }
@@ -450,15 +469,42 @@ fn int_array_after(d: &[u8], key: &[u8]) -> Option<Vec<u64>> {
     }
 }
 
-/// The text between `N G obj` and `endobj` of object `num`.
-fn object_body<'a, E>(pdf: &'a [u8], xref: &Xref, num: u32) -> Result<&'a [u8], PdfSignError<E>> {
+/// The text between `N G obj` and `endobj` of object `num`, or inside its
+/// object stream when the cross-reference says it is compressed there.
+fn object_body<E>(pdf: &[u8], xref: &Xref, num: u32) -> Result<Vec<u8>, PdfSignError<E>> {
     use PdfSignError::*;
-    let (off, gen) = xref
-        .get(&num)
-        .copied()
-        .flatten()
-        .ok_or(Unparseable("object missing from xref"))?;
-    let head = format!("{num} {gen} obj");
+    match xref.get(&num).copied() {
+        Some(XrefEntry::Direct { off, gen }) => {
+            let head = format!("{num} {gen} obj");
+            if !pdf
+                .get(off..)
+                .is_some_and(|r| r.starts_with(head.as_bytes()))
+            {
+                return Err(Unparseable("xref offset misses its object"));
+            }
+            let from = off + head.len();
+            let end = find(&pdf[from..], b"endobj").ok_or(Unparseable("no endobj"))?;
+            Ok(trim(&pdf[from..from + end]).to_vec())
+        }
+        Some(XrefEntry::Compressed { stm, idx }) => read_compressed(pdf, xref, num, stm, idx),
+        Some(XrefEntry::Free) | None => Err(Unparseable("object missing from xref")),
+    }
+}
+
+/// The body of compressed object `num`, from object stream `stm` at index `idx`.
+fn read_compressed<E>(
+    pdf: &[u8],
+    xref: &Xref,
+    num: u32,
+    stm: u32,
+    idx: u32,
+) -> Result<Vec<u8>, PdfSignError<E>> {
+    use PdfSignError::*;
+    let (off, gen) = match xref.get(&stm) {
+        Some(XrefEntry::Direct { off, gen }) => (*off, *gen),
+        _ => return Err(Unparseable("object stream missing")),
+    };
+    let head = format!("{stm} {gen} obj");
     if !pdf
         .get(off..)
         .is_some_and(|r| r.starts_with(head.as_bytes()))
@@ -467,7 +513,95 @@ fn object_body<'a, E>(pdf: &'a [u8], xref: &Xref, num: u32) -> Result<&'a [u8], 
     }
     let from = off + head.len();
     let end = find(&pdf[from..], b"endobj").ok_or(Unparseable("no endobj"))?;
-    Ok(trim(&pdf[from..from + end]))
+    let obj = &pdf[from..from + end];
+    let start = skip_ws(obj, 0);
+    if !obj[start..].starts_with(b"<<") {
+        return Err(Unparseable("object stream"));
+    }
+    let dend = dict_end(obj, start).ok_or(Unparseable("object stream"))?;
+    let dict = &obj[start..dend];
+    if name_after(dict, b"/Type") != Some(&b"ObjStm"[..]) {
+        return Err(Unparseable("not an object stream"));
+    }
+    let n = int_after(dict, b"/N").ok_or(Unparseable("object stream /N"))? as usize;
+    let first = int_after(dict, b"/First").ok_or(Unparseable("object stream /First"))? as usize;
+    let len = int_after(dict, b"/Length").ok_or(Unparseable("object stream /Length"))? as usize;
+    let mut s = skip_ws(obj, dend);
+    if !obj[s..].starts_with(b"stream") {
+        return Err(Unparseable("object stream"));
+    }
+    s += 6;
+    if obj.get(s) == Some(&b'\r') {
+        s += 1;
+    }
+    if obj.get(s) != Some(&b'\n') {
+        return Err(Unparseable("object stream"));
+    }
+    s += 1;
+    let raw = obj
+        .get(s..s.checked_add(len).ok_or(Unparseable("object stream"))?)
+        .ok_or(Unparseable("object stream"))?;
+
+    let mut data = match find_key(dict, b"/Filter") {
+        None => raw.to_vec(),
+        Some(_) => {
+            if find(dict, b"/FlateDecode").is_none() {
+                return Err(Unparseable("object stream filter"));
+            }
+            use std::io::Read;
+            let mut v = Vec::new();
+            flate2::read::ZlibDecoder::new(raw)
+                .take(64 << 20)
+                .read_to_end(&mut v)
+                .map_err(|_| Unparseable("object stream inflate"))?;
+            v
+        }
+    };
+    let predictor = int_after(dict, b"/Predictor").unwrap_or(1);
+    if predictor >= 10 {
+        let columns = int_after(dict, b"/Columns").unwrap_or(1) as usize;
+        data = png_unpredict(&data, columns).ok_or(Unparseable("object stream predictor"))?;
+    } else if predictor != 1 {
+        return Err(Unparseable("object stream predictor"));
+    }
+
+    if n == 0 || first > data.len() {
+        return Err(Unparseable("object stream header"));
+    }
+    let mut p = 0;
+    let mut entries = Vec::new();
+    for _ in 0..n {
+        let m = read_uint(&data, &mut p).ok_or(Unparseable("object stream header"))? as u32;
+        let o = read_uint(&data, &mut p).ok_or(Unparseable("object stream header"))? as usize;
+        entries.push((m, o));
+    }
+    // The index names the slot; fall back to the number when a writer disagrees.
+    let off_in_stream = if (idx as usize) < entries.len() && entries[idx as usize].0 == num {
+        entries[idx as usize].1
+    } else {
+        entries
+            .iter()
+            .find(|&&(m, _)| m == num)
+            .map(|&(_, o)| o)
+            .ok_or(Unparseable("object not in its stream"))?
+    };
+    let mut offs: Vec<usize> = entries.iter().map(|&(_, o)| o).collect();
+    offs.sort_unstable();
+    let pos = offs
+        .iter()
+        .position(|&o| o == off_in_stream)
+        .ok_or(Unparseable("object stream header"))?;
+    let start = first
+        .checked_add(off_in_stream)
+        .ok_or(Unparseable("object stream"))?;
+    let end = match offs.get(pos + 1) {
+        Some(&next) => first.checked_add(next).ok_or(Unparseable("object stream"))?,
+        None => data.len(),
+    };
+    if start >= end || end > data.len() {
+        return Err(Unparseable("object stream"));
+    }
+    Ok(trim(&data[start..end]).to_vec())
 }
 
 /// `dict` with `entry` added before its closing `>>`.
@@ -863,6 +997,116 @@ mod tests {
             let s = at + find(&out[at..], b"stream\n").unwrap() + 7;
             let entries = &out[s..s + 5 * 7];
             for (e, n) in entries.chunks(7).zip([1u32, 3, 5, 6, 7]) {
+                let off = u32::from_be_bytes([e[1], e[2], e[3], e[4]]) as usize;
+                let head = format!("{n} 0 obj");
+                assert!(out[off..].starts_with(head.as_bytes()), "{head} at {off}");
+            }
+        }
+    }
+
+    /// A one-page PDF whose catalog (1) and page (3) live in object stream 5,
+    /// with the cross-reference itself a stream (4). The object stream is
+    /// Flate-compressed when `flate` is set.
+    fn objstm_fixture(flate: bool) -> Vec<u8> {
+        let mut pdf = b"%PDF-1.5\n".to_vec();
+        let pages_off = pdf.len();
+        pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+
+        let catalog = "<< /Type /Catalog /Pages 2 0 R >>";
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>";
+        let second = catalog.len() + 1;
+        let header = format!("1 0 3 {second} ");
+        let first = header.len();
+        let mut decoded = header.into_bytes();
+        decoded.extend_from_slice(catalog.as_bytes());
+        decoded.push(b' ');
+        decoded.extend_from_slice(page.as_bytes());
+
+        let (data, extra) = if flate {
+            use std::io::Write;
+            let mut z =
+                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            z.write_all(&decoded).unwrap();
+            (z.finish().unwrap(), " /Filter /FlateDecode")
+        } else {
+            (decoded, "")
+        };
+        let objstm_off = pdf.len();
+        pdf.extend_from_slice(
+            format!(
+                "5 0 obj\n<< /Type /ObjStm /N 2 /First {first}{extra} /Length {} >>\nstream\n",
+                data.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(&data);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+
+        let xref_at = pdf.len();
+        let bytes = |off: usize| [(off >> 8) as u8, off as u8];
+        let [p_hi, p_lo] = bytes(pages_off);
+        let [o_hi, o_lo] = bytes(objstm_off);
+        let [x_hi, x_lo] = bytes(xref_at);
+        let rows: [[u8; 4]; 6] = [
+            [0, 0, 0, 255],
+            [2, 0, 5, 0],
+            [1, p_hi, p_lo, 0],
+            [2, 0, 5, 1],
+            [1, x_hi, x_lo, 0],
+            [1, o_hi, o_lo, 0],
+        ];
+        let xref_data = rows.concat();
+        pdf.extend_from_slice(
+            format!(
+                "4 0 obj\n<< /Type /XRef /Size 6 /W [1 2 1] /Root 1 0 R /Length {} >>\nstream\n",
+                xref_data.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(&xref_data);
+        pdf.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+        pdf
+    }
+
+    #[test]
+    fn catalog_and_page_in_an_object_stream_sign() {
+        for flate in [false, true] {
+            let pdf = objstm_fixture(flate);
+            let out = signed(&pdf);
+            assert!(out.starts_with(&pdf), "flate={flate}");
+            let [a, b, c, d] = byte_range(&out);
+            assert_eq!(a, 0, "flate={flate}");
+            assert_eq!(out[b], b'<', "flate={flate}");
+            assert_eq!(out[c - 1], b'>', "flate={flate}");
+            assert_eq!(c + d, out.len(), "flate={flate}");
+
+            let text = String::from_utf8_lossy(&out).to_string();
+            assert!(
+                text.contains("/AcroForm << /Fields [7 0 R] /SigFlags 3 >>"),
+                "flate={flate}"
+            );
+            assert!(text.contains("/Annots [7 0 R]"), "flate={flate}");
+            assert!(text.contains("/P 3 0 R"), "flate={flate}");
+
+            let sx = rfind(&out, b"startxref").unwrap();
+            let mut p = sx + 9;
+            let at = read_uint(&out, &mut p).unwrap() as usize;
+            assert!(out[at..].starts_with(b"8 0 obj"), "flate={flate}");
+            let update = String::from_utf8_lossy(&out[at..]).to_string();
+            assert!(update.contains("/Type /XRef /Size 9 /W [1 4 2]"), "flate={flate}");
+            assert!(
+                update.contains("/Index [1 1 3 1 6 1 7 1 8 1]"),
+                "flate={flate}"
+            );
+            assert!(update.contains("/Root 1 0 R"), "flate={flate}");
+            let old_sx = rfind(&pdf, b"startxref").unwrap();
+            let mut q = old_sx + 9;
+            let old_at = read_uint(&pdf, &mut q).unwrap();
+            assert!(update.contains(&format!("/Prev {old_at}")), "flate={flate}");
+            let s = at + find(&out[at..], b"stream\n").unwrap() + 7;
+            let entries = &out[s..s + 5 * 7];
+            for (e, n) in entries.chunks(7).zip([1u32, 3, 6, 7, 8]) {
+                assert_eq!(e[0], 1, "flate={flate}");
                 let off = u32::from_be_bytes([e[1], e[2], e[3], e[4]]) as usize;
                 let head = format!("{n} 0 obj");
                 assert!(out[off..].starts_with(head.as_bytes()), "{head} at {off}");
