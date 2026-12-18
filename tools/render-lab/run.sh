@@ -114,5 +114,14 @@ python3 "$LAB/pixel_diff.py" "$OUT" "${APP_ARGS[@]}" --overlay "${PREVIOUS[@]}" 
     --scoreboard "$OUT/pixel-scoreboard.md" \
     --title "Pixel scoreboard: ${APP_ARGS[1]:-all apps}${REAL:+ real documents}" >/dev/null \
     || echo "(pixel scoring failed; see above)"
+# The same scoring against Microsoft Office's own pages (office_render.py),
+# for the documents that have a publisher PDF.
+if ls "$OUT"/*/*/office-1.png >/dev/null 2>&1; then
+    echo "== pixels vs Office"
+    python3 "$LAB/pixel_diff.py" "$OUT" "${APP_ARGS[@]}" --ref office \
+        --scoreboard "$OUT/pixel-scoreboard-office.md" \
+        --title "Pixel scoreboard vs Microsoft Office (publisher PDFs)" >/dev/null \
+        || echo "(office pixel scoring failed; see above)"
+fi
 echo "report: $OUT/report.html"
 exit "$status"
