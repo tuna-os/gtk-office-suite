@@ -1125,13 +1125,17 @@ if __name__ == "__main__":
 class StitchSheetStripsTest(unittest.TestCase):
     """A sheet wider than the paper prints in column strips (#1343)."""
 
-    def pages(self, tmp, heights, widths):
+    def pages(self, tmp, heights, widths, tops=None, lefts=None, footer=None):
         import compare
 
         paths = []
         for i, (h, w) in enumerate(zip(heights, widths), 1):
+            top = tops[i - 1] if tops else 20
+            left = lefts[i - 1] if lefts else 20
             img = Image.new("RGB", (400, 500), (255, 255, 255))
-            img.paste((0, 0, 0), (20, 20, 20 + w, 20 + h))
+            img.paste((0, 0, 0), (left, top, left + w, top + h))
+            if footer:
+                img.paste((0, 0, 0), footer)
             path = os.path.join(tmp, f"lo-{i}.png")
             img.save(path)
             paths.append(path)
@@ -1156,6 +1160,74 @@ class StitchSheetStripsTest(unittest.TestCase):
             out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
             self.assertIsNotNone(out)
             self.assertEqual(Image.open(out).size, (30 + 300 + 120 + 16, 350))
+
+    def test_strips_keep_their_place_down_the_page(self):
+        """The #2724 header: column A's merged "SIC07 4-digit" is drawn on the
+        sheet's second row, so its first page's ink starts one row lower than
+        the strips whose first row has text. Cropping each strip to its own
+        ink pulled A up a row against C-F (2.9 - 4.2 beside 1062, not 1041).
+        Every page has the same margins, so rows must stay level."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(tmp, [300, 100, 300, 100], [30, 30, 100, 100], tops=[40, 40, 20, 20])
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
+            self.assertIsNotNone(out)
+            img = Image.open(out).convert("L")
+            self.assertEqual(img.size, (30 + 100 + 8, 320))
+            # Strip A starts 20 px down, strip B at the top.
+            self.assertEqual(img.getpixel((10, 5)), 255)
+            self.assertEqual(img.getpixel((10, 25)), 0)
+            self.assertEqual(img.getpixel((30 + 8 + 10, 5)), 0)
+
+    def test_strips_keep_their_place_across_the_page(self):
+        """The #2724 right-aligned columns: C-F begin 7 px inside their cell,
+        so their first page's ink starts further right than column A's.
+        Cropping each strip to its own ink dropped that margin and pulled
+        the columns left against A. Every page has the same margins, so
+        columns must stay level, mirroring the row test above."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(
+                tmp, [300, 100, 300, 100], [30, 30, 100, 100], lefts=[20, 20, 27, 27]
+            )
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
+            self.assertIsNotNone(out)
+            img = Image.open(out).convert("L")
+            # Strip B keeps its 7 px left margin: 100 px of ink plus 7 of sheet.
+            self.assertEqual(img.size, (30 + 107 + 8, 300))
+            # Strip A starts at the left edge; strip B starts after the gap
+            # with 7 px of white before its ink.
+            second = 30 + 8
+            self.assertEqual(img.getpixel((10, 10)), 0)
+            self.assertEqual(img.getpixel((second + 2, 10)), 255)
+            self.assertEqual(img.getpixel((second + 10, 10)), 0)
+
+    def test_a_strip_is_as_wide_as_its_widest_page(self):
+        """Column B's first page ends at its longest text; a later page of the
+        strip holds longer text, and the column is as wide as that (#2724)."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(tmp, [300, 100, 300, 100], [30, 30, 200, 260])
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
+            self.assertIsNotNone(out)
+            self.assertEqual(Image.open(out).size, (30 + 260 + 8, 300))
+
+    def test_shared_footer_ink_leaves_the_sheet_alone(self):
+        """A footer the document defines prints on every page alike (#2724).
+        It runs every page's ink down to the footer, so no page is shorter
+        than the first and the strips are not recognised. The widest-ink
+        lookup above therefore only runs on footerless sheets, where the
+        widest ink on any page of a strip is the sheet's own."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(
+                tmp, [300, 100, 300, 100], [30, 30, 100, 100], footer=(150, 450, 250, 460)
+            )
+            self.assertIsNone(compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png")))
 
     def test_a_single_strip_is_left_alone(self):
         import tempfile

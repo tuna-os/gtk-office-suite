@@ -480,11 +480,11 @@ def stitch_sheet_strips(lo_pages, dest_png):
     down the sheet before the next one starts (pages 1-2 column A, 3-4
     column B, ...), while Tables draws one continuous grid (#1343). The
     strip height is read from the pages: a strip's last page is the only one
-    shorter than the first. Each strip's first page is cropped to its ink and
-    set beside the others, top-aligned, in `dest_png` (its text layer goes
-    beside it). None when the pages do not fall into two or more equal
-    strips, so a sheet that is one strip, or an odd print, is scored as
-    before."""
+    shorter than the first. Each strip's first page is cropped from the margins
+    the strips share to its last ink and set beside the others, top-aligned,
+    in `dest_png` (its text layer goes beside it). None when the pages do not
+    fall into two or more equal strips, so a sheet that is one strip, or an
+    odd print, is scored as before."""
     n = len(lo_pages)
     if n < 2:
         return None
@@ -502,9 +502,35 @@ def stitch_sheet_strips(lo_pages, dest_png):
     if per is None or per == n or n % per:
         return None
     tops = list(range(0, n, per))
-    crops = [load(lo_pages[i]).crop(boxes[i]) for i in tops]
+    # Every page has the same margins, so the whitespace between the page's
+    # edge and a strip's ink is part of the sheet and is kept: each strip is
+    # cropped from the margin the strips share, not from its own ink. Two
+    # BICS strips (#2724) showed it. "SIC07 4-digit" is merged over rows 1-2
+    # and Calc draws it on row 2, so column A's ink starts a row lower than
+    # C-F's; cropped to its own ink it sat a row too high (1041 beside
+    # "2.9 - 4.2", whose row is 1062's). And the right-aligned columns C-F
+    # begin 7 px inside their cell, which a crop at the ink drops. What lies
+    # past a strip's last ink cannot be told from the page, so the bottom
+    # edge stays at the ink. The right edge is the widest ink on any page of
+    # the strip, not the first page's: column B is 639 px wide and its first
+    # page's longest text ends at 517, so the strip came out 122 px short and
+    # we were scored against a sheet whose columns C-F sat that much closer.
+    # That widest ink is the sheet's own: LibreOffice's PDF holds no viewer
+    # chrome, and a header or footer the document defines prints on every
+    # page alike, so it cannot make one page of a strip wider than the
+    # strip's first. A footer below the sheet would run every page's ink
+    # down to the footer, leaving no page shorter than the first, so the
+    # strips would not be recognised at all (StitchSheetStripsTest pins it).
+    left = min(boxes[i][0] for i in tops)
+    top = min(boxes[i][1] for i in tops)
+    rights = [max(b[2] for b in boxes[i : i + per]) for i in tops]
+    crops = [load(lo_pages[i]).crop((left, top, r, boxes[i][3])) for i, r in zip(tops, rights)]
     gap = 8
-    canvas = Image.new("RGB", (sum(c.width for c in crops) + gap * (len(crops) - 1), max(c.height for c in crops)), (255, 255, 255))
+    canvas = Image.new(
+        "RGB",
+        (sum(c.width for c in crops) + gap * (len(crops) - 1), max(c.height for c in crops)),
+        (255, 255, 255),
+    )
     x = 0
     for c in crops:
         canvas.paste(c, (x, 0))
