@@ -134,6 +134,7 @@ pub(crate) fn sign_pdf_named<E>(
         rewrites: Vec::new(),
     };
     let widget_ref = format!("{widget_num} 0 R");
+    let field_name = format!("Signature{}", next_signature_number(pdf));
     let new_catalog = match find_key(&catalog, b"/AcroForm") {
         None => with_entry(
             &catalog,
@@ -182,7 +183,7 @@ pub(crate) fn sign_pdf_named<E>(
     out.extend_from_slice(
         format!(
             "{widget_num} 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig \
-             /T (Signature1) /Rect [0 0 0 0] /F 132 /P {page} {page_gen} R \
+             /T ({field_name}) /Rect [0 0 0 0] /F 132 /P {page} {page_gen} R \
              /V {sig_num} 0 R >>\nendobj\n"
         )
         .as_bytes(),
@@ -820,6 +821,22 @@ fn ref_at(d: &[u8], mut p: usize) -> Option<(u32, u16)> {
     (d.get(p) == Some(&b'R')).then_some((n as u32, g as u16))
 }
 
+/// The number for the next `/T (SignatureN)` field name, one past the
+/// highest already in the file, so a countersigned PDF keeps unique names.
+fn next_signature_number(pdf: &[u8]) -> u32 {
+    const KEY: &[u8] = b"/T (Signature";
+    let mut highest = 0;
+    let mut from = 0;
+    while let Some(i) = find(&pdf[from..], KEY) {
+        let mut p = from + i + KEY.len();
+        if let Some(n) = read_uint(pdf, &mut p) {
+            highest = highest.max(n as u32);
+        }
+        from += i + KEY.len();
+    }
+    highest + 1
+}
+
 fn find(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).position(|w| w == n)
 }
@@ -1062,6 +1079,15 @@ mod tests {
             .map(|n| n.parse().unwrap())
             .collect();
         v.try_into().unwrap()
+    }
+
+    #[test]
+    fn a_second_signature_gets_its_own_field_name() {
+        let once = signed(&fixture("", "", ""));
+        let twice = signed(&once);
+        let tail = String::from_utf8_lossy(&twice[once.len()..]).to_string();
+        assert!(tail.contains("/T (Signature2)"), "{tail}");
+        assert!(!tail.contains("/T (Signature1)"), "{tail}");
     }
 
     #[test]
