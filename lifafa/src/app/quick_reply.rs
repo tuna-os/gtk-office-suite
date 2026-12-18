@@ -95,6 +95,28 @@ pub(super) fn quick_reply_outgoing(
     out
 }
 
+/// What `QuickReplySend` sends for `text` answering `m`, or `None` for blank
+/// text. `context` is the model's `reply_context` (encryption, decrypted
+/// subject, quoting); `signature` is the account's default one, as stored.
+pub(super) fn quick_reply_send(
+    m: &Message,
+    own: &[String],
+    header: &str,
+    text: &str,
+    context: impl FnOnce(ComposePrefill) -> ComposePrefill,
+    signature: &str,
+    dashes: bool,
+) -> Option<crate::worker::OutgoingMessage> {
+    let prefill = context(quick_reply_prefill(m, own, header, text)?);
+    Some(quick_reply_outgoing(
+        prefill,
+        m.account_id,
+        None,
+        signature,
+        dashes,
+    ))
+}
+
 /// The endpoint voice input is used with, in the OpenAI-compatible
 /// transcription shape. `Err` says why there is none.
 #[derive(Debug, PartialEq, Eq)]
@@ -336,6 +358,21 @@ mod tests {
         p.encrypt = true;
         let out = quick_reply_outgoing(p, 1, None, "", false);
         assert!(out.encrypt && out.sign);
+    }
+
+    #[test]
+    fn quick_reply_send_builds_the_threaded_message_and_drops_blank_text() {
+        let mut m = msg(1, 1, 7);
+        m.account_id = 4;
+        m.message_id = "b@x".into();
+        m.from_addr = "ada@example.com".into();
+        m.subject = "Plans".into();
+        let out = quick_reply_send(&m, &[], "", "Yes", |p| p, "Grace", false).unwrap();
+        assert_eq!(out.from_account_id, 4);
+        assert_eq!(out.to, "ada@example.com");
+        assert_eq!(out.in_reply_to, "b@x");
+        assert!(out.html.contains("Yes") && out.html.contains("Grace"));
+        assert!(quick_reply_send(&m, &[], "", " \n ", |p| p, "Grace", false).is_none());
     }
 
     #[test]

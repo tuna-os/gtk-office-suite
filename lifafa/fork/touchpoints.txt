@@ -311,3 +311,4 @@ src/ui/sidebar/widgets.rs
 # invite fields. One-line changes each; upstream could take both.
 src/app/invites.rs
 src/app/showcase/messages.rs
+src/app/events_bodies.rs

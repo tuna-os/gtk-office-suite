@@ -365,29 +365,25 @@ impl AppModel {
                 {
                     let m = self.with_cached_body(m);
                     let own = self.own_identities(m.account_id);
-                    let prefill = super::quick_reply::quick_reply_prefill(
+                    let signature = self
+                        .account_config(m.account_id)
+                        .map(|c| {
+                            let (sigs, default) = c.signature_set();
+                            default.map(|i| sigs[i].html.clone()).unwrap_or_default()
+                        })
+                        .unwrap_or_default();
+                    let out = super::quick_reply::quick_reply_send(
                         &m,
                         &own,
                         &self.reply_header,
                         &text,
+                        |p| self.reply_context(&m, p),
+                        &signature,
+                        crate::config::load_privacy().signature_dashes,
                     );
-                    if let Some(prefill) = prefill {
-                        let prefill = self.reply_context(&m, prefill);
-                        let signature = self
-                            .account_config(m.account_id)
-                            .map(|c| {
-                                let (sigs, default) = c.signature_set();
-                                default.map(|i| sigs[i].html.clone()).unwrap_or_default()
-                            })
-                            .unwrap_or_default();
-                        let out = super::quick_reply::quick_reply_outgoing(
-                            prefill,
-                            m.account_id,
-                            None,
-                            &signature,
-                            crate::config::load_privacy().signature_dashes,
-                        );
-                        // No composer sent it: it goes out like one in a window.
+                    if let Some(out) = out {
+                        // No composer sent it. Composer ids start at 1, so 0 never
+                        // matches `reader_compose` and no send morph is built.
                         sender.input(AppMsg::SendMessage {
                             from: 0,
                             out: Box::new(out),
