@@ -43,9 +43,8 @@ mod moderation;
 mod permissions;
 mod timeline;
 mod typing_list;
-// TODO: Remove the allow when the room widget panel uses the parser.
+// TODO: Remove the cfg(test) gate when the room widget panel calls the parser.
 #[cfg(test)]
-#[allow(dead_code)]
 mod widgets;
 
 pub(crate) use self::{

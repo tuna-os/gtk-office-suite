@@ -243,4 +243,15 @@ mod tests {
         .unwrap();
         assert_eq!(w.resolve_url(&ctx()), "https://w/%40a%3Ab.org");
     }
+
+    #[test]
+    fn event_type_and_msc3819_alias() {
+        assert_eq!(WIDGET_EVENT_TYPE, "im.vector.modular.widgets");
+        let w = parse_widget(
+            "w",
+            &json!({"url":"https://w/?d=$org.matrix.msc3819.matrix_device_id"}),
+        )
+        .unwrap();
+        assert_eq!(w.resolve_url(&ctx()), "https://w/?d=DEV");
+    }
 }
