@@ -83,6 +83,13 @@ pub(super) fn voice_endpoint(p: &PrivacyFile) -> Result<String, VoiceRefusal> {
 
 /// Whether the URL's host is this machine. Anything unparseable is not.
 fn endpoint_is_loopback(url: &str) -> bool {
+    // WHATWG parsers (reqwest) treat `\` as `/`, so it could hide the real host.
+    if url
+        .chars()
+        .any(|c| c == '\\' || c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
     let Some(rest) = url
         .strip_prefix("http://")
         .or_else(|| url.strip_prefix("https://"))
@@ -165,6 +172,8 @@ mod tests {
             "https://api.example.com/v1/audio/transcriptions",
             "http://localhost@evil.example/x",
             "http://127.0.0.1.evil.example/x",
+            "http://evil.example\\@127.0.0.1/x",
+            "http://127.0.0.1\\@evil.example/x",
             "ftp://localhost/x",
             "garbage",
         ] {
