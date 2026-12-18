@@ -126,7 +126,6 @@ fixture's remaining amber is measured by its own render-parity issue.
 | Feature | Status | Proven by | Render |
 |---|---|---|---|
 | Formulas surviving save | ✅ | I2+I4: written as formulas with cached results; Calc evaluates ours | — |
-| CI queue metrics | ✅ | I1: tests/test_ci_queue_metrics.py over scripts/ci_queue_metrics.py (repository tooling, not a Tables behaviour) | — |
 | Charts persisted (bar/line/pie) | ✅ | I2 round-trip (write + own reader) + I4 (survives Calc rewrite); Insert Chart dialog | 🟢 tables/chart, tables/chart-line, tables/chart-area, tables/chart-scatter, tables/chart-pie (green in every tier, the shipped Flatpak included) |
 | Conditional formatting (cell-value rules) | ✅ | I1 rule matching + I2 round-trip + I4 (survives Calc rewrite); rendered on canvas, dialog | ✅ tables/conditional |
 | Freeze panes / autofill / named ranges | ✅ | I1 each (tables-core/src/fill.rs series and tiling, tables-core/src/sheet.rs frozen panes); I2 defined_names_round_trip_through_xlsx; I4 frozen_panes_survive_calc_rewrite (tables-core/tests/soffice_oracle.rs); I6 TablesFillHandleSmoke, TablesAutofillSeriesSmoke, TablesNamedRangeSmoke | ✅ tables/frozen |

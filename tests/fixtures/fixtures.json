@@ -5,7 +5,7 @@
     "ci_queue_jobs.json": {
       "author": {"app": "hand-written", "version": null},
       "format": "json",
-      "features": ["tables/ci-queue-metrics"],
+      "features": ["letters/markdown-save-load-with-formatting"],
       "semantics": [
         "a list of CI queue jobs used to compute queue-time metrics"
       ],

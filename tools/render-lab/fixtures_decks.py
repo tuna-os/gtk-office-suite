@@ -123,7 +123,7 @@ def decks(img):
     save(
         p,
         "autofit-caps-title",
-        "A 53pt bold all-caps title with a stored 90% normAutofit wraps and sits like LibreOffice, and the 31pt subtitle line below it lands at the same y",
+        "A 53pt bold all-caps title with a stored 90% normAutofit is measured against LibreOffice for wrapping and position, including the y of the 31pt subtitle line below it (target: same wrap and y)",
     )
 
     # Reduces #1393's hyperlink diff: a run with an external link must be
