@@ -1,0 +1,179 @@
+//! Quick reply from a notification (#3040): the pure decisions behind it.
+//!
+//! The notification's Reply button either hands the text to the shell's
+//! inline reply field (portal `im.reply-with-text`) or opens the compact
+//! window; either way the reply is built by [`quick_reply_prefill`], the same
+//! `reply_prefill` the full composer uses, so identity, threading headers and
+//! quoting match. Voice input is opt-in and its endpoint loopback-only unless
+//! the user allowed remote ones.
+
+// The window and the notification wiring land separately; the logic is tested first.
+#![allow(dead_code)]
+
+use crate::config::PrivacyFile;
+use crate::models::Message;
+use crate::ui::compose::ComposePrefill;
+
+use super::prefill::reply_prefill;
+
+/// Where a notification's Reply goes.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub(super) enum ReplyRoute {
+    /// The shell has a reply field: the text arrives with the action.
+    Inline,
+    /// No such field: open the compact Quick reply window.
+    Window,
+}
+
+pub(super) fn reply_route(shell_offers_inline_reply: bool) -> ReplyRoute {
+    if shell_offers_inline_reply {
+        ReplyRoute::Inline
+    } else {
+        ReplyRoute::Window
+    }
+}
+
+/// The reply a quick-reply sends: the full composer's reply to `m` (recipient,
+/// subject, In-Reply-To and References, quoted original) with `text` written
+/// above the quote. `None` for text that is only whitespace: nothing is sent.
+pub(super) fn quick_reply_prefill(
+    m: &Message,
+    own: &[String],
+    header: &str,
+    text: &str,
+) -> Option<ComposePrefill> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut p = reply_prefill(m, own, header);
+    let typed = text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\n', "<br>");
+    p.body_html = format!("<div>{typed}</div><br>{}", p.body_html);
+    Some(p)
+}
+
+/// The endpoint voice input is used with, in the OpenAI-compatible
+/// transcription shape. `Err` says why there is none.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum VoiceRefusal {
+    Off,
+    Remote,
+}
+
+pub(super) const DEFAULT_VOICE_ENDPOINT: &str = "http://127.0.0.1:8080/v1/audio/transcriptions";
+
+pub(super) fn voice_endpoint(p: &PrivacyFile) -> Result<String, VoiceRefusal> {
+    if !p.voice_reply {
+        return Err(VoiceRefusal::Off);
+    }
+    let url = match p.voice_endpoint.trim() {
+        "" => DEFAULT_VOICE_ENDPOINT,
+        u => u,
+    };
+    if p.voice_allow_remote || endpoint_is_loopback(url) {
+        Ok(url.to_string())
+    } else {
+        Err(VoiceRefusal::Remote)
+    }
+}
+
+/// Whether the URL's host is this machine. Anything unparseable is not.
+fn endpoint_is_loopback(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // A userinfo part must not smuggle another host past the check.
+    let hostport = auth.rsplit('@').next().unwrap_or("");
+    let host = if let Some(v6) = hostport.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        hostport.split(':').next().unwrap_or("")
+    };
+    crate::worker::tls::is_loopback_host(host)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::test_support::msg;
+
+    fn on(endpoint: &str, remote: bool) -> PrivacyFile {
+        PrivacyFile {
+            voice_reply: true,
+            voice_endpoint: endpoint.into(),
+            voice_allow_remote: remote,
+            ..PrivacyFile::default()
+        }
+    }
+
+    #[test]
+    fn quick_reply_is_threaded_like_the_full_reply() {
+        let mut m = msg(1, 1, 7);
+        m.message_id = "b@x".into();
+        m.references = "a@x".into();
+        m.from_addr = "ada@example.com".into();
+        m.subject = "Plans".into();
+        let p = quick_reply_prefill(&m, &[], "", "Sounds <good>\nthanks").unwrap();
+        assert_eq!(p.to, "ada@example.com");
+        assert_eq!(p.subject, "Re: Plans");
+        assert_eq!(p.in_reply_to, "b@x");
+        assert_eq!(p.references, "a@x b@x");
+        assert!(p
+            .body_html
+            .starts_with("<div>Sounds &lt;good&gt;<br>thanks</div>"));
+    }
+
+    #[test]
+    fn blank_text_sends_nothing() {
+        assert!(quick_reply_prefill(&msg(1, 1, 7), &[], "", " \n").is_none());
+    }
+
+    #[test]
+    fn inline_reply_is_used_when_offered_else_the_window() {
+        assert_eq!(reply_route(true), ReplyRoute::Inline);
+        assert_eq!(reply_route(false), ReplyRoute::Window);
+    }
+
+    #[test]
+    fn voice_is_off_by_default() {
+        let p = PrivacyFile::default();
+        assert!(!p.voice_reply && !p.voice_allow_remote);
+        assert_eq!(voice_endpoint(&p), Err(VoiceRefusal::Off));
+    }
+
+    #[test]
+    fn voice_endpoint_is_loopback_only_unless_remote_allowed() {
+        assert_eq!(
+            voice_endpoint(&on("", false)).unwrap(),
+            DEFAULT_VOICE_ENDPOINT
+        );
+        for ok in [
+            "http://localhost:9/v1/audio/transcriptions",
+            "http://[::1]:9/x",
+        ] {
+            assert!(voice_endpoint(&on(ok, false)).is_ok(), "{ok}");
+        }
+        for bad in [
+            "https://api.example.com/v1/audio/transcriptions",
+            "http://localhost@evil.example/x",
+            "http://127.0.0.1.evil.example/x",
+            "ftp://localhost/x",
+            "garbage",
+        ] {
+            assert_eq!(
+                voice_endpoint(&on(bad, false)),
+                Err(VoiceRefusal::Remote),
+                "{bad}"
+            );
+        }
+        assert!(voice_endpoint(&on("https://api.example.com/v1", true)).is_ok());
+    }
+}
