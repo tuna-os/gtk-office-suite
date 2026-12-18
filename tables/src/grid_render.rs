@@ -470,6 +470,28 @@ fn wrapped_row_need(lines: i32, face_line_px: f64) -> f64 {
     lines.max(1) as f64 * face_line_px
 }
 
+/// Calc sizes a wrapped cell's row from its text at a font rounded up to
+/// whole pixels, plus its cell margins, though it draws the text at the true
+/// size: a heading that fits on one line can still get a two-line row
+/// (render-real MenB heading, #1875: 16 pt Arial Bold is 889 px at 22 px
+/// against a 893 px column, where it draws 879 px). Whether the text, so
+/// measured, fills a column of `col_w` px.
+const CALC_FIT_MARGIN: f64 = 5.5;
+
+fn calc_fit_needs_second_line(layout: &pango::Layout, col_w: f64) -> bool {
+    let Some((_, size_pt, dpi)) = layout_line_metrics(layout) else { return false };
+    let size_px = size_pt * dpi / 72.0;
+    if layout.line_count() != 1 || size_px <= 0.0 || size_px.fract() == 0.0 {
+        return false;
+    }
+    let Some(mut font) = layout.font_description() else { return false };
+    font.set_size((size_px.ceil() * 72.0 / dpi * pango::SCALE as f64) as i32);
+    let probe = layout.copy();
+    probe.set_font_description(Some(&font));
+    probe.set_width(-1);
+    probe.pixel_size().0 as f64 + CALC_FIT_MARGIN > col_w
+}
+
 /// Per-line pixel height, font size in points and the resolution in dpi.
 fn layout_line_metrics(layout: &pango::Layout) -> Option<(f64, f64, f64)> {
     let lines = layout.line_count().max(1) as f64;
@@ -560,6 +582,12 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             // row to the line with its own small pad: ukhsa-gpc's 12 pt
             // Arial rows are 20 px in Calc, where its 14.5 pt default is
             // 19.3 (#2430). Never shorter than the row already is.
+            if grow && !fit && style.wrap && calc_fit_needs_second_line(&layout, width) {
+                if let Some(face) = face_line_px(&layout) {
+                    need = need.max(wrapped_row_need(2, face));
+                    continue;
+                }
+            }
             if grow && !fit && layout.line_count() <= 1 {
                 if style.font_size.is_some_and(|s| s > sheet.default_font_size) {
                     let line = layout.size().1 as f64 / pango::SCALE as f64;
@@ -1380,6 +1408,44 @@ mod tests {
         let h = sheet.row_heights[0];
         assert!(h > default && h < default + 3.0, "one 12 pt line, small pad: {h}");
         assert_eq!(sheet.row_heights[1], default, "default-size text fits already");
+    }
+
+    /// Calc sizes a wrapped heading's row from its text at a font rounded up
+    /// to whole pixels, so one that draws on one line in a column still gets
+    /// a two-line row (tables/wrap-wide-default-font, #1875).
+    #[test]
+    fn a_wrapped_line_that_fits_only_at_its_true_size_gets_a_two_line_row() {
+        let text = "Young adult programme coverage for participating regions up to the end of September";
+        let make = |col: f64| {
+            let mut sheet = SheetModel::new("S", 2, 1, 0);
+            sheet.default_font_family = "Arial".into();
+            sheet.default_font_size = 12.0;
+            sheet.data[0][0] = text.into();
+            sheet.styles[0][0].font_size = Some(16.0);
+            sheet.styles[0][0].bold = true;
+            sheet.styles[0][0].wrap = true;
+            sheet.col_widths[0] = col; // past set_col_width's 500 px clamp
+            let default = 12.0 * 96.0 / 72.0 * 1.2;
+            sheet.row_heights.fill(default);
+            sheet.grow_rows.extend([0, 1]);
+            sheet
+        };
+        let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        suite_common::use_ui_font_rendering(&cr);
+        let probe = make(10000.0);
+        let layout = cell_layout(&cr, &probe, 0, 0, text, 10000.0, None);
+        let col = layout.pixel_size().0 as f64 + CELL_PAD_LEFT + CELL_PAD_RIGHT + 3.0;
+        let mut tight = make(col);
+        let mut roomy = make(10000.0);
+        fit_rows_to_content(&mut tight);
+        fit_rows_to_content(&mut roomy);
+        assert!(
+            tight.row_heights[0] > roomy.row_heights[0] * 1.5,
+            "tight {} vs roomy {}",
+            tight.row_heights[0],
+            roomy.row_heights[0]
+        );
     }
 
     /// A picture's size is read from its header, and a huge one is refused
