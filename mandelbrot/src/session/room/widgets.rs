@@ -2,7 +2,7 @@
 //!
 //! Pure parsing and template substitution; no UI.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt::Write as _};
 
 use serde_json::Value;
 
@@ -94,7 +94,7 @@ fn percent_encode(s: &str) -> String {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
             out.push(b as char);
         } else {
-            out.push_str(&format!("%{b:02X}"));
+            let _ = write!(out, "%{b:02X}");
         }
     }
     out
@@ -113,6 +113,7 @@ impl Widget {
     /// Returns the widget URL with template variables substituted and
     /// values percent-encoded. `data` keys are available as `$key`.
     /// Unknown variables are left untouched.
+    #[must_use]
     pub fn resolve_url(&self, ctx: &WidgetContext<'_>) -> String {
         let mut vars: BTreeMap<String, String> = BTreeMap::new();
         for (k, v) in &self.data {
@@ -150,7 +151,9 @@ impl Widget {
                     continue;
                 }
             }
-            let ch = url[i..].chars().next().unwrap();
+            let Some(ch) = url[i..].chars().next() else {
+                break;
+            };
             out.push(ch);
             i += ch.len_utf8();
         }
