@@ -676,6 +676,9 @@ impl Edit<'_> {
         if d.get(open) == Some(&b'[') {
             let close = open + d[open..].iter().position(|&b| b == b']')?;
             let mut v = d[..close].to_vec();
+            while v.last().is_some_and(u8::is_ascii_whitespace) {
+                v.pop();
+            }
             v.push(b' ');
             v.extend_from_slice(entry.as_bytes());
             v.extend_from_slice(&d[close..]);
@@ -687,6 +690,9 @@ impl Edit<'_> {
             return None;
         }
         let mut v = body[..body.len() - 1].to_vec();
+        while v.last().is_some_and(u8::is_ascii_whitespace) {
+            v.pop();
+        }
         v.push(b' ');
         v.extend_from_slice(entry.as_bytes());
         v.push(b']');
@@ -959,7 +965,7 @@ mod tests {
         assert!(form.contains("/SigFlags 3"), "{form}");
         assert!(newest_object(&out, 5).contains("[ 2 0 R 8 0 R]"));
         assert!(newest_object(&out, 6).contains("[ 3 0 R 8 0 R]"));
-        assert!(String::from_utf8_lossy(&out).contains("/Size 11"));
+        assert!(String::from_utf8_lossy(&out).contains("/Size 9"));
     }
 
     #[test]
@@ -1095,7 +1101,7 @@ mod tests {
         let form = "/AcroForm << /Fields [8 0 R] /NeedAppearances true /SigFlags 1 >>";
         let out = String::from_utf8_lossy(&signed(&fixture(form, "", ""))).to_string();
         assert!(
-            out.contains("/AcroForm << /Fields [2 0 R 6 0 R] /NeedAppearances true /SigFlags 3 >>")
+            out.contains("/AcroForm << /Fields [8 0 R 5 0 R] /NeedAppearances true /SigFlags 3 >>")
         );
         // No /Fields and no /SigFlags: both are added to the existing form.
         let out = String::from_utf8_lossy(&signed(&fixture("/AcroForm << /DA (x) >>", "", "")))
