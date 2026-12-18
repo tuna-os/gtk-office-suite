@@ -322,4 +322,31 @@ mod tests {
         assert_eq!(styles["ce3"].format.kind, NumberFormatKind::Percent(1));
         assert_eq!(styles["ce1"].format.kind, NumberFormatKind::General);
     }
+
+    /// #2724, trimmed from bics-sectoral-consumption-estimates: every cell is
+    /// a string ("2.9 - 4.2", "<1"), styled through Default's N0 data style
+    /// (one minimum integer digit, nothing else). The data style must not
+    /// turn into a number format that rewrites text, and the four cell
+    /// styles keep their own alignment and weight.
+    #[test]
+    fn the_bics_sheet_styles_keep_text_cells_as_written() {
+        let data = super::super::ods_numfmt::parse_data_styles(
+            r#"<number:number-style style:name="N0"><number:number number:min-integer-digits="1"/></number:number-style>"#,
+        );
+        let xml = r#"<style:style style:name="ce1" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"/><style:style style:name="ce2" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"><style:table-cell-properties style:vertical-align="automatic" style:repeat-content="false"/><style:paragraph-properties fo:text-align="end" fo:margin-right="0cm"/><style:text-properties fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold"/></style:style><style:style style:name="ce3" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"><style:table-cell-properties style:vertical-align="automatic" style:repeat-content="false"/><style:paragraph-properties fo:text-align="end" fo:margin-right="0cm"/></style:style><style:style style:name="ce4" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"><style:table-cell-properties style:vertical-align="automatic" style:repeat-content="false"/><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-weight="bold"/></style:style>"#;
+        let styles = parse_ods_cell_styles(xml, &data);
+        use suite_common_core::format::NumberFormatKind;
+        for name in ["ce1", "ce2", "ce3", "ce4"] {
+            assert_eq!(styles[name].format.kind, NumberFormatKind::Custom("0".into()), "{name}: N0 reads as the code 0");
+            for text in ["2.9 - 4.2", "<1", "1000 - 4500", "SIC07 4-digit"] {
+                assert_eq!(styles[name].format.format(text), text, "{name}: a text cell shows as written");
+            }
+            assert_eq!(styles[name].style.v_align, VAlign::Bottom, "{name}: automatic vertical alignment sits on the baseline");
+        }
+        let view = |n: &str| (styles[n].style.h_align, styles[n].style.bold);
+        assert_eq!(view("ce1"), (HAlign::General, false));
+        assert_eq!(view("ce2"), (HAlign::Right, true));
+        assert_eq!(view("ce3"), (HAlign::Right, false));
+        assert_eq!(view("ce4"), (HAlign::Center, true));
+    }
 }
