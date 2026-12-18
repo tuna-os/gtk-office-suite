@@ -40,11 +40,7 @@ impl AppModel {
             &att.data,
             Some(self.window.upcast_ref::<gtk::Window>()),
             move |staged| {
-                s.input(AppMsg::AttachmentEditedForReply {
-                    staged,
-                    account_id,
-                    id,
-                });
+                s.input(AppMsg::AttachmentEditedForReply { staged, account_id, id });
             },
         );
         if watched.is_none() {
@@ -63,12 +59,7 @@ impl AppModel {
         msg: AppMsg,
         sender: ComponentSender<Self>,
     ) {
-        let AppMsg::AttachmentEditedForReply {
-            staged,
-            account_id,
-            id,
-        } = msg
-        else {
+        let AppMsg::AttachmentEditedForReply { staged, account_id, id } = msg else {
             unreachable!("not routed to on_attachment_edited_for_reply");
         };
         // The message may have been deleted or moved since it was opened.
@@ -108,23 +99,19 @@ impl AppModel {
             gtk::glib::spawn_future_local(async move {
                 // A snapshot, so the reply holds this version even if the
                 // other app saves again.
-                let snapshot: Result<PathBuf, PrepareError> =
-                    gtk::gio::spawn_blocking(move || {
-                        prepare_reply_file(
-                            data,
-                            signer.as_deref(),
-                            sign_for_reply,
-                            |d| crate::ui::attachment_io::stage(&name, d),
-                        )
-                    })
-                    .await
-                    .unwrap_or(Err(PrepareError::Stage));
+                let snapshot: Result<PathBuf, PrepareError> = gtk::gio::spawn_blocking(move || {
+                    prepare_reply_file(
+                        data,
+                        signer.as_deref(),
+                        sign_for_reply,
+                        |d| crate::ui::attachment_io::stage(&name, d),
+                    )
+                })
+                .await
+                .unwrap_or(Err(PrepareError::Stage));
                 match snapshot {
                     Ok(path) => s.input(AppMsg::HandOffReply {
-                        hand_off: FileHandOff {
-                            files: vec![path],
-                            ..Default::default()
-                        },
+                        hand_off: FileHandOff { files: vec![path], ..Default::default() },
                         message: Some(message),
                     }),
                     Err(PrepareError::Sign) => {
@@ -190,7 +177,7 @@ fn prepare_reply_file(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_pdf_name, prepare_reply_file, PrepareError};
+    use super::{PrepareError, is_pdf_name, prepare_reply_file};
     use std::path::PathBuf;
 
     #[test]
