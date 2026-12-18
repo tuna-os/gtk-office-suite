@@ -325,11 +325,7 @@ pub(super) fn apply_first_page(
         return (messages, complete);
     };
     if let Some(ids) = &page.all_ids {
-        c.set_folder_total(
-            account_id,
-            path,
-            u32::try_from(ids.len()).unwrap_or(u32::MAX),
-        );
+        c.set_folder_total(account_id, path, u32::try_from(ids.len()).unwrap_or(u32::MAX));
         let server: HashSet<u32> = ids.iter().map(|id| hash_uid(id)).collect();
         let cached = c.cached_uid_times(account_id, path);
         for uid in listing_gone(&cached, &server, since) {

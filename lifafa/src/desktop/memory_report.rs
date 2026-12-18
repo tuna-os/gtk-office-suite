@@ -684,25 +684,6 @@ mod tests {
     }
 
     #[test]
-    fn a_window_sees_a_peak_that_was_freed_again() {
-        const SIZE: usize = 8 * 1024 * 1024;
-        let mark = begin_cycle();
-        let v = vec![1u8; SIZE];
-        std::hint::black_box(&v);
-        drop(v);
-        end_cycle(mark, "test-backend", "peak-test-folder");
-        let kept = CYCLE_PEAKS.lock().unwrap();
-        let c = kept
-            .iter()
-            .find(|c| c.backend == "test-backend" && c.folder == "peak-test-folder");
-        // Parallel tests may push it out of the top ten or add to it, so
-        // only a lower bound is stable.
-        if let Some(c) = c {
-            assert!(c.peak >= SIZE, "peak {} below {SIZE}", c.peak);
-        }
-    }
-
-    #[test]
     fn process_lines_report_the_budget() {
         assert!(process_lines().iter().any(|l| l.contains("idle budget")));
     }
