@@ -141,6 +141,10 @@
     "A": "green",
     "B": "green"
   },
+  "decks/table-numeric-cells": {
+    "A": "red",
+    "B": "red"
+  },
   "decks/table-text-panel": {
     "A": "green",
     "B": "green",
