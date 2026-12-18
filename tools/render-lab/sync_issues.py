@@ -70,6 +70,8 @@ def pages_cell(m):
 
 MAX_LOST_LINES = 10
 MAX_MISSED_WORDS = 30
+# Mirrors compare.GREEN_WORDS (not imported: compare pulls in numpy and PIL).
+GREEN_WORDS = 0.90
 
 
 def clean(text):
@@ -99,6 +101,10 @@ def lost_section(metrics):
             if missed:
                 text += f". Missed words: {missed}"
             bullets.append(text)
+        elif m.get("words") is not None and m["words"] < GREEN_WORDS and m.get("missed_words"):
+            words = [clean(w) for w in m["missed_words"]]
+            missed = ", ".join(words[:MAX_MISSED_WORDS]) + (" …" if len(words) > MAX_MISSED_WORDS else "")
+            bullets.append(f"- Tier {tier}: found {m['words']:.0%} of LibreOffice's words. Missed words: {missed}")
         if not m.get("page_count_match", True) and m.get("pages_ours") is not None and m.get("pages_lo") is not None:
             bullets.append(f"- Tier {tier}: ours {m['pages_ours']} slides/pages vs LibreOffice {m['pages_lo']}")
     return "\n### What was lost\n\n" + "\n".join(bullets) + "\n" if bullets else ""
