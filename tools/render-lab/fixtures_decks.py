@@ -18,7 +18,7 @@ def decks(img):
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.oxml.ns import qn
-    from pptx.util import Inches, Pt
+    from pptx.util import Emu, Inches, Pt
 
     d = os.path.join(core.OUT, "decks")
     os.makedirs(d, exist_ok=True)
@@ -648,6 +648,33 @@ def decks(img):
             r.font.bold = highlight
             r.font.color.rgb = RGBColor(0xD5, 0x00, 0x57) if highlight else RGBColor(0, 0, 0)
     save(p, "table-text-panel", "A grey one-cell table: two lines of black regular 28pt text, each with a bold pink phrase, inset 0.7 in")
+
+    # The numeric cells of the delegated-authorities report's permission
+    # tables (#1393): a label column 3.5in wide beside five 1.6in number
+    # columns, every run 18pt regular with its own black fill, under the
+    # {5DA37D80...} style with firstRow and bandRow, rows 0.38in tall.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    data = (("Permission requests", "Carried over", "Received", "No decision", "Carried to 25-26", "Granted"),
+            ("Municipal", "2", "39", "2", "7", "32"),
+            ("Provincial/territorial", "0", "13", "3", "0", "10"),
+            ("Federal", "2", "11", "0", "0", "43"),
+            ("Total permission requests", "4", "104", "16", "7", "85"))
+    gf = s.shapes.add_table(len(data), 6, Emu(770861), Emu(828973), Emu(10975533), Emu(349857 * len(data)))
+    grid = gf.table
+    tbl = grid._tbl
+    tbl.tblPr.find(qn("a:tableStyleId")).text = "{5DA37D80-6434-44D0-A028-1B22A696006F}"
+    for c, w in enumerate((3331718,) + (1528763,) * 5):
+        grid.columns[c].width = Emu(w)
+    for r, row in enumerate(data):
+        grid.rows[r].height = Emu(349857)
+        for c, text in enumerate(row):
+            run = grid.cell(r, c).text_frame.paragraphs[0].add_run()
+            run.text = text
+            run.font.size = Pt(18)
+            run.font.bold = False
+            run.font.color.rgb = RGBColor(0, 0, 0)
+    save(p, "table-numeric-cells", "A 5-row table: a label column and five number columns in black regular 18pt, every number visible in its cell")
 
     # A table cell's own line spacing (#3004): one row of three cells,
     # each four 20pt paragraphs at 100%, 90% and 70%. The row grows to its
