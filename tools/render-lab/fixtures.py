@@ -848,6 +848,27 @@ def tables(img=None):
         "The values grid printed at 46% scale; compare with the unscaled values fixture",
     )
 
+    # #1336: a cached XLSX row height is not a custom height. Both rows
+    # store 47.25 pt and contain the same text, but only the first refits.
+    from zipfile import ZipFile
+
+    wb, ws = book()
+    ws.column_dimensions["A"].width = 32
+    for r in (1, 2):
+        ws.cell(r, 1, "Publication dates").font = Font(name="Calibri", size=14)
+        ws.row_dimensions[r].height = 47.25
+    save(wb, "xlsx-optimal-row-height", "A cached optimal-height XLSX row above an otherwise identical fixed-height row")
+    # openpyxl always writes customHeight when ht is set.
+    path = os.path.join(d, "xlsx-optimal-row-height.xlsx")
+    sheet_xml = "xl/worksheets/sheet1.xml"
+    with ZipFile(path) as source, ZipFile(path + ".tmp", "w") as dest:
+        for member in source.infolist():
+            data = source.read(member)
+            if member.filename == sheet_xml:
+                data = data.replace(b' customHeight="1"', b"", 1)
+            dest.writestr(member, data)
+    os.replace(path + ".tmp", path)
+
     wb, ws = book()
     # #1619: a sheet longer than a page prints on several. Tables used to
     # dump one used-range rectangle as page 0 while LibreOffice's PDF had

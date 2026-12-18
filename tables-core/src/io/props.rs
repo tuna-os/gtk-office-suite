@@ -29,13 +29,13 @@ pub struct SheetXlsxProps {
     /// `<headerFooter>`'s `<oddHeader>` and `<oddFooter>`, unescaped.
     pub print_header: String,
     pub print_footer: String,
-    /// Explicitly-sized columns and rows, in pixels, 0-based — only the
-    /// ones the file marks as custom, so a sheet of default-width columns
-    /// produces an empty map rather than a row of defaults.
+    /// Custom column widths, in pixels, 0-based.
     pub col_widths: std::collections::HashMap<usize, f64>,
+    /// Stored row heights, in pixels, 0-based. For rows in `fit_rows`,
+    /// this is the last fitted height, not a fixed size.
     pub row_heights: std::collections::HashMap<usize, f64>,
-    /// Rows the file asks to be fitted to their content on open (an ods
-    /// row style with `style:use-optimal-row-height="true"`), 0-based.
+    /// Rows fitted to their content on open: XLSX `ht` without
+    /// `customHeight`, or an ODS optimal-height row style.
     pub fit_rows: std::collections::HashSet<usize>,
     /// Worksheet default row height in pixels, including rows absent from
     /// sheetData. Explicit row heights override this value.
@@ -700,8 +700,11 @@ pub fn read_sheet_props_from_xlsx(
             for tag in data_block.split("<row ").skip(1) {
                 let tag = tag.split('>').next().unwrap_or("").trim_end_matches('/');
                 let hidden = xml_bool_attr(tag, "hidden");
-                let custom_height = xml_bool_attr(tag, "customHeight");
-                if !hidden && !custom_height {
+                let height = xml_attr(tag, "ht")
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .filter(|h| h.is_finite() && *h >= 0.0)
+                    .map(height_points_to_pixels);
+                if !hidden && height.is_none() {
                     continue;
                 }
                 if let Some(r) = xml_attr(tag, "r").and_then(|v| v.parse::<usize>().ok()) {
@@ -711,13 +714,10 @@ pub fn read_sheet_props_from_xlsx(
                         if hidden {
                             props.hidden_rows.insert(r - 1); // 1-based → 0-based
                         }
-                        if custom_height {
-                            if let Some(px) = xml_attr(tag, "ht")
-                                .and_then(|v| v.parse::<f64>().ok())
-                                .filter(|h| h.is_finite() && *h >= 0.0)
-                                .map(height_points_to_pixels)
-                            {
-                                props.row_heights.insert(r - 1, px);
+                        if let Some(px) = height {
+                            props.row_heights.insert(r - 1, px);
+                            if !xml_bool_attr(tag, "customHeight") {
+                                props.fit_rows.insert(r - 1);
                             }
                         }
                     }

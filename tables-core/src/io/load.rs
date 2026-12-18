@@ -634,6 +634,7 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
                     sheet.row_heights[r] = px;
                 }
             }
+            sheet.fit_rows = props.fit_rows.iter().copied().filter(|&r| r < sheet.rows).collect();
             if let Some((rows, cols)) = props.frozen {
                 sheet.frozen_rows = rows.min(sheet.rows);
                 sheet.frozen_cols = cols.min(sheet.cols);
@@ -1107,6 +1108,31 @@ mod tests {
             let props = read_sheet_props_from_xlsx(path.to_str().unwrap(), &["Invalid".into()]);
             assert_eq!(props["Invalid"].default_row_height, None, "{height}");
         }
+    }
+
+    #[test]
+    fn xlsx_refits_cached_row_heights_but_keeps_custom_heights() {
+        let styles = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="1"><xf/></cellXfs></styleSheet>"#;
+        let body = r#"<sheetFormatPr defaultRowHeight="15"/>
+            <sheetData>
+            <row r="1" ht="47.25"><c r="A1"><v>1</v></c></row>
+            <row r="2" ht="47.25" customHeight="1"><c r="A2"><v>2</v></c></row>
+            <row r="3" ht="15.75" customHeight="0" hidden="1"><c r="A3"><v>3</v></c></row>
+            <row r="4" ht="NaN"><c r="A4"><v>4</v></c></row>
+            <row r="5" ht="30"/>
+            <row r="6"><c r="A6"><v>6</v></c></row>
+            </sheetData>"#;
+        let path = protection_fixture(styles, &[("Heights", body)]);
+        let (_, sheets) = load_workbook(path.to_str().unwrap()).unwrap();
+        let sheet = &sheets[0];
+
+        assert_eq!(sheet.fit_rows, [0, 2, 4].into_iter().collect());
+        assert_eq!(sheet.row_height(0), 63.0);
+        assert_eq!(sheet.row_height(1), 63.0);
+        assert!(sheet.is_row_hidden(2));
+        assert_eq!(sheet.row_height(3), 20.0);
+        assert_eq!(sheet.row_height(4), 40.0, "empty row keeps its stored height");
+        assert!(sheet.grow_rows.contains(&3) && sheet.grow_rows.contains(&5));
     }
 
     #[test]
