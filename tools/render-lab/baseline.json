@@ -4,6 +4,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/autofit-caps-title": {
+    "A": "red",
+    "B": "red"
+  },
   "decks/autofit-deep": {
     "A": "green",
     "B": "green"
