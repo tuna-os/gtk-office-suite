@@ -38,6 +38,7 @@ src/config/accounts.rs
 src/config/filter_tests.rs
 src/config/secrets.rs
 src/config/state.rs
+src/config/testdata/state.toml
 src/config/testdata/state-default.toml
 src/config/testdata/state-empty-file.toml
 src/desktop/background.rs
