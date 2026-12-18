@@ -11,9 +11,11 @@ page counts and the share of words the two engines both print. A document
 where they differ is one where chasing LibreOffice's rendering may not match
 what Office users see (the crime-supervisor footer text box, hidden slides).
 
-Scoring our renders against these pages is not done here. Spreadsheets are
-left out: Excel's PDF follows each sheet's print area and page setup, so
-matching our opening sheet to a printed page needs its own step.
+Scoring our renders against these pages is pixel_diff.py's job. Spreadsheets
+are rasterized too, but left out of the disagreement report: Excel's PDF
+follows each sheet's print area and page setup, so its page count and words
+are not comparable with Calc's whole-workbook print. pixel_diff.py matches
+our opening sheet to the printed page that starts it.
 
 Usage: office_render.py <refs.json> <out-dir>
 Run after lo_render.py so the lo-* pages exist.
@@ -31,8 +33,11 @@ import lo_render  # noqa: E402
 # Below this share of shared words, or with unequal page counts, the two
 # engines are reported as disagreeing.
 MIN_AGREEMENT = 0.9
-# Apps whose Office PDF is a print layout of the same pages we draw.
-APPS = ("letters", "decks")
+# Apps whose Office PDF is rasterized.
+APPS = ("letters", "tables", "decks")
+# Apps whose Office PDF is a print layout of the same pages we draw, so its
+# pages can be compared one for one with LibreOffice's.
+PAGED_APPS = ("letters", "decks")
 
 
 def render_refs(refs, out):
@@ -66,9 +71,11 @@ def _words(d, prefix):
     return len(pages), bag
 
 
-def agreement(d):
+def agreement(d, app="letters"):
     """How far Office's and LibreOffice's pages for one document agree, or
-    None when either engine has no pages in `d`."""
+    None when either engine has no pages in `d` or `app` prints sheets."""
+    if app not in PAGED_APPS:
+        return None
     pages_lo, lo = _words(d, "lo")
     pages_office, office = _words(d, "office")
     if not pages_lo or not pages_office:
@@ -93,7 +100,7 @@ def main():
         refs = json.load(f)
     report = {}
     for name in render_refs(refs, out):
-        got = agreement(os.path.join(out, name))
+        got = agreement(os.path.join(out, name), name.split("/")[0])
         if got:
             report[name] = got
     with open(os.path.join(out, "office-vs-lo.json"), "w") as f:

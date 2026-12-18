@@ -44,6 +44,8 @@ import sys
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 INK = 200  # grey at or below this is ink, above it paper
 
 
@@ -141,6 +143,26 @@ def score(pages, pages_ours):
     return (total + extra) / n if n else 1.0
 
 
+def _pick_sheet_page(candidates, ours_path):
+    # compare.py reads pages with OCR; load it only when a sheet needs it.
+    import compare
+
+    return compare.pick_sheet_page(candidates, ours_path)
+
+
+def sheet_reference(pages, ours_path):
+    """{1: path}: the printed page, among the first SHEET_CANDIDATES of
+    `pages` ({n: path}), that starts our opening sheet. Excel's PDF follows
+    each sheet's print area and prints every sheet, while Tables captures
+    one sheet's grid, so scoring it against page 1 scored a workbook that
+    opens on its third sheet against its cover (#1512 does this for
+    LibreOffice, #1534 for Office)."""
+    import compare
+
+    first = [pages[n] for n in sorted(pages)[: compare.SHEET_CANDIDATES]]
+    return {1: _pick_sheet_page(first, ours_path)}
+
+
 def measure(out, app, tier, tol, overlay, ref="lo"):
     """{"<app>/<fixture>": entry} for every fixture of `app` LibreOffice
     rendered (or, with ref="office", of every one with a publisher Office
@@ -152,6 +174,8 @@ def measure(out, app, tier, tol, overlay, ref="lo"):
         ours = {page_no(p): p for p in glob.glob(os.path.join(d, f"{tier}-[0-9]*.png"))}
         if not lo_pages:
             continue
+        if ref == "office" and app == "tables" and 1 in ours and len(lo_pages) > 1:
+            lo_pages = sheet_reference(lo_pages, ours[1])
         pages = {}
         for n in sorted(lo_pages):
             if n not in ours:
