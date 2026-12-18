@@ -104,6 +104,7 @@ impl AppModel {
                 return;
             };
             let signer = signer.clone().filter(|_| resp == "sign");
+            let signed_as = signer.clone();
             let (name, message, s) = (name.clone(), message.clone(), sender.clone());
             gtk::glib::spawn_future_local(async move {
                 // A snapshot, so the reply holds this version even if the
@@ -119,10 +120,15 @@ impl AppModel {
                 .await
                 .unwrap_or(Err(PrepareError::Stage));
                 match snapshot {
-                    Ok(path) => s.input(AppMsg::HandOffReply {
-                        hand_off: FileHandOff { files: vec![path], ..Default::default() },
-                        message: Some(message),
-                    }),
+                    Ok(path) => {
+                        if let Some(who) = signed_as.as_deref() {
+                            s.input(AppMsg::Notice(signed_notice(who)));
+                        }
+                        s.input(AppMsg::HandOffReply {
+                            hand_off: FileHandOff { files: vec![path], ..Default::default() },
+                            message: Some(message),
+                        });
+                    }
                     Err(PrepareError::Sign) => {
                         s.input(AppMsg::Notice(i18n(
                             "Could not sign the PDF (is a certificate for your address available in gpgsm?); no reply was started.",
@@ -139,6 +145,11 @@ impl AppModel {
         });
         dialog.present(Some(&self.window));
     }
+}
+
+/// The confirmation shown once the PDF is signed and the reply opens.
+fn signed_notice(signer: &str) -> String {
+    i18n_f("Signed the PDF as {signer}.", &[("signer", signer)])
 }
 
 /// Whether `name` is a PDF by its extension.
@@ -186,7 +197,7 @@ fn prepare_reply_file(
 
 #[cfg(test)]
 mod tests {
-    use super::{PrepareError, is_pdf_name, prepare_reply_file};
+    use super::{PrepareError, is_pdf_name, prepare_reply_file, signed_notice};
     use std::path::PathBuf;
 
     #[test]
@@ -207,6 +218,11 @@ mod tests {
             |d| (d == b"xS").then(|| PathBuf::from("/t")),
         );
         assert_eq!(r, Ok(PathBuf::from("/t")));
+    }
+
+    #[test]
+    fn signed_notice_names_the_signer() {
+        assert!(signed_notice("a@b.example").contains("a@b.example"));
     }
 
     #[test]
