@@ -43,4 +43,8 @@ skipped with a message on stderr.
 * delete chat: `com.beeper.delete_chat` with `delete_for_everyone: false`, then looks for the
   bridge to remove us from the room (needs `delete_chat`).
 
-Each of these three asserts that the send succeeded. A missing bridge reaction (send status, or removal from the room) is reported on stderr, not failed, because it depends on the dummybridge version. Every wait is bounded by a timeout.
+Each of these three asserts that the send succeeded. A missing bridge reaction (send status, or
+removal from the room) is reported on stderr, not failed, because it depends on the dummybridge
+version. Every wait is bounded by a timeout. The two stack tests share a lock, so they run one at
+a time as the same user. At the end the test prints one line per action: `verified`,
+`sent-no-reaction` or `skipped (feature not advertised)`; read them in the bridges-e2e job log.
