@@ -76,13 +76,13 @@ impl AppModel {
         // Offered only when gpgsm holds a certificate for the address.
         // Any of the account's addresses will do, its own first, so a
         // certificate issued for a send-as alias is found too.
-        let signer = if is_pdf_name(&name) {
+        let signers = if is_pdf_name(&name) {
             let gpgsm = crate::mail::smime::Gpgsm::system();
-            pick_signer(&self.own_identities(account_id), |a| {
+            signers_with_certificate(&self.own_identities(account_id), |a| {
                 crate::mail::smime::has_signing_certificate(&gpgsm, a)
             })
         } else {
-            None
+            Vec::new()
         };
         let dialog = adw::AlertDialog::new(
             Some(&i18n_f("Reply with the changed “{name}”?", &[("name", &name)])),
@@ -92,19 +92,26 @@ impl AppModel {
         );
         dialog.add_response("cancel", &i18n("Not Now"));
         dialog.add_response("reply", &i18n("Reply With Changed File"));
-        if signer.is_some() {
-            dialog.add_response("sign", &i18n("Sign and Reply"));
+        // One certificate: a plain "Sign and Reply". Several: the person
+        // picks which address to sign as.
+        if let [only] = signers.as_slice() {
+            dialog.add_response(&sign_response_id(only), &i18n("Sign and Reply"));
+        } else {
+            for who in &signers {
+                let label = i18n_f("Sign as {signer} and Reply", &[("signer", who)]);
+                dialog.add_response(&sign_response_id(who), &label);
+            }
         }
         dialog.set_response_appearance("reply", adw::ResponseAppearance::Suggested);
         dialog.set_default_response(Some("reply"));
         dialog.set_close_response("cancel");
         dialog.connect_response(None, move |_, resp| {
             let Some(data) =
-                crate::ui::edit_watch::answer(&staged, matches!(resp, "reply" | "sign"))
+                crate::ui::edit_watch::answer(&staged, resp == "reply" || resp.starts_with(SIGN_PREFIX))
             else {
                 return;
             };
-            let signer = signer.clone().filter(|_| resp == "sign");
+            let signer = signer_from_response(resp).map(str::to_owned);
             let signed_as = signer.clone();
             let (name, message, s) = (name.clone(), message.clone(), sender.clone());
             gtk::glib::spawn_future_local(async move {
@@ -172,9 +179,31 @@ fn sign_for_reply(pdf: &[u8], signer: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// The first of `identities` that `has_certificate` accepts.
-fn pick_signer(identities: &[String], has_certificate: impl Fn(&str) -> bool) -> Option<String> {
-    identities.iter().find(|a| has_certificate(a)).cloned()
+/// Dialog response ids for signing start with this, then the address.
+const SIGN_PREFIX: &str = "sign:";
+
+fn sign_response_id(signer: &str) -> String {
+    format!("{SIGN_PREFIX}{signer}")
+}
+
+/// The address a signing response id names, if it is one.
+fn signer_from_response(resp: &str) -> Option<&str> {
+    resp.strip_prefix(SIGN_PREFIX)
+}
+
+/// Every one of `identities` that `has_certificate` accepts, in order and
+/// without repeats.
+fn signers_with_certificate(
+    identities: &[String],
+    has_certificate: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for a in identities {
+        if !out.contains(a) && has_certificate(a) {
+            out.push(a.clone());
+        }
+    }
+    out
 }
 
 /// Why the changed attachment could not be made ready for the reply.
@@ -203,7 +232,10 @@ fn prepare_reply_file(
 
 #[cfg(test)]
 mod tests {
-    use super::{PrepareError, is_pdf_name, pick_signer, prepare_reply_file, signed_notice};
+    use super::{
+        PrepareError, is_pdf_name, prepare_reply_file, sign_response_id, signed_notice,
+        signer_from_response, signers_with_certificate,
+    };
     use std::path::PathBuf;
 
     #[test]
@@ -227,14 +259,29 @@ mod tests {
     }
 
     #[test]
-    fn signer_is_the_first_address_with_a_certificate() {
-        let ids = ["me@x.example".to_string(), "alias@x.example".to_string()];
+    fn every_address_with_a_certificate_is_offered_once() {
+        let ids = [
+            "me@x.example".to_string(),
+            "alias@x.example".to_string(),
+            "me@x.example".to_string(),
+        ];
         assert_eq!(
-            pick_signer(&ids, |a| a == "alias@x.example").as_deref(),
-            Some("alias@x.example")
+            signers_with_certificate(&ids, |a| a == "alias@x.example"),
+            vec!["alias@x.example".to_string()]
         );
-        assert_eq!(pick_signer(&ids, |_| true).as_deref(), Some("me@x.example"));
-        assert_eq!(pick_signer(&ids, |_| false), None);
+        assert_eq!(
+            signers_with_certificate(&ids, |_| true),
+            vec!["me@x.example".to_string(), "alias@x.example".to_string()]
+        );
+        assert!(signers_with_certificate(&ids, |_| false).is_empty());
+    }
+
+    #[test]
+    fn a_signing_response_names_its_signer() {
+        let id = sign_response_id("me@x.example");
+        assert_eq!(signer_from_response(&id), Some("me@x.example"));
+        assert_eq!(signer_from_response("reply"), None);
+        assert_eq!(signer_from_response("cancel"), None);
     }
 
     #[test]
