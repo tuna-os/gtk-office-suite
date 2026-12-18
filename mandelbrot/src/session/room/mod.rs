@@ -43,7 +43,7 @@ mod moderation;
 mod permissions;
 mod timeline;
 mod typing_list;
-#[allow(dead_code)]
+#[cfg(test)]
 mod widgets;
 
 pub(crate) use self::{
