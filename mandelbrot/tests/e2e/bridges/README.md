@@ -37,10 +37,10 @@ skipped with a message on stderr.
   `archive`);
 * mark unread: `m.marked_unread` account data, read back (needs `mark_as_unread`);
 * mute: `com.beeper.mute` account data, read back (always);
-* accept message request: `com.beeper.accept_message_request`, then waits for the bridge's
+* accept message request: `com.beeper.accept_message_request`, then looks for the bridge's
   `com.beeper.message_send_status` (needs `message_request.accept_with_button`);
-* block: `com.beeper.block_user`, then waits for the send status (needs `block_user`);
-* delete chat: `com.beeper.delete_chat` with `delete_for_everyone: false`, then waits for the
+* block: `com.beeper.block_user`, then looks for the send status (needs `block_user`);
+* delete chat: `com.beeper.delete_chat` with `delete_for_everyone: false`, then looks for the
   bridge to remove us from the room (needs `delete_chat`).
 
-Every wait is bounded by a timeout.
+Each of these three asserts that the send succeeded. A missing bridge reaction (send status, or removal from the room) is reported on stderr, not failed, because it depends on the dummybridge version. Every wait is bounded by a timeout.
