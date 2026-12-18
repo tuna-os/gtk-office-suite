@@ -195,6 +195,90 @@ def decks(img):
     save(p, "text-columns",
          "Eight 16pt paragraphs in one box set in two columns: items 1 to 4 down the left, 5 to 8 down the right")
 
+    # Reduction of slide 2 of the overpayment dashboard (#1407): the small
+    # 6.5-10pt accessible-text captions that tier A misses words from, at the
+    # original's slide size so the pixel size of the text matches.
+    from pptx.util import Emu
+    from pptx.oxml import parse_xml as _parse
+
+    ns_a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+    p = deck()
+    p.slide_width, p.slide_height = Emu(12801600), Emu(7772400)
+    s = p.slides.add_slide(p.slide_layouts[6])
+
+    def style_run(run, size, font, bold=False):
+        run.font.size = Pt(size)
+        run.font.name = font
+        run.font.bold = bold
+        run.font.color.rgb = RGBColor(0, 0, 0)
+
+    def bullet(para, mar_l, indent, font):
+        pPr = para._p.get_or_add_pPr()
+        pPr.set("marL", str(mar_l))
+        pPr.set("indent", str(indent))
+        pPr.append(_parse(f'<a:buFont {ns_a} typeface="{font}"/>'))
+        pPr.append(_parse(f'<a:buChar {ns_a} char="•"/>'))
+
+    # (1) the title line, a plain text box with no left inset
+    box = s.shapes.add_textbox(Emu(2725503), Emu(142234), Emu(7200000), Emu(216000))
+    tf = box.text_frame
+    fixed_box(tf)
+    tf._txBody.bodyPr.set("lIns", "0")
+    para = tf.paragraphs[0]
+    para._p.get_or_add_pPr().set("algn", "l")
+    for text, bold in (("Slide title", True),
+                       (": 2019 Overpayment Project - Progress Dashboard ;  D", False),
+                       ("ate:", True), (" January 1, 2025", False)):
+        style_run(para.add_run(), 10, "Arial", bold)
+        para.runs[-1].text = text
+
+    def caption_box(x, y, w, h, cols):
+        sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Emu(x), Emu(y), Emu(w), Emu(h))
+        sh.fill.solid()
+        sh.fill.fore_color.rgb = RGBColor(0xDA, 0xE3, 0xF3)
+        sh.line.fill.background()
+        tf = sh.text_frame
+        fixed_box(tf)
+        bp = tf._txBody.bodyPr
+        for k, v in (("lIns", "49932"), ("rIns", "49932"), ("tIns", "24966"),
+                     ("bIns", "24966"), ("numCol", str(cols)), ("anchor", "ctr")):
+            bp.set(k, v)
+        return tf
+
+    # (2) three-column caption: a heading, a sentence and five bullets
+    tf = caption_box(2830490, 375544, 7022542, 353195, 3)
+    items = [("Top right: Title: Progress by Stream", True, False),
+             ("Vertical stacked bar chart for each stream, with each bar showing the following proportions :", False, False)]
+    items += [(t, False, True) for t in (
+        "Completed (dark blue)", "To Validate (light blue)",
+        "Pending Client Response (orange)", "Response Received (yellow)",
+        "Response In Progress (gray)")]
+    for k, (text, bold, bulleted) in enumerate(items):
+        para = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
+        if bulleted:
+            bullet(para, 187244, -187244, "Arial")
+        style_run(para.add_run(), 6.56, "Arial", bold)
+        para.runs[-1].text = text
+
+    # (3) one-column caption at the far right, 60 (0.6pt) space before each paragraph
+    tf = caption_box(9987981, 375838, 926690, 1199067, 1)
+    items = [("Text at top, far right:", True, False),
+             ("PRIs Validated: 4,271, equivalent to  19.4% of initial total", False, True),
+             ("Overpayment Amounts Validated: 31.7 million dollars, equivalent to 48.7% of initial total", False, True)]
+    for k, (text, bold, bulleted) in enumerate(items):
+        para = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
+        pPr = para._p.get_or_add_pPr()
+        if not bulleted:
+            pPr.set("algn", "ctr")
+        pPr.append(_parse(f'<a:spcBef {ns_a}><a:spcPts val="60"/></a:spcBef>'))
+        if bulleted:
+            bullet(para, 100556, -93622, "Calibri")
+            pPr.remove(pPr.find(qn("a:buFont")))
+        style_run(para.add_run(), 6.56, "Calibri", bold)
+        para.runs[-1].text = text
+    save(p, "small-caption-text",
+         "Slide-title line at the top (10pt, bold 'Slide title' and 'ate:'), a light-blue three-column caption below it (heading and sentence in column 1, five bullets after) and a narrow light-blue caption at the far right with a centred bold heading and two bullets: every word legible, none clipped or overlapping, text centred vertically in each box")
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     for kind, x, color in ((MSO_SHAPE.RECTANGLE, 1, (220, 40, 40)), (MSO_SHAPE.OVAL, 5, (40, 160, 60)), (MSO_SHAPE.ROUNDED_RECTANGLE, 9, (40, 80, 220))):
