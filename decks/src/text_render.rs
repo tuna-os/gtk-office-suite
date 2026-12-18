@@ -1849,4 +1849,24 @@ mod tests {
             }
         }
     }
+
+    /// The two bold 18 pt titles of the #1395 pulse-check dashboard's slide 3
+    /// wrap where LibreOffice wraps them (measured on the render-lab fixture
+    /// `decks/autofit-wrapped-titles`): whole words, "Areas of" over
+    /// "Improvements" and "Topics Employees want" over "to learn about",
+    /// in boxes 1828572 and 2382055 EMU wide with the default insets.
+    #[test]
+    fn narrow_bold_titles_wrap_at_the_words_libreoffice_wraps_at() {
+        let emu_px = |emu: f64| emu / 9525.0;
+        for (text, width, want) in [
+            ("Areas of Improvements", 1_828_572.0, vec!["Areas of ", "Improvements"]),
+            ("Topics Employees want to learn about", 2_382_055.0, vec!["Topics Employees want ", "to learn about"]),
+        ] {
+            let style = RunStyle { font_size_hp: Some(36), font_family: Some("Carlito".into()), bold: true, ..Default::default() };
+            let rs = vec![Run { text: text.into(), style }];
+            let body = TextBody { paras: vec![ParaStyle { align: ParaAlign::Center, ..Default::default() }], ..Default::default() };
+            let placed = place(&ctx(), text, &rs, &body, (0.0, 0.0, emu_px(width), 400.0), 1.0, &desc());
+            assert_eq!(lines_of(&placed[0]), want, "{text}");
+        }
+    }
 }
