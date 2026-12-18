@@ -319,6 +319,7 @@ src/ui/compose/signature.rs
 src/worker/graph/index.rs
 src/worker/imap/handle_read.rs
 src/worker/jmap/index.rs
+src/worker/proton/index.rs
 
 # Upstream files changed by merged quick-reply/voice PRs (#3139 and follow-ups):
 # voice settings in the privacy config and store, is_loopback_host made
