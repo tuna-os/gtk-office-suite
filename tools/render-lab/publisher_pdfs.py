@@ -12,7 +12,7 @@ Microsoft Office (Word, Excel, PowerPoint or "Microsoft 365").
 It mostly counts. Revision matching has started with page count only: each
 candidate records `pages` and `pages_match` (equal to the manifest's
 `lo_pages`), and a row's `office_page_match` says an Office PDF has the right
-page count. Text overlap and dates are still to do.
+page count. Text overlap (with --fixtures) is next; dates are still to do.
 
 Standard library only. Producer is read from the Info dictionary and the XMP
 packet, looking inside Flate-compressed streams too (object streams hold the
@@ -29,7 +29,9 @@ import os
 import re
 import sys
 import urllib.parse
+import subprocess
 import urllib.request
+import zipfile
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -126,10 +128,51 @@ def revision_check(entry, pages):
     return pages == want
 
 
+MIN_OVERLAP = 0.8
+WORD = re.compile(r"[^\W_]{2,}", re.U)
+OOXML_TEXT = re.compile(r"<(?:w|a|x):t(?:\s[^>]*)?>([^<]*)<|<t(?:\s[^>]*)?>([^<]*)<")
+
+
+def words(text):
+    return {w.lower() for w in WORD.findall(text)}
+
+
+def document_text(path):
+    """Text of a .docx/.xlsx/.pptx read straight from its XML parts ('' if unreadable)."""
+    out = []
+    try:
+        with zipfile.ZipFile(path) as z:
+            for n in z.namelist():
+                if re.match(r"(word/document|xl/sharedStrings|ppt/slides/slide\d+)\.xml$", n):
+                    xml = z.read(n).decode("utf-8", "replace")
+                    out += [a or b for a, b in OOXML_TEXT.findall(xml)]
+    except (OSError, zipfile.BadZipFile):
+        return ""
+    return " ".join(out)
+
+
+def pdf_text(pdf):
+    """Text of a PDF via pdftotext ('' if it is missing or fails)."""
+    try:
+        r = subprocess.run(["pdftotext", "-", "-"], input=pdf, capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
+
+
+def text_overlap(doc_text, pdf_txt):
+    """Share of the document's distinct words that also appear in the PDF; None when either has none."""
+    a, b = words(doc_text), words(pdf_txt)
+    if not a or not b:
+        return None
+    return len(a & b) / len(a)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--app")
     ap.add_argument("--out")
+    ap.add_argument("--fixtures", help="directory holding the fetched corpus files, for text-overlap matching")
     ap.add_argument("--max-pdf-mb", type=int, default=40)
     args = ap.parse_args()
 
@@ -137,7 +180,7 @@ def main():
     pages = {}
     results = []
     for e in corpus:
-        row = {"app": e["app"], "feature": e["feature"], "page": e["page"], "candidates": [], "office": False, "office_page_match": False}
+        row = {"app": e["app"], "feature": e["feature"], "page": e["page"], "candidates": [], "office": False, "office_page_match": False, "office_text_match": False}
         try:
             if e["page"] not in pages:
                 pages[e["page"]] = get(e["page"]).decode("utf-8", "replace")
@@ -155,6 +198,10 @@ def main():
                 cand["office"] = any(OFFICE.search(f) for f in found)
                 cand["pages"] = page_count(pdf)
                 cand["pages_match"] = revision_check(e, cand["pages"])
+                if args.fixtures and cand["office"] and cand["pages_match"] is not False:
+                    ov = text_overlap(document_text(os.path.join(args.fixtures, e["file"])), pdf_text(pdf))
+                    cand["text_overlap"] = None if ov is None else round(ov, 3)
+                    cand["text_match"] = None if ov is None else ov >= MIN_OVERLAP
                 if not found:
                     cand["note"] = "unknown"
             except Exception as ex:
@@ -163,6 +210,8 @@ def main():
             row["office"] = row["office"] or cand.get("office", False)
             row["office_page_match"] = row.get("office_page_match", False) or (
                 cand.get("office", False) and cand.get("pages_match") is True)
+            row["office_text_match"] = row.get("office_text_match", False) or (
+                cand.get("office", False) and cand.get("pages_match") is True and cand.get("text_match") is True)
         results.append(row)
 
     out = json.dumps(results, indent=1)
@@ -170,12 +219,13 @@ def main():
         open(args.out, "w").write(out + "\n")
     else:
         print(out)
-    print(f"{'app':8} {'documents':>9} {'with PDF link':>13} {'Office PDF':>10} {'page match':>10}", file=sys.stderr)
+    print(f"{'app':8} {'documents':>9} {'with PDF link':>13} {'Office PDF':>10} {'page match':>10} {'text match':>10}", file=sys.stderr)
     for app in sorted({r["app"] for r in results}):
         rs = [r for r in results if r["app"] == app]
         print(f"{app:8} {len(rs):9} {sum(bool(r['candidates']) for r in rs):13} "
               f"{sum(r['office'] for r in rs):10} "
-              f"{sum(r['office_page_match'] for r in rs):10}", file=sys.stderr)
+              f"{sum(r['office_page_match'] for r in rs):10} "
+              f"{sum(r['office_text_match'] for r in rs):10}", file=sys.stderr)
 
 
 if __name__ == "__main__":
