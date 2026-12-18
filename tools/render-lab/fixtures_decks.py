@@ -921,6 +921,34 @@ def decks(img):
             r.font.color.rgb = RGBColor(0x1A, 0x1A, 0x1A)
     save(p, "centered-card-text", "Four centred 16pt card texts, one with a bold word mid-sentence, wrap at the same words as LibreOffice and every line is readable")
 
+    # Reduced from slide 3 of the real deck in #1395: two adjacent bold 18pt
+    # titles in a group, wrap="square" + spAutoFit, centred, top-anchored,
+    # default insets. Offsets are the source's slide coordinates (its group
+    # maps child space to slide space by a pure shift, so the group here is
+    # built directly in slide space).
+    from pptx.enum.text import MSO_AUTO_SIZE
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    grp = s.shapes.add_group_shape()
+    for x, y, w, h, paras in (
+        (6686573 + 55336, 4257120 - 74420, 1828572, 646331, (("Areas of Improvements", 18),)),
+        (9325421 + 55336, 4266699 - 74420, 2382055, 784830, (("Topics Employees want to learn about", 18), ("(based on open-text comments)", 9))),
+    ):
+        tf = grp.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(h)).text_frame
+        tf.word_wrap = True
+        tf.auto_size = MSO_AUTO_SIZE.SHAPE_TO_FIT_TEXT
+        tf.vertical_anchor = MSO_ANCHOR.TOP
+        for n, (text, size) in enumerate(paras):
+            para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+            para.alignment = PP_ALIGN.CENTER
+            r = para.add_run()
+            r.text = text
+            r.font.size = Pt(size)
+            r.font.bold = True
+            if size == 9:
+                r.font.name = "Arial"
+    save(p, "autofit-wrapped-titles", "Both bold titles wrap at the same words as LibreOffice, the boxes' lines do not collide or merge, and every line is readable")
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(5), Inches(2.5), Inches(3), Inches(2))
