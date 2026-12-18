@@ -58,22 +58,25 @@ pub(super) fn quick_reply_prefill(
 
 /// The message a quick reply sends: `prefill` (from [`quick_reply_prefill`])
 /// as the full composer would hand it over, the plain-text alternative made
-/// from the same HTML, and the signature (HTML, may be empty) under the
-/// typed text and above the quote.
+/// from the same HTML, and the signature (as stored, may be empty; `dashes`
+/// as in the composer) under the typed text and above the quote. Encrypting
+/// also signs, as the composer does.
 pub(super) fn quick_reply_outgoing(
     prefill: ComposePrefill,
     account_id: u32,
     from_alias: Option<String>,
-    signature_html: &str,
+    signature: &str,
+    dashes: bool,
 ) -> crate::worker::OutgoingMessage {
     let mut html = prefill.body_html;
-    if !signature_html.trim().is_empty() {
+    if !signature.trim().is_empty() {
         // The typed text is the first block.
-        if let Some(end) = html.find("</div>") {
-            let at = end + "</div>".len();
+        let end = html.find("</div>");
+        debug_assert!(end.is_some(), "typed text is a leading <div>");
+        if let Some(end) = end {
             html.insert_str(
-                at,
-                &format!("<div class=\"hylki-sig\"><br>{signature_html}</div>"),
+                end + "</div>".len(),
+                &crate::ui::compose::sig_html(signature, dashes),
             );
         }
     }
@@ -88,6 +91,7 @@ pub(super) fn quick_reply_outgoing(
     out.references = prefill.references;
     out.html = html;
     out.encrypt = prefill.encrypt;
+    out.sign = prefill.encrypt;
     out
 }
 
@@ -210,7 +214,7 @@ mod tests {
         m.from_addr = "ada@example.com".into();
         m.subject = "Plans".into();
         let p = quick_reply_prefill(&m, &[], "", "Sounds good").unwrap();
-        let out = quick_reply_outgoing(p, 3, Some("Me <me@alias.example>".into()), "Grace");
+        let out = quick_reply_outgoing(p, 3, Some("Me <me@alias.example>".into()), "Grace", false);
         assert_eq!(out.from_account_id, 3);
         assert_eq!(out.from_alias.as_deref(), Some("Me <me@alias.example>"));
         assert_eq!(out.to, "ada@example.com");
@@ -222,6 +226,15 @@ mod tests {
             .starts_with("<div>Sounds good</div><div class=\"hylki-sig\">"));
         assert!(out.html.contains("Grace"));
         assert!(out.body.contains("Sounds good"));
+        assert!(!out.encrypt && !out.sign);
+    }
+
+    #[test]
+    fn quick_reply_to_an_encrypted_message_is_encrypted_and_signed() {
+        let mut p = quick_reply_prefill(&msg(1, 1, 7), &[], "", "ok").unwrap();
+        p.encrypt = true;
+        let out = quick_reply_outgoing(p, 1, None, "", false);
+        assert!(out.encrypt && out.sign);
     }
 
     #[test]

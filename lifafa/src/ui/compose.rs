@@ -55,6 +55,7 @@ use signature::sig_html;
 use subject::wire_subject;
 use suggest::{load_suggestions, wire_recipient_rows};
 pub(crate) use types::{ComposeAccount, ComposeInit, ComposePrefill, Original};
+pub(crate) use signature::sig_html;
 
 /// The composer's widgets: the ones the rest of the module reaches by field,
 /// and the ones that follow the model, which `apply` sets from it at build and
