@@ -894,6 +894,33 @@ def decks(img):
         add_par(tf, n, text, 18, True)
     save(p, "autofit-over-columns", "A body shrunk to fit at 55% with lines 20% closer ends above a two-column bullet list; the body's last line and the list do not overlap and every line is readable")
 
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for (x, y), runs in (
+        ((100.3, 149.9), (("The number of presenting teams who participated in the Pilot.", False),)),
+        ((303.4, 141.7), (("The number of presenting teams who decided that their documents were ", False), ("not eligible ", True), ("for OpenGov.", False))),
+        ((503.7, 149.9), (("The number presenting teams who decided that their documents were ", False), ("eligible", True), (" for OpenGov.", False))),
+        ((701.3, 150.9), (("The number of ", False), ("new", True), (" documents in the process of being published on the Portal", False))),
+    ):
+        sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Pt(x), Pt(y), Pt(168.2), Pt(290.5))
+        sh.fill.solid()
+        sh.fill.fore_color.rgb = RGBColor(0xE7, 0xE6, 0xE6)
+        sh.line.fill.background()
+        tf = sh.text_frame
+        tf.word_wrap = True
+        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = Pt(3)
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.CENTER
+        for text, bold in runs:
+            r = para.add_run()
+            r.text = text
+            r.font.size = Pt(16)
+            r.font.bold = bold
+            r.font.color.rgb = RGBColor(0x1A, 0x1A, 0x1A)
+    save(p, "centered-card-text", "Four centred 16pt card texts, one with a bold word mid-sentence, wrap at the same words as LibreOffice and every line is readable")
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(5), Inches(2.5), Inches(3), Inches(2))
