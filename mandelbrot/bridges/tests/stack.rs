@@ -219,14 +219,14 @@ async fn send_status_for(http: &reqwest::Client, token: &str, room: &str, event_
     .is_some()
 }
 
-/// The send already succeeded (PUT checked). Whether dummybridge answers with a
-/// send status or leaves the room depends on its version, so a missing
-/// reaction is reported rather than failing the run.
-fn note_reaction(reacted: bool, action: &str) {
+/// Report whether the bridge reacted to an action; a missing reaction fails the
+/// test (after cleanup) because the action never reached the network.
+fn note_reaction(reacted: bool, action: &str, failures: &mut Vec<String>) {
     if reacted {
         eprintln!("{action}: the bridge reacted");
     } else {
         eprintln!("{action}: sent, but no bridge reaction seen within the timeout");
+        failures.push(format!("{action}: no bridge reaction"));
     }
 }
 
@@ -307,9 +307,11 @@ async fn inbox_actions_against_dummybridge() {
     .await
     .is_some();
     let mut summary: Vec<(&str, &str)> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
     'actions: {
         if !in_room {
             eprintln!("dummybridge did not put the user in the DM room; skipping all room actions");
+            failures.push("the DM room never appeared in joined_rooms".to_owned());
             break 'actions;
         }
 
@@ -327,6 +329,7 @@ async fn inbox_actions_against_dummybridge() {
             eprintln!(
                 "skipping feature-gated actions: dummybridge sent no {ROOM_FEATURES_EVENT_TYPE}"
             );
+            failures.push(format!("dummybridge sent no {ROOM_FEATURES_EVENT_TYPE}"));
         }
         let features = features.unwrap_or_default();
 
@@ -408,7 +411,7 @@ async fn inbox_actions_against_dummybridge() {
             )
             .await;
             let reacted = send_status_for(&http, &token, &room, &id).await;
-            note_reaction(reacted, "accept");
+            note_reaction(reacted, "accept", &mut failures);
             summary.push((
                 "accept",
                 if reacted {
@@ -433,7 +436,7 @@ async fn inbox_actions_against_dummybridge() {
             )
             .await;
             let reacted = send_status_for(&http, &token, &room, &id).await;
-            note_reaction(reacted, "block");
+            note_reaction(reacted, "block", &mut failures);
             summary.push((
                 "block",
                 if reacted {
@@ -467,7 +470,7 @@ async fn inbox_actions_against_dummybridge() {
                 (!still_in).then_some(())
             })
             .await;
-            note_reaction(gone.is_some(), "delete chat");
+            note_reaction(gone.is_some(), "delete chat", &mut failures);
             summary.push((
                 "delete chat",
                 if gone.is_some() {
@@ -487,4 +490,5 @@ async fn inbox_actions_against_dummybridge() {
     }
     let _ = client.logout(&login_id).await;
     matrix_logout(&http, &token).await;
+    assert!(failures.is_empty(), "inbox actions failed: {failures:?}");
 }
