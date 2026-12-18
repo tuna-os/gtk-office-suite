@@ -452,14 +452,22 @@ const FIT_ROW_PAD: f64 = 1.5;
 /// july-2026-fiscal-risks' Tier A red in CI.
 const GROW_ROW_PAD: f64 = 6.0;
 
-/// Whether Pango's line height for this layout already equals Calc's (about
-/// 1.22 x the font size, as Carlito's own metrics give). Calc's wrapped rows
-/// are then exactly lines x line height, so the grown row's pad would put the
-/// bottom-aligned text below Calc's (tables/wrap-merged). Faces with a
-/// shorter Pango line (Liberation's 1.15) keep the pad.
-fn pango_line_matches_calc(layout: &pango::Layout) -> bool {
-    let Some((line_h, size_pt, dpi)) = layout_line_metrics(layout) else { return false };
-    line_matches_calc(line_h, size_pt, dpi)
+/// The line height in px of the face the layout resolves to, from the face's
+/// own metrics (line gap included), the way Calc measures a line. Some Pango
+/// builds leave the gap out of the layout's lines (Carlito 11 comes out 1.0x),
+/// so the grown row is sized from this and not from the layout.
+fn face_line_px(layout: &pango::Layout) -> Option<f64> {
+    let ctx = layout.context();
+    let desc = layout.font_description().or_else(|| ctx.font_description())?;
+    let m = ctx.metrics(Some(&desc), None);
+    let units = if m.height() > 0 { m.height() } else { m.ascent() + m.descent() };
+    (units > 0).then(|| units as f64 / pango::SCALE as f64)
+}
+
+/// The height a grown wrapped row needs when its face's line matches
+/// Calc's: lines x the face's line height, with no pad.
+fn wrapped_row_need(lines: i32, face_line_px: f64) -> f64 {
+    lines.max(1) as f64 * face_line_px
 }
 
 /// Per-line pixel height, font size in points and the resolution in dpi.
@@ -559,13 +567,15 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                 }
                 continue;
             }
-            let pad = if fit {
-                FIT_ROW_PAD
-            } else if layout.line_count() > 1 && pango_line_matches_calc(&layout) {
-                0.0
-            } else {
-                GROW_ROW_PAD
-            };
+            if !fit && layout.line_count() > 1 {
+                if let (Some(face), Some((_, size_pt, dpi))) = (face_line_px(&layout), layout_line_metrics(&layout)) {
+                    if line_matches_calc(face, size_pt, dpi) {
+                        need = need.max(wrapped_row_need(layout.line_count(), face));
+                        continue;
+                    }
+                }
+            }
+            let pad = if fit { FIT_ROW_PAD } else { GROW_ROW_PAD };
             // A fitted row measures the line unrounded: Pango's 16.9 px
             // line is 17 once rounded, and Calc's 18.4 px row then came
             // out 19 (#2724), half a pixel a row, three rows over a page.
@@ -1554,17 +1564,18 @@ mod tests {
             let width = sheet.col_width(0) + sheet.col_width(1);
             let text = sheet.formats[0][0].format(sheet.cell(0, 0));
             let layout = cell_layout(&cr, &sheet, 0, 0, &text, width, None);
-            if layout.line_count() <= 1 || !pango_line_matches_calc(&layout) {
-                let m = layout_line_metrics(&layout);
-                eprintln!(
-                    "skipping: {} line(s); per-line height / font size px / dpi = {:?}, \
-                     needs a line of at least 1.2 x the size",
-                    layout.line_count(),
-                    m.map(|(h, pt, dpi)| (h, pt * if dpi > 0.0 { dpi } else { 96.0 } / 72.0, dpi)),
-                );
+            let resolved = layout
+                .context()
+                .font_map()
+                .zip(layout.font_description())
+                .and_then(|(m, d)| gtk4::pango::prelude::FontMapExt::load_font(&m, &layout.context(), &d))
+                .and_then(|f| gtk4::pango::prelude::FontExt::describe(&f).family().map(|f| f.to_string()));
+            if !resolved.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("Carlito")) || layout.line_count() <= 1 {
+                eprintln!("skipping: Carlito does not resolve (got {resolved:?}) or the text doesn't wrap");
                 return;
             }
-            let expected = layout.pixel_size().1 as f64;
+            let face = face_line_px(&layout).expect("face metrics");
+            let expected = wrapped_row_need(layout.line_count(), face);
 
             fit_rows_to_content(&mut sheet);
             assert!(
@@ -1574,6 +1585,16 @@ mod tests {
                 expected,
             );
         });
+    }
+
+    #[test]
+    fn wrapped_row_need_is_lines_times_the_face_line() {
+        assert_eq!(wrapped_row_need(4, 18.0), 72.0);
+        assert_eq!(wrapped_row_need(0, 18.0), 18.0);
+        // Carlito 11 at 96 dpi: a 14.67 px font, an 18 px face line.
+        assert!(line_matches_calc(18.0, 11.0, 96.0));
+        // Liberation's 1.15 line keeps the pad.
+        assert!(!line_matches_calc(16.9, 11.0, 96.0));
     }
 
     fn export_state() -> Rc<RefCell<crate::window::AppState>> {
