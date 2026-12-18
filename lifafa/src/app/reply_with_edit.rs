@@ -108,25 +108,31 @@ impl AppModel {
             gtk::glib::spawn_future_local(async move {
                 // A snapshot, so the reply holds this version even if the
                 // other app saves again.
-                let snapshot: Option<PathBuf> = gtk::gio::spawn_blocking(move || {
-                    let data = match signer {
-                        Some(signer) => sign_for_reply(&data, &signer)?,
-                        None => data,
-                    };
-                    crate::ui::attachment_io::stage(&name, &data)
-                })
-                .await
-                .ok()
-                .flatten();
+                let snapshot: Result<PathBuf, PrepareError> =
+                    gtk::gio::spawn_blocking(move || {
+                        prepare_reply_file(
+                            data,
+                            signer.as_deref(),
+                            sign_for_reply,
+                            |d| crate::ui::attachment_io::stage(&name, d),
+                        )
+                    })
+                    .await
+                    .unwrap_or(Err(PrepareError::Stage));
                 match snapshot {
-                    Some(path) => s.input(AppMsg::HandOffReply {
+                    Ok(path) => s.input(AppMsg::HandOffReply {
                         hand_off: FileHandOff {
                             files: vec![path],
                             ..Default::default()
                         },
                         message: Some(message),
                     }),
-                    None => {
+                    Err(PrepareError::Sign) => {
+                        s.input(AppMsg::Notice(i18n(
+                            "Could not sign the PDF (is a certificate for your address available in gpgsm?); no reply was started.",
+                        )));
+                    }
+                    Err(PrepareError::Stage) => {
                         tracing::warn!("could not take the changed attachment");
                         s.input(AppMsg::Notice(i18n(
                             "Could not prepare the changed file for the reply; no reply was started.",
@@ -158,9 +164,54 @@ fn sign_for_reply(pdf: &[u8], signer: &str) -> Option<Vec<u8>> {
     }
 }
 
+/// Why the changed attachment could not be made ready for the reply.
+#[derive(Debug, PartialEq, Eq)]
+enum PrepareError {
+    /// The person asked to sign and signing failed.
+    Sign,
+    /// The file could not be staged.
+    Stage,
+}
+
+/// Sign `data` when `signer` is set, then stage it. A signing failure never
+/// falls back to staging the unsigned file.
+fn prepare_reply_file(
+    data: Vec<u8>,
+    signer: Option<&str>,
+    sign: impl FnOnce(&[u8], &str) -> Option<Vec<u8>>,
+    stage: impl FnOnce(&[u8]) -> Option<PathBuf>,
+) -> Result<PathBuf, PrepareError> {
+    let data = match signer {
+        Some(signer) => sign(&data, signer).ok_or(PrepareError::Sign)?,
+        None => data,
+    };
+    stage(&data).ok_or(PrepareError::Stage)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_pdf_name;
+    use super::{is_pdf_name, prepare_reply_file, PrepareError};
+    use std::path::PathBuf;
+
+    #[test]
+    fn failed_signing_is_reported_and_never_staged_unsigned() {
+        let r = prepare_reply_file(
+            b"pdf".to_vec(),
+            Some("a@b"),
+            |_, _| None,
+            |_| panic!("must not stage"),
+        );
+        assert_eq!(r, Err(PrepareError::Sign));
+        let r = prepare_reply_file(b"x".to_vec(), None, |_, _| None, |_| None);
+        assert_eq!(r, Err(PrepareError::Stage));
+        let r = prepare_reply_file(
+            b"x".to_vec(),
+            Some("a@b"),
+            |d, _| Some([d, b"S"].concat()),
+            |d| (d == b"xS").then(|| PathBuf::from("/t")),
+        );
+        assert_eq!(r, Ok(PathBuf::from("/t")));
+    }
 
     #[test]
     fn only_pdf_names_offer_signing() {
