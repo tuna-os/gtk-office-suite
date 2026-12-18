@@ -446,7 +446,7 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
 /// a 20 pt one to 24.44 pt (32.6 px), whatever the face (LibreOffice 24.2,
 /// Liberation Sans, Serif and Carlito alike): Pango's lines for those sizes
 /// are 16.9 and 30.6 px.
-const FIT_ROW_PAD: f64 = 2.0;
+const FIT_ROW_PAD: f64 = 1.5;
 /// What any other grown row adds (an xlsx row with no height of its own
 /// holding wrapped or resized text). Taking Calc's 2 here too turned
 /// july-2026-fiscal-risks' Tier A red in CI.
@@ -541,7 +541,11 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             } else {
                 GROW_ROW_PAD
             };
-            need = need.max(layout.pixel_size().1 as f64 + pad);
+            // A fitted row measures the line unrounded: Pango's 16.9 px
+            // line is 17 once rounded, and Calc's 18.4 px row then came
+            // out 19 (#2724), half a pixel a row, three rows over a page.
+            let line = if fit { layout.size().1 as f64 / pango::SCALE as f64 } else { layout.pixel_size().1 as f64 };
+            need = need.max(line + pad);
         }
         if need > 0.0 {
             sheet.row_heights[r] = need;
@@ -1240,7 +1244,7 @@ mod tests {
 
     /// #2724: an ods optimal-height row of one Arial 11 line (stored
     /// 14.25 pt = 19 px, as in bics-sectoral-consumption-estimates) fits to
-    /// Calc's height, within a pixel of the stored one.
+    /// Calc's 18.4 px, not the 19 px stored (the line is not rounded up).
     #[test]
     fn an_optimal_one_line_row_pitch_matches_calc() {
         let mut sheet = SheetModel::new("S", 3, 1, 0);
@@ -1253,7 +1257,11 @@ mod tests {
         }
         fit_rows_to_content(&mut sheet);
         for r in 0..3 {
-            assert!((sheet.row_heights[r] - 19.0).abs() <= 1.0, "row {r}: {}", sheet.row_heights[r]);
+            // Calc's 18.4 px where the lab's fonts give a 16.9 px line; a
+            // line a little shorter (other fonts) still stays under the
+            // stored 19, which rounding the line up to 17 + 2 reached.
+            let h = sheet.row_heights[r];
+            assert!((17.5..18.7).contains(&h), "row {r}: {h}");
         }
     }
 
