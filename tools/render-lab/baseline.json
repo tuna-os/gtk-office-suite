@@ -635,8 +635,8 @@
     "C": "green"
   },
   "tables/wrap-wide-default-font": {
-    "A": "green",
-    "B": "green",
+    "A": "amber",
+    "B": "amber",
     "C": "amber"
   }
 }
