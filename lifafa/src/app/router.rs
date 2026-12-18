@@ -71,6 +71,8 @@ impl AppModel {
             | AppMsg::NotificationCopiedCode { .. }
             | AppMsg::NotificationInvite { .. }
             | AppMsg::NotificationReply { .. }
+            | AppMsg::QuickReplyFull { .. }
+            | AppMsg::QuickReplySend { .. }
             | AppMsg::NotificationForward { .. }
             | AppMsg::Status { .. }
             | AppMsg::CopyProgress { .. }

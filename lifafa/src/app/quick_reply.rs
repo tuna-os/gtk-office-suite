@@ -7,7 +7,7 @@
 //! quoting match. Voice input is opt-in and its endpoint loopback-only unless
 //! the user allowed remote ones.
 
-// The window and the notification wiring land separately; the logic is tested first.
+// Inline reply and voice input land separately; their logic is tested first.
 #![allow(dead_code)]
 
 use crate::config::PrivacyFile;
@@ -158,6 +158,107 @@ fn endpoint_is_loopback(url: &str) -> bool {
         hostport.split(':').next().unwrap_or("")
     };
     crate::worker::tls::is_loopback_host(host)
+}
+
+/// The compact Quick reply window: the quoted sender and subject, a text
+/// field, Send and Open in full composer. `send` and `full` get the typed
+/// text (never empty for `send`) and the window closes after either.
+pub(super) fn present(
+    parent: &impl gtk::prelude::IsA<gtk::Widget>,
+    m: &Message,
+    send: impl Fn(String) + 'static,
+    full: impl Fn(String) + 'static,
+) {
+    use crate::i18n::i18n;
+    use adw::prelude::*;
+
+    let who = if m.from_name.trim().is_empty() {
+        m.from_addr.clone()
+    } else {
+        m.from_name.clone()
+    };
+    let quoted = gtk::Label::builder()
+        .label(format!("{who}\n{}", m.subject))
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["dim-label"])
+        .build();
+    let buffer = gtk::TextBuffer::new(None);
+    let field = gtk::TextView::builder()
+        .buffer(&buffer)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .accepts_tab(false)
+        .top_margin(6)
+        .bottom_margin(6)
+        .left_margin(6)
+        .right_margin(6)
+        .build();
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&field)
+        .min_content_height(96)
+        .css_classes(["card"])
+        .build();
+    let send_btn = gtk::Button::builder()
+        .label(i18n("Send"))
+        .css_classes(["suggested-action"])
+        .sensitive(false)
+        .build();
+    let full_btn = gtk::Button::with_label(&i18n("Open in Full Composer"));
+    let buttons = gtk::Box::builder()
+        .spacing(6)
+        .halign(gtk::Align::End)
+        .build();
+    buttons.append(&full_btn);
+    buttons.append(&send_btn);
+    let body = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    body.append(&quoted);
+    body.append(&scroll);
+    body.append(&buttons);
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+    toolbar.set_content(Some(&body));
+    let dialog = adw::Dialog::builder()
+        .title(i18n("Quick Reply"))
+        .content_width(420)
+        .child(&toolbar)
+        .focus_widget(&field)
+        .build();
+
+    let text_of = {
+        let buffer = buffer.clone();
+        move || {
+            buffer
+                .text(&buffer.start_iter(), &buffer.end_iter(), false)
+                .to_string()
+        }
+    };
+    {
+        let send_btn = send_btn.clone();
+        let text_of = text_of.clone();
+        buffer.connect_changed(move |_| send_btn.set_sensitive(!text_of().trim().is_empty()));
+    }
+    {
+        let (dialog, text_of) = (dialog.clone(), text_of.clone());
+        send_btn.connect_clicked(move |_| {
+            send(text_of());
+            dialog.close();
+        });
+    }
+    {
+        let dialog = dialog.clone();
+        full_btn.connect_clicked(move |_| {
+            full(text_of());
+            dialog.close();
+        });
+    }
+    dialog.present(Some(parent));
 }
 
 #[cfg(test)]
