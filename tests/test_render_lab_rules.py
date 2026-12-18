@@ -1215,6 +1215,32 @@ class StitchSheetStripsTest(unittest.TestCase):
             self.assertIsNotNone(out)
             self.assertEqual(Image.open(out).size, (30 + 260 + 8, 300))
 
+    def test_strips_are_as_wide_as_our_columns(self):
+        """The #2724 shift: column B's page is cut at its ink (616 px of a
+        639 px column), so strips set 8 px apart put C-F 10 px left of ours.
+        Given our column edges each strip is as wide as its columns, edge to
+        edge."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(tmp, [300, 100, 300, 100, 300, 100], [93, 93, 160, 160, 120, 120])
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"), [96, 260, 400])
+            self.assertIsNotNone(out)
+            img = Image.open(out).convert("L")
+            self.assertEqual(img.size, (260 + 120, 300))
+            # The third strip starts where our column C does.
+            self.assertEqual(img.getpixel((260 + 5, 10)), 0)
+            self.assertEqual(img.getpixel((260 - 2, 10)), 255)
+
+    def test_our_column_edges_come_from_the_header_band(self):
+        import compare
+
+        img = Image.new("RGB", (200, 60), (243, 243, 243))
+        img.paste((255, 255, 255), (40, 20, 200, 60))
+        for x in (90, 150):
+            img.paste((236, 236, 236), (x - 1, 0, x + 1, 20))
+        self.assertEqual(compare.our_column_edges(img), [50, 110])
+
     def test_shared_footer_ink_leaves_the_sheet_alone(self):
         """A footer the document defines prints on every page alike (#2724).
         It runs every page's ink down to the footer, so no page is shorter
