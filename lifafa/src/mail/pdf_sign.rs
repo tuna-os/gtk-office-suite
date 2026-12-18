@@ -54,9 +54,23 @@ pub(crate) fn sign_pdf_with_gpgsm(
     pdf: &[u8],
     signer: &str,
 ) -> Result<Vec<u8>, PdfSignError<SignError>> {
-    sign_pdf(pdf, |data| {
+    sign_pdf_named(pdf, Some(signer), |data| {
         sign_detached(gpgsm, data, signer).map(|(der, _micalg)| der)
     })
+}
+
+/// A PDF literal string for `s`: parentheses and backslashes escaped, and
+/// anything outside printable ASCII dropped (the field is a label only).
+fn pdf_literal(s: &str) -> String {
+    let mut out = String::from("(");
+    for c in s.chars().filter(|c| (' '..='~').contains(c)) {
+        if matches!(c, '(' | ')' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push(')');
+    out
 }
 
 /// `pdf` with an incremental update holding an invisible signature field.
@@ -64,6 +78,16 @@ pub(crate) fn sign_pdf_with_gpgsm(
 /// and returns the detached DER signature.
 pub(crate) fn sign_pdf<E>(
     pdf: &[u8],
+    sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
+) -> Result<Vec<u8>, PdfSignError<E>> {
+    sign_pdf_named(pdf, None, sign)
+}
+
+/// [`sign_pdf`] that also records `name` as the signature's `/Name`, which
+/// readers show as the signer.
+pub(crate) fn sign_pdf_named<E>(
+    pdf: &[u8],
+    name: Option<&str>,
     sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
 ) -> Result<Vec<u8>, PdfSignError<E>> {
     use PdfSignError::*;
@@ -140,9 +164,11 @@ pub(crate) fn sign_pdf<E>(
     out.extend_from_slice(
         format!(
             "{sig_num} 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite \
-             /SubFilter /adbe.pkcs7.detached /M ({}) \
+             /SubFilter /adbe.pkcs7.detached /M ({}) {}\
              /ByteRange [0 0000000000 0000000000 0000000000] /Contents <",
-            chrono::Utc::now().format("D:%Y%m%d%H%M%SZ")
+            chrono::Utc::now().format("D:%Y%m%d%H%M%SZ"),
+            name.map(|n| format!("/Name {} ", pdf_literal(n)))
+                .unwrap_or_default()
         )
         .as_bytes(),
     );
@@ -864,6 +890,20 @@ mod tests {
     use std::convert::Infallible;
 
     const FAKE_SIG: [u8; 5] = [0x30, 0x03, 0x01, 0x02, 0x03];
+
+    #[test]
+    fn named_signature_records_an_escaped_name() {
+        let pdf = fixture("", "", "");
+        let out = sign_pdf_named(&pdf, Some("a(b)\\c@x.example"), |_| {
+            Ok::<_, Infallible>(FAKE_SIG.to_vec())
+        })
+        .unwrap();
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.contains("/Name (a\\(b\\)\\\\c@x.example) "), "{text}");
+        assert!(out.starts_with(&pdf));
+        let plain = sign_pdf(&pdf, |_| Ok::<_, Infallible>(FAKE_SIG.to_vec())).unwrap();
+        assert!(!String::from_utf8_lossy(&plain).contains("/Name"));
+    }
 
     /// A one-page PDF with a classic xref.
     fn fixture(catalog_extra: &str, trailer_extra: &str, page_extra: &str) -> Vec<u8> {
