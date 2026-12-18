@@ -385,7 +385,7 @@ impl TableData {
             for row_h in &mut rows {
                 *row_h *= k;
             }
-        } else if natural > h && natural <= h * FRAME_OVERSHOOT {
+        } else if natural > h && natural <= h * FRAME_OVERSHOOT && h > stated.iter().sum::<f64>() * (1.0 + 1e-6) {
             // Rows a little taller than the frame are our text measuring a
             // little taller than PowerPoint's, which stored the frame at the
             // height the rows grew to: they keep their shares and the
@@ -498,6 +498,14 @@ mod tests {
         assert!((rows[0] - 34.0 * 40.0 / 44.0).abs() < 1e-9 && (rows.iter().sum::<f64>() - 40.0).abs() < 1e-9, "{rows:?}");
         let rows = t.laid_out_rows(100.0, 40.0, |r, _, _| (r == 0).then_some(50.0));
         assert_eq!(rows, vec![50.0, 10.0]);
+        // A frame no taller than the stated rows (a generator's, not
+        // PowerPoint's grown one) says nothing of the grown height: the
+        // rows that fit keep their stated heights, never squeezed below
+        // them (#1393's permission tables, whose header wraps).
+        t.row_heights = vec![20.0, 20.0];
+        let rows = t.laid_out_rows(100.0, 40.0, |r, _, _| (r == 0).then_some(26.0));
+        assert_eq!(rows, vec![26.0, 20.0]);
+        t.row_heights = vec![10.0, 10.0];
         // A frame a little taller than rows that grew (40 in 44) fits
         // them, each scaled alike; one far taller (40 in 60) is out of
         // date and leaves the rest empty, as rows that fit as stated do.
