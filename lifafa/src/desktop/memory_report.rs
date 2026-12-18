@@ -485,6 +485,27 @@ pub(crate) fn human_duration(d: std::time::Duration) -> String {
     }
 }
 
+/// What the main process should sit at, resident, once idle after the first
+/// sync of a typical mix of accounts (#3042 measured 660-754 MB for three
+/// Gmail, one Proton and one Tuta account). The exported log states whether
+/// the process is within it, so a report says so without anyone doing sums.
+pub(crate) const IDLE_RSS_BUDGET: u64 = 400 * 1024 * 1024;
+
+/// The log line comparing the main process's resident set with
+/// [`IDLE_RSS_BUDGET`].
+fn budget_line(rss: u64) -> String {
+    let verdict = if rss > IDLE_RSS_BUDGET {
+        "OVER"
+    } else {
+        "within"
+    };
+    format!(
+        "  main process rss {} is {verdict} the idle budget of {}",
+        human_bytes(rss),
+        human_bytes(IDLE_RSS_BUDGET)
+    )
+}
+
 /// The process lines of the report, with a total.
 pub(crate) fn process_lines() -> Vec<String> {
     let procs = process_tree();
@@ -499,6 +520,9 @@ pub(crate) fn process_lines() -> Vec<String> {
             human_bytes(p.heap),
             p.threads
         ));
+    }
+    if let Some(main) = procs.first() {
+        lines.push(budget_line(main.rss));
     }
     let a = allocator();
     lines.push(format!(
@@ -523,6 +547,19 @@ pub(crate) fn process_lines() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_report_says_whether_the_idle_budget_holds() {
+        let mb = 1024 * 1024;
+        assert!(budget_line(300 * mb).contains("within the idle budget of 400.0 MB"));
+        assert!(budget_line(IDLE_RSS_BUDGET).contains("within"));
+        assert!(budget_line(700 * mb).contains("OVER the idle budget"));
+    }
+
+    #[test]
+    fn process_lines_report_the_budget() {
+        assert!(process_lines().iter().any(|l| l.contains("idle budget")));
+    }
 
     #[test]
     fn bytes_read_at_a_glance() {
