@@ -97,8 +97,8 @@ def decks(img):
     )
 
     # Reduction of #1399's title slide: a ctrTitle stored with
-    # normAutofit fontScale 90000 holding wide all-caps 53pt runs, a blank
-    # small line and a smaller subtitle run. Impress draws the caps title at
+    # normAutofit fontScale 90000 holding two wide all-caps 53pt runs and a
+    # smaller 31pt subtitle run, separated by line breaks. Impress draws the caps title at
     # full size over three lines; the stored 90% must not narrow it to two.
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[0])
