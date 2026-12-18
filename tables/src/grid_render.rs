@@ -1486,6 +1486,43 @@ mod tests {
         });
     }
 
+    /// tables/wrap-merged (#1553): where Pango's line height equals Calc's
+    /// (Carlito), a wrapped merged cell's row is exactly its text's height,
+    /// with no grown-row pad.
+    #[test]
+    fn wrapped_merged_row_has_no_pad_when_pango_line_matches_calc() {
+        suite_common::gtk_test::run(|| {
+            let mut sheet = SheetModel::new("S", 1, 2, 0);
+            sheet.set_col_width(0, 80.0);
+            sheet.set_col_width(1, 80.0);
+            *sheet.cell_mut(0, 0) = "word ".repeat(48);
+            sheet.styles[0][0].wrap = true;
+            sheet.styles[0][0].font_family = Some("Carlito".into());
+            sheet.styles[0][0].font_size = Some(11.0);
+            sheet.merges.push((0, 0, 1, 2));
+
+            let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            suite_common::use_ui_font_rendering(&cr);
+            let width = sheet.col_width(0) + sheet.col_width(1);
+            let text = sheet.formats[0][0].format(sheet.cell(0, 0));
+            let layout = cell_layout(&cr, &sheet, 0, 0, &text, width, None);
+            if layout.line_count() <= 1 || !pango_line_matches_calc(&layout) {
+                eprintln!("skipping: Carlito is not installed, so Pango's line height differs from Calc's");
+                return;
+            }
+            let expected = layout.pixel_size().1 as f64;
+
+            fit_rows_to_content(&mut sheet);
+            assert!(
+                (sheet.row_height(0) - expected).abs() <= 0.5,
+                "row height {} should equal the layout height {} with no pad",
+                sheet.row_height(0),
+                expected,
+            );
+        });
+    }
+
     fn export_state() -> Rc<RefCell<crate::window::AppState>> {
         let controller = tables_core::controller::WorkbookController::new(
             tables_core::sheet::DEFAULT_ROWS,
