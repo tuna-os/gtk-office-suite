@@ -312,3 +312,11 @@ src/ui/sidebar/widgets.rs
 src/app/invites.rs
 src/app/showcase/messages.rs
 src/app/events_bodies.rs
+
+# Upstream files changed by earlier merged PRs (#3148, #3154, #3138) that the
+# list had not caught up with.
+src/ui/compose/signature.rs
+src/worker/graph/index.rs
+src/worker/imap/handle_read.rs
+src/worker/jmap/index.rs
+src/worker/proton/index.rs

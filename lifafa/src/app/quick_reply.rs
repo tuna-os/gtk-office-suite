@@ -10,11 +10,21 @@
 // Inline reply and voice input land separately; their logic is tested first.
 #![allow(dead_code)]
 
-use crate::config::PrivacyFile;
+use crate::config::{AccountConfig, PrivacyFile};
 use crate::models::Message;
 use crate::ui::compose::ComposePrefill;
 
 use super::prefill::reply_prefill;
+
+/// The html of the account's default signature; empty with no config or no
+/// default signature.
+pub(super) fn default_signature_html(cfg: Option<&AccountConfig>) -> String {
+    cfg.and_then(|c| {
+        let (sigs, default) = c.signature_set();
+        default.and_then(|i| sigs.get(i).map(|s| s.html.clone()))
+    })
+    .unwrap_or_default()
+}
 
 /// Where a notification's Reply goes.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -295,6 +305,19 @@ mod tests {
             voice_allow_remote: remote,
             ..PrivacyFile::default()
         }
+    }
+
+    #[test]
+    fn default_signature_html_is_empty_without_a_config() {
+        assert_eq!(default_signature_html(None), "");
+    }
+
+    #[test]
+    fn default_signature_html_is_the_default_signatures() {
+        let mut cfg = crate::config::blank_account();
+        assert_eq!(default_signature_html(Some(&cfg)), "");
+        cfg.signature = Some("<p>Ada</p>".into());
+        assert_eq!(default_signature_html(Some(&cfg)), "<p>Ada</p>");
     }
 
     #[test]

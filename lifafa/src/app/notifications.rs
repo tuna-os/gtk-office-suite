@@ -365,13 +365,9 @@ impl AppModel {
                 {
                     let m = self.with_cached_body(m);
                     let own = self.own_identities(m.account_id);
-                    let signature = self
-                        .account_config(m.account_id)
-                        .map(|c| {
-                            let (sigs, default) = c.signature_set();
-                            default.map(|i| sigs[i].html.clone()).unwrap_or_default()
-                        })
-                        .unwrap_or_default();
+                    let signature = super::quick_reply::default_signature_html(
+                        self.account_config(m.account_id),
+                    );
                     let out = super::quick_reply::quick_reply_send(
                         &m,
                         &own,
