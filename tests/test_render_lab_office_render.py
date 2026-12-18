@@ -66,9 +66,52 @@ def test_render_refs_writes_office_pages_for_cached_pdfs(tmp_path):
         {"app": "tables", "feature": "real-sheet", "cached_pdf": pdf},
     ]
     done = orp.render_refs(refs, str(tmp_path / "out"))
-    assert done == ["letters/real-x"]
+    assert done == ["letters/real-x", "tables/real-sheet"]
     assert (tmp_path / "out/letters/real-x/office-1.png").exists()
-    assert not (tmp_path / "out/tables").exists(), "spreadsheets wait for print-area matching"
+    assert (tmp_path / "out/tables/real-sheet/office-1.png").exists()
+
+
+def test_agreement_skips_spreadsheets(tmp_path):
+    """Excel prints each sheet's print area, so page counts and words are not
+    comparable with Calc's whole-workbook print."""
+    orp = _load("office_render")
+    for p in ("lo", "office"):
+        (tmp_path / f"{p}-1.png").write_bytes(b"")
+    assert orp.agreement(str(tmp_path), "tables") is None
+
+
+def test_sheet_reference_is_the_printed_page_that_starts_our_sheet(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    pd = _load("pixel_diff")
+    pages = {n: str(tmp_path / f"office-{n}.png") for n in (1, 2, 3)}
+    seen = {}
+
+    def pick(candidates, ours):
+        seen["args"] = (list(candidates), ours)
+        return candidates[2]
+
+    monkeypatch.setattr(pd, "_pick_sheet_page", pick)
+    got = pd.sheet_reference(pages, "ours-1.png")
+    assert got == {1: pages[3]}
+    assert seen["args"] == ([pages[1], pages[2], pages[3]], "ours-1.png")
+
+
+def test_measure_scores_a_sheet_against_its_office_page(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    from PIL import Image
+
+    pd = _load("pixel_diff")
+    d = tmp_path / "tables" / "real-s"
+    d.mkdir(parents=True)
+    blank = Image.new("L", (40, 40), 255)
+    inked = Image.new("L", (40, 40), 255)
+    inked.paste(0, (5, 5, 30, 12))
+    blank.save(d / "office-1.png")
+    inked.save(d / "office-2.png")
+    inked.save(d / "A-1.png")
+    monkeypatch.setattr(pd, "_pick_sheet_page", lambda c, o: c[1])
+    got = pd.measure(str(tmp_path), "tables", "A", 64, False, "office")["tables/real-s"]
+    assert got["score"] == 0.0 and got["pages_lo"] == 1
 
 
 def test_agreement_compares_page_counts_and_words(tmp_path):
