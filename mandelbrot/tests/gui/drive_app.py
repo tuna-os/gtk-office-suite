@@ -14,6 +14,7 @@ Steps:
   login       homeserver page -> password login -> session setup
   join-call   press "Join Call" in the room header, then in the prescreen
   wait-name   wait until an accessible with the given name is showing
+  close-window  press the window's own Close button (a dialog's is skipped)
 """
 
 import argparse
@@ -322,6 +323,21 @@ def step_wait_name(driver, args):
     log(f"found {describe(node)}")
 
 
+def step_close_window(driver, args):
+    # Only the first showing top-level frame is searched, shallowly, so a
+    # dialog's Close button deep in the tree is not preferred.
+    close = named("Close", roles=BUTTON)
+    for frame in children(driver.app):
+        if not is_showing(frame):
+            continue
+        for node, depth in walk(frame):
+            if depth <= 4 and close(node) and is_showing(node) and action_names(node):
+                driver.press(node, "window Close")
+                return
+    driver.dump("missing-window-close")
+    raise SystemExit("no Close button on the main window")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -343,6 +359,7 @@ def main():
     sub.add_parser("leave-call")
     wait_name = sub.add_parser("wait-name")
     wait_name.add_argument("name")
+    sub.add_parser("close-window")
     sub.add_parser("dump")
     args = parser.parse_args()
 
@@ -357,6 +374,8 @@ def main():
         step_leave_call(driver, args)
     elif args.step == "wait-name":
         step_wait_name(driver, args)
+    elif args.step == "close-window":
+        step_close_window(driver, args)
     elif args.step == "dump":
         driver.dump("requested")
     return 0

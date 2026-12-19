@@ -138,6 +138,20 @@ decisions below are made.
    event-ID deduplication rule above. E2EE limits are documented in `PRIVACY.md`.
 4. Future issue: UnifiedPush registration and gateway privacy defaults.
 
-Steps 2 and 3 still need a live homeserver and desktop session to verify; "a
-message sent to a closed Mandelbrot raises one notification and opens the right
-room" is a manual check until a harness exists.
+Steps 2 and 3 are checked end to end by
+`tests/e2e/run-gui-background-notification.sh`. It runs the Flatpak bundle
+headlessly against the local synapse stack, sets `run-in-background` directly
+(there is no portal UI to answer), closes the window, then has a bot send a DM
+message and a group @mention. It asserts that each raises exactly one
+notification containing the text (watched with `dbus-monitor` on the portal's
+`AddNotification` and `org.freedesktop.Notifications.Notify`), and that opening
+the room shows it:
+
+```sh
+cd tests/e2e
+./run-gui-background-notification.sh path/to/Mandelbrot.flatpak
+```
+
+It needs the host packages listed in `tests/gui/headless-session.sh` and is not
+a required CI job. An encrypted room is not covered (the bot has no crypto
+stack); see the E2EE limits in `PRIVACY.md`.
