@@ -7,6 +7,9 @@ on:
     branches: [main]
     tags: ['**']
   pull_request:
+  # The merge queue (#2931): the required checks run on its temporary branch.
+  merge_group:
+    types: [checks_requested]
   # A pull request opened by a workflow (the Screenshots refresh) gets no
   # CI from its own push: GitHub does not start workflows for pushes made
   # with GITHUB_TOKEN. A dispatch is the one event that token may start,
@@ -135,6 +138,7 @@ jobs:
             tests/test_matrix_sdk_pin.py \
             tests/test_ci_test_list.py \
             tests/test_ci_scope.py \
+            tests/test_merge_group_triggers.py \
             tests/test_ci_queue_metrics.py \
             tests/test_render_lab_office_render.py \
             tests/test_render_lab_rules.py \
@@ -251,6 +255,7 @@ jobs:
             tests/test_matrix_sdk_pin.py \
             tests/test_ci_test_list.py \
             tests/test_ci_scope.py \
+            tests/test_merge_group_triggers.py \
             tests/test_ci_queue_metrics.py \
             tests/test_render_lab_office_render.py \
             tests/test_render_lab_rules.py \

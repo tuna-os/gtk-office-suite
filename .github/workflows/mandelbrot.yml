@@ -21,6 +21,10 @@ on:
     paths:
       - 'mandelbrot/**'
       - '.github/workflows/mandelbrot.yml'
+  # The merge queue (#2931). No paths filter: merge_group does not support
+  # one, so the jobs' own scope decides what runs.
+  merge_group:
+    types: [checks_requested]
   # A new advisory against Mandelbrot's lock lands with no change in this
   # repository, so the advisory gate also runs on a schedule. The build jobs
   # do not: nothing they read changes overnight.
@@ -51,12 +55,12 @@ jobs:
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           changed=true
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
             if ! git diff --name-only "$BASE...$HEAD" |
                 grep -Eq '^(mandelbrot/|\.github/workflows/mandelbrot\.yml$)'; then
               changed=false

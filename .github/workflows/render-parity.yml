@@ -27,6 +27,12 @@ on:
   # the next push, or dispatch the workflow on the branch.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue (#2931, docs/adr/0019-merge-queue.md): the queue's
+  # temporary branch gets the heavy lanes once the repository variable
+  # RENDER_MERGE_GROUP_ONLY is true. Its concurrency group is the queue
+  # branch's own ref and it is never cancelled.
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   schedule:
@@ -83,13 +89,24 @@ jobs:
         env:
           DRAFT: ${{ github.event.pull_request.draft }}
           RENDER_CI: ${{ contains(github.event.pull_request.labels.*.name, 'render-ci') }}
+          MERGE_GROUP_ONLY: ${{ vars.RENDER_MERGE_GROUP_ONLY }}
+          MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$DRAFT" = true ] && [ "$RENDER_CI" != true ]; then
             echo "apps=[]" | tee -a "$GITHUB_OUTPUT"
             echo "A draft pull request renders nothing; mark it ready for review, or add the \`render-ci\` label and push, to render it (#2903)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MERGE_GROUP_ONLY" = true ]; then
+            echo "apps=[]" | tee -a "$GITHUB_OUTPUT"
+            echo "The render runs in the merge queue, not on the pull request (#2931)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            git fetch --no-tags --depth=1 origin "$MERGE_BASE_SHA"
+            git diff --no-renames --name-only "$MERGE_BASE_SHA" HEAD > "$RUNNER_TEMP/changed.txt"
+            source=(--changed "$RUNNER_TEMP/changed.txt")
+          elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             source=(--all)
           else
             git rev-parse --verify -q HEAD^2 >/dev/null || {

@@ -26,6 +26,12 @@ name: Render parity (real documents)
 # shows as `missing` against its baseline verdict.
 
 on:
+  # The merge queue (#2931, docs/adr/0019-merge-queue.md): the queue's
+  # temporary branch gets the heavy lanes once the repository variable
+  # RENDER_MERGE_GROUP_ONLY is true. Its concurrency group is the queue
+  # branch's own ref and it is never cancelled.
+  merge_group:
+    types: [checks_requested]
   schedule:
     - cron: '50 3 * * *'
   workflow_dispatch:
@@ -80,21 +86,33 @@ jobs:
           APP: ${{ matrix.app }}
           DRAFT: ${{ github.event.pull_request.draft }}
           RENDER_CI: ${{ contains(github.event.pull_request.labels.*.name, 'render-ci') }}
+          MERGE_GROUP_ONLY: ${{ vars.RENDER_MERGE_GROUP_ONLY }}
+          MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_EVENT_NAME" != merge_group ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$DRAFT" = true ] && [ "$RENDER_CI" != true ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$DRAFT" = true ] && [ "$RENDER_CI" != true ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "A draft pull request renders nothing; mark it ready for review, or add the \`render-ci\` label and push, to render $APP's real documents (#2903)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          git rev-parse --verify -q HEAD^2 >/dev/null || {
-            echo "::error::expected the pull request's merge commit at HEAD; cannot tell what it changes"
-            exit 1
-          }
-          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MERGE_GROUP_ONLY" = true ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "The render runs in the merge queue, not on the pull request (#2931)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            git fetch --no-tags --depth=1 origin "$MERGE_BASE_SHA"
+            git diff --no-renames --name-only "$MERGE_BASE_SHA" HEAD > "$RUNNER_TEMP/changed.txt"
+          else
+            git rev-parse --verify -q HEAD^2 >/dev/null || {
+              echo "::error::expected the pull request's merge commit at HEAD; cannot tell what it changes"
+              exit 1
+            }
+            git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          fi
           run=$(python3 tools/render-lab/real_scope.py --workflow .github/workflows/render-real.yml \
                   --app "$APP" --changed "$RUNNER_TEMP/changed.txt")
           echo "run=$run" >> "$GITHUB_OUTPUT"
