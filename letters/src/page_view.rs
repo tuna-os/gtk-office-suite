@@ -67,6 +67,16 @@ mod imp {
             self.parent_constructed();
             self.caret_on.set(true);
             self.zoom.set(100.0);
+            let sm = libadwaita::StyleManager::default();
+            let weak = self.obj().downgrade();
+            for prop in ["dark", "accent-color", "high-contrast"] {
+                let weak = weak.clone();
+                sm.connect_notify_local(Some(prop), move |_, _| {
+                    if let Some(o) = weak.upgrade() {
+                        o.queue_draw();
+                    }
+                });
+            }
         }
 
         /// `laid-out`: the pages changed (a new or updated layout).
@@ -173,10 +183,6 @@ mod imp {
     }
 
     impl WidgetImpl for PageView {
-        fn css_changed(&self, change: &gtk::CssStyleChange) {
-            self.parent_css_changed(change);
-            self.obj().queue_draw();
-        }
 
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let (w, h) = self.obj().content_size();
