@@ -1,0 +1,1 @@
+- Decks breaks a link too long for its line as Impress does. The link starts a line of its own and breaks a character at a time, where the line is full. Before, it broke at its slashes and hyphens. The young-person deck's references slide now breaks its long URLs where LibreOffice does.

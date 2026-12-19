@@ -40,6 +40,19 @@ impl Gpgsm {
     }
 }
 
+/// Whether gpgsm holds a certificate with a private key for `signer` (an
+/// address or fingerprint). Lists only; nothing is signed and no passphrase
+/// is asked, so a dialog can offer signing only when it can work (#2537).
+pub(crate) fn has_signing_certificate(gpgsm: &Gpgsm, signer: &str) -> bool {
+    gpgsm
+        .command()
+        .args(["--list-secret-keys", "--with-colons", "--", signer])
+        .stdin(Stdio::null())
+        .output()
+        .map(|o| o.status.success() && !o.stdout.is_empty())
+        .unwrap_or(false)
+}
+
 /// Why gpgsm would not sign, from the reason on its `INV_SGNR` line, so
 /// the sender hears what to do rather than gpgsm's last words.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +193,15 @@ fn micalg(sig_created: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_keybox_has_no_signing_certificate() {
+        let home = std::env::temp_dir().join(format!("hylki-empty-gpgsm-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let gpgsm = Gpgsm::at(home.clone());
+        assert!(!has_signing_certificate(&gpgsm, "nobody@example.org"));
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn micalg_follows_the_hash_gpgsm_used() {

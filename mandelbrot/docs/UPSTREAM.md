@@ -48,6 +48,21 @@ Mandelbrot maintains full feature parity with Fractal while developing downstrea
    * GHCR OCI Flatpak packaging (`org.tunaos.mandelbrot.json`).
    * Upstream sync automation script (`build-aux/sync-upstream.sh`).
 
+## Suite Touchpoints
+
+Mandelbrot links the suite's shared `suite-common` crate (`../suite-common`)
+for a few pieces only, chosen for what users see against what they cost a
+sync (#2848). Each is a deliberate edit to a file upstream also changes; when
+a sync conflicts in one, keep the suite's call and take upstream's change
+around it. The suite's first-run welcome and toasts are not adopted yet.
+
+| Touchpoint | Files | What it does |
+| --- | --- | --- |
+| Shared About | `src/application.rs` (`show_about_dialog`) | `suite_common::about::dialog`: name, summary, developer and version from our metainfo, and a filled-in problem report, as in Letters, Tables and Decks. Fractal's credits and our homepage are added on top. |
+| Saved light/dark style | `src/application.rs` (`constructed`), `data/org.tunaos.mandelbrot.gschema.xml.in` (`style` key), `src/session_view/sidebar/mod.blp` (Toggle Dark Mode item) | `suite_common::install_style_action`: `app.toggle-dark-mode`, saved in `style` and restored at startup. |
+| Suite settings schema | `data/org.tunaos.suite.gschema.xml`, `data/meson.build` | Installs `org.tunaos.suite`, a byte-for-byte copy of `flatpak/org.tunaos.suite.gschema.xml` (`tests/test_suite_schema.py`). |
+| Build | `Cargo.toml`, `Cargo.lock`, `deny.toml`, `org.tunaos.mandelbrot.json`, `build-aux/org.tunaos.mandelbrot.Devel.json`, `hooks/checks/src/main.rs` | The path dependency; the Flatpak builds the whole repository from `subdir: mandelbrot` so `../suite-common` exists; `cargo fmt` checks only Mandelbrot's own packages. |
+
 ## Synchronization Process
 
 ### Which upstream branch to take

@@ -1,0 +1,1 @@
+- Render lab: `publisher_pdfs.py --fixtures DIR` now compares an Office-made publisher PDF's text with the fetched document's text and records `text_overlap`/`text_match`, the second part of revision matching (#1534).

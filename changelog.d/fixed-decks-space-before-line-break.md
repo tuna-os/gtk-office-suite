@@ -1,0 +1,1 @@
+- Decks lets a space typed just before a manual line break hang past the box's edge, as Impress does. A label such as "Dayforce TA " followed by a break no longer wraps its last word in a box the words fit; as in Impress, the break then opens an empty line of its own.

@@ -202,6 +202,8 @@ Mandelbrot is packaged as Flatpak application `org.tunaos.mandelbrot`.
   * Releases are triggered by pushing a `mandelbrot-v*` tag (e.g. `mandelbrot-v14.3.0`) to
     tuna-os/gtk-office-suite, or via workflow dispatch on a tag
     (`.github/workflows/publish-mandelbrot.yml` in that repository).
+    `.github/workflows/app-autorelease.yml` does both daily once the version in
+    `mandelbrot/Cargo.toml` is raised and the Mandelbrot workflow passed.
   * Workflow calls `tuna-os/.github/.github/workflows/publish-flatpak.yml`, pinned to a reviewed
     commit.
 

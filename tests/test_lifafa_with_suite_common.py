@@ -32,6 +32,10 @@ class WithSuiteCommonTest(unittest.TestCase):
         for crate in ("suite-common", "suite-common-core"):
             shutil.copytree(ROOT / crate, self.dir / crate, ignore=shutil.ignore_patterns("target"))
         shutil.copytree(ROOT / "flatpak", self.dir / "flatpak")
+        # suite-common's About embeds Mandelbrot's metainfo too (#2848).
+        mandelbrot_metainfo = Path("mandelbrot/data/org.tunaos.mandelbrot.metainfo.xml.in.in")
+        (self.dir / mandelbrot_metainfo.parent).mkdir(parents=True)
+        shutil.copy(ROOT / mandelbrot_metainfo, self.dir / mandelbrot_metainfo)
         self.tree = self.dir / "lifafa"
 
     def run_script(self):

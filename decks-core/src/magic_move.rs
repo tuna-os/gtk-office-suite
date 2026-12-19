@@ -40,7 +40,7 @@ fn kind_key(k: &ShapeKind) -> &str {
         ShapeKind::Ellipse => "ellipse",
         ShapeKind::Triangle => "triangle",
         ShapeKind::Diamond => "diamond",
-        ShapeKind::Other(p) => p,
+        ShapeKind::Other(p) | ShapeKind::Adjusted { prst: p, .. } => p,
         ShapeKind::Freeform(_) => "freeform",
     }
 }

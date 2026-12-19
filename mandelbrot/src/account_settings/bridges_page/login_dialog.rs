@@ -340,6 +340,9 @@ impl BridgeLoginDialog {
     }
 
     /// Add the row of one form field to `group`, and return how to read it.
+    ///
+    /// The bridge names the field, so the row shows the name as it is, not
+    /// read as markup.
     fn add_field(group: &adw::PreferencesGroup, field: &InputField) -> FieldGetter {
         let title = if field.name.is_empty() {
             field.id.clone()
@@ -357,7 +360,11 @@ impl BridgeLoginDialog {
                     field.options.iter().map(|o| o.label.text.clone()).collect();
                 let model =
                     gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
-                let row = adw::ComboRow::builder().title(&title).model(&model).build();
+                let row = adw::ComboRow::builder()
+                    .title(&title)
+                    .use_markup(false)
+                    .model(&model)
+                    .build();
                 if let Some(default) = &field.default_value
                     && let Some(pos) = field.options.iter().position(|o| &o.value == default)
                 {
@@ -373,12 +380,18 @@ impl BridgeLoginDialog {
                 })
             }
             InputFieldType::Password => {
-                let row = adw::PasswordEntryRow::builder().title(&title).build();
+                let row = adw::PasswordEntryRow::builder()
+                    .title(&title)
+                    .use_markup(false)
+                    .build();
                 group.add(&row);
                 Box::new(move || row.text().to_string())
             }
             ref kind => {
-                let row = adw::EntryRow::builder().title(&title).build();
+                let row = adw::EntryRow::builder()
+                    .title(&title)
+                    .use_markup(false)
+                    .build();
                 if let Some(default) = &field.default_value {
                     row.set_text(default);
                 }

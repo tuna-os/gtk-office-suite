@@ -427,48 +427,37 @@ def letters(img):
 
     x = doc()
     x.add_paragraph("Table with cell-level content controls (w:sdt in w:tr):")
-    t = x.add_table(rows=3, cols=1)
-    t.style = "Table Grid"
+    # The real document has a 2-column grid (2990 + 5885 dxa); built with one
+    # gridCol LibreOffice drops the sdt-wrapped cells' text, so write the
+    # table XML directly.
+    def plain_tc(width, text):
+        return (
+            f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>'
+            f'<w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>'
+        )
 
-    # Row 0: Col 0 is standard w:tc, Col 1 is w:sdt wrapping w:tc
-    t.cell(0, 0).paragraphs[0].text = "Date of activity"
-    sdt0 = parse_xml(
-        f'<w:sdt {nsdecls("w")}>'
-        '<w:sdtPr><w:alias w:val="Date of activity"/></w:sdtPr>'
-        '<w:sdtContent>'
-        '<w:tc>'
-        '<w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr>'
-        '<w:p><w:r><w:t>Click or tap to enter a date.</w:t></w:r></w:p>'
-        '</w:tc>'
-        '</w:sdtContent>'
-        '</w:sdt>'
-    )
-    t.rows[0]._tr.append(sdt0)
+    def sdt_tc(alias, text):
+        return (
+            f'<w:sdt><w:sdtPr><w:alias w:val="{alias}"/></w:sdtPr><w:sdtContent>'
+            f'{plain_tc(5885, text)}</w:sdtContent></w:sdt>'
+        )
 
-    # Row 1: Col 0 is standard w:tc, Col 1 is w:sdt wrapping w:tc
-    t.cell(1, 0).paragraphs[0].text = "General Licence"
-    sdt1 = parse_xml(
-        f'<w:sdt {nsdecls("w")}>'
-        '<w:sdtPr><w:alias w:val="General Licence"/></w:sdtPr>'
-        '<w:sdtContent>'
-        '<w:tc>'
-        '<w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr>'
-        '<w:p><w:r><w:t>Choose an item.</w:t></w:r></w:p>'
-        '</w:tc>'
-        '</w:sdtContent>'
-        '</w:sdt>'
+    rows_xml = "".join(
+        f"<w:tr>{plain_tc(2990, left)}{right}</w:tr>"
+        for left, right in [
+            ("Date of activity", sdt_tc("Date of activity", "Click or tap to enter a date.")),
+            ("General Licence", sdt_tc("General Licence", "Choose an item.")),
+            ("Description of activity", plain_tc(5885, "Provision of trade financing and maritime insurance")),
+        ]
     )
-    t.rows[1]._tr.append(sdt1)
-
-    # Row 2: Standard 2-column row to verify following row alignment
-    t.cell(2, 0).paragraphs[0].text = "Description of activity"
-    c2 = parse_xml(
-        f'<w:tc {nsdecls("w")}>'
-        '<w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr>'
-        '<w:p><w:r><w:t>Provision of trade financing and maritime insurance</w:t></w:r></w:p>'
-        '</w:tc>'
+    tbl = parse_xml(
+        f'<w:tbl {nsdecls("w")}>'
+        '<w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="8875" w:type="dxa"/>'
+        '<w:tblLayout w:type="fixed"/></w:tblPr>'
+        '<w:tblGrid><w:gridCol w:w="2990"/><w:gridCol w:w="5885"/></w:tblGrid>'
+        f'{rows_xml}</w:tbl>'
     )
-    t.rows[2]._tr.append(c2)
+    x.element.body.insert(len(x.element.body) - 1, tbl)  # before sectPr
 
     save(
         x,
