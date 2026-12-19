@@ -12,7 +12,9 @@
 # Caches live on the PVC gtk-office-suite-cache: apt archives, rustup and
 # CARGO_HOME, and two cargo target directories. A run takes a free target
 # slot under flock and holds it to the end, so two runs never build into
-# (or run tests out of) the same directory; a third waits for a slot.
+# (or run tests out of) the same directory; a third builds in a private
+# target directory in its pod. Compiled crates come from the shared sccache
+# (WebDAV in namespace build-cache), so a private target is not a cold one.
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
@@ -162,6 +164,16 @@ spec:
                 - {name: CARGO_PROFILE_DEV_DEBUG, value: line-tables-only}
                 - {name: CARGO_PROFILE_TEST_DEBUG, value: line-tables-only}
                 - {name: CARGO_INCREMENTAL, value: "0"}
+                # Shared Rust compile cache (sccache over WebDAV, namespace
+                # build-cache). CARGO_INCREMENTAL stays 0: sccache cannot
+                # cache incremental builds. The binary is pinned below.
+                - {name: SCCACHE_VERSION, value: v0.21.0}
+                - {name: SCCACHE_SHA256, value: 178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80}
+                # Named exactly `sccache`: renamed, it does not recognise itself
+                # when cargo stacks it with clippy-driver, and recurses forever.
+                - {name: RUSTC_WRAPPER, value: $(workspaces.cache.path)/sccache/v0.21.0/sccache}
+                - {name: SCCACHE_WEBDAV_ENDPOINT, value: "http://sccache.build-cache.svc.cluster.local:8080/"}
+                - {name: SCCACHE_WEBDAV_KEY_PREFIX, value: gtk-office-suite}
                 # The container sees every host CPU; build and test with
                 # what its limit gives it.
                 - {name: CARGO_BUILD_JOBS, value: "8"}
@@ -193,29 +205,43 @@ spec:
                   if [ ! -x "$CARGO_HOME/bin/cargo-nextest" ]; then
                     curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "$CARGO_HOME/bin"
                   fi
+                  if [ ! -x "$RUSTC_WRAPPER" ]; then
+                    mkdir -p "$(dirname "$RUSTC_WRAPPER")"
+                    t=$(mktemp -d)
+                    curl -LsSf -o "$t/sccache.tgz" "https://github.com/mozilla/sccache/releases/download/$SCCACHE_VERSION/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl.tar.gz"
+                    echo "$SCCACHE_SHA256  $t/sccache.tgz" | sha256sum -c -
+                    tar xzf "$t/sccache.tgz" -C "$t"
+                    install -m 0755 "$t/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl/sccache" "$RUSTC_WRAPPER.tmp"
+                    mv "$RUSTC_WRAPPER.tmp" "$RUSTC_WRAPPER"
+                    rm -rf "$t"
+                  fi
                 ) 9>"$CACHE/rustup.lock"
                 rustc --version; cargo nextest --version | head -1
 
-                # A target directory of our own for the whole run.
+                # A target directory of our own for the whole run: a warm
+                # slot on the PVC if one is free, else a private one in the
+                # pod (sccache supplies the compiled dependencies), so a busy
+                # day never queues runs behind each other.
                 slot=""
                 for s in 0 1; do
                   exec 8>"$CACHE/target-root-$s.lock"
                   if flock -n 8; then slot=$s; break; fi
                   exec 8>&-
                 done
-                if [ -z "$slot" ]; then
-                  echo "both target slots busy; waiting for slot 0"
-                  exec 8>"$CACHE/target-root-0.lock"; flock 8; slot=0
+                if [ -n "$slot" ]; then
+                  mkdir -p "$CACHE/target-root-$slot"
+                  # Stale artifacts pile up as dependencies move; start the
+                  # slot over rather than let it fill the volume.
+                  if [ "$(du -sm "$CACHE/target-root-$slot" | cut -f1)" -gt 40000 ]; then
+                    echo "target slot $slot is over 40 GB; emptying it"
+                    rm -rf "$CACHE/target-root-$slot"; mkdir -p "$CACHE/target-root-$slot"
+                  fi
+                  ln -sfn "$CACHE/target-root-$slot" target
+                  echo "target slot $slot"
+                else
+                  mkdir -p target
+                  echo "both target slots busy; building in a private target directory"
                 fi
-                mkdir -p "$CACHE/target-root-$slot"
-                ln -sfn "$CACHE/target-root-$slot" target
-                # Stale artifacts pile up as dependencies move; start the slot
-                # over rather than let it fill the volume.
-                if [ "$(du -sm "$CACHE/target-root-$slot" 2>/dev/null | cut -f1)" -gt 40000 ]; then
-                  echo "target slot $slot is over 40 GB; emptying it"
-                  rm -rf "$CACHE/target-root-$slot"; mkdir -p "$CACHE/target-root-$slot"
-                fi
-                echo "target slot $slot"
 
                 # A previous run's reports must not be read as this run's.
                 rm -rf target/nextest/ci target/nextest/collab
@@ -261,4 +287,5 @@ spec:
                 )
                 skip_rc=$?
 
+                "$RUSTC_WRAPPER" --show-stats || true
                 [ "$rc" -eq 0 ] && [ "$skip_rc" -eq 0 ]

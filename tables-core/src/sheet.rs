@@ -1631,6 +1631,11 @@ pub struct SheetModel {
     /// Excel print them (#2922). Export-time only, like `print_area`.
     pub print_title_rows: Option<(usize, usize)>,
     pub print_title_cols: Option<(usize, usize)>,
+    /// Manual row and column page breaks: 0-based indices *before* which a
+    /// new printed page starts (`row_breaks` = xlsx `<rowBreaks>`, ODF
+    /// `fo:break-before`/`after="page"`). Indices `0` are ignored.
+    pub row_breaks: std::collections::BTreeSet<usize>,
+    pub col_breaks: std::collections::BTreeSet<usize>,
     /// Page orientation/size/margins for PDF export (#113).
     pub page_setup: suite_common_core::print::PageSetup,
     /// Print the row and column headings (xlsx `<printOptions
@@ -1678,6 +1683,21 @@ fn shift_set(values: &std::collections::HashSet<usize>, at: usize, delta: isize)
     }).collect()
 }
 
+fn shift_breaks(values: &std::collections::BTreeSet<usize>, at: usize, delta: isize)
+    -> std::collections::BTreeSet<usize>
+{
+    values.iter().filter_map(|&value| {
+        if value < at {
+            Some(value)
+        } else if delta >= 0 {
+            Some(value + delta as usize)
+        } else {
+            let del = delta.unsigned_abs();
+            if value >= at + del { Some(value - del) } else { (at > 0).then_some(at) }
+        }
+    }).collect()
+}
+
 impl SheetModel {
     pub fn new(name: &str, rows: usize, cols: usize, sheet_id: u32) -> Self {
         SheetModel {
@@ -1717,6 +1737,8 @@ impl SheetModel {
             print_area: None,
             print_title_rows: None,
             print_title_cols: None,
+            row_breaks: std::collections::BTreeSet::new(),
+            col_breaks: std::collections::BTreeSet::new(),
             page_setup: suite_common_core::print::PageSetup::default(),
             print_headings: false,
             print_header: String::new(),
@@ -1830,6 +1852,7 @@ impl SheetModel {
         shift(&mut self.selected_row); shift(&mut self.sel_end_row);
         *self.hidden_rows = shift_set(&self.hidden_rows, at, delta);
         *self.hidden_rows_manual = shift_set(&self.hidden_rows_manual, at, delta);
+        self.row_breaks = shift_breaks(&self.row_breaks, at, delta);
         // (row, col, rowspan, colspan): only the anchor row moves. Shifting
         // field 2 as if it were an end row stretched every merge below an
         // inserted row.
@@ -1864,6 +1887,7 @@ impl SheetModel {
         };
         shift(&mut self.selected_col); shift(&mut self.sel_end_col);
         *self.hidden_cols = shift_set(&self.hidden_cols, at, delta);
+        self.col_breaks = shift_breaks(&self.col_breaks, at, delta);
         for range in &mut self.merges { shift(&mut range.1); }
         for rule in &mut self.cond_rules { shift(&mut rule.range.1); shift(&mut rule.range.3); }
         for chart in &mut self.charts {

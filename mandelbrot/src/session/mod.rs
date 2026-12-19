@@ -17,11 +17,6 @@ use tracing::{debug, error};
 pub(crate) mod bridges;
 #[allow(dead_code)]
 mod call;
-// TODO: Compile this outside tests once the sidebar and room actions use the
-// Beeper inbox state (#2626). Until then nothing calls it, and the allow
-// budget does not take new `dead_code` allows.
-#[cfg(test)]
-mod beeper_inbox;
 mod global_account_data;
 mod ignored_users;
 mod lifecycle;
@@ -428,6 +423,15 @@ impl Session {
     /// The Matrix client.
     pub(crate) fn client(&self) -> Client {
         self.imp().client().clone()
+    }
+
+    /// The sliding sync service, if active.
+    pub(crate) fn sync_service(&self) -> Option<Arc<SyncService>> {
+        self.imp()
+            .sync_service
+            .borrow()
+            .as_ref()
+            .map(|wrapper| wrapper.0.clone())
     }
 
     /// The bridges of this session.

@@ -7,14 +7,24 @@
 //! quoting match. Voice input is opt-in and its endpoint loopback-only unless
 //! the user allowed remote ones.
 
-// The window and the notification wiring land separately; the logic is tested first.
+// Inline reply and voice input land separately; their logic is tested first.
 #![allow(dead_code)]
 
-use crate::config::PrivacyFile;
+use crate::config::{AccountConfig, PrivacyFile};
 use crate::models::Message;
 use crate::ui::compose::ComposePrefill;
 
 use super::prefill::reply_prefill;
+
+/// The html of the account's default signature; empty with no config or no
+/// default signature.
+pub(super) fn default_signature_html(cfg: Option<&AccountConfig>) -> String {
+    cfg.and_then(|c| {
+        let (sigs, default) = c.signature_set();
+        default.and_then(|i| sigs.get(i).map(|s| s.html.clone()))
+    })
+    .unwrap_or_default()
+}
 
 /// Where a notification's Reply goes.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -95,6 +105,28 @@ pub(super) fn quick_reply_outgoing(
     out
 }
 
+/// What `QuickReplySend` sends for `text` answering `m`, or `None` for blank
+/// text. `context` is the model's `reply_context` (encryption, decrypted
+/// subject, quoting); `signature` is the account's default one, as stored.
+pub(super) fn quick_reply_send(
+    m: &Message,
+    own: &[String],
+    header: &str,
+    text: &str,
+    context: impl FnOnce(ComposePrefill) -> ComposePrefill,
+    signature: &str,
+    dashes: bool,
+) -> Option<crate::worker::OutgoingMessage> {
+    let prefill = context(quick_reply_prefill(m, own, header, text)?);
+    Some(quick_reply_outgoing(
+        prefill,
+        m.account_id,
+        None,
+        signature,
+        dashes,
+    ))
+}
+
 /// The endpoint voice input is used with, in the OpenAI-compatible
 /// transcription shape. `Err` says why there is none.
 #[derive(Debug, PartialEq, Eq)]
@@ -160,6 +192,107 @@ fn endpoint_is_loopback(url: &str) -> bool {
     crate::worker::tls::is_loopback_host(host)
 }
 
+/// The compact Quick reply window: the quoted sender and subject, a text
+/// field, Send and Open in full composer. `send` and `full` get the typed
+/// text (never empty for `send`) and the window closes after either.
+pub(super) fn present(
+    parent: &impl gtk::prelude::IsA<gtk::Widget>,
+    m: &Message,
+    send: impl Fn(String) + 'static,
+    full: impl Fn(String) + 'static,
+) {
+    use crate::i18n::i18n;
+    use adw::prelude::*;
+
+    let who = if m.from_name.trim().is_empty() {
+        m.from_addr.clone()
+    } else {
+        m.from_name.clone()
+    };
+    let quoted = gtk::Label::builder()
+        .label(format!("{who}\n{}", m.subject))
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["dim-label"])
+        .build();
+    let buffer = gtk::TextBuffer::new(None);
+    let field = gtk::TextView::builder()
+        .buffer(&buffer)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .accepts_tab(false)
+        .top_margin(6)
+        .bottom_margin(6)
+        .left_margin(6)
+        .right_margin(6)
+        .build();
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&field)
+        .min_content_height(96)
+        .css_classes(["card"])
+        .build();
+    let send_btn = gtk::Button::builder()
+        .label(i18n("Send"))
+        .css_classes(["suggested-action"])
+        .sensitive(false)
+        .build();
+    let full_btn = gtk::Button::with_label(&i18n("Open in Full Composer"));
+    let buttons = gtk::Box::builder()
+        .spacing(6)
+        .halign(gtk::Align::End)
+        .build();
+    buttons.append(&full_btn);
+    buttons.append(&send_btn);
+    let body = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    body.append(&quoted);
+    body.append(&scroll);
+    body.append(&buttons);
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+    toolbar.set_content(Some(&body));
+    let dialog = adw::Dialog::builder()
+        .title(i18n("Quick Reply"))
+        .content_width(420)
+        .child(&toolbar)
+        .focus_widget(&field)
+        .build();
+
+    let text_of = {
+        let buffer = buffer.clone();
+        move || {
+            buffer
+                .text(&buffer.start_iter(), &buffer.end_iter(), false)
+                .to_string()
+        }
+    };
+    {
+        let send_btn = send_btn.clone();
+        let text_of = text_of.clone();
+        buffer.connect_changed(move |_| send_btn.set_sensitive(!text_of().trim().is_empty()));
+    }
+    {
+        let (dialog, text_of) = (dialog.clone(), text_of.clone());
+        send_btn.connect_clicked(move |_| {
+            send(text_of());
+            dialog.close();
+        });
+    }
+    {
+        let dialog = dialog.clone();
+        full_btn.connect_clicked(move |_| {
+            full(text_of());
+            dialog.close();
+        });
+    }
+    dialog.present(Some(parent));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,6 +305,19 @@ mod tests {
             voice_allow_remote: remote,
             ..PrivacyFile::default()
         }
+    }
+
+    #[test]
+    fn default_signature_html_is_empty_without_a_config() {
+        assert_eq!(default_signature_html(None), "");
+    }
+
+    #[test]
+    fn default_signature_html_is_the_default_signatures() {
+        let mut cfg = crate::config::blank_account();
+        assert_eq!(default_signature_html(Some(&cfg)), "");
+        cfg.signature = Some("<p>Ada</p>".into());
+        assert_eq!(default_signature_html(Some(&cfg)), "<p>Ada</p>");
     }
 
     #[test]
@@ -235,6 +381,21 @@ mod tests {
         p.encrypt = true;
         let out = quick_reply_outgoing(p, 1, None, "", false);
         assert!(out.encrypt && out.sign);
+    }
+
+    #[test]
+    fn quick_reply_send_builds_the_threaded_message_and_drops_blank_text() {
+        let mut m = msg(1, 1, 7);
+        m.account_id = 4;
+        m.message_id = "b@x".into();
+        m.from_addr = "ada@example.com".into();
+        m.subject = "Plans".into();
+        let out = quick_reply_send(&m, &[], "", "Yes", |p| p, "Grace", false).unwrap();
+        assert_eq!(out.from_account_id, 4);
+        assert_eq!(out.to, "ada@example.com");
+        assert_eq!(out.in_reply_to, "b@x");
+        assert!(out.html.contains("Yes") && out.html.contains("Grace"));
+        assert!(quick_reply_send(&m, &[], "", " \n ", |p| p, "Grace", false).is_none());
     }
 
     #[test]

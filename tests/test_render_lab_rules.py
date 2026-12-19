@@ -119,6 +119,93 @@ class BlankRulesTest(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class InvertDarkFillTest(unittest.TestCase):
+    """White/light text on a dark fill inverts to black-on-white before
+    blank_rules runs so rescue_unread can read dark-banded headings (#1345)."""
+
+    def setUp(self):
+        import compare
+
+        self.compare = compare
+
+    def test_white_on_dark_teal_lifts_fill_to_white_and_text_to_black(self):
+        # #074F69 luma is ~60; white text is 255; a 2pt black border is 0.
+        g = np.full((24, 60), 60, dtype=np.uint8)
+        g[0:2, :] = 0
+        g[8:16, 15:45] = 255
+        inv = self.compare.invert_dark_fill(Image.fromarray(g))
+        self.assertIsNotNone(inv)
+        arr = np.asarray(inv)
+        self.assertEqual(int(arr[5, 5]), 255)
+        self.assertEqual(int(arr[0, 5]), 255)
+        self.assertEqual(int(arr[10, 20]), 0)
+        # blank_rules must preserve the inverted glyph strokes.
+        blanked = np.asarray(self.compare.blank_rules(inv))
+        self.assertTrue((blanked[8:16, 15:45] == 0).all())
+
+    def test_light_background_is_not_inverted(self):
+        g = np.full((24, 60), 255, dtype=np.uint8)
+        g[8:16, 15:45] = 0
+        self.assertIsNone(self.compare.invert_dark_fill(Image.fromarray(g)))
+
+    def test_solid_dark_crop_without_light_text_is_not_inverted(self):
+        g = np.full((24, 60), 20, dtype=np.uint8)
+        self.assertIsNone(self.compare.invert_dark_fill(Image.fromarray(g)))
+
+    def test_rescue_unread_falls_back_to_inverted_dark_fill(self):
+        from unittest import mock
+
+        import compare_ocr
+
+        ref = np.full((30, 80), 60, dtype=np.uint8)
+        ref[8:18, 12:60] = 255
+        ours = ref.copy()
+
+        def fake_ocr(grey):
+            arr = np.asarray(grey)
+            # Only the inverted, normalized crop (white background, black text) reads cleanly.
+            if arr[2, 2] >= 245 and arr[12, 30] <= 10:
+                return "actions"
+            return ""
+
+        with mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr):
+            res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
+        self.assertEqual(res, "actions")
+
+    def test_rescue_unread_prefers_normal_crop_before_inverting(self):
+        from unittest import mock
+
+        import compare_ocr
+
+        ref = np.full((30, 80), 60, dtype=np.uint8)
+        ref[8:18, 12:60] = 255
+        ours = ref.copy()
+        calls = []
+
+        def fake_ocr(grey):
+            calls.append(int(np.asarray(grey)[2, 2]))
+            return "actions"
+
+        with mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr):
+            res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
+        self.assertEqual(res, "actions")
+        self.assertEqual(len(calls), 2)
+
+    def test_rescue_unread_requires_both_sides_dark_filled(self):
+        from unittest import mock
+
+        import compare_ocr
+
+        ref = np.full((30, 80), 60, dtype=np.uint8)
+        ref[8:18, 12:60] = 255
+        ours = np.full((30, 80), 255, dtype=np.uint8)
+
+        with mock.patch.object(compare_ocr, "ocr_crop_text", return_value=""):
+            res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
+        self.assertIsNone(res)
+
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class UnionWordsTest(unittest.TestCase):
     """union_words (tools/render-lab/compare.py): a second OCR scale may
     only add reads, never take them."""

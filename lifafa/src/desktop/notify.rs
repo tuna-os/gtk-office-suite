@@ -199,6 +199,13 @@ fn mail_id(account_id: u32) -> String {
     format!("hylki-mail-{account_id}")
 }
 
+/// The freedesktop notification category of a new-mail toast, the hint
+/// shells that stack notifications use to group mail together (#3041). An
+/// invitation is still mail that arrived.
+fn mail_category() -> &'static str {
+    "email.arrived"
+}
+
 /// What a new-mail notification is about: the newest message, and how many
 /// came with it.
 #[derive(Clone, Debug)]
@@ -335,6 +342,34 @@ pub(crate) fn invite_wanted(account_id: u32) -> Option<(u32, u32)> {
     })
 }
 
+/// The plain fields of a new-mail notification, kept apart from
+/// `gio::Notification` (which has no getters) so a test can check them.
+struct MailFields {
+    title: String,
+    body: String,
+    category: &'static str,
+}
+
+impl MailFields {
+    fn new(title: String, body: String) -> Self {
+        Self {
+            title,
+            body,
+            category: mail_category(),
+        }
+    }
+
+    fn build(&self) -> gio::Notification {
+        let n = gio::Notification::new(&self.title);
+        if !self.body.is_empty() {
+            n.set_body(Some(&self.body));
+        }
+        n.set_priority(gio::NotificationPriority::Normal);
+        n.set_category(Some(self.category));
+        n
+    }
+}
+
 fn post_mail(notice: MailNotice, with_sound: bool) {
     let MailNotice {
         account_id,
@@ -372,11 +407,7 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
             format!("{line}\n{body}")
         };
     }
-    let n = gio::Notification::new(&title);
-    if !body.is_empty() {
-        n.set_body(Some(&body));
-    }
-    n.set_priority(gio::NotificationPriority::Normal);
+    let n = MailFields::new(title, body).build();
     let target = (account_id, folder_id, message_id).to_variant();
     n.set_default_action_and_target_value(&format!("app.{OPEN_MESSAGE_ACTION}"), Some(&target));
     let mut room = crate::config::NotificationButtons::MAX;
@@ -705,6 +736,12 @@ fn send(id: &str, notification: &gio::Notification) {
 mod tests {
     use super::{compose_new_mail, copy_code_button, invite_answerable, summary_body};
     use crate::models::{Invite, InvitePerson};
+
+    #[test]
+    fn new_mail_carries_the_arrived_category() {
+        let f = super::MailFields::new("Ann".into(), String::new());
+        assert_eq!(f.category, "email.arrived");
+    }
 
     #[test]
     fn copy_code_yields_to_invite_answers() {

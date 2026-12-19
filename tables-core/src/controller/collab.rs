@@ -167,6 +167,8 @@ fn encode_props(s: &SheetModel) -> Vec<(&'static str, String)> {
         ("p.print_area", json(&s.print_area)),
         ("p.print_title_rows", json(&s.print_title_rows)),
         ("p.print_title_cols", json(&s.print_title_cols)),
+        ("p.row_breaks", json(&s.row_breaks)),
+        ("p.col_breaks", json(&s.col_breaks)),
         ("p.page_setup", json(&s.page_setup)),
     ]
 }
@@ -200,6 +202,8 @@ fn decode_prop(s: &mut SheetModel, key: &str, text: &str) {
         "p.print_area" => set(&mut s.print_area, text),
         "p.print_title_rows" => set(&mut s.print_title_rows, text),
         "p.print_title_cols" => set(&mut s.print_title_cols, text),
+        "p.row_breaks" => set(&mut s.row_breaks, text),
+        "p.col_breaks" => set(&mut s.col_breaks, text),
         "p.page_setup" => set(&mut s.page_setup, text),
         _ => {}
     }
