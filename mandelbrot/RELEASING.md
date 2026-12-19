@@ -57,8 +57,9 @@ Mandelbrot journeys yet.
 * Check that `main` is green in the suite's
   [Mandelbrot workflow](https://github.com/tuna-os/gtk-office-suite/actions/workflows/mandelbrot.yml):
   the MatrixRTC engine's Clippy and tests (the `matrixrtc/` suite ported from matrix-js-sdk,
-  including the Element Call scenarios) and the Flatpak build. A build-only manual run of
-  `publish-mandelbrot.yml` (with `publish` off) checks the release build of both architectures.
+  including the Element Call scenarios) and the Flatpak build. A read-only manual run of
+  `mandelbrot.yml` checks the Flatpak build of both architectures; `publish-mandelbrot.yml` runs
+  only on `mandelbrot-v*` tags.
 * For releases that change calling, also run the live-stack MatrixRTC harness locally as
   described in `tests/e2e/README.md`. Its workflow was not imported into the suite; its state was
   tracked in [tuna-os/mandelbrot#66](https://github.com/tuna-os/mandelbrot/issues/66). Record in
@@ -131,8 +132,9 @@ Mandelbrot journeys yet.
   tag and publishes it as `latest`, which rolls users back.
 
 * **A release is broken and users must go back**: publishing is what moves `latest`, so roll back
-  by publishing a known-good build — run **Actions → Publish Mandelbrot → Run workflow** on the
-  last good tag, with `publish` ticked. That rebuilds the tag and points `latest` at it. Then
+  by publishing a known-good build — re-run the original tag-push run of **Publish Mandelbrot**
+  for the last good tag (**Actions →** that run **→ Re-run all jobs**). That rebuilds the tag and
+  points `latest` at it. Then
   mark the broken GitHub Release as a pre-release (or delete it) and fix forward with a new tag.
   Never move or re-push an existing tag.
 
