@@ -113,6 +113,30 @@ class Board(unittest.TestCase):
         self.assertIn(pixel_board.MARK.format("fixtures"), text)
         self.assertEqual(json.loads(pixel_board.SCORES.search(text).group(1)), {"letters/x": 0.25})
 
+    def publish(self, scores):
+        import argparse
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d:
+            b, s = os.path.join(d, "b.md"), os.path.join(d, "s.json")
+            open(b, "w").write("| table |")
+            open(s, "w").write(json.dumps(scores))
+            a = argparse.Namespace(board=b, scores=s, key="fixtures", title="t", run_url=None)
+            with mock.patch.object(pixel_board, "find", return_value=(7, "old")) as find, \
+                    mock.patch.object(pixel_board, "gh", return_value="") as gh, \
+                    mock.patch.object(pixel_board.subprocess, "run") as run:
+                pixel_board.publish(a, [])
+        return find, gh, run
+
+    def test_an_empty_run_keeps_the_last_board(self):
+        find, gh, run = self.publish({})
+        gh.assert_not_called()
+        run.assert_not_called()
+
+    def test_a_scored_run_still_edits_the_board(self):
+        find, gh, run = self.publish({"letters/x": 0.25})
+        self.assertEqual(gh.call_args[0][:3], ("issue", "edit", "7"))
+
 
 if __name__ == "__main__":
     unittest.main()
