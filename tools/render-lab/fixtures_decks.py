@@ -964,17 +964,26 @@ def decks(img):
         r.font.size, r.font.bold, r.font.name = Pt(size), bold, "Arial"
     save(p, "autofit-stakeholders", "A body of 26 and 22 pt paragraphs with 6 pt spacing, stored at 92.5% with lines 20% closer, is drawn at 22/19 pt with lines 10% closer, as LibreOffice draws it; every line is readable")
 
-    # Slide 6 of the real deck in #1406: the title "AI Virtual Assistant Data
-    # Sources and Governance". It inherits the layout's 828 x 61 pt box, 40 pt
-    # bold Arial in 22C2F3, and the master's centred anchor, 90% line spacing
-    # and default insets, with a bare normAutofit. LibreOffice shrinks the
-    # 40 pt text to about 34 pt, which fits on one line, and draws it whole.
-    # This standalone box does not reproduce the lost line from #1406 (decks
-    # already matches here); it pins the shrunk-title geometry only.
+    # Reduced from slide 6 of the real deck in #1406: the title "Virtual
+    # Assistant \u2013 Data sources and governance". Inherited properties: a
+    # type=title placeholder with a bare normAutofit, word wrap on, anchor
+    # middle, default insets, 90% line spacing, a 40 pt bold Arial run in
+    # 22C2F3, in a 828 x 61.1 pt box at (66, 73.3) pt. Layout 2 draws a navy
+    # banner (Rectangle 8, 16283E, 960 x 137 pt) behind it; the banner's
+    # decorative picture at the right (Picture 11) is added to the slide
+    # right after the layout rectangle, as a layout picture relationship is
+    # awkward to build here.
     from pptx.enum.text import MSO_ANCHOR
     p = deck()
-    s = p.slides.add_slide(p.slide_layouts[6])
-    tf = s.shapes.add_textbox(Pt(66), Pt(73.3), Pt(828), Pt(61.1)).text_frame
+    layout = p.slide_layouts[6]
+    ns = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+    layout.shapes._spTree.append(etree.fromstring(
+        f"""<p:sp {ns}><p:nvSpPr><p:cNvPr id="92" name="Rectangle 8"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="1741179"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        <a:solidFill><a:srgbClr val="16283E"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"""))
+    s = p.slides.add_slide(layout)
+    s.shapes.add_picture(img, Emu(8356434), Emu(9244), Emu(3824680), Emu(1741179))
+    tf = s.shapes.add_textbox(Emu(838200), Emu(931195), Emu(10515600), Emu(775698)).text_frame
     tf.word_wrap = True
     tf.vertical_anchor = MSO_ANCHOR.MIDDLE
     body = tf._txBody.bodyPr
@@ -984,10 +993,10 @@ def decks(img):
     para = tf.paragraphs[0]
     etree.SubElement(etree.SubElement(para._p.get_or_add_pPr(), qn("a:lnSpc")), qn("a:spcPct")).set("val", "90000")
     r = para.add_run()
-    r.text = "AI Virtual Assistant Data Sources and Governance"
+    r.text = "Virtual Assistant \u2013 Data sources and governance"
     r.font.size, r.font.bold, r.font.name = Pt(40), True, "Arial"
     r.font.color.rgb = RGBColor(0x22, 0xC2, 0xF3)
-    save(p, "title-data-sources", "A 40 pt bold title in a 61 pt autofit box is shrunk by LibreOffice to about 34 pt and drawn whole on one line; the line is readable")
+    save(p, "title-data-sources", "LibreOffice draws the light-blue title whole and readable over the navy banner, with the picture at the right")
 
     from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
     p = deck()
