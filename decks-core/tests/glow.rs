@@ -28,7 +28,7 @@ fn deck() -> Deck {
             fill_alpha: None,
             fill: Some(navy),
             gradient: None,
-            stroke: Some(Stroke { color: navy, width: 1.0 }),
+            stroke: Some(Stroke { color: navy, width: 1.0, dash: Default::default() }),
             fill_src: None,
             stroke_src: None,
         },

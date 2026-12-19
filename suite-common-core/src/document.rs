@@ -61,6 +61,10 @@ pub struct RunStyle {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub small_caps: bool,
     pub underline: bool,
+    /// Drawn without the underline a link would otherwise take: the run
+    /// says it has none (DrawingML `u="none"`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_underline: bool,
     pub strikethrough: bool,
     pub highlight: bool,
     /// Inline code (monospace).

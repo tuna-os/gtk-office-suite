@@ -1,0 +1,291 @@
+# Pipelines-as-Code: ci.yml's `test` job (clippy, nextest under Xvfb,
+# doctests, the collab-feature lanes, the capability ledger and the skip
+# report), run on the tuna-os k3s cluster (namespace pac-tuna-os) instead of
+# a GitHub-hosted runner. It reports as the check
+# "Pipelines as Code CI / gtk-office-suite-test".
+#
+# Same environment as the hosted job: Ubuntu 24.04 (GTK 4.14, libadwaita
+# 1.5), Rust stable, cargo-nextest, Xvfb via scripts/with-display.sh. Same
+# scope rule: scripts/ci_scope.py decides from the pull request's diff
+# against its merge base whether the heavy lanes have anything to judge.
+#
+# Caches live on the PVC gtk-office-suite-cache: apt archives, rustup and
+# CARGO_HOME, and two cargo target directories. A run takes a free target
+# slot under flock and holds it to the end, so two runs never build into
+# (or run tests out of) the same directory; a third builds in a private
+# target directory in its pod. Compiled crates come from the shared sccache
+# (WebDAV in namespace build-cache), so a private target is not a cold one.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: gtk-office-suite-test
+  annotations:
+    pipelinesascode.tekton.dev/on-event: "[pull_request]"
+    pipelinesascode.tekton.dev/on-target-branch: "[main]"
+    pipelinesascode.tekton.dev/cancel-in-progress: "true"
+    pipelinesascode.tekton.dev/max-keep-runs: "5"
+spec:
+  params:
+    - {name: repo_url, value: "{{ repo_url }}"}
+    - {name: revision, value: "{{ revision }}"}
+    - {name: event_type, value: "{{ event_type }}"}
+    - {name: target_branch, value: "{{ target_branch }}"}
+  taskRunTemplate:
+    serviceAccountName: pac-runner
+  timeouts:
+    pipeline: 75m
+  workspaces:
+    - name: source
+      emptyDir: {}
+    - name: cache
+      persistentVolumeClaim: {claimName: gtk-office-suite-cache}
+  pipelineSpec:
+    params:
+      - {name: repo_url}
+      - {name: revision}
+      - {name: event_type}
+      - {name: target_branch}
+    workspaces:
+      - {name: source}
+      - {name: cache}
+    tasks:
+      # Which heavy lanes does the change reach? (ci.yml's `scope` step) A
+      # small pod of its own, so a pull request the workspace lanes have
+      # nothing to judge for (prose, Lifafa, Mandelbrot, another workflow)
+      # passes without waiting for the build pod's share of the quota.
+      - name: scope
+        workspaces:
+          - {name: source, workspace: source}
+        params:
+          - {name: repo_url, value: $(params.repo_url)}
+          - {name: revision, value: $(params.revision)}
+          - {name: event_type, value: $(params.event_type)}
+          - {name: target_branch, value: $(params.target_branch)}
+        taskSpec:
+          params:
+            - {name: repo_url}
+            - {name: revision}
+            - {name: event_type}
+            - {name: target_branch}
+          workspaces:
+            - {name: source}
+          results:
+            - {name: heavy, description: "true when the workspace lanes have work"}
+          steps:
+            # The revision, plus enough of the base branch to find the merge
+            # base: what the pull request changes is the diff from there,
+            # which is what the hosted job's merge commit diff amounts to.
+            - name: scope
+              image: mirror.gcr.io/library/buildpack-deps:noble
+              workingDir: $(workspaces.source.path)
+              computeResources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: "1", memory: 1Gi}
+              env:
+                - {name: REPO, value: $(params.repo_url)}
+                - {name: REV, value: $(params.revision)}
+                - {name: EVENT, value: $(params.event_type)}
+                - {name: BASE, value: $(params.target_branch)}
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                git config --global --add safe.directory "$PWD"
+                git init -q .
+                git remote add origin "$REPO"
+                git fetch -q --depth 50 origin "$REV"
+                git checkout -q FETCH_HEAD
+                git log -1 --oneline
+                if [ "$EVENT" = pull_request ]; then
+                  git fetch -q --depth 50 origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+                  for deepen in 200 1000 5000; do
+                    git merge-base HEAD "origin/$BASE" >/dev/null 2>&1 && break
+                    git fetch -q --deepen "$deepen" origin "$REV" "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+                  done
+                  mb=$(git merge-base HEAD "origin/$BASE")
+                  git diff --no-renames --name-only "$mb" HEAD > /tmp/changed.txt
+                  echo "pull request changes $(wc -l < /tmp/changed.txt) file(s) since $mb"
+                  scope=$(python3 scripts/ci_scope.py --changed /tmp/changed.txt)
+                else
+                  scope=$(python3 scripts/ci_scope.py --all)
+                fi
+                echo "$scope"
+                if grep -qx 'heavy=false' <<<"$scope"; then
+                  echo "Nothing this pull request changes reaches the workspace, so clippy, nextest and the Flatpak builds were not run: they would give main's result (scripts/ci_scope.py)."
+                  printf false > "$(results.heavy.path)"
+                else
+                  printf true > "$(results.heavy.path)"
+                fi
+
+      - name: test
+        when:
+          - {input: $(tasks.scope.results.heavy), operator: in, values: ["true"]}
+        workspaces:
+          - {name: source, workspace: source}
+          - {name: cache, workspace: cache}
+        params:
+          - {name: repo_url, value: $(params.repo_url)}
+          - {name: revision, value: $(params.revision)}
+        taskSpec:
+          params:
+            - {name: repo_url}
+            - {name: revision}
+          workspaces:
+            - {name: source}
+            - {name: cache}
+          stepTemplate:
+            workingDir: $(workspaces.source.path)
+            computeResources:
+              requests: {cpu: 100m, memory: 256Mi}
+              limits: {cpu: "1", memory: 1Gi}
+            env:
+              - {name: REPO, value: $(params.repo_url)}
+              - {name: REV, value: $(params.revision)}
+              - {name: CACHE, value: $(workspaces.cache.path)}
+          steps:
+            - name: clone
+              image: mirror.gcr.io/library/buildpack-deps:noble-scm
+              script: |
+                set -eu
+                git config --global --add safe.directory "$PWD"
+                git init -q .
+                git fetch -q --depth 1 "$REPO" "$REV"
+                git checkout -q FETCH_HEAD
+                git log -1 --oneline
+            - name: test
+              image: mirror.gcr.io/library/buildpack-deps:noble
+              computeResources:
+                requests: {cpu: "2", memory: 4Gi}
+                limits: {cpu: "8", memory: 16Gi}
+              env:
+                - {name: DEBIAN_FRONTEND, value: noninteractive}
+                - {name: RUSTUP_HOME, value: $(workspaces.cache.path)/rustup}
+                - {name: CARGO_HOME, value: $(workspaces.cache.path)/cargo}
+                - {name: CARGO_TERM_COLOR, value: always}
+                - {name: CARGO_PROFILE_DEV_DEBUG, value: line-tables-only}
+                - {name: CARGO_PROFILE_TEST_DEBUG, value: line-tables-only}
+                - {name: CARGO_INCREMENTAL, value: "0"}
+                # Shared Rust compile cache (sccache over WebDAV, namespace
+                # build-cache). CARGO_INCREMENTAL stays 0: sccache cannot
+                # cache incremental builds. The binary is pinned below.
+                - {name: SCCACHE_VERSION, value: v0.21.0}
+                - {name: SCCACHE_SHA256, value: 178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80}
+                # Named exactly `sccache`: renamed, it does not recognise itself
+                # when cargo stacks it with clippy-driver, and recurses forever.
+                - {name: RUSTC_WRAPPER, value: $(workspaces.cache.path)/sccache/v0.21.0/sccache}
+                - {name: SCCACHE_WEBDAV_ENDPOINT, value: "http://sccache.build-cache.svc.cluster.local:8080/"}
+                - {name: SCCACHE_WEBDAV_KEY_PREFIX, value: gtk-office-suite}
+                # The container sees every host CPU; build and test with
+                # what its limit gives it.
+                - {name: CARGO_BUILD_JOBS, value: "8"}
+                - {name: NEXTEST_TEST_THREADS, value: "8"}
+                - {name: GITHUB_SHA, value: $(params.revision)}
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                export PATH="$CARGO_HOME/bin:$PATH"
+
+                echo "==> GTK4 + libadwaita dev libraries and Xvfb"
+                mkdir -p "$CACHE/apt/archives/partial"
+                (
+                  flock 9
+                  apt-get -qq update
+                  apt-get -o Dir::Cache::Archives="$CACHE/apt/archives" install -y -qq --no-install-recommends \
+                    libgtk-4-dev libadwaita-1-dev xvfb xauth poppler-utils python3 \
+                    fonts-dejavu-core fonts-liberation2 >/dev/null
+                ) 9>"$CACHE/apt.lock"
+
+                echo "==> Rust stable and cargo-nextest"
+                (
+                  flock 9
+                  if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+                    curl -sSf https://sh.rustup.rs | sh -s -- -y -q --no-modify-path --profile minimal --default-toolchain none
+                  fi
+                  rustup toolchain install stable --profile minimal -c clippy >/dev/null
+                  rustup default stable >/dev/null
+                  if [ ! -x "$CARGO_HOME/bin/cargo-nextest" ]; then
+                    curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "$CARGO_HOME/bin"
+                  fi
+                  if [ ! -x "$RUSTC_WRAPPER" ]; then
+                    mkdir -p "$(dirname "$RUSTC_WRAPPER")"
+                    t=$(mktemp -d)
+                    curl -LsSf -o "$t/sccache.tgz" "https://github.com/mozilla/sccache/releases/download/$SCCACHE_VERSION/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl.tar.gz"
+                    echo "$SCCACHE_SHA256  $t/sccache.tgz" | sha256sum -c -
+                    tar xzf "$t/sccache.tgz" -C "$t"
+                    install -m 0755 "$t/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl/sccache" "$RUSTC_WRAPPER.tmp"
+                    mv "$RUSTC_WRAPPER.tmp" "$RUSTC_WRAPPER"
+                    rm -rf "$t"
+                  fi
+                ) 9>"$CACHE/rustup.lock"
+                rustc --version; cargo nextest --version | head -1
+
+                # A target directory of our own for the whole run: a warm
+                # slot on the PVC if one is free, else a private one in the
+                # pod (sccache supplies the compiled dependencies), so a busy
+                # day never queues runs behind each other.
+                slot=""
+                for s in 0 1; do
+                  exec 8>"$CACHE/target-root-$s.lock"
+                  if flock -n 8; then slot=$s; break; fi
+                  exec 8>&-
+                done
+                if [ -n "$slot" ]; then
+                  mkdir -p "$CACHE/target-root-$slot"
+                  # Stale artifacts pile up as dependencies move; start the
+                  # slot over rather than let it fill the volume.
+                  if [ "$(du -sm "$CACHE/target-root-$slot" | cut -f1)" -gt 40000 ]; then
+                    echo "target slot $slot is over 40 GB; emptying it"
+                    rm -rf "$CACHE/target-root-$slot"; mkdir -p "$CACHE/target-root-$slot"
+                  fi
+                  ln -sfn "$CACHE/target-root-$slot" target
+                  echo "target slot $slot"
+                else
+                  mkdir -p target
+                  echo "both target slots busy; building in a private target directory"
+                fi
+
+                # A previous run's reports must not be read as this run's.
+                rm -rf target/nextest/ci target/nextest/collab
+
+                # `set -e` does not apply inside a subshell whose status is
+                # tested (`( ... ) || rc=$?`), so take the status afterwards.
+                set +e
+                (
+                  set -euxo pipefail
+                  cargo clippy --workspace --all-targets -- -D warnings
+                  scripts/with-display.sh cargo nextest run --workspace --profile ci
+                  scripts/with-display.sh cargo test --doc --workspace
+                  cargo clippy -p tables-core --features collab --all-targets -- -D warnings
+                  cargo clippy -p decks-core --features collab --all-targets -- -D warnings
+                  cargo nextest run -p tables-core -p decks-core \
+                    --features tables-core/collab,decks-core/collab \
+                    --profile collab -E 'test(collab)' --success-output final
+                  python3 conformance/collect_test_inventory.py \
+                    --junit "=target/nextest/ci/junit.xml" --junit "=target/nextest/collab/junit.xml" \
+                    --revision "$GITHUB_SHA" \
+                    --out rust-inventory.json --results-out rust-results.json
+                  python3 conformance/validate_capabilities.py \
+                    --lanes conformance/lanes.json --lane test \
+                    --collected rust-inventory.json --results rust-results.json \
+                    --candidate "$GITHUB_SHA" --release-critical
+                )
+                rc=$?
+
+                # Collect skip reasons: runs whether or not the above passed.
+                (
+                  set -euo pipefail
+                  cargo nextest list --workspace --run-ignored all \
+                    --message-format json > nextest-list.json
+                  args=(--nextest-list nextest-list.json --out skip-reasons.json)
+                  if [ -f target/nextest/ci/junit.xml ]; then
+                    args+=(--junit target/nextest/ci/junit.xml)
+                  else
+                    echo "No JUnit report: the run did not reach the tests, so"
+                    echo "runtime skips are absent from this report. Ignored"
+                    echo "tests below come from the listing and are still checked."
+                  fi
+                  python3 conformance/collect_skip_reasons.py "${args[@]}"
+                )
+                skip_rc=$?
+
+                "$RUSTC_WRAPPER" --show-stats || true
+                [ "$rc" -eq 0 ] && [ "$skip_rc" -eq 0 ]

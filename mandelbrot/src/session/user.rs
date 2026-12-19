@@ -4,6 +4,7 @@ use matrix_sdk::encryption::identities::UserIdentity;
 use ruma::{
     MatrixToUri, OwnedMxcUri, OwnedUserId,
     api::client::profile::{AvatarUrl, DisplayName},
+    profile::StaticProfileField,
 };
 use tracing::{debug, error};
 
@@ -59,6 +60,10 @@ mod imp {
         /// Whether this user is currently ignored.
         #[property(get)]
         is_ignored: Cell<bool>,
+        /// Whether this user's profile marks it as a bridge bot
+        /// (`com.beeper.bridge.is_bridge_bot`).
+        #[property(get)]
+        is_bridge_bot: Cell<bool>,
         ignored_handler: RefCell<Option<glib::SignalHandlerId>>,
         /// How the remote network identifies this user, if they are a user of
         /// a room's bridge and their profile says so
@@ -184,6 +189,16 @@ mod imp {
 
             self.has_display_name.set(has_display_name);
             self.obj().notify_has_display_name();
+        }
+
+        /// Set whether this user's profile marks it as a bridge bot.
+        pub(super) fn set_is_bridge_bot(&self, is_bridge_bot: bool) {
+            if self.is_bridge_bot.get() == is_bridge_bot {
+                return;
+            }
+
+            self.is_bridge_bot.set(is_bridge_bot);
+            self.obj().notify_is_bridge_bot();
         }
 
         /// Get the local cryptographic identity (aka cross-signing identity) of
@@ -463,11 +478,42 @@ pub trait UserExt: IsA<User> {
                     }
                 }
 
+                if let Ok(Some(is_bridge_bot)) = response.get_static::<IsBridgeBotProfileField>() {
+                    user.imp().set_is_bridge_bot(is_bridge_bot);
+                }
+
                 Ok(())
             }
             Err(error) => {
                 error!(%user_id, "Could not load user profile: {error}");
                 Err(())
+            }
+        }
+    }
+
+    /// Load only the bridge bot flag of the user profile from the homeserver.
+    ///
+    /// Unlike `load_profile`, this leaves the display name and avatar alone, so
+    /// it is safe for room members, whose name can differ per room.
+    async fn load_bridge_bot_flag(&self) {
+        let user_id = self.user_id().clone();
+        let client = self.session().client();
+        let user_id_clone = user_id.clone();
+        let handle =
+            spawn_tokio!(
+                async move { client.account().fetch_user_profile_of(&user_id_clone).await }
+            );
+
+        match handle.await.expect("task was not aborted") {
+            Ok(response) => {
+                if let Ok(Some(is_bridge_bot)) = response.get_static::<IsBridgeBotProfileField>() {
+                    self.upcast_ref::<User>()
+                        .imp()
+                        .set_is_bridge_bot(is_bridge_bot);
+                }
+            }
+            Err(error) => {
+                error!(%user_id, "Could not load user profile: {error}");
             }
         }
     }
@@ -501,4 +547,12 @@ where
     fn instance_init(instance: &mut glib::subclass::InitializingObject<T>) {
         <glib::Object as IsSubclassable<T>>::instance_init(instance);
     }
+}
+
+/// The MSC4133 profile field marking a bridge bot user.
+struct IsBridgeBotProfileField;
+
+impl StaticProfileField for IsBridgeBotProfileField {
+    type Value = bool;
+    const NAME: &'static str = "com.beeper.bridge.is_bridge_bot";
 }

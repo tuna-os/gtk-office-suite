@@ -237,6 +237,40 @@ def window_to_page(ref, ours, scale):
     return ref, window, k
 
 
+# A printed page's header and footer sit in its top and bottom margins, and
+# the editor's grid never shows them (#1335: "Page 1 of 87" and the date).
+# Ink in the outer FURNITURE_BAND px (96 dpi) that a clear gap of
+# FURNITURE_GAP px separates from the rest of the page's ink is whitened.
+FURNITURE_BAND = 60
+FURNITURE_GAP = 12
+
+
+def strip_page_furniture(img):
+    """`img` (a printed Tables page) with its header and footer ink erased."""
+    mask = ink_mask(np.asarray(img))
+    rows = np.flatnonzero(mask.any(axis=1))
+    if len(rows) < 2:
+        return img
+    h = mask.shape[0]
+    lo, hi = 0, h
+    body = rows[rows < h - FURNITURE_BAND]
+    foot = rows[rows >= h - FURNITURE_BAND]
+    if len(body) and len(foot) and foot[0] - body[-1] > FURNITURE_GAP:
+        hi = h - FURNITURE_BAND
+    body = rows[rows >= FURNITURE_BAND]
+    head = rows[rows < FURNITURE_BAND]
+    if len(body) and len(head) and body[0] - head[-1] > FURNITURE_GAP:
+        lo = FURNITURE_BAND
+    if (lo, hi) == (0, h):
+        return img
+    out = img.copy()
+    if hi < h:
+        out.paste((255, 255, 255), (0, hi, img.width, h))
+    if lo:
+        out.paste((255, 255, 255), (0, 0, img.width, lo))
+    return out
+
+
 def align(app, lo_path, ours_path, page_window=False):
     """Put both renderings in one coordinate space; returns (ref, ours,
     scale) where scale is our size / LibreOffice's for the same content
@@ -257,6 +291,7 @@ def align(app, lo_path, ours_path, page_window=False):
     ref_raw = load(lo_path)
     if app != "tables":
         return ref_raw, load(ours_path, ref_raw.size), None
+    ref_raw = strip_page_furniture(ref_raw)
     ys_r, xs_r = np.nonzero(ink_mask(np.asarray(ref_raw)))
     ref = ref_raw.crop((xs_r.min(), ys_r.min(), xs_r.max() + 1, ys_r.max() + 1)) if len(xs_r) else ref_raw
     ours = load(ours_path)
@@ -352,6 +387,9 @@ def trim_to_page_rows(ref, ours, scale):
     return ours.crop((0, 0, ours.width, rows)), k
 
 
+MISSED_WORDS_CAP = 40
+
+
 def compare_page(app, ref, ours, ref_words):
     """`ref_words` is reference_words(...) of `ref`, cached by the caller."""
     ref_ink = ink_mask(np.asarray(ref)).sum()
@@ -360,8 +398,11 @@ def compare_page(app, ref, ours, ref_words):
     reread = None
     if ref_words is not None and ours_words is not None:
         reread = functools.partial(rescue_unread, ref.convert("L"), ours.convert("L"))
-    words, disp, lost = match_words(ref_words, ours_words, reread=reread)
+    detail = {}
+    words, disp, lost = match_words(ref_words, ours_words, reread=reread, detail=detail)
     return {
+        "missed_words": detail.get("missed_words", [])[:MISSED_WORDS_CAP],
+        "lost_line_words": detail.get("lost_line_words", []),
         "ink": ink,
         "words": words,
         "lost_lines": lost,
@@ -468,18 +509,50 @@ def ink_box(img):
     return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1) if len(xs) else None
 
 
-def stitch_sheet_strips(lo_pages, dest_png):
+def our_column_edges(ours):
+    """Where each of our columns ends, in px from the first cell's left edge.
+
+    The column-header band is one flat shade with a separator line (a few
+    px wide, a slightly different shade) at each column's right edge. Read
+    from a row inside the band; [] when the capture shows no band."""
+    ox, oy = our_cell_origin(ours)
+    if not (0 < ox < ours.width and oy > 2):
+        return []
+    row = np.asarray(ours.convert("L")).astype(int)[min(2, oy - 1)]
+    shade = row[2]
+    edges, run = [], []
+    for x in range(ox, len(row)):
+        if abs(row[x] - shade) > 4:
+            run.append(x)
+            continue
+        if run:
+            edges.append(int(round(sum(run) / len(run))) - ox)
+            run = []
+    if run:
+        edges.append(int(round(sum(run) / len(run))) - ox)
+    return edges
+
+
+def stitch_sheet_strips(lo_pages, dest_png, edges=None):
     """One reference for a sheet LibreOffice split across the page width.
 
     Calc prints a sheet wider than the paper in column strips, each strip
     down the sheet before the next one starts (pages 1-2 column A, 3-4
     column B, ...), while Tables draws one continuous grid (#1343). The
     strip height is read from the pages: a strip's last page is the only one
-    shorter than the first. Each strip's first page is cropped to its ink and
-    set beside the others, top-aligned, in `dest_png` (its text layer goes
-    beside it). None when the pages do not fall into two or more equal
-    strips, so a sheet that is one strip, or an odd print, is scored as
-    before."""
+    shorter than the first. Each strip's first page is cropped from the margins
+    the strips share to its last ink and set beside the others, top-aligned,
+    in `dest_png` (its text layer goes beside it). None when the pages do not
+    fall into two or more equal strips, so a sheet that is one strip, or an
+    odd print, is scored as before.
+
+    `edges` (our_column_edges) are where our columns end. A strip's page is
+    cut at its ink, short of its column's right edge (BICS column B: 616 px
+    of ink in a 639 px column), so strips set 8 px apart put columns C-F
+    10 px left of ours and every word there read as displaced (#2724).
+    Given the edges, each strip is instead as wide as the columns it holds:
+    the first edge past its ink, when that is within 15% of the ink's width
+    (a sheet printed scaled has none), and the strips sit edge to edge."""
     n = len(lo_pages)
     if n < 2:
         return None
@@ -497,13 +570,47 @@ def stitch_sheet_strips(lo_pages, dest_png):
     if per is None or per == n or n % per:
         return None
     tops = list(range(0, n, per))
-    crops = [load(lo_pages[i]).crop(boxes[i]) for i in tops]
+    # Every page has the same margins, so the whitespace between the page's
+    # edge and a strip's ink is part of the sheet and is kept: each strip is
+    # cropped from the margin the strips share, not from its own ink. Two
+    # BICS strips (#2724) showed it. "SIC07 4-digit" is merged over rows 1-2
+    # and Calc draws it on row 2, so column A's ink starts a row lower than
+    # C-F's; cropped to its own ink it sat a row too high (1041 beside
+    # "2.9 - 4.2", whose row is 1062's). And the right-aligned columns C-F
+    # begin 7 px inside their cell, which a crop at the ink drops. What lies
+    # past a strip's last ink cannot be told from the page, so the bottom
+    # edge stays at the ink. The right edge is the widest ink on any page of
+    # the strip, not the first page's: column B is 639 px wide and its first
+    # page's longest text ends at 517, so the strip came out 122 px short and
+    # we were scored against a sheet whose columns C-F sat that much closer.
+    # That widest ink is the sheet's own: LibreOffice's PDF holds no viewer
+    # chrome, and a header or footer the document defines prints on every
+    # page alike, so it cannot make one page of a strip wider than the
+    # strip's first. A footer below the sheet would run every page's ink
+    # down to the footer, leaving no page shorter than the first, so the
+    # strips would not be recognised at all (StitchSheetStripsTest pins it).
+    left = min(boxes[i][0] for i in tops)
+    top = min(boxes[i][1] for i in tops)
+    rights = [max(b[2] for b in boxes[i : i + per]) for i in tops]
+    crops = [load(lo_pages[i]).crop((left, top, r, boxes[i][3])) for i, r in zip(tops, rights)]
+    widths = [c.width for c in crops]
     gap = 8
-    canvas = Image.new("RGB", (sum(c.width for c in crops) + gap * (len(crops) - 1), max(c.height for c in crops)), (255, 255, 255))
+    if edges:
+        gap, cursor = 0, 0
+        for i, w in enumerate(widths[:-1]):
+            end = next((e for e in sorted(edges) if e >= cursor + w - 2), None)
+            if end is not None and end - cursor <= w * 1.15 + 8:
+                widths[i] = max(w, end - cursor)
+            cursor += widths[i]
+    canvas = Image.new(
+        "RGB",
+        (sum(widths) + gap * (len(crops) - 1), max(c.height for c in crops)),
+        (255, 255, 255),
+    )
     x = 0
-    for c in crops:
+    for c, w in zip(crops, widths):
         canvas.paste(c, (x, 0))
-        x += c.width + gap
+        x += w + gap
     canvas.save(dest_png)
     text = ""
     for i in tops:
@@ -583,7 +690,11 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
         # (BICS: 0.11 against 0.73 joined), while a form printed over many
         # pages also stitches into strips that share a little more (0.33
         # against 0.49) and picture nothing we draw (#1343).
-        stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"))
+        try:
+            edges = our_column_edges(load(ours_pages[0]))
+        except OSError:  # an unreadable capture: strips are set apart as before
+            edges = []
+        stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"), edges)
         if stitched and word_overlap(stitched, ours_pages[0]) >= STRIPS_WORD_GAIN * word_overlap(best, ours_pages[0]):
             best, lo_page = stitched, None
         lo_pages = [best]
@@ -613,6 +724,8 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
     m["ref_words"] = sum(p["ref_words"] or 0 for p in per_page)
     lost = [p["lost_lines"] for p in per_page if p.get("lost_lines") is not None]
     m["lost_lines"] = sum(lost) if lost else None
+    m["missed_words"] = [w for p in per_page for w in p.get("missed_words", [])][:MISSED_WORDS_CAP]
+    m["lost_line_words"] = [ln for p in per_page for ln in p.get("lost_line_words", [])]
     m["pages_lo"], m["pages_ours"] = len(lo_pages), len(ours_pages)
     m["page_count_match"] = partial or len(lo_pages) == len(ours_pages)
     if lo_page is not None:
@@ -683,6 +796,18 @@ def diff_overlay(app, lo_path, ours_path, dest):
     Image.fromarray(out).save(dest)
 
 
+def format_lost_lines(m):
+    """One line naming a tier's lost OCR lines (missed words in ~~..~~) and
+    its missed words; "" when nothing was lost."""
+    if not m or not m.get("lost_lines"):
+        return ""
+    lines = [
+        "[" + " ".join(f"~~{w['text']}~~" if not w.get("found") else w["text"] for w in ln) + "]"
+        for ln in m.get("lost_line_words") or []
+    ]
+    return f"lost: {' '.join(lines)} missed: {', '.join(m.get('missed_words') or [])}"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("fixtures")
@@ -710,6 +835,10 @@ def main():
         if printed[key] is not None:
             line += f"  A~PDF:{printed[key]:.2f}"
         print(f"{key:32} {line}")
+        for t in TIERS:
+            detail = format_lost_lines(results[key][t])
+            if detail:
+                print(f"    {t} {detail}")
 
     totals = write_report(args.out, manifest, results, agreement, diff_overlay)
     # Nothing captured at all is a broken pipeline, not a clean result: the
@@ -722,6 +851,11 @@ def main():
             t: {
                 "verdict": m["verdict"],
                 "lost_lines": m.get("lost_lines"),
+                "missed_words": m.get("missed_words"),
+                "lost_line_words": m.get("lost_line_words"),
+                "page_count_match": m.get("page_count_match", True),
+                "pages_lo": m.get("pages_lo"),
+                "pages_ours": m.get("pages_ours"),
                 **{x: m.get(x) for x in METRICS},
                 **({"wrap_structure": m["wrap_structure"]} if "wrap_structure" in m else {}),
             }

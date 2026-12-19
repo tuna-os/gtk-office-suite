@@ -8,11 +8,23 @@ use adw::prelude::*;
 /// Each app's AppStream metainfo, the one source of its name, summary,
 /// developer and release history: the About dialog shows what the software
 /// centre shows.
-const METAINFO: [(&str, &str); 3] = [
+const METAINFO: [(&str, &str); 4] = [
     ("org.tunaos.letters", include_str!("../../flatpak/org.tunaos.letters.metainfo.xml")),
     ("org.tunaos.tables", include_str!("../../flatpak/org.tunaos.tables.metainfo.xml")),
     ("org.tunaos.decks", include_str!("../../flatpak/org.tunaos.decks.metainfo.xml")),
+    // Mandelbrot's metainfo template: meson fills in `@app-id@`, which the
+    // fields read here do not use (#2848).
+    (
+        "org.tunaos.mandelbrot",
+        include_str!("../../mandelbrot/data/org.tunaos.mandelbrot.metainfo.xml.in.in"),
+    ),
 ];
+
+/// The id whose metainfo `app_id` uses: a development build
+/// (`org.tunaos.mandelbrot.Devel`) is about the app it builds.
+fn metainfo_id(app_id: &str) -> &str {
+    app_id.strip_suffix(".Devel").unwrap_or(app_id)
+}
 
 /// What the About dialog of `app_id` shows.
 #[derive(Debug, PartialEq)]
@@ -27,7 +39,7 @@ pub(crate) struct AboutInfo {
 /// latest release. It used to show the suite's name and a hard-coded
 /// "0.1.0" in every app, with no app icon.
 pub(crate) fn about_info(app_id: &str) -> Option<AboutInfo> {
-    let xml = METAINFO.iter().find(|(id, _)| *id == app_id)?.1;
+    let xml = METAINFO.iter().find(|(id, _)| *id == metainfo_id(app_id))?.1;
     let between = |open: &str, close: &str| -> Option<String> {
         let start = xml.find(open)? + open.len();
         let end = start + xml[start..].find(close)?;
@@ -98,19 +110,27 @@ pub(crate) fn add_report_problem_action(app: &adw::Application) {
 /// Show the About dialog of the app, over its active window.
 pub fn show(app: &adw::Application) {
     let id = app.application_id().map(|s| s.to_string()).unwrap_or_default();
+    dialog(&id).present(app.active_window().as_ref());
+}
+
+/// The suite's About dialog of `id`, not yet shown: its name, summary,
+/// developer and latest release from its metainfo, its icon, the licence,
+/// the suite's website and a filled-in problem report link. An app adds its
+/// own credits before presenting it (Mandelbrot names Fractal's authors).
+pub fn dialog(id: &str) -> adw::AboutDialog {
     let about = adw::AboutDialog::new();
-    if let Some(info) = about_info(&id) {
+    if let Some(info) = about_info(id) {
         about.set_application_name(&info.name);
         about.set_version(&info.version);
         about.set_developer_name(&info.developer);
         about.set_comments(&info.summary);
     }
-    about.set_application_icon(&id);
+    about.set_application_icon(id);
     about.set_license_type(gtk::License::Gpl30);
     about.set_website("https://github.com/tuna-os/gtk-office-suite");
-    let ctx = report_context(&id);
+    let ctx = report_context(id);
     about.set_issue_url(&suite_common_core::report::report_problem_url(&ctx));
-    about.present(app.active_window().as_ref());
+    about
 }
 
 #[cfg(test)]
@@ -134,7 +154,12 @@ mod tests {
     /// which every release, each adding a newer entry, then broke.)
     #[test]
     fn each_app_is_about_itself_at_its_latest_release() {
-        for (id, name) in [("org.tunaos.letters", "Letters"), ("org.tunaos.tables", "Tables"), ("org.tunaos.decks", "Decks")] {
+        for (id, name) in [
+            ("org.tunaos.letters", "Letters"),
+            ("org.tunaos.tables", "Tables"),
+            ("org.tunaos.decks", "Decks"),
+            ("org.tunaos.mandelbrot", "Mandelbrot"),
+        ] {
             let info = super::about_info(id).expect(id);
             assert_eq!(info.name, name);
             let versions = release_versions(id);
@@ -149,6 +174,11 @@ mod tests {
             assert!(!info.summary.is_empty() && !info.developer.is_empty());
         }
         assert_eq!(super::about_info("org.example.other"), None);
+        assert_eq!(
+            super::about_info("org.tunaos.mandelbrot.Devel"),
+            super::about_info("org.tunaos.mandelbrot"),
+            "a development build is about the app it builds"
+        );
     }
 
     #[test]

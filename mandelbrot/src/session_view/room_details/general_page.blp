@@ -64,6 +64,7 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
     Adw.ActionRow {
       title: _("Network");
       subtitle: bind template.room as <$Room>.bridge as <$RoomBridge>.network-name;
+      use-markup: false;
       subtitle-selectable: true;
       styles [
         "property",
@@ -80,6 +81,7 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
     Adw.ActionRow {
       title: _("Chat on the Network");
       subtitle: bind template.room as <$Room>.bridge as <$RoomBridge>.channel-name;
+      use-markup: false;
       subtitle-selectable: true;
       visible: bind $string_not_empty(template.room as <$Room>.bridge as <$RoomBridge>.channel-name) as <bool>;
 
@@ -92,6 +94,7 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
       // Translators: The user's own account on the other network that this chat belongs to.
       title: _("Your Account");
       subtitle: bind template.room as <$Room>.bridge as <$RoomBridge>.receiver;
+      use-markup: false;
       subtitle-selectable: true;
       visible: bind $string_not_empty(template.room as <$Room>.bridge as <$RoomBridge>.receiver) as <bool>;
 
@@ -103,6 +106,7 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
     Adw.ActionRow {
       title: _("Bridge Bot");
       subtitle: bind template.room as <$Room>.bridge as <$RoomBridge>.bot-id;
+      use-markup: false;
       subtitle-selectable: true;
 
       styles [

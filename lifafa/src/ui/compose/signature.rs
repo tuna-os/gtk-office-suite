@@ -14,7 +14,7 @@ use relm4::prelude::*;
 
 /// A signature block as HTML, under a `-- ` line when `dashes` is set. The
 /// stored signature is HTML (legacy plain-text signatures are converted).
-pub(super) fn sig_html(sig: &str, dashes: bool) -> String {
+pub(crate) fn sig_html(sig: &str, dashes: bool) -> String {
     let body = rich_editor::signature_to_html(sig);
     let dashes = if dashes { "-- <br>" } else { "" };
     format!("<div class=\"hylki-sig\"><br>{dashes}{body}</div>")
