@@ -164,7 +164,8 @@
     "C": "green"
   },
   "decks/title-data-sources": {
-    "A": "green"
+    "A": "green",
+    "B": "red"
   },
   "decks/title-layout": {
     "A": "green",
