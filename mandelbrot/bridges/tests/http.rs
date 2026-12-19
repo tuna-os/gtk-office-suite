@@ -679,7 +679,7 @@ async fn submit_step_without_txn_id_is_not_resent() {
 
 #[tokio::test]
 async fn inbox_state_and_batch_archive_round_trip() {
-    let inbox_route = "PUT /_matrix/client/unstable/com.beeper.inbox/user/%40alice%3Abeeper.com/rooms/%21r1%3Abeeper.com/inbox_state";
+    let inbox_route = "PUT /_matrix/client/unstable/com.beeper.inbox/user/@alice:beeper.com/rooms/!r1:beeper.com/inbox_state";
     let batch_route = format!("POST {BATCH_ARCHIVE_PATH}");
     let (base, log) = serve(vec![
         (inbox_route.to_owned(), (200, "{}".to_owned())),
@@ -752,7 +752,7 @@ async fn inbox_state_and_batch_archive_round_trip() {
 
 #[tokio::test]
 async fn inbox_state_propagates_api_error() {
-    let inbox_route = "PUT /_matrix/client/unstable/com.beeper.inbox/user/%40alice%3Abeeper.com/rooms/%21r1%3Abeeper.com/inbox_state";
+    let inbox_route = "PUT /_matrix/client/unstable/com.beeper.inbox/user/@alice:beeper.com/rooms/!r1:beeper.com/inbox_state";
     let (base, _log) = serve(vec![(
         inbox_route,
         (

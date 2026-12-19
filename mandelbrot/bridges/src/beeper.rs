@@ -864,7 +864,7 @@ mod tests {
         let base = Url::parse("https://matrix.beeper.com").unwrap();
         assert_eq!(
             inbox_state_url(&base, "@a:beeper.com", "!r:beeper.com").path(),
-            "/_matrix/client/unstable/com.beeper.inbox/user/%40a%3Abeeper.com/rooms/%21r%3Abeeper.com/inbox_state"
+            "/_matrix/client/unstable/com.beeper.inbox/user/@a:beeper.com/rooms/!r:beeper.com/inbox_state"
         );
         assert_eq!(batch_archive_url(&base).path(), BATCH_ARCHIVE_PATH);
 
