@@ -101,10 +101,12 @@
                 "-Dprofile=default",
                 "-Dcalls-media=true"
             ],
+            "subdir": "mandelbrot",
             "sources": [
                 {
                     "type": "dir",
-                    "path": "."
+                    "path": "..",
+                    "skip": [".git", "target", "mandelbrot/target", "mandelbrot/_build", "lifafa/target"]
                 }
             ]
         }

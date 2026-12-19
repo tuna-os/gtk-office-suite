@@ -1,0 +1,1 @@
+- Mandelbrot: a bridge login step that hits a network error is sent once more with the same transaction ID, so a dropped connection no longer fails the login and the bridge doesn't see a second submission (#2927).

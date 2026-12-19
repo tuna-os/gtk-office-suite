@@ -110,3 +110,29 @@ fn a_cells_own_edges_and_no_fill_survive_a_pptx_save() {
     assert!(back.no_fill);
     assert_eq!(back.fill, None);
 }
+
+/// A frame taller than its rows (the status report's guideline tables)
+/// keeps its rows at their own heights through a save, as they are drawn,
+/// rather than writing them stretched to the frame.
+#[test]
+fn rows_in_a_taller_frame_save_at_their_own_heights() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tall.pptx");
+    let mut d = deck();
+    if let SlideObject::Table { h, .. } = &mut d.slides[0].objects[0] {
+        *h = 150.0;
+    }
+    write_pptx(path.to_str().unwrap(), &d).unwrap();
+    let back = read_pptx(path.to_str().unwrap()).unwrap();
+    let (w, h, rows) = back.slides[0]
+        .objects
+        .iter()
+        .find_map(|o| match o {
+            SlideObject::Table { w, h, table, .. } => Some((*w, *h, table.laid_out_rows(*w, *h, |_, _, _| None))),
+            _ => None,
+        })
+        .unwrap();
+    assert!((h - 150.0).abs() < 0.01 && (w - 300.0).abs() < 0.01, "{w} x {h}");
+    assert_eq!(rows.len(), 1);
+    assert!((rows[0] - 100.0).abs() < 0.01, "{rows:?}");
+}

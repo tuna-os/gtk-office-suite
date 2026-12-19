@@ -1,0 +1,1 @@
+- Render lab: `office_render.py` rasterizes the cached publisher Office PDFs (from `publisher_pdfs.py --refs-out`) as `office-<n>.png` beside LibreOffice's reference and writes `office-vs-lo.json`, listing the documents where Office and LibreOffice differ in page count or printed words (#1534). `run.sh` runs it when `RENDER_LAB_OFFICE_REFS` names the manifest.

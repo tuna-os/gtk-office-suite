@@ -5,6 +5,12 @@ data/org.tunaos.mandelbrot.gschema.xml.in
 data/org.tunaos.mandelbrot.metainfo.xml.in.in
 
 src/account_chooser_dialog/mod.blp
+src/account_settings/bridges_page/cookie_login.rs
+src/account_settings/bridges_page/login_dialog.rs
+src/account_settings/bridges_page/mod.blp
+src/account_settings/bridges_page/mod.rs
+src/account_settings/bridges_page/register_dialog.rs
+src/account_settings/bridges_page/self_hosted.rs
 src/account_settings/encryption_page/import_export_keys_subpage.blp
 src/account_settings/encryption_page/import_export_keys_subpage.rs
 src/account_settings/encryption_page/mod.blp
@@ -92,6 +98,7 @@ src/identity_verification_view/scan_qr_code_page.rs
 src/identity_verification_view/wait_for_other_page.blp
 src/identity_verification_view/wait_for_other_page.rs
 src/login/advanced_dialog.blp
+src/login/beeper_page.rs
 src/login/greeter.blp
 src/login/homeserver_page.blp
 src/login/homeserver_page.rs
@@ -105,13 +112,17 @@ src/login/mod.rs
 src/login/qr_code_page.blp
 src/login/qr_code_page.rs
 src/login/session_setup_view.blp
+src/search_provider.rs
 src/secret/linux.rs
+src/session/bridges/bridge.rs
+src/session/bridges/mod.rs
 src/session/mod.rs
 src/session/notifications/mod.rs
 src/session/room/imp/bridge_content.rs
 src/session/room/join_rule.rs
 src/session/room/mod.rs
 src/session/room/permissions.rs
+src/session/room/timeline/event/mod.rs
 src/session/room_list/mod.rs
 src/session/sidebar_data/icon_item.rs
 src/session/sidebar_data/section/name.rs
@@ -195,6 +206,7 @@ src/session_view/room_history/message_row/file.rs
 src/session_view/room_history/message_row/location.blp
 src/session_view/room_history/message_row/location.rs
 src/session_view/room_history/message_row/message_state_stack.blp
+src/session_view/room_history/message_row/message_state_stack.rs
 src/session_view/room_history/message_row/mod.blp
 src/session_view/room_history/message_row/mod.rs
 src/session_view/room_history/message_row/poll.rs
@@ -219,6 +231,7 @@ src/session_view/room_history/state/creation.blp
 src/session_view/room_history/state/creation.rs
 src/session_view/room_history/state/group_row.rs
 src/session_view/room_history/thread_panel.blp
+src/session_view/room_history/thread_panel.rs
 src/session_view/room_history/title.blp
 src/session_view/room_history/typing_row.rs
 src/session_view/room_history/verification_info_bar.rs

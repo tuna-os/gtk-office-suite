@@ -3,7 +3,8 @@
 Design note for #1966 (part of #1962; feeds B4/B5 in
 `docs/INTEGRATION-PLAN.md`). It records the "check first" comparison, what
 `NotificationClient` gives us, the E2EE limits, and what a UnifiedPush wake-up
-path needs. Nothing here is built yet.
+path needs. Steps 1–3 below are implemented; UnifiedPush registration (step 4)
+remains behind its own issue.
 
 ## Today
 
@@ -31,20 +32,20 @@ push rules and returns:
 | `EventRedacted` | Show nothing. |
 | `EventNotFound` | Show nothing, log it. |
 
-So the two paths agree on *whether* to notify, because both use push rules.
+So the two paths agree on _whether_ to notify, because both use push rules.
 Differences to handle when switching the closed-app path over:
 
-- **No double notification.** While the app runs, the sync handler fires and
+* **No double notification.** While the app runs, the sync handler fires and
   a push may also arrive. Both must map to the same notification id. `show_push`
   already uses `{session_id}//{matrix uri incl. event id}` as the id, and GIO
   replaces a notification with the same id, so the rule is: always build the id
   from the event id, never from the source.
-- **Invites and calls.** `show_push` also handles invites and call
+* **Invites and calls.** `show_push` also handles invites and call
   notifications through `AnySyncOrStrippedTimelineEvent`. `NotificationItem`
   carries `NotificationEvent::Invite` and `Timeline`, so the same body builders
   (`message_notification_body`, `incoming_call_notification_body`,
   `own_invite_notification_body`) can take the item's event unchanged.
-- **Window-active suppression** (no notification for the open room) stays in
+* **Window-active suppression** (no notification for the open room) stays in
   the app; the SDK knows nothing about the UI.
 
 Implementation plan: split `show_push` into a resolve step (room, sender, icon)
@@ -63,15 +64,15 @@ worth it if the wake-up runs as its own binary. Do not choose it for a
 
 ## E2EE limits (to publish in `PRIVACY.md` once built)
 
-- A notification for an encrypted room is only readable when the room key is
+* A notification for an encrypted room is only readable when the room key is
   already in the store or arrives within the client's decryption deadline
   (`NotificationClientTimeouts`). Otherwise the SDK reports the event without
   a body; show "New message" with the room name, never a placeholder that looks
   like content.
-- Keys are fetched through the encryption sync, which needs the device to be
+* Keys are fetched through the encryption sync, which needs the device to be
   online and the session verified/backed up. A session that has lost its keys
   cannot preview old messages.
-- The push gateway sees only room id and event id if the push format is
+* The push gateway sees only room id and event id if the push format is
   `event_id_only`. Registering the pusher must use that format, or message
   text would reach the gateway.
 
@@ -123,14 +124,20 @@ decisions below are made.
    gateway (it learns that a push happened and when, not content), and
    whether the app ships a default or asks. This changes `PRIVACY.md`.
 
-## Done-when for the build, in order
+## Status and manual verification
 
-1. Refactor `show_push` into resolve + draw (unit-test the draw input).
-2. Add the Background portal switch (B5).
-3. Resolve through `NotificationClient` for an event id handed in by the
-   push path, with the dedup rule above.
-4. UnifiedPush registration, behind its own issue.
+1. Done: `show_push` is split into `resolve_push_notification` (unit-tested) and
+   `present_resolved_notification`.
+2. Done: **Account Settings → Notifications → Run in Background** calls the
+   Background portal (`ashpd::desktop::background::Background::request()` with
+   `--gapplication-service`), stores the result in `run-in-background`, hides
+   on window close, and holds the `Application`.
+3. Done: `Notifications::show_push_for_event` (wired via `app.push-notification`)
+   resolves `(room_id, event_id)` through `NotificationClient` with
+   `NotificationProcessSetup::SingleProcess { sync_service }` and the
+   event-ID deduplication rule above. E2EE limits are documented in `PRIVACY.md`.
+4. Future issue: UnifiedPush registration and gateway privacy defaults.
 
-Steps 2 to 4 need a live homeserver and desktop session to verify; "a message
-sent to a closed Mandelbrot raises one notification and opens the right room"
-is a manual check until a harness exists.
+Steps 2 and 3 still need a live homeserver and desktop session to verify; "a
+message sent to a closed Mandelbrot raises one notification and opens the right
+room" is a manual check until a harness exists.

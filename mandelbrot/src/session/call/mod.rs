@@ -19,8 +19,8 @@ use matrix_sdk::{Client, deserialized_responses::EncryptionInfo};
 use ruma::{
     OwnedRoomId, RoomId, UserId,
     events::{
-        StateEventType, call::member::SyncCallMemberEvent,
-        macros::EventContent, room::member::MembershipState,
+        StateEventType, call::member::SyncCallMemberEvent, macros::EventContent,
+        room::member::MembershipState,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -150,7 +150,8 @@ mod imp {
         /// The local screen share, per room.
         #[cfg(feature = "calls-media")]
         pub(super) screens: RefCell<HashMap<OwnedRoomId, super::ScreenSlot>>,
-        /// The preferred foci advertised by our homeserver (RTC transports endpoint, `.well-known` fallback).
+        /// The preferred foci advertised by our homeserver (RTC transports
+        /// endpoint, `.well-known` fallback).
         pub(super) preferred_foci: RefCell<Vec<Transport>>,
         /// Guards keeping the SDK event handlers alive.
         pub(super) handler_guards: RefCell<Vec<matrix_sdk::event_handler::EventHandlerDropGuard>>,
@@ -545,7 +546,7 @@ impl CallManager {
 
     /// Share a screen or window into the call in the given room, or stop.
     ///
-    /// Starting asks the person what to share, through the ScreenCast
+    /// Starting asks the person what to share, through the `ScreenCast`
     /// portal's picker. If they cancel, or it fails, sharing is turned back
     /// off in the call state; it is also turned off when the stream ends on
     /// its own, such as from the desktop's sharing indicator.
@@ -1114,7 +1115,7 @@ fn transports_from_sdk(
 /// The preferred transports to use for a call in `room_id`.
 ///
 /// MSC4143 transports advertised by the homeserver only carry the service
-/// URL; the LiveKit room alias is the Matrix room ID (as Element Call does).
+/// URL; the `LiveKit` room alias is the Matrix room ID (as Element Call does).
 /// Without an alias [`Transport::as_livekit`] returns `None` and the focus
 /// would never be usable, so fill it in where it is missing.
 fn foci_for_room(foci: &[Transport], room_id: &RoomId) -> Vec<Transport> {
@@ -1157,7 +1158,7 @@ mod rtc_transport_tests {
         );
     }
 
-    /// A converted transport is usable as a LiveKit focus for the room.
+    /// A converted transport is usable as a `LiveKit` focus for the room.
     #[test]
     fn converted_transport_is_usable_livekit_focus() {
         let sdk: RtcTransport = serde_json::from_value(serde_json::json!({
@@ -1171,7 +1172,10 @@ mod rtc_transport_tests {
         let foci = foci_for_room(&converted, room_id!("!room:example.org"));
         let focus = foci[0].as_livekit().expect("usable livekit focus");
         assert_eq!(focus.alias, "!room:example.org");
-        assert_eq!(focus.service_url, "https://matrix-rtc.example.org/livekit/jwt");
+        assert_eq!(
+            focus.service_url,
+            "https://matrix-rtc.example.org/livekit/jwt"
+        );
     }
 
     /// A homeserver whose base URL (where the client talks to it) differs from
@@ -1182,9 +1186,9 @@ mod rtc_transport_tests {
         use matrix_sdk::{
             Client, SessionMeta, SessionTokens,
             authentication::matrix::MatrixSession,
+            ruma::{device_id, user_id},
             store::RoomLoadSettings,
         };
-        use matrix_sdk::ruma::{device_id, user_id};
         use tokio::{
             io::{AsyncReadExt, AsyncWriteExt},
             net::TcpListener,
@@ -1201,7 +1205,8 @@ mod rtc_transport_tests {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = listener.local_addr().unwrap().port();
 
-            // Minimal homeserver: only serves the RTC transports endpoint.
+            // Minimal homeserver: serves the versions the SDK checks before
+            // picking an endpoint path, and the RTC transports endpoint.
             tokio::spawn(async move {
                 loop {
                     let Ok((mut stream, _)) = listener.accept().await else {
@@ -1214,6 +1219,11 @@ mod rtc_transport_tests {
                         (
                             "200 OK",
                             r#"{"rtc_transports":[{"type":"livekit","livekit_service_url":"https://rtc.base.example/livekit/jwt"}]}"#,
+                        )
+                    } else if request.contains("/_matrix/client/versions") {
+                        (
+                            "200 OK",
+                            r#"{"versions":["v1.11"],"unstable_features":{"org.matrix.msc4143":true}}"#,
                         )
                     } else {
                         ("404 Not Found", r#"{"errcode":"M_NOT_FOUND","error":"no"}"#)

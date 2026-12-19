@@ -14,7 +14,6 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tracing = "0.1"
 url = "2"
 
 [dependencies.ruma]
@@ -24,7 +23,7 @@ features = ["events"]
 [dev-dependencies]
 # A crypto provider for the standalone tests (the app brings its own).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-tokio = { version = "1", features = ["macros", "net", "io-util", "rt", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "io-util", "rt", "rt-multi-thread", "sync"] }
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
