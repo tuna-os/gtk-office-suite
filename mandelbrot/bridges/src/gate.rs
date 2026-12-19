@@ -130,6 +130,12 @@ pub trait FeatureGate {
     fn allowed_reactions(&self) -> Option<&[String]>;
     /// Sending a poll.
     fn can_poll(&self) -> bool;
+    /// Hiding poll results while the poll is ongoing (`PollKind::Undisclosed`).
+    fn can_poll_hidden_votes(&self) -> bool;
+    /// Allowing two poll answers with the same text.
+    fn allows_poll_duplicate_options(&self) -> bool;
+    /// Whether polls on the network are always multiple choice.
+    fn poll_multiple_choice_only(&self) -> bool;
     /// The most answers a poll can have, if the network limits it.
     fn poll_max_options(&self) -> Option<u32>;
     /// The longest a poll answer can be, in characters, if limited.
@@ -297,6 +303,18 @@ impl FeatureGate for Option<&RoomFeatures> {
 
     fn can_poll(&self) -> bool {
         self.is_none_or(|f| f.poll.is_usable())
+    }
+
+    fn can_poll_hidden_votes(&self) -> bool {
+        self.is_none_or(|f| f.poll_hidden_votes.is_usable())
+    }
+
+    fn allows_poll_duplicate_options(&self) -> bool {
+        self.is_none_or(|f| f.poll_duplicate_options.is_usable())
+    }
+
+    fn poll_multiple_choice_only(&self) -> bool {
+        self.is_some_and(|f| f.poll_multiple_choice_only)
     }
 
     fn poll_max_options(&self) -> Option<u32> {
@@ -495,10 +513,34 @@ mod tests {
         assert_eq!(g.poll_max_options(), Some(12));
         assert_eq!(g.poll_option_max_length(), Some(100));
         assert!(!f.other.contains_key("poll_max_options"));
+        assert!(!g.can_poll_hidden_votes());
+        assert!(!g.allows_poll_duplicate_options());
+        assert!(!g.poll_multiple_choice_only());
 
         let none: Option<&RoomFeatures> = None;
         assert_eq!(none.poll_max_options(), None);
         assert_eq!(none.poll_option_max_length(), None);
+        assert!(none.can_poll_hidden_votes());
+        assert!(none.allows_poll_duplicate_options());
+        assert!(!none.poll_multiple_choice_only());
+    }
+
+    #[test]
+    fn poll_flags() {
+        let f: RoomFeatures = serde_json::from_value(json!({
+            "poll": 2,
+            "poll_hidden_votes": 2,
+            "poll_duplicate_options": 1,
+            "poll_multiple_choice_only": true,
+        }))
+        .unwrap();
+        let g = Some(&f);
+        assert!(g.can_poll_hidden_votes());
+        assert!(g.allows_poll_duplicate_options());
+        assert!(g.poll_multiple_choice_only());
+        assert!(!f.other.contains_key("poll_hidden_votes"));
+        assert!(!f.other.contains_key("poll_duplicate_options"));
+        assert!(!f.other.contains_key("poll_multiple_choice_only"));
     }
 
     #[test]
