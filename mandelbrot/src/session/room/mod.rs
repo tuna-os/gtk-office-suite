@@ -1083,6 +1083,15 @@ mod imp {
                         }
                     ));
                 self.direct_member_bridge_bot_handler.replace(Some(handler));
+
+                // Room members never load their profile on their own, so ask
+                // for the bridge bot flag of bridge senders here.
+                if self.is_bridge_sender(member.user_id()) {
+                    let member = member.clone();
+                    spawn!(async move {
+                        member.load_bridge_bot_flag().await;
+                    });
+                }
             }
 
             self.direct_member.replace(member);

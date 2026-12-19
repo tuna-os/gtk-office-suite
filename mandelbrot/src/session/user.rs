@@ -491,6 +491,33 @@ pub trait UserExt: IsA<User> {
         }
     }
 
+    /// Load only the bridge bot flag of the user profile from the homeserver.
+    ///
+    /// Unlike `load_profile`, this leaves the display name and avatar alone, so
+    /// it is safe for room members, whose name can differ per room.
+    async fn load_bridge_bot_flag(&self) {
+        let user_id = self.user_id().clone();
+        let client = self.session().client();
+        let user_id_clone = user_id.clone();
+        let handle =
+            spawn_tokio!(
+                async move { client.account().fetch_user_profile_of(&user_id_clone).await }
+            );
+
+        match handle.await.expect("task was not aborted") {
+            Ok(response) => {
+                if let Ok(Some(is_bridge_bot)) = response.get_static::<IsBridgeBotProfileField>() {
+                    self.upcast_ref::<User>()
+                        .imp()
+                        .set_is_bridge_bot(is_bridge_bot);
+                }
+            }
+            Err(error) => {
+                error!(%user_id, "Could not load user profile: {error}");
+            }
+        }
+    }
+
     /// Whether this user is currently ignored.
     fn is_ignored(&self) -> bool {
         self.upcast_ref().is_ignored()
