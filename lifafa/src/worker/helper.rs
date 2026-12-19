@@ -13,6 +13,30 @@
 //! same way, but stdin stays open for as long as the caller wants the run to
 //! last, and the helper writes one JSON object per line until stdin closes.
 //!
+//! A helper that can serve ([`session_transport`]): one process per account
+//! kept alive across requests, so the sign-in a run costs is paid once. The
+//! contract, which a helper opts into by implementing it:
+//!
+//! - The process is started with no arguments. Its first stdin line is
+//!   `{"version":1,"op":"serve","session":{..}}` (`session` is the account's
+//!   session when the first request has one).
+//! - It answers with one stdout line, `{"version":1,"result":{..}}`. Any
+//!   error reply (an unknown-op error from a helper without serve mode),
+//!   exit or malformed line there means "no serve mode": that executable is
+//!   remembered as unable and every request takes the one-process-per-request
+//!   path from then on.
+//! - After that every stdin line is one request, exactly the object a
+//!   one-shot run reads (same `version`, `op` and parameters), and every
+//!   stdout line is the one reply to it, in order, one at a time. Closing
+//!   stdin ends the process.
+//! - A session that exits, answers with a malformed line or is killed is
+//!   respawned by the next request (a request that met a dead reused session
+//!   is retried once on a fresh one, then on the one-shot path). A request
+//!   that times out ([`HelperSpec::timeout`], per request) or exceeds the
+//!   reply cap kills the session and fails with that code.
+//!
+//! Secrets travel on stdin only and stderr is discarded, as for a run.
+//!
 //! Nothing here is specific to one provider, so a second helper only needs
 //! a [`HelperSpec`] of its own.
 
@@ -314,6 +338,221 @@ pub(super) fn locate_helper(spec: HelperSpec) -> Result<PathBuf, HelperError> {
 /// Runs the helper `spec` names, found by [`locate`], once per request.
 pub(super) fn process_transport(spec: HelperSpec) -> Transport {
     Arc::new(move |request| run_helper(&locate_helper(spec)?, request, spec))
+}
+
+/// Support for serve mode, by helper executable, once probed.
+static SERVE_SUPPORT: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
+
+fn serve_supported(exe: &Path) -> Option<bool> {
+    let known = SERVE_SUPPORT.lock().unwrap_or_else(|e| e.into_inner());
+    known.iter().find(|(p, _)| p == exe).map(|(_, ok)| *ok)
+}
+
+fn note_serve_support(exe: &Path, supported: bool) {
+    let mut known = SERVE_SUPPORT.lock().unwrap_or_else(|e| e.into_inner());
+    known.retain(|(p, _)| p != exe);
+    known.push((exe.to_path_buf(), supported));
+}
+
+/// One live serve-mode helper process.
+struct ServeSession {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: std::sync::mpsc::Receiver<Result<Object, HelperError>>,
+    /// The session the process was started for.
+    session: Option<Value>,
+}
+
+enum StartError {
+    /// The helper has no serve mode.
+    Unsupported,
+    Failed(HelperError),
+}
+
+impl ServeSession {
+    fn start(exe: &Path, spec: HelperSpec, session: Option<Value>) -> Result<Self, StartError> {
+        let failed = |code: &str| StartError::Failed(HelperError::new(code));
+        let mut child = Command::new(exe)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| failed("helper_missing"))?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(failed("helper_failed"));
+        };
+        let (tx, lines) = std::sync::mpsc::channel();
+        let cap = spec.max_response_bytes;
+        std::thread::spawn(move || read_reply_lines(stdout, cap, &tx));
+        let mut serving = ServeSession {
+            child,
+            stdin: Some(stdin),
+            lines,
+            session: session.clone(),
+        };
+        let mut parameters = Object::new();
+        if let Some(session) = session {
+            parameters.insert("session".into(), session);
+        }
+        match serving.exchange(&envelope("serve", parameters), spec) {
+            Ok(reply)
+                if reply.get("version").and_then(Value::as_u64) == Some(PROTOCOL_VERSION)
+                    && reply.get("error").is_none()
+                    && reply.get("result").is_some_and(Value::is_object) =>
+            {
+                Ok(serving)
+            }
+            Err(e) if e.code == "timeout" => Err(StartError::Failed(e)),
+            _ => Err(StartError::Unsupported),
+        }
+    }
+
+    /// One request line out, one reply line in, within `spec.timeout`.
+    fn exchange(&mut self, request: &Value, spec: HelperSpec) -> Result<Object, HelperError> {
+        let mut line =
+            serde_json::to_vec(request).map_err(|_| HelperError::new("invalid_request"))?;
+        line.push(b'\n');
+        let stdin = self
+            .stdin
+            .as_mut()
+            .ok_or_else(|| HelperError::new("helper_failed"))?;
+        stdin
+            .write_all(&line)
+            .and_then(|()| stdin.flush())
+            .map_err(|_| HelperError::new("helper_failed"))?;
+        match self.lines.recv_timeout(spec.timeout) {
+            Ok(reply) => reply,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                tracing::warn!("helper {} timed out and was stopped", spec.name);
+                Err(HelperError::new("timeout"))
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err(HelperError::new("helper_failed"))
+            }
+        }
+    }
+}
+
+impl Drop for ServeSession {
+    fn drop(&mut self) {
+        // Closing stdin ends a helper that is idle; one in the middle of a
+        // request (a timeout) is killed rather than waited for.
+        drop(self.stdin.take());
+        let deadline = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < deadline {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Read a serve-mode helper's reply lines into `tx` until it ends, a line
+/// is not an object, or the receiver has gone. Lines past `cap` are refused.
+fn read_reply_lines(
+    stdout: std::process::ChildStdout,
+    cap: usize,
+    tx: &std::sync::mpsc::Sender<Result<Object, HelperError>>,
+) {
+    let mut reader = std::io::BufReader::new(stdout);
+    loop {
+        let mut line = Vec::new();
+        let parsed = match (&mut reader)
+            .take(cap as u64 + 1)
+            .read_until(b'\n', &mut line)
+        {
+            Ok(0) => return,
+            Err(_) => Err(HelperError::new("helper_failed")),
+            Ok(_) if line.len() > cap => Err(HelperError::new("response_too_large")),
+            Ok(_) if line.iter().all(u8::is_ascii_whitespace) => continue,
+            Ok(_) => match serde_json::from_slice(&line) {
+                Ok(Value::Object(object)) => Ok(object),
+                _ => Err(HelperError::new("invalid_response")),
+            },
+        };
+        let last = parsed.is_err();
+        if tx.send(parsed).is_err() || last {
+            return;
+        }
+    }
+}
+
+/// A transport for one account that keeps a serve-mode helper process alive
+/// between requests, and does what [`process_transport`] does for a helper
+/// without serve mode. The process ends when the transport is dropped.
+pub(super) fn session_transport(spec: HelperSpec) -> Transport {
+    serve_transport(move || locate_helper(spec), spec)
+}
+
+fn serve_transport(
+    locate: impl Fn() -> Result<PathBuf, HelperError> + Send + Sync + 'static,
+    spec: HelperSpec,
+) -> Transport {
+    let state: std::sync::Mutex<Option<ServeSession>> = std::sync::Mutex::new(None);
+    Arc::new(move |request| {
+        let exe = locate()?;
+        let one_shot = |why: &str| {
+            tracing::debug!("helper {} request served by a process ({why})", spec.name);
+            run_helper(&exe, request, spec)
+        };
+        if serve_supported(&exe) == Some(false) {
+            return one_shot("no serve mode");
+        }
+        let mut live = state.lock().unwrap_or_else(|e| e.into_inner());
+        let wanted = request.get("session").cloned();
+        if live.as_ref().is_some_and(|s| s.session != wanted) {
+            *live = None;
+        }
+        for _ in 0..2 {
+            let fresh = live.is_none();
+            if fresh {
+                match ServeSession::start(&exe, spec, wanted.clone()) {
+                    Ok(serving) => {
+                        note_serve_support(&exe, true);
+                        *live = Some(serving);
+                    }
+                    Err(StartError::Unsupported) => {
+                        note_serve_support(&exe, false);
+                        return one_shot("serve refused");
+                    }
+                    Err(StartError::Failed(e)) if e.code == "timeout" => return Err(e),
+                    Err(StartError::Failed(_)) => return one_shot("serve did not start"),
+                }
+            }
+            let started = Instant::now();
+            let Some(serving) = live.as_mut() else { break };
+            match serving.exchange(request, spec) {
+                Ok(reply) => {
+                    let op = request.get("op").and_then(Value::as_str).unwrap_or("?");
+                    tracing::debug!(
+                        "helper {} op {} served by a {} session in {:?}",
+                        spec.name,
+                        op,
+                        if fresh { "new" } else { "reused" },
+                        started.elapsed()
+                    );
+                    return Ok(reply);
+                }
+                Err(e) if matches!(e.code.as_str(), "timeout" | "response_too_large") => {
+                    *live = None;
+                    return Err(e);
+                }
+                Err(_) => {
+                    *live = None;
+                    if fresh {
+                        break;
+                    }
+                }
+            }
+        }
+        drop(live);
+        one_shot("session failed")
+    })
 }
 
 /// One helper run: fixed argv (no shell), the request on stdin, one JSON
@@ -1051,6 +1290,43 @@ pub(super) mod test_support {
                 "echo $# > \"$dir/argc\"\nhead -n 1 > \"$dir/stdin\"\ncat \"$dir/reply\"\n{rest}"
             ),
             stdout,
+        )
+    }
+
+    const SERVE_OK: &str = r#"echo '{"version":1,"result":{"serving":true}}'"#;
+
+    /// A helper with serve mode: acknowledges the handshake, then answers
+    /// each request line with its own pid (also appended to `pids`). It
+    /// exits once, without a reply, on the request after the first when
+    /// `dies_once` is set.
+    pub(in crate::worker) fn serving_helper(dies_once: bool) -> FakeHelper {
+        let die = if dies_once {
+            "n=$((n+1))\nif [ $n = 2 ] && [ ! -e \"$dir/died\" ]; then touch \"$dir/died\"; exit 0; fi\n"
+        } else {
+            ""
+        };
+        script(
+            &format!(
+                "read -r first\n{SERVE_OK}\nn=0\nwhile read -r line; do\n{die}echo $$ >> \"$dir/pids\"\necho \"{{\\\"version\\\":1,\\\"result\\\":{{\\\"pid\\\":$$}}}}\"\ndone\n"
+            ),
+            "",
+        )
+    }
+
+    /// A helper that answers the handshake, then never answers a request.
+    pub(in crate::worker) fn serving_hanging_helper() -> FakeHelper {
+        script(
+            &format!("read -r first\n{SERVE_OK}\nread -r line\nexec sleep 5\n"),
+            "",
+        )
+    }
+
+    /// A helper from before serve mode: refuses `serve` as an unknown
+    /// operation, answers any other request line once and exits.
+    pub(in crate::worker) fn old_helper() -> FakeHelper {
+        script(
+            "read -r line\ncase \"$line\" in\n*'\"op\":\"serve\"'*) echo '{\"version\":1,\"error\":{\"code\":\"unknown_op\"}}';;\n*) echo '{\"version\":1,\"result\":{\"old\":true}}';;\nesac\n",
+            "",
         )
     }
 

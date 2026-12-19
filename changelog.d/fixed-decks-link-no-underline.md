@@ -1,0 +1,1 @@
+- Decks draws a link without an underline when its run says it has none (`u="none"`), as Impress draws it. A save keeps that. Before, every link was underlined. The status report's footer link to the executive dashboards guide is now drawn plain.

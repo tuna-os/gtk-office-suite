@@ -121,7 +121,6 @@ DISPATCH_WRITE_KNOWN = {
     ("gui-container.yml", "publish"),
     ("gui-stress.yml", "image"),
     ("lifafa-flatpak.yml", "publish"),
-    ("lifafa-flatpak.yml", "pages"),
     ("lifafa-upstream-sync.yml", "sync"),
     ("overview-videos.yml", "record"),
     ("publish-flatpak.yml", "soak"),
