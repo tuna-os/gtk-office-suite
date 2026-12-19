@@ -1322,6 +1322,10 @@ pub(crate) enum AppMsg {
     /// Show the keyring / Secret Service setup help. `problem: true` when a save
     /// actually failed to persist; `false` for the proactive one-time tip.
     ShowKeyringHelp { problem: bool },
+    /// The one-time offer to keep running in the background (#3041).
+    ShowBackgroundOffer,
+    /// The user accepted that offer.
+    EnableBackgroundFromOffer,
     /// A worker's read of the account's password from the keyring failed,
     /// is still waiting, or answered after a wait (#573).
     KeyringRead {
