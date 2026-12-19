@@ -424,7 +424,7 @@ async fn mux(base: &str, o: &Mux) -> Value {
         let bp = bulk.clone();
         let dl = tokio::spawn(async move {
             let t0 = Instant::now();
-            let r = hb.read_bytes(&bp).await;
+            let r = hb.read_bytes(&bp, 1 << 30).await;
             (t0.elapsed(), r.map(|v| v.len()))
         });
         let mut during = Vec::new();
@@ -524,7 +524,7 @@ async fn a_large_download_over_a_long_path() {
                 },
             );
             let t0 = Instant::now();
-            let got = h.read_bytes(&path).await.unwrap().len();
+            let got = h.read_bytes(&path, 1 << 30).await.unwrap().len();
             let secs = t0.elapsed().as_secs_f64();
             assert_eq!(got, mib << 20);
             rows.push(json!({"rtt_ms": rtt, "h2_adaptive_window": adaptive, "seconds": secs, "mib_per_s": mib as f64 / secs}));

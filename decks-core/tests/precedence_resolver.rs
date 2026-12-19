@@ -104,7 +104,7 @@ fn resolver_local_override_preempts_every_ancestor() {
         Some(FillSrc::Color(ColorRef::Rgb("00AA00".into()))),
         Some(Color(0x00, 0xAA, 0x00)),
         Some(StrokeSrc::Color(ColorRef::Rgb("0000AA".into()))),
-        Some(Stroke { color: Color(0, 0, 0xAA), width: 3.0 }),
+        Some(Stroke { color: Color(0, 0, 0xAA), width: 3.0, dash: Default::default() }),
     );
     let d = deck(vec![t], vec![m2], vec![slide(1, Some(5), "#111111", vec![own])]);
     let r = PrecedenceResolver::new(&d);
@@ -123,7 +123,7 @@ fn resolver_local_override_preempts_every_ancestor() {
 fn resolver_an_explicit_no_fill_stops_inheritance() {
     // `a:noFill` is a statement; the cache beside it and the theme do not
     // get to fill the shape back in.
-    let nofill = shape(Some(FillSrc::NoFill), Some(Color(1, 2, 3)), Some(StrokeSrc::NoLine), Some(Stroke { color: Color(9, 9, 9), width: 2.0 }));
+    let nofill = shape(Some(FillSrc::NoFill), Some(Color(1, 2, 3)), Some(StrokeSrc::NoLine), Some(Stroke { color: Color(9, 9, 9), width: 2.0, dash: Default::default() }));
     let d = deck(vec![], vec![master(1, None)], vec![slide(1, None, "", vec![nofill])]);
     let r = PrecedenceResolver::new(&d);
     assert_eq!(r.fill(&d.slides[0], &d.slides[0].objects[0]), None);

@@ -472,6 +472,11 @@ pub struct TextBody {
     /// [`FileTextFactor`]: it is where the box came from, not what it is.
     #[serde(skip)]
     pub text_factor: FileTextFactor,
+    /// `a:bodyPr wrap="none"`: lines end only at paragraph ends and line
+    /// breaks, never at the box's width. A line longer than the box runs
+    /// out of it on the side its alignment leaves open.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_wrap: bool,
 }
 
 /// A text body's columns.
@@ -500,6 +505,7 @@ impl TextBody {
             && self.insets.is_none()
             && self.autofit.is_none()
             && self.columns.is_none()
+            && !self.no_wrap
             && self.paras.iter().all(|p| *p == ParaStyle::default())
     }
 
@@ -839,6 +845,57 @@ mod tests {
         for (box_h, size, reduction) in measured {
             let got = fit_like_impress(box_h - 7.2, 1.417, Some(20.0), None, &mut |a| 5.0 * 1.2 * (20.0 * a.font_scale).round() * (1.0 - a.line_reduction));
             assert_eq!(((20.0 * got.font_scale).round() as u32, (got.line_reduction * 10.0).round() as u32), (size, (reduction * 10.0_f64).round() as u32), "a {box_h} pt box: {got:?}");
+        }
+    }
+
+    /// Models slide 12 of the real deck in #1401 (`decks/autofit-deep`):
+    /// a 408 x 307 pt box of four one-line headings alternating with four
+    /// ~450 character paragraphs, stored at fontScale 47500 and
+    /// lnSpcReduction 20000. The search has to shrink deeply and still fit.
+    #[test]
+    fn the_fit_shrinks_long_paragraphs_deeply() {
+        let inner_h = 307.0 - 7.2;
+        let chars = [20.0_f64, 450.0, 20.0, 450.0, 20.0, 450.0, 20.0, 450.0];
+        let mut measure = |a: Autofit| {
+            let pt = (18.0 * a.font_scale).round();
+            let lines: f64 = chars.iter().map(|c| (c * 0.5 * pt / (408.0 - 14.4)).ceil().max(1.0)).sum();
+            lines * 1.2 * pt * (1.0 - a.line_reduction)
+        };
+        for stored in [None, Some(Autofit { font_scale: 0.475, line_reduction: 0.2 })] {
+            let got = fit_like_impress(inner_h, 1.417, Some(18.0), stored, &mut measure);
+            assert!(measure(got) - 1.417 <= inner_h, "fits: {got:?}");
+            assert!(got.font_scale < 0.6, "deep shrink: {got:?}");
+            assert!(got.font_scale > 0.3, "not needlessly small: {got:?}");
+        }
+    }
+
+    /// Models slide 4 of the real deck in #1401 and the fixture
+    /// `decks/autofit-over-columns` (normAutofit fontScale 55000,
+    /// lnSpcReduction 20000): a 647 x 371 pt body mixing 36 pt paragraphs
+    /// with 29 pt bullets (indented 36 pt), with empty paragraphs between.
+    /// The search has to shrink it and still fit, so the body does not run
+    /// into the column box below it.
+    #[test]
+    fn the_fit_shrinks_a_mixed_size_body_over_a_column_box() {
+        let inner_h = 371.0 - 7.2;
+        // (characters, size in pt, bulleted)
+        let paras = [(101.0_f64, 36.0_f64, false), (0.0, 36.0, false), (34.0, 36.0, false), (52.0, 29.0, true), (83.0, 29.0, true), (0.0, 36.0, false), (31.0, 36.0, false), (180.0, 29.0, true), (0.0, 36.0, false), (98.0, 36.0, false)];
+        let mut measure = |a: Autofit| {
+            paras
+                .iter()
+                .map(|(chars, size, bulleted)| {
+                    let pt = (size * a.font_scale).round();
+                    let width = if *bulleted { 596.6 } else { 632.6 };
+                    let lines = (chars * 0.5 * pt / width).ceil().max(1.0);
+                    lines * 1.2 * pt * (1.0 - a.line_reduction)
+                })
+                .sum::<f64>()
+        };
+        for stored in [None, Some(Autofit { font_scale: 0.55, line_reduction: 0.2 })] {
+            let got = fit_like_impress(inner_h, 1.417, Some(36.0), stored, &mut measure);
+            assert!(measure(got) - 1.417 <= inner_h, "fits: {got:?}");
+            assert!(got.font_scale < 0.9, "shrinks: {got:?}");
+            assert!(got.font_scale > 0.3, "not needlessly small: {got:?}");
         }
     }
 

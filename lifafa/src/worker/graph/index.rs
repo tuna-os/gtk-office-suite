@@ -277,9 +277,24 @@ pub(super) async fn graph_load_folder(
         .map(|(m, _)| m)
 }
 
+/// [`graph_sync_folder_inner`] inside a heap-peak window for the memory report.
+pub(super) async fn graph_sync_folder(
+    token: &str,
+    account_id: u32,
+    folder_id: u32,
+    path: &str,
+    cache: Option<&Cache>,
+    state: &mut GraphState,
+) -> Result<(Vec<Message>, bool), String> {
+    let mark = crate::desktop::memory_report::begin_cycle();
+    let result = graph_sync_folder_inner(token, account_id, folder_id, path, cache, state).await;
+    crate::desktop::memory_report::end_cycle(mark, "graph", path);
+    result
+}
+
 /// [`graph_load_folder`], saying too whether the listing was the whole
 /// folder (it fitted in [`GRAPH_FIRST_PAGE`]).
-pub(super) async fn graph_sync_folder(
+pub(super) async fn graph_sync_folder_inner(
     token: &str,
     account_id: u32,
     folder_id: u32,

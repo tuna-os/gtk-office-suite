@@ -446,6 +446,7 @@ impl BridgesPage {
         // The version, when the bridge's host reports it.
         let version_row = adw::ActionRow::builder()
             .title(gettext("Version"))
+            .use_markup(false)
             .css_classes(["property"])
             .subtitle_selectable(true)
             .build();
@@ -470,6 +471,7 @@ impl BridgesPage {
         // Provisioning address.
         let address_row = adw::ActionRow::builder()
             .title(gettext("Management Address"))
+            .use_markup(false)
             .activatable(true)
             .build();
         bridge
@@ -503,7 +505,9 @@ impl BridgesPage {
         bridge: &Bridge,
         login: &BridgeLogin,
     ) -> adw::ActionRow {
-        let row = adw::ActionRow::new();
+        // The account's name and the bridge's message are shown as they
+        // are, not read as markup.
+        let row = adw::ActionRow::builder().use_markup(false).build();
         login
             .bind_property("name", &row, "title")
             .sync_create()
