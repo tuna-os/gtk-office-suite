@@ -623,6 +623,10 @@
     "B": "green",
     "C": "amber"
   },
+  "tables/row-height-without-custom-height": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/worksheet-image": {
     "A": "green",
     "B": "green",
