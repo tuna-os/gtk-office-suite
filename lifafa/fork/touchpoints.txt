@@ -329,9 +329,13 @@ src/worker/proton/index.rs
 # Upstream files changed by merged quick-reply/voice PRs (#3139 and follow-ups):
 # voice settings in the privacy config and store, is_loopback_host made
 # pub(crate) for the endpoint guard, has_signing_certificate, and the memory
-# report's window peak.
+# report's window peak. The config goldens pin the voice fields' safe
+# defaults, so they change with the fields (#3195).
 src/app/settings_store.rs
 src/config/privacy.rs
+src/config/testdata/bundle.toml
+src/config/testdata/privacy-default.toml
+src/config/testdata/privacy-empty-file.toml
 src/desktop/memory_report.rs
 src/mail/smime.rs
 src/worker/tls.rs
