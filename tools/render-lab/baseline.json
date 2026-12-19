@@ -138,14 +138,15 @@
     "C": "green"
   },
   "decks/table-cell-line-pitch-arial": {
-    "A": "green"
+    "A": "red",
+    "B": "red"
   },
   "decks/table-line-spacing": {
     "A": "green",
     "B": "green"
   },
   "decks/table-numeric-cells": {
-    "A": "green",
+    "A": "red",
     "B": "red"
   },
   "decks/table-text-panel": {
