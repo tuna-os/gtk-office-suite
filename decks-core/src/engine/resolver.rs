@@ -163,7 +163,7 @@ impl<'a> PrecedenceResolver<'a> {
         match &style.stroke_src {
             Some(StrokeSrc::NoLine) => None,
             Some(StrokeSrc::Color(r)) => match self.color(master, r) {
-                Some(color) => Some(Stroke { color, width }),
+                Some(color) => Some(Stroke { color, width, dash: style.stroke.map_or(Default::default(), |s| s.dash) }),
                 None => style.stroke,
             },
             None => style.stroke,

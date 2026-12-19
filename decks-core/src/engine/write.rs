@@ -172,6 +172,9 @@ fn write_body_pr<W: std::io::Write>(writer: &mut Writer<W>, body: &TextBody) -> 
     if body.anchor != Anchor::Top || body.placeholder.is_some() {
         b.push_attribute(("anchor", body.anchor.to_drawingml()));
     }
+    if body.no_wrap {
+        b.push_attribute(("wrap", "none"));
+    }
     if let Some(cols) = body.columns {
         b.push_attribute(("numCol", cols.count.to_string().as_str()));
         if cols.gap > 0.0 {
@@ -212,6 +215,9 @@ fn write_para_pr<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, plac
     let mut p = BytesStart::new("a:pPr");
     if st.margin_left != 0.0 || placeholder {
         p.push_attribute(("marL", emu(st.margin_left).as_str()));
+    }
+    if st.margin_right != 0.0 {
+        p.push_attribute(("marR", emu(st.margin_right).as_str()));
     }
     if st.level != 0 {
         p.push_attribute(("lvl", st.level.to_string().as_str()));
@@ -388,7 +394,7 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
     r_pr.push_attribute(("sz", sz.to_string().as_str()));
     if style.bold { r_pr.push_attribute(("b", "1")); } else if style.regular { r_pr.push_attribute(("b", "0")); }
     if style.italic { r_pr.push_attribute(("i", "1")); }
-    if style.underline { r_pr.push_attribute(("u", "sng")); }
+    if style.underline { r_pr.push_attribute(("u", "sng")); } else if style.no_underline { r_pr.push_attribute(("u", "none")); }
     if style.strikethrough { r_pr.push_attribute(("strike", "sngStrike")); }
     if style.caps { r_pr.push_attribute(("cap", "all")); } else if style.small_caps { r_pr.push_attribute(("cap", "small")); }
     // Character spacing, back onto the file's slide as the size is.
@@ -676,6 +682,14 @@ fn write_geometry_and_paint<W: std::io::Write>(
             gd.push_attribute(("fmla", format!("val {}", (radius * 100_000.0).round() as i64).as_str()));
             writer.write_event(Event::Empty(gd))?;
         }
+        if let ShapeKind::Adjusted { adjust, .. } = kind {
+            for (name, value) in adjust {
+                let mut gd = BytesStart::new("a:gd");
+                gd.push_attribute(("name", name.as_str()));
+                gd.push_attribute(("fmla", format!("val {}", value.round() as i64).as_str()));
+                writer.write_event(Event::Empty(gd))?;
+            }
+        }
         writer.write_event(Event::End(BytesEnd::new("a:avLst")))?;
         writer.write_event(Event::End(BytesEnd::new("a:prstGeom")))?;
     }
@@ -686,6 +700,16 @@ fn write_geometry_and_paint<W: std::io::Write>(
         if let Some(a) = fill_alpha {
             let mut el = BytesStart::new("a:alpha");
             el.push_attribute(("val", ((a * 100_000.0).round() as i64).to_string().as_str()));
+            writer.write_event(Event::Empty(el))?;
+        }
+        Ok(())
+    };
+    // An outline's preset dash, after its fill as CT_LineProperties orders
+    // them; nothing for a solid line, DrawingML's default.
+    let write_dash = |writer: &mut Writer<W>, stroke: Option<super::shape::Stroke>| -> Result<(), quick_xml::Error> {
+        if let Some(dash) = stroke.map(|s| s.dash).filter(|d| !d.is_solid()) {
+            let mut el = BytesStart::new("a:prstDash");
+            el.push_attribute(("val", dash.drawingml()));
             writer.write_event(Event::Empty(el))?;
         }
         Ok(())
@@ -780,6 +804,7 @@ fn write_geometry_and_paint<W: std::io::Write>(
             ln.push_attribute(("w", emu(w).as_str()));
             writer.write_event(Event::Start(ln))?;
             solid_ref(writer, r, false)?;
+            write_dash(writer, stroke)?;
             writer.write_event(Event::End(BytesEnd::new("a:ln")))?;
         }
         (Some(super::theme::StrokeSrc::NoLine), _) | (None, None) => {
@@ -792,6 +817,7 @@ fn write_geometry_and_paint<W: std::io::Write>(
             ln.push_attribute(("w", emu(stroke.width).as_str()));
             writer.write_event(Event::Start(ln))?;
             solid(writer, stroke.color, false)?;
+            write_dash(writer, Some(stroke))?;
             writer.write_event(Event::End(BytesEnd::new("a:ln")))?;
         }
     }
@@ -895,7 +921,10 @@ fn write_table<W: std::io::Write>(
     writer.write_event(Event::End(BytesEnd::new("a:tableStyleId")))?;
     writer.write_event(Event::End(BytesEnd::new("a:tblPr")))?;
 
-    let (cols, rows) = table.fitted(at.w, at.h);
+    // The rows at their stated heights, as they are drawn, not stretched
+    // to a taller frame.
+    let (cols, _) = table.fitted(at.w, at.h);
+    let rows = table.stated_rows(at.w, at.h);
     writer.write_event(Event::Start(BytesStart::new("a:tblGrid")))?;
     for w in &cols {
         let mut col = BytesStart::new("a:gridCol");
@@ -2108,6 +2137,14 @@ mod tab_stop_tests {
         let half_inch = ParaStyle { tab_size: Some(48.0), ..Default::default() };
         assert!(para_pr(&half_inch).contains(r#"defTabSz="457200""#), "{}", para_pr(&half_inch));
         assert!(!para_pr(&ParaStyle { align: ParaAlign::Center, ..Default::default() }).contains("defTabSz"));
+    }
+
+    /// A right margin is written back in EMU; none states nothing.
+    #[test]
+    fn a_paragraphs_right_margin_is_written_back() {
+        let st = ParaStyle { margin_right: 48.0, align: ParaAlign::Right, ..Default::default() };
+        assert!(para_pr(&st).contains(r#"marR="457200""#), "{}", para_pr(&st));
+        assert!(!para_pr(&ParaStyle { align: ParaAlign::Right, ..Default::default() }).contains("marR"));
     }
 }
 

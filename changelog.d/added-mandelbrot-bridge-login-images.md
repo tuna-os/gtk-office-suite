@@ -1,0 +1,1 @@
+- Mandelbrot: a bridge login shows the QR code image the bridge rendered, when it sends one, and images that come with a login form, such as a captcha (#2927).

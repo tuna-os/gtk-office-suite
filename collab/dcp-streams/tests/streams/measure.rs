@@ -465,7 +465,7 @@ async fn record_overhead_in_bytes() {
     let blob = rig
         .owner
         .http()
-        .read_bytes(&format!("dcp/{}/f/{file_id}", rig.doc))
+        .read_bytes(&format!("dcp/{}/f/{file_id}", rig.doc), 1 << 30)
         .await
         .unwrap();
     // Epoch records.
@@ -556,7 +556,7 @@ async fn the_largest_record_and_file_the_server_accepts() {
         let oct_read = match &oct_res {
             Ok(_) => {
                 let t = Instant::now();
-                let r = http.read_bytes(&opath).await;
+                let r = http.read_bytes(&opath, 1 << 30).await;
                 Some((
                     r.map(|x| x.len()).map_err(|e| e.to_string()),
                     ms(t.elapsed()),

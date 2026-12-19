@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 
 use crate::{
-    LocalizedText, Result, endpoint,
+    Error, LocalizedText, Result, endpoint,
     error::decode,
     message::{UnresolvedMedia, ViewLimited},
     state::BridgeState,
@@ -176,6 +176,33 @@ pub struct DisplayAndWait {
     pub can_cancel: bool,
 }
 
+impl DisplayAndWait {
+    /// The bytes of `image_url` when it is an inline `data:` URI with
+    /// base64 content, such as a QR code the bridge rendered itself.
+    ///
+    /// Other URLs give `None`: the dialog doesn't fetch images from where a
+    /// bridge points it.
+    pub fn image_bytes(&self) -> Option<Vec<u8>> {
+        let rest = self.image_url.as_deref()?.strip_prefix("data:")?;
+        let (meta, data) = rest.split_once(',')?;
+        if !meta
+            .split(';')
+            .any(|part| part.eq_ignore_ascii_case("base64"))
+        {
+            return None;
+        }
+        decode_base64(data)
+    }
+}
+
+/// Standard base64, padded or not, as Go's `[]byte` and data URIs use.
+fn decode_base64(data: &str) -> Option<Vec<u8>> {
+    let bytes = ruma::serde::Base64::<ruma::serde::base64::Standard>::parse(data.trim())
+        .ok()?
+        .into_inner();
+    (!bytes.is_empty()).then_some(bytes)
+}
+
 open_string_enum! {
     /// Input hint of a form field.
     pub enum InputFieldType {
@@ -281,6 +308,17 @@ pub struct InputAttachment {
     /// Everything else (content, info); shape depends on the type.
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
+}
+
+impl InputAttachment {
+    /// The image to show, if this is an `m.image` attachment with inline
+    /// `content` (base64, as mautrix-go encodes `[]byte`).
+    pub fn image_bytes(&self) -> Option<Vec<u8>> {
+        if self.kind.as_deref() != Some("m.image") {
+            return None;
+        }
+        decode_base64(self.other.get("content")?.as_str()?)
+    }
 }
 
 /// Parameters of a `user_input` step.
@@ -811,43 +849,50 @@ impl ProvisioningClient {
         })
     }
 
-    /// A client for a bridge served on the same host as the user's
-    /// homeserver (any port), authenticating with the access token. The
-    /// bridge checks it with the homeserver (`provisioning.allow_matrix_auth`).
+    /// A client for a bridge served under the user's homeserver's own
+    /// origin (same scheme, host and port, as behind the homeserver's
+    /// reverse proxy), authenticating with the access token, which that
+    /// origin already receives. The bridge checks it with the homeserver
+    /// (`provisioning.allow_matrix_auth`).
     ///
-    /// Use this when the homeserver isn't reachable over federation from the
-    /// bridge (a LAN-only server), where OpenID tokens can't be verified.
-    /// Fails unless `endpoint`'s host is `homeserver`'s host, so the token
-    /// never leaves the homeserver's machine.
-    pub fn same_host(
+    /// Fails unless `endpoint` has `homeserver`'s exact origin: another
+    /// service on the same host but another port never gets the token.
+    pub fn same_origin(
         http: reqwest::Client,
         endpoint: &str,
         homeserver: &Url,
         user_id: &UserId,
         access_token: impl Into<String>,
     ) -> Result<Self> {
-        let mut client = Self::new(http, endpoint, user_id, "")?;
-        let same = client
-            .base
-            .host_str()
-            .zip(homeserver.host_str())
-            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
-        if !same {
+        if !Self::is_same_origin(endpoint, homeserver) {
             return Err(crate::Error::InvalidEndpoint(
-                "the bridge is not on the homeserver's host".to_owned(),
+                "the bridge is not at the homeserver's address".to_owned(),
             ));
         }
+        Self::with_access_token(http, endpoint, user_id, access_token)
+    }
+
+    /// A client for a bridge the user chose to trust with their access
+    /// token, for when the bridge can't check OpenID tokens (a homeserver
+    /// that isn't reachable over federation, like a LAN-only one).
+    ///
+    /// Only call this after the user agreed for this bridge: the bridge
+    /// receives a token with full access to the account.
+    pub fn with_access_token(
+        http: reqwest::Client,
+        endpoint: &str,
+        user_id: &UserId,
+        access_token: impl Into<String>,
+    ) -> Result<Self> {
+        let mut client = Self::new(http, endpoint, user_id, "")?;
         client.auth = Auth::AccessToken(access_token.into());
         Ok(client)
     }
 
-    /// Whether `endpoint` is on the same host as `homeserver`.
-    pub fn is_same_host(endpoint: &str, homeserver: &Url) -> bool {
-        endpoint::validate(endpoint)
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
-            .zip(homeserver.host_str())
-            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+    /// Whether `endpoint` has `homeserver`'s origin: the same scheme, host
+    /// and port.
+    pub fn is_same_origin(endpoint: &str, homeserver: &Url) -> bool {
+        endpoint::validate(endpoint).is_ok_and(|url| url.origin() == homeserver.origin())
     }
 
     /// The resolved `…/_matrix/provision` base URL.
@@ -902,13 +947,22 @@ impl ProvisioningClient {
     }
 
     /// Submits a `user_input` or `cookies` step with its field values.
+    ///
+    /// When the step has a `txn_id` and the request gets no response (the
+    /// connection failed, dropped or timed out), it is sent once more with
+    /// the same `txn_id`, so the bridge sees a retry instead of a second
+    /// submission. Without a `txn_id` a resend isn't safe, so it isn't tried.
     pub async fn submit_step(
         &self,
         step: &LoginStep,
         values: &BTreeMap<String, String>,
     ) -> Result<LoginStep> {
         let req = self.step_request(step).json(values);
-        self.send(req).await
+        let retry = step.txn_id.as_ref().and_then(|_| req.try_clone());
+        match (self.send(req).await, retry) {
+            (Err(Error::Http(e)), Some(retry)) if e.status().is_none() => self.send(retry).await,
+            (result, _) => result,
+        }
     }
 
     /// Waits on a `display_and_wait` step until the bridge moves on (the user
@@ -1352,37 +1406,39 @@ mod tests {
     }
 
     #[test]
-    fn same_host_client_requires_the_homeserver_host() {
+    fn same_origin_client_requires_the_homeserver_origin() {
         crate::init_test_tls();
         let user = ruma::user_id!("@alice:example.org");
         let hs = Url::parse("https://matrix.example.org/").unwrap();
-        assert!(
-            ProvisioningClient::same_host(
-                http_client(),
-                "https://matrix.example.org/whatsapp",
-                &hs,
-                user,
-                "t"
-            )
-            .is_ok()
-        );
-        assert!(
-            ProvisioningClient::same_host(
-                http_client(),
-                "https://bridge.evil.example",
-                &hs,
-                user,
-                "t"
-            )
-            .is_err()
-        );
-        assert!(ProvisioningClient::is_same_host(
-            "https://MATRIX.example.org:29318",
+        let same_origin = |endpoint| {
+            ProvisioningClient::same_origin(http_client(), endpoint, &hs, user, "secret")
+        };
+        assert!(same_origin("https://matrix.example.org/whatsapp").is_ok());
+        assert!(same_origin("https://MATRIX.example.org:443/whatsapp").is_ok());
+        // The same host on another port, or over plain HTTP, is another
+        // service: it never gets the access token.
+        assert!(same_origin("https://matrix.example.org:29318").is_err());
+        assert!(same_origin("http://matrix.example.org").is_err());
+        assert!(same_origin("https://bridge.evil.example").is_err());
+        assert!(same_origin("https://example.org").is_err());
+
+        assert!(ProvisioningClient::is_same_origin(
+            "https://MATRIX.example.org/",
             &hs
         ));
-        assert!(!ProvisioningClient::is_same_host(
-            "https://example.org",
+        assert!(!ProvisioningClient::is_same_origin(
+            "https://matrix.example.org:29318",
             &hs
+        ));
+
+        let lan = Url::parse("http://127.0.0.1:8008/").unwrap();
+        assert!(ProvisioningClient::is_same_origin(
+            "http://127.0.0.1:8008/bridge",
+            &lan
+        ));
+        assert!(!ProvisioningClient::is_same_origin(
+            "http://127.0.0.1:29318",
+            &lan
         ));
     }
 
@@ -1638,5 +1694,65 @@ mod tests {
                 "disappear": {"type": "after_send", "timer": 86_400_000}
             })
         );
+    }
+
+    // A 1x1 PNG, as a bridge would send a QR code or a captcha.
+    const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    fn display(image_url: Option<&str>) -> DisplayAndWait {
+        serde_json::from_value(json!({"type": "qr", "data": "qrdata", "image_url": image_url}))
+            .unwrap()
+    }
+
+    #[test]
+    fn display_image_is_read_from_a_base64_data_uri() {
+        let bytes = display(Some(&format!("data:image/png;base64,{PNG_B64}")))
+            .image_bytes()
+            .unwrap();
+        assert!(bytes.starts_with(b"\x89PNG"));
+
+        // Unpadded base64 and a parameter before `base64` work too.
+        let unpadded = PNG_B64.trim_end_matches('=');
+        let bytes2 = display(Some(&format!("data:image/png;charset=x;BASE64,{unpadded}")))
+            .image_bytes()
+            .unwrap();
+        assert_eq!(bytes, bytes2);
+    }
+
+    #[test]
+    fn display_image_ignores_remote_and_unencoded_urls() {
+        for url in [
+            None,
+            Some("https://bridge.example.org/qr.png"),
+            Some("mxc://example.org/abc"),
+            Some("data:image/svg+xml,<svg/>"),
+            Some("data:image/png;base64,"),
+            Some("data:image/png;base64,not base64!"),
+        ] {
+            assert_eq!(display(url).image_bytes(), None, "{url:?}");
+        }
+    }
+
+    #[test]
+    fn captcha_attachment_image() {
+        let input: UserInput = serde_json::from_value(json!({
+            "fields": [{"type": "token", "id": "captcha", "name": "Captcha"}],
+            "attachments": [
+                {"type": "m.image", "filename": "captcha.png", "content": PNG_B64,
+                 "info": {"mimetype": "image/png", "w": 1, "h": 1}},
+                {"type": "m.file", "filename": "terms.txt", "content": "aGk="},
+                {"type": "m.image", "filename": "nothing.png"}
+            ]
+        }))
+        .unwrap();
+        let attachments = input.attachments.unwrap();
+        assert!(
+            attachments[0]
+                .image_bytes()
+                .unwrap()
+                .starts_with(b"\x89PNG")
+        );
+        assert_eq!(attachments[1].image_bytes(), None);
+        assert_eq!(attachments[2].image_bytes(), None);
     }
 }

@@ -79,7 +79,9 @@ fn default_media_cache_limit_mib() -> u32 {
     DEFAULT_MEDIA_CACHE_LIMIT_MIB
 }
 
-fn is_default_media_cache_limit_mib(limit: &u32) -> bool {
+// serde's `skip_serializing_if` calls this with a reference, so it takes one
+// of any type that compares with the limit rather than a `&u32`.
+fn is_default_media_cache_limit_mib<T: PartialEq<u32>>(limit: &T) -> bool {
     *limit == DEFAULT_MEDIA_CACHE_LIMIT_MIB
 }
 

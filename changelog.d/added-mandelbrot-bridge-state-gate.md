@@ -1,0 +1,1 @@
+- Mandelbrot: in a bridged chat, the name, avatar and topic can only be changed, and members only invited, kicked or banned, when the network supports it (#2629).

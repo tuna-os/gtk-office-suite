@@ -1,0 +1,1 @@
+- Render lab: the Office reference tier now covers Tables: `office_render.py` rasterizes spreadsheet publisher PDFs, and `pixel_diff.py --ref office` scores our opening sheet against the printed Office page that starts it, not page 1 (#1534). Spreadsheets stay out of `office-vs-lo.json`, whose page counts are not comparable.

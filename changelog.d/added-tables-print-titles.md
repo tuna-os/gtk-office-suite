@@ -1,0 +1,1 @@
+- Tables: print title rows and columns (xlsx `_xlnm.Print_Titles`) are read and saved, and print and PDF export repeat the title rows at the top of every page, as Excel and LibreOffice Calc do (#2922).

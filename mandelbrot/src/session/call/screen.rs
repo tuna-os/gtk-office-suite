@@ -2,7 +2,7 @@
 //! ADR 0016).
 //!
 //! Only compiled with the `calls-media` feature. What is shared is chosen by
-//! the person in the desktop's own picker, through the XDG ScreenCast portal:
+//! the person in the desktop's own picker, through the XDG `ScreenCast` portal:
 //! a monitor or a window, such as the "<deck> — Slide Show" window Decks
 //! presents in. The portal gives a `PipeWire` stream, read with `GStreamer`'s
 //! `pipewiresrc` and converted to the same I420 frames as the camera, which

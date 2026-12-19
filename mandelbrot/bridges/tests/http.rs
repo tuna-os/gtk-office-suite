@@ -565,3 +565,111 @@ async fn invalid_self_hosted_names_are_rejected_before_requests() {
     assert!(matches!(err, Error::InvalidEndpoint(_)));
     assert!(log.lock().unwrap().is_empty());
 }
+
+/// Answers every request to one login step with `reply`, except that it
+/// drops the connection without answering the first `drops` times. Returns
+/// the base URL and the request targets it saw.
+async fn serve_flaky(drops: usize, reply: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+    init_tls();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let targets = Arc::new(Mutex::new(Vec::new()));
+    let seen = targets.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let header_end = loop {
+                let n = sock.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break None;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break Some(i + 4);
+                }
+            };
+            let Some(header_end) = header_end else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+            let target = head.split(' ').nth(1).unwrap_or_default().to_owned();
+            let attempt = {
+                let mut seen = seen.lock().unwrap();
+                seen.push(target);
+                seen.len()
+            };
+            if attempt <= drops {
+                // Hang up without an answer, as a flaky network would.
+                drop(sock);
+                continue;
+            }
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+            sock.write_all(reply.as_bytes()).await.unwrap();
+        }
+    });
+    (format!("http://127.0.0.1:{}", addr.port()), targets)
+}
+
+fn phone_step(txn_id: Option<&str>) -> mandelbrot_bridges::provisioning::LoginStep {
+    serde_json::from_value(serde_json::json!({
+        "login_id": "L1",
+        "type": "user_input",
+        "step_id": "s.phone",
+        "txn_id": txn_id,
+        "user_input": {"fields": [{"type": "phone_number", "id": "phone", "name": "Phone"}]},
+    }))
+    .unwrap()
+}
+
+const NEXT_STEP: &str = r#"{"login_id":"L1","type":"complete","step_id":"s.done","complete":{}}"#;
+
+#[tokio::test]
+async fn submit_step_retries_once_with_the_same_txn_id() {
+    let (base, targets) = serve_flaky(1, NEXT_STEP).await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "tok").unwrap();
+
+    let values = BTreeMap::from([("phone".to_owned(), "+15550199".to_owned())]);
+    let step = client
+        .submit_step(&phone_step(Some("T1")), &values)
+        .await
+        .unwrap();
+    assert_eq!(step.kind, LoginStepType::Complete);
+
+    let targets = targets.lock().unwrap();
+    assert_eq!(targets.len(), 2);
+    assert!(targets.iter().all(|t| t.contains("txn_id=T1")));
+    assert_eq!(targets[0], targets[1]);
+}
+
+#[tokio::test]
+async fn submit_step_gives_up_after_one_retry() {
+    let (base, targets) = serve_flaky(2, NEXT_STEP).await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "tok").unwrap();
+
+    let values = BTreeMap::new();
+    let err = client
+        .submit_step(&phone_step(Some("T1")), &values)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Http(_)), "{err:?}");
+    assert_eq!(targets.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn submit_step_without_txn_id_is_not_resent() {
+    let (base, targets) = serve_flaky(1, NEXT_STEP).await;
+    let client = ProvisioningClient::new(http_client(), &base, alice(), "tok").unwrap();
+
+    let values = BTreeMap::new();
+    let err = client
+        .submit_step(&phone_step(None), &values)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Http(_)), "{err:?}");
+    assert_eq!(targets.lock().unwrap().len(), 1);
+}

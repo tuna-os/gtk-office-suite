@@ -1,7 +1,7 @@
 # Decision record: no SDK widget-driver fallback for calls
 
-- Status: proposed (issue #1972, part of #1962)
-- Compared against: `matrix-sdk` 0.19.1, the version `Cargo.lock` pins.
+* Status: proposed (issue #1972, part of #1962)
+* Compared against: `matrix-sdk` 0.19.1, the version `Cargo.lock` pins.
 
 ## Question
 
@@ -43,10 +43,10 @@ the troubleshooting table in `docs/CALLING.md` already says so.
 
 ## Revisit if
 
-- the SDK ships a native (non-web) MatrixRTC session API that covers
+* the SDK ships a native (non-web) MatrixRTC session API that covers
   membership and key distribution, or
-- Element Call gains a supported non-web embedding, or
-- a real set of users sits on homeservers with no foci and has an SFU
+* Element Call gains a supported non-web embedding, or
+* a real set of users sits on homeservers with no foci and has an SFU
   Mandelbrot can use.
 
 ## SDK overlap with `matrixrtc/` (0.19.1)

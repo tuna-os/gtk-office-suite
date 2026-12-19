@@ -79,11 +79,19 @@ fn svg_icon() -> String {
     let icon = String::from_utf8(bytes.to_vec())
         .expect("Application SVG icon content should be a UTF-8 string");
 
-    // Remove the XML prologue, to inline the SVG directly into the HTML.
-    icon.trim()
-        .strip_prefix(r#"<?xml version="1.0" encoding="UTF-8"?>"#)
-        .expect("Application SVG icon should start with an XML prologue")
-        .to_owned()
+    // Remove the XML prologue, if any, to inline the SVG directly into the
+    // HTML.
+    let icon = icon.trim();
+    // `xml-stripblanks` rewrites the prologue, so drop any XML declaration.
+    let icon = icon
+        .strip_prefix("<?xml")
+        .and_then(|rest| rest.split_once("?>"))
+        .map_or(icon, |(_, rest)| rest.trim_start());
+    assert!(
+        icon.starts_with("<svg"),
+        "Application SVG icon should be an <svg> element"
+    );
+    icon.to_owned()
 }
 
 #[cfg(test)]
@@ -103,7 +111,7 @@ mod tests {
 
         // Check that the variables were all replaced.
         assert_let!(LocalServerResponse::Html(html) = local_server_landing_page());
-        assert!(!html.is_empty());
+        assert_ne!(html, "");
         assert!(!html.contains("@app_name@"));
         assert!(!html.contains("@title@"));
         assert!(!html.contains("@message@"));

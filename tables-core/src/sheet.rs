@@ -1625,6 +1625,12 @@ pub struct SheetModel {
     /// `None` means "print the whole used range" (export's existing
     /// default). Purely an export-time concern — doesn't affect editing.
     pub print_area: Option<(usize, usize, usize, usize)>,
+    /// Rows printed at the top of every page, `(first, last)` 0-based
+    /// inclusive (xlsx `_xlnm.Print_Titles`, `'Sheet'!$4:$4`), and columns
+    /// printed at the left of every page (`'Sheet'!$A:$A`), as Calc and
+    /// Excel print them (#2922). Export-time only, like `print_area`.
+    pub print_title_rows: Option<(usize, usize)>,
+    pub print_title_cols: Option<(usize, usize)>,
     /// Page orientation/size/margins for PDF export (#113).
     pub page_setup: suite_common_core::print::PageSetup,
     /// Print the row and column headings (xlsx `<printOptions
@@ -1709,6 +1715,8 @@ impl SheetModel {
             hidden_rows_manual: Default::default(),
             hidden_cols: Default::default(),
             print_area: None,
+            print_title_rows: None,
+            print_title_cols: None,
             page_setup: suite_common_core::print::PageSetup::default(),
             print_headings: false,
             print_header: String::new(),
@@ -1840,6 +1848,7 @@ impl SheetModel {
             shift(&mut pivot.target_cell.0);
         }
         if let Some(area) = &mut self.print_area { shift(&mut area.0); shift(&mut area.2); }
+        if let Some(titles) = &mut self.print_title_rows { shift(&mut titles.0); shift(&mut titles.1); }
         // The filter range moves with its rows (TBL-007 will own general
         // range transforms; this matches what cond rules already do). The
         // derived hidden rows are recomputed by the controller op, not
@@ -1869,6 +1878,7 @@ impl SheetModel {
             for field in &mut pivot.data_fields { shift(&mut field.col_index); }
         }
         if let Some(area) = &mut self.print_area { shift(&mut area.1); shift(&mut area.3); }
+        if let Some(titles) = &mut self.print_title_cols { shift(&mut titles.0); shift(&mut titles.1); }
         if let Some(def) = &mut self.filter {
             if let Some(range) = &mut def.range { shift(&mut range.1); shift(&mut range.3); }
             for criterion in &mut def.columns { shift(&mut criterion.col); }

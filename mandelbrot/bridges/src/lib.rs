@@ -28,6 +28,7 @@ pub mod commands;
 pub mod endpoint;
 pub mod error;
 pub mod gate;
+pub mod ghost;
 pub mod message;
 pub mod provisioning;
 pub mod room;

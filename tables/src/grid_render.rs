@@ -446,11 +446,82 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
 /// a 20 pt one to 24.44 pt (32.6 px), whatever the face (LibreOffice 24.2,
 /// Liberation Sans, Serif and Carlito alike): Pango's lines for those sizes
 /// are 16.9 and 30.6 px.
-const FIT_ROW_PAD: f64 = 2.0;
+const FIT_ROW_PAD: f64 = 1.5;
 /// What any other grown row adds (an xlsx row with no height of its own
 /// holding wrapped or resized text). Taking Calc's 2 here too turned
 /// july-2026-fiscal-risks' Tier A red in CI.
 const GROW_ROW_PAD: f64 = 6.0;
+
+/// The line height in px of the face the layout resolves to, from the face's
+/// own metrics (line gap included), the way Calc measures a line. Some Pango
+/// builds leave the gap out of the layout's lines (Carlito 11 comes out 1.0x),
+/// so the grown row is sized from this and not from the layout.
+fn face_line_px(layout: &pango::Layout) -> Option<f64> {
+    let ctx = layout.context();
+    let desc = layout.font_description().or_else(|| ctx.font_description())?;
+    let m = ctx.metrics(Some(&desc), None);
+    let units = if m.height() > 0 { m.height() } else { m.ascent() + m.descent() };
+    (units > 0).then(|| units as f64 / pango::SCALE as f64)
+}
+
+/// The height a grown wrapped row needs when its face's line matches
+/// Calc's: lines x the face's line height, with no pad.
+fn wrapped_row_need(lines: i32, face_line_px: f64) -> f64 {
+    lines.max(1) as f64 * face_line_px
+}
+
+/// Calc sizes a wrapped cell's row from its text at a font rounded up to
+/// whole pixels, plus its cell margins, though it draws the text at the true
+/// size: a heading that fits on one line can still get a two-line row
+/// (render-real MenB heading, #1875: 16 pt Arial Bold is 889 px at 22 px
+/// against a 893 px column, where it draws 879 px). Whether the text, so
+/// measured, fills a column of `col_w` px.
+const CALC_FIT_MARGIN: f64 = 5.5;
+
+fn calc_fit_needs_second_line(layout: &pango::Layout, col_w: f64) -> bool {
+    let Some((_, size_pt, dpi)) = layout_line_metrics(layout) else { return false };
+    let size_px = size_pt * dpi / 72.0;
+    if layout.line_count() != 1 || size_px <= 0.0 || size_px.fract() == 0.0 {
+        return false;
+    }
+    let Some(mut font) = layout.font_description() else { return false };
+    font.set_size((size_px.ceil() * 72.0 / dpi * pango::SCALE as f64) as i32);
+    let probe = layout.copy();
+    probe.set_font_description(Some(&font));
+    probe.set_width(-1);
+    probe.pixel_size().0 as f64 + CALC_FIT_MARGIN > col_w
+}
+
+/// Per-line pixel height, font size in points and the resolution in dpi.
+fn layout_line_metrics(layout: &pango::Layout) -> Option<(f64, f64, f64)> {
+    let lines = layout.line_count().max(1) as f64;
+    let line_h = layout.size().1 as f64 / pango::SCALE as f64 / lines;
+    let size_pt = layout
+        .font_description()
+        .or_else(|| layout.context().font_description())
+        .map(|d| d.size() as f64 / pango::SCALE as f64)?;
+    let ctx = layout.context();
+    let mut dpi = pangocairo::functions::context_get_resolution(&ctx);
+    if dpi <= 0.0 {
+        // The grid's layouts never set a context resolution (it reads -1);
+        // the font map's is what Pango then renders with.
+        dpi = ctx
+            .font_map()
+            .and_then(|m| gtk4::glib::object::Cast::downcast::<pangocairo::FontMap>(m).ok())
+            .map(|m| pangocairo::prelude::PangoCairoFontMapExt::resolution(&m))
+            .unwrap_or(96.0);
+    }
+    Some((line_h, size_pt, dpi))
+}
+
+/// The threshold maths of `pango_line_matches_calc`: a line of `line_h_px`
+/// for a `size_pt` font at `dpi` is at least 1.2 x the font size in px. A
+/// non-positive dpi is read as 96.
+fn line_matches_calc(line_h_px: f64, size_pt: f64, dpi: f64) -> bool {
+    let dpi = if dpi > 0.0 { dpi } else { 96.0 };
+    let size_px = size_pt * dpi / 72.0;
+    size_px > 0.0 && line_h_px >= size_px * 1.2
+}
 
 /// Grow each row to fit cells that need more than the default height (a
 /// wrapped cell, or a font size of its own), unless the row already has a
@@ -511,6 +582,12 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             // row to the line with its own small pad: ukhsa-gpc's 12 pt
             // Arial rows are 20 px in Calc, where its 14.5 pt default is
             // 19.3 (#2430). Never shorter than the row already is.
+            if grow && !fit && style.wrap && calc_fit_needs_second_line(&layout, width) {
+                if let Some(face) = face_line_px(&layout) {
+                    need = need.max(wrapped_row_need(2, face));
+                    continue;
+                }
+            }
             if grow && !fit && layout.line_count() <= 1 {
                 if style.font_size.is_some_and(|s| s > sheet.default_font_size) {
                     let line = layout.size().1 as f64 / pango::SCALE as f64;
@@ -518,7 +595,20 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                 }
                 continue;
             }
-            need = need.max(layout.pixel_size().1 as f64 + if fit { FIT_ROW_PAD } else { GROW_ROW_PAD });
+            if !fit && layout.line_count() > 1 {
+                if let (Some(face), Some((_, size_pt, dpi))) = (face_line_px(&layout), layout_line_metrics(&layout)) {
+                    if line_matches_calc(face, size_pt, dpi) {
+                        need = need.max(wrapped_row_need(layout.line_count(), face));
+                        continue;
+                    }
+                }
+            }
+            let pad = if fit { FIT_ROW_PAD } else { GROW_ROW_PAD };
+            // A fitted row measures the line unrounded: Pango's 16.9 px
+            // line is 17 once rounded, and Calc's 18.4 px row then came
+            // out 19 (#2724), half a pixel a row, three rows over a page.
+            let line = if fit { layout.size().1 as f64 / pango::SCALE as f64 } else { layout.pixel_size().1 as f64 };
+            need = need.max(line + pad);
         }
         if need > 0.0 {
             sheet.row_heights[r] = need;
@@ -1065,19 +1155,61 @@ pub fn render_page_png(
     tile: tables_core::paginate::PageTile,
     accent: (f64, f64, f64), path: &std::path::Path,
 ) -> Result<(), String> {
-    let (w, h, scroll_x, scroll_y, scale) = {
+    // `titles`: where the print title rows this page repeats start and
+    // their height (#2922), drawn between the column headings and the
+    // page's own rows.
+    let (w, body_h, scroll_x, scroll_y, titles, scale) = {
         let st = state.borrow();
         let sheet = st.sheet();
         let (cols, rows) = (sheet.col_prefix(), sheet.row_prefix());
         let at = |p: &[f64], i: usize| p[i.min(p.len() - 1)];
         let (x0, x1) = (at(&cols, tile.col_start), at(&cols, tile.col_end + 1));
         let (y0, y1) = (at(&rows, tile.row_start), at(&rows, tile.row_end + 1));
-        (
-            ROW_HEADER_WIDTH + (x1 - x0),
-            COL_HEADER_HEIGHT + (y1 - y0),
-            x0, y0, tables_core::export::print_scale(&sheet),
-        )
+        let titles = tables_core::paginate::title_rows(&sheet, tile.row_start)
+            .map(|(t0, t1)| (at(&rows, t0), at(&rows, t1 + 1) - at(&rows, t0)))
+            .filter(|&(_, th)| th > 0.0);
+        (ROW_HEADER_WIDTH + (x1 - x0), y1 - y0, x0, y0, titles, tables_core::export::print_scale(&sheet))
     };
+    // A printed page has no frozen panes: draw_grid would otherwise put
+    // the frozen rows and columns at the top and left of every page.
+    // Unfrozen while the page draws, then put back.
+    let frozen = {
+        let st = state.borrow();
+        let mut sheet = st.sheet_mut();
+        (std::mem::take(&mut sheet.frozen_rows), std::mem::take(&mut sheet.frozen_cols))
+    };
+    let drawn = draw_page_png(state, accent, path, PageDraw { w, body_h, scroll_x, scroll_y, titles, scale });
+    {
+        let st = state.borrow();
+        let mut sheet = st.sheet_mut();
+        (sheet.frozen_rows, sheet.frozen_cols) = frozen;
+    }
+    drawn
+}
+
+/// One page as [`render_page_png`] measured it, in grid pixels.
+struct PageDraw {
+    /// The page's width, row headings included.
+    w: f64,
+    /// The height of the page's own rows.
+    body_h: f64,
+    scroll_x: f64,
+    scroll_y: f64,
+    /// The repeated print title rows: where they start and their height.
+    titles: Option<(f64, f64)>,
+    scale: f64,
+}
+
+/// The drawing half of [`render_page_png`].
+fn draw_page_png(
+    state: &Rc<RefCell<crate::window::AppState>>,
+    accent: (f64, f64, f64),
+    path: &std::path::Path,
+    page: PageDraw,
+) -> Result<(), String> {
+    let PageDraw { w, body_h, scroll_x, scroll_y, titles, scale } = page;
+    let title_h = titles.map_or(0.0, |(_, th)| th);
+    let h = COL_HEADER_HEIGHT + title_h + body_h;
     let (iw, ih) = ((w * scale).ceil() as i32, (h * scale).ceil() as i32);
     if iw <= 0 || ih <= 0 {
         return Err("empty page".to_string());
@@ -1085,7 +1217,25 @@ pub fn render_page_png(
     let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, iw, ih).map_err(|e| e.to_string())?;
     let cr = Context::new(&surface).map_err(|e| e.to_string())?;
     cr.scale(scale, scale);
-    draw_grid(&cr, state, w, h, scroll_x, scroll_y, false, &[], accent);
+    match titles {
+        None => draw_grid(&cr, state, w, h, scroll_x, scroll_y, false, &[], accent),
+        Some((title_y, title_h)) => {
+            // The headings and the title rows, then the page's own rows
+            // below them, each clipped to its band so neither draws its
+            // edge into the other.
+            cr.save().map_err(|e| e.to_string())?;
+            cr.rectangle(0.0, 0.0, w, COL_HEADER_HEIGHT + title_h);
+            cr.clip();
+            draw_grid(&cr, state, w, COL_HEADER_HEIGHT + title_h, scroll_x, title_y, false, &[], accent);
+            cr.restore().map_err(|e| e.to_string())?;
+            cr.save().map_err(|e| e.to_string())?;
+            cr.rectangle(0.0, COL_HEADER_HEIGHT + title_h, w, body_h);
+            cr.clip();
+            cr.translate(0.0, title_h);
+            draw_grid(&cr, state, w, COL_HEADER_HEIGHT + body_h, scroll_x, scroll_y, false, &[], accent);
+            cr.restore().map_err(|e| e.to_string())?;
+        }
+    }
     drop(cr);
     let mut file = std::fs::File::create(path).map_err(|e| format!("cannot create {}: {e}", path.display()))?;
     surface.write_to_png(&mut file).map_err(|e| e.to_string())
@@ -1153,6 +1303,29 @@ mod tests {
         sheet.row_heights[0] = 40.0;
         fit_rows_to_content(&mut sheet);
         assert_eq!(sheet.row_heights[0], 40.0, "a height set by hand stays");
+    }
+
+    /// #2724: an ods optimal-height row of one Arial 11 line (stored
+    /// 14.25 pt = 19 px, as in bics-sectoral-consumption-estimates) fits to
+    /// Calc's 18.4 px, not the 19 px stored (the line is not rounded up).
+    #[test]
+    fn an_optimal_one_line_row_pitch_matches_calc() {
+        let mut sheet = SheetModel::new("S", 3, 1, 0);
+        sheet.default_font_family = "Arial".into();
+        sheet.default_font_size = 11.0;
+        for r in 0..3 {
+            sheet.data[r][0] = format!("Sector {r}");
+            sheet.row_heights[r] = 19.0;
+            sheet.fit_rows.insert(r);
+        }
+        fit_rows_to_content(&mut sheet);
+        for r in 0..3 {
+            // Calc's 18.4 px where the lab's fonts give a 16.9 px line; a
+            // line a little shorter (other fonts) still stays under the
+            // stored 19, which rounding the line up to 17 + 2 reached.
+            let h = sheet.row_heights[r];
+            assert!((17.5..18.7).contains(&h), "row {r}: {h}");
+        }
     }
 
     /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a
@@ -1235,6 +1408,44 @@ mod tests {
         let h = sheet.row_heights[0];
         assert!(h > default && h < default + 3.0, "one 12 pt line, small pad: {h}");
         assert_eq!(sheet.row_heights[1], default, "default-size text fits already");
+    }
+
+    /// Calc sizes a wrapped heading's row from its text at a font rounded up
+    /// to whole pixels, so one that draws on one line in a column still gets
+    /// a two-line row (tables/wrap-wide-default-font, #1875).
+    #[test]
+    fn a_wrapped_line_that_fits_only_at_its_true_size_gets_a_two_line_row() {
+        let text = "Young adult programme coverage for participating regions up to the end of September";
+        let make = |col: f64| {
+            let mut sheet = SheetModel::new("S", 2, 1, 0);
+            sheet.default_font_family = "Arial".into();
+            sheet.default_font_size = 12.0;
+            sheet.data[0][0] = text.into();
+            sheet.styles[0][0].font_size = Some(16.0);
+            sheet.styles[0][0].bold = true;
+            sheet.styles[0][0].wrap = true;
+            sheet.col_widths[0] = col; // past set_col_width's 500 px clamp
+            let default = 12.0 * 96.0 / 72.0 * 1.2;
+            sheet.row_heights.fill(default);
+            sheet.grow_rows.extend([0, 1]);
+            sheet
+        };
+        let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        suite_common::use_ui_font_rendering(&cr);
+        let probe = make(10000.0);
+        let layout = cell_layout(&cr, &probe, 0, 0, text, 10000.0, None);
+        let col = layout.pixel_size().0 as f64 + CELL_PAD_LEFT + CELL_PAD_RIGHT + 3.0;
+        let mut tight = make(col);
+        let mut roomy = make(10000.0);
+        fit_rows_to_content(&mut tight);
+        fit_rows_to_content(&mut roomy);
+        assert!(
+            tight.row_heights[0] > roomy.row_heights[0] * 1.5,
+            "tight {} vs roomy {}",
+            tight.row_heights[0],
+            roomy.row_heights[0]
+        );
     }
 
     /// A picture's size is read from its header, and a huge one is refused
@@ -1382,6 +1593,74 @@ mod tests {
                 narrow.row_height(0),
             );
         });
+    }
+
+    /// tables/wrap-merged (#1553): where Pango's line height equals Calc's
+    /// (Carlito), a wrapped merged cell's row is exactly its text's height,
+    /// with no grown-row pad.
+    #[test]
+    fn line_matches_calc_thresholds() {
+        assert!(line_matches_calc(18.0, 11.0, 96.0));
+        assert!(!line_matches_calc(16.9, 11.0, 96.0));
+    }
+
+    #[test]
+    fn line_matches_calc_ignores_an_unset_resolution() {
+        // A dpi of -1 must not make the size negative (and so always false).
+        assert!(line_matches_calc(18.0, 11.0, -1.0));
+        assert!(line_matches_calc(18.0, 11.0, 0.0));
+        assert!(!line_matches_calc(16.9, 11.0, -1.0));
+    }
+
+    #[test]
+    fn wrapped_merged_row_has_no_pad_when_pango_line_matches_calc() {
+        suite_common::gtk_test::run(|| {
+            let mut sheet = SheetModel::new("S", 1, 2, 0);
+            sheet.set_col_width(0, 80.0);
+            sheet.set_col_width(1, 80.0);
+            *sheet.cell_mut(0, 0) = "word ".repeat(48);
+            sheet.styles[0][0].wrap = true;
+            sheet.styles[0][0].font_family = Some("Carlito".into());
+            sheet.styles[0][0].font_size = Some(11.0);
+            sheet.merges.push((0, 0, 1, 2));
+
+            let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            suite_common::use_ui_font_rendering(&cr);
+            let width = sheet.col_width(0) + sheet.col_width(1);
+            let text = sheet.formats[0][0].format(sheet.cell(0, 0));
+            let layout = cell_layout(&cr, &sheet, 0, 0, &text, width, None);
+            let resolved = layout
+                .context()
+                .font_map()
+                .zip(layout.font_description())
+                .and_then(|(m, d)| gtk4::pango::prelude::FontMapExt::load_font(&m, &layout.context(), &d))
+                .and_then(|f| gtk4::pango::prelude::FontExt::describe(&f).family().map(|f| f.to_string()));
+            if !resolved.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("Carlito")) || layout.line_count() <= 1 {
+                eprintln!("skipping: Carlito does not resolve (got {resolved:?}) or the text doesn't wrap");
+                return;
+            }
+            let face = face_line_px(&layout).expect("face metrics");
+            let expected = wrapped_row_need(layout.line_count(), face);
+
+            fit_rows_to_content(&mut sheet);
+            assert!(
+                (sheet.row_height(0) - expected).abs() <= 0.5,
+                "row height {} should equal the layout height {} with no pad",
+                sheet.row_height(0),
+                expected,
+            );
+        });
+    }
+
+    #[test]
+    fn wrapped_row_need_is_lines_times_the_face_line() {
+        assert_eq!(wrapped_row_need(4, 18.0), 72.0);
+        assert_eq!(wrapped_row_need(0, 18.0), 18.0);
+        // Carlito 11 at 96 dpi: a 14.67 px font, an 18 px face line.
+        assert!(line_matches_calc(18.0, 11.0, 96.0));
+        // Liberation's 1.15 line keeps the pad.
+        assert!(!line_matches_calc(16.9, 11.0, 96.0));
     }
 
     fn export_state() -> Rc<RefCell<crate::window::AppState>> {
