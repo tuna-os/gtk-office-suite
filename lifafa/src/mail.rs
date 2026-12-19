@@ -15,6 +15,7 @@ pub(crate) mod message_file;
 pub(crate) mod mutf7;
 pub(crate) mod outlook_msg;
 pub(crate) mod preview_text;
+pub(crate) mod pdf_sign;
 pub(crate) mod pgp;
 pub(crate) mod quote;
 pub(crate) mod reader;

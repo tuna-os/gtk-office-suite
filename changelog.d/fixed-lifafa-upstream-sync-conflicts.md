@@ -1,0 +1,1 @@
+- CI: the weekly Lifafa upstream sync opens its pull request again when the merge leaves conflicts; it had failed every run since 2026-11-16 because it switched branches before staging the conflicted files.

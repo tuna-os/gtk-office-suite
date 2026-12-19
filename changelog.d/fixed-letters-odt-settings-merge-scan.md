@@ -1,0 +1,1 @@
+- Letters: saving an .odt whose settings.xml holds very many item sets no longer takes minutes. The merge of the settings a save writes into the source's read the part again for every set; it now reads it once (#2982).

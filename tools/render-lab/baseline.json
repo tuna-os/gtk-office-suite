@@ -4,6 +4,14 @@
     "B": "green",
     "C": "green"
   },
+  "decks/autofit-deep": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/autofit-search": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/background": {
     "A": "green",
     "B": "green",
@@ -16,7 +24,11 @@
   },
   "decks/chart-horizontal-percent": {
     "A": "green",
-    "C": "green",
+    "B": "green",
+    "C": "green"
+  },
+  "decks/ctrtitle-autofit-anchor": {
+    "A": "green",
     "B": "green"
   },
   "decks/delegated-authorities-reduced-dark-mode-window": {
@@ -25,6 +37,14 @@
     "C": "green"
   },
   "decks/edited-journey": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/exact-line-spacing": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/hyperlink-theme-colour": {
     "A": "green",
     "B": "green"
   },
@@ -40,18 +60,18 @@
   },
   "decks/layout-rules": {
     "A": "green",
-    "C": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "decks/line-spacing": {
     "A": "green",
-    "C": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "decks/master-slide-number": {
     "A": "green",
-    "C": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "decks/pay-centre-reduced-connector-rules": {
     "A": "green",
@@ -75,8 +95,8 @@
   },
   "decks/picture-flip": {
     "A": "green",
-    "C": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "decks/preset-shapes": {
     "A": "green",
@@ -94,18 +114,18 @@
   },
   "decks/section-colour-map-svg": {
     "A": "green",
-    "C": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "decks/shape-effects": {
     "A": "green",
-    "C": "amber",
-    "B": "green"
+    "B": "green",
+    "C": "amber"
   },
   "decks/shape-text": {
     "A": "green",
-    "C": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "decks/shapes": {
     "A": "green",
@@ -117,13 +137,22 @@
     "B": "green",
     "C": "green"
   },
-  "decks/table-text-panel": {
+  "decks/table-line-spacing": {
     "A": "green",
-    "C": "green",
     "B": "green"
   },
+  "decks/table-numeric-cells": {
+    "A": "red",
+    "B": "red"
+  },
+  "decks/table-text-panel": {
+    "A": "green",
+    "B": "green",
+    "C": "green"
+  },
   "decks/text-columns": {
-    "A": "green"
+    "A": "green",
+    "B": "green"
   },
   "decks/text-styles": {
     "A": "green",
@@ -137,8 +166,8 @@
   },
   "decks/translucent-fill": {
     "A": "green",
-    "C": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "letters/alignment": {
     "A": "green",
@@ -281,8 +310,8 @@
   },
   "letters/odt-list-hanging": {
     "A": "green",
-    "C": "green",
-    "B": "green"
+    "B": "green",
+    "C": "green"
   },
   "letters/odt-page-break-spacing": {
     "A": "green",
@@ -473,6 +502,11 @@
     "B": "green",
     "C": "green"
   },
+  "tables/hyperlink-overflow-unheaded": {
+    "A": "amber",
+    "B": "amber",
+    "C": "amber"
+  },
   "tables/hyperlink-theme-colors": {
     "A": "green",
     "B": "green",
@@ -516,6 +550,10 @@
     "A": "green",
     "B": "green",
     "C": "red"
+  },
+  "tables/row-pitch-optimal": {
+    "A": "green",
+    "B": "green"
   },
   "tables/tall-unheaded-postcodes": {
     "A": "green",

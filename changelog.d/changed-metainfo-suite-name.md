@@ -1,0 +1,1 @@
+- App listings (Letters, Tables, Decks, Lifafa) now name the TunaOS office suite instead of the Hanthor Office Suite (part of #2842).
