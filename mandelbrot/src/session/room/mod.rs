@@ -178,6 +178,8 @@ mod imp {
         /// there is only one other member.
         #[property(get)]
         direct_member: RefCell<Option<Member>>,
+        /// Signal handler watching `is-bridge-bot` on `direct_member`.
+        direct_member_bridge_bot_handler: RefCell<Option<glib::SignalHandlerId>>,
         /// The live timeline of this room.
         #[property(get)]
         live_timeline: OnceCell<Timeline>,
@@ -324,6 +326,15 @@ mod imp {
                 LazyLock::new(|| vec![Signal::builder("room-forgotten").build()]);
             SIGNALS.as_ref()
         }
+
+        fn dispose(&self) {
+            if let Some(member) = self.direct_member.borrow().as_ref()
+                && let Some(handler) = self.direct_member_bridge_bot_handler.take()
+            {
+                member.upcast_ref::<User>().disconnect(handler);
+            }
+            self.parent_dispose();
+        }
     }
 
     impl PillSourceImpl for Room {
@@ -379,6 +390,7 @@ mod imp {
                             RoomCategory::Favorite
                                 | RoomCategory::Normal
                                 | RoomCategory::LowPriority
+                                | RoomCategory::Bridges
                         );
                         imp.live_timeline().set_preload(preload);
 
@@ -1049,6 +1061,40 @@ mod imp {
                 return;
             }
 
+            {
+                let prev = self.direct_member.borrow();
+                if let Some(prev) = prev.as_ref()
+                    && let Some(handler) = self.direct_member_bridge_bot_handler.take()
+                {
+                    prev.upcast_ref::<User>().disconnect(handler);
+                }
+            }
+
+            if let Some(member) = &member {
+                let handler = member
+                    .upcast_ref::<User>()
+                    .connect_is_bridge_bot_notify(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_| {
+                            spawn!(async move {
+                                imp.update_category().await;
+                            });
+                        }
+                    ));
+                self.direct_member_bridge_bot_handler.replace(Some(handler));
+
+                // Room members never load their profile on their own, so ask
+                // for the bridge bot flag of bridge senders and own-server
+                // members here. Remote profiles are never fetched.
+                if self.is_bridge_sender(member.user_id()) || self.is_own_server(member.user_id()) {
+                    let member = member.clone();
+                    spawn!(async move {
+                        member.load_bridge_bot_flag().await;
+                    });
+                }
+            }
+
             self.direct_member.replace(member);
             self.obj().notify_direct_member();
             self.update_avatar();
@@ -1214,19 +1260,30 @@ mod imp {
             }
         }
 
-        /// Whether this is the direct chat with the bot of a bridge the
-        /// session knows (#2580).
+        /// Whether the user is on the session user's own homeserver.
+        fn is_own_server(&self, user_id: &UserId) -> bool {
+            self.session
+                .upgrade()
+                .is_some_and(|session| session.user_id().server_name() == user_id.server_name())
+        }
+
+        /// Whether this is the direct chat with a bridge bot, either from a
+        /// bridge the session knows or from the profile of a user that this
+        /// room's bridge owns (#2580).
         fn is_bridge_bot_chat(&self) -> bool {
             let Some(session) = self.session.upgrade() else {
                 return false;
             };
             let bridges = session.bridges();
-            bridges.is_management_room(self.matrix_room().room_id())
-                || self
-                    .direct_member
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|member| bridges.bridge(member.user_id()).is_some())
+            let is_management_room = bridges.is_management_room(self.matrix_room().room_id());
+            let member = self.direct_member.borrow();
+            let member = member.as_ref().map(|member| DirectMemberBotInfo {
+                is_known_bridge: bridges.bridge(member.user_id()).is_some(),
+                is_bridge_sender: self.is_bridge_sender(member.user_id()),
+                is_own_server: self.is_own_server(member.user_id()),
+                has_bot_profile_flag: member.upcast_ref::<User>().is_bridge_bot(),
+            });
+            is_bridge_bot_dm(is_management_room, member)
         }
 
         /// Whether Beeper's inbox has this chat as done since its latest
@@ -2423,5 +2480,71 @@ async fn set_beeper_inbox_done(matrix_room: &MatrixRoom, done: bool) {
     .await
     {
         warn!("Could not update the Beeper inbox state: {error}");
+    }
+}
+
+/// What is known about the other member of a direct chat, to tell whether
+/// they are a bridge bot.
+#[derive(Debug, Clone, Copy)]
+struct DirectMemberBotInfo {
+    /// The member is a configured bridge's bot.
+    is_known_bridge: bool,
+    /// The member is a user one of the account's bridges speaks as.
+    is_bridge_sender: bool,
+    /// The member's profile has the `com.beeper.bridge.is_bridge_bot` field.
+    has_bot_profile_flag: bool,
+    /// The member is on the session user's own homeserver.
+    is_own_server: bool,
+}
+
+/// Whether a chat is a bridge bot management chat.
+fn is_bridge_bot_dm(is_management_room: bool, member: Option<DirectMemberBotInfo>) -> bool {
+    is_management_room
+        || member.is_some_and(|member| {
+            member.is_known_bridge
+                || (member.has_bot_profile_flag
+                    && (member.is_bridge_sender || member.is_own_server))
+        })
+}
+
+#[cfg(test)]
+mod bridge_bot_tests {
+    use super::*;
+
+    fn member(known: bool, sender: bool, flag: bool, own: bool) -> Option<DirectMemberBotInfo> {
+        Some(DirectMemberBotInfo {
+            is_known_bridge: known,
+            is_bridge_sender: sender,
+            has_bot_profile_flag: flag,
+            is_own_server: own,
+        })
+    }
+
+    #[test]
+    fn profile_flag_from_bridge_sender_is_a_bot_chat() {
+        assert!(is_bridge_bot_dm(false, member(false, true, true, false)));
+    }
+
+    #[test]
+    fn profile_flag_on_own_server_is_a_bot_chat() {
+        assert!(is_bridge_bot_dm(false, member(false, false, true, true)));
+    }
+
+    #[test]
+    fn profile_flag_from_remote_non_bridge_user_is_a_person() {
+        assert!(!is_bridge_bot_dm(false, member(false, false, true, false)));
+    }
+
+    #[test]
+    fn no_flag_is_a_person() {
+        assert!(!is_bridge_bot_dm(false, member(false, true, false, false)));
+        assert!(!is_bridge_bot_dm(false, member(false, false, false, true)));
+        assert!(!is_bridge_bot_dm(false, None));
+    }
+
+    #[test]
+    fn known_bridge_and_management_room_are_bot_chats() {
+        assert!(is_bridge_bot_dm(false, member(true, false, false, false)));
+        assert!(is_bridge_bot_dm(true, None));
     }
 }
