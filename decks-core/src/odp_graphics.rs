@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
-use crate::engine::shape::{Color, GradientStop, LinearGradient, ShapeKind, ShapeStyle, Stroke};
+use crate::engine::shape::{Color, GradientStop, LinearGradient, LineDash, ShapeKind, ShapeStyle, Stroke};
 use crate::engine::theme::{ColorRef, FillSrc, StrokeSrc};
 use crate::engine::{Deck, SlideObject};
 
@@ -309,7 +309,12 @@ impl GraphicDefs {
             _ => None,
         };
         let stroke = match p.stroke.as_deref() {
-            Some("solid") | Some("dash") => p.stroke_color.map(|color| Stroke { color, width: p.stroke_width_pt.unwrap_or(0.0) * k }),
+            // A named ODF dash style is drawn as DrawingML's plain dash.
+            Some(kind @ ("solid" | "dash")) => p.stroke_color.map(|color| Stroke {
+                color,
+                width: p.stroke_width_pt.unwrap_or(0.0) * k,
+                dash: if kind == "dash" { LineDash::Dash } else { LineDash::Solid },
+            }),
             _ => None,
         };
         let stroke_src = match p.stroke.as_deref() {
@@ -418,7 +423,7 @@ mod tests {
         let g = b.gradient.unwrap();
         assert_eq!(g.angle, 90.0);
         assert_eq!(g.stops.len(), 2);
-        assert_eq!(b.stroke, Some(Stroke { color: Color(0x34, 0x65, 0xa4), width: 2.0 }), "the default's outline, scaled");
+        assert_eq!(b.stroke, Some(Stroke { color: Color(0x34, 0x65, 0xa4), width: 2.0, dash: Default::default() }), "the default's outline, scaled");
         assert!(d.style("nope", 1.0).is_none());
     }
 }

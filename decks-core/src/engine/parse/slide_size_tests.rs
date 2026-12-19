@@ -41,6 +41,26 @@ fn text_sizes_scale_with_the_slide_like_its_geometry() {
 
 use super::*;
 
+#[test]
+fn a_cells_edges_scale_with_the_slide_like_its_text() {
+    use crate::engine::table::{CellEdge, TableCell, TableData};
+    let edge = |w| Some(CellEdge { color: Some(crate::engine::shape::Color(0, 0, 0)), width_pt: w });
+    let none = Some(CellEdge { color: None, width_pt: 1.0 });
+    let cell = TableCell { edges: [edge(1.0), edge(0.75), none, None], margins: Some((91440.0, 0.0, 0.0, 0.0)), ..Default::default() };
+    let mut table = TableData { rows: vec![vec![cell]], ..Default::default() };
+    // A 13.33in deck maps onto the 10in model at 0.75.
+    SlideScale::from_emu(12_192_000.0, 6_858_000.0).table(&mut table);
+    let cell = &table.rows[0][0];
+    let widths: Vec<_> = cell.edges.iter().map(|e| e.map(|e| e.width_pt)).collect();
+    assert_eq!(widths, [Some(0.75), Some(0.5625), Some(0.75), None]);
+    assert_eq!(cell.edges[0].and_then(|e| e.color), Some(crate::engine::shape::Color(0, 0, 0)), "only the width");
+    assert!((cell.margins.unwrap().0 - 7.2).abs() < 1e-9, "margins as before");
+    // Our own 10in slide leaves them as they are.
+    let mut ours = TableData { rows: vec![vec![TableCell { edges: [edge(1.0), None, None, None], ..Default::default() }]], ..Default::default() };
+    SlideScale::default().table(&mut ours);
+    assert_eq!(ours.rows[0][0].edges[0].map(|e| e.width_pt), Some(1.0));
+}
+
 const MODERN: &str = "<p:presentation xmlns:p=\"p\">\
     <p:sldSz cx=\"12192000\" cy=\"6858000\"/></p:presentation>";
 

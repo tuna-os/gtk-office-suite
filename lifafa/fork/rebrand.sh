@@ -41,7 +41,7 @@ KEYRING_SERVICE=org.tunaos.lifafa
 DESKTOP_COMMENT='Email client — TunaOS office suite'
 SUMMARY='Email client for the GNOME desktop'
 DEVELOPER_NAME='TunaOS'
-SUITE_NAME='Hanthor Office Suite'
+SUITE_NAME='TunaOS office suite'
 HOMEPAGE=https://github.com/tuna-os/gtk-office-suite
 # Lifafa's code, issues and releases live in the suite's repository (the
 # cutover, docs/CUTOVER-LIFAFA-MANDELBROT.md); tuna-os/lifafa is retired.

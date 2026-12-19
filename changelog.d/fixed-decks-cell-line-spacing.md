@@ -1,0 +1,1 @@
+- Decks: a table cell keeps its own line spacing (`a:lnSpc`), so cells at 90% draw their lines a tenth closer as Impress does instead of at single spacing.
