@@ -791,6 +791,23 @@ mod tests {
         assert_eq!(p.tab_interval(), ParaStyle::MIN_TAB);
     }
 
+    /// A file may state any indent as well. It is read as written, and
+    /// the stops a renderer sets for the paragraph are no closer than its
+    /// first line can cross `ParaGeometry::MAX_TAB_STOPS` of.
+    #[test]
+    fn an_indent_past_any_slide_is_read_but_does_not_multiply_the_tab_stops() {
+        let got = resolve(&sp(
+            "",
+            r#"<a:p><a:pPr indent="99999999999" defTabSz="10"><a:buNone/></a:pPr><a:r><a:t>	b</a:t></a:r></a:p>"#,
+        ));
+        let p = &got[0].paras[0];
+        // 99999999999 EMU on the ten-inch slide: about 10.5 million units.
+        assert!(p.indent > 1.0e7, "{}", p.indent);
+        let g = p.geometry(600.0, 1.0, false);
+        let tab = g.tab_interval(p.tab_interval(), g.first_indent);
+        assert!((g.text_width + g.first_indent) / tab <= crate::engine::text_body::ParaGeometry::MAX_TAB_STOPS, "{tab}");
+    }
+
     #[test]
     fn a_subtitle_is_centred_grey_body_text_without_a_bullet() {
         let got = resolve(&sp(r#"<p:ph type="subTitle" idx="1"/>"#, "<a:p><a:r><a:t>Sub</a:t></a:r></a:p>"));

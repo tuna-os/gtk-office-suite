@@ -702,7 +702,10 @@ fn place_inner(
         layout.set_width((g.text_width / ratio * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
-        set_default_tabs(&layout, st.tab_interval_in(body.text_factor) * scale);
+        // The indent counts toward the stops Pango steps through, so the
+        // interval answers to it (`ParaGeometry::tab_interval`).
+        let tab = st.tab_interval_in(body.text_factor) * scale;
+        set_default_tabs(&layout, g.tab_interval(tab, g.first_indent));
         // The paragraph's own line spacing is set below, once the line's
         // own height is known.
         let fraction = match st.line_spacing {
@@ -829,6 +832,7 @@ fn place_inner(
             let overlap = mx + ml.pixel_extents().1.width() as f64 - g.text_x;
             if overlap > 0.0 {
                 layout.set_indent(((g.first_indent + overlap) * pango::SCALE as f64) as i32);
+                set_default_tabs(&layout, g.tab_interval(tab, g.first_indent + overlap));
             }
             let dy = (layout.baseline() - ml.baseline()) as f64 / pango::SCALE as f64;
             Marker { layout: ml, x: mx, dy }
