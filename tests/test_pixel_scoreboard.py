@@ -130,11 +130,14 @@ class Board(unittest.TestCase):
 
     def test_an_empty_run_keeps_the_last_board(self):
         find, gh, run = self.publish({})
+        find.assert_not_called()
         gh.assert_not_called()
         run.assert_not_called()
 
     def test_a_scored_run_still_edits_the_board(self):
         find, gh, run = self.publish({"letters/x": 0.25})
+        find.assert_called_once()
+        self.assertEqual(find.call_args[0][0], "fixtures")
         self.assertEqual(gh.call_args[0][:3], ("issue", "edit", "7"))
 
 
