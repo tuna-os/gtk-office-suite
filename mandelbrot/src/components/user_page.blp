@@ -66,6 +66,21 @@ template $UserPage: Adw.NavigationPage {
                 ]
               }
             }
+
+            // How the remote network identifies a bridged user, e.g. a
+            // phone number.
+            Gtk.Label {
+              visible: bind $string_not_empty(template.user as <$User>.bridge-identifiers) as <bool>;
+              label: bind template.user as <$User>.bridge-identifiers;
+              wrap: true;
+              wrap-mode: word_char;
+              justify: center;
+              selectable: true;
+
+              styles [
+                "dimmed",
+              ]
+            }
           }
 
           Gtk.ListBox direct_chat_box {

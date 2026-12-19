@@ -10,15 +10,36 @@ use ruma::events::poll::{
 };
 use tracing::error;
 
-use crate::utils::OneshotNotifier;
+use crate::{ngettext_f, utils::OneshotNotifier};
 
 /// The minimum number of answers of a poll.
 const MIN_ANSWERS: usize = 2;
 /// The maximum number of answers of a poll, as defined in MSC3381.
 const MAX_ANSWERS: usize = 20;
 
+/// The most answers to offer, given the network's limit in a bridged room
+/// (`poll_max_options`, #2629).
+///
+/// A limit below [`MIN_ANSWERS`] can't make a poll, so it is read as
+/// [`MIN_ANSWERS`]; one above [`MAX_ANSWERS`] doesn't lift MSC3381's cap.
+fn answer_limit(network_max: Option<u32>) -> usize {
+    network_max.map_or(MAX_ANSWERS, |max| {
+        usize::try_from(max)
+            .unwrap_or(MAX_ANSWERS)
+            .clamp(MIN_ANSWERS, MAX_ANSWERS)
+    })
+}
+
+/// Whether `answer` is longer than the network accepts
+/// (`poll_option_max_length`), counting characters as the composer does.
+fn is_too_long(answer: &str, max_length: Option<u32>) -> bool {
+    max_length.is_some_and(|max| {
+        answer.trim().chars().count() > usize::try_from(max).unwrap_or(usize::MAX)
+    })
+}
+
 mod imp {
-    use std::cell::{OnceCell, RefCell};
+    use std::cell::{Cell, OnceCell, RefCell};
 
     use glib::subclass::InitializingObject;
 
@@ -41,6 +62,10 @@ mod imp {
         disclosed_row: TemplateChild<adw::SwitchRow>,
         /// The rows to enter the answers, with their remove buttons.
         answer_rows: RefCell<Vec<(adw::EntryRow, gtk::Button)>>,
+        /// The network's limit on the number of answers, in a bridged room.
+        network_max_answers: Cell<Option<u32>>,
+        /// The network's limit on the length of an answer, in a bridged room.
+        max_answer_length: Cell<Option<u32>>,
         /// The notifier to send the response.
         notifier: OnceCell<OneshotNotifier<Option<NewUnstablePollStartEventContent>>>,
     }
@@ -91,11 +116,23 @@ mod imp {
                 .get_or_init(|| OneshotNotifier::new("CreatePollDialog"))
         }
 
+        /// Apply the network's poll limits, in a bridged room.
+        pub(super) fn set_limits(&self, max_answers: Option<u32>, max_answer_length: Option<u32>) {
+            self.network_max_answers.set(max_answers);
+            self.max_answer_length.set(max_answer_length);
+            self.update_answer_rows();
+        }
+
+        /// The most answers that can be entered.
+        fn max_answers(&self) -> usize {
+            answer_limit(self.network_max_answers.get())
+        }
+
         /// Add a row to enter an answer.
         #[template_callback]
         fn add_answer(&self) {
             let n_answers = self.answer_rows.borrow().len();
-            if n_answers >= MAX_ANSWERS {
+            if n_answers >= self.max_answers() {
                 return;
             }
 
@@ -162,7 +199,7 @@ mod imp {
             }
 
             self.add_answer_row
-                .set_visible(answer_rows.len() < MAX_ANSWERS);
+                .set_visible(answer_rows.len() < self.max_answers());
 
             drop(answer_rows);
             self.validate();
@@ -180,10 +217,39 @@ mod imp {
                 .collect()
         }
 
+        /// Mark the answers that are too long for the network, and return
+        /// whether there are any.
+        fn mark_too_long_answers(&self) -> bool {
+            let max_length = self.max_answer_length.get();
+            let mut any = false;
+            for (entry, _) in self.answer_rows.borrow().iter() {
+                let too_long = is_too_long(&entry.text(), max_length);
+                if too_long {
+                    entry.add_css_class("error");
+                    let max = max_length.unwrap_or_default();
+                    entry.set_tooltip_text(Some(&ngettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}',
+                        // this is a variable name.
+                        "An answer can be at most {max} character long",
+                        "An answer can be at most {max} characters long",
+                        max,
+                        &[("max", &max.to_string())],
+                    )));
+                } else {
+                    entry.remove_css_class("error");
+                    entry.set_tooltip_text(None);
+                }
+                any |= too_long;
+            }
+            any
+        }
+
         /// Validate the current state of the poll and update the create button.
         #[template_callback]
         fn validate(&self) {
-            let is_valid = !self.question_entry.text().trim().is_empty()
+            let too_long = self.mark_too_long_answers();
+            let is_valid = !too_long
+                && !self.question_entry.text().trim().is_empty()
                 && self.answers().len() >= MIN_ANSWERS;
             self.create_button.set_sensitive(is_valid);
         }
@@ -194,7 +260,12 @@ mod imp {
             let question = self.question_entry.text().trim().to_owned();
             let answers = self.answers();
 
-            if question.is_empty() || answers.len() < MIN_ANSWERS {
+            let max_length = self.max_answer_length.get();
+            if question.is_empty()
+                || answers.len() < MIN_ANSWERS
+                || answers.len() > self.max_answers()
+                || answers.iter().any(|answer| is_too_long(answer, max_length))
+            {
                 return;
             }
 
@@ -262,6 +333,13 @@ impl CreatePollDialog {
         glib::Object::new()
     }
 
+    /// Apply the network's poll limits in a bridged room: the most answers
+    /// (`poll_max_options`) and the longest answer, in characters
+    /// (`poll_option_max_length`). `None` means no limit.
+    pub(crate) fn set_limits(&self, max_answers: Option<u32>, max_answer_length: Option<u32>) {
+        self.imp().set_limits(max_answers, max_answer_length);
+    }
+
     /// Present the dialog and wait for the poll created by the user.
     ///
     /// Returns `None` if the dialog was closed without creating a poll.
@@ -276,5 +354,27 @@ impl CreatePollDialog {
 impl Default for CreatePollDialog {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answer_limit_follows_the_network_within_msc3381() {
+        assert_eq!(answer_limit(None), MAX_ANSWERS);
+        assert_eq!(answer_limit(Some(12)), 12);
+        assert_eq!(answer_limit(Some(100)), MAX_ANSWERS);
+        assert_eq!(answer_limit(Some(1)), MIN_ANSWERS);
+    }
+
+    #[test]
+    fn answer_length_counts_characters_of_the_trimmed_text() {
+        assert!(!is_too_long("anything at all", None));
+        assert!(!is_too_long("  four  ", Some(4)));
+        assert!(is_too_long("fives", Some(4)));
+        // Characters, not bytes.
+        assert!(!is_too_long("ñañá", Some(4)));
     }
 }

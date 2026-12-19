@@ -20,7 +20,13 @@ name: Render parity
 #   - the full side-by-side report is an artifact on every run.
 
 on:
+  # ready_for_review on top of the default types: a draft renders nothing
+  # (the scope steps below), so marking it ready has to start the run that
+  # renders it. Not `labeled`: bots label pull requests all day, and each
+  # label would cancel a running render. A `render-ci` label takes effect on
+  # the next push, or dispatch the workflow on the branch.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   schedule:
@@ -66,9 +72,23 @@ jobs:
           # against its first parent, the base branch it merges into.
           fetch-depth: 2
 
+      # A draft pull request renders nothing unless it carries the
+      # `render-ci` label (#2903): drafts are where work is still moving,
+      # and every push to one used to take a full render out of the
+      # runner queue. Render-fix work iterates on drafts, so the label
+      # opts one back in. The scope comes out empty, as for a change that
+      # reaches no app, so every required check still reports.
       - name: Which apps does the change reach?
         id: scope
+        env:
+          DRAFT: ${{ github.event.pull_request.draft }}
+          RENDER_CI: ${{ contains(github.event.pull_request.labels.*.name, 'render-ci') }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$DRAFT" = true ] && [ "$RENDER_CI" != true ]; then
+            echo "apps=[]" | tee -a "$GITHUB_OUTPUT"
+            echo "A draft pull request renders nothing; mark it ready for review, or add the \`render-ci\` label and push, to render it (#2903)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             source=(--all)
           else

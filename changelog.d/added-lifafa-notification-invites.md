@@ -1,0 +1,1 @@
+- Lifafa: new-mail notifications show the subject, first preview line and an attachment note (in bold markup where the shell supports it), and offer Accept, Tentative and Decline for calendar invitations (#3041).

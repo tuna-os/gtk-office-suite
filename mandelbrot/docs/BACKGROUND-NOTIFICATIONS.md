@@ -31,20 +31,20 @@ push rules and returns:
 | `EventRedacted` | Show nothing. |
 | `EventNotFound` | Show nothing, log it. |
 
-So the two paths agree on *whether* to notify, because both use push rules.
+So the two paths agree on _whether_ to notify, because both use push rules.
 Differences to handle when switching the closed-app path over:
 
-- **No double notification.** While the app runs, the sync handler fires and
+* **No double notification.** While the app runs, the sync handler fires and
   a push may also arrive. Both must map to the same notification id. `show_push`
   already uses `{session_id}//{matrix uri incl. event id}` as the id, and GIO
   replaces a notification with the same id, so the rule is: always build the id
   from the event id, never from the source.
-- **Invites and calls.** `show_push` also handles invites and call
+* **Invites and calls.** `show_push` also handles invites and call
   notifications through `AnySyncOrStrippedTimelineEvent`. `NotificationItem`
   carries `NotificationEvent::Invite` and `Timeline`, so the same body builders
   (`message_notification_body`, `incoming_call_notification_body`,
   `own_invite_notification_body`) can take the item's event unchanged.
-- **Window-active suppression** (no notification for the open room) stays in
+* **Window-active suppression** (no notification for the open room) stays in
   the app; the SDK knows nothing about the UI.
 
 Implementation plan: split `show_push` into a resolve step (room, sender, icon)
@@ -63,15 +63,15 @@ worth it if the wake-up runs as its own binary. Do not choose it for a
 
 ## E2EE limits (to publish in `PRIVACY.md` once built)
 
-- A notification for an encrypted room is only readable when the room key is
+* A notification for an encrypted room is only readable when the room key is
   already in the store or arrives within the client's decryption deadline
   (`NotificationClientTimeouts`). Otherwise the SDK reports the event without
   a body; show "New message" with the room name, never a placeholder that looks
   like content.
-- Keys are fetched through the encryption sync, which needs the device to be
+* Keys are fetched through the encryption sync, which needs the device to be
   online and the session verified/backed up. A session that has lost its keys
   cannot preview old messages.
-- The push gateway sees only room id and event id if the push format is
+* The push gateway sees only room id and event id if the push format is
   `event_id_only`. Registering the pusher must use that format, or message
   text would reach the gateway.
 

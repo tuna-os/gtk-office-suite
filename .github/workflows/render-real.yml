@@ -29,7 +29,13 @@ on:
   schedule:
     - cron: '50 3 * * *'
   workflow_dispatch:
+  # ready_for_review on top of the default types: a draft renders nothing
+  # (the scope steps below), so marking it ready has to start the run that
+  # renders it. Not `labeled`: bots label pull requests all day, and each
+  # label would cancel a running render. A `render-ci` label takes effect on
+  # the next push, or dispatch the workflow on the branch.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
   group: render-real-${{ github.ref }}-${{ github.event_name }}
@@ -66,13 +72,22 @@ jobs:
       # "Real documents (<app>)" check would never arrive. An app the
       # change does not reach passes here, in seconds. Not a pull request
       # (schedule, dispatch): every app runs.
+      # A draft without the `render-ci` label passes here too (#2903), as
+      # render-parity.yml's scope does.
       - name: Does the change reach ${{ matrix.app }}'s rendering?
         id: scope
         env:
           APP: ${{ matrix.app }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          RENDER_CI: ${{ contains(github.event.pull_request.labels.*.name, 'render-ci') }}
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$DRAFT" = true ] && [ "$RENDER_CI" != true ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "A draft pull request renders nothing; mark it ready for review, or add the \`render-ci\` label and push, to render $APP's real documents (#2903)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           git rev-parse --verify -q HEAD^2 >/dev/null || {

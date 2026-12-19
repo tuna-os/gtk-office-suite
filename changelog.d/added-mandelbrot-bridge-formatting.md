@@ -1,0 +1,1 @@
+- Mandelbrot: after sending a formatted message to a bridged chat, a notice says when the network won’t show some of the formatting (#2948).

@@ -1,0 +1,1 @@
+- Decks: a deck on a slide other than ten inches wide sets its default tab stops an inch of its own slide apart, as Impress does; a tab could push the rest of a line past the box and wrap it.

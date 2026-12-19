@@ -7,7 +7,7 @@ use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{glib, glib::clone};
 use mandelbrot_bridges::provisioning::{
-    DisplayType, InputField, InputFieldType, LoginStep, LoginStepType, ProvisioningClient,
+    DisplayType, InputField, InputFieldType, LoginStep, LoginStepType, ProvisioningClient, errcode,
 };
 use tracing::warn;
 
@@ -40,6 +40,12 @@ mod imp {
         /// Increases on every step change, so a stale long-poll result is
         /// ignored.
         pub(super) generation: std::cell::Cell<u64>,
+        /// The login flow in progress, to start it again if the bridge
+        /// loses it.
+        pub(super) flow_id: RefCell<Option<String>>,
+        /// Whether the flow was already started again since the user started
+        /// it, so a bridge that keeps losing it ends on the error page.
+        pub(super) restarted: std::cell::Cell<bool>,
         pub(super) toolbar: OnceCell<adw::ToolbarView>,
         /// The steps, sliding from one to the next.
         pub(super) stack: OnceCell<gtk::Stack>,
@@ -209,6 +215,7 @@ impl BridgeLoginDialog {
     fn show_flows(&self) {
         let imp = self.imp();
         imp.step.replace(None);
+        imp.restarted.set(false);
         let flows = self.bridge().flows();
 
         match flows.as_slice() {
@@ -246,6 +253,7 @@ impl BridgeLoginDialog {
     }
 
     fn start(&self, flow_id: String) {
+        self.imp().flow_id.replace(Some(flow_id.clone()));
         spawn!(clone!(
             #[weak(rename_to = obj)]
             self,
@@ -282,10 +290,28 @@ impl BridgeLoginDialog {
         match result {
             Ok(step) => self.show_step(&step),
             Err(error) => {
+                if error.errcode() == Some(errcode::LOGIN_LOST) && self.restart_lost_login() {
+                    warn!("The bridge lost the login, starting it again: {error}");
+                    return;
+                }
                 warn!("Bridge login step failed: {error}");
                 self.show_error(&user_facing_error(&error));
             }
         }
+    }
+
+    /// Starts the login flow again after the bridge lost it (it restarted
+    /// mid-login), once per login the user starts. Returns whether it did.
+    fn restart_lost_login(&self) -> bool {
+        let imp = self.imp();
+        let Some(flow_id) = imp.flow_id.borrow().clone() else {
+            return false;
+        };
+        if imp.restarted.replace(true) {
+            return false;
+        }
+        self.start(flow_id);
+        true
     }
 
     fn show_step(&self, step: &LoginStep) {
@@ -314,6 +340,9 @@ impl BridgeLoginDialog {
     }
 
     /// Add the row of one form field to `group`, and return how to read it.
+    ///
+    /// The bridge names the field, so the row shows the name as it is, not
+    /// read as markup.
     fn add_field(group: &adw::PreferencesGroup, field: &InputField) -> FieldGetter {
         let title = if field.name.is_empty() {
             field.id.clone()
@@ -331,7 +360,11 @@ impl BridgeLoginDialog {
                     field.options.iter().map(|o| o.label.text.clone()).collect();
                 let model =
                     gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
-                let row = adw::ComboRow::builder().title(&title).model(&model).build();
+                let row = adw::ComboRow::builder()
+                    .title(&title)
+                    .use_markup(false)
+                    .model(&model)
+                    .build();
                 if let Some(default) = &field.default_value
                     && let Some(pos) = field.options.iter().position(|o| &o.value == default)
                 {
@@ -347,12 +380,18 @@ impl BridgeLoginDialog {
                 })
             }
             InputFieldType::Password => {
-                let row = adw::PasswordEntryRow::builder().title(&title).build();
+                let row = adw::PasswordEntryRow::builder()
+                    .title(&title)
+                    .use_markup(false)
+                    .build();
                 group.add(&row);
                 Box::new(move || row.text().to_string())
             }
             ref kind => {
-                let row = adw::EntryRow::builder().title(&title).build();
+                let row = adw::EntryRow::builder()
+                    .title(&title)
+                    .use_markup(false)
+                    .build();
                 if let Some(default) = &field.default_value {
                     row.set_text(default);
                 }
@@ -393,6 +432,20 @@ impl BridgeLoginDialog {
         let (scrolled, content) = Self::page();
         if let Some(label) = Self::instructions_label(step) {
             content.append(&label);
+        }
+
+        // Images the bridge sends with the form, such as a captcha.
+        for attachment in params.attachments.iter().flatten() {
+            let label = attachment
+                .filename
+                .clone()
+                .unwrap_or_else(|| gettext("Image from the bridge"));
+            if let Some(image) = attachment
+                .image_bytes()
+                .and_then(|bytes| Self::login_image(bytes, &label))
+            {
+                content.append(&image);
+            }
         }
 
         let group = adw::PreferencesGroup::new();
@@ -499,6 +552,20 @@ impl BridgeLoginDialog {
         ));
     }
 
+    /// A picture of an image the bridge sent inline, or `None` if it isn't
+    /// an image GTK can load.
+    fn login_image(bytes: Vec<u8>, label: &str) -> Option<gtk::Picture> {
+        let texture = gtk::gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes))
+            .inspect_err(|error| warn!("Could not load an image from the bridge: {error}"))
+            .ok()?;
+        let picture = gtk::Picture::for_paintable(&texture);
+        picture.set_content_fit(gtk::ContentFit::ScaleDown);
+        picture.set_halign(gtk::Align::Center);
+        picture.set_alternative_text(Some(label));
+        picture.add_css_class("card");
+        Some(picture)
+    }
+
     fn show_display_and_wait(&self, step: &LoginStep) {
         let Some(params) = step.display_and_wait.clone() else {
             self.show_error(&gettext("The bridge sent an incomplete login step"));
@@ -509,33 +576,49 @@ impl BridgeLoginDialog {
             content.append(&label);
         }
 
-        match (&params.kind, params.data.as_deref()) {
-            (DisplayType::Qr, Some(data)) => {
-                let qr = QRCode::from_bytes(data.as_bytes());
-                qr.set_halign(gtk::Align::Center);
-                qr.set_size_request(240, 240);
-                qr.add_css_class("card");
-                qr.update_property(&[gtk::accessible::Property::Label(&gettext("Login QR code"))]);
-                content.append(&qr);
+        // The bridge's own image of the code is preferred over drawing `data`.
+        let image = params.image_bytes().and_then(|bytes| {
+            let label = if params.kind == DisplayType::Qr {
+                gettext("Login QR code")
+            } else {
+                gettext("Login code")
+            };
+            Self::login_image(bytes, &label)
+        });
+        if let Some(image) = image {
+            image.set_size_request(240, 240);
+            content.append(&image);
+        } else {
+            match (&params.kind, params.data.as_deref()) {
+                (DisplayType::Qr, Some(data)) => {
+                    let qr = QRCode::from_bytes(data.as_bytes());
+                    qr.set_halign(gtk::Align::Center);
+                    qr.set_size_request(240, 240);
+                    qr.add_css_class("card");
+                    qr.update_property(&[gtk::accessible::Property::Label(&gettext(
+                        "Login QR code",
+                    ))]);
+                    content.append(&qr);
+                }
+                (DisplayType::Emoji, Some(data)) => {
+                    content.append(
+                        &gtk::Label::builder()
+                            .label(data)
+                            .css_classes(["title-1"])
+                            .build(),
+                    );
+                }
+                (DisplayType::Code, Some(data)) => {
+                    content.append(
+                        &gtk::Label::builder()
+                            .label(data)
+                            .selectable(true)
+                            .css_classes(["title-1", "monospace"])
+                            .build(),
+                    );
+                }
+                _ => {}
             }
-            (DisplayType::Emoji, Some(data)) => {
-                content.append(
-                    &gtk::Label::builder()
-                        .label(data)
-                        .css_classes(["title-1"])
-                        .build(),
-                );
-            }
-            (DisplayType::Code, Some(data)) => {
-                content.append(
-                    &gtk::Label::builder()
-                        .label(data)
-                        .selectable(true)
-                        .css_classes(["title-1", "monospace"])
-                        .build(),
-                );
-            }
-            _ => {}
         }
 
         let waiting = gtk::Box::builder()

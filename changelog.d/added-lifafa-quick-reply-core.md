@@ -1,0 +1,1 @@
+Lifafa: added the logic behind quick reply from a notification: a reply built like the full composer's (threading headers, quote), inline-reply detection with a window fallback, and an opt-in, loopback-only voice endpoint setting that is off by default (#3040).

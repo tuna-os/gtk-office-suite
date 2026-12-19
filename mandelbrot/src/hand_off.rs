@@ -115,20 +115,26 @@ impl ShareRequest {
         let room = room.trim();
         let room = if room.is_empty() {
             None
-        } else if (room.starts_with('!') || room.starts_with('#')) && is_local_and_server(&room[1..]) {
+        } else if (room.starts_with('!') || room.starts_with('#'))
+            && is_local_and_server(&room[1..])
+        {
             Some(room.to_owned())
         } else {
             return Err(ShareError::NotARoom(room.to_owned()));
         };
 
-        Ok(Self { path: path.into(), room })
+        Ok(Self {
+            path: path.into(),
+            room,
+        })
     }
 }
 
 /// Whether `rest` is `localpart:server`, both present, with nothing that could
 /// carry a path or query.
 fn is_local_and_server(rest: &str) -> bool {
-    rest.split_once(':').is_some_and(|(local, server)| !local.is_empty() && !server.is_empty())
+    rest.split_once(':')
+        .is_some_and(|(local, server)| !local.is_empty() && !server.is_empty())
         && !rest.contains(['/', '?', '#', ' '])
 }
 
@@ -210,25 +216,57 @@ mod tests {
     fn a_share_request_needs_an_absolute_path() {
         assert_eq!(ShareRequest::parse("", ""), Err(ShareError::NoFile));
         assert_eq!(ShareRequest::parse("  ", ""), Err(ShareError::NoFile));
-        assert_eq!(ShareRequest::parse("docs/a.pdf", ""), Err(ShareError::RelativePath("docs/a.pdf".into())));
+        assert_eq!(
+            ShareRequest::parse("docs/a.pdf", ""),
+            Err(ShareError::RelativePath("docs/a.pdf".into()))
+        );
     }
 
     #[test]
     fn a_share_request_without_a_room_means_the_open_room() {
         let request = ShareRequest::parse("/home/a/report.pdf", "").unwrap();
-        assert_eq!(request, ShareRequest { path: "/home/a/report.pdf".into(), room: None });
+        assert_eq!(
+            request,
+            ShareRequest {
+                path: "/home/a/report.pdf".into(),
+                room: None
+            }
+        );
     }
 
     #[test]
     fn a_share_request_names_a_room_by_id_or_alias() {
-        assert_eq!(ShareRequest::parse("/x/a.pdf", " !abc:example.org ").unwrap().room.as_deref(), Some("!abc:example.org"));
-        assert_eq!(ShareRequest::parse("/x/a.pdf", "#suite:example.org").unwrap().room.as_deref(), Some("#suite:example.org"));
+        assert_eq!(
+            ShareRequest::parse("/x/a.pdf", " !abc:example.org ")
+                .unwrap()
+                .room
+                .as_deref(),
+            Some("!abc:example.org")
+        );
+        assert_eq!(
+            ShareRequest::parse("/x/a.pdf", "#suite:example.org")
+                .unwrap()
+                .room
+                .as_deref(),
+            Some("#suite:example.org")
+        );
     }
 
     #[test]
     fn a_share_request_refuses_what_is_not_a_room() {
-        for bad in ["suite", "@alice:example.org", "!abc", "#:example.org", "!a:b/../c", "matrix:r/a:b"] {
-            assert_eq!(ShareRequest::parse("/x/a.pdf", bad), Err(ShareError::NotARoom(bad.into())), "{bad}");
+        for bad in [
+            "suite",
+            "@alice:example.org",
+            "!abc",
+            "#:example.org",
+            "!a:b/../c",
+            "matrix:r/a:b",
+        ] {
+            assert_eq!(
+                ShareRequest::parse("/x/a.pdf", bad),
+                Err(ShareError::NotARoom(bad.into())),
+                "{bad}"
+            );
         }
     }
 }

@@ -26,9 +26,6 @@ pub(crate) const APP_NAME: &str = "Mandelbrot";
 /// homeservers show, and Fractal's tracker is not where Mandelbrot's bugs go.
 pub(crate) const APP_HOMEPAGE_URL: &str =
     "https://github.com/tuna-os/gtk-office-suite/tree/main/mandelbrot";
-/// Where Mandelbrot's bugs are reported: the suite's tracker.
-pub(crate) const APP_ISSUE_URL: &str =
-    "https://github.com/tuna-os/gtk-office-suite/issues/new?template=bug_report.yml";
 
 mod imp {
     use std::cell::Cell;
@@ -73,6 +70,11 @@ mod imp {
             // Initialize actions and accelerators.
             self.set_up_gactions();
             self.set_up_accels();
+
+            // The suite's Toggle Dark Mode and the style it chose, saved in
+            // our `style` setting and restored at startup (suite-common,
+            // #2848). It hooks `startup`, so it is installed before it.
+            suite_common::install_style_action(self.obj().upcast_ref(), config::APP_ID);
 
             // Listen to errors in the session list.
             self.session_list.connect_error_notify(clone!(
@@ -170,6 +172,7 @@ mod imp {
 
         /// Set up the application actions.
         fn set_up_gactions(&self) {
+            self.set_up_suite_gactions();
             self.obj().add_action_entries([
                 // Quit
                 gio::ActionEntry::builder("quit")
@@ -235,6 +238,48 @@ mod imp {
                         obj.imp().process_session_intent(session_id, intent);
                     })
                     .build(),
+                // Withdraw a notification. This is the action triggered by the decline button
+                // of a notification about an incoming call.
+                gio::ActionEntry::builder("withdraw-notification")
+                    .parameter_type(Some(glib::VariantTy::STRING))
+                    .activate(|obj: &super::Application, _, variant| {
+                        if let Some(id) = variant.and_then(glib::Variant::str) {
+                            obj.withdraw_notification(id);
+                        }
+                    })
+                    .build(),
+                // Show an identity verification. This is the action triggered when clicking a
+                // notification about a new verification.
+                gio::ActionEntry::builder(SessionIntent::SHOW_IDENTITY_VERIFICATION_ACTION_NAME)
+                    .parameter_type(Some(&SessionIntent::static_variant_type()))
+                    .activate(|obj: &super::Application, _, variant| {
+                        debug!(
+                            "`{}` action activated",
+                            SessionIntent::SHOW_IDENTITY_VERIFICATION_APP_ACTION_NAME
+                        );
+
+                        let Some((session_id, intent)) = variant
+                            .and_then(SessionIntent::show_identity_verification_from_variant)
+                        else {
+                            error!(
+                                "Activated `{}` action without the proper payload",
+                                SessionIntent::SHOW_IDENTITY_VERIFICATION_APP_ACTION_NAME
+                            );
+                            return;
+                        };
+
+                        obj.imp().process_session_intent(session_id, intent);
+                    })
+                    .build(),
+            ]);
+
+            self.set_up_matrix_account_action();
+        }
+
+        /// Set up the actions that the other suite apps and the desktop file
+        /// call.
+        fn set_up_suite_gactions(&self) {
+            self.obj().add_action_entries([
                 // `open-room(target)`: show a room, user or event named by an ID, an
                 // alias, a `matrix:` URI or a matrix.to link. This is the entry point
                 // for the other suite apps (see `hand_off`), so it also works as
@@ -289,17 +334,14 @@ mod imp {
                         let uri = crate::hand_off::target_to_uri(target)
                             .ok()
                             .and_then(|uri| MatrixIdUri::parse(&uri).ok());
-                        match uri {
-                            Some(uri @ MatrixIdUri::Room(_)) => {
-                                obj.imp().present_main_window();
-                                obj.imp()
-                                    .select_session_for_intent(SessionIntent::ShowRoomCall(uri));
-                            }
-                            _ => {
-                                warn!("Cannot start a call in `{target}`: not a room");
-                                let window = obj.imp().present_main_window();
-                                toast!(window, gettext("Not a Matrix room"));
-                            }
+                        if let Some(uri @ MatrixIdUri::Room(_)) = uri {
+                            obj.imp().present_main_window();
+                            obj.imp()
+                                .select_session_for_intent(SessionIntent::ShowRoomCall(uri));
+                        } else {
+                            warn!("Cannot start a call in `{target}`: not a room");
+                            let window = obj.imp().present_main_window();
+                            toast!(window, gettext("Not a Matrix room"));
                         }
                     })
                     .build(),
@@ -309,7 +351,8 @@ mod imp {
                 gio::ActionEntry::builder(SessionIntent::CREATE_ROOM_ACTION_NAME)
                     .activate(|obj: &super::Application, _, _| {
                         obj.imp().present_main_window();
-                        obj.imp().select_session_for_intent(SessionIntent::CreateRoom);
+                        obj.imp()
+                            .select_session_for_intent(SessionIntent::CreateRoom);
                     })
                     .build(),
                 // `share-screen`: share a screen or window into the call that is going on;
@@ -324,50 +367,15 @@ mod imp {
                         }
                     })
                     .build(),
-                // Withdraw a notification. This is the action triggered by the decline button
-                // of a notification about an incoming call.
-                gio::ActionEntry::builder("withdraw-notification")
-                    .parameter_type(Some(glib::VariantTy::STRING))
-                    .activate(|obj: &super::Application, _, variant| {
-                        if let Some(id) = variant.and_then(glib::Variant::str) {
-                            obj.withdraw_notification(id);
-                        }
-                    })
-                    .build(),
-                // Show an identity verification. This is the action triggered when clicking a
-                // notification about a new verification.
-                gio::ActionEntry::builder(SessionIntent::SHOW_IDENTITY_VERIFICATION_ACTION_NAME)
-                    .parameter_type(Some(&SessionIntent::static_variant_type()))
-                    .activate(|obj: &super::Application, _, variant| {
-                        debug!(
-                            "`{}` action activated",
-                            SessionIntent::SHOW_IDENTITY_VERIFICATION_APP_ACTION_NAME
-                        );
-
-                        let Some((session_id, intent)) = variant
-                            .and_then(SessionIntent::show_identity_verification_from_variant)
-                        else {
-                            error!(
-                                "Activated `{}` action without the proper payload",
-                                SessionIntent::SHOW_IDENTITY_VERIFICATION_APP_ACTION_NAME
-                            );
-                            return;
-                        };
-
-                        obj.imp().process_session_intent(session_id, intent);
-                    })
-                    .build(),
             ]);
-
-            self.set_up_matrix_account_action();
         }
 
         /// `matrix-account`: the signed-in Matrix user ID as the state of an
         /// action, empty when there is none. The other suite apps read it with
         /// `org.gtk.Actions.Describe` to know there is a Matrix account to chat
-        /// and call with (INTEGRATION-PLAN B7, ADR 0013: Mandelbrot owns the one
-        /// Matrix account, and nothing else holds its secrets). It is never
-        /// activated; only its state is read.
+        /// and call with (INTEGRATION-PLAN B7, ADR 0013: Mandelbrot owns the
+        /// one Matrix account, and nothing else holds its secrets). It
+        /// is never activated; only its state is read.
         fn set_up_matrix_account_action(&self) {
             let account = gio::SimpleAction::new_stateful(
                 "matrix-account",
@@ -417,32 +425,30 @@ mod imp {
         }
 
         /// Show the dialog with information about the application.
+        ///
+        /// The suite's About (suite-common, #2848): name, summary, developer
+        /// and version from our metainfo, and a problem report filled in with
+        /// the app and system, as in Letters, Tables and Decks. Mandelbrot
+        /// adds its own homepage and Fractal's credits.
         fn show_about_dialog(&self) {
-            let dialog = adw::AboutDialog::builder()
-                .application_name(APP_NAME)
-                .application_icon(config::APP_ID)
-                .developer_name(gettext("TunaOS"))
-                .license_type(gtk::License::Gpl30)
-                .website(APP_HOMEPAGE_URL)
-                .issue_url(APP_ISSUE_URL)
-                .support_url("https://matrix.to/#/#fractal:gnome.org")
-                .version(config::VERSION)
-                .copyright(gettext("© The Fractal Team and Mandelbrot contributors"))
-                .developers([
-                    "Alejandro Domínguez",
-                    "Alexandre Franke",
-                    "Bilal Elmoussaoui",
-                    "Christopher Davis",
-                    "Daniel García Moreno",
-                    "Eisha Chen-yen-su",
-                    "Jordan Petridis",
-                    "Julian Sparber",
-                    "Kévin Commaille",
-                    "Saurav Sachidanand",
-                ])
-                .designers(["Tobias Bernard"])
-                .translator_credits(gettext("translator-credits"))
-                .build();
+            let dialog = suite_common::about::dialog(config::APP_ID);
+            dialog.set_website(APP_HOMEPAGE_URL);
+            dialog.set_support_url("https://matrix.to/#/#fractal:gnome.org");
+            dialog.set_copyright(&gettext("© The Fractal Team and Mandelbrot contributors"));
+            dialog.set_developers(&[
+                "Alejandro Domínguez",
+                "Alexandre Franke",
+                "Bilal Elmoussaoui",
+                "Christopher Davis",
+                "Daniel García Moreno",
+                "Eisha Chen-yen-su",
+                "Jordan Petridis",
+                "Julian Sparber",
+                "Kévin Commaille",
+                "Saurav Sachidanand",
+            ]);
+            dialog.set_designers(&["Tobias Bernard"]);
+            dialog.set_translator_credits(&gettext("translator-credits"));
 
             // This can't be added via the builder
             dialog.add_credit_section(Some(&gettext("Name by")), &["Regina Bíró"]);
@@ -485,7 +491,8 @@ mod imp {
         }
 
         /// Share the file at `path` in `room` (the open room when empty): the
-        /// room is shown and the composer asks the person to confirm sending it.
+        /// room is shown and the composer asks the person to confirm sending
+        /// it.
         fn share_file(&self, path: &str, room: &str) {
             let window = self.present_main_window();
 
