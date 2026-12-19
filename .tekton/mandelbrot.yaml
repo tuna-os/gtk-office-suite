@@ -15,7 +15,8 @@
 # the advisory gate and the bridges e2e stack (Docker).
 #
 # Caches live on the PVC gtk-office-suite-cache (rustup, CARGO_HOME and two
-# target slots taken under flock), shared with gtk-office-suite-test.
+# target slots taken under flock, else a private target in the pod), shared
+# with gtk-office-suite-test, and in the shared sccache (WebDAV).
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
@@ -148,6 +149,17 @@ spec:
                 - {name: RUSTUP_HOME, value: $(workspaces.cache.path)/rustup}
                 - {name: CARGO_HOME, value: $(workspaces.cache.path)/cargo}
                 - {name: CARGO_TERM_COLOR, value: always}
+                - {name: CARGO_INCREMENTAL, value: "0"}
+                # Shared Rust compile cache (sccache over WebDAV, namespace
+                # build-cache). CARGO_INCREMENTAL is 0: sccache cannot
+                # cache incremental builds. The binary is pinned below.
+                - {name: SCCACHE_VERSION, value: v0.21.0}
+                - {name: SCCACHE_SHA256, value: 178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80}
+                # Named exactly `sccache`: renamed, it does not recognise itself
+                # when cargo stacks it with clippy-driver, and recurses forever.
+                - {name: RUSTC_WRAPPER, value: $(workspaces.cache.path)/sccache/v0.21.0/sccache}
+                - {name: SCCACHE_WEBDAV_ENDPOINT, value: "http://sccache.build-cache.svc.cluster.local:8080/"}
+                - {name: SCCACHE_WEBDAV_KEY_PREFIX, value: gtk-office-suite}
                 - {name: CARGO_BUILD_JOBS, value: "6"}
                 - {name: RUST_TEST_THREADS, value: "6"}
                 # Pinned by mandelbrot.yml's `checks` job: bump them together
@@ -177,28 +189,42 @@ spec:
                   if [ ! -x "$CARGO_HOME/bin/cargo-binstall" ]; then
                     curl -LsSf https://github.com/cargo-bins/cargo-binstall/releases/latest/download/cargo-binstall-x86_64-unknown-linux-musl.tgz | tar zxf - -C "$CARGO_HOME/bin"
                   fi
+                  if [ ! -x "$RUSTC_WRAPPER" ]; then
+                    mkdir -p "$(dirname "$RUSTC_WRAPPER")"
+                    t=$(mktemp -d)
+                    curl -LsSf -o "$t/sccache.tgz" "https://github.com/mozilla/sccache/releases/download/$SCCACHE_VERSION/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl.tar.gz"
+                    echo "$SCCACHE_SHA256  $t/sccache.tgz" | sha256sum -c -
+                    tar xzf "$t/sccache.tgz" -C "$t"
+                    install -m 0755 "$t/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl/sccache" "$RUSTC_WRAPPER.tmp"
+                    mv "$RUSTC_WRAPPER.tmp" "$RUSTC_WRAPPER"
+                    rm -rf "$t"
+                  fi
                 ) 9>"$CACHE/rustup.lock"
 
-                # A target directory of our own for the whole run.
+                # A target directory of our own for the whole run: a warm
+                # slot on the PVC if one is free, else a private one in the
+                # pod (sccache supplies the compiled dependencies).
                 slot=""
                 for s in 0 1; do
                   exec 8>"$CACHE/target-mandelbrot-$s.lock"
                   if flock -n 8; then slot=$s; break; fi
                   exec 8>&-
                 done
-                if [ -z "$slot" ]; then
-                  echo "both target slots busy; waiting for slot 0"
-                  exec 8>"$CACHE/target-mandelbrot-0.lock"; flock 8; slot=0
+                if [ -n "$slot" ]; then
+                  export CARGO_TARGET_DIR="$CACHE/target-mandelbrot-$slot"
+                  mkdir -p "$CARGO_TARGET_DIR"
+                  # Stale artifacts pile up as dependencies move; start the
+                  # slot over rather than let it fill the volume.
+                  if [ "$(du -sm "$CARGO_TARGET_DIR" | cut -f1)" -gt 40000 ]; then
+                    echo "target slot $slot is over 40 GB; emptying it"
+                    rm -rf "$CARGO_TARGET_DIR"; mkdir -p "$CARGO_TARGET_DIR"
+                  fi
+                  echo "target slot $slot"
+                else
+                  export CARGO_TARGET_DIR=/tmp/pac-target
+                  mkdir -p "$CARGO_TARGET_DIR"
+                  echo "both target slots busy; building in a private target directory"
                 fi
-                mkdir -p "$CACHE/target-mandelbrot-$slot"
-                export CARGO_TARGET_DIR="$CACHE/target-mandelbrot-$slot"
-                # Stale artifacts pile up as dependencies move; start the slot
-                # over rather than let it fill the volume.
-                if [ "$(du -sm "$CACHE/target-mandelbrot-$slot" 2>/dev/null | cut -f1)" -gt 40000 ]; then
-                  echo "target slot $slot is over 40 GB; emptying it"
-                  rm -rf "$CACHE/target-mandelbrot-$slot"; mkdir -p "$CACHE/target-mandelbrot-$slot"
-                fi
-                echo "target slot $slot"
 
                 failed=()
                 job() {
@@ -235,6 +261,8 @@ spec:
                 job "Mandelbrot MatrixRTC engine (clippy, tests)" matrixrtc
                 job "Mandelbrot code checks (fmt, typos, i18n)" checks
                 job "Mandelbrot MatrixRTC coverage floor" coverage
+
+                "$RUSTC_WRAPPER" --show-stats || true
 
                 if [ "${#failed[@]}" -gt 0 ]; then
                   printf 'a Mandelbrot job failed: %s\n' "${failed[@]}"

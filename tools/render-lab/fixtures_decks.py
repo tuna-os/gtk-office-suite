@@ -96,6 +96,36 @@ def decks(img):
         "A 48pt centre title shrunk to 90%, top-anchored by its layout over a centred master: the text sits at the top of the box",
     )
 
+    # Reduction of #1399's title slide: a ctrTitle stored with
+    # normAutofit fontScale 90000 holding two wide all-caps 53pt runs and a
+    # smaller 31pt subtitle run, separated by line breaks. Impress draws the caps title at
+    # full size over three lines; the stored 90% must not narrow it to two.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[0])
+    t = s.shapes.title
+    t.left, t.top, t.width, t.height = Emu(393336), Emu(1477350), Emu(10297766), Emu(2387600)
+    tf = t.text_frame
+    para = tf.paragraphs[0]
+    r = para.add_run()
+    r.text = "Staffing Support Division"
+    para.add_line_break()
+    r2 = para.add_run()
+    r2.text = "annual Questionnaire results"
+    para.add_line_break()
+    r3 = para.add_run()
+    r3.text = "Satisfaction with PSC Staffing Support Services"
+    for run, size in ((r, 53), (r2, 53), (r3, 31)):
+        run.font.size, run.font.bold = Pt(size), True
+        if size == 53:
+            run._r.get_or_add_rPr().set("cap", "all")
+    fit = etree.SubElement(tf._bodyPr, qn("a:normAutofit"))
+    fit.set("fontScale", "90000")
+    save(
+        p,
+        "autofit-caps-title",
+        "A 53pt bold all-caps title with a stored 90% normAutofit is measured against LibreOffice for wrapping and position, including the y of the 31pt subtitle line below it (target: same wrap and y)",
+    )
+
     # Reduces #1393's hyperlink diff: a run with an external link must be
     # drawn in the theme hyperlink colour and underlined, not plain black.
     p = deck()
@@ -1001,6 +1031,31 @@ def decks(img):
             if size == 9:
                 r.font.name = "Arial"
     save(p, "autofit-wrapped-titles", "Both bold titles wrap at the same words as LibreOffice, the boxes' lines do not collide or merge, and every line is readable")
+
+    # Reduced from slide 3 of the real deck in #1395: three narrow bold 18pt
+    # titles whose longest word ("Strengths", "Improvements") is wider than
+    # the box, so LibreOffice breaks inside the word. Font is set to the
+    # deck's theme font, Aptos, so both renderers use the same fallback.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for x, y, w, text in (
+        (700000, 1000000, 1227537, "Strengths"),
+        (2400000, 1000000, 1828572, "Areas of Improvements"),
+        (4800000, 1000000, 2382055, "Topics Employees want to learn about"),
+    ):
+        tf = s.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(400000)).text_frame
+        tf.word_wrap = True
+        tf.auto_size = MSO_AUTO_SIZE.SHAPE_TO_FIT_TEXT
+        tf.vertical_anchor = MSO_ANCHOR.TOP
+        tf.margin_left = tf.margin_right = Emu(91440)
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.CENTER
+        r = para.add_run()
+        r.text = text
+        r.font.size = Pt(18)
+        r.font.bold = True
+        r.font.name = "Aptos"
+    save(p, "overlong-word-break", "Each title breaks where LibreOffice breaks it, including inside a word that is wider than its box; no glyph is clipped or lost; every line is readable")
 
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
