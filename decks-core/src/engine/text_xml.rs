@@ -92,6 +92,7 @@ impl RunProps {
             bold: self.b.unwrap_or(false),
             italic: self.i.unwrap_or(false),
             underline: self.u.unwrap_or(false),
+            no_underline: self.u == Some(false),
             strikethrough: self.strike.unwrap_or(false),
             // Hundredths of a point to half-points, rounded: dividing
             // whole numbers dropped up to half a point, so a 19.84 pt run
@@ -236,6 +237,8 @@ struct BodyProps {
     /// `numCol` and `spcCol` (EMU), when stated.
     num_col: Option<u8>,
     spc_col: Option<f64>,
+    /// `wrap`: `Some(true)` for "none", `Some(false)` for "square".
+    no_wrap: Option<bool>,
 }
 
 impl BodyProps {
@@ -258,9 +261,13 @@ impl BodyProps {
             },
             num_col: b.attr("numCol").and_then(|v| v.parse::<u8>().ok()).map(|n| n.clamp(1, 16)),
             spc_col: num("spcCol"),
+            no_wrap: b.attr("wrap").map(|w| w == "none"),
         }
     }
     fn over(&mut self, top: &BodyProps) {
+        if top.no_wrap.is_some() {
+            self.no_wrap = top.no_wrap;
+        }
         if top.num_col.is_some() {
             self.num_col = top.num_col;
         }
@@ -391,6 +398,7 @@ pub(crate) struct SpText {
     pub insets: Option<Insets>,
     pub columns: Option<super::text_body::Columns>,
     pub autofit: Option<Autofit>,
+    pub no_wrap: bool,
 }
 
 impl SpText {
@@ -409,6 +417,7 @@ impl SpText {
             frame: None,
             // The slide's scale stamps this (SlideScale::text_body).
             text_factor: Default::default(),
+            no_wrap: self.no_wrap,
         }
     }
 }
@@ -446,6 +455,9 @@ pub(crate) fn own_para_style(ppr: Option<&Node>, theme: &Theme, scale: SlideScal
     st.indent = props.indent.unwrap_or(0.0) * scale.x;
     st.space_before = spacing(props.spc_bef);
     st.space_after = spacing(props.spc_aft);
+    // A cell's own line spacing: Impress draws a cell's lines at 90% a
+    // tenth closer, where they were drawn at single whatever the cell said.
+    st.line_spacing = props.ln_spc.map(|s| spacing(Some(s)));
     st.tab_size = props.def_tab.map(|v| v * scale.x);
     st
 }
@@ -502,6 +514,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
             (!ins.is_drawingml()).then_some(ins)
         },
         columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
+        no_wrap: body.no_wrap.unwrap_or(false),
         ..SpText::default()
     };
     let Some(tx) = tx else { return out };
@@ -734,6 +747,21 @@ mod tests {
         let cell = parse_tree(r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:pPr marR="228600"/><a:r><a:t>1</a:t></a:r></a:p>"#);
         let p = if cell.name == "a:p" { &cell } else { cell.child("a:p").expect("a paragraph") };
         assert_eq!(cell_para_style(p, &Theme::default(), SlideScale::default()).margin_right, 24.0);
+    }
+
+    /// A table cell's paragraph keeps its own line spacing: Impress draws
+    /// a cell's lines at 90% a tenth closer, where the reader dropped it
+    /// and every cell was drawn at single.
+    #[test]
+    fn a_cells_line_spacing_is_read() {
+        let cell = |ln: &str| {
+            let xml = format!(r#"<a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:pPr><a:lnSpc>{ln}</a:lnSpc></a:pPr><a:r><a:t>1</a:t></a:r></a:p>"#);
+            let tree = parse_tree(&xml);
+            let p = if tree.name == "a:p" { &tree } else { tree.child("a:p").expect("a paragraph") };
+            cell_para_style(p, &Theme::default(), SlideScale::default()).line_spacing
+        };
+        assert_eq!(cell(r#"<a:spcPct val="90000"/>"#), Some(Spacing::Lines(0.9)));
+        assert!(matches!(cell(r#"<a:spcPts val="1500"/>"#), Some(Spacing::Units(u)) if (u - 20.0).abs() < 1e-9), "15 pt is 20 px");
     }
 
     /// `defTabSz` sets where a tab goes: a paragraph's own, else its list
@@ -1006,5 +1034,56 @@ mod tests {
         assert_eq!(got[0].paras[0].space_before, Spacing::Units(12.0));
         // 342900 EMU on the wide slide is 0.375 * 0.75 in = 27 units.
         assert!((got[0].paras[0].margin_left - 27.0).abs() < 1e-9);
+    }
+
+    /// The slide-2 caption boxes of the overpayment dashboard (#1407), as
+    /// `decks/small-caption-text` rebuilds them: small fractional type,
+    /// tenth-of-a-point space before, three centred columns, a hanging
+    /// bullet with no `a:buFont`.
+    #[test]
+    fn small_caption_boxes_keep_their_size_spacing_columns_insets_and_bullet() {
+        let body = r#"<a:p><a:pPr marL="100556" indent="-93622"><a:spcBef><a:spcPts val="60"/></a:spcBef><a:buChar char="•"/></a:pPr><a:r><a:rPr sz="656"/><a:t>x</a:t></a:r></a:p>"#;
+        let shape = sp("", body).replace(
+            "<a:bodyPr/>",
+            r#"<a:bodyPr lIns="49932" rIns="49932" tIns="24966" bIns="24966" numCol="3" anchor="ctr"/>"#,
+        );
+        let got = resolve(&shape);
+        let t = &got[0];
+        assert_eq!(t.columns.map(|c| c.count), Some(3));
+        assert_eq!(t.anchor, Anchor::Middle);
+        let i = t.insets.expect("stated insets differ from the defaults");
+        let (x, y) = (49932.0 / 9525.0, 24966.0 / 9525.0);
+        assert!(
+            (i.left - x).abs() < 1e-9 && (i.right - x).abs() < 1e-9,
+            "{i:?}"
+        );
+        assert!(
+            (i.top - y).abs() < 1e-9 && (i.bottom - y).abs() < 1e-9,
+            "{i:?}"
+        );
+        // 6.56 pt is 6.5 pt to the half point: not 6 and not 7.
+        assert_eq!(t.runs[0].style().font_size_hp, Some(13));
+        let p = &t.paras[0];
+        // 0.6 pt at 96 dpi is 0.8 units, scaled as the 15 pt case is.
+        assert!(
+            matches!(p.space_before, Spacing::Units(u) if (u - 0.8).abs() < 1e-9),
+            "{:?}",
+            p.space_before
+        );
+        assert_eq!(p.bullet, Bullet::Char("•".into()));
+        assert!(
+            (p.margin_left - 100556.0 / 9525.0).abs() < 1e-9,
+            "{}",
+            p.margin_left
+        );
+        assert!((p.indent + 93622.0 / 9525.0).abs() < 1e-9, "{}", p.indent);
+
+        // A zero left inset is kept, the rest at their defaults.
+        let zero = sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>")
+            .replace("<a:bodyPr/>", r#"<a:bodyPr lIns="0"/>"#);
+        let i = resolve(&zero)[0]
+            .insets
+            .expect("a zero inset is not the default");
+        assert_eq!((i.left, i.top, i.right, i.bottom), (0.0, 4.8, 9.6, 4.8));
     }
 }

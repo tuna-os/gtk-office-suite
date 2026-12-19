@@ -28,6 +28,30 @@ class MatchWordsTest(unittest.TestCase):
 
         self.compare = compare
 
+    def test_detail_names_the_lost_line_and_its_missed_words(self):
+        ref = [word(t, 20 + 40 * i, 100, 0) for i, t in enumerate(("alpha", "bravo", "charlie"))]
+        ref += [word(t, 20 + 40 * i, 200, 1) for i, t in enumerate(("delta", "echo", "foxtrot"))]
+        ours = ref[3:]
+        detail = {}
+        found, _, lost = self.compare.match_words(ref, ours, detail=detail)
+        self.assertEqual((found, lost), (0.5, 1))
+        self.assertEqual(detail["missed_words"], ["alpha", "bravo", "charlie"])
+        self.assertEqual(
+            detail["lost_line_words"],
+            [[{"text": t, "found": False} for t in ("alpha", "bravo", "charlie")]],
+        )
+
+    def test_format_lost_lines_names_lost_and_missed_words(self):
+        m = {
+            "lost_lines": 1,
+            "missed_words": ["R7C3"],
+            "lost_line_words": [[{"text": "R7C2", "found": True}, {"text": "R7C3", "found": False}]],
+        }
+        out = self.compare.format_lost_lines(m)
+        self.assertIn("[R7C2 ~~R7C3~~]", out)
+        self.assertIn("missed: R7C3", out)
+        self.assertEqual(self.compare.format_lost_lines({"lost_lines": 0}), "")
+
     def test_one_missed_word_does_not_shift_every_later_repeat(self):
         # letters/font-sizes: "<n>pt text" on five lines, and OCR ran our
         # first line into one word. Its reference "text" must stay unpaired
@@ -230,3 +254,41 @@ class LettersTableOcrRegressionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class PageFurnitureTest(unittest.TestCase):
+    """A printed Tables page carries a header and footer ("Page 1 of 87",
+    the date) that the editor's grid never shows (#1335)."""
+
+    def setUp(self):
+        import compare
+
+        self.compare = compare
+
+    def page(self, body=(100, 300), furniture=(), h=1056):
+        im = Image.new("RGB", (816, h), "white")
+        for y0, y1 in (body, *furniture):
+            im.paste((0, 0, 0), (100, y0, 600, y1))
+        return im
+
+    def ink_rows(self, im):
+        ys, _ = np.nonzero(self.compare.ink_mask(np.asarray(im)))
+        return ys.min(), ys.max()
+
+    def test_footer_in_the_bottom_margin_is_whitened(self):
+        im = self.compare.strip_page_furniture(self.page(furniture=[(1000, 1010)]))
+        self.assertEqual(self.ink_rows(im), (100, 299))
+
+    def test_header_in_the_top_margin_is_whitened(self):
+        im = self.compare.strip_page_furniture(self.page(body=(200, 400), furniture=[(30, 40)]))
+        self.assertEqual(self.ink_rows(im), (200, 399))
+
+    def test_content_running_into_the_margin_is_kept(self):
+        page = self.page(body=(100, 1040))
+        im = self.compare.strip_page_furniture(page)
+        self.assertEqual(self.ink_rows(im), (100, 1039))
+
+    def test_page_without_furniture_is_unchanged(self):
+        page = self.page()
+        self.assertEqual(list(self.compare.strip_page_furniture(page).getdata()), list(page.getdata()))

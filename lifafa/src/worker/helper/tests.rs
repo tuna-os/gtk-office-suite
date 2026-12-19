@@ -689,3 +689,60 @@ fn a_pending_sign_in_never_shows_in_debug_output() {
         "HelperError { code: \"second_factor_required\", pending: true }"
     );
 }
+
+fn serve_for(helper: &FakeHelper, spec: HelperSpec) -> Transport {
+    let path = helper.path();
+    serve_transport(move || Ok(path.clone()), spec)
+}
+
+fn pids(helper: &FakeHelper) -> Vec<String> {
+    let text = std::fs::read_to_string(helper.path().with_file_name("pids")).unwrap_or_default();
+    text.lines().map(str::to_string).collect()
+}
+
+#[test]
+fn two_requests_reuse_one_serve_process() {
+    let helper = test_support::serving_helper(false);
+    let transport = serve_for(&helper, SPEC);
+    let first = request(&transport, SPEC, "message", Object::new()).unwrap();
+    let second = request(&transport, SPEC, "messages", Object::new()).unwrap();
+    assert_eq!(first.get("pid"), second.get("pid"));
+    let pids = pids(&helper);
+    assert_eq!(pids.len(), 2);
+    assert_eq!(pids[0], pids[1]);
+}
+
+#[test]
+fn a_helper_without_serve_mode_falls_back_to_one_run_per_request() {
+    let helper = test_support::old_helper();
+    let transport = serve_for(&helper, SPEC);
+    for _ in 0..2 {
+        let reply = request(&transport, SPEC, "message", Object::new()).unwrap();
+        assert_eq!(reply.get("old"), Some(&Value::Bool(true)));
+    }
+    assert_eq!(serve_supported(&helper.path()), Some(false));
+}
+
+#[test]
+fn a_session_that_dies_mid_run_is_respawned_without_losing_the_request() {
+    let helper = test_support::serving_helper(true);
+    let transport = serve_for(&helper, SPEC);
+    let first = request(&transport, SPEC, "message", Object::new()).unwrap();
+    // The process exits on this request without a reply.
+    let second = request(&transport, SPEC, "message", Object::new()).unwrap();
+    assert_ne!(first.get("pid"), second.get("pid"));
+}
+
+#[test]
+fn a_serve_request_that_never_answers_times_out() {
+    let helper = test_support::serving_hanging_helper();
+    let spec = HelperSpec {
+        timeout: Duration::from_millis(300),
+        ..SPEC
+    };
+    let transport = serve_for(&helper, spec);
+    let started = std::time::Instant::now();
+    let err = request(&transport, spec, "message", Object::new()).unwrap_err();
+    assert_eq!(err.code, "timeout");
+    assert!(started.elapsed() < Duration::from_secs(4));
+}
