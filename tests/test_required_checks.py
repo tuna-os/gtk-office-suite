@@ -263,6 +263,76 @@ class CheckNamesFollowGitHub(unittest.TestCase):
         self.assertEqual(observed - derived, set())
 
 
+def pipeline(name, **annotations):
+    notes = {"on-event": "[pull_request]", "on-target-branch": "[main]", **annotations}
+    return {"metadata": {"name": name, "annotations": {
+        f"pipelinesascode.tekton.dev/{k}": v for k, v in notes.items()}}}
+
+
+class PipelinesAsCodeChecks(unittest.TestCase):
+    """R6: the checks that run on Pipelines-as-Code (.tekton/)."""
+
+    def setUp(self):
+        self.runs = rc.pac_inventory({
+            ".tekton/gui.yaml": pipeline("suite-gui"),
+            ".tekton/push.yaml": dict(pipeline("suite-push"), metadata={
+                "name": "suite-push",
+                "annotations": {"pipelinesascode.tekton.dev/on-event": "[push]"}}),
+        })
+        self.flows = workflows(**{".github/workflows/gui.yml": {
+            "on": {"push": None}, "jobs": {"smoke": {"runs-on": "ubuntu-24.04"}}}})
+        self.lanes = {"lanes": LANES["lanes"] + [
+            {"job": "smoke", "workflow": ".github/workflows/gui.yml", "runs_on_every_revision": True}]}
+
+    def pol(self, decision="required", **row):
+        pol = policy()
+        pol["pipelines_as_code_app_id"] = 6177391
+        pol["pipelines_as_code"] = [dict({
+            "pipeline": ".tekton/gui.yaml", "policy": decision,
+            "replaces": [{"workflow": ".github/workflows/gui.yml", "job": "smoke"}]}, **row)]
+        return pol
+
+    def errors(self, pol, runs=None):
+        return "\n".join(rc.check_policy(pol, rc.inventory(self.flows), self.lanes,
+                                          self.runs if runs is None else runs,
+                                          rc.all_jobs(self.flows)))
+
+    def test_the_check_is_named_after_the_pipeline_run(self):
+        self.assertEqual([r["names"] for r in self.runs], [["Pipelines as Code CI / suite-gui"]])
+
+    def test_a_required_pipeline_satisfies_the_lane_it_replaces(self):
+        self.assertEqual(self.errors(self.pol()), "")
+
+    def test_an_optional_pipeline_does_not(self):
+        self.assertIn("lane 'smoke' (.github/workflows/gui.yml) is declared to run on every "
+                      "revision", self.errors(self.pol("optional", reason="r")))
+
+    def test_an_unclassified_pipeline_is_rejected(self):
+        pol = self.pol()
+        pol["pipelines_as_code"] = []
+        self.assertIn(".tekton/gui.yaml: a pull request starts this PipelineRun but "
+                      "conformance/required-checks.json does not classify it", self.errors(pol))
+
+    def test_a_row_for_a_pipeline_that_does_not_exist_is_rejected(self):
+        self.assertIn("classified, but no PipelineRun", self.errors(self.pol(pipeline=".tekton/gone.yaml")))
+
+    def test_a_replaced_job_must_exist(self):
+        pol = self.pol(replaces=[{"workflow": ".github/workflows/gui.yml", "job": "smoek"}])
+        self.assertIn("replaces .github/workflows/gui.yml smoek, which does not exist", self.errors(pol))
+
+    def test_a_filtered_pipeline_cannot_be_required(self):
+        runs = rc.pac_inventory({".tekton/gui.yaml": pipeline(
+            "suite-gui", **{"on-path-change": "[letters/**]"})})
+        self.assertIn(".tekton/gui.yaml: required, but filtered (on-path-change)",
+                      self.errors(self.pol(), runs))
+
+    def test_the_payload_pins_pipelines_to_their_app(self):
+        body = rc.payload(self.pol(), rc.inventory(self.flows), self.runs)
+        apps = {c["context"]: c["app_id"] for c in body["checks"]}
+        self.assertEqual(apps["Pipelines as Code CI / suite-gui"], 6177391)
+        self.assertEqual(apps["test"], 15368)
+
+
 class ComparingWithTheSettingsApi(unittest.TestCase):
     def setUp(self):
         self.flows = rc.inventory(workflows())
@@ -304,10 +374,18 @@ class TheRealProposal(unittest.TestCase):
     def setUp(self):
         self.policy = json.loads(rc.POLICY.read_text())
         self.lanes = json.loads(rc.LANES.read_text())
-        self.jobs = rc.inventory(rc.load_workflows())
+        flows = rc.load_workflows()
+        self.jobs = rc.inventory(flows)
+        self.all_jobs = rc.all_jobs(flows)
+        self.pipelines = rc.pac_inventory(rc.load_pipelines())
 
     def test_the_committed_proposal_is_valid(self):
-        self.assertEqual(rc.check_policy(self.policy, self.jobs, self.lanes), [])
+        self.assertEqual(rc.check_policy(self.policy, self.jobs, self.lanes,
+                                         self.pipelines, self.all_jobs), [])
+
+    def test_every_pipeline_is_classified(self):
+        classified = {row["pipeline"] for row in self.policy["pipelines_as_code"]}
+        self.assertEqual(classified, {run["pipeline"] for run in self.pipelines})
 
     def test_main_exits_zero(self):
         self.assertEqual(rc.main([]), 0)
@@ -316,12 +394,14 @@ class TheRealProposal(unittest.TestCase):
         broken = copy.deepcopy(self.policy)
         row = next(r for r in broken["jobs"] if r["job"] == "oracle")
         row["policy"] = "required"
-        errors = "\n".join(rc.check_policy(broken, self.jobs, self.lanes))
+        errors = "\n".join(rc.check_policy(broken, self.jobs, self.lanes,
+                                            self.pipelines, self.all_jobs))
         self.assertIn("nightly.yml oracle: required, but path-filtered", errors)
 
     def test_the_every_revision_lanes_are_required(self):
-        required = set(rc.required_contexts(self.policy, self.jobs))
-        self.assertTrue({"test", "smoke", "Python validators and their tests"} <= required)
+        required = set(rc.required_contexts(self.policy, self.jobs, self.pipelines))
+        self.assertTrue({"test", "smoke", "Python validators and their tests",
+                         "Pipelines as Code CI / gtk-office-suite-test"} <= required)
 
     def test_ci_gates_embeds_the_generated_table(self):
         """The table in ci-gates.md is generated; a hand edit drifts."""
@@ -330,7 +410,7 @@ class TheRealProposal(unittest.TestCase):
         self.assertGreaterEqual(start, 0, "ci-gates.md has no generated required-check table")
         self.assertGreater(end, start)
         embedded = text[start:end + len(rc.END_MARK)]
-        self.assertEqual(embedded, rc.render_markdown(self.policy, self.jobs),
+        self.assertEqual(embedded, rc.render_markdown(self.policy, self.jobs, self.pipelines),
                          "regenerate with: python3 conformance/required_checks.py --markdown")
 
 

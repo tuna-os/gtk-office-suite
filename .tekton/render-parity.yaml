@@ -1,0 +1,543 @@
+# Pipelines-as-Code: render-parity.yml's pull-request jobs (Tiers A+B and the
+# PDF export against LibreOffice, docs/RENDER-PARITY-ROADMAP.md), run on the
+# tuna-os k3s cluster (namespace pac-tuna-os) beside GitHub-hosted
+# runners. It reports as the check
+# "Pipelines as Code CI / gtk-office-suite-render-parity".
+#
+#   scope   tools/render-lab/real_scope.py over the pull request's diff from
+#           its merge base: which apps' rendering the change reaches. A draft
+#           renders nothing unless it carries the `render-ci` label (#2903).
+#   lab     one pod per app in scope, in parallel: the render lab
+#           (tools/render-lab/run.sh: fixtures, edit journeys, LibreOffice
+#           reference, capture, compare against baseline.json) and then the
+#           export lab (run-export.sh, against baseline-export.json). Each
+#           ratchets its own app; a regression, or an improvement not
+#           committed to the baseline, fails it.
+#   report  (finally) the labs' summaries and proposed baselines merged
+#           into one report per kind (render-parity.yml's `report` and
+#           `export-report`), in the log. While this is a pilot beside the
+#           workflow it posts no comment: render-parity.yml's sticky
+#           comments stay the ones on the pull request.
+#
+# The environment is the render-lab image's: the GUI test image
+# gui-container.yml publishes from main, with tools/render-lab/Containerfile
+# applied in the pod (its ARG, RUN, COPY and ENV instructions, in order) from
+# the pull request's own checkout, so a change to the Containerfile is
+# rendered with. apt archives and lists, the Playwright Chromium and
+# CARGO_HOME live on the PVC gtk-office-suite-cache; compiled crates come from
+# the shared sccache (WebDAV, namespace build-cache).
+#
+# Captures are not kept: the log carries the summary and, when it moved,
+# the proposed baseline. Push to main, the
+# nightly (Tier C, issue sync, scoreboard) and dispatches run only on GitHub.
+#
+# Pipelines-as-Code starts a run when a draft is marked ready for review, but
+# not when a label is added: after adding `render-ci`, push or comment
+# `/retest gtk-office-suite-render-parity`.
+#
+# PILOT (2026-12-19): this runs beside the GitHub workflow, which keeps
+# every trigger and stays the check that counts; the PaC check is not
+# required. It exists to measure CPU, time and cache on the cluster before
+# deciding where the lane lives.
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: gtk-office-suite-render-parity
+  annotations:
+    pipelinesascode.tekton.dev/on-event: "[pull_request]"
+    pipelinesascode.tekton.dev/on-target-branch: "[main]"
+    pipelinesascode.tekton.dev/cancel-in-progress: "true"
+    pipelinesascode.tekton.dev/max-keep-runs: "5"
+spec:
+  params:
+    - {name: repo_url, value: "{{ repo_url }}"}
+    - {name: revision, value: "{{ revision }}"}
+    - {name: event_type, value: "{{ event_type }}"}
+    - {name: target_branch, value: "{{ target_branch }}"}
+    - {name: draft, value: "{{ body.pull_request.draft }}"}
+    # Newline-separated label names; YAML folds them to spaces here.
+    - {name: labels, value: "{{ pull_request_labels }}"}
+  taskRunTemplate:
+    serviceAccountName: pac-runner
+  timeouts:
+    pipeline: 150m
+  workspaces:
+    - name: cache
+      persistentVolumeClaim: {claimName: gtk-office-suite-cache}
+    # The labs' summaries and proposed baselines, for the report. Deleted
+    # with the PipelineRun.
+    - name: out
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          storageClassName: local-path
+          resources: {requests: {storage: 1Gi}}
+  pipelineSpec:
+    params:
+      - {name: repo_url}
+      - {name: revision}
+      - {name: event_type}
+      - {name: target_branch}
+      - {name: draft, default: "false"}
+      - {name: labels, default: ""}
+      # Applies tools/render-lab/Containerfile to the running container
+      # (the GUI test image): ARG, RUN, COPY and ENV in order, LABEL and
+      # WORKDIR ignored, anything else refused. apt archives and lists on
+      # the PVC, through an apt-get that downloads one pod at a time and
+      # installs from the archive in parallel; its exports go to
+      # /tmp/render-lab.env for the lab to source.
+      - name: render-lab-env
+        default: |
+          #!/usr/bin/env python3
+          import os, pathlib, shlex, shutil, subprocess, sys
+          cache = os.environ["CACHE"]
+          ctx = pathlib.Path("tools/render-lab")
+          apt = pathlib.Path(cache, "apt-gui-test")
+          for d in ("archives/partial", "lists/partial"):
+              (apt / d).mkdir(parents=True, exist_ok=True)
+          pathlib.Path("/etc/apt/apt.conf.d/90pvc-cache").write_text(
+              f'Dir::Cache::Archives "{apt}/archives/";\n'
+              f'Dir::State::Lists "{apt}/lists/";\n'
+              'Acquire::Retries "3";\n')
+          # A throwaway root: dpkg need not fsync, nor unpack documentation.
+          pathlib.Path("/etc/dpkg/dpkg.cfg.d/90pod").write_text(
+              "force-unsafe-io\npath-exclude=/usr/share/doc/*\npath-exclude=/usr/share/man/*\n")
+          shim = pathlib.Path("/usr/local/sbin/apt-get")
+          shim.write_text(f'''#!/bin/sh
+          case " $* " in
+            *" install "*) flock {apt}.lock /usr/bin/apt-get --download-only "$@" &&
+                           exec /usr/bin/apt-get -o Debug::NoLocking=true "$@" ;;
+            *) exec flock {apt}.lock /usr/bin/apt-get "$@" ;;
+          esac
+          ''')
+          shim.chmod(0o755)
+          instrs, cur = [], None
+          for line in (ctx / "Containerfile").read_text().splitlines():
+              s = line.strip()
+              if not s or s.startswith("#"):
+                  continue  # comments end no instruction, inside one either
+              cur = s if cur is None else cur + " " + s
+              if cur.endswith("\\"):
+                  cur = cur[:-1].rstrip()
+                  continue
+              instrs.append(cur)
+              cur = None
+          args, env, after_from = {}, {}, False
+          for ins in instrs:
+              op, _, rest = ins.partition(" ")
+              op, rest = op.upper(), rest.strip()
+              if op == "FROM":
+                  after_from = True
+              elif op == "ARG":
+                  k, _, v = rest.partition("=")
+                  if after_from:
+                      args[k] = v
+              elif op == "ENV":
+                  parts = shlex.split(rest)
+                  pairs = [p.split("=", 1) for p in parts] if "=" in parts[0] else [[parts[0], " ".join(parts[1:])]]
+                  env.update({k: v for k, v in pairs})
+              elif op == "RUN":
+                  print(f"+ RUN {rest[:160]}{'...' if len(rest) > 160 else ''}", flush=True)
+                  subprocess.run(["/bin/sh", "-c", rest], env={**os.environ, **args, **env}, check=True)
+              elif op == "COPY":
+                  src, dst = shlex.split(rest)
+                  print(f"+ COPY {src} {dst}", flush=True)
+                  pathlib.Path(dst).parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy(ctx / src, dst)
+              elif op in ("LABEL", "WORKDIR"):
+                  pass
+              else:
+                  sys.exit(f"tools/render-lab/Containerfile: {op} is not supported in the pod; teach .tekton/render-parity.yaml and .tekton/render-real.yaml it")
+          pathlib.Path("/tmp/render-lab.env").write_text(
+              "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()))
+    workspaces:
+      - {name: cache}
+      - {name: out}
+    tasks:
+      # Which apps does the change reach? A small pod of its own, so a pull
+      # request that reaches none passes in seconds.
+      - name: scope
+        params:
+          - {name: repo_url, value: $(params.repo_url)}
+          - {name: revision, value: $(params.revision)}
+          - {name: event_type, value: $(params.event_type)}
+          - {name: target_branch, value: $(params.target_branch)}
+          - {name: draft, value: $(params.draft)}
+          - {name: labels, value: $(params.labels)}
+        taskSpec:
+          params:
+            - {name: repo_url}
+            - {name: revision}
+            - {name: event_type}
+            - {name: target_branch}
+            - {name: draft}
+            - {name: labels}
+          results:
+            - {name: apps, type: array, description: "the apps whose rendering the change reaches"}
+            - {name: any, description: "true when at least one app is in scope"}
+          steps:
+            - name: scope
+              image: mirror.gcr.io/library/buildpack-deps:noble
+              workingDir: /workspace/src
+              computeResources:
+                requests: {cpu: 100m, memory: 256Mi}
+                limits: {cpu: "1", memory: 1Gi}
+              env:
+                - {name: REPO, value: $(params.repo_url)}
+                - {name: REV, value: $(params.revision)}
+                - {name: EVENT, value: $(params.event_type)}
+                - {name: BASE, value: $(params.target_branch)}
+                - {name: DRAFT, value: $(params.draft)}
+                - {name: LABELS, value: $(params.labels)}
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                # #2903: decided before anything is fetched.
+                if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ] && ! grep -qw -- render-ci <<<"$LABELS"; then
+                  echo "A draft pull request renders nothing; mark it ready for review, or add the \`render-ci\` label and push (or comment /retest gtk-office-suite-render-parity) to render it (#2903)."
+                  printf '[]' > "$(results.apps.path)"
+                  printf false > "$(results.any.path)"
+                  exit 0
+                fi
+                git config --global --add safe.directory "$PWD"
+                git init -q .
+                git remote add origin "$REPO"
+                git fetch -q --depth 50 origin "$REV"
+                git checkout -q FETCH_HEAD
+                git log -1 --oneline
+                if [ "$EVENT" != pull_request ]; then
+                  apps=$(python3 tools/render-lab/real_scope.py --workflow .tekton/render-parity.yaml --all)
+                else
+                  git fetch -q --depth 50 origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+                  for deepen in 200 1000 5000; do
+                    git merge-base HEAD "origin/$BASE" >/dev/null 2>&1 && break
+                    git fetch -q --deepen "$deepen" origin "$REV" "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+                  done
+                  mb=$(git merge-base HEAD "origin/$BASE")
+                  git diff --no-renames --name-only "$mb" HEAD > /tmp/changed.txt
+                  echo "pull request changes $(wc -l < /tmp/changed.txt) file(s) since $mb"
+                  apps=$(python3 tools/render-lab/real_scope.py --workflow .tekton/render-parity.yaml --changed /tmp/changed.txt)
+                fi
+                echo "Apps rendered in this run: $apps (tools/render-lab/real_scope.py)."
+                printf %s "$apps" > "$(results.apps.path)"
+                [ "$apps" = '[]' ] && printf false > "$(results.any.path)" || printf true > "$(results.any.path)"
+
+      - name: lab
+        when:
+          - {input: $(tasks.scope.results.any), operator: in, values: ["true"]}
+        matrix:
+          params:
+            - {name: app, value: "$(tasks.scope.results.apps[*])"}
+        workspaces:
+          - {name: cache, workspace: cache}
+          - {name: out, workspace: out}
+        params:
+          - {name: repo_url, value: $(params.repo_url)}
+          - {name: revision, value: $(params.revision)}
+          - {name: render-lab-env, value: $(params.render-lab-env)}
+        taskSpec:
+          params:
+            - {name: repo_url}
+            - {name: revision}
+            - {name: app}
+            - {name: render-lab-env}
+          workspaces:
+            - {name: cache}
+            - {name: out}
+          volumes:
+            - name: shm
+              emptyDir: {medium: Memory, sizeLimit: 1Gi}
+            - name: tmp
+              # /tmp in memory: LibreOffice's profile, its conversions and the
+              # lab's outputs live there. On the node's busy disk an fsync
+              # took seconds: a closing soffice lingered long enough that the
+              # next conversion found its profile in use and exited 255.
+              emptyDir: {medium: Memory, sizeLimit: 3Gi}
+          stepTemplate:
+            image: ghcr.io/tuna-os/gtk-office-suite/gui-test:main
+            workingDir: /workspace/src
+            computeResources:
+              requests: {cpu: 100m, memory: 256Mi}
+              limits: {cpu: "1", memory: 1Gi}
+            env:
+              - {name: REPO, value: $(params.repo_url)}
+              - {name: REV, value: $(params.revision)}
+              - {name: APP, value: $(params.app)}
+              - {name: CACHE, value: $(workspaces.cache.path)}
+              - {name: OUT, value: $(workspaces.out.path)}
+          steps:
+            - name: clone
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                # From a mirror on the PVC, so a run fetches only the objects
+                # it lacks (a fresh shallow fetch took two minutes from the
+                # cluster). One fetch at a time.
+                git config --global --add safe.directory '*'
+                mirror="$CACHE/git/gtk-office-suite.git"
+                mkdir -p "$CACHE/git"
+                (
+                  flock 9
+                  if [ ! -d "$mirror" ]; then
+                    git init -q --bare "$mirror.tmp"
+                    git -C "$mirror.tmp" config gc.auto 0
+                    mv "$mirror.tmp" "$mirror"
+                  fi
+                  for a in 1 2 3 4; do
+                    git -C "$mirror" cat-file -e "$REV^{commit}" 2>/dev/null && break
+                    git -C "$mirror" fetch -q --no-tags "$REPO" "$REV" || sleep $((a * 10))
+                  done
+                ) 9>"$mirror.lock"
+                git init -q .
+                echo "$mirror/objects" > .git/objects/info/alternates
+                git checkout -q --detach "$REV"
+                git log -1 --oneline
+            - name: lab
+              volumeMounts:
+                - {name: shm, mountPath: /dev/shm}
+                - {name: tmp, mountPath: /tmp}
+              computeResources:
+                requests: {cpu: "1", memory: 3Gi}
+                limits: {cpu: "4", memory: 10Gi}
+              env:
+                - {name: DEBIAN_FRONTEND, value: noninteractive}
+                - {name: PIP_ROOT_USER_ACTION, value: ignore}
+                - {name: PLAYWRIGHT_BROWSERS_PATH, value: $(workspaces.cache.path)/ms-playwright}
+                # The image's pinned Rust (RUSTUP_HOME, PATH); the registry
+                # on the PVC. run.sh's own container settings otherwise.
+                - {name: CARGO_HOME, value: $(workspaces.cache.path)/cargo}
+                - {name: CARGO_PROFILE_DEV_DEBUG, value: line-tables-only}
+                - {name: CARGO_PROFILE_TEST_DEBUG, value: line-tables-only}
+                - {name: CARGO_INCREMENTAL, value: "0"}
+                - {name: CARGO_BUILD_JOBS, value: "4"}
+                - {name: SCCACHE_VERSION, value: v0.21.0}
+                - {name: SCCACHE_SHA256, value: 178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80}
+                # Named exactly `sccache` (see test.yaml).
+                - {name: RUSTC_WRAPPER, value: $(workspaces.cache.path)/sccache/v0.21.0/sccache}
+                - {name: SCCACHE_WEBDAV_ENDPOINT, value: "http://sccache.build-cache.svc.cluster.local:8080/"}
+                - {name: SCCACHE_WEBDAV_KEY_PREFIX, value: gtk-office-suite}
+              script: |
+                #!/usr/bin/env bash
+                set -euo pipefail
+                # The step's PID 1 (Tekton's entrypoint) reaps nothing, and
+                # LibreOffice, Xvfb and D-Bus leave orphans whose zombies make
+                # the next soffice exit 255. Run the rest under tini as a
+                # subreaper, pinned and cached on the PVC.
+                TINI="$CACHE/tini/v0.19.0/tini"
+                if [ -z "${UNDER_TINI:-}" ]; then
+                  (
+                    flock 9
+                    if [ ! -x "$TINI" ]; then
+                      mkdir -p "${TINI%/*}"
+                      curl -fsSL -o "$TINI.tmp" https://github.com/krallin/tini/releases/download/v0.19.0/tini-static-amd64
+                      echo "c5b0666b4cb676901f90dfcb37106783c5fe2077b04590973b885950611b30ee  $TINI.tmp" | sha256sum -c - >/dev/null
+                      chmod 0755 "$TINI.tmp"
+                      mv "$TINI.tmp" "$TINI"
+                    fi
+                  ) 9>"$CACHE/tini.lock"
+                  exec env UNDER_TINI=1 "$TINI" -s -g -- bash "$0" "$@"
+                fi
+                echo "==> render-lab environment (tools/render-lab/Containerfile)"
+                cat > /tmp/render-lab-env.py <<'RENDER_LAB_ENV'
+                $(params.render-lab-env)
+                RENDER_LAB_ENV
+                python3 /tmp/render-lab-env.py
+                . /tmp/render-lab.env
+                export RENDER_LAB=1
+                # soffice for a busy node. lo_render.py converts one file after
+                # another in one profile, and here a conversion now and then
+                # exits 255 with nothing on stderr (most often the first in a
+                # fresh profile, or one started while the previous soffice.bin
+                # was still shutting down); GitHub's runners do not see it. Wait
+                # for the previous instance to go, and try a failed conversion
+                # twice more; the log lists every retry.
+                cat > /usr/local/bin/soffice <<'SOFFICE'
+                #!/bin/bash
+                profile=$(printf '%s\n' "$@" | sed -n 's/^-env:UserInstallation=file:\/\///p' | head -1)
+                for attempt in 1 2 3; do
+                  if [ -n "$profile" ]; then
+                    for _ in $(seq 600); do pgrep -f -- "soffice.bin.*$profile" >/dev/null || break; sleep 0.1; done
+                  fi
+                  err=$(mktemp)
+                  /usr/bin/soffice "$@" 2>"$err" && { rm -f "$err"; exit 0; }
+                  rc=$?
+                  { echo "soffice exit $rc, attempt $attempt: $*"; cat "$err"; } >> /tmp/soffice-retries.log
+                  rm -f "$err"
+                done
+                exit "$rc"
+                SOFFICE
+                chmod 0755 /usr/local/bin/soffice
+                (
+                  flock 9
+                  if [ ! -x "$RUSTC_WRAPPER" ]; then
+                    mkdir -p "$(dirname "$RUSTC_WRAPPER")"
+                    t=$(mktemp -d)
+                    curl -LsSf -o "$t/sccache.tgz" "https://github.com/mozilla/sccache/releases/download/$SCCACHE_VERSION/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl.tar.gz"
+                    echo "$SCCACHE_SHA256  $t/sccache.tgz" | sha256sum -c -
+                    tar xzf "$t/sccache.tgz" -C "$t"
+                    install -m 0755 "$t/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl/sccache" "$RUSTC_WRAPPER.tmp"
+                    mv "$RUSTC_WRAPPER.tmp" "$RUSTC_WRAPPER"
+                    rm -rf "$t"
+                  fi
+                ) 9>"$CACHE/rustup.lock"
+                rustc --version
+                echo "==> build $APP"
+                cargo build --bin "$APP"
+                "$RUSTC_WRAPPER" --show-stats | sed -n '1,8p' || true
+                export RENDER_LAB_SKIP_BUILD=1
+
+                rc=0
+                echo "==> render lab ($APP): Tiers A+B vs LibreOffice"
+                # Outputs in /tmp (memory): the edit journeys save documents
+                # there, and the node's disk can take seconds to fsync.
+                RENDER_LAB_OUT=/tmp/render-lab-out tools/render-lab/run.sh --app "$APP" || rc=$?
+                export_rc=0
+                echo "==> export lab ($APP): our PDF vs LibreOffice PDF"
+                RENDER_LAB_OUT=/tmp/export-lab-out tools/render-lab/run-export.sh --app "$APP" || export_rc=$?
+
+                mkdir -p "$OUT/render" "$OUT/export"
+                echo "$rc" > "$OUT/render/$APP.rc"
+                echo "$export_rc" > "$OUT/export/$APP.rc"
+                # This app's summaries and the baselines this run would lock
+                # in (render-parity.yml's `report` computed those over all
+                # apps; each lab computes its own, and the report merges them).
+                for kind in render export; do
+                  mkdir -p "$OUT/$kind/$APP"
+                  for f in summary.md summary-export.md pixel-scoreboard.md; do
+                    [ ! -f "/tmp/$kind-lab-out/$f" ] || cp "/tmp/$kind-lab-out/$f" "$OUT/$kind/$APP/$f"
+                  done
+                done
+                cp tools/render-lab/baseline.json "$OUT/baseline.json"
+                cp tools/render-lab/baseline-export.json "$OUT/baseline-export.json"
+                if [ -d /tmp/render-lab-out/fixtures ]; then
+                  cp tools/render-lab/baseline.json /tmp/proposed.json
+                  python3 tools/render-lab/compare.py /tmp/render-lab-out/fixtures /tmp/render-lab-out --app "$APP" \
+                    --baseline /tmp/proposed.json --update-baseline >/dev/null 2>&1 || true
+                  cp /tmp/proposed.json "$OUT/render/$APP.proposed.json"
+                fi
+                if [ -d /tmp/export-lab-out/fixtures ]; then
+                  cp tools/render-lab/baseline-export.json /tmp/proposed-export.json
+                  python3 tools/render-lab/export_compare.py /tmp/export-lab-out/fixtures /tmp/export-lab-out --app "$APP" \
+                    --baseline /tmp/proposed-export.json --update-baseline >/dev/null 2>&1 || true
+                  cp /tmp/proposed-export.json "$OUT/export/$APP.proposed.json"
+                fi
+                [ ! -s /tmp/soffice-retries.log ] || { echo "==> soffice retries"; cat /tmp/soffice-retries.log; }
+                echo "render lab exit $rc, export lab exit $export_rc"
+                [ "$rc" -eq 0 ] && [ "$export_rc" -eq 0 ]
+
+    finally:
+      # render-parity.yml's `report` and `export-report`: the labs'
+      # summaries and proposed baselines merged into one report per kind. Runs
+      # whatever the labs did, and fails when a lab in scope did not
+      # succeed (its own ratchet is the verdict for its app).
+      - name: report
+        workspaces:
+          - {name: out, workspace: out}
+        params:
+          - {name: repo_url, value: $(params.repo_url)}
+          - {name: event_type, value: $(params.event_type)}
+          - {name: apps, value: "$(tasks.scope.results.apps[*])"}
+          - {name: any, value: $(tasks.scope.results.any)}
+          - {name: scope_status, value: $(tasks.scope.status)}
+          - {name: lab_status, value: $(tasks.lab.status)}
+        taskSpec:
+          params:
+            - {name: repo_url}
+            - {name: event_type}
+            - {name: apps, type: array}
+            - {name: any}
+            - {name: scope_status}
+            - {name: lab_status}
+          workspaces:
+            - {name: out}
+          stepTemplate:
+            image: mirror.gcr.io/library/python:3.12-slim
+            computeResources:
+              requests: {cpu: 100m, memory: 256Mi}
+              limits: {cpu: "1", memory: 1Gi}
+            env:
+              - {name: REPO, value: $(params.repo_url)}
+              - {name: OUT, value: $(workspaces.out.path)}
+              - {name: ANY, value: $(params.any)}
+              - {name: SCOPE_STATUS, value: $(params.scope_status)}
+              - {name: LAB_STATUS, value: $(params.lab_status)}
+          steps:
+            - name: report
+              args: ["$(params.apps[*])"]
+              script: |
+                #!/usr/bin/env python3
+                import difflib, json, os, pathlib, sys
+                out = pathlib.Path(os.environ["OUT"])
+                (out / "comment").mkdir(parents=True, exist_ok=True)
+                apps = sys.argv[1:]
+                if os.environ["SCOPE_STATUS"] != "Succeeded":
+                    sys.exit(f"the scope task ended {os.environ['SCOPE_STATUS']!r}, so no app's rendering was judged")
+                kinds = {
+                    "render": ("## Render parity vs LibreOffice", "summary.md", "baseline.json", "rendered"),
+                    "export": ("## Export parity: our PDF vs LibreOffice PDF", "summary-export.md", "baseline-export.json", "exported"),
+                }
+                failed = []
+                for kind, (title, summary, baseline, verb) in kinds.items():
+                    lines = [title, ""]
+                    if os.environ.get("ANY") != "true" or not apps:
+                        lines.append("Nothing this pull request changes reaches an app's rendering "
+                                     "(tools/render-lab/real_scope.py), so no fixture was rendered: "
+                                     f"every app would {verb.replace('ed', '')} as on main.")
+                    else:
+                        committed_path = out / baseline
+                        committed = json.loads(committed_path.read_text()) if committed_path.is_file() else {}
+                        proposed = dict(committed)
+                        boards = []
+                        for app in apps:
+                            rc = (out / kind / f"{app}.rc")
+                            rc = rc.read_text().strip() if rc.is_file() else "missing"
+                            if rc != "0":
+                                failed.append(f"{kind} lab ({app}) ended {rc!r}; see its log")
+                            text = out / kind / app / summary
+                            text = text.read_text().strip() if text.is_file() else \
+                                f"No summary: the {kind} lab for {app} did not finish; see its log."
+                            if text.startswith(title):
+                                text = text[len(title):].strip()
+                            lines += [f"### {app}", "", text, ""]
+                            board = out / kind / app / "pixel-scoreboard.md"
+                            if board.is_file() and board.read_text().strip():
+                                boards.append(board.read_text().strip())
+                            mine = out / kind / f"{app}.proposed.json"
+                            if mine.is_file():
+                                ours = json.loads(mine.read_text())
+                                proposed = {k: v for k, v in proposed.items() if not k.startswith(app + "/")}
+                                proposed.update({k: v for k, v in ours.items() if k.startswith(app + "/")})
+                        rest = [a for a in ("letters", "tables", "decks") if a not in apps]
+                        if rest:
+                            lines.append(f"Not {verb}: {', '.join(rest)}. Nothing this pull request changes "
+                                         "reaches them (tools/render-lab/real_scope.py).")
+                        if boards:
+                            lines += ["", "<details><summary>Pixel scoreboard (worst first)</summary>", "",
+                                      *boards, "", "</details>"]
+                        proposed = dict(sorted(proposed.items()))
+                        if proposed != committed:
+                            committed = dict(sorted(committed.items()))
+                            new = json.dumps(proposed, indent=2) + "\n"
+                            (out / kind / f"{baseline.replace('.json', '')}.proposed.json").write_text(new)
+                            diff = difflib.unified_diff(
+                                (json.dumps(committed, indent=2) + "\n").splitlines(), new.splitlines(),
+                                f"tools/render-lab/{baseline}", "proposed", lineterm="", n=1)
+                            lines += ["", f"<details><summary>Proposed <code>tools/render-lab/{baseline}</code> "
+                                      "(this run's verdicts; look at the images before committing it)</summary>",
+                                      "", "```diff", *list(diff)[2:], "```", "", "</details>"]
+                    body = "\n".join(lines).rstrip() + "\n"
+                    (out / "comment" / f"{kind}.md").write_text(body)
+                    print(body)
+                print(f"labs: {os.environ['LAB_STATUS']}")
+                for f in failed:
+                    print(f)
+                sys.exit(1 if failed else 0)
+              onError: continue
+
+            - name: verdict
+              image: mirror.gcr.io/library/buildpack-deps:noble-curl
+              script: |
+                #!/usr/bin/env bash
+                code=$(cat "$(steps.step-report.exitCode.path)")
+                echo "report exit $code"
+                exit "$code"
