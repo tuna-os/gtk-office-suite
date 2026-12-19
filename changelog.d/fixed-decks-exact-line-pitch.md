@@ -1,0 +1,1 @@
+- Decks: exact line spacing (`a:spcPts`) holds between a paragraph's wrapped lines in PDF exports, and an exactly spaced line's baseline sits where Impress places it, so bullets no longer stand 3 pt high under a heading.

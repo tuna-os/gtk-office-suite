@@ -56,6 +56,15 @@ def write_report(out, manifest, results, agreement, diff_overlay):
                     if side != "passed"
                 )
                 checks.append(f"Tier {t} wrap check: {'pass' if evidence['passed'] else 'fail'} ({detail}).")
+            if m.get("lost_lines"):
+                lines = "; ".join(
+                    " ".join(w["text"] if w["found"] else f"[{w['text']}]" for w in ln)
+                    for ln in m.get("lost_line_words") or []
+                )
+                checks.append(
+                    f"Tier {t} lost lines ({m['lost_lines']}): {lines or 'n/a'}. "
+                    f"Missed words: {', '.join(m.get('missed_words') or []) or 'n/a'}."
+                )
             tiers += (
                 f'<tr><td>{t}</td><td><span class="v {m["verdict"]}">{m["verdict"]}</span></td>'
                 f"<td>{fmt(m['ink'])}</td><td>{fmt(m['words'], '{:.0%}')}</td>"

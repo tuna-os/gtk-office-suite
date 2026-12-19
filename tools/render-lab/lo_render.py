@@ -155,24 +155,27 @@ def to_pdf(src, outdir, profile, app=None, unscale=True):
     return pdf
 
 
-def rasterize(pdf, dest_dir):
+def rasterize(pdf, dest_dir, prefix="lo"):
+    """PDF -> <prefix>-<n>.png (+ .txt) in dest_dir. `prefix` is "lo" for
+    LibreOffice's reference; office_render.py uses "office" for a publisher's
+    Office PDF, so the two sit side by side and neither overwrites the other."""
     os.makedirs(dest_dir, exist_ok=True)
-    for old in glob.glob(os.path.join(dest_dir, "lo-*.png")) + glob.glob(os.path.join(dest_dir, "lo-*.txt")):
+    for old in glob.glob(os.path.join(dest_dir, f"{prefix}-*.png")) + glob.glob(os.path.join(dest_dir, f"{prefix}-*.txt")):
         os.remove(old)
     subprocess.run(
-        ["pdftoppm", "-r", str(DPI), "-png", pdf, os.path.join(dest_dir, "lo")],
+        ["pdftoppm", "-r", str(DPI), "-png", pdf, os.path.join(dest_dir, prefix)],
         check=True,
         capture_output=True,
     )
     # pdftoppm zero-pads by page count (lo-1 / lo-01); normalize to lo-<n>.
-    pages = sorted(glob.glob(os.path.join(dest_dir, "lo-*.png")))
+    pages = sorted(glob.glob(os.path.join(dest_dir, f"{prefix}-*.png")))
     for i, p in enumerate(pages, start=1):
-        os.rename(p, os.path.join(dest_dir, f"lo-{i}.tmp"))
+        os.rename(p, os.path.join(dest_dir, f"{prefix}-{i}.tmp"))
     for i in range(1, len(pages) + 1):
-        os.rename(os.path.join(dest_dir, f"lo-{i}.tmp"), os.path.join(dest_dir, f"lo-{i}.png"))
+        os.rename(os.path.join(dest_dir, f"{prefix}-{i}.tmp"), os.path.join(dest_dir, f"{prefix}-{i}.png"))
         # Best effort: without it the scorer keeps every OCR read.
         subprocess.run(
-            ["pdftotext", "-f", str(i), "-l", str(i), "-enc", "UTF-8", pdf, os.path.join(dest_dir, f"lo-{i}.txt")],
+            ["pdftotext", "-f", str(i), "-l", str(i), "-enc", "UTF-8", pdf, os.path.join(dest_dir, f"{prefix}-{i}.txt")],
             capture_output=True,
         )
     return len(pages)

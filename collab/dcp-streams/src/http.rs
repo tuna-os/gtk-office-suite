@@ -43,12 +43,24 @@ pub enum HttpError {
     Protocol(String),
 }
 
+/// The most one reply is read: a reply longer than this is a protocol error. A
+/// server named by an invite decides what it sends, never how much memory this
+/// client spends on one reply.
+pub const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
+/// The most of an error reply that is kept, as text, in the error.
+pub const MAX_ERROR_BYTES: usize = 64 * 1024;
+/// The most `read_all` collects from one control or update stream. Ordinary
+/// documents are far below it (RFC-0004 results); a longer stream is refused.
+pub const MAX_STREAM_BYTES: usize = 256 * 1024 * 1024;
+
 /// What one read returned.
 #[derive(Debug, Clone)]
 pub struct ReadResp {
     /// JSON mode: the messages. Octet mode: empty (see `body`).
     pub items: Vec<Value>,
     pub body: Vec<u8>,
+    /// Bytes of the reply body (also in JSON mode, where `body` is empty).
+    pub len: usize,
     /// `Stream-Next-Offset`: where to read next.
     pub next: String,
     /// `Stream-Up-To-Date`.
@@ -178,6 +190,30 @@ fn chain(e: &dyn std::error::Error) -> String {
 
 fn transport(e: reqwest::Error) -> HttpError {
     HttpError::Transport(chain(&e))
+}
+
+/// Read a reply with `chunk()` up to `limit` bytes. Past it: `Err` carrying
+/// what was read so far (at most `limit`) and the error.
+async fn read_limited(
+    mut resp: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, (Vec<u8>, HttpError)> {
+    let too_long = || HttpError::Protocol(format!("a reply is longer than {limit} bytes"));
+    let mut out = Vec::new();
+    loop {
+        match resp.chunk().await {
+            Ok(Some(c)) => {
+                if out.len() + c.len() > limit {
+                    let room = limit - out.len();
+                    out.extend_from_slice(&c[..room]);
+                    return Err((out, too_long()));
+                }
+                out.extend_from_slice(&c);
+            }
+            Ok(None) => return Ok(out),
+            Err(e) => return Err((out, transport(e))),
+        }
+    }
 }
 
 impl Http {
@@ -378,7 +414,9 @@ impl Http {
     async fn fail(&self, resp: reqwest::Response) -> HttpError {
         let status = resp.status();
         let headers = resp.headers().clone();
-        let text = resp.text().await.unwrap_or_default();
+        let text = match read_limited(resp, MAX_ERROR_BYTES).await {
+            Ok(b) | Err((b, _)) => String::from_utf8_lossy(&b).into_owned(),
+        };
         Self::classify(status, &headers, text)
     }
 
@@ -580,6 +618,18 @@ impl Http {
         offset: &str,
         json: bool,
     ) -> Result<ReadResp, HttpError> {
+        self.read_chunk_limited(path, offset, json, MAX_REPLY_BYTES)
+            .await
+    }
+
+    /// [`Http::read_chunk`] with a limit on the reply, in bytes.
+    pub async fn read_chunk_limited(
+        &self,
+        path: &str,
+        offset: &str,
+        json: bool,
+        limit: usize,
+    ) -> Result<ReadResp, HttpError> {
         let resp = self
             .send(
                 Method::GET,
@@ -590,7 +640,7 @@ impl Http {
                 Some(Duration::from_secs(300)),
             )
             .await?;
-        self.parse_read(resp, json).await
+        self.parse_read(resp, json, limit).await
     }
 
     /// Long-poll: waits up to the server's timeout for data after `offset`.
@@ -610,10 +660,15 @@ impl Http {
                 Some(Duration::from_secs(120)),
             )
             .await?;
-        self.parse_read(resp, json).await
+        self.parse_read(resp, json, MAX_REPLY_BYTES).await
     }
 
-    async fn parse_read(&self, resp: reqwest::Response, json: bool) -> Result<ReadResp, HttpError> {
+    async fn parse_read(
+        &self,
+        resp: reqwest::Response,
+        json: bool,
+        limit: usize,
+    ) -> Result<ReadResp, HttpError> {
         let status = resp.status();
         if !(status == StatusCode::OK || status == StatusCode::NO_CONTENT) {
             return Err(self.fail(resp).await);
@@ -622,7 +677,12 @@ impl Http {
             .ok_or_else(|| HttpError::Protocol("no Stream-Next-Offset on a read".into()))?;
         let up_to_date = Self::flag(&resp, "stream-up-to-date");
         let closed = Self::flag(&resp, "stream-closed");
-        let body = resp.bytes().await.map_err(transport)?.to_vec();
+        if resp.content_length().is_some_and(|n| n > limit as u64) {
+            return Err(HttpError::Protocol(format!(
+                "a reply is longer than {limit} bytes"
+            )));
+        }
+        let body = read_limited(resp, limit).await.map_err(|(_, e)| e)?;
         self.stats
             .bytes_received
             .fetch_add(body.len() as u64, Ordering::Relaxed);
@@ -641,6 +701,7 @@ impl Http {
         };
         Ok(ReadResp {
             items,
+            len: body.len(),
             body: if json { Vec::new() } else { body },
             next,
             up_to_date,
@@ -650,16 +711,33 @@ impl Http {
 
     /// Read a JSON stream from `offset` to its current tail. Returns every
     /// message and the offset to resume from, and whether the stream is closed.
+    /// More than [`MAX_STREAM_BYTES`] in total is a protocol error.
     pub async fn read_all(
         &self,
         path: &str,
         offset: &str,
     ) -> Result<(Vec<Value>, String, bool), HttpError> {
+        self.read_all_limited(path, offset, MAX_STREAM_BYTES).await
+    }
+
+    /// [`Http::read_all`] with its own limit on the total, in bytes.
+    pub async fn read_all_limited(
+        &self,
+        path: &str,
+        offset: &str,
+        max_total: usize,
+    ) -> Result<(Vec<Value>, String, bool), HttpError> {
         let mut items = Vec::new();
+        let mut total = 0usize;
         let mut at = offset.to_owned();
         loop {
-            let r = self.read_chunk(path, &at, true).await?;
+            let room = max_total - total;
+            let r = self
+                .read_chunk_limited(path, &at, true, room.min(MAX_REPLY_BYTES))
+                .await
+                .map_err(|e| over_total(e, max_total))?;
             let progressed = r.next != at;
+            total += r.len;
             items.extend(r.items);
             at = r.next;
             if r.up_to_date || r.closed || !progressed {
@@ -668,12 +746,16 @@ impl Http {
         }
     }
 
-    /// Read a whole octet stream (a file blob).
-    pub async fn read_bytes(&self, path: &str) -> Result<Vec<u8>, HttpError> {
+    /// Read a whole octet stream (a file blob), at most `max_total` bytes.
+    pub async fn read_bytes(&self, path: &str, max_total: usize) -> Result<Vec<u8>, HttpError> {
         let mut out = Vec::new();
         let mut at = START.to_owned();
         loop {
-            let r = self.read_chunk(path, &at, false).await?;
+            let room = max_total - out.len();
+            let r = self
+                .read_chunk_limited(path, &at, false, room.min(MAX_REPLY_BYTES))
+                .await
+                .map_err(|e| over_total(e, max_total))?;
             let progressed = r.next != at;
             out.extend_from_slice(&r.body);
             at = r.next;
@@ -681,5 +763,15 @@ impl Http {
                 return Ok(out);
             }
         }
+    }
+}
+
+/// A reply cut off by the room left is a stream over its total.
+fn over_total(e: HttpError, max_total: usize) -> HttpError {
+    match e {
+        HttpError::Protocol(m) if m.starts_with("a reply is longer than") => {
+            HttpError::Protocol(format!("a stream is longer than {max_total} bytes"))
+        }
+        e => e,
     }
 }

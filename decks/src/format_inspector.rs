@@ -121,7 +121,7 @@ fn kind_index(k: &ShapeKind) -> Option<u32> {
         ShapeKind::Ellipse => 2,
         ShapeKind::Triangle => 3,
         ShapeKind::Diamond => 4,
-        ShapeKind::Other(_) | ShapeKind::Freeform(_) => return None,
+        ShapeKind::Other(_) | ShapeKind::Adjusted { .. } | ShapeKind::Freeform(_) => return None,
     })
 }
 

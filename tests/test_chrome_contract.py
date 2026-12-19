@@ -168,6 +168,67 @@ class Mandelbrot(unittest.TestCase):
         rest = source.replace(helper, "")
         self.assertEqual(["custom_title"], re.findall(r"Toast::builder\(\)\s*\.(\w+)", rest))
 
+    def test_bridge_text_is_shown_as_it_is(self):
+        """A room's `m.bridge` state names the network, the chat and the
+        account, and any room's admin writes it. A bridge names its logins,
+        its login form's fields and its errors. Read as Pango markup, a `&`
+        or a `<` in one of them empties the row and a tag puts a link in it,
+        so every row and banner that shows them turns markup off, and the
+        status page, which cannot, gets its text escaped."""
+        import glob
+        src = os.path.join(ROOT, "mandelbrot", "src")
+
+        def block(source, start):
+            """The braces block that opens at or after `start`, to its end."""
+            depth, i = 0, source.index("{", start)
+            while True:
+                depth += {"{": 1, "}": -1}.get(source[i], 0)
+                i += 1
+                if depth == 0:
+                    return source[start:i]
+
+        # Templates: a widget that shows a property of the room's bridge.
+        shown = 0
+        for path in sorted(glob.glob(os.path.join(src, "**", "*.blp"), recursive=True)):
+            source = read(path)
+            for m in re.finditer(r"\b(?:title|subtitle): bind [^;]*<\$RoomBridge>", source):
+                widget = block(source, source.rindex("Adw.", 0, m.start()))
+                where = "%s:%d" % (os.path.relpath(path, ROOT), source.count("\n", 0, m.start()) + 1)
+                self.assertIn("use-markup: false;", widget, where)
+                shown += 1
+        self.assertGreaterEqual(shown, 4)
+        history = read(src, "session_view", "room_history", "mod.blp")
+        banner = block(history, history.index("Adw.Banner network_history_banner"))
+        self.assertIn("use-markup: false;", banner)
+
+        # Code: a row whose title or subtitle follows a property of a bridge
+        # or of one of its logins.
+        bound = 0
+        for folder in (("account_settings", "bridges_page"), ("session_view", "create_direct_chat_dialog")):
+            for path in sorted(glob.glob(os.path.join(src, *folder, "*.rs"))):
+                source = read(path)
+                for m in re.finditer(r'\.bind_property\(\s*"[\w-]+",\s*&(\w+),\s*"(?:title|subtitle)"', source):
+                    made = source.rindex("let %s = " % m.group(1), 0, m.start())
+                    statement = source[made:source.index(";", made)]
+                    where = "%s:%d" % (os.path.relpath(path, ROOT), source.count("\n", 0, made) + 1)
+                    self.assertRegex(statement, r"Row::builder\(\)", where)
+                    self.assertIn(".use_markup(false)", statement, where)
+                    bound += 1
+        self.assertGreaterEqual(bound, 7)
+
+        # The login form: the bridge names each field.
+        dialog = read(src, "account_settings", "bridges_page", "login_dialog.rs")
+        add_field = block(dialog, dialog.index("fn add_field("))
+        rows = re.findall(r"adw::\w+Row::\w+\(\)[^;]*;", add_field)
+        self.assertEqual(3, len(rows))
+        for row in rows:
+            self.assertIn(".use_markup(false)", row)
+
+        # The start-chat page shows the bridge's error on a status page.
+        page = read(src, "session_view", "create_direct_chat_dialog", "network_page.rs")
+        show_error = block(page, page.index("fn show_error("))
+        self.assertRegex(show_error, r"set_description\(Some\(&glib::markup_escape_text\(message\)\)\)")
+
     def test_quit_is_ctrl_q(self):
         self.assertIn("<control>q", accel_for(read("mandelbrot", "src", "application.rs"), "app.quit"))
 

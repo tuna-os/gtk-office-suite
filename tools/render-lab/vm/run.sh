@@ -32,9 +32,9 @@ SSH=(ssh -n -i id_lab -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=
 SCP=(scp -i id_lab -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
 
 # The virtual monitor. Big enough for Tier A's windows (capture.py's
-# window(): 1100x1700, Decks 1760x1100) with GNOME's top bar and the
+# window(): 1100x1700, Tables 1100x2000, Decks 1760x1100) with GNOME's top bar and the
 # window's frame; qmp_drag maps its pixels to the tablet with it.
-SCREEN_W=1920; SCREEN_H=1920
+SCREEN_W=1920; SCREEN_H=2160
 export SCREEN_W SCREEN_H
 
 qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 6G \

@@ -1,0 +1,1 @@
+- Decks draws no underline under a tab, as Impress does: an underlined tab left behind in a PDF-converted dashboard drew a dark rule an inch long across its chart.
