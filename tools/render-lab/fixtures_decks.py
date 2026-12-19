@@ -790,6 +790,19 @@ def decks(img):
             run.font.color.rgb = RGBColor(0, 0, 0)
     save(p, "table-numeric-cells", "A 5-row table: a label column and five number columns in black regular 18pt, every number visible in its cell")
 
+    # The HR-to-Pay deck's annex tables (#1398): Arial 14pt cells that wrap
+    # to two or more lines, with no a:lnSpc of their own. LibreOffice 26.2
+    # draws their lines 16.81pt apart, 1.2 sizes, as it does for Carlito.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    grid = s.shapes.add_table(2, 2, Inches(1), Inches(1.2), Inches(4), Inches(1)).table
+    for r_ in range(2):
+        for c in range(2):
+            run = grid.cell(r_, c).text_frame.paragraphs[0].add_run()
+            run.text = f"Cell {r_ + 1}.{c + 1} wraps over three lines because its one paragraph is longer than the cell is wide"
+            run.font.size, run.font.name = Pt(14), "Arial"
+    save(p, "table-cell-line-pitch-arial", "A 2x2 table of Arial 14pt cells, one wrapping paragraph of several lines each, with no line spacing set: lines 1.2 sizes apart")
+
     # A table cell's own line spacing (#3004): one row of three cells,
     # each four 20pt paragraphs at 100%, 90% and 70%. The row grows to its
     # text, so each column's lines sit at their own pitch and the row is as
