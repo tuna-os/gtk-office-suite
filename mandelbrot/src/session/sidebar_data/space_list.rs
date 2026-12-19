@@ -202,7 +202,7 @@ mod imp {
                 }
             ));
             if let Some(room_list) = self.room_list.get() {
-                self.room_watch_model.set_model(Some(room_list.clone()));
+                self.room_watch_model.set_model(Some(room_list));
             }
         }
 
@@ -213,7 +213,7 @@ mod imp {
             if let Some(handle) = self.updates_abort_handle.take() {
                 handle.abort();
             }
-            self.room_watch_model.set_model(None::<gio::ListModel>);
+            self.room_watch_model.set_model(None::<&gio::ListModel>);
         }
     }
 
@@ -238,11 +238,7 @@ mod imp {
             }
 
             let net_index = index - top_level.len();
-            self.networks
-                .borrow()
-                .get(net_index)
-                .cloned()
-                .and_upcast()
+            self.networks.borrow().get(net_index).cloned().and_upcast()
         }
     }
 

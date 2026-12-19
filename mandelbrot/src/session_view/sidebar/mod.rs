@@ -25,7 +25,8 @@ use crate::{
     prelude::*,
     session::{
         CryptoIdentityState, RecoveryBannerAction, RecoveryState, Room, RoomCategory, Session,
-        SessionVerificationState, SidebarListModel, SidebarSection, SidebarSpaceList, TargetRoomCategory, User, banner_action,
+        SessionVerificationState, SidebarListModel, SidebarSection, SidebarSpaceList,
+        TargetRoomCategory, User, banner_action,
     },
     utils::{BoundObjectWeakRef, FixedSelection},
 };
@@ -508,7 +509,9 @@ mod imp {
             }
 
             let space_list = self.space_list.obj();
-            let space = space_list.as_ref().and_then(SidebarSpaceList::current_space);
+            let space = space_list
+                .as_ref()
+                .and_then(SidebarSpaceList::current_space);
             let network = space_list
                 .as_ref()
                 .and_then(SidebarSpaceList::current_network);
@@ -519,7 +522,8 @@ mod imp {
                     .sync_create()
                     .build();
                 self.space_name_binding.replace(Some(binding));
-                self.space_header_avatar.set_data(Some(&space.avatar_data()));
+                self.space_header_avatar
+                    .set_data(Some(&space.avatar_data()));
             } else if let Some(network) = &network {
                 let binding = network
                     .bind_property("display-name", &*self.space_header_name, "label")
