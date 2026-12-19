@@ -39,7 +39,12 @@ Then, for tag runs only, the `github-release` job writes the GitHub Release for 
   `mandelbrot/build-aux/release-notes.py`, followed by install instructions;
 * the notes list, per architecture, the `<tag>-<arch>` image and its immutable digest
   (`ghcr.io/tuna-os/mandelbrot@sha256:…`), read back from GHCR with `skopeo inspect`;
-* releases whose metainfo `type` is not `stable` are marked as pre-releases.
+* releases whose metainfo `type` is not `stable` are marked as pre-releases;
+* it is never this repository's `releases/latest`, which FlatPark's resolvers for Letters, Tables
+  and Decks read: the reusable workflow creates the release as latest, so the job's last step,
+  `tools/release/keep_suite_latest.sh`, moves `latest` back to the newest `v*` release, also
+  after a failed publish. Mandelbrot's FlatPark resolver picks the newest `mandelbrot-v*` release
+  instead.
 
 A manual dispatch builds both architectures. It pushes to GHCR only when it runs on a tag with
 `publish` ticked (see Recovery); a dispatch from a branch, such as `main`, never pushes, even with
@@ -87,7 +92,14 @@ Mandelbrot journeys yet.
 3. Commit these version-bump changes and get them merged to the suite's `main` through a pull
    request.
 
-4. Tag the merge commit and push the tag:
+4. Nothing to tag: the suite's `.github/workflows/app-autorelease.yml` does it. Every day at
+   09:17 UTC it checks whether `mandelbrot/Cargo.toml` on `main` names a version newer than the
+   last `mandelbrot-v*` tag. If so, and the Mandelbrot workflow's push run passed at the newest
+   commit that changed what it tests, it tags `main`'s head `mandelbrot-vMAJOR.MINOR.PATCH` and
+   dispatches `publish-mandelbrot.yml` on the tag (`tools/release/app_release.py`). A version
+   with no metainfo `<release>` entry fails that run and is not tagged.
+
+   To release before the next run, tag the merge commit by hand and push the tag:
 
    ```sh
    git tag mandelbrot-vMAJOR.MINOR.PATCH
@@ -95,7 +107,9 @@ Mandelbrot journeys yet.
    ```
 
    The tag must start with `mandelbrot-v`: that is what `publish-mandelbrot.yml` triggers on. A
-   plain `v*` tag would release the office apps instead.
+   plain `v*` tag would release the office apps instead. The automation leaves Mandelbrot alone
+   until its first `mandelbrot-v*` tag, which is pushed by hand once `ghcr.io/tuna-os/mandelbrot`
+   grants this repository write access.
 
 5. Watch the **Publish Mandelbrot** run for the tag. When it finishes, the suite's
    [Releases page](https://github.com/tuna-os/gtk-office-suite/releases) shows the new release

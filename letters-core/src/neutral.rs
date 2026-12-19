@@ -24,6 +24,8 @@ impl From<&RunStyle> for neutral::RunStyle {
             // Letters has no small capitals.
             small_caps: false,
             underline: s.underline,
+            // Letters draws a link as its own style says.
+            no_underline: false,
             strikethrough: s.strikethrough,
             highlight: s.highlight,
             code: s.code,

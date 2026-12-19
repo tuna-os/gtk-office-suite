@@ -47,6 +47,78 @@ class RealDocumentIssues(unittest.TestCase):
         _, fx = a_real_document()
         self.assertEqual(si.worst(fx["verdicts"]), "red")
 
+    def test_lost_lines_and_page_columns(self):
+        _, fx = a_real_document()
+        fx["metrics"]["A"].update(lost_lines=3, page_count_match=False, pages_ours=5, pages_lo=6)
+        for mode in ("real", "render", "export"):
+            text = si.body(fx, None, mode)
+            self.assertIn("| lost lines | pages |", text)
+            rows = [l for l in text.splitlines() if l.startswith("| A |") or l.startswith("| B |")]
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(rows[0].endswith("| 3 | 5/6 |"), rows[0])
+            # B lacks the new keys: no lost-line count, pages assumed ok
+            self.assertTrue(rows[1].endswith("| – | ok |"), rows[1])
+
+    def test_mismatch_without_counts(self):
+        self.assertEqual(si.pages_cell({"page_count_match": False}), "mismatch")
+
+    def test_what_was_lost_names_text_and_missed_words(self):
+        _, fx = a_real_document()
+        fx["metrics"]["A"].update(
+            lost_lines=1,
+            lost_line_words=[[{"text": "Hello", "found": True}, {"text": "a|b`c", "found": False}]],
+            missed_words=["a|b`c"],
+        )
+        for mode in ("real", "render", "export"):
+            text = si.body(fx, None, mode)
+            self.assertIn("### What was lost", text)
+            self.assertIn("[Hello ~~a bc~~]", text)
+            self.assertIn("Missed words: a bc", text)
+
+    def test_what_was_lost_page_mismatch(self):
+        sec = si.lost_section({"A": {"page_count_match": False, "pages_ours": 5, "pages_lo": 6}})
+        self.assertIn("ours 5 slides/pages vs LibreOffice 6", sec)
+
+    def test_what_was_lost_absent_without_keys(self):
+        _, fx = a_real_document()
+        self.assertEqual(si.lost_section(fx["metrics"]), "")
+        self.assertEqual(si.lost_section({"A": {"lost_lines": 0, "page_count_match": True}}), "")
+        self.assertNotIn("What was lost", si.body(fx, None, "real"))
+
+    def test_what_was_lost_truncates(self):
+        line = [{"text": "w", "found": False}]
+        m = {"lost_lines": 25, "lost_line_words": [line] * 25, "missed_words": [f"x{i}" for i in range(40)]}
+        sec = si.lost_section({"A": m})
+        self.assertEqual(sec.count("[~~w~~]"), si.MAX_LOST_LINES)
+        self.assertIn("x29", sec)
+        self.assertNotIn("x30", sec)
+        self.assertEqual(sec.count("…"), 2)
+
+    def test_amber_on_words_lists_missed_words(self):
+        sec = si.lost_section({"A": {"words": 0.82, "lost_lines": 0, "missed_words": ["a|b", "c"]}})
+        self.assertIn("Tier A: found 82% of LibreOffice's words. Missed words: a b, c", sec)
+
+    def test_words_at_threshold_list_nothing(self):
+        self.assertEqual(si.lost_section({"A": {"words": 0.95, "missed_words": ["a"]}}), "")
+        self.assertEqual(si.lost_section({"A": {"words": 0.90, "missed_words": ["a"]}}), "")
+        self.assertEqual(si.lost_section({"A": {"words": 0.5}}), "")
+
+    def test_amber_on_words_truncates(self):
+        sec = si.lost_section({"A": {"words": 0.5, "missed_words": [f"x{i}" for i in range(40)]}})
+        self.assertIn("x29", sec)
+        self.assertNotIn("x30", sec)
+        self.assertEqual(sec.count("…"), 1)
+
+    def test_lost_lines_do_not_repeat_missed_words(self):
+        m = {"words": 0.5, "lost_lines": 1, "lost_line_words": [[{"text": "w", "found": False}]], "missed_words": ["zz"]}
+        self.assertEqual(si.lost_section({"A": m}).count("zz"), 1)
+
+    def test_empty_row_matches_header_width(self):
+        fx = {**a_real_document()[1], "metrics": {}}
+        text = si.body(fx, None, "real")
+        row = next(l for l in text.splitlines() if "missing" in l and l.startswith("| –"))
+        self.assertEqual(row.count("|"), 11)
+
 
 if __name__ == "__main__":
     unittest.main()

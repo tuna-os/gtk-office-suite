@@ -59,14 +59,65 @@ def fmt(v, spec):
     return "–" if v is None else spec.format(v)
 
 
+def pages_cell(m):
+    if m.get("page_count_match", True):
+        return "ok"
+    lo, ours = m.get("pages_lo"), m.get("pages_ours")
+    if lo is None or ours is None:
+        return "mismatch"
+    return f"{ours}/{lo}"
+
+
+MAX_LOST_LINES = 10
+MAX_MISSED_WORDS = 30
+# Mirrors compare.GREEN_WORDS (not imported: compare pulls in numpy and PIL).
+GREEN_WORDS = 0.90
+
+
+def clean(text):
+    """Document text made safe for a markdown bullet: no pipes or backticks."""
+    return " ".join(str(text).replace("|", " ").replace("`", "").split())
+
+
+def lost_section(metrics):
+    """A short "What was lost" section naming the text each tier lost and any
+    page-count mismatch, so a tracker issue is actionable without the CI
+    artifact. "" when nothing was lost or the keys are absent."""
+    bullets = []
+    for tier, m in sorted((metrics or {}).items()):
+        if (m.get("lost_lines") or 0) > 0:
+            lines = m.get("lost_line_words") or []
+            shown = [
+                "[" + " ".join(f"~~{clean(w.get('text'))}~~" if not w.get("found") else clean(w.get("text")) for w in ln) + "]"
+                for ln in lines[:MAX_LOST_LINES]
+            ]
+            if len(lines) > MAX_LOST_LINES:
+                shown.append("…")
+            words = [clean(w) for w in (m.get("missed_words") or [])]
+            missed = ", ".join(words[:MAX_MISSED_WORDS]) + (" …" if len(words) > MAX_MISSED_WORDS else "")
+            text = f"- Tier {tier}: lost {m['lost_lines']} line(s)"
+            if shown:
+                text += ": " + " ".join(shown)
+            if missed:
+                text += f". Missed words: {missed}"
+            bullets.append(text)
+        elif m.get("words") is not None and m["words"] < GREEN_WORDS and m.get("missed_words"):
+            words = [clean(w) for w in m["missed_words"]]
+            missed = ", ".join(words[:MAX_MISSED_WORDS]) + (" …" if len(words) > MAX_MISSED_WORDS else "")
+            bullets.append(f"- Tier {tier}: found {m['words']:.0%} of LibreOffice's words. Missed words: {missed}")
+        if not m.get("page_count_match", True) and m.get("pages_ours") is not None and m.get("pages_lo") is not None:
+            bullets.append(f"- Tier {tier}: ours {m['pages_ours']} slides/pages vs LibreOffice {m['pages_lo']}")
+    return "\n### What was lost\n\n" + "\n".join(bullets) + "\n" if bullets else ""
+
+
 def body(fx, run_url, mode="render"):
     key = fx["fixture"]
     rows = "\n".join(
         f"| {t} | {m['verdict']} | {fmt(m.get('ink'), '{:.2f}')} | {fmt(m.get('words'), '{:.0%}')} | "
         f"{fmt(m.get('disp_pt'), '{:.1f}pt')} | {fmt(m.get('colors'), '{:.0%}')} | {fmt(m.get('ssim'), '{:.2f}')} | "
-        f"{fmt(m.get('scale'), '{:.2f}×')} |"
+        f"{fmt(m.get('scale'), '{:.2f}×')} | {fmt(m.get('lost_lines'), '{:d}')} | {pages_cell(m)} |"
         for t, m in sorted(fx["metrics"].items())
-    ) or "| – | missing | | | | | | |"
+    ) or "| – | missing | | | | | | | | |"
     blocked = ""
     if fx.get("needs"):
         blocked = (
@@ -75,6 +126,7 @@ def body(fx, run_url, mode="render"):
             "(docs/RENDER-PARITY-ROADMAP.md, Phase 1).\n"
         )
     run = f"\nLatest CI run with the side-by-side report: {run_url}\n" if run_url else ""
+    rows += lost_section(fx["metrics"]) and "\n" + lost_section(fx["metrics"])
     if mode == "real":
         return real_body(fx, rows, run)
     if mode == "export":
@@ -83,8 +135,8 @@ Our editor's PDF export of the `{key}` fixture does not match LibreOffice's PDF 
 {blocked}
 **Must be visible:** {fx['expect']}
 
-| tier | verdict | ink | words found | Δ position | colours | SSIM | scale |
-|---|---|---|---|---|---|---|---|
+| tier | verdict | ink | words found | Δ position | colours | SSIM | scale | lost lines | pages |
+|---|---|---|---|---|---|---|---|---|---|
 {rows}
 {run}
 ### Acceptance (checked by CI, not by hand)
@@ -110,8 +162,8 @@ Our editor's on-screen rendering of the `{key}` fixture does not match LibreOffi
 {blocked}
 **Must be visible:** {fx['expect']}
 
-| tier | verdict | ink | words found | Δ position | colours | SSIM | scale |
-|---|---|---|---|---|---|---|---|
+| tier | verdict | ink | words found | Δ position | colours | SSIM | scale | lost lines | pages |
+|---|---|---|---|---|---|---|---|---|---|
 {rows}
 {run}
 ### Acceptance (checked by CI, not by hand)
@@ -156,8 +208,8 @@ A published document from the real-document corpus does not render like LibreOff
 
 **Document:** {origin}
 
-| tier | verdict | ink | words found | Δ position | colours | SSIM | scale |
-|---|---|---|---|---|---|---|---|
+| tier | verdict | ink | words found | Δ position | colours | SSIM | scale | lost lines | pages |
+|---|---|---|---|---|---|---|---|---|---|
 {rows}
 {run}
 A real document mixes many features, so first find which one is wrong in the side-by-side report and
