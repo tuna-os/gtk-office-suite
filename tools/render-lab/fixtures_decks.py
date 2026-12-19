@@ -964,6 +964,30 @@ def decks(img):
         r.font.size, r.font.bold, r.font.name = Pt(size), bold, "Arial"
     save(p, "autofit-stakeholders", "A body of 26 and 22 pt paragraphs with 6 pt spacing, stored at 92.5% with lines 20% closer, is drawn at 22/19 pt with lines 10% closer, as LibreOffice draws it; every line is readable")
 
+    # Slide 6 of the real deck in #1406: the title "Virtual Assistant - Data
+    # sources and governance". It inherits the layout's 828 x 61 pt box, 40 pt
+    # bold Arial in 22C2F3, and the master's centred anchor, 90% line spacing
+    # and default insets, with a bare normAutofit. At 40 pt the text wraps to
+    # two lines taller than the box, so the shrink decides whether the line
+    # is drawn; LibreOffice draws it whole.
+    from pptx.enum.text import MSO_ANCHOR
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tf = s.shapes.add_textbox(Pt(66), Pt(73.3), Pt(828), Pt(61.1)).text_frame
+    tf.word_wrap = True
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    etree.SubElement(body, qn("a:normAutofit"))
+    para = tf.paragraphs[0]
+    etree.SubElement(etree.SubElement(para._p.get_or_add_pPr(), qn("a:lnSpc")), qn("a:spcPct")).set("val", "90000")
+    r = para.add_run()
+    r.text = "Virtual Assistant \u2013 Data sources and governance"
+    r.font.size, r.font.bold, r.font.name = Pt(40), True, "Arial"
+    r.font.color.rgb = RGBColor(0x22, 0xC2, 0xF3)
+    save(p, "title-data-sources", "A 40 pt bold title that wraps taller than its 61 pt autofit box is drawn whole by LibreOffice, shrunk to fit; both lines are readable")
+
     from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
