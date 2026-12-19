@@ -1,0 +1,224 @@
+"""Automatic releases of Lifafa and Mandelbrot (app-autorelease.yml,
+tools/release/app_release.py).
+
+Each app is tagged when what it ships changed (Lifafa) or its version was
+raised (Mandelbrot), never before its first hand-made tag, and only once its
+own CI passed on everything the tagged head ships.
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+REPO_ROOT = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, os.path.join(REPO_ROOT, "tools", "release"))
+
+import app_release  # noqa: E402
+
+WORKFLOWS = os.path.join(REPO_ROOT, ".github", "workflows")
+
+METAINFO = "mandelbrot/data/org.tunaos.mandelbrot.metainfo.xml.in.in"
+
+
+def workflow(name):
+    with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as handle:
+        body = yaml.safe_load(handle)
+    # PyYAML reads the bare key `on` as True.
+    body["triggers"] = body.pop(True, body.pop("on", {}))
+    return body
+
+
+class Repo(unittest.TestCase):
+    """A scratch repository holding both apps; the tests run inside it."""
+
+    def setUp(self):
+        self.old = os.getcwd()
+        self.dir = tempfile.TemporaryDirectory()
+        os.chdir(self.dir.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        self.git("config", "tag.gpgsign", "false")
+        self.write("lifafa/Cargo.toml", self.cargo("2.0.0"))
+        self.write("mandelbrot/Cargo.toml", self.cargo("14.3.0"))
+        self.write(METAINFO, '<release version="14.3.0" type="stable"/>\n')
+        self.write("suite-common/lib.rs", "")
+        self.write("letters/main.rs", "")
+        self.commit("start")
+        # The CI run each test sees, by commit.
+        self.ci = {}
+        self.asked = []
+
+    def tearDown(self):
+        os.chdir(self.old)
+        self.dir.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    @staticmethod
+    def cargo(version):
+        return f'[package]\nname = "app"\nversion = "{version}"\n\n[dependencies.x]\nversion = "0.20"\n'
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def commit(self, message, **files):
+        for path, text in files.items():
+            self.write(path, text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def touch(self, path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("x\n")
+        return self.commit(f"change {path}")
+
+    def conclusion(self, repo, workflow_file, sha):
+        self.asked.append((workflow_file, sha))
+        return self.ci.get(sha, "success")
+
+    def plan(self, app):
+        return app_release.plan(app, "HEAD", "o/r", conclusion=self.conclusion)
+
+    def skip(self, app):
+        with self.assertRaises(app_release.Skip) as caught:
+            self.plan(app)
+        return caught.exception
+
+
+class Lifafa(Repo):
+    def test_nothing_before_the_first_hand_made_tag(self):
+        self.touch("lifafa/main.rs")
+        self.assertIn("first release is tagged by hand", str(self.skip("lifafa")))
+
+    def test_a_change_to_lifafa_is_the_next_fork_release_of_its_version(self):
+        self.git("tag", "lifafa-v2.0.0-tuna1")
+        self.assertIn("has not changed", str(self.skip("lifafa")))
+        head = self.touch("lifafa/main.rs")
+        self.assertEqual(self.plan("lifafa"), ("lifafa-v2.0.0-tuna2", head))
+
+    def test_the_count_goes_past_nine(self):
+        self.git("tag", "lifafa-v2.0.0-tuna9")
+        self.git("tag", "lifafa-v2.0.0-tuna10")
+        self.touch("lifafa/main.rs")
+        self.assertEqual(self.plan("lifafa")[0], "lifafa-v2.0.0-tuna11")
+
+    def test_a_new_upstream_version_starts_the_count_again(self):
+        self.git("tag", "lifafa-v2.0.0-tuna3")
+        self.commit("rebase", **{"lifafa/Cargo.toml": self.cargo("2.1.0")})
+        self.assertEqual(self.plan("lifafa")[0], "lifafa-v2.1.0-tuna1")
+
+    def test_shared_crates_alone_do_not_make_a_release(self):
+        self.git("tag", "lifafa-v2.0.0-tuna1")
+        self.touch("suite-common/lib.rs")
+        self.assertIn("has not changed", str(self.skip("lifafa")))
+
+    def test_its_prose_alone_does_not_make_a_release(self):
+        self.git("tag", "lifafa-v2.0.0-tuna1")
+        self.touch("lifafa/fork/MAINTAINING.md")
+        self.assertIn("has not changed", str(self.skip("lifafa")))
+
+    def test_ci_is_read_where_the_head_last_changed_what_it_tests(self):
+        self.git("tag", "lifafa-v2.0.0-tuna1")
+        self.touch("lifafa/main.rs")
+        tested = self.touch("suite-common/lib.rs")
+        head = self.touch("letters/main.rs")
+        self.assertEqual(self.plan("lifafa"), ("lifafa-v2.0.0-tuna2", head))
+        self.assertEqual(self.asked, [("lifafa.yml", tested)])
+
+    def test_waits_for_ci_that_failed_or_has_not_finished(self):
+        self.git("tag", "lifafa-v2.0.0-tuna1")
+        head = self.touch("lifafa/main.rs")
+        for state in ("failure", "in_progress", None):
+            self.ci[head] = state
+            reason = self.skip("lifafa")
+            self.assertFalse(reason.error)
+            self.assertIn("waits for it to pass", str(reason))
+
+
+class Mandelbrot(Repo):
+    def bump(self, version, entry=True):
+        files = {"mandelbrot/Cargo.toml": self.cargo(version)}
+        if entry:
+            files[METAINFO] = (f'<release version="{version}" type="stable"/>\n'
+                               '<release version="14.3.0" type="stable"/>\n')
+        return self.commit(f"release(mandelbrot): {version}", **files)
+
+    def test_nothing_before_the_first_hand_made_tag(self):
+        self.bump("14.4.0")
+        self.assertIn("first release is tagged by hand", str(self.skip("mandelbrot")))
+
+    def test_changes_without_a_version_bump_are_not_released(self):
+        self.git("tag", "mandelbrot-v14.3.0")
+        self.touch("mandelbrot/main.rs")
+        self.assertIn("exists", str(self.skip("mandelbrot")))
+
+    def test_a_raised_version_is_tagged_on_the_head(self):
+        self.git("tag", "mandelbrot-v14.3.0")
+        tested = self.bump("14.4.0")
+        head = self.touch("letters/main.rs")
+        self.assertEqual(self.plan("mandelbrot"), ("mandelbrot-v14.4.0", head))
+        self.assertEqual(self.asked, [("mandelbrot.yml", tested)])
+
+    def test_a_version_without_release_notes_is_an_error(self):
+        self.git("tag", "mandelbrot-v14.3.0")
+        self.bump("14.4.0", entry=False)
+        reason = self.skip("mandelbrot")
+        self.assertTrue(reason.error)
+        self.assertIn("<release> entry", str(reason))
+
+    def test_an_older_version_is_not_released(self):
+        self.git("tag", "mandelbrot-v14.10.0")
+        self.bump("14.9.0")
+        self.assertIn("not newer", str(self.skip("mandelbrot")))
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        self.flow = workflow("app-autorelease.yml")
+        self.job = self.flow["jobs"]["release"]
+
+    def test_ci_paths_are_the_ci_workflows_push_paths(self):
+        for name, app in app_release.APPS.items():
+            paths = workflow(app["ci"])["triggers"]["push"]["paths"]
+            specs = [p[:-2] if p.endswith("/**") else p for p in paths]
+            self.assertEqual(sorted(specs), sorted(app["ci_paths"]), name)
+
+    def test_publish_workflows_start_on_the_tags_it_pushes(self):
+        include = {e["app"]: e["publish"] for e in self.job["strategy"]["matrix"]["include"]}
+        self.assertEqual(set(include), set(app_release.APPS))
+        for name, publish in include.items():
+            self.assertEqual(publish, app_release.APPS[name]["publish"])
+            triggers = workflow(publish)["triggers"]
+            self.assertEqual(triggers["push"]["tags"], [app_release.APPS[name]["prefix"] + "*"])
+            self.assertIn("publish", triggers["workflow_dispatch"]["inputs"])
+
+    def test_scheduled_only(self):
+        # A dispatch could run this job's tag push from any branch.
+        self.assertEqual(set(self.flow["triggers"]), {"schedule"})
+        self.assertEqual(self.flow["permissions"], {"contents": "read"})
+        self.assertEqual(self.job["permissions"], {"contents": "write", "actions": "write"})
+
+    def test_checkout_keeps_no_credentials(self):
+        checkout = self.job["steps"][0]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertIs(checkout["with"]["persist-credentials"], False)
+
+    def test_lifafa_tags_have_the_shape_its_publish_accepts(self):
+        self.assertRegex("lifafa-v2.0.0-tuna12", app_release.LIFAFA_TAG)
+        self.assertNotRegex("lifafa-v2.0.0", app_release.LIFAFA_TAG)
+
+
+if __name__ == "__main__":
+    unittest.main()

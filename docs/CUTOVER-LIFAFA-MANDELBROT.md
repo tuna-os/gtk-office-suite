@@ -108,10 +108,25 @@ The questions those answer:
   and `../suite-common-core` into the tree first, since flatpak-builder
   copies only `lifafa/` into the sandbox). On a `lifafa-v*` tag, or a manual
   run with `publish` on, it also pushes the OCI images to
-  `ghcr.io/tuna-os/lifafa` and updates the TunaOS index. That half needs no
-  signing key, only the GHCR grant in step 3. The Pages OSTree repository needs the signing key as a secret
-  here and a `gh-pages` checkout of tuna-os/lifafa, or a new Pages site with
-  a redirect.
+  `ghcr.io/tuna-os/lifafa` (no index: the TunaOS remote is retired) and
+  `lifafa-release.yml` then attaches the bundles and `lifafa-<arch>.tar.gz`
+  for FlatPark to the tag's release. None of it needs a signing key, only the
+  GHCR grant in step 3. Decided 2026-12-17: there is no Pages OSTree
+  repository any more, so nothing waits on the `lifafa-release` environment's
+  approval.
+- [x] Neither app's release becomes this repository's `releases/latest`,
+  which FlatPark's Letters, Tables and Decks resolvers read their tarballs
+  from (#2836). Lifafa's release is a draft until its downloads are on it and
+  is then published with `--latest=false`; the reusable workflow creates
+  Mandelbrot's as latest, so `publish-mandelbrot.yml` moves `latest` back.
+  Both run `tools/release/keep_suite_latest.sh`. Between the reusable
+  workflow attaching Mandelbrot's downloads and that step (a few minutes),
+  `latest` is Mandelbrot's release. It follows that neither FlatPark entry
+  can resolve updates from `releases/latest` as Letters' `resolve-update.sh`
+  does: each lists `/releases` and takes the newest published release that
+  is not a pre-release, whose tag starts with `lifafa-v` (or
+  `mandelbrot-v`) and that carries `lifafa-x86_64.tar.gz` (or
+  `mandelbrot-x86_64.tar.gz`).
 - [ ] One dry run of each from a branch, publishing nothing, then one real
   release of each from here, installed and updated on a clean machine with
   `flatpak update`.
@@ -130,7 +145,11 @@ The questions those answer:
   this repository already sees. Here, `lifafa-upstream-sync.yml` falls back
   to `github.token` without `UPSTREAM_SYNC_TOKEN`, and the Pages job needs
   `LIFAFA_GPG_PRIVATE_KEY` and `LIFAFA_PAGES_DEPLOY_KEY` (a write deploy key
-  on tuna-os/lifafa), neither set yet.
+  on tuna-os/lifafa), neither set yet. Decided 2026-12-17: Lifafa releases
+  go out without them, and the Pages job is gone. A `lifafa-v*` tag ships the
+  release bundles and the GHCR image only; installs from
+  tuna-os.github.io/lifafa stay on the last release published there. The
+  `lifafa-release` and `lifafa-dry-run` environments are no longer used.
 - [ ] GHCR package permissions: this repository's workflows can push to
   `ghcr.io/tuna-os/mandelbrot` (and to Lifafa's package if it moves to OCI).
   Each existing package's settings, "Manage Actions access", must list

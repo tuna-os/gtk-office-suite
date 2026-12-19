@@ -110,6 +110,8 @@ pub(crate) struct CountingAllocator;
 
 static RUST_LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static RUST_PEAK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The high-water mark of the current sync-cycle window (see [`begin_cycle`]).
+static WINDOW_PEAK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 impl CountingAllocator {
     #[inline]
@@ -119,6 +121,9 @@ impl CountingAllocator {
         // A racy max is fine: this is a report, not an accounting ledger.
         if live > RUST_PEAK.load(Relaxed) {
             RUST_PEAK.store(live, Relaxed);
+        }
+        if live > WINDOW_PEAK.load(Relaxed) {
+            WINDOW_PEAK.store(live, Relaxed);
         }
     }
     #[inline]
@@ -162,6 +167,90 @@ unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
 pub(crate) fn rust_heap() -> (usize, usize) {
     use std::sync::atomic::Ordering::Relaxed;
     (RUST_LIVE.load(Relaxed), RUST_PEAK.load(Relaxed))
+}
+
+/// Where a sync cycle started: the live Rust heap then.
+pub(crate) struct CycleMark {
+    baseline: usize,
+}
+
+/// One finished sync cycle's heap cost.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CyclePeak {
+    backend: &'static str,
+    folder: String,
+    /// Most the heap rose above the baseline during the cycle.
+    peak: usize,
+    /// Live heap at the end minus at the start (may be negative).
+    delta: i64,
+}
+
+const KEPT_CYCLES: usize = 10;
+static CYCLE_PEAKS: std::sync::Mutex<Vec<CyclePeak>> = std::sync::Mutex::new(Vec::new());
+
+/// Start a sync-cycle window: note the live heap and restart the window's
+/// high-water mark from it. The counters are process-wide, so cycles of
+/// accounts syncing at once blur together: a peak may include another
+/// account's allocations, and a later `begin_cycle` resets the shared
+/// high-water mark, so an earlier window's peak can also be under-reported.
+/// Treat the numbers as approximate. Racy-but-safe, like the rest of the
+/// counter.
+pub(crate) fn begin_cycle() -> CycleMark {
+    use std::sync::atomic::Ordering::Relaxed;
+    let live = RUST_LIVE.load(Relaxed);
+    WINDOW_PEAK.store(live, Relaxed);
+    CycleMark { baseline: live }
+}
+
+/// End a window: record how far the heap rose above where it began, keep
+/// the largest few by peak (a folder's newer cycle replaces its older one),
+/// and log it.
+pub(crate) fn end_cycle(mark: CycleMark, backend: &'static str, folder: &str) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let peak = WINDOW_PEAK.load(Relaxed).saturating_sub(mark.baseline);
+    let live = RUST_LIVE.load(Relaxed);
+    let delta = live as i64 - mark.baseline as i64;
+    let entry = CyclePeak {
+        backend,
+        folder: folder.to_string(),
+        peak,
+        delta,
+    };
+    tracing::debug!(target: "hylki::memory", "{}", cycle_line(&entry));
+    if let Ok(mut kept) = CYCLE_PEAKS.lock() {
+        record_cycle(&mut kept, entry);
+    }
+}
+
+fn record_cycle(kept: &mut Vec<CyclePeak>, entry: CyclePeak) {
+    kept.retain(|c| !(c.backend == entry.backend && c.folder == entry.folder));
+    kept.push(entry);
+    kept.sort_by(|a, b| b.peak.cmp(&a.peak));
+    kept.truncate(KEPT_CYCLES);
+}
+
+fn cycle_line(c: &CyclePeak) -> String {
+    let sign = if c.delta < 0 { "-" } else { "+" };
+    format!(
+        "  sync {} {}: heap peaked {} above where it began, ended {sign}{}",
+        c.backend,
+        c.folder,
+        human_bytes(c.peak as u64),
+        human_bytes(c.delta.unsigned_abs())
+    )
+}
+
+/// Lines for the export: the largest sync-cycle heap peaks, largest first.
+pub(crate) fn sync_peak_lines() -> Vec<String> {
+    let kept = CYCLE_PEAKS.lock().map(|k| k.clone()).unwrap_or_default();
+    if kept.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![
+        "  largest sync-cycle heap peaks (peaks overlap when accounts sync at once):".to_string(),
+    ];
+    lines.extend(kept.iter().map(cycle_line));
+    lines
 }
 
 /// Bytes SQLite holds right now across every connection (page caches,
@@ -485,6 +574,27 @@ pub(crate) fn human_duration(d: std::time::Duration) -> String {
     }
 }
 
+/// What the main process should sit at, resident, once idle after the first
+/// sync of a typical mix of accounts (#3042 measured 660-754 MB for three
+/// Gmail, one Proton and one Tuta account). The exported log states whether
+/// the process is within it, so a report says so without anyone doing sums.
+pub(crate) const IDLE_RSS_BUDGET: u64 = 400 * 1024 * 1024;
+
+/// The log line comparing the main process's resident set with
+/// [`IDLE_RSS_BUDGET`].
+fn budget_line(rss: u64) -> String {
+    let verdict = if rss > IDLE_RSS_BUDGET {
+        "OVER"
+    } else {
+        "within"
+    };
+    format!(
+        "  main process rss {} is {verdict} the idle budget of {}",
+        human_bytes(rss),
+        human_bytes(IDLE_RSS_BUDGET)
+    )
+}
+
 /// The process lines of the report, with a total.
 pub(crate) fn process_lines() -> Vec<String> {
     let procs = process_tree();
@@ -500,6 +610,10 @@ pub(crate) fn process_lines() -> Vec<String> {
             p.threads
         ));
     }
+    if let Some(main) = procs.first() {
+        lines.push(budget_line(main.rss));
+    }
+    lines.extend(sync_peak_lines());
     let a = allocator();
     lines.push(format!(
         "  hylki heap as the allocator sees it: {} live, {} freed but held, {} in large mapped blocks",
@@ -523,6 +637,59 @@ pub(crate) fn process_lines() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_report_says_whether_the_idle_budget_holds() {
+        let mb = 1024 * 1024;
+        assert!(budget_line(300 * mb).contains("within the idle budget of 400.0 MB"));
+        assert!(budget_line(IDLE_RSS_BUDGET).contains("within"));
+        assert!(budget_line(700 * mb).contains("OVER the idle budget"));
+    }
+
+    fn entry(backend: &'static str, folder: &str, peak: usize) -> CyclePeak {
+        CyclePeak {
+            backend,
+            folder: folder.to_string(),
+            peak,
+            delta: -5,
+        }
+    }
+
+    #[test]
+    fn only_the_ten_largest_cycles_are_kept_largest_first() {
+        let mut kept = Vec::new();
+        for i in 0..15 {
+            record_cycle(&mut kept, entry("imap", &format!("f{i}"), i * 10));
+        }
+        assert_eq!(kept.len(), KEPT_CYCLES);
+        assert_eq!(kept[0].peak, 140);
+        assert_eq!(kept[9].peak, 50);
+        assert!(kept.windows(2).all(|w| w[0].peak >= w[1].peak));
+    }
+
+    #[test]
+    fn a_folders_newer_cycle_replaces_its_older_one() {
+        let mut kept = Vec::new();
+        record_cycle(&mut kept, entry("tuta", "Inbox", 900));
+        record_cycle(&mut kept, entry("proton", "Inbox", 500));
+        record_cycle(&mut kept, entry("tuta", "Inbox", 100));
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].backend, "proton");
+        assert_eq!(kept[1].peak, 100);
+    }
+
+    #[test]
+    fn a_cycle_line_names_backend_folder_peak_and_change() {
+        let line = cycle_line(&entry("jmap", "Inbox", 3 * 1024 * 1024));
+        assert!(line.contains("jmap Inbox"), "{line}");
+        assert!(line.contains("peaked 3.0 MB"), "{line}");
+        assert!(line.contains("ended -5 B"), "{line}");
+    }
+
+    #[test]
+    fn process_lines_report_the_budget() {
+        assert!(process_lines().iter().any(|l| l.contains("idle budget")));
+    }
 
     #[test]
     fn bytes_read_at_a_glance() {
@@ -602,5 +769,22 @@ mod tests {
             empty + 5 + std::mem::size_of::<String>() + 4
         );
         assert_eq!(messages_bytes([&m, &m]), (2, 2 * message_bytes(&m)));
+    }
+
+    #[test]
+    fn a_window_records_a_peak_of_what_was_allocated_and_freed_inside_it() {
+        let size = 8 * 1024 * 1024;
+        let mark = begin_cycle();
+        let v = vec![1u8; size];
+        std::hint::black_box(&v);
+        drop(v);
+        end_cycle(mark, "test-window-backend", "test-window-folder");
+        let kept = CYCLE_PEAKS.lock().unwrap();
+        let c = kept
+            .iter()
+            .find(|c| c.backend == "test-window-backend")
+            .expect("the cycle is recorded");
+        // Parallel tests may add allocations, never remove this one.
+        assert!(c.peak >= size, "peak {} below {size}", c.peak);
     }
 }

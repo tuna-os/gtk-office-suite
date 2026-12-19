@@ -1,0 +1,1 @@
+Render lab: the `letters/table-cell-content-control` fixture now has the real document's two-column grid (2990 and 5885 dxa), so LibreOffice shows the content-control placeholder text it used to drop (#1359).
