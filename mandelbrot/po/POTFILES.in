@@ -235,6 +235,8 @@ src/session_view/room_history/thread_panel.rs
 src/session_view/room_history/title.blp
 src/session_view/room_history/typing_row.rs
 src/session_view/room_history/verification_info_bar.rs
+src/session_view/room_history/widget_panel.blp
+src/session_view/room_history/widget_panel.rs
 src/session_view/sidebar/mod.blp
 src/session_view/sidebar/mod.rs
 src/session_view/sidebar/room_row.rs

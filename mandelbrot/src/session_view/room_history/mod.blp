@@ -65,6 +65,60 @@ template $ContentRoomHistory: Adw.Bin {
       }
 
       [end]
+      Gtk.MenuButton widgets_button {
+        valign: center;
+        visible: false;
+        icon-name: "view-grid-symbolic";
+        tooltip-text: _("Widgets");
+
+        popover: Gtk.Popover widgets_popover {
+          width-request: 260;
+
+          child: Gtk.Box {
+            orientation: vertical;
+            spacing: 6;
+            margin-top: 6;
+            margin-bottom: 6;
+            margin-start: 6;
+            margin-end: 6;
+
+            Gtk.Label {
+              label: _("Widgets");
+              xalign: 0;
+              margin-start: 6;
+              margin-end: 6;
+              margin-top: 4;
+              margin-bottom: 2;
+
+              styles [
+                "heading",
+              ]
+            }
+
+            Gtk.ScrolledWindow {
+              propagate-natural-height: true;
+              hscrollbar-policy: never;
+              max-content-height: 320;
+
+              child: Gtk.ListBox widgets_list {
+                selection-mode: none;
+                activate-on-single-click: true;
+                row-activated => $widget_row_activated() swapped;
+
+                styles [
+                  "navigation-sidebar",
+                ]
+
+                accessibility {
+                  label: _("Widgets");
+                }
+              };
+            }
+          };
+        };
+      }
+
+      [end]
       Gtk.Button call_button {
         valign: center;
         visible: false;
@@ -83,19 +137,29 @@ template $ContentRoomHistory: Adw.Bin {
 
         setters {
           thread_split_view.collapsed: true;
+          widget_split_view.collapsed: true;
         }
       }
 
-      child: Adw.OverlaySplitView thread_split_view {
+      child: Adw.OverlaySplitView widget_split_view {
         sidebar-position: end;
         show-sidebar: false;
-        min-sidebar-width: 300;
-        max-sidebar-width: 440;
-        sidebar-width-fraction: 0.35;
+        min-sidebar-width: 340;
+        max-sidebar-width: 720;
+        sidebar-width-fraction: 0.45;
 
-        sidebar: $RoomHistoryThreadPanel thread_panel {};
+        sidebar: $RoomHistoryWidgetPanel widget_panel {};
 
-        content: Gtk.Box {
+        content: Adw.OverlaySplitView thread_split_view {
+          sidebar-position: end;
+          show-sidebar: false;
+          min-sidebar-width: 300;
+          max-sidebar-width: 440;
+          sidebar-width-fraction: 0.35;
+
+          sidebar: $RoomHistoryThreadPanel thread_panel {};
+
+          content: Gtk.Box {
           orientation: vertical;
 
           Adw.Banner {
@@ -230,6 +294,7 @@ template $ContentRoomHistory: Adw.Bin {
         }
       }
         };
+      };
       };
     };
   }

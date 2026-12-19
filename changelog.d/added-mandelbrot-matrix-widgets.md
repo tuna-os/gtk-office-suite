@@ -1,0 +1,1 @@
+- Mandelbrot: rooms list their Matrix widgets (`im.vector.modular.widgets` state events) under a header button and open one in an embedded WebKitGTK panel, with the MSC2764/MSC2873/MSC4039 template variables filled in. Moved from tuna-os/mandelbrot #283 and #284 (part of #279 there).
