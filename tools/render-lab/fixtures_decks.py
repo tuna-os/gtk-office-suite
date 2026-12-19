@@ -607,6 +607,7 @@ def decks(img):
     # slices take theme colours, one with a lumMod (bg2 at 85%), on no chart
     # background. A static read of the file found nothing else unsupported,
     # so this is the feature most likely behind its ink and colour gap.
+    # Its baseline.json entry records the verdict this fixture's own Render lab run measured.
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     data = CategoryChartData()
