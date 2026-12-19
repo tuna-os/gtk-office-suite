@@ -1,0 +1,1 @@
+- Tables: match LibreOffice Calc's print pagination for xlsx page margins without `<pageSetup>`, omitted `<pageSetup paperSize>` (Letter), `<sheetFormatPr defaultColWidth>`, ODS header/footer margin reserve, and xlsx/ODS manual row and column page breaks (#2922).
