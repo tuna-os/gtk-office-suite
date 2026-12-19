@@ -240,7 +240,9 @@ def tables(img=None):
 
     wb, ws = book()
     # Reduced from real-nbs-chis-kpi-submission-template (#1337): rows with a
-    # stored ht but no customHeight attribute.
+    # stored ht but no customHeight attribute. Calc re-fits such single-line
+    # rows to the default height instead of honouring ht, so this guards
+    # that Tables does the same; it is not the cause of that document's delta.
     ws.sheet_format.defaultRowHeight = 12.75
     for col in "ABC":
         ws.column_dimensions[col].width = 20
@@ -249,9 +251,9 @@ def tables(img=None):
     for row, ht in ((2, 15), (4, 20.25), (6, 14.25), (8, 30.95)):
         ws.row_dimensions[row].height = ht
     save(wb, "row-height-without-custom-height",
-         "Rows 2/4/6 keep their stored 15/20.25/14.25pt heights without "
-         "customHeight; row 8 is a customHeight 30.95pt row; End in A10 sits "
-         "below them",
+         "Rows 2/4/6 store 15/20.25/14.25pt heights without customHeight and "
+         "are re-fitted to the 12.75pt default like any single-line row; "
+         "row 8 is a customHeight 30.95pt row; End in A10 sits below them",
          post=lambda p: strip_custom_height(p, (2, 4, 6)))
 
     wb, ws = book()
