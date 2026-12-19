@@ -842,6 +842,12 @@ pub const DEFAULT_TAB_PT: f64 = 36.0;
 /// still tabs on the same grid.
 const MAX_GRID_STOPS: u32 = 1024;
 
+/// The longest first-line indent (or hang) a shaping request carries: as
+/// far as the default grid runs. Pango counts a tab's stop from the
+/// layout's edge through the indent, so an indent is paid for in stops,
+/// and a file may state one of any length.
+const MAX_INDENT_PT: f64 = MAX_GRID_STOPS as f64 * DEFAULT_TAB_PT;
+
 /// A paragraph broken into lines, with the horizontal box it was shaped in.
 struct Shaped {
     lines: Vec<LineBox>,
@@ -964,10 +970,20 @@ pub fn paragraph_look(st: &crate::model::ParaStyle) -> Look {
 /// indent: an item indented 0.25in tabs to 0.5in, as the Ofsted minutes'
 /// "2.1" items do. An explicit stop keeps its alignment and leader; a
 /// grid stop is plain left-aligned.
+///
+/// Past the last stop Pango repeats the last gap (a lone stop's distance
+/// from the edge) one stop at a time, counting from the layout's edge
+/// through `indent_pt`, the request's first-line indent. Two stops a
+/// thousandth of a point apart, past the box, made every tab of an
+/// indented line cost its indent in thousandths of a point. So where
+/// that gap is shorter than a grid step and a line would cross more than
+/// `MAX_GRID_STOPS` of it, one more stop follows the last, a grid step
+/// away, and Pango repeats the grid instead.
 fn request_tabs(
     st: &crate::model::ParaStyle,
     box_x: f64,
     box_w: f64,
+    indent_pt: f64,
 ) -> Vec<crate::model::TabStop> {
     use crate::model::TabStop;
     let mut stops: Vec<TabStop> = st
@@ -990,6 +1006,16 @@ fn request_tabs(
             .take_while(|pos| *pos < box_w)
             .map(TabStop::left),
     );
+    let floor = ((box_w.max(0.0) + indent_pt.abs()) / f64::from(MAX_GRID_STOPS)).min(DEFAULT_TAB_PT);
+    let gap = match stops.as_slice() {
+        // No stops: Pango's own default, eight spaces of the font.
+        [] => None,
+        [only] => Some((only.pos_pt, only.pos_pt)),
+        [.., a, b] => Some((b.pos_pt, b.pos_pt - a.pos_pt)),
+    };
+    if let Some((last, _)) = gap.filter(|(_, gap)| *gap < floor) {
+        stops.push(TabStop::left(last + DEFAULT_TAB_PT));
+    }
     stops
 }
 
@@ -1005,6 +1031,10 @@ pub fn paragraph_request<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOptio
 pub fn paragraph_request_at<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOptions, ordinal: u32) -> ShapeRequest<'a> {
     let st = &p.style;
     let box_x = paragraph_box_x(p);
+    // A list item's first line starts at its text indent; the marker
+    // hangs in front of it.
+    let first_line_indent_pt = if st.list == ListKind::None { st.first_line_indent_pt } else { list_first_line_pt(p, box_x, opts, ordinal) };
+    let first_line_indent_pt = first_line_indent_pt.clamp(-MAX_INDENT_PT, MAX_INDENT_PT);
     ShapeRequest {
         runs: &p.runs,
         heading: st.heading,
@@ -1013,10 +1043,8 @@ pub fn paragraph_request_at<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOp
         look: if st.own_look { Look::Body } else { paragraph_look(st) },
         alignment: st.alignment,
         width_pt: box_w,
-        // A list item's first line starts at its text indent; the marker
-        // hangs in front of it.
-        first_line_indent_pt: if st.list == ListKind::None { st.first_line_indent_pt } else { list_first_line_pt(p, box_x, opts, ordinal) },
-        tab_stops: if st.toc.is_some() { Vec::new() } else { request_tabs(st, box_x, box_w) },
+        first_line_indent_pt,
+        tab_stops: if st.toc.is_some() { Vec::new() } else { request_tabs(st, box_x, box_w, first_line_indent_pt) },
         right_tab: st.toc.is_some(),
         defaults: opts,
     }
