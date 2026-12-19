@@ -44,6 +44,8 @@ import sys
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 INK = 200  # grey at or below this is ink, above it paper
 
 
@@ -141,22 +143,47 @@ def score(pages, pages_ours):
     return (total + extra) / n if n else 1.0
 
 
-def measure(out, app, tier, tol, overlay):
+def _pick_sheet_page(candidates, ours_path):
+    # compare.py reads pages with OCR; load it only when a sheet needs it.
+    import compare
+
+    return compare.pick_sheet_page(candidates, ours_path)
+
+
+def sheet_reference(pages, ours_path):
+    """{1: path}: the printed page, among the first SHEET_CANDIDATES of
+    `pages` ({n: path}), that starts our opening sheet. Excel's PDF follows
+    each sheet's print area and prints every sheet, while Tables captures
+    one sheet's grid, so scoring it against page 1 scored a workbook that
+    opens on its third sheet against its cover (#1512 does this for
+    LibreOffice, #1534 for Office)."""
+    import compare
+
+    first = [pages[n] for n in sorted(pages)[: compare.SHEET_CANDIDATES]]
+    return {1: _pick_sheet_page(first, ours_path)}
+
+
+def measure(out, app, tier, tol, overlay, ref="lo"):
     """{"<app>/<fixture>": entry} for every fixture of `app` LibreOffice
-    rendered. A fixture we failed to capture scores 1.0."""
+    rendered (or, with ref="office", of every one with a publisher Office
+    PDF's pages, office-N.png: the Office reference tier, #1534). A fixture
+    we failed to capture scores 1.0."""
     report = {}
     for d in sorted(glob.glob(os.path.join(out, app, "*"))):
-        lo_pages = {page_no(p): p for p in glob.glob(os.path.join(d, "lo-[0-9]*.png"))}
+        lo_pages = {page_no(p): p for p in glob.glob(os.path.join(d, f"{ref}-[0-9]*.png"))}
         ours = {page_no(p): p for p in glob.glob(os.path.join(d, f"{tier}-[0-9]*.png"))}
         if not lo_pages:
             continue
+        if ref == "office" and app == "tables" and 1 in ours and len(lo_pages) > 1:
+            lo_pages = sheet_reference(lo_pages, ours[1])
         pages = {}
         for n in sorted(lo_pages):
             if n not in ours:
                 pages[n] = {"ink_mismatch": 1.0, "ink_miss_1px": 1.0, "band_miss": 1.0,
                             "page_mismatch": None, "missing": True}
                 continue
-            path = os.path.join(d, f"pixel-{n}.png") if overlay else None
+            stem = "pixel" if ref == "lo" else f"pixel-{ref}"
+            path = os.path.join(d, f"{stem}-{n}.png") if overlay else None
             pages[n] = compare(lo_pages[n], ours[n], tol, path)
         report[f"{app}/{os.path.basename(d)}"] = {
             "score": score(pages, len(ours)),
@@ -212,6 +239,9 @@ def main(argv=None):
     ap.add_argument("--app", action="append", help="app to measure (repeatable); default: every app in OUT")
     ap.add_argument("--tier", default="A")
     ap.add_argument("--tol", type=int, default=64)
+    ap.add_argument("--ref", default="lo", choices=("lo", "office"),
+                    help="reference pages to score against: LibreOffice's (lo-N.png) or a publisher "
+                         "Office PDF's (office-N.png, from office_render.py)")
     ap.add_argument("--overlay", action="store_true")
     ap.add_argument("--scoreboard", metavar="FILE", help="write the ranked Markdown scoreboard here")
     ap.add_argument("--title", default="Pixel scoreboard")
@@ -221,13 +251,14 @@ def main(argv=None):
 
     apps = a.app or sorted(d for d in os.listdir(a.out) if os.path.isdir(os.path.join(a.out, d)) and d in ("letters", "tables", "decks"))
     report = {}
+    suffix = "" if a.ref == "lo" else f"-{a.ref}"
     for app in apps:
-        part = measure(a.out, app, a.tier, a.tol, a.overlay)
+        part = measure(a.out, app, a.tier, a.tol, a.overlay, a.ref)
         report.update(part)
-        with open(os.path.join(a.out, f"pixel-{app}-{a.tier}.json"), "w") as f:
+        with open(os.path.join(a.out, f"pixel-{app}-{a.tier}{suffix}.json"), "w") as f:
             json.dump(part, f, indent=1, sort_keys=True)
     # The scores alone, the shape --previous reads back.
-    with open(os.path.join(a.out, "pixel-scores.json"), "w") as f:
+    with open(os.path.join(a.out, f"pixel-scores{suffix}.json"), "w") as f:
         json.dump({k: round(v["score"], 4) for k, v in report.items()}, f, indent=1, sort_keys=True)
     if a.scoreboard:
         previous = None

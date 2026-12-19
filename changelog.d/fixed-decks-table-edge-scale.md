@@ -1,0 +1,1 @@
+- Decks: a table's cell borders scale with the slide, as its text does, so a large dashboard's 1 pt and 0.75 pt rules are no longer drawn up to 2.2x as heavy as Impress draws them.

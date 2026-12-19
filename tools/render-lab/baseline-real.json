@@ -10,7 +10,7 @@
     "C": "amber"
   },
   "decks/real-2024-06-12-reporting-on-the-implementation-of-be": {
-    "A": "green",
+    "A": "amber",
     "B": "green",
     "C": "amber"
   },
@@ -25,7 +25,7 @@
     "C": "amber"
   },
   "decks/real-2024-09-05-update-backlog-reduction-leveraging-a": {
-    "A": "green",
+    "A": "amber",
     "B": "green",
     "C": "amber"
   },
@@ -36,16 +36,16 @@
   },
   "decks/real-2024-11-20-presentation-pay-centre-impact-assess": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "green"
   },
   "decks/real-2024-11-presentation-pay-centre-innovation": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
   "decks/real-2024-2025-annual-report-on-delegated-authorities": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -55,7 +55,7 @@
     "C": "amber"
   },
   "decks/real-2025-01-15-presentation-pcm-draft-hcm-data-moder": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -76,7 +76,7 @@
   },
   "decks/real-2025-05-05-presentation-ccrm-dgpod": {
     "A": "amber",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   },
   "decks/real-2025-07-02-monthly-status-report-hr-pay-project": {
@@ -105,7 +105,7 @@
     "C": "amber"
   },
   "decks/real-2026-01-15-presentation-pmc-vanguard-organizatio": {
-    "A": "green",
+    "A": "amber",
     "B": "green",
     "C": "amber"
   },
@@ -130,8 +130,8 @@
     "C": "amber"
   },
   "decks/real-results-of-the-inclusion-and-integration-committ": {
-    "A": "green",
-    "B": "amber",
+    "A": "amber",
+    "B": "green",
     "C": "amber"
   },
   "decks/real-staffing-support-division-annual-questionnaire-r": {
@@ -343,8 +343,8 @@
     "C": "amber"
   },
   "tables/real-ewco-claim-form": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-exceptional-learning-support-final-cost-form-for": {

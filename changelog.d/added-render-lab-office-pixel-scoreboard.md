@@ -1,0 +1,1 @@
+- Render lab: `pixel_diff.py --ref office` scores our pages against the publisher Office PDF pages (`office-<n>.png`) instead of LibreOffice's, and `run.sh` writes `pixel-scoreboard-office.md` for the documents that have them (#1534).

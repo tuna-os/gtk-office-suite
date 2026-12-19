@@ -114,10 +114,19 @@ pub fn set_obj_origin(obj: &mut SlideObject, nx: f64, ny: f64) {
 /// Set bounding rectangle of any object (x, y, w, h).
 pub fn set_obj_bounds(obj: &mut SlideObject, nx: f64, ny: f64, nw: f64, nh: f64) {
     match obj {
+        SlideObject::Table { x, y, w, h, table, .. } => {
+            let (nw, nh) = (nw.max(10.0), nh.max(10.0));
+            // Its rows scale with its height, their stated heights in the
+            // columns' units, so a table made taller draws taller rows
+            // (`TableData::laid_out_rows` doesn't stretch them to the frame).
+            if *w > 0.0 && *h > 0.0 {
+                table.scale_rows((nh / *h) * (*w / nw));
+            }
+            (*x, *y, *w, *h) = (nx, ny, nw, nh);
+        }
         SlideObject::TextBox { x, y, w, h, .. }
         | SlideObject::Rect { x, y, w, h, .. }
         | SlideObject::Shape { x, y, w, h, .. }
-        | SlideObject::Table { x, y, w, h, .. }
         | SlideObject::Chart { x, y, w, h, .. }
         | SlideObject::Image { x, y, w, h, .. } => {
             *x = nx;
@@ -178,6 +187,28 @@ mod tests {
         assert_eq!(z_order_index(3, 4, ZOrderOp::BringForward), 3);
         assert_eq!(z_order_index(0, 4, ZOrderOp::SendBackward), 0);
         assert_eq!(z_order_index(2, 4, ZOrderOp::SendBackward), 1);
+    }
+
+    /// A table made taller draws taller rows, its rows no longer stretched
+    /// to the frame; made only wider, its rows keep their drawn height.
+    #[test]
+    fn a_resized_tables_rows_follow_its_height() {
+        use crate::engine::table::{TableCell, TableData};
+        let table = TableData {
+            col_widths: vec![50.0, 50.0],
+            row_heights: vec![20.0, 20.0],
+            rows: vec![vec![TableCell::default(); 2]; 2],
+            ..Default::default()
+        };
+        let mut obj = SlideObject::Table { x: 0.0, y: 0.0, w: 100.0, h: 40.0, rotation: 0.0, table };
+        let drawn = |o: &SlideObject| match o {
+            SlideObject::Table { w, h, table, .. } => table.laid_out_rows(*w, *h, |_, _, _| None),
+            _ => unreachable!(),
+        };
+        set_obj_bounds(&mut obj, 0.0, 0.0, 100.0, 80.0);
+        assert_eq!(drawn(&obj), vec![40.0, 40.0]);
+        set_obj_bounds(&mut obj, 0.0, 0.0, 200.0, 80.0);
+        assert_eq!(drawn(&obj), vec![40.0, 40.0]);
     }
 
     use super::*;
