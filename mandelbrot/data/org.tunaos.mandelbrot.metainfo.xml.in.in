@@ -23,15 +23,21 @@
       <li>Log into multiple accounts at once, with Single-Sign On and QR code login</li>
       <li>Fast startup with simplified sliding sync on supported homeservers</li>
     </ul>
+    <p>
+      Mandelbrot is a fork of Fractal, made by The Fractal Team. Thanks to them for the app it builds on.
+    </p>
   </description>
+  <provides>
+    <mediatype>x-scheme-handler/matrix</mediatype>
+  </provides>
   <branding>
     <color type="primary" scheme_preference="light">#dc8add</color>
     <color type="primary" scheme_preference="dark">#613583</color>
   </branding>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>GPL-3.0+</project_license>
+  <project_license>GPL-3.0-or-later</project_license>
   <developer id="org.tunaos">
-    <name>TunaOS (based on Fractal by The Fractal Team)</name>
+    <name>TunaOS</name>
   </developer>
   <update_contact>jreilly1821@gmail.com</update_contact>
   <translation type="gettext">fractal</translation>
@@ -54,9 +60,6 @@
   <url type="homepage">https://github.com/tuna-os/gtk-office-suite/tree/main/mandelbrot</url>
   <url type="vcs-browser">https://github.com/tuna-os/gtk-office-suite/tree/main/mandelbrot</url>
   <url type="bugtracker">https://github.com/tuna-os/gtk-office-suite/issues</url>
-  <url type="donation">https://www.gnome.org/donate/</url>
-  <url type="translate">https://l10n.gnome.org/module/fractal/</url>
-  <url type="contact">https://matrix.to/#/#fractal:gnome.org</url>
   <url type="contribute">https://github.com/tuna-os/gtk-office-suite/blob/main/mandelbrot/CONTRIBUTING.md</url>
 
   <requires>
@@ -75,21 +78,23 @@
   </content_rating>
 
   <releases>@development-release@
-    <release version="14.2.0" type="stable" date="2026-11-14">
+    <release version="14.3.0" type="stable" date="2026-12-17">
       <description>
         <p>
           The first release of Mandelbrot from the TunaOS office suite's repository, where it is now
-          developed beside Letters, Tables, Decks and Lifafa.
+          developed beside Letters, Tables, Decks and Lifafa. It is based on Fractal 14.3.
         </p>
         <ul>
-          <li>Share your screen in a call: pick a window and it is published beside your camera.</li>
-          <li>Your camera is captured and published in calls.</li>
-          <li>Find rooms by name from the GNOME Shell overview search.</li>
-          <li>The other suite apps can open a room, start a call or share a file to a room through Mandelbrot; a shared file waits in the composer for you to confirm before anything is sent.</li>
-          <li>Images and videos show a preview by default.</li>
-          <li>Icon-only status buttons have accessible names for screen readers.</li>
-          <li>About names Fractal and its licence, and bugs and security reports go to the suite's tracker instead of Fractal's.</li>
-          <li>Built against GNOME 51, with updated Matrix Rust SDK and security fixes in its dependencies.</li>
+          <li>Share your screen in a call: pick a window and it is published beside your camera. Your camera is captured and published in calls too.</li>
+          <li>A Bridges page in account settings: log in to bridged networks (with the QR code or captcha the bridge sends), check a bridge's connection, turn on double puppeting, and register a self-hosted bridge with a Beeper account.</li>
+          <li>In bridged chats, a message shows Delivered once the network confirms it, a failed one can be retried, and Mandelbrot says up front when an image, poll or formatting goes past what the network accepts. A chat with one person through a bridge is named after that person.</li>
+          <li>Follow or unfollow a thread, and reading a thread clears only that thread.</li>
+          <li>A message that cannot be decrypted says why, and offers the encryption settings where they help.</li>
+          <li>A Storage page shows the cache sizes, sets a limit for the media cache and clears it.</li>
+          <li>Find rooms by name from the GNOME Shell overview search. The other suite apps can open a room, start a call or share a file to a room through Mandelbrot; a shared file waits in the composer for you to confirm.</li>
+          <li>About shows the suite's dialog with a filled-in problem report, and bugs and security reports go to the suite's tracker instead of Fractal's. Dark mode is remembered across restarts.</li>
+          <li>Security: room members can no longer forge another sender's name, a delivery mark or a direct chat through bridge fields, the account token goes only to bridges at the homeserver's own address, and a bridge's cookie login opens only https pages.</li>
+          <li>Built against GNOME 51, with an updated Matrix Rust SDK, the two call security fixes made since 14.1.1 and security fixes in its dependencies.</li>
         </ul>
       </description>
     </release>

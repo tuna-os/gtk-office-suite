@@ -1,0 +1,1 @@
+- Decks keeps a text box that is set not to wrap (`wrap="none"`) on the lines its text gives it, as PowerPoint and Impress do. A label a hair wider than its box no longer breaks onto two lines, and the setting is kept when the deck is saved.

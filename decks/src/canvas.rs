@@ -457,6 +457,19 @@ pub fn document_font_description(
 /// The `opsz` slide text is drawn at, whatever its size.
 pub const TEXT_OPTICAL_SIZE: &str = "opsz=14";
 
+/// The byte ranges of `text` between its tabs, empty ones left out.
+fn untabbed_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices('\t').chain(std::iter::once((text.len(), ""))) {
+        if at > from {
+            spans.push((from, at));
+        }
+        from = at + 1;
+    }
+    spans
+}
+
 /// Put a text box's content into `layout`, styled run by run.
 ///
 /// Slides and master decorations share this so that a run style honoured on
@@ -485,6 +498,8 @@ pub fn set_styled_text(
         return;
     }
     let mut buf = String::new();
+    // Each linked run's byte range, kept whole below.
+    let mut links: Vec<(u32, u32)> = Vec::new();
     for run in runs {
         let start = buf.len() as u32;
         buf.push_str(&run.text);
@@ -502,14 +517,26 @@ pub fn set_styled_text(
         }
         // A linked run is drawn underlined, as a link is in PowerPoint and
         // Impress (#1998); Ctrl+click on it opens the link.
-        if run.style.underline || run.style.link.is_some() {
-            add(pango::AttrInt::new_underline(pango::Underline::Single).into());
+        // Impress underlines no tab, at a line's end or inside it, though
+        // it underlines spaces: a PDF-converted dashboard's underlined
+        // lone tab (a legend swatch's leftover) drew a rule an inch long
+        // across its chart's bars.
+        // A link that says it has no underline (`u="none"`) is drawn
+        // without one, as Impress draws the status report's footer link.
+        if run.style.underline || (run.style.link.is_some() && !run.style.no_underline) {
+            for (from, to) in untabbed_spans(&run.text) {
+                let mut a: pango::Attribute = pango::AttrInt::new_underline(pango::Underline::Single).into();
+                a.set_start_index(start + from as u32);
+                a.set_end_index(start + to as u32);
+                attrs.insert(a);
+            }
         }
         // Impress lays a linked run out as one field: it breaks nowhere
         // inside, at a hyphen or a slash, and starts a line of its own
         // when it doesn't fit after the text before it.
         if run.style.link.is_some() {
             add(pango::AttrInt::new_allow_breaks(false).into());
+            links.push((start, end));
         }
         // The run's own typeface (pptx a:latin, theme fonts resolved; odp
         // fo:font-family). Without it every run took the master's font.
@@ -573,16 +600,49 @@ pub fn set_styled_text(
     hang_trailing_spaces(&attrs, &buf);
     layout.set_text(&buf);
     layout.set_attributes(Some(&attrs));
-    // A link longer than a whole line can't be kept whole: Impress breaks
-    // it a character at a time, where Pango would run it past the box.
-    // Let such a paragraph's links break as its other text does.
-    if layout.width() > 0 && layout.extents().1.width() > layout.width() {
+    // A link longer than a whole line can't be kept whole: Impress starts
+    // it on a line of its own and breaks it a character at a time, where
+    // the line is full, never at its hyphens or slashes; Pango would run
+    // it past the box. Such a link is kept whole a line's worth at a time,
+    // so the only places it can break are where Impress breaks it.
+    if layout.width() > 0 && !links.is_empty() && layout.extents().1.width() > layout.width() {
+        let chunks: Vec<(u32, u32)> = links.iter().flat_map(|&(s, e)| line_chunks(layout, &attrs, &buf, s, e)).collect();
         let _ = attrs.filter(|a| a.type_() == pango::AttrType::AllowBreaks);
+        for (s, e) in chunks {
+            let mut a: pango::Attribute = pango::AttrInt::new_allow_breaks(false).into();
+            a.set_start_index(s);
+            a.set_end_index(e);
+            attrs.insert(a);
+        }
         // The layout holds this very list, now edited, and keeps its lines
         // when handed a list equal to its own: clear it first.
         layout.set_attributes(None);
         layout.set_attributes(Some(&attrs));
     }
+}
+
+/// The byte ranges of `buf[start..end]`, a link, that each fill one line of
+/// `layout`'s width when the link starts a line and breaks a character at
+/// a time; the whole range when it fits on one line.
+fn line_chunks(layout: &pango::Layout, attrs: &pango::AttrList, buf: &str, start: u32, end: u32) -> Vec<(u32, u32)> {
+    let alone = pango::Layout::new(&layout.context());
+    alone.set_font_description(layout.font_description().as_ref());
+    alone.set_text(&buf[start as usize..end as usize]);
+    // The link's own attributes, moved to its text alone.
+    let own = pango::AttrList::new();
+    for mut a in attrs.attributes() {
+        if a.type_() == pango::AttrType::AllowBreaks || a.end_index() <= start || a.start_index() >= end {
+            continue;
+        }
+        a.set_start_index(a.start_index().max(start) - start);
+        a.set_end_index(a.end_index().min(end) - start);
+        own.insert(a);
+    }
+    alone.set_attributes(Some(&own));
+    alone.set_width(layout.width());
+    alone.set_wrap(pango::WrapMode::Char);
+    let starts: Vec<u32> = alone.lines_readonly().iter().map(|l| l.start_index() as u32).chain(std::iter::once(end - start)).collect();
+    starts.windows(2).filter(|w| w[1] > w[0]).map(|w| (start + w[0], start + w[1])).collect()
 }
 
 /// A superscript's or subscript's size, as a share of its run's
@@ -999,6 +1059,9 @@ fn draw_chart_object(
             .iter()
             .map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)))
             .collect();
+        // Hand-placed labels' offsets, fractions of the chart, in the
+        // drawing's units.
+        let label_offsets: Vec<Option<(f64, f64)>> = chart.label_offsets.iter().map(|o| o.map(|[x, y]| (x * w, y * h))).collect();
         let opts = suite_common::charts::Options {
             stacked: chart.stacked,
             labels: chart.labels,
@@ -1026,6 +1089,9 @@ fn draw_chart_object(
             legend_color: chart.legend_color.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)),
             legend_below: chart.legend_below,
             plot: chart.plot,
+            plot_outer: chart.plot_outer,
+            unlabelled: &chart.unlabelled,
+            label_offsets: &label_offsets,
         };
         suite_common::charts::draw_chart_with(cr, &categories, &series, chart.kind, w, h, &opts);
     } else {
@@ -1579,8 +1645,13 @@ fn paint_path(
         if let Some(stroke) = style.stroke {
             let (r, g, b) = stroke.color.to_f64();
             cr.set_source_rgb(r, g, b);
-            cr.set_line_width((stroke.width * scale).max(0.5));
+            let line_width = (stroke.width * scale).max(0.5);
+            cr.set_line_width(line_width);
+            // A preset dash is in multiples of the line's width.
+            let dashes: Vec<f64> = stroke.dash.pattern().iter().map(|d| d * line_width).collect();
+            cr.set_dash(&dashes, 0.0);
             cr.stroke_preserve().unwrap();
+            cr.set_dash(&[], 0.0);
         }
     }
 }
@@ -1657,6 +1728,7 @@ pub fn draw_table(
             paras: cell.paras.clone(),
             anchor: cell.anchor,
             insets: Some(decks_core::engine::Insets { left: l, top: t, right: rr, bottom: b }),
+            text_factor: table.text_factor,
             ..Default::default()
         };
         // A style's bold header, on each run that doesn't state itself
@@ -1711,7 +1783,10 @@ pub fn draw_table(
         }
         cy += row_h;
     }
-    let width = |pt: f64| (pt * 960.0 / 720.0 * scale).max(1.0);
+    // At least half a pixel, as a shape's outline is: a whole pixel drew
+    // a large slide's thin rules (a 22 in dashboard's 0.75 pt grey, 0.34
+    // pt on the model) three times as heavy as Impress does.
+    let width = |pt: f64| (pt * 960.0 / 720.0 * scale).max(0.5);
     let col_x: Vec<f64> = std::iter::once(x).chain(cols.iter().scan(x, |at, cw| { *at += cw; Some(*at) })).collect();
     let row_y: Vec<f64> = std::iter::once(y).chain(rows.iter().scan(y, |at, rh| { *at += rh; Some(*at) })).collect();
     if let Some(rules) = table.rules() {
@@ -1879,6 +1954,53 @@ mod table_tests {
         // 20 units.
         let lowest = (0..200).rev().find(|&y| data[y * stride + 10 * 4 + 3] > 0).unwrap();
         assert!(lowest > 45, "the rule ends at y = {lowest}");
+    }
+}
+
+#[cfg(test)]
+mod underline_tests {
+    use decks_core::engine::{Run, RunStyle};
+
+    #[test]
+    fn a_runs_spans_between_tabs_leave_the_tabs_out() {
+        assert_eq!(super::untabbed_spans("UL\t"), [(0, 2)]);
+        assert_eq!(super::untabbed_spans("A\tB"), [(0, 1), (2, 3)]);
+        assert_eq!(super::untabbed_spans("\t\t"), []);
+        assert_eq!(super::untabbed_spans("a  b"), [(0, 4)], "spaces are underlined");
+    }
+
+    /// An underlined run is underlined round its tabs, not across them,
+    /// as Impress draws it: a lone underlined tab draws nothing.
+    #[test]
+    fn an_underlined_runs_tabs_are_not_underlined() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let ul = |text: &str| Run { text: text.into(), style: RunStyle { underline: true, ..Default::default() } };
+        super::set_styled_text(&layout, "x\tA\tB\t", &[Run::plain("x"), ul("\tA\tB\t")], 1.0);
+        let underlined: Vec<_> = layout.attributes().unwrap().attributes().iter()
+            .filter(|a| a.type_() == pango::AttrType::Underline)
+            .map(|a| (a.start_index(), a.end_index()))
+            .collect();
+        assert_eq!(underlined, [(2, 3), (4, 5)]);
+    }
+
+    /// A link is underlined unless it says it has no underline (`u="none"`).
+    #[test]
+    fn a_link_that_says_no_underline_is_drawn_without_one() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        let layout = pangocairo::functions::create_layout(&cr);
+        let link = |text: &str, no_underline: bool| Run {
+            text: text.into(),
+            style: RunStyle { link: Some("https://example.org".into()), no_underline, ..Default::default() },
+        };
+        super::set_styled_text(&layout, "ab", &[link("a", false), link("b", true)], 1.0);
+        let underlined: Vec<_> = layout.attributes().unwrap().attributes().iter()
+            .filter(|a| a.type_() == pango::AttrType::Underline)
+            .map(|a| (a.start_index(), a.end_index()))
+            .collect();
+        assert_eq!(underlined, [(0, 1)]);
     }
 }
 
@@ -2511,7 +2633,7 @@ mod line_tests {
             let style = ShapeStyle { glow: None, shadow: None, fill_alpha: None,
                 fill: Some(Color(68, 114, 196)),
                 gradient: None,
-                stroke: Some(Stroke { color: Color(255, 255, 255), width: 2.0 }),
+                stroke: Some(Stroke { color: Color(255, 255, 255), width: 2.0, dash: Default::default() }),
                 fill_src: None,
                 stroke_src: None,
             };
@@ -2527,6 +2649,35 @@ mod line_tests {
         assert_eq!(px(50, 20), (255, 255, 255), "the middle of the diagonal, in white");
         assert_eq!(px(80, 5), (0, 0, 0), "no box: its top edge is not drawn");
         assert_eq!(px(70, 30), (0, 0, 0), "nothing filled below the line");
+    }
+
+    /// A `dash` outline (4 on, 3 off, in line widths) leaves gaps along a
+    /// line; a solid one does not. The dashed boxes on the future-delivery
+    /// deck's slide 4 drew solid.
+    #[test]
+    fn a_dashed_outline_leaves_gaps() {
+        use decks_core::engine::shape::LineDash;
+        let lit = |dash: LineDash| {
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 100, 20).unwrap();
+            {
+                let cr = cairo::Context::new(&surface).unwrap();
+                cr.set_source_rgb(0.0, 0.0, 0.0);
+                cr.paint().unwrap();
+                let style = ShapeStyle {
+                    stroke: Some(Stroke { color: Color(255, 255, 255), width: 2.0, dash }),
+                    ..ShapeStyle::default()
+                };
+                draw_shape(&cr, &ShapeKind::Other("line".into()), &style, (0.0, 10.0, 98.0, 0.0), 1.0);
+            }
+            let mut surface = surface;
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            (0..98).filter(|x| data[10 * stride + x * 4 + 1] > 128).count()
+        };
+        assert!(lit(LineDash::Solid) >= 96, "solid: {}", lit(LineDash::Solid));
+        // 8 px on of every 14: about 56 of 98.
+        let dashed = lit(LineDash::Dash);
+        assert!((50..=62).contains(&dashed), "dash: {dashed} of 98 lit");
     }
 }
 

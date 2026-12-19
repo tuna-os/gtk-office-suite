@@ -454,11 +454,10 @@ impl RoomAliases {
 
         let matrix_room = room.matrix_room().clone();
         let handle = spawn_tokio!(async move {
-            let result = matrix_room
+            matrix_room
                 .privacy_settings()
                 .remove_room_alias_from_room_directory(&alias)
-                .await;
-            result
+                .await
         });
 
         match handle.await.unwrap() {
@@ -485,11 +484,10 @@ impl RoomAliases {
 
         let matrix_room = room.matrix_room().clone();
         let handle = spawn_tokio!(async move {
-            let result = matrix_room
+            matrix_room
                 .privacy_settings()
                 .publish_room_alias_in_room_directory(&alias)
-                .await;
-            result
+                .await
         });
 
         match handle.await.unwrap() {

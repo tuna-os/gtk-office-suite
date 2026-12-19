@@ -401,12 +401,12 @@ pub fn apply_edit(obj: &mut SlideObject, edit: &FormatEdit) {
                     }
                     FormatEdit::OutlineColor(c) => {
                         let width = style.stroke.map_or(1.0, |s| s.width);
-                        style.stroke = Some(Stroke { color: *c, width });
+                        style.stroke = Some(Stroke { color: *c, width, dash: style.stroke.map_or(Default::default(), |s| s.dash) });
                         style.stroke_src = Some(StrokeSrc::Color(ColorRef::Rgb(c.to_hex())));
                     }
                     FormatEdit::OutlineWidth(w) => {
                         let color = style.stroke.map_or(Color(0, 0, 0), |s| s.color);
-                        style.stroke = Some(Stroke { color, width: w.max(0.0) });
+                        style.stroke = Some(Stroke { color, width: w.max(0.0), dash: style.stroke.map_or(Default::default(), |s| s.dash) });
                         // A user-touched outline is a local override: keep
                         // a carried reference, otherwise pin the colour.
                         if style.stroke_src.is_none() {
@@ -517,9 +517,9 @@ mod tests {
         apply_edit(&mut o, &FormatEdit::NoOutline);
         assert_eq!(ObjectFormat::of(&o).outline, None);
         apply_edit(&mut o, &FormatEdit::OutlineWidth(3.0));
-        assert_eq!(ObjectFormat::of(&o).outline, Some(Stroke { color: Color(0, 0, 0), width: 3.0 }));
+        assert_eq!(ObjectFormat::of(&o).outline, Some(Stroke { color: Color(0, 0, 0), width: 3.0, dash: Default::default() }));
         apply_edit(&mut o, &FormatEdit::OutlineColor(Color(9, 9, 9)));
-        assert_eq!(ObjectFormat::of(&o).outline, Some(Stroke { color: Color(9, 9, 9), width: 3.0 }));
+        assert_eq!(ObjectFormat::of(&o).outline, Some(Stroke { color: Color(9, 9, 9), width: 3.0, dash: Default::default() }));
         // A gradient fill is replaced by a solid one.
         apply_edit(&mut o, &FormatEdit::Fill(None));
         assert_eq!(ObjectFormat::of(&o).fill, None);

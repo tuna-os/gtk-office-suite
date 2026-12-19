@@ -7,7 +7,7 @@
 /// a name, so it fails both checks. Verification is relaxed for loopback
 /// addresses only, where anyone able to intercept the connection is already
 /// running code as the user, and never for a host reached over a network.
-pub(super) fn is_loopback_host(host: &str) -> bool {
+pub(crate) fn is_loopback_host(host: &str) -> bool {
     let host = host.trim().trim_start_matches('[').trim_end_matches(']');
     host.eq_ignore_ascii_case("localhost")
         || host

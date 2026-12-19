@@ -140,7 +140,12 @@ mod imp {
             self.update_view_once(event, &room, extras.view_limited, pending);
             self.update_unresolved(extras.unresolved_media, pending);
             self.update_disappearing(event, extras.disappearing);
-            self.update_transcript(event_id.as_deref().and_then(|id| room.transcript(id)));
+            self.update_transcript(
+                event_id
+                    .as_deref()
+                    .and_then(|id| room.transcript(id))
+                    .as_deref(),
+            );
             self.update_link_previews(&room, extras.link_previews);
 
             // `get_visible`, not `is_visible`: this widget itself may be
@@ -254,10 +259,10 @@ mod imp {
         }
 
         /// Show the transcript of a voice message, if the bridge sent one.
-        fn update_transcript(&self, transcript: Option<String>) {
+        fn update_transcript(&self, transcript: Option<&str>) {
             self.transcript.set_visible(transcript.is_some());
             self.transcript_label
-                .set_label(transcript.as_deref().unwrap_or_default());
+                .set_label(transcript.unwrap_or_default());
         }
 
         /// Show the icon and the time left of a disappearing message.
@@ -268,7 +273,7 @@ mod imp {
             };
             let total = disappearing_label(timer.timer);
             let sent = event.origin_server_ts().0.into();
-            let now = glib::real_time() as u64 / 1000;
+            let now = glib::real_time().cast_unsigned() / 1000;
             let (label, tooltip) = match disappearing_remaining_ms(&timer, sent, now) {
                 Some(0) => (
                     gettext("Disappearing"),

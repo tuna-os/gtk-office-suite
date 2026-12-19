@@ -284,28 +284,7 @@ impl RegisterBridgeDialog {
             values.push((gettext("Bridge Bot User ID"), bot));
         }
         for (title, value) in values {
-            let row = adw::ActionRow::builder()
-                .title(title)
-                .subtitle(glib::markup_escape_text(&value))
-                .subtitle_selectable(true)
-                .css_classes(["property"])
-                .build();
-            let copy = gtk::Button::builder()
-                .icon_name("copy-symbolic")
-                .tooltip_text(gettext("Copy"))
-                .valign(gtk::Align::Center)
-                .css_classes(["flat"])
-                .build();
-            copy.connect_clicked(clone!(
-                #[weak(rename_to = obj)]
-                self,
-                move |_| {
-                    obj.clipboard().set_text(&value);
-                    toast!(obj, gettext("Copied to clipboard"));
-                }
-            ));
-            row.add_suffix(&copy);
-            group.add(&row);
+            group.add(&self.value_row(&title, value));
         }
         content.append(&group);
 
@@ -340,6 +319,32 @@ impl RegisterBridgeDialog {
         ));
         content.append(&copy_all);
         self.set_content(&scrolled);
+    }
+
+    /// A row that shows `value` with a button that copies it.
+    fn value_row(&self, title: &str, value: String) -> adw::ActionRow {
+        let row = adw::ActionRow::builder()
+            .title(title)
+            .subtitle(glib::markup_escape_text(&value))
+            .subtitle_selectable(true)
+            .css_classes(["property"])
+            .build();
+        let copy = gtk::Button::builder()
+            .icon_name("copy-symbolic")
+            .tooltip_text(gettext("Copy"))
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        copy.connect_clicked(clone!(
+            #[weak(rename_to = obj)]
+            self,
+            move |_| {
+                obj.clipboard().set_text(&value);
+                toast!(obj, gettext("Copied to clipboard"));
+            }
+        ));
+        row.add_suffix(&copy);
+        row
     }
 
     async fn save_registration(&self) {

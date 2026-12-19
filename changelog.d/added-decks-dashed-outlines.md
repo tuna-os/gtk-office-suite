@@ -1,0 +1,1 @@
+- Decks draws dashed and dotted outlines (DrawingML's preset dashes, such as `dash`, `sysDash` and `lgDashDot`) and keeps them when a deck is saved. Before, they drew solid and a save wrote them back solid; the future delivery deck's dashed boxes on slide 4 now look as they do in PowerPoint and LibreOffice.

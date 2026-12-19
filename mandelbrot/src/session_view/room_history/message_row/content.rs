@@ -380,18 +380,18 @@ trait MessageContentContainer: ChildPropertyExt {
     /// since that name is shown as the sender.
     fn without_profile_fallback(
         &self,
-        formatted: &Option<FormattedBody>,
+        formatted: Option<&FormattedBody>,
         body: &str,
     ) -> (Option<FormattedBody>, String) {
         let Some(name) = PROFILE_FALLBACK.with_borrow(Clone::clone) else {
-            return (formatted.clone(), body.to_owned());
+            return (formatted.cloned(), body.to_owned());
         };
         let (body, html) = mandelbrot_bridges::room::strip_profile_fallback(
             &name,
             body,
-            formatted.as_ref().map(|f| f.body.as_str()),
+            formatted.map(|f| f.body.as_str()),
         );
-        let formatted = formatted.clone().map(|mut f| {
+        let formatted = formatted.cloned().map(|mut f| {
             if let Some(html) = html {
                 f.body = html;
             }
@@ -440,14 +440,8 @@ trait MessageContentContainer: ChildPropertyExt {
             MessageType::Notice(message) => {
                 let child = self.child_or_default::<MessageText>();
                 let (formatted, body) =
-                    self.without_profile_fallback(&message.formatted, &message.body);
-                child.with_markup(
-                    formatted,
-                    body,
-                    &room,
-                    format,
-                    detect_at_room,
-                );
+                    self.without_profile_fallback(message.formatted.as_ref(), &message.body);
+                child.with_markup(formatted, body, &room, format, detect_at_room);
             }
             MessageType::ServerNotice(message) => {
                 let child = self.child_or_default::<MessageInfo>();
@@ -456,14 +450,8 @@ trait MessageContentContainer: ChildPropertyExt {
             MessageType::Text(message) => {
                 let child = self.child_or_default::<MessageText>();
                 let (formatted, body) =
-                    self.without_profile_fallback(&message.formatted, &message.body);
-                child.with_markup(
-                    formatted,
-                    body,
-                    &room,
-                    format,
-                    detect_at_room,
-                );
+                    self.without_profile_fallback(message.formatted.as_ref(), &message.body);
+                child.with_markup(formatted, body, &room, format, detect_at_room);
             }
             msgtype => {
                 warn!("Event not supported: {msgtype:?}");
