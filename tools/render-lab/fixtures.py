@@ -257,6 +257,28 @@ def tables(img=None):
          post=lambda p: strip_custom_height(p, (2, 4, 6)))
 
     wb, ws = book()
+    # Reduced from real-nbs-chis-kpi-submission-template (#1337): rows without
+    # customHeight are fitted to the largest font among their cells, empty
+    # styled cells included, as in Calc. No row carries ht or customHeight.
+    from openpyxl.utils.indexed_list import IndexedList
+    wb._fonts = IndexedList([Font(name="Arial", size=10)])
+    ws.sheet_format.defaultRowHeight = 12.75
+    for col in "ABC":
+        ws.column_dimensions[col].width = 20
+    for row in range(1, 13):
+        ws.cell(row, 1, "End" if row == 12 else f"Row {row}").font = Font(name="Arial", size=10)
+    for row in (2, 4):
+        ws.cell(row, 1).font = Font(name="Arial", size=11)
+    ws.cell(6, 1).font = Font(name="Arial", size=11, bold=True)
+    for col in (2, 3):
+        ws.cell(8, col).font = Font(name="Arial", size=11)
+    save(wb, "row-height-larger-font-autofit",
+         "Rows without customHeight are fitted to the largest cell font in the "
+         "row, including empty styled cells, as in Calc: rows 2 and 4 hold 11pt "
+         "text, row 6 bold 11pt, B8:C8 are empty 11pt cells; End in A12 sits "
+         "below them")
+
+    wb, ws = book()
     # Reduced from the Planning Inspectorate workbook (#1328): blank rows
     # have no <row> element and must inherit sheetFormatPr's height.
     ws.sheet_format.defaultRowHeight = 14.5
