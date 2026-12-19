@@ -49,5 +49,36 @@ class QueueMetrics(unittest.TestCase):
         self.assertIn("not met", out)
 
 
+class OrgCountTest(unittest.TestCase):
+    def test_skips_forbidden_and_missing_repos(self):
+        import io
+        import urllib.error
+        from contextlib import redirect_stderr
+        from unittest import mock
+
+        def http(code):
+            return urllib.error.HTTPError("u", code, "x", {}, None)
+
+        def fake_fetch(repo, since, until, token):
+            if repo == "o/private":
+                raise http(403)
+            if repo == "o/gone":
+                raise http(404)
+            if repo == "o/boom":
+                raise http(500)
+            return [{}, {}, {}]
+
+        repos = [{"full_name": n} for n in ("o/a", "o/private", "o/gone", "o/b")]
+        with mock.patch.object(m, "_paginate", lambda *a, **k: iter(repos)), \
+                mock.patch.object(m, "fetch_jobs", fake_fetch):
+            err = io.StringIO()
+            with redirect_stderr(err):
+                self.assertEqual(m.count_org_jobs("o", "d1", "d2", "t"), 6)
+            self.assertIn("skipped 2", err.getvalue())
+            repos.append({"full_name": "o/boom"})
+            with self.assertRaises(urllib.error.HTTPError):
+                m.count_org_jobs("o", "d1", "d2", "t")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -30,6 +30,7 @@ import json
 import os
 import statistics
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -170,9 +171,20 @@ def fetch_jobs(repo, since, until, token):
 
 
 def count_org_jobs(org, since, until, token):
+    """Jobs across the org's repos; repos the token cannot read (403/404)
+    are skipped and counted on stderr, so they never sink the run."""
     total = 0
+    skipped = 0
     for repo in _paginate(f"/orgs/{org}/repos", {"type": "all"}, None, token):
-        total += len(fetch_jobs(repo["full_name"], since, until, token))
+        try:
+            total += len(fetch_jobs(repo["full_name"], since, until, token))
+        except urllib.error.HTTPError as e:
+            if e.code not in (403, 404):
+                raise
+            skipped += 1
+    if skipped:
+        print(f"skipped {skipped} org repo(s) the token cannot read",
+              file=sys.stderr)
     return total
 
 

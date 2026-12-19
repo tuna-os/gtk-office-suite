@@ -1,0 +1,48 @@
+# Measures PR render gating for #2931: queue share, queue wait of the required
+# checks, render runner-minutes. Read-only; run by hand once the window closes,
+# then post the summary on the issue.
+name: ci-queue-metrics
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: First day of the window (YYYY-MM-DD)
+        default: '2026-12-12'
+      until:
+        description: Last day of the window (YYYY-MM-DD)
+        default: '2026-12-19'
+      org:
+        description: Org for the queue share (empty skips it)
+        default: tuna-os
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: ci-queue-metrics
+  cancel-in-progress: false
+
+jobs:
+  metrics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Measure
+        env:
+          SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
+          ORG: ${{ inputs.org }}
+          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          args=(--repo "$REPO" --since "$SINCE" --until "$UNTIL" --threshold-report)
+          if [ -n "$ORG" ]; then args+=(--org "$ORG"); fi
+          python3 scripts/ci_queue_metrics.py "${args[@]}" | tee ci-queue-metrics.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ci-queue-metrics
+          path: ci-queue-metrics.md
