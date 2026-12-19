@@ -17,11 +17,6 @@ use tracing::{debug, error};
 pub(crate) mod bridges;
 #[allow(dead_code)]
 mod call;
-// TODO: Compile this outside tests once the sidebar and room actions use the
-// Beeper inbox state (#2626). Until then nothing calls it, and the allow
-// budget does not take new `dead_code` allows.
-#[cfg(test)]
-mod beeper_inbox;
 mod global_account_data;
 mod ignored_users;
 mod lifecycle;
