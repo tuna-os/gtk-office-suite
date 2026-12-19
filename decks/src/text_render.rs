@@ -1150,6 +1150,24 @@ mod tests {
         }
     }
 
+    /// The HR-to-Pay deck's annex tables (#1398): Arial (Liberation Sans)
+    /// at 14 pt with no `a:lnSpc`. LibreOffice 26.2 draws consecutive lines
+    /// 16.81 pt apart in the PDF, 1.2 sizes, so the 1.12 sizes once taken
+    /// from that deck do not hold.
+    #[test]
+    fn an_arial_table_cell_at_14pt_has_lines_16_8_pt_apart() {
+        let mut d = pango::FontDescription::from_string("Liberation Sans");
+        d.set_absolute_size(14.0 * pango::SCALE as f64);
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let text = format!("One{}Two", decks_core::engine::LINE_BREAK);
+        let placed = place_with(&ctx(), (&text, &runs(&text)), &body, (0.0, 0.0, 380.0, 380.0), 1.0, &d, Pitch::Font);
+        let mut iter = placed[0].layout.iter();
+        let first = iter.baseline() as f64 / pango::SCALE as f64;
+        iter.next_line();
+        let pitch = iter.baseline() as f64 / pango::SCALE as f64 - first;
+        assert!((pitch - 16.81).abs() < 0.1, "a line is {pitch} px, want 16.81");
+    }
+
     fn font_installed(family: &str) -> bool {
         let layout = text_layout(&ctx());
         layout.set_font_description(Some(&pango::FontDescription::from_string(family)));
