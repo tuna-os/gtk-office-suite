@@ -285,7 +285,9 @@ mod imp {
             }
 
             if !enabled {
-                if let Err(error) = app.settings().set_boolean(SETTINGS_KEY_RUN_IN_BACKGROUND, false)
+                if let Err(error) = app
+                    .settings()
+                    .set_boolean(SETTINGS_KEY_RUN_IN_BACKGROUND, false)
                 {
                     warn!("Could not save background running setting: {error}");
                 }

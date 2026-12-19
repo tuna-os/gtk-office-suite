@@ -401,9 +401,9 @@ impl Notifications {
 
         let event = match item.event {
             NotificationEvent::Timeline(event) => AnySyncOrStrippedTimelineEvent::Sync(event),
-            NotificationEvent::Invite(event) => AnySyncOrStrippedTimelineEvent::Stripped(
-                Box::new(AnyStrippedStateEvent::RoomMember(*event)),
-            ),
+            NotificationEvent::Invite(event) => AnySyncOrStrippedTimelineEvent::Stripped(Box::new(
+                AnyStrippedStateEvent::RoomMember(*event),
+            )),
         };
 
         let sender_id = event.sender();

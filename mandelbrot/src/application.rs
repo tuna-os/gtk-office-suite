@@ -811,7 +811,8 @@ mod imp {
         /// the single restored session when `session_id` is empty).
         async fn resolve_ready_session(&self, session_id: &str) -> Option<Session> {
             if self.session_list.state() < LoadingState::Ready {
-                let notifier = OneshotNotifier::<()>::new("Application::resolve_ready_session_list");
+                let notifier =
+                    OneshotNotifier::<()>::new("Application::resolve_ready_session_list");
                 let receiver = notifier.listen();
                 let handler = self.session_list.connect_state_notify(move |list| {
                     if list.state() >= LoadingState::Ready {
@@ -836,17 +837,20 @@ mod imp {
             let target_session_id = session_info.session_id();
 
             if !session_info.is::<Session>() && !session_info.is::<FailedSession>() {
-                let notifier = OneshotNotifier::<()>::new("Application::resolve_ready_session_item");
+                let notifier =
+                    OneshotNotifier::<()>::new("Application::resolve_ready_session_item");
                 let receiver = notifier.listen();
                 let target_id = target_session_id.clone();
-                let handler = self.session_list.connect_items_changed(move |list, _, _, _| {
-                    let done = list.get(&target_id).is_none_or(|info| {
-                        info.is::<Session>() || info.is::<FailedSession>()
+                let handler = self
+                    .session_list
+                    .connect_items_changed(move |list, _, _, _| {
+                        let done = list
+                            .get(&target_id)
+                            .is_none_or(|info| info.is::<Session>() || info.is::<FailedSession>());
+                        if done {
+                            notifier.notify();
+                        }
                     });
-                    if done {
-                        notifier.notify();
-                    }
-                });
                 receiver.await;
                 self.session_list.disconnect(handler);
 
@@ -859,10 +863,14 @@ mod imp {
             }
 
             if session.state() < SessionState::Ready {
-                let notifier = OneshotNotifier::<()>::new("Application::resolve_ready_session_state");
+                let notifier =
+                    OneshotNotifier::<()>::new("Application::resolve_ready_session_state");
                 let receiver = notifier.listen();
                 let handler = session.connect_state_notify(move |session| {
-                    if matches!(session.state(), SessionState::Ready | SessionState::LoggedOut) {
+                    if matches!(
+                        session.state(),
+                        SessionState::Ready | SessionState::LoggedOut
+                    ) {
                         notifier.notify();
                     }
                 });
@@ -919,8 +927,9 @@ impl Application {
     pub(crate) async fn request_background(&self, autostart: bool) -> Result<bool, String> {
         #[cfg(target_os = "linux")]
         {
-            let reason =
-                gettext("Mandelbrot keeps running to check for new messages and show notifications.");
+            let reason = gettext(
+                "Mandelbrot keeps running to check for new messages and show notifications.",
+            );
             let handle = crate::spawn_tokio!(async move {
                 let response = ashpd::desktop::background::Background::request()
                     .reason(reason.as_str())
