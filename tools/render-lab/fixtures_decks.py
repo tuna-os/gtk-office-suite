@@ -977,6 +977,51 @@ def decks(img):
         r.font.size, r.font.bold, r.font.name = Pt(size), bold, "Arial"
     save(p, "autofit-stakeholders", "A body of 26 and 22 pt paragraphs with 6 pt spacing, stored at 92.5% with lines 20% closer, is drawn at 22/19 pt with lines 10% closer, as LibreOffice draws it; every line is readable")
 
+    # Reduced from slide 6 of the real deck in #1406: the title "Virtual
+    # Assistant \u2013 Data sources and governance". It is a type=title
+    # placeholder with a bare normAutofit, word wrap on, anchor middle,
+    # default insets, 90% line spacing and a 40 pt bold Arial run in 22C2F3,
+    # in a 828 x 61.1 pt box at (66, 73.3) pt. Layout 2 draws a navy banner
+    # (Rectangle 8, 16283E, 960 x 137 pt) behind it; the banner's decorative
+    # picture at the right (Picture 11) is added to the slide behind the
+    # title, as a layout picture relationship is awkward to build here. It is
+    # a dark navy gradient so the light-blue title stays readable over it.
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+    p = deck()
+    layout = p.slide_layouts[5]
+    ns = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+    layout.shapes._spTree.append(etree.fromstring(
+        f"""<p:sp {ns}><p:nvSpPr><p:cNvPr id="92" name="Rectangle 8"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="1741179"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        <a:solidFill><a:srgbClr val="16283E"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"""))
+    grad_path = os.path.join(d, "title-data-sources-banner.png")
+    grad = Image.new("RGB", (300, 137))
+    gd = ImageDraw.Draw(grad)
+    for x in range(300):
+        gd.line([(x, 0), (x, 136)], fill=(22 + x // 12, 40 + x // 10, 62 + x // 6))
+    grad.save(grad_path)
+    s = p.slides.add_slide(layout)
+    pic = s.shapes.add_picture(grad_path, Emu(8356434), Emu(9244), Emu(3824680), Emu(1741179))
+    s.shapes._spTree.remove(pic._element)
+    s.shapes._spTree.insert(2, pic._element)  # behind the title
+    title = s.shapes.title
+    title.left, title.top, title.width, title.height = Emu(838200), Emu(931195), Emu(10515600), Emu(775698)
+    tf = title.text_frame
+    tf.word_wrap = True
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    etree.SubElement(body, qn("a:normAutofit"))
+    para = tf.paragraphs[0]
+    para.alignment = PP_ALIGN.LEFT
+    etree.SubElement(etree.SubElement(para._p.get_or_add_pPr(), qn("a:lnSpc")), qn("a:spcPct")).set("val", "90000")
+    r = para.add_run()
+    r.text = "Virtual Assistant \u2013 Data sources and governance"
+    r.font.size, r.font.bold, r.font.name = Pt(40), True, "Arial"
+    r.font.color.rgb = RGBColor(0x22, 0xC2, 0xF3)
+    save(p, "title-data-sources", "LibreOffice draws the light-blue title whole and readable over the navy banner, with the picture at the right")
+
     from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
