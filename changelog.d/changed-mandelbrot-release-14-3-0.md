@@ -1,0 +1,1 @@
+- Mandelbrot 14.3.0: the first Mandelbrot release from this repository (`mandelbrot-v14.3.0`), replacing the 14.2.0 entry that was never published.

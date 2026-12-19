@@ -545,6 +545,7 @@ mod tests {
             text_factor: Default::default(),
             frame: None,
             columns: None,
+            no_wrap: false,
         };
         let mut w = TextStyles::new("T");
         let inner: Vec<String> = ["t", "a", "b", "c"].iter().map(|s| s.to_string()).collect();

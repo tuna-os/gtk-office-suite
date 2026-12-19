@@ -101,15 +101,21 @@ RESCUE_PAD = 4
 
 RESCUE_K = 3
 
+# A glyph can still defeat the single-word read (tables/paginated's light
+# "5" read as "s"). The same crop read as one line at a larger scale gets it
+# right on both renderings; agreement is still required, so it only adds a
+# match and never changes a budget.
+RESCUE_LINE_K = 4
 
-def ocr_crop_text(grey):
-    """Normalized text of one word-sized greyscale crop, or "": the same
-    confidence floor and normalization as ocr_words."""
+
+def _ocr_crop_text(grey, psm, scale):
+    """One tesseract TSV read of `grey` magnified `scale` times in page
+    segmentation mode `psm`, normalized as ocr_words, or ""."""
     import tempfile
 
     with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
-        grey.resize((grey.width * RESCUE_K, grey.height * RESCUE_K), Image.LANCZOS).save(tmp.name)
-        r = subprocess.run(["tesseract", tmp.name, "-", "--psm", "8", "tsv"], capture_output=True, text=True)
+        grey.resize((grey.width * scale, grey.height * scale), Image.LANCZOS).save(tmp.name)
+        r = subprocess.run(["tesseract", tmp.name, "-", "--psm", str(psm), "tsv"], capture_output=True, text=True)
     for line in r.stdout.splitlines()[1:]:
         f = line.split("\t")
         if len(f) < 12 or not f[11].strip():
@@ -123,6 +129,18 @@ def ocr_crop_text(grey):
             continue
         return text
     return ""
+
+
+def ocr_crop_text(grey):
+    """Normalized text of one word-sized greyscale crop, or "": the same
+    confidence floor and normalization as ocr_words."""
+    return _ocr_crop_text(grey, "8", RESCUE_K)
+
+
+def ocr_line_text(grey):
+    """The crop read as one line of text at RESCUE_LINE_K, for a glyph the
+    single-word read misses or misreads."""
+    return _ocr_crop_text(grey, "6", RESCUE_LINE_K)
 
 
 # A row or column of a rescue crop inked along this much of its length is a
@@ -149,12 +167,42 @@ def blank_rules(grey):
     return Image.fromarray(arr)
 
 
+# A dark-filled rescue crop has a dark background (median luma below
+# DARK_FILL_MAX) and light text at least DARK_TEXT_CONTRAST brighter than it.
+DARK_FILL_MAX = 128
+
+DARK_TEXT_CONTRAST = 40
+
+DARK_FILL_NOISE = 4.0
+
+
+def invert_dark_fill(grey):
+    """Invert a light-on-dark-fill crop so its dark background maps to white
+    (255) and its light text maps toward black (0), or return None if the crop
+    is not dark-filled. Lifting the background to 255 also stops blank_rules
+    from treating the dark fill itself as full-span ink."""
+    arr = np.asarray(grey, dtype=np.float32)
+    if not arr.size:
+        return None
+    bg = float(np.median(arr))
+    fg = float(arr.max())
+    if bg >= DARK_FILL_MAX or fg - bg < DARK_TEXT_CONTRAST:
+        return None
+    ceil_bg = min(fg - 1.0, bg + DARK_FILL_NOISE)
+    norm = np.clip((fg - arr) / (fg - ceil_bg) * 255.0, 0.0, 255.0)
+    return Image.fromarray(norm.astype(np.uint8))
+
+
 def rescue_unread(ref_grey, ours_grey, box):
     """The magnified crop of `box` (in either image's pixels) reads as the
     same non-empty word on both sides, or None. The box comes from the
     reference's own word, so both crops show the same location: agreement
     means both renderings draw the same text there, read closely. It only
-    ever adds a match the page-wide pass missed; no budget changes."""
+    ever adds a match the page-wide pass missed; no budget changes.
+
+    When both crops are dark-filled (light text on a dark band) and the
+    uninverted read does not agree, invert both so the background lifts to
+    white and retry."""
     l, t, w, h = box
     area = (
         max(0, int(l - RESCUE_PAD)),
@@ -162,11 +210,24 @@ def rescue_unread(ref_grey, ours_grey, box):
         min(ref_grey.width, int(l + w + RESCUE_PAD)),
         min(ref_grey.height, int(t + h + RESCUE_PAD)),
     )
-    ref_text = ocr_crop_text(blank_rules(ref_grey.crop(area)))
-    if not ref_text:
+    def agree(r, o):
+        r, o = blank_rules(r), blank_rules(o)
+        for read in (ocr_crop_text, ocr_line_text):
+            text = read(r)
+            if text and read(o) == text:
+                return text
         return None
-    ours_text = ocr_crop_text(blank_rules(ours_grey.crop(area)))
-    return ref_text if ours_text == ref_text else None
+
+    ref_crop = ref_grey.crop(area)
+    ours_crop = ours_grey.crop(area)
+    matched = agree(ref_crop, ours_crop)
+    if matched:
+        return matched
+    ref_inv = invert_dark_fill(ref_crop)
+    ours_inv = invert_dark_fill(ours_crop)
+    if ref_inv is None or ours_inv is None:
+        return None
+    return agree(ref_inv, ours_inv)
 
 
 # How many neighbouring reads may join to one read on the other side, how
@@ -258,7 +319,7 @@ def join_matches(ref, ours, dist, taken):
             taken.update(run)
 
 
-def match_words(ref, ours, reread=None):
+def match_words(ref, ours, reread=None, detail=None):
     """(fraction of `ref`'s words found in `ours`, median displacement in
     points, lost lines: `ref` lines of LOST_LINE_MIN_WORDS or more words
     with half or more of them not found).
@@ -276,7 +337,12 @@ def match_words(ref, ours, reread=None):
 
     `reread`, when given, is called with an unmatched reference word's box
     and returns the word both sides read there on a closer look, or None;
-    a rescued word counts as found where it stands (displacement 0)."""
+    a rescued word counts as found where it stands (displacement 0).
+
+    `detail`, when a dict, is filled with `missed_words` (the text of each
+    counted reference word not found, in reading order) and
+    `lost_line_words` (for each lost line, its words with the missed ones
+    marked), so a report can name what the lost-line count is made of."""
     if ref is None or ours is None or not ref:
         return None, None, None
     pairs = sorted(
@@ -293,6 +359,8 @@ def match_words(ref, ours, reread=None):
     join_matches(ref, ours, dist, taken)
     found, counted, disp = 0, 0, []
     per_line = {}
+    line_words = {}
+    missed = []
     for i, w in enumerate(ref):
         line, box = w[3], w[4]
         hit = i in dist
@@ -302,6 +370,9 @@ def match_words(ref, ours, reread=None):
         counted += 1
         total, hits = per_line.get(line, (0, 0))
         per_line[line] = (total + 1, hits + (hit or rescued))
+        line_words.setdefault(line, []).append((w[0], bool(hit or rescued)))
+        if not (hit or rescued):
+            missed.append(w[0])
         if hit:
             found += 1
             disp.append(dist[i])
@@ -310,6 +381,13 @@ def match_words(ref, ours, reread=None):
             disp.append(0.0)
     median = float(np.median(disp)) * PX_TO_PT if disp else None
     lost = sum(1 for total, hits in per_line.values() if total >= LOST_LINE_MIN_WORDS and 2 * hits <= total)
+    if detail is not None:
+        detail["missed_words"] = missed
+        detail["lost_line_words"] = [
+            [{"text": t, "found": f} for t, f in line_words[line]]
+            for line, (total, hits) in per_line.items()
+            if total >= LOST_LINE_MIN_WORDS and 2 * hits <= total
+        ]
     return (found / counted if counted else None), median, lost
 
 

@@ -93,7 +93,16 @@ class WindowTest(unittest.TestCase):
         import capture
 
         self.assertEqual(capture.window("decks", self.pages(1280)), capture.WINDOWS["decks"])
-        self.assertEqual(capture.window("tables", self.pages(2400)), capture.WINDOW)
+        self.assertEqual(capture.window("tables", self.pages(2400)), capture.WINDOWS["tables"])
+
+    def test_tables_window_shows_all_rows_of_the_bics_sheet(self):
+        """#2724: 87 rows of 18.4 px under a 20 px heading are 1621 px of
+        grid; the 1700 px window left Tables' grid about 1520 px, so the
+        capture dropped the last rows and their words."""
+        import capture
+
+        grid_chrome = 1700 - 1520  # measured constant (not derived): window height less the grid area
+        self.assertGreaterEqual(capture.window("tables")[1] - grid_chrome, 20 + 87 * 18.4)
 
 
 if __name__ == "__main__":

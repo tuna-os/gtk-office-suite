@@ -33,3 +33,15 @@ fuzz/corpus/
 /fuzz/artifacts/
 render-lab-out/
 .cache/render-lab-corpus/
+
+# Machine-local fontconfig cache
+.fontconfig/
+
+# Local user-site tooling
+.local/
+
+# Stray LibreOffice profile from running soffice with HOME in the repo
+/.config/libreoffice/
+
+# Python wheels are downloads, never source
+*.whl

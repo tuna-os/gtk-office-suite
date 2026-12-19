@@ -69,7 +69,10 @@ impl AppModel {
             | AppMsg::NotificationDelete { .. }
             | AppMsg::NotificationSpam { .. }
             | AppMsg::NotificationCopiedCode { .. }
+            | AppMsg::NotificationInvite { .. }
             | AppMsg::NotificationReply { .. }
+            | AppMsg::QuickReplyFull { .. }
+            | AppMsg::QuickReplySend { .. }
             | AppMsg::NotificationForward { .. }
             | AppMsg::Status { .. }
             | AppMsg::CopyProgress { .. }
@@ -393,6 +396,8 @@ impl AppModel {
             | AppMsg::AccountSaved { .. }
             | AppMsg::SentFiledHere
             | AppMsg::ShowKeyringHelp { .. }
+            | AppMsg::ShowBackgroundOffer
+            | AppMsg::EnableBackgroundFromOffer
             | AppMsg::KeyringRead { .. }
             | AppMsg::ReconnectAccounts
             | AppMsg::ShowCarryOverNotice(..)

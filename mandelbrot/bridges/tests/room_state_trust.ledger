@@ -1,0 +1,114 @@
+# What the app believes from a room's own bridge state (#2969).
+#
+# A room's bridge info and room features are room state: whoever may send
+# state in the room can write them. Every place in mandelbrot/src that reads
+# them has one line here. tests/room_state_trust.rs fails when a place is
+# missing, when a line names a place that is gone, and when a place of the
+# class `account` calls none of the own-bridge rules.
+#
+#   class  file  function  reader  # what it does with the room's word
+#
+# The classes (the test prints them in full):
+#   shows        displays what the room says about its bridge
+#   own-send     limits or shapes what the user sends or starts in that room
+#   bridge-user  takes a member for one of the room's bridge's accounts
+#   account      must call an own-bridge rule: says_dm, limits_room_powers,
+#                may_send, or a provisioning client
+#   passes-on    hands the value on; its callers are listed here
+#   not-room     the account's bridge of a login or dialog, not room state
+#
+# Files are relative to mandelbrot/src. The function is the nearest `fn`
+# above the read.
+
+# --- The rules: the room's word counts only for a bridge of the account. ---
+
+account  session/room/mod.rs  is_bridge_dm  .bridge.borrow()  # one to one on the bridge's word, only through says_dm (#2803)
+account  session/room/imp/bridge_sync.rs  bridge_power_limits  .bridge.borrow()  # which bot the room names, checked by limits_room_powers
+account  session/room/imp/bridge_sync.rs  bridge_power_limits  bridge_features()  # features that take room powers away, only through limits_room_powers
+account  session/bridges/mod.rs  backfill_room  .bridge()  # asks the named bot's bridge for history; only a managed bridge has a provisioning client
+account  session/room/imp/bridge_content.rs  do_bridge_media_request  .bridge.borrow()  # asks the named bot's bridge for media of an event; only a managed bridge has a provisioning client
+
+# --- A member is taken for one of the bridge's accounts (design doc, 5). ---
+# Believed from the room on purpose: a bridge that is managed through its bot
+# chat is only known from room state. Whoever writes that state picks the
+# server whose users pass, so none of these may take anything from the user.
+
+bridge-user  session/room/timeline/event/mod.rs  is_from_bridge  is_bridge_sender(  # per-message profile, transcript, call notice and "hide this event" count from the sender's own events only
+bridge-user  session/room/imp/bridge_sync.rs  set_bridge_status  .is_bridged()  # before the bridge info loads, a delivery status is kept and checked when read
+bridge-user  session/room/imp/bridge_sync.rs  set_bridge_status  is_bridge_sender(  # a delivery status of our message is kept only from the bridge's users
+bridge-user  session/room/imp/bridge_sync.rs  bridge_status  is_bridge_sender(  # the delivery status shown on our own message
+bridge-user  components/user_page.rs  set_user  is_bridge_sender(  # reads the network identifiers from that member's own profile and shows them as text
+bridge-user  session/room/mod.rs  direct_user_id  .bridge.borrow()  # the named bot and our own ghost are not counted as people of a direct chat
+
+# --- What the user sends or starts in that same room. ---
+# Believed from the room on purpose (design doc, 5): the limits help with a
+# bridge the user never gave an address for. A wrong one costs the user an
+# action in that room until the state changes; it reaches no other room.
+
+own-send  session/room/timeline/event/mod.rs  bridge_allows_edit  bridge_features()  # whether the network still takes an edit of our message
+own-send  session_view/room_history/event_actions/group.rs  add_message_like_actions  bridge_features()  # Remove on our own message; removing others' follows the power levels alone
+own-send  session_view/room_history/event_actions/group.rs  add_message_actions  bridge_features()  # Edit on our own message
+own-send  session_view/room_history/event_actions/group.rs  show_reactions_chooser  bridge_features()  # the reactions offered for us to send
+own-send  session_view/room_history/event_actions/group.rs  toggle_reaction  bridge_features()  # refuses a reaction of ours, and removes our own older ones over the network's count
+own-send  session_view/room_history/event_row.rs  menu_opened  bridge_features()  # the quick reactions offered for us to send
+own-send  session_view/room_history/message_toolbar/mod.rs  text_length  bridge_features()  # the length warning in the composer
+own-send  session_view/room_history/message_toolbar/mod.rs  enable_sending_non_text_messages  bridge_features()  # which attach, voice and location buttons are offered
+own-send  session_view/room_history/message_toolbar/mod.rs  set_edit  bridge_features()  # whether an edit of our message is started
+own-send  session_view/room_history/message_toolbar/mod.rs  send_text_message  bridge_features()  # refuses our message over the length limit; notice about dropped formatting
+own-send  session_view/room_history/message_toolbar/mod.rs  create_poll  bridge_features()  # option count and length of a poll we make
+own-send  session_view/room_history/message_toolbar/mod.rs  bridge_file_rejection  bridge_features()  # refuses a file of ours the network would not take
+own-send  session_view/room_details/general_page.rs  change_disappearing_timer  bridge_features()  # the kind of timer in the state event we send to this room
+own-send  session_view/room_details/general_page.rs  send_bridge_command  .bridge()  # the prefix of a relay command we send as text into this room
+own-send  session/notifications/notifications_settings.rs  sync_bridge_mute  .is_bridged()  # writes the mute to our own account data of this room
+
+# --- Display only. ---
+
+shows  session_view/sidebar/room_row.rs  accessible_label  .bridge()  # the network's name in the row's label for screen readers
+shows  session_view/room_history/mod.rs  update_network_history_banner  .bridge()  # the network's name in the history banner
+shows  session_view/room_history/mod.rs  load_network_history  .bridge()  # the network's name in a toast
+shows  session_view/room_history/event_actions/group.rs  toggle_reaction  .bridge()  # the network's name in a toast
+shows  session_view/room_history/message_toolbar/mod.rs  set_edit  .bridge()  # the network's name in a toast
+shows  session_view/room_history/message_toolbar/mod.rs  send_text_message  .bridge()  # the network's name in a toast
+shows  session_view/room_history/message_toolbar/mod.rs  bridge_file_rejection  .bridge()  # the network's name in the refusal text
+shows  session_view/room_details/general_page.rs  update_bridge_actions  bridge_features()  # which network rows show: delete chat, block, accept, relay; each sends an event into this room when clicked
+shows  session_view/room_details/general_page.rs  update_disappearing_row  bridge_features()  # the timers offered in the disappearing messages row
+shows  session_view/room_details/general_page.rs  delete_bridged_chat  .bridge()  # the network's name in the confirmation
+shows  session_view/room_details/general_page.rs  delete_bridged_chat  bridge_features()  # whether the confirmation offers Delete for Everyone
+shows  session_view/room_details/general_page.rs  block_bridged_contact  .bridge()  # the network's name in the confirmation
+shows  session_view/room_details/general_page.rs  block_bridged_contact  bridge_features()  # the wording and the report button of the confirmation
+shows  session_view/room_details/general_page.rs  configure_relay  .bridge()  # the network's name in the relay dialog
+shows  session_view/room_details/general_page.rs  open_bridge_external_url  .bridge()  # opens the room's web link (http or https only) when the user clicks its row
+shows  session/bridges/mod.rs  refresh  .bridge()  # lists every bot a room names on the Bridges page; a listed bridge can be anybody's account, secrets go through may_send (#2864)
+shows  session/bridges/mod.rs  refresh  .is_bridged()  # which rooms work their direct state and power limits out again once the account's bridges are known
+
+# --- Network filters and the Bridges group of the room list (#2580). ---
+
+bridge-user  session/room/mod.rs  is_bridge_bot_chat  is_bridge_sender(  # only sorts a DM with the room's bridge bot into the Bridges group; takes nothing from the user and sends nothing
+bridge-user  session/room/mod.rs  set_direct_member  is_bridge_sender(  # only asks the homeserver for the bridge bot flag of a DM member who is one of the bridge's users or on the account's own homeserver; takes nothing from the user and sends nothing
+shows  session/sidebar_data/space_item.rs  constructed  .bridge()  # keeps the rooms of one network in a network's row
+shows  session/sidebar_data/space_list.rs  constructed  .bridge()  # keeps the rooms of the selected network in the list
+shows  session/sidebar_data/space_list.rs  set_graph  .bridge()  # builds the list of networks, with their names and icons, for the filters
+shows  session/sidebar_data/space_list.rs  show_room  .bridge()  # leaves the network filter when the opened room is on another network
+
+# --- Hands the value on; the callers are above. ---
+
+passes-on  session/room/bridge.rs  is_bridge_user  is_bridge_user(  # RoomBridge asks its BridgeInfo
+passes-on  session/room/imp/bridge_sync.rs  is_bridge_sender  .bridge.borrow()  # Room asks its RoomBridge
+passes-on  session/room/imp/bridge_sync.rs  is_bridge_sender  is_bridge_user(  # Room asks its RoomBridge
+passes-on  session/room/mod.rs  is_bridge_sender  is_bridge_sender(  # the public wrapper of the room's check
+passes-on  session/room/imp/bridge_sync.rs  bridge_features  .bridge_features.borrow()  # the getter itself
+passes-on  session/room/mod.rs  bridge_features  bridge_features()  # the public wrapper of the getter
+passes-on  session/room/imp/bridge_sync.rs  is_bridged  .bridge.borrow()  # whether the room has bridge info at all
+passes-on  session/room/imp/bridge_sync.rs  load_bridge_info  .bridge.borrow()  # the loader: whether there was a bridge before, to notify
+passes-on  session/room/imp/bridge_sync.rs  load_bridge_info  .bridge_features.borrow()  # the loader: whether the features changed, to notify
+passes-on  session/room/imp/bridge_sync.rs  set_bridge_info  .bridge.borrow()  # the loader: makes or drops the RoomBridge
+
+# --- Not room state: the account's bridge of a login or a dialog. ---
+
+not-room  account_settings/bridges_page/login_dialog.rs  show_flows  .bridge()  # the dialog's bridge, from the Bridges page
+not-room  account_settings/bridges_page/login_dialog.rs  start  .bridge()  # the dialog's bridge, from the Bridges page
+not-room  account_settings/bridges_page/login_dialog.rs  show_complete  .bridge()  # the dialog's bridge, from the Bridges page
+not-room  session_view/create_direct_chat_dialog/mod.rs  network_row  .bridge()  # the bridge of one of the account's logins
+not-room  session_view/create_direct_chat_dialog/network_page.rs  load  .bridge()  # the page's bridge, from the account's logins
+not-room  session_view/create_direct_chat_dialog/network_page.rs  update_results  .bridge()  # the page's bridge, from the account's logins
+not-room  session_view/create_direct_chat_dialog/network_page.rs  open_new_group  .bridge()  # the page's bridge, from the account's logins

@@ -119,6 +119,93 @@ class BlankRulesTest(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class InvertDarkFillTest(unittest.TestCase):
+    """White/light text on a dark fill inverts to black-on-white before
+    blank_rules runs so rescue_unread can read dark-banded headings (#1345)."""
+
+    def setUp(self):
+        import compare
+
+        self.compare = compare
+
+    def test_white_on_dark_teal_lifts_fill_to_white_and_text_to_black(self):
+        # #074F69 luma is ~60; white text is 255; a 2pt black border is 0.
+        g = np.full((24, 60), 60, dtype=np.uint8)
+        g[0:2, :] = 0
+        g[8:16, 15:45] = 255
+        inv = self.compare.invert_dark_fill(Image.fromarray(g))
+        self.assertIsNotNone(inv)
+        arr = np.asarray(inv)
+        self.assertEqual(int(arr[5, 5]), 255)
+        self.assertEqual(int(arr[0, 5]), 255)
+        self.assertEqual(int(arr[10, 20]), 0)
+        # blank_rules must preserve the inverted glyph strokes.
+        blanked = np.asarray(self.compare.blank_rules(inv))
+        self.assertTrue((blanked[8:16, 15:45] == 0).all())
+
+    def test_light_background_is_not_inverted(self):
+        g = np.full((24, 60), 255, dtype=np.uint8)
+        g[8:16, 15:45] = 0
+        self.assertIsNone(self.compare.invert_dark_fill(Image.fromarray(g)))
+
+    def test_solid_dark_crop_without_light_text_is_not_inverted(self):
+        g = np.full((24, 60), 20, dtype=np.uint8)
+        self.assertIsNone(self.compare.invert_dark_fill(Image.fromarray(g)))
+
+    def test_rescue_unread_falls_back_to_inverted_dark_fill(self):
+        from unittest import mock
+
+        import compare_ocr
+
+        ref = np.full((30, 80), 60, dtype=np.uint8)
+        ref[8:18, 12:60] = 255
+        ours = ref.copy()
+
+        def fake_ocr(grey):
+            arr = np.asarray(grey)
+            # Only the inverted, normalized crop (white background, black text) reads cleanly.
+            if arr[2, 2] >= 245 and arr[12, 30] <= 10:
+                return "actions"
+            return ""
+
+        with mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr):
+            res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
+        self.assertEqual(res, "actions")
+
+    def test_rescue_unread_prefers_normal_crop_before_inverting(self):
+        from unittest import mock
+
+        import compare_ocr
+
+        ref = np.full((30, 80), 60, dtype=np.uint8)
+        ref[8:18, 12:60] = 255
+        ours = ref.copy()
+        calls = []
+
+        def fake_ocr(grey):
+            calls.append(int(np.asarray(grey)[2, 2]))
+            return "actions"
+
+        with mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr):
+            res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
+        self.assertEqual(res, "actions")
+        self.assertEqual(len(calls), 2)
+
+    def test_rescue_unread_requires_both_sides_dark_filled(self):
+        from unittest import mock
+
+        import compare_ocr
+
+        ref = np.full((30, 80), 60, dtype=np.uint8)
+        ref[8:18, 12:60] = 255
+        ours = np.full((30, 80), 255, dtype=np.uint8)
+
+        with mock.patch.object(compare_ocr, "ocr_crop_text", return_value=""):
+            res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
+        self.assertIsNone(res)
+
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class UnionWordsTest(unittest.TestCase):
     """union_words (tools/render-lab/compare.py): a second OCR scale may
     only add reads, never take them."""
@@ -201,6 +288,69 @@ class MagnifierFallbackTest(unittest.TestCase):
         _, _, lost = self.compare.match_words(ref, ours, reread=lambda b: "x" if b[0] in (1, 2) else None)
         self.assertEqual(lost, 0)
 
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class LineRescueTest(unittest.TestCase):
+    """A word both the page-wide pass and the magnifier's single-word read
+    miss gets one more read as a line at a larger scale (#2759:
+    tables/paginated's light "5" read as "s"). It only adds a match when
+    both renderings agree, so no budget moves."""
+
+    def setUp(self):
+        import compare
+        import compare_ocr
+
+        self.compare = compare
+        self.ocr = compare_ocr
+
+    def crops(self):
+        # The same crop on both sides, distinguishable to the fake readers.
+        ref = np.full((18, 45), 255, dtype=np.uint8)
+        ours = np.full((18, 45), 250, dtype=np.uint8)
+        return ref, ours
+
+    @staticmethod
+    def side(ref_text, ours_text):
+        def read(grey):
+            return ref_text if int(np.asarray(grey)[0, 0]) == 255 else ours_text
+
+        return read
+
+    def test_a_line_read_rescues_a_word_the_single_word_read_misreads(self):
+        from unittest import mock
+
+        ref, ours = self.crops()
+        with mock.patch.object(self.ocr, "ocr_crop_text", side_effect=self.side("r57c2", "rs7c2")), mock.patch.object(
+            self.ocr, "ocr_line_text", side_effect=self.side("r57c2", "r57c2")
+        ):
+            self.assertEqual(self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (0, 0, 10, 8)), "r57c2")
+
+    def test_a_line_read_still_needs_both_sides_to_agree(self):
+        from unittest import mock
+
+        ref, ours = self.crops()
+        with mock.patch.object(self.ocr, "ocr_crop_text", return_value=""), mock.patch.object(
+            self.ocr, "ocr_line_text", side_effect=self.side("r57c2", "rs7c2")
+        ):
+            self.assertIsNone(self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (0, 0, 10, 8)))
+
+    def test_a_single_word_agreement_skips_the_line_read(self):
+        from unittest import mock
+
+        ref, ours = self.crops()
+        with mock.patch.object(self.ocr, "ocr_crop_text", return_value="r57c2"), mock.patch.object(
+            self.ocr, "ocr_line_text"
+        ) as line:
+            self.assertEqual(self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (0, 0, 10, 8)), "r57c2")
+        line.assert_not_called()
+
+    def test_the_line_read_is_one_line_at_four_times(self):
+        from unittest import mock
+
+        img = Image.fromarray(np.full((4, 4), 255, dtype=np.uint8))
+        with mock.patch.object(self.ocr, "_ocr_crop_text", return_value="r57c2") as read:
+            self.assertEqual(self.ocr.ocr_line_text(img), "r57c2")
+        self.assertEqual(read.call_args.args[1:], ("6", self.ocr.RESCUE_LINE_K))
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
@@ -506,13 +656,24 @@ class TableCellContentControlFixtureTest(unittest.TestCase):
             self.assertEqual(len(doc.tables), 1)
             table = doc.tables[0]
             self.assertEqual(len(table.rows), 3)
-            self.assertEqual(table.cell(0, 0).paragraphs[0].text, "Date of activity")
-            self.assertEqual(table.cell(1, 0).paragraphs[0].text, "General Licence")
-            self.assertEqual(table.cell(2, 0).paragraphs[0].text, "Description of activity")
+            # python-docx's grid lookup skips sdt-wrapped cells, so read the
+            # first direct cell of each row.
+            firsts = [row._tr.tc_lst[0].xpath("string(.)") for row in table.rows]
+            self.assertEqual(firsts, ["Date of activity", "General Licence", "Description of activity"])
 
             # Check raw XML in the file for w:sdt containing w:tc
             with zipfile.ZipFile(Path(tmp_path) / entry["file"]) as z:
                 xml = z.read("word/document.xml").decode("utf-8")
+                import re
+                # A real two-column grid, as in the real document: with one
+                # gridCol LibreOffice drops the sdt-wrapped cells' text.
+                grid = re.findall(r'<w:gridCol w:w="(\d+)"', xml)
+                self.assertEqual(grid, ["2990", "5885"])
+                rows = re.findall(r"<w:tr[ >].*?</w:tr>", xml, re.S)
+                self.assertEqual(len(rows), 3)
+                for row in rows:
+                    self.assertEqual(len(re.findall(r"<w:tc>", row)), 2, row)
+                    self.assertEqual(re.findall(r'<w:tcW w:w="(\d+)"', row), ["2990", "5885"])
                 self.assertIn("<w:sdt>", xml)
                 self.assertIn("<w:sdtContent>", xml)
                 self.assertIn("Click or tap to enter a date.", xml)
@@ -1062,13 +1223,17 @@ if __name__ == "__main__":
 class StitchSheetStripsTest(unittest.TestCase):
     """A sheet wider than the paper prints in column strips (#1343)."""
 
-    def pages(self, tmp, heights, widths):
+    def pages(self, tmp, heights, widths, tops=None, lefts=None, footer=None):
         import compare
 
         paths = []
         for i, (h, w) in enumerate(zip(heights, widths), 1):
+            top = tops[i - 1] if tops else 20
+            left = lefts[i - 1] if lefts else 20
             img = Image.new("RGB", (400, 500), (255, 255, 255))
-            img.paste((0, 0, 0), (20, 20, 20 + w, 20 + h))
+            img.paste((0, 0, 0), (left, top, left + w, top + h))
+            if footer:
+                img.paste((0, 0, 0), footer)
             path = os.path.join(tmp, f"lo-{i}.png")
             img.save(path)
             paths.append(path)
@@ -1083,6 +1248,110 @@ class StitchSheetStripsTest(unittest.TestCase):
             out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
             self.assertIsNotNone(out)
             self.assertEqual(Image.open(out).size, (50 + 80 + 60 + 16, 300))
+
+    def test_a_narrow_first_strip_sets_the_canvas_size(self):
+        """The #2724 geometry: column A alone is far narrower than the strips after it."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(tmp, [350, 120, 300, 100, 330, 110], [30, 30, 300, 300, 120, 120])
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
+            self.assertIsNotNone(out)
+            self.assertEqual(Image.open(out).size, (30 + 300 + 120 + 16, 350))
+
+    def test_strips_keep_their_place_down_the_page(self):
+        """The #2724 header: column A's merged "SIC07 4-digit" is drawn on the
+        sheet's second row, so its first page's ink starts one row lower than
+        the strips whose first row has text. Cropping each strip to its own
+        ink pulled A up a row against C-F (2.9 - 4.2 beside 1062, not 1041).
+        Every page has the same margins, so rows must stay level."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(tmp, [300, 100, 300, 100], [30, 30, 100, 100], tops=[40, 40, 20, 20])
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
+            self.assertIsNotNone(out)
+            img = Image.open(out).convert("L")
+            self.assertEqual(img.size, (30 + 100 + 8, 320))
+            # Strip A starts 20 px down, strip B at the top.
+            self.assertEqual(img.getpixel((10, 5)), 255)
+            self.assertEqual(img.getpixel((10, 25)), 0)
+            self.assertEqual(img.getpixel((30 + 8 + 10, 5)), 0)
+
+    def test_strips_keep_their_place_across_the_page(self):
+        """The #2724 right-aligned columns: C-F begin 7 px inside their cell,
+        so their first page's ink starts further right than column A's.
+        Cropping each strip to its own ink dropped that margin and pulled
+        the columns left against A. Every page has the same margins, so
+        columns must stay level, mirroring the row test above."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(
+                tmp, [300, 100, 300, 100], [30, 30, 100, 100], lefts=[20, 20, 27, 27]
+            )
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
+            self.assertIsNotNone(out)
+            img = Image.open(out).convert("L")
+            # Strip B keeps its 7 px left margin: 100 px of ink plus 7 of sheet.
+            self.assertEqual(img.size, (30 + 107 + 8, 300))
+            # Strip A starts at the left edge; strip B starts after the gap
+            # with 7 px of white before its ink.
+            second = 30 + 8
+            self.assertEqual(img.getpixel((10, 10)), 0)
+            self.assertEqual(img.getpixel((second + 2, 10)), 255)
+            self.assertEqual(img.getpixel((second + 10, 10)), 0)
+
+    def test_a_strip_is_as_wide_as_its_widest_page(self):
+        """Column B's first page ends at its longest text; a later page of the
+        strip holds longer text, and the column is as wide as that (#2724)."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(tmp, [300, 100, 300, 100], [30, 30, 200, 260])
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"))
+            self.assertIsNotNone(out)
+            self.assertEqual(Image.open(out).size, (30 + 260 + 8, 300))
+
+    def test_strips_are_as_wide_as_our_columns(self):
+        """The #2724 shift: column B's page is cut at its ink (616 px of a
+        639 px column), so strips set 8 px apart put C-F 10 px left of ours.
+        Given our column edges each strip is as wide as its columns, edge to
+        edge."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(tmp, [300, 100, 300, 100, 300, 100], [93, 93, 160, 160, 120, 120])
+            out = compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png"), [96, 260, 400])
+            self.assertIsNotNone(out)
+            img = Image.open(out).convert("L")
+            self.assertEqual(img.size, (260 + 120, 300))
+            # The third strip starts where our column C does.
+            self.assertEqual(img.getpixel((260 + 5, 10)), 0)
+            self.assertEqual(img.getpixel((260 - 2, 10)), 255)
+
+    def test_our_column_edges_come_from_the_header_band(self):
+        import compare
+
+        img = Image.new("RGB", (200, 60), (243, 243, 243))
+        img.paste((255, 255, 255), (40, 20, 200, 60))
+        for x in (90, 150):
+            img.paste((236, 236, 236), (x - 1, 0, x + 1, 20))
+        self.assertEqual(compare.our_column_edges(img), [50, 110])
+
+    def test_shared_footer_ink_leaves_the_sheet_alone(self):
+        """A footer the document defines prints on every page alike (#2724).
+        It runs every page's ink down to the footer, so no page is shorter
+        than the first and the strips are not recognised. The widest-ink
+        lookup above therefore only runs on footerless sheets, where the
+        widest ink on any page of a strip is the sheet's own."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            compare, paths = self.pages(
+                tmp, [300, 100, 300, 100], [30, 30, 100, 100], footer=(150, 450, 250, 460)
+            )
+            self.assertIsNone(compare.stitch_sheet_strips(paths, os.path.join(tmp, "lo-strips.png")))
 
     def test_a_single_strip_is_left_alone(self):
         import tempfile

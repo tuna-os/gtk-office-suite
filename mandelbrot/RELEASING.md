@@ -39,7 +39,12 @@ Then, for tag runs only, the `github-release` job writes the GitHub Release for 
   `mandelbrot/build-aux/release-notes.py`, followed by install instructions;
 * the notes list, per architecture, the `<tag>-<arch>` image and its immutable digest
   (`ghcr.io/tuna-os/mandelbrot@sha256:…`), read back from GHCR with `skopeo inspect`;
-* releases whose metainfo `type` is not `stable` are marked as pre-releases.
+* releases whose metainfo `type` is not `stable` are marked as pre-releases;
+* it is never this repository's `releases/latest`, which FlatPark's resolvers for Letters, Tables
+  and Decks read: the reusable workflow creates the release as latest, so the job's last step,
+  `tools/release/keep_suite_latest.sh`, moves `latest` back to the newest `v*` release, also
+  after a failed publish. Mandelbrot's FlatPark resolver picks the newest `mandelbrot-v*` release
+  instead.
 
 A manual dispatch builds both architectures. It pushes to GHCR only when it runs on a tag with
 `publish` ticked (see Recovery); a dispatch from a branch, such as `main`, never pushes, even with
@@ -57,8 +62,9 @@ Mandelbrot journeys yet.
 * Check that `main` is green in the suite's
   [Mandelbrot workflow](https://github.com/tuna-os/gtk-office-suite/actions/workflows/mandelbrot.yml):
   the MatrixRTC engine's Clippy and tests (the `matrixrtc/` suite ported from matrix-js-sdk,
-  including the Element Call scenarios) and the Flatpak build. A build-only manual run of
-  `publish-mandelbrot.yml` (with `publish` off) checks the release build of both architectures.
+  including the Element Call scenarios) and the Flatpak build. A read-only manual run of
+  `mandelbrot.yml` checks the Flatpak build of both architectures; `publish-mandelbrot.yml` runs
+  only on `mandelbrot-v*` tags.
 * For releases that change calling, also run the live-stack MatrixRTC harness locally as
   described in `tests/e2e/README.md`. Its workflow was not imported into the suite; its state was
   tracked in [tuna-os/mandelbrot#66](https://github.com/tuna-os/mandelbrot/issues/66). Record in
@@ -87,7 +93,14 @@ Mandelbrot journeys yet.
 3. Commit these version-bump changes and get them merged to the suite's `main` through a pull
    request.
 
-4. Tag the merge commit and push the tag:
+4. Nothing to tag: the suite's `.github/workflows/app-autorelease.yml` does it. Every day at
+   09:17 UTC it checks whether `mandelbrot/Cargo.toml` on `main` names a version newer than the
+   last `mandelbrot-v*` tag. If so, and the Mandelbrot workflow's push run passed at the newest
+   commit that changed what it tests, it tags `main`'s head `mandelbrot-vMAJOR.MINOR.PATCH` and
+   dispatches `publish-mandelbrot.yml` on the tag (`tools/release/app_release.py`). A version
+   with no metainfo `<release>` entry fails that run and is not tagged.
+
+   To release before the next run, tag the merge commit by hand and push the tag:
 
    ```sh
    git tag mandelbrot-vMAJOR.MINOR.PATCH
@@ -95,7 +108,9 @@ Mandelbrot journeys yet.
    ```
 
    The tag must start with `mandelbrot-v`: that is what `publish-mandelbrot.yml` triggers on. A
-   plain `v*` tag would release the office apps instead.
+   plain `v*` tag would release the office apps instead. The automation leaves Mandelbrot alone
+   until its first `mandelbrot-v*` tag, which is pushed by hand once `ghcr.io/tuna-os/mandelbrot`
+   grants this repository write access.
 
 5. Watch the **Publish Mandelbrot** run for the tag. When it finishes, the suite's
    [Releases page](https://github.com/tuna-os/gtk-office-suite/releases) shows the new release
@@ -131,8 +146,9 @@ Mandelbrot journeys yet.
   tag and publishes it as `latest`, which rolls users back.
 
 * **A release is broken and users must go back**: publishing is what moves `latest`, so roll back
-  by publishing a known-good build — run **Actions → Publish Mandelbrot → Run workflow** on the
-  last good tag, with `publish` ticked. That rebuilds the tag and points `latest` at it. Then
+  by publishing a known-good build — re-run the original tag-push run of **Publish Mandelbrot**
+  for the last good tag (**Actions →** that run **→ Re-run all jobs**). That rebuilds the tag and
+  points `latest` at it. Then
   mark the broken GitHub Release as a pre-release (or delete it) and fix forward with a new tag.
   Never move or re-push an existing tag.
 
