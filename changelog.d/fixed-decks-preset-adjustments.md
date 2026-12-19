@@ -1,0 +1,1 @@
+- Decks draws a preset shape at the adjustments its file gives it (a block arc's ends, a chevron's point), as PowerPoint and Impress do, rather than at the preset's defaults, and keeps them when the deck is saved. The HR policies deck's list draws its thin connecting arc through its circles, not a thick half ring beside them.

@@ -92,6 +92,7 @@ impl RunProps {
             bold: self.b.unwrap_or(false),
             italic: self.i.unwrap_or(false),
             underline: self.u.unwrap_or(false),
+            no_underline: self.u == Some(false),
             strikethrough: self.strike.unwrap_or(false),
             // Hundredths of a point to half-points, rounded: dividing
             // whole numbers dropped up to half a point, so a 19.84 pt run
@@ -1033,5 +1034,56 @@ mod tests {
         assert_eq!(got[0].paras[0].space_before, Spacing::Units(12.0));
         // 342900 EMU on the wide slide is 0.375 * 0.75 in = 27 units.
         assert!((got[0].paras[0].margin_left - 27.0).abs() < 1e-9);
+    }
+
+    /// The slide-2 caption boxes of the overpayment dashboard (#1407), as
+    /// `decks/small-caption-text` rebuilds them: small fractional type,
+    /// tenth-of-a-point space before, three centred columns, a hanging
+    /// bullet with no `a:buFont`.
+    #[test]
+    fn small_caption_boxes_keep_their_size_spacing_columns_insets_and_bullet() {
+        let body = r#"<a:p><a:pPr marL="100556" indent="-93622"><a:spcBef><a:spcPts val="60"/></a:spcBef><a:buChar char="•"/></a:pPr><a:r><a:rPr sz="656"/><a:t>x</a:t></a:r></a:p>"#;
+        let shape = sp("", body).replace(
+            "<a:bodyPr/>",
+            r#"<a:bodyPr lIns="49932" rIns="49932" tIns="24966" bIns="24966" numCol="3" anchor="ctr"/>"#,
+        );
+        let got = resolve(&shape);
+        let t = &got[0];
+        assert_eq!(t.columns.map(|c| c.count), Some(3));
+        assert_eq!(t.anchor, Anchor::Middle);
+        let i = t.insets.expect("stated insets differ from the defaults");
+        let (x, y) = (49932.0 / 9525.0, 24966.0 / 9525.0);
+        assert!(
+            (i.left - x).abs() < 1e-9 && (i.right - x).abs() < 1e-9,
+            "{i:?}"
+        );
+        assert!(
+            (i.top - y).abs() < 1e-9 && (i.bottom - y).abs() < 1e-9,
+            "{i:?}"
+        );
+        // 6.56 pt is 6.5 pt to the half point: not 6 and not 7.
+        assert_eq!(t.runs[0].style().font_size_hp, Some(13));
+        let p = &t.paras[0];
+        // 0.6 pt at 96 dpi is 0.8 units, scaled as the 15 pt case is.
+        assert!(
+            matches!(p.space_before, Spacing::Units(u) if (u - 0.8).abs() < 1e-9),
+            "{:?}",
+            p.space_before
+        );
+        assert_eq!(p.bullet, Bullet::Char("•".into()));
+        assert!(
+            (p.margin_left - 100556.0 / 9525.0).abs() < 1e-9,
+            "{}",
+            p.margin_left
+        );
+        assert!((p.indent + 93622.0 / 9525.0).abs() < 1e-9, "{}", p.indent);
+
+        // A zero left inset is kept, the rest at their defaults.
+        let zero = sp("", "<a:p><a:r><a:t>t</a:t></a:r></a:p>")
+            .replace("<a:bodyPr/>", r#"<a:bodyPr lIns="0"/>"#);
+        let i = resolve(&zero)[0]
+            .insets
+            .expect("a zero inset is not the default");
+        assert_eq!((i.left, i.top, i.right, i.bottom), (0.0, 4.8, 9.6, 4.8));
     }
 }

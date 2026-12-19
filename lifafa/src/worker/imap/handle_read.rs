@@ -47,6 +47,7 @@ impl<E: Emit> ImapWorker<E> {
         // index); the background backfill indexes the rest of the folder.
         // Reads retry once across a reconnect, so an idle-dropped session
         // recovers transparently instead of surfacing an EOF.
+        let mark = crate::desktop::memory_report::begin_cycle();
         let result = interrupt_read_for_reader(
             load_messages_retry(
                 self.account_id,
@@ -61,6 +62,7 @@ impl<E: Emit> ImapWorker<E> {
             &mut self.backlog,
         )
         .await;
+        crate::desktop::memory_report::end_cycle(mark, "imap", &path);
         let Some(result) = result else {
             tracing::debug!("folder sync yielded to the reader: {path}");
             self.backlog.push_back(if background {

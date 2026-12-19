@@ -1,0 +1,1 @@
+- Decks no longer counts a box's last paragraph's space after as part of its text, as Impress doesn't. A shrunk box fits its type as Impress does (the ethical review deck's stakeholder list draws at 19 pt, not 18), and text anchored to a box's middle or foot sits where Impress puts it.

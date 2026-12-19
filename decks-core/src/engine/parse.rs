@@ -110,6 +110,9 @@ struct PendingShape {
     /// only the resolved style applies.
     run_scheme_mod: Vec<bool>,
     cur_scheme_mod: bool,
+    /// The run being read took the theme's hyperlink colour for its link,
+    /// not a colour of its own.
+    cur_link_hued: bool,
 }
 
 impl PendingShape {
@@ -250,12 +253,23 @@ fn note_scheme_run_colour(style: &mut RunStyle, e: &quick_xml::events::BytesStar
 
 /// Link a run to the `a:hlinkClick` `e` and give it the theme's
 /// hyperlink colour unless it names its own (`a:srgbClr` or
-/// `a:schemeClr`), as Impress does.
-fn apply_run_link(style: &mut RunStyle, e: &quick_xml::events::BytesStart, rels: &std::collections::HashMap<String, String>, theme: &Theme) {
+/// `a:schemeClr`), as Impress does. Whether it gave that colour.
+fn apply_run_link(style: &mut RunStyle, e: &quick_xml::events::BytesStart, rels: &std::collections::HashMap<String, String>, theme: &Theme) -> bool {
     style.link = run_link(e, rels);
-    if style.link.is_some() && style.color.is_none() {
+    let hued = style.link.is_some() && style.color.is_none();
+    if hued {
         style.color = theme.slot("hlink").map(|c| c.to_hex().to_lowercase());
     }
+    hued
+}
+
+/// An Office 2019 hyperlink colour (`ahyp:hlinkClr`, in the link's
+/// `a:extLst`) of `val="tx"`: the link keeps its text's colour, not the
+/// theme's hyperlink colour, as PowerPoint and Impress draw it. A white
+/// link on the ethical-review deck's dark closing slide was drawn in the
+/// theme's dark blue, all but unreadable.
+fn link_keeps_text_colour(e: &quick_xml::events::BytesStart) -> bool {
+    e.local_name().as_ref() == "hlinkClr" && e.attributes().filter_map(|a| a.ok()).any(|a| a.key.as_ref() == "val" && a.value.as_ref() == "tx")
 }
 
 /// The placeholders of a slide layout and of the master it belongs to, for
@@ -564,6 +578,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     run_refs: Vec::new(),
                                     run_scheme_mod: Vec::new(),
                                     cur_scheme_mod: false,
+                                    cur_link_hued: false,
                                 });
                             }
                             "p:pic" => {
@@ -693,6 +708,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.cur_style = parse_run_style(e);
                                     shape.cur_scheme_mod = false;
+                                    shape.cur_link_hued = false;
                                     shape.note_break_look();
                                 }
                                 in_rpr = true;
@@ -705,13 +721,19 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             }
                             "a:hlinkClick" if in_rpr => {
                                 if let Some(shape) = current_shape.as_mut() {
-                                    apply_run_link(&mut shape.cur_style, e, &slide_link_rels, &slide_theme);
+                                    shape.cur_link_hued = apply_run_link(&mut shape.cur_style, e, &slide_link_rels, &slide_theme);
                                 }
                             }
                             _ => {}
                         }
                     }
                     Ok(Event::Empty(ref e)) => {
+                        if in_rpr && link_keeps_text_colour(e) {
+                            if let Some(shape) = current_shape.as_mut().filter(|s| s.cur_link_hued) {
+                                shape.cur_style.color = None;
+                                shape.cur_link_hued = false;
+                            }
+                        }
                         let name = e.name();
                         match name.as_ref() {
                             "a:chOff" | "a:chExt" if in_grp_pr => {
@@ -741,6 +763,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.cur_style = parse_run_style(e);
                                     shape.cur_scheme_mod = false;
+                                    shape.cur_link_hued = false;
                                     shape.note_break_look();
                                 }
                             }
@@ -751,7 +774,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             }
                             "a:hlinkClick" if in_rpr => {
                                 if let Some(shape) = current_shape.as_mut() {
-                                    apply_run_link(&mut shape.cur_style, e, &slide_link_rels, &slide_theme);
+                                    shape.cur_link_hued = apply_run_link(&mut shape.cur_style, e, &slide_link_rels, &slide_theme);
                                 }
                             }
                             "a:srgbClr" if in_rpr || (in_bg && !in_bg_blip) => {
@@ -975,7 +998,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                         ShapeKind::Freeform(paths)
                                     }
                                     None => {
-                                        let mut kind = ShapeKind::from_prst(&prst.unwrap_or_else(|| "rect".to_string()));
+                                        let mut kind = ShapeKind::adjusted(&prst.unwrap_or_else(|| "rect".to_string()), paint.adjust.clone());
                                         if let (ShapeKind::RoundRect { radius }, Some(adj)) = (&mut kind, paint.round_adj) {
                                             *radius = adj.clamp(0.0, 0.5);
                                         }

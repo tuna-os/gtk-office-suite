@@ -394,7 +394,7 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
     r_pr.push_attribute(("sz", sz.to_string().as_str()));
     if style.bold { r_pr.push_attribute(("b", "1")); } else if style.regular { r_pr.push_attribute(("b", "0")); }
     if style.italic { r_pr.push_attribute(("i", "1")); }
-    if style.underline { r_pr.push_attribute(("u", "sng")); }
+    if style.underline { r_pr.push_attribute(("u", "sng")); } else if style.no_underline { r_pr.push_attribute(("u", "none")); }
     if style.strikethrough { r_pr.push_attribute(("strike", "sngStrike")); }
     if style.caps { r_pr.push_attribute(("cap", "all")); } else if style.small_caps { r_pr.push_attribute(("cap", "small")); }
     // Character spacing, back onto the file's slide as the size is.
@@ -682,6 +682,14 @@ fn write_geometry_and_paint<W: std::io::Write>(
             gd.push_attribute(("fmla", format!("val {}", (radius * 100_000.0).round() as i64).as_str()));
             writer.write_event(Event::Empty(gd))?;
         }
+        if let ShapeKind::Adjusted { adjust, .. } = kind {
+            for (name, value) in adjust {
+                let mut gd = BytesStart::new("a:gd");
+                gd.push_attribute(("name", name.as_str()));
+                gd.push_attribute(("fmla", format!("val {}", value.round() as i64).as_str()));
+                writer.write_event(Event::Empty(gd))?;
+            }
+        }
         writer.write_event(Event::End(BytesEnd::new("a:avLst")))?;
         writer.write_event(Event::End(BytesEnd::new("a:prstGeom")))?;
     }
@@ -913,7 +921,10 @@ fn write_table<W: std::io::Write>(
     writer.write_event(Event::End(BytesEnd::new("a:tableStyleId")))?;
     writer.write_event(Event::End(BytesEnd::new("a:tblPr")))?;
 
-    let (cols, rows) = table.fitted(at.w, at.h);
+    // The rows at their stated heights, as they are drawn, not stretched
+    // to a taller frame.
+    let (cols, _) = table.fitted(at.w, at.h);
+    let rows = table.stated_rows(at.w, at.h);
     writer.write_event(Event::Start(BytesStart::new("a:tblGrid")))?;
     for w in &cols {
         let mut col = BytesStart::new("a:gridCol");

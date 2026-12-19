@@ -10,7 +10,7 @@
     "C": "amber"
   },
   "decks/real-2024-06-12-reporting-on-the-implementation-of-be": {
-    "A": "green",
+    "A": "amber",
     "B": "green",
     "C": "amber"
   },
@@ -45,7 +45,7 @@
     "C": "amber"
   },
   "decks/real-2024-2025-annual-report-on-delegated-authorities": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -100,12 +100,12 @@
     "C": "green"
   },
   "decks/real-2025-11-13-presentation-hrc-dayforce-hr-to-pay-m": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
   "decks/real-2026-01-15-presentation-pmc-vanguard-organizatio": {
-    "A": "green",
+    "A": "amber",
     "B": "green",
     "C": "amber"
   },
@@ -343,8 +343,8 @@
     "C": "amber"
   },
   "tables/real-ewco-claim-form": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-exceptional-learning-support-final-cost-form-for": {

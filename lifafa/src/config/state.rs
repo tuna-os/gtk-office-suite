@@ -87,6 +87,10 @@ pub(super) struct StateFile {
     /// restart right after the wizard, for the app icon, must not loop.
     #[serde(default)]
     wizard_completed: bool,
+    /// The one-time offer to keep running in the background for new-mail
+    /// notifications has been shown (#3041); it is never shown again.
+    #[serde(default)]
+    background_offer_shown: bool,
     /// The Flatpak runtime commit under which WebKit hung on the host's
     /// fonts and was given the runtime's own instead (#296). Kept per
     /// commit, so a runtime update gets another try with every font.
@@ -374,6 +378,15 @@ pub(crate) fn wizard_completed() -> bool {
 
 pub(crate) fn mark_wizard_completed() {
     edit_state(|s| !std::mem::replace(&mut s.wizard_completed, true));
+}
+
+/// Whether the one-time background-running offer has been shown.
+pub(crate) fn background_offer_shown() -> bool {
+    load_state().background_offer_shown
+}
+
+pub(crate) fn mark_background_offer_shown() {
+    edit_state(|s| !std::mem::replace(&mut s.background_offer_shown, true));
 }
 
 /// The runtime commit WebKit's font fallback was settled under (#296).
