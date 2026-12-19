@@ -1873,4 +1873,28 @@ mod tests {
             assert_eq!(lines_of(&placed[0]), want, "{text}");
         }
     }
+
+    /// The slide-3 titles of the #1395 pulse-check dashboard in Liberation
+    /// Sans Bold (what LibreOffice substitutes for the deck's Aptos),
+    /// measured with `soffice --convert-to pdf`: a word wider than its box
+    /// breaks inside the word ("Strength" over "s"), the rest at spaces.
+    #[test]
+    fn overlong_word_breaks_where_libreoffice_breaks_it() {
+        if !font_installed("Liberation Sans") {
+            eprintln!("skipping: Liberation Sans not installed");
+            return;
+        }
+        let emu_px = |emu: f64| emu / 9525.0;
+        for (text, width, want) in [
+            ("Strengths", 1_227_537.0, vec!["Strength", "s"]),
+            ("Areas of Improvements", 1_828_572.0, vec!["Areas of ", "Improvements"]),
+            ("Topics Employees want to learn about", 2_382_055.0, vec!["Topics Employees ", "want to learn about"]),
+        ] {
+            let style = RunStyle { font_size_hp: Some(36), font_family: Some("Liberation Sans".into()), bold: true, ..Default::default() };
+            let rs = vec![Run { text: text.into(), style }];
+            let body = TextBody { paras: vec![ParaStyle { align: ParaAlign::Center, ..Default::default() }], ..Default::default() };
+            let placed = place(&ctx(), text, &rs, &body, (0.0, 0.0, emu_px(width), 400.0), 1.0, &desc());
+            assert_eq!(lines_of(&placed[0]), want, "{text}");
+        }
+    }
 }
