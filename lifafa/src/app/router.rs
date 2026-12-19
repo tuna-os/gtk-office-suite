@@ -396,6 +396,8 @@ impl AppModel {
             | AppMsg::AccountSaved { .. }
             | AppMsg::SentFiledHere
             | AppMsg::ShowKeyringHelp { .. }
+            | AppMsg::ShowBackgroundOffer
+            | AppMsg::EnableBackgroundFromOffer
             | AppMsg::KeyringRead { .. }
             | AppMsg::ReconnectAccounts
             | AppMsg::ShowCarryOverNotice(..)
