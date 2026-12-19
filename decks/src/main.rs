@@ -7,6 +7,7 @@ mod persistence;
 mod export;
 mod export_ui;
 mod call_ui;
+mod mcp_context;
 mod file_pick;
 mod loss_ui;
 mod canvas;

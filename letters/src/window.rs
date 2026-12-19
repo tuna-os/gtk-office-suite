@@ -490,6 +490,7 @@ impl LettersWindow {
 
         // ── Send by Email (mail_ui.rs) ─────────────────────────────
         crate::mail_ui::register(app, &win, &tab_view, &suite_win.header_bar);
+        crate::mcp_context::register(app, &win, &tab_view, &suite_win.header_bar, &toast_overlay);
 
         // ── Drag and Drop file opening ────────────────────────────
         // A dropped file opens the way one from the file manager does,

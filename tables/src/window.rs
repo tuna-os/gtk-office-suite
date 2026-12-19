@@ -310,7 +310,11 @@ impl TablesWindow {
         *self.current_path.borrow_mut() = Some(std::path::PathBuf::from(path));
         // The workbook on screen is the file just read. (Recovery marks it
         // dirty again afterwards: recovered work is unsaved.)
-        self.controller.borrow_mut().mark_clean();
+        {
+            let mut c = self.controller.borrow_mut();
+            c.mark_clean();
+            c.bump_revision();
+        }
         let settings = gtk4::gio::Settings::new("org.tunaos.tables");
         suite_common::push_recent_file(&settings, path);
         (self.refresh_sel)();

@@ -26,6 +26,7 @@ impl TablesPreferences {
         }
         group.add(&row);
         page.add(&group);
+        page.add(&suite_common::mcp_context::preferences_group());
         prefs.add(&page);
         TablesPreferences { window: prefs }
     }

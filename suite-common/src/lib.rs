@@ -26,6 +26,7 @@ pub mod window_actions;
 pub mod icons;
 pub mod about;
 pub mod mail;
+pub mod mcp_context;
 pub mod shell_search;
 pub mod welcome;
 pub mod contacts;
@@ -101,8 +102,9 @@ impl SuiteApp {
         // unique application would forward the second process to the first
         // and exit. Both variables have to be set, so GTK_OFFICE_TEST_MODE
         // alone, which other test-only code already reads, changes nothing.
-        if std::env::var_os("GTK_OFFICE_TEST_MODE").is_some()
-            && std::env::var_os("GTK_OFFICE_NON_UNIQUE").is_some()
+        if (std::env::var_os("GTK_OFFICE_TEST_MODE").is_some()
+            && std::env::var_os("GTK_OFFICE_NON_UNIQUE").is_some())
+            || mcp_context::cli_requested()
         {
             flags |= gio::ApplicationFlags::NON_UNIQUE;
         }
@@ -121,6 +123,7 @@ impl SuiteApp {
         register_app_actions(&app, app_id);
         register_accels_and_labels(&app);
         new_document::register_option(&app);
+        mcp_context::register_option(&app);
 
         SuiteApp { app }
     }
