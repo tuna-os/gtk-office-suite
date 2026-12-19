@@ -20,6 +20,7 @@ contacts_pane_width = 380
 about_height = 500
 split_reply_height = 240
 wizard_completed = true
+background_offer_shown = false
 web_font_fallback = "org.gnome.Platform//49"
 last_account = "a@x"
 app_icon_generation = 4
