@@ -279,7 +279,7 @@ def join_matches(ref, ours, dist, taken):
             taken.update(run)
 
 
-def match_words(ref, ours, reread=None):
+def match_words(ref, ours, reread=None, detail=None):
     """(fraction of `ref`'s words found in `ours`, median displacement in
     points, lost lines: `ref` lines of LOST_LINE_MIN_WORDS or more words
     with half or more of them not found).
@@ -297,7 +297,12 @@ def match_words(ref, ours, reread=None):
 
     `reread`, when given, is called with an unmatched reference word's box
     and returns the word both sides read there on a closer look, or None;
-    a rescued word counts as found where it stands (displacement 0)."""
+    a rescued word counts as found where it stands (displacement 0).
+
+    `detail`, when a dict, is filled with `missed_words` (the text of each
+    counted reference word not found, in reading order) and
+    `lost_line_words` (for each lost line, its words with the missed ones
+    marked), so a report can name what the lost-line count is made of."""
     if ref is None or ours is None or not ref:
         return None, None, None
     pairs = sorted(
@@ -314,6 +319,8 @@ def match_words(ref, ours, reread=None):
     join_matches(ref, ours, dist, taken)
     found, counted, disp = 0, 0, []
     per_line = {}
+    line_words = {}
+    missed = []
     for i, w in enumerate(ref):
         line, box = w[3], w[4]
         hit = i in dist
@@ -323,6 +330,9 @@ def match_words(ref, ours, reread=None):
         counted += 1
         total, hits = per_line.get(line, (0, 0))
         per_line[line] = (total + 1, hits + (hit or rescued))
+        line_words.setdefault(line, []).append((w[0], bool(hit or rescued)))
+        if not (hit or rescued):
+            missed.append(w[0])
         if hit:
             found += 1
             disp.append(dist[i])
@@ -331,6 +341,13 @@ def match_words(ref, ours, reread=None):
             disp.append(0.0)
     median = float(np.median(disp)) * PX_TO_PT if disp else None
     lost = sum(1 for total, hits in per_line.values() if total >= LOST_LINE_MIN_WORDS and 2 * hits <= total)
+    if detail is not None:
+        detail["missed_words"] = missed
+        detail["lost_line_words"] = [
+            [{"text": t, "found": f} for t, f in line_words[line]]
+            for line, (total, hits) in per_line.items()
+            if total >= LOST_LINE_MIN_WORDS and 2 * hits <= total
+        ]
     return (found / counted if counted else None), median, lost
 
 

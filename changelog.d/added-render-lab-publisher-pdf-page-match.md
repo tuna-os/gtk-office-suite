@@ -1,0 +1,1 @@
+- Render lab: `publisher_pdfs.py` now records each publisher PDF's page count and whether it matches our reference render, the first part of revision matching for Office-made reference PDFs (#1534).

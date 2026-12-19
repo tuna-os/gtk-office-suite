@@ -79,8 +79,11 @@ jobs:
           CONFLICTS: ${{ steps.sync.outputs.conflicts }}
         run: |
           set -euo pipefail
-          git checkout -B "$BRANCH"
+          # Stage first: a sync that left conflicts leaves unmerged index
+          # entries, and `git checkout -B` refuses to run over them ("needs
+          # merge"), which failed every weekly run from 2026-11-16 on.
           git add -A lifafa/
+          git checkout -B "$BRANCH"
           git commit -q -m "lifafa: merge hyprlab/hylki ${AFTER:0:12}" \
             -m "Upstream's changes from ${BEFORE:0:12} to ${AFTER:0:12}, applied by lifafa/fork/sync-upstream.sh."
           git push --force origin "$BRANCH"
