@@ -14,7 +14,10 @@ Usage: fixtures.py <out-dir>
 
 import json
 import os
+import re
+import shutil
 import sys
+import zipfile
 
 from PIL import Image, ImageDraw
 
@@ -112,6 +115,26 @@ EXPORT = {
 # sides print. No threshold or geometry changed for it.
 
 
+def strip_custom_height(path, rows):
+    """Drop customHeight="1" from the given rows of sheet1.xml in an xlsx.
+
+    openpyxl always writes customHeight when a row height is set; real
+    workbooks often carry ht without it."""
+    tmp = path + ".tmp"
+    with zipfile.ZipFile(path) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.infolist():
+            data = zin.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                xml = data.decode("utf-8")
+                for r in rows:
+                    xml = re.sub(
+                        r'(<row\b[^>]*\br="%d"[^>]*?)\s+customHeight="1"' % r,
+                        r"\1", xml)
+                data = xml.encode("utf-8")
+            zout.writestr(item, data)
+    shutil.move(tmp, path)
+
+
 def add(app, feature, path, expect):
     entry = {
         "app": app,
@@ -155,7 +178,7 @@ def tables(img=None):
         wb = Workbook()
         return wb, wb.active
 
-    def save(wb, name, expect, *, headings=True):
+    def save(wb, name, expect, *, headings=True, post=None):
         # Print headings so LibreOffice's PDF shows the same cells as our
         # grid, but not gridlines: they are view furniture, which Calc
         # prints black and screens draw faint, and a printed gridline hides
@@ -167,6 +190,8 @@ def tables(img=None):
             sheet.print_options.headings = headings
         path = os.path.join(d, f"{name}.xlsx")
         wb.save(path)
+        if post:
+            post(path)
         add("tables", name, path, expect)
 
     wb, ws = book()
@@ -212,6 +237,24 @@ def tables(img=None):
         "A red/green/blue/yellow four-quadrant picture anchored from B2 to D7, "
         "between the Worksheet picture and End labels",
     )
+
+    wb, ws = book()
+    # Reduced from real-nbs-chis-kpi-submission-template (#1337): rows with a
+    # stored ht but no customHeight attribute. Calc re-fits such single-line
+    # rows to the default height instead of honouring ht, so this guards
+    # that Tables does the same; it is not the cause of that document's delta.
+    ws.sheet_format.defaultRowHeight = 12.75
+    for col in "ABC":
+        ws.column_dimensions[col].width = 20
+    for row in range(1, 11):
+        ws.cell(row, 1, "End" if row == 10 else f"Row {row}").font = Font(size=10)
+    for row, ht in ((2, 15), (4, 20.25), (6, 14.25), (8, 30.95)):
+        ws.row_dimensions[row].height = ht
+    save(wb, "row-height-without-custom-height",
+         "Rows 2/4/6 store 15/20.25/14.25pt heights without customHeight and "
+         "are re-fitted to the 12.75pt default like any single-line row; "
+         "row 8 is a customHeight 30.95pt row; End in A10 sits below them",
+         post=lambda p: strip_custom_height(p, (2, 4, 6)))
 
     wb, ws = book()
     # Reduced from the Planning Inspectorate workbook (#1328): blank rows

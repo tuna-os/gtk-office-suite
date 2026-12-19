@@ -141,6 +141,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/table-cell-line-pitch-arial": {
+    "A": "red",
+    "B": "red"
+  },
   "decks/table-line-spacing": {
     "A": "green",
     "B": "green"
@@ -642,6 +646,10 @@
     "A": "green",
     "B": "green",
     "C": "amber"
+  },
+  "tables/row-height-without-custom-height": {
+    "A": "green",
+    "B": "green"
   },
   "tables/worksheet-image": {
     "A": "green",

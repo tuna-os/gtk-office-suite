@@ -790,6 +790,19 @@ def decks(img):
             run.font.color.rgb = RGBColor(0, 0, 0)
     save(p, "table-numeric-cells", "A 5-row table: a label column and five number columns in black regular 18pt, every number visible in its cell")
 
+    # The HR-to-Pay deck's annex tables (#1398): Arial 14pt cells that wrap
+    # to two or more lines, with no a:lnSpc of their own. LibreOffice 26.2
+    # draws their lines 16.81pt apart, 1.2 sizes, as it does for Carlito.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    grid = s.shapes.add_table(2, 2, Inches(1), Inches(1.2), Inches(4), Inches(1)).table
+    for r_ in range(2):
+        for c in range(2):
+            run = grid.cell(r_, c).text_frame.paragraphs[0].add_run()
+            run.text = f"Cell {r_ + 1}.{c + 1} wraps over three lines because its one paragraph is longer than the cell is wide"
+            run.font.size, run.font.name = Pt(14), "Arial"
+    save(p, "table-cell-line-pitch-arial", "A 2x2 table of Arial 14pt cells, one wrapping paragraph of several lines each, with no line spacing set: lines 1.2 sizes apart")
+
     # A table cell's own line spacing (#3004): one row of three cells,
     # each four 20pt paragraphs at 100%, 90% and 70%. The row grows to its
     # text, so each column's lines sit at their own pitch and the row is as
@@ -1018,6 +1031,31 @@ def decks(img):
             if size == 9:
                 r.font.name = "Arial"
     save(p, "autofit-wrapped-titles", "Both bold titles wrap at the same words as LibreOffice, the boxes' lines do not collide or merge, and every line is readable")
+
+    # Reduced from slide 3 of the real deck in #1395: three narrow bold 18pt
+    # titles whose longest word ("Strengths", "Improvements") is wider than
+    # the box, so LibreOffice breaks inside the word. Font is set to the
+    # deck's theme font, Aptos, so both renderers use the same fallback.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for x, y, w, text in (
+        (700000, 1000000, 1227537, "Strengths"),
+        (2400000, 1000000, 1828572, "Areas of Improvements"),
+        (4800000, 1000000, 2382055, "Topics Employees want to learn about"),
+    ):
+        tf = s.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(400000)).text_frame
+        tf.word_wrap = True
+        tf.auto_size = MSO_AUTO_SIZE.SHAPE_TO_FIT_TEXT
+        tf.vertical_anchor = MSO_ANCHOR.TOP
+        tf.margin_left = tf.margin_right = Emu(91440)
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.CENTER
+        r = para.add_run()
+        r.text = text
+        r.font.size = Pt(18)
+        r.font.bold = True
+        r.font.name = "Aptos"
+    save(p, "overlong-word-break", "Each title breaks where LibreOffice breaks it, including inside a word that is wider than its box; no glyph is clipped or lost; every line is readable")
 
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
