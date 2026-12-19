@@ -388,9 +388,8 @@ trait MessageContentContainer: ChildPropertyExt {
         formatted: Option<&FormattedBody>,
         body: &str,
     ) -> (Option<FormattedBody>, String) {
-        PROFILE_FALLBACK.with_borrow(|name| {
-            strip_profile_fallback_from_body(name.as_deref(), formatted, body)
-        })
+        PROFILE_FALLBACK
+            .with_borrow(|name| strip_profile_fallback_from_body(name.as_deref(), formatted, body))
     }
 
     fn build_message_content(

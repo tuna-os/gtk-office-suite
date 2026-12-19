@@ -727,7 +727,8 @@ impl Event {
     /// The name this message was sent under, when a bridge relayed it for
     /// someone on another network (`com.beeper.per_message_profile`).
     pub(crate) fn per_message_name(&self) -> Option<String> {
-        self.per_message_profile().and_then(|profile| profile.display_name)
+        self.per_message_profile()
+            .and_then(|profile| profile.display_name)
     }
 
     /// What this event adds to another one, when it is a bridge's
@@ -836,7 +837,8 @@ impl Event {
         if !self.is_from_bridge() {
             return None;
         }
-        self.with_displayed_content(PerMessageProfile::from_content).flatten()
+        self.with_displayed_content(PerMessageProfile::from_content)
+            .flatten()
     }
 
     /// Run `f` on the JSON `content` displayed for this event (after its
