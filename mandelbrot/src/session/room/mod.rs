@@ -1085,8 +1085,9 @@ mod imp {
                 self.direct_member_bridge_bot_handler.replace(Some(handler));
 
                 // Room members never load their profile on their own, so ask
-                // for the bridge bot flag of bridge senders here.
-                if self.is_bridge_sender(member.user_id()) {
+                // for the bridge bot flag of bridge senders and own-server
+                // members here. Remote profiles are never fetched.
+                if self.is_bridge_sender(member.user_id()) || self.is_own_server(member.user_id()) {
                     let member = member.clone();
                     spawn!(async move {
                         member.load_bridge_bot_flag().await;
@@ -1259,6 +1260,13 @@ mod imp {
             }
         }
 
+        /// Whether the user is on the session user's own homeserver.
+        fn is_own_server(&self, user_id: &UserId) -> bool {
+            self.session
+                .upgrade()
+                .is_some_and(|session| session.user_id().server_name() == user_id.server_name())
+        }
+
         /// Whether this is the direct chat with a bridge bot, either from a
         /// bridge the session knows or from the profile of a user that this
         /// room's bridge owns (#2580).
@@ -1272,6 +1280,7 @@ mod imp {
             let member = member.as_ref().map(|member| DirectMemberBotInfo {
                 is_known_bridge: bridges.bridge(member.user_id()).is_some(),
                 is_bridge_sender: self.is_bridge_sender(member.user_id()),
+                is_own_server: self.is_own_server(member.user_id()),
                 has_bot_profile_flag: member.upcast_ref::<User>().is_bridge_bot(),
             });
             is_bridge_bot_dm(is_management_room, member)
@@ -2484,13 +2493,17 @@ struct DirectMemberBotInfo {
     is_bridge_sender: bool,
     /// The member's profile has the `com.beeper.bridge.is_bridge_bot` field.
     has_bot_profile_flag: bool,
+    /// The member is on the session user's own homeserver.
+    is_own_server: bool,
 }
 
 /// Whether a chat is a bridge bot management chat.
 fn is_bridge_bot_dm(is_management_room: bool, member: Option<DirectMemberBotInfo>) -> bool {
     is_management_room
         || member.is_some_and(|member| {
-            member.is_known_bridge || (member.is_bridge_sender && member.has_bot_profile_flag)
+            member.is_known_bridge
+                || (member.has_bot_profile_flag
+                    && (member.is_bridge_sender || member.is_own_server))
         })
 }
 
@@ -2498,29 +2511,40 @@ fn is_bridge_bot_dm(is_management_room: bool, member: Option<DirectMemberBotInfo
 mod bridge_bot_tests {
     use super::*;
 
-    fn member(known: bool, sender: bool, flag: bool) -> Option<DirectMemberBotInfo> {
+    fn member(known: bool, sender: bool, flag: bool, own: bool) -> Option<DirectMemberBotInfo> {
         Some(DirectMemberBotInfo {
             is_known_bridge: known,
             is_bridge_sender: sender,
             has_bot_profile_flag: flag,
+            is_own_server: own,
         })
     }
 
     #[test]
     fn profile_flag_from_bridge_sender_is_a_bot_chat() {
-        assert!(is_bridge_bot_dm(false, member(false, true, true)));
+        assert!(is_bridge_bot_dm(false, member(false, true, true, false)));
     }
 
     #[test]
-    fn profile_flag_from_non_bridge_user_is_a_person() {
-        assert!(!is_bridge_bot_dm(false, member(false, false, true)));
-        assert!(!is_bridge_bot_dm(false, member(false, true, false)));
+    fn profile_flag_on_own_server_is_a_bot_chat() {
+        assert!(is_bridge_bot_dm(false, member(false, false, true, true)));
+    }
+
+    #[test]
+    fn profile_flag_from_remote_non_bridge_user_is_a_person() {
+        assert!(!is_bridge_bot_dm(false, member(false, false, true, false)));
+    }
+
+    #[test]
+    fn no_flag_is_a_person() {
+        assert!(!is_bridge_bot_dm(false, member(false, true, false, false)));
+        assert!(!is_bridge_bot_dm(false, member(false, false, false, true)));
         assert!(!is_bridge_bot_dm(false, None));
     }
 
     #[test]
     fn known_bridge_and_management_room_are_bot_chats() {
-        assert!(is_bridge_bot_dm(false, member(true, false, false)));
+        assert!(is_bridge_bot_dm(false, member(true, false, false, false)));
         assert!(is_bridge_bot_dm(true, None));
     }
 }

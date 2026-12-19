@@ -84,7 +84,7 @@ shows  session/bridges/mod.rs  refresh  .is_bridged()  # which rooms work their 
 # --- Network filters and the Bridges group of the room list (#2580). ---
 
 bridge-user  session/room/mod.rs  is_bridge_bot_chat  is_bridge_sender(  # only sorts a DM with the room's bridge bot into the Bridges group; takes nothing from the user and sends nothing
-bridge-user  session/room/mod.rs  set_direct_member  is_bridge_sender(  # only asks the homeserver for the bridge bot flag of a DM member who is one of the bridge's users; takes nothing from the user and sends nothing
+bridge-user  session/room/mod.rs  set_direct_member  is_bridge_sender(  # only asks the homeserver for the bridge bot flag of a DM member who is one of the bridge's users or on the account's own homeserver; takes nothing from the user and sends nothing
 shows  session/sidebar_data/space_item.rs  constructed  .bridge()  # keeps the rooms of one network in a network's row
 shows  session/sidebar_data/space_list.rs  constructed  .bridge()  # keeps the rooms of the selected network in the list
 shows  session/sidebar_data/space_list.rs  set_graph  .bridge()  # builds the list of networks, with their names and icons, for the filters
