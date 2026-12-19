@@ -90,12 +90,12 @@ jobs:
           path: evidence
           retention-days: 90
 
-  assemble:
+  publish:
     needs: [tests, visual, readers]
     if: always()
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      contents: write   # attach the bundle to the release
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
@@ -134,18 +134,13 @@ jobs:
           name: release-evidence
           path: evidence-${{ env.TAG }}.tar.gz
           retention-days: 90
-      - name: Record attach intent
+      - name: Attach it to the release
         if: github.event_name == 'release' || inputs.attach
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p release-evidence-intent
-          python3 - <<'PY'
-          import json, os
-          with open("release-evidence-intent/intent.json", "w", encoding="utf-8") as f:
-              json.dump({"tag": os.environ["TAG"]}, f)
-          PY
-      - uses: actions/upload-artifact@v7.0.2
-        if: github.event_name == 'release' || inputs.attach
-        with:
-          name: release-evidence-intent
-          path: release-evidence-intent/intent.json
-          retention-days: 3
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "evidence-$TAG.tar.gz" --clobber
+          else
+            echo "No release for $TAG: the bundle is the release-evidence artifact only." >> "$GITHUB_STEP_SUMMARY"
+          fi
