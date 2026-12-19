@@ -101,6 +101,12 @@ from `sheetData` and explicit row overrides. The reader now applies this
 worksheet default before row overrides. The fixture is green in Tiers A and
 B; the real Planning Inspectorate workbook stays amber.
 
+The same workbook's clipped hyperlink is reduced to
+`tables/hyperlink-overflow-unheaded` (a long underlined link in B11 with empty
+cells to its right). The reader and `Sheet::overflow_span` spilling it over
+those cells are pinned by `tables-core/tests/hyperlink_overflow.rs`. The
+fixture's remaining amber is measured by its own render-parity issue.
+
 ### Tier 1 — Core
 
 | Feature | Status | Proven by | Render |

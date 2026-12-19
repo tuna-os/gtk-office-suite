@@ -488,12 +488,29 @@ pub(super) fn apply_first_page(
     (c.load_messages(account_id, path, folder_id), complete)
 }
 
+/// [`proton_sync_folder_inner`] inside a heap-peak window for the memory report.
+pub(super) async fn proton_sync_folder(
+    account: &AccountConfig,
+    account_id: u32,
+    folder_id: u32,
+    path: &str,
+    cache: Option<&Cache>,
+    state: &mut ProtonState,
+    emit: &impl Fn(WorkerEvent),
+) -> Result<(Vec<Message>, bool), HelperError> {
+    let mark = crate::desktop::memory_report::begin_cycle();
+    let result =
+        proton_sync_folder_inner(account, account_id, folder_id, path, cache, state, emit).await;
+    crate::desktop::memory_report::end_cycle(mark, "proton", path);
+    result
+}
+
 /// List a folder's newest page and fold it into the cache, with what
 /// changed elsewhere since the last event: the folder as it now stands,
 /// and whether the page was all of it. Once this run knows an event, the
 /// listing asks from it, which also spares the id snapshot's walk of the
 /// whole folder.
-pub(super) async fn proton_sync_folder(
+pub(super) async fn proton_sync_folder_inner(
     account: &AccountConfig,
     account_id: u32,
     folder_id: u32,

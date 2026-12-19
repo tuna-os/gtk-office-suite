@@ -7,6 +7,12 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Fixed: a Tuta or Proton account could look added when it was not.**
+  Sign In only checks the password and opens a session; Save is what adds
+  the account. After a sign-in the editor said "signed in" and nothing
+  more, so closing it lost the account and its session. It now says to
+  press Save.
+
 - **Fixed: a message could leave a Tuta or Proton account without the
   signature or encryption you asked for.** OpenPGP signing and encryption
   and S/MIME signing do not work on these accounts, because the provider

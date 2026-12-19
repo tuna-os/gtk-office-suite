@@ -188,10 +188,23 @@ impl AccountsWindow {
                 widgets.form.pass_row.set_text("");
                 hide_sign_in_rows(&sign_in_rows(widgets));
                 widgets.form.test_result.set_css_classes(&["success"]);
-                widgets
-                    .form
-                    .test_result
-                    .set_label(&i18n_f("✓ {provider}: signed in", &[("provider", name)]));
+                // Sign In only opens the session; Save is what keeps it.
+                // Without saying so, a new account looked added when it
+                // was not, and its session was dropped with the editor.
+                let label = if then_save {
+                    i18n_f("✓ {provider}: signed in", &[("provider", name)])
+                } else if self.editing.is_some() {
+                    i18n_f(
+                        "✓ {provider}: signed in. Press Save to keep this sign-in.",
+                        &[("provider", name)],
+                    )
+                } else {
+                    i18n_f(
+                        "✓ {provider}: signed in. Press Save to add the account.",
+                        &[("provider", name)],
+                    )
+                };
+                widgets.form.test_result.set_label(&label);
                 if then_save {
                     sender.input_sender().emit(AccountsInput::Save);
                 }

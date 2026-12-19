@@ -35,7 +35,11 @@ WINDOW = (1100, 1700)
 # ~6 px tall and OCR could not read it (decks/table B words 0.33-0.67 on
 # text drawn correctly). A landscape window shows the slide at about the
 # size Tier A renders it.
-WINDOWS = {"decks": (1760, 1100)}
+# Tables is taller: Tier A dumps the used range only as far as the window
+# shows it, and a sheet of 87 rows (bics-sectoral-consumption-estimates,
+# #2724: 1621 px of grid against ~1520 in the 1700 px window) lost its last
+# rows and their words, where Calc prints them all.
+WINDOWS = {"decks": (1760, 1100), "tables": (1100, 2000)}
 
 
 # The least space the page view leaves beside a page, each side, in Letters.
@@ -347,6 +351,14 @@ def app_argv(app, doc):
 # (#2829): scored as one continuous grid against Calc's first page it can
 # only be red, so it is compared page for page, which is what it tests.
 PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
+# #2765 first slice: tables/real-hmt-annual-report-and-accounts-core-tables-2025
+# and tables/real-insolvency-service-transactions-april-2026 were tried and
+# dropped after the CI render trial. Remove this entry if the render comment
+# shows it regressed, and widen the list only once Calc's print
+# row-height/column-split model is fixed.
+PAGED_DUMP |= {
+    "tables/real-ukhsa-government-procurement-card-gpc-transactio",
+}
 
 
 def tier_a(app, doc, dest, env, paged=False):
@@ -524,7 +536,8 @@ def main():
         dest = os.path.abspath(os.path.join(args.out, fx["app"], fx["feature"]))
         os.makedirs(dest, exist_ok=True)
         res = []
-        paged = fx["app"] + "/" + fx["feature"] in PAGED_DUMP
+        key = fx["app"] + "/" + fx["feature"]
+        paged = key in PAGED_DUMP
         if "A" in tiers:
             res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
         if "B" in tiers:

@@ -87,6 +87,13 @@ pub(crate) enum AppMsg {
         folder_id: u32,
         message_id: u32,
     },
+    /// A notification's Accept, Tentative or Decline button (#3041).
+    NotificationInvite {
+        account_id: u32,
+        folder_id: u32,
+        message_id: u32,
+        rsvp: crate::models::Rsvp,
+    },
     /// A notification's Copy Code button put the message's verification
     /// code on the clipboard: what Settings asks to happen to the message
     /// now.
@@ -1315,6 +1322,10 @@ pub(crate) enum AppMsg {
     /// Show the keyring / Secret Service setup help. `problem: true` when a save
     /// actually failed to persist; `false` for the proactive one-time tip.
     ShowKeyringHelp { problem: bool },
+    /// The one-time offer to keep running in the background (#3041).
+    ShowBackgroundOffer,
+    /// The user accepted that offer.
+    EnableBackgroundFromOffer,
     /// A worker's read of the account's password from the keyring failed,
     /// is still waiting, or answered after a wait (#573).
     KeyringRead {
