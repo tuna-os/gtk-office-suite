@@ -1,0 +1,1 @@
+- Letters: a table cell in a .docx that states a span of a million columns no longer makes a million paragraphs. One such cell in a 1,212-byte file took 1 GB to read, and a larger number ended the app. A cell now spans no further than the 63 columns a Word table can have (#2999).
