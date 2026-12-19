@@ -600,7 +600,10 @@ pub(crate) fn uncovered_networks(graph: &SpaceGraph, rooms: &[RoomNetworkInfo]) 
             }
         }
 
-        if !has_unbridged && !has_multiple && let Some(network) = space_network {
+        if !has_unbridged
+            && !has_multiple
+            && let Some(network) = space_network
+        {
             covered_by_network
                 .entry(network)
                 .or_default()

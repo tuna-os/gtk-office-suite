@@ -1081,8 +1081,7 @@ mod imp {
                             });
                         }
                     ));
-                self.direct_member_bridge_bot_handler
-                    .replace(Some(handler));
+                self.direct_member_bridge_bot_handler.replace(Some(handler));
             }
 
             self.direct_member.replace(member);
@@ -1261,7 +1260,8 @@ mod imp {
             bridges.is_management_room(self.matrix_room().room_id())
                 || self.direct_member.borrow().as_ref().is_some_and(|member| {
                     bridges.bridge(member.user_id()).is_some()
-                        || (self.is_bridge_sender(member.user_id()) && member.upcast_ref::<User>().is_bridge_bot())
+                        || (self.is_bridge_sender(member.user_id())
+                            && member.upcast_ref::<User>().is_bridge_bot())
                 })
         }
 

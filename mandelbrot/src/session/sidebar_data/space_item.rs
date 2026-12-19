@@ -213,9 +213,11 @@ mod imp {
             } else {
                 let data = AvatarData::new();
                 data.set_display_name(network_name.to_owned());
-                data.set_image(icon.map(|uri| {
-                    AvatarImage::new(session, AvatarUriSource::Room, Some(uri), None)
-                }));
+                data.set_image(
+                    icon.map(|uri| {
+                        AvatarImage::new(session, AvatarUriSource::Room, Some(uri), None)
+                    }),
+                );
                 *network_avatar = Some(data);
                 drop(network_avatar);
                 self.obj().notify_avatar_data();
