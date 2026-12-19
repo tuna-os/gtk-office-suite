@@ -136,6 +136,7 @@ jobs:
             tests/test_ci_test_list.py \
             tests/test_ci_scope.py \
             tests/test_ci_queue_metrics.py \
+            tests/test_ci_queue_metrics.py \
             tests/test_render_lab_office_render.py \
             tests/test_render_lab_rules.py \
             tests/test_render_lab_words.py \
@@ -251,6 +252,7 @@ jobs:
             tests/test_matrix_sdk_pin.py \
             tests/test_ci_test_list.py \
             tests/test_ci_scope.py \
+            tests/test_ci_queue_metrics.py \
             tests/test_ci_queue_metrics.py \
             tests/test_render_lab_office_render.py \
             tests/test_render_lab_rules.py \
