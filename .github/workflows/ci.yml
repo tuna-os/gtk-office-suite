@@ -364,10 +364,14 @@ jobs:
           # against its first parent, the base branch it merges into.
           fetch-depth: 2
 
-      # A change that cannot reach the workspace (prose nothing includes,
-      # Lifafa's or Mandelbrot's own workspace, a workflow other than this
-      # one) passes here in seconds instead of installing GTK and compiling
-      # the workspace. Not a pull request (main, a tag, a dispatch): all of it.
+      # On a pull request the workspace lanes below (clippy, nextest,
+      # doctests, collab, the ledger, the skip report) run on the tuna-os
+      # cluster instead of here: .tekton/test.yaml, reported as the check
+      # "Pipelines as Code CI / gtk-office-suite-test", with this same scope
+      # rule. The hosted runner queue held pull requests for most of an
+      # hour. On a pull request this job only scopes the Flatpak builds,
+      # which need a privileged container and so stay on GitHub. Not a pull
+      # request (main, a tag, a dispatch): all of it, here.
       - name: Which heavy lanes does the change reach?
         id: scope
         run: |
@@ -379,10 +383,9 @@ jobs:
               exit 1
             }
             git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-            python3 scripts/ci_scope.py --changed "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
-          fi
-          if grep -qx 'heavy=false' "$GITHUB_OUTPUT"; then
-            echo "Nothing this pull request changes reaches the workspace, so clippy, nextest and the Flatpak builds were not run: they would give main's result (scripts/ci_scope.py)." >> "$GITHUB_STEP_SUMMARY"
+            python3 scripts/ci_scope.py --changed "$RUNNER_TEMP/changed.txt" |
+              sed 's/^heavy=true$/heavy=false/' | tee -a "$GITHUB_OUTPUT"
+            echo "On a pull request the workspace lanes run on Pipelines-as-Code (.tekton/test.yaml, check gtk-office-suite-test); this job only scopes the Flatpak builds (scripts/ci_scope.py)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       # Xvfb because the workspace contains GTK widget tests. Without a
