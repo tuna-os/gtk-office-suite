@@ -6,8 +6,7 @@ Verifies that:
   change as expected, and fails when any of them is deliberately ignored;
 - `test_appearance.py` covers all five apps (letters, tables, decks, lifafa,
   mandelbrot) and Mandelbrot's scheme persistence;
-- Mandelbrot's GSettings schema and application code carry `style` / `dark-mode`
-  and `toggle-dark-mode` matching `suite-common`;
+- Mandelbrot takes its scheme persistence from `suite-common` (#2972);
 - Letters' page selection reads `suite_common::accent_rgb` instead of a
   hardcoded blue;
 - `.github/workflows/appearance.yml` runs the journey in CI.
@@ -98,11 +97,11 @@ class AppearanceJourneyWiring(unittest.TestCase):
 
     def test_mandelbrot_persists_scheme_like_suite_common(self):
         gschema = (ROOT / "mandelbrot" / "data" / "org.tunaos.mandelbrot.gschema.xml.in").read_text(encoding="utf-8")
-        self.assertIn('name="dark-mode"', gschema)
+        self.assertNotIn('name="dark-mode"', gschema)
         self.assertIn('name="style"', gschema)
         app_rs = (ROOT / "mandelbrot" / "src" / "application.rs").read_text(encoding="utf-8")
-        self.assertIn("apply_saved_color_scheme", app_rs)
-        self.assertIn('"toggle-dark-mode"', app_rs)
+        self.assertIn("suite_common::install_style_action", app_rs)
+        self.assertNotIn("apply_saved_color_scheme", app_rs)
 
     def test_letters_selection_uses_suite_common_accent(self):
         page_view = (ROOT / "letters" / "src" / "page_view.rs").read_text(encoding="utf-8")

@@ -496,8 +496,8 @@ class MandelbrotAppearanceJourney(AppearanceJourneyBase):
 
 
 class MandelbrotSchemePersistenceJourney(AppearanceJourneyBase):
-    """Mandelbrot persists its toggled light/dark choice across restarts like
-    suite-common (#2840)."""
+    """Mandelbrot's light/dark choice (saved as `style` by suite-common's
+    install_style_action, #2972) survives restarts (#2840)."""
 
     app_name = "mandelbrot-persistence"
     app_id = "org.tunaos.mandelbrot"
@@ -520,7 +520,6 @@ class MandelbrotSchemePersistenceJourney(AppearanceJourneyBase):
         subprocess.run(["gapplication", "action", self.app_id, "toggle-dark-mode"], check=True)
         self._wait_until(mean_luma, lambda l: l < 100.0, description="toggle-dark-mode to darken Mandelbrot")
         self.assertEqual(_gsettings_get(self.app_id, "style"), "'dark'")
-        self.assertEqual(_gsettings_get(self.app_id, "dark-mode"), "true")
 
         # Relaunch under default (light) desktop: ForceDark must survive.
         self._stop_app()
@@ -531,7 +530,6 @@ class MandelbrotSchemePersistenceJourney(AppearanceJourneyBase):
         subprocess.run(["gapplication", "action", self.app_id, "toggle-dark-mode"], check=True)
         self._wait_until(mean_luma, lambda l: l > 140.0, description="toggle-dark-mode to lighten Mandelbrot")
         self.assertEqual(_gsettings_get(self.app_id, "style"), "'light'")
-        self.assertEqual(_gsettings_get(self.app_id, "dark-mode"), "false")
 
         self._stop_app()
         _gsettings_set("org.gnome.desktop.interface", "color-scheme", "prefer-dark")

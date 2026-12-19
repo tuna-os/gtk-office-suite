@@ -183,7 +183,6 @@ mod imp {
     }
 
     impl WidgetImpl for PageView {
-
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let (w, h) = self.obj().content_size();
             let n = if orientation == gtk::Orientation::Horizontal { w } else { h };
