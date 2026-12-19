@@ -8,7 +8,19 @@
     "A": "green",
     "B": "green"
   },
+  "decks/autofit-over-columns": {
+    "A": "amber",
+    "B": "amber"
+  },
   "decks/autofit-search": {
+    "A": "green",
+    "B": "green"
+  },
+  "decks/autofit-stakeholders": {
+    "A": "amber",
+    "B": "amber"
+  },
+  "decks/autofit-wrapped-titles": {
     "A": "green",
     "B": "green"
   },
@@ -21,6 +33,10 @@
     "A": "green",
     "B": "green",
     "C": "green"
+  },
+  "decks/centered-card-text": {
+    "A": "green",
+    "B": "green"
   },
   "decks/chart-doughnut-thin-theme-colours": {
     "A": "green",
@@ -136,6 +152,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/small-caption-text": {
+    "A": "amber",
+    "B": "amber"
+  },
   "decks/table": {
     "A": "green",
     "B": "green",
@@ -146,8 +166,8 @@
     "B": "green"
   },
   "decks/table-numeric-cells": {
-    "A": "red",
-    "B": "red"
+    "A": "amber",
+    "B": "amber"
   },
   "decks/table-text-panel": {
     "A": "green",
@@ -467,6 +487,10 @@
     "B": "green",
     "C": "green"
   },
+  "tables/column-strips": {
+    "A": "amber",
+    "B": "amber"
+  },
   "tables/conditional": {
     "A": "green",
     "B": "green",
@@ -520,6 +544,10 @@
     "A": "green",
     "B": "green",
     "C": "green"
+  },
+  "tables/narrow-text-columns": {
+    "A": "green",
+    "B": "green"
   },
   "tables/number-formats": {
     "A": "green",
@@ -629,8 +657,8 @@
     "C": "green"
   },
   "tables/wrap-merged": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/wrap-text": {
