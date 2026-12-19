@@ -181,7 +181,7 @@ impl BridgeInfo {
     /// A room can carry several (state key per bridge, and the same info under
     /// both event types). The `m.bridge` events win over `uk.half-shot.bridge`;
     /// within a type, the first parseable one in `events` wins, so callers
-    /// should pass events in a stable order. Unparseable events are skipped.
+    /// should pass events in a stable order. Unparsable events are skipped.
     pub fn select<'a>(
         m_bridge: impl IntoIterator<Item = &'a serde_json::Value>,
         half_shot: impl IntoIterator<Item = &'a serde_json::Value>,
@@ -220,6 +220,64 @@ impl BridgeInfo {
     /// them, not one that is only known from room state.
     pub fn says_dm(&self, sender: Option<&UserId>, own_bridge: bool) -> bool {
         own_bridge && self.is_dm() && sender.is_some_and(|sender| self.bridge_bot == sender)
+    }
+
+    /// Whether to believe room features (`com.beeper.room_features`) when
+    /// they take away what the room's power levels give the user: changing
+    /// the name, picture or topic, and inviting, removing or banning a
+    /// member.
+    ///
+    /// Features are room state like the bridge info: whoever may send state
+    /// in a room can write both. Believed from anybody, they let a moderator
+    /// hide Kick and Ban from everybody in the room, the admins included,
+    /// who then cannot remove that moderator.
+    ///
+    /// So they count only next to bridge info that the bot it names sent
+    /// (`info_sender`), when that bot is a bridge of the user's account
+    /// (`own_bridge`, as for [`Self::says_dm`]), and only from one of that
+    /// bridge's own users (`features_sender`, see [`Self::is_bridge_user`]).
+    /// From any other bridge the power levels decide alone.
+    pub fn limits_room_powers(
+        &self,
+        info_sender: Option<&UserId>,
+        features_sender: Option<&UserId>,
+        own_bridge: bool,
+    ) -> bool {
+        own_bridge
+            && info_sender.is_some_and(|sender| self.bridge_bot == sender)
+            && features_sender.is_some_and(|sender| self.is_bridge_user(sender))
+    }
+
+    /// Picks the room features to use from a room's
+    /// `com.beeper.room_features` events, given as state key, sender and
+    /// features. Also returns who sent the event that was picked.
+    ///
+    /// A bridge keys its features by its own ID (`localhost/whatsapp`), so a
+    /// room can carry several events. Features are room state: whoever may
+    /// send state in the room can add one, under a state key of their
+    /// choice. Picked by state key alone, a member's event with a key that
+    /// sorts first replaces the bridge's in a room the bridge really
+    /// bridges.
+    ///
+    /// So an event from one of this bridge's own users
+    /// ([`Self::is_bridge_user`]) wins over an event from anybody else,
+    /// whatever its key. Among events of the same kind the lowest state key
+    /// wins, for a stable choice.
+    pub fn select_features<K: Ord, F>(
+        &self,
+        events: impl IntoIterator<Item = (K, Option<OwnedUserId>, F)>,
+    ) -> Option<(Option<OwnedUserId>, F)> {
+        events
+            .into_iter()
+            .min_by(|a, b| {
+                let from_elsewhere = |sender: &Option<OwnedUserId>| {
+                    !sender
+                        .as_deref()
+                        .is_some_and(|sender| self.is_bridge_user(sender))
+                };
+                (from_elsewhere(&a.1), &a.0).cmp(&(from_elsewhere(&b.1), &b.0))
+            })
+            .map(|(_, sender, features)| (sender, features))
     }
 }
 
@@ -319,6 +377,18 @@ pub struct FileFeatures {
     /// Maximum caption length.
     #[serde(default)]
     pub max_caption_length: Option<u32>,
+    /// Maximum width of an image or video, in pixels (`0` or absent: no
+    /// limit).
+    #[serde(default)]
+    pub max_width: Option<u32>,
+    /// Maximum height of an image or video, in pixels (`0` or absent: no
+    /// limit).
+    #[serde(default)]
+    pub max_height: Option<u32>,
+    /// Maximum duration of audio or video, in seconds (`0` or absent: no
+    /// limit).
+    #[serde(default)]
+    pub max_duration: Option<u64>,
 }
 
 impl FileFeatures {
@@ -363,6 +433,13 @@ pub struct RoomFeatures {
     /// Polls.
     #[serde(default)]
     pub poll: SupportLevel,
+    /// Maximum number of answers in a poll (`0` or absent: no limit).
+    #[serde(default)]
+    pub poll_max_options: Option<u32>,
+    /// Maximum length of a poll answer, in characters (`0` or absent: no
+    /// limit).
+    #[serde(default)]
+    pub poll_option_max_length: Option<u32>,
     /// Threads.
     #[serde(default)]
     pub thread: SupportLevel,
@@ -426,9 +503,27 @@ pub struct RoomFeatures {
     /// Which disappearing-message timers the network allows, if any.
     #[serde(default)]
     pub disappearing_timer: Option<DisappearingTimerCapability>,
+    /// Which room state the bridge can change on the network, by event type
+    /// (`m.room.name`, `m.room.topic`, `m.room.avatar`, …). Empty when the
+    /// bridge doesn't say.
+    #[serde(default)]
+    pub state: BTreeMap<String, Option<StateFeatures>>,
+    /// Which member actions the bridge can carry out on the network
+    /// (`invite`, `kick`, `ban`, `leave`, `revoke_invite`). Empty when the
+    /// bridge doesn't say.
+    #[serde(default)]
+    pub member_actions: BTreeMap<String, SupportLevel>,
     /// Fields this version doesn't model.
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
+}
+
+/// Support for changing one kind of room state (mautrix `StateFeatures`).
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct StateFeatures {
+    /// How well the network supports it.
+    #[serde(default)]
+    pub level: SupportLevel,
 }
 
 /// Whether two reaction keys are the same emoji, ignoring the emoji
@@ -1072,6 +1167,100 @@ mod tests {
             dm_counterpart(&own, &[], &members, bridge_dm, is_bridge_account),
             None
         );
+    }
+
+    #[test]
+    fn power_limits_count_only_from_the_users_own_bridge() {
+        let info: BridgeInfo = serde_json::from_value(whatsapp_dm()).unwrap();
+        let user = |id: &str| UserId::parse(id).unwrap();
+        let bot = user("@whatsappbot:example.org");
+        let ghost = user("@whatsapp_15550100:example.org");
+        let mallory = user("@mallory:elsewhere.example");
+        // The bridge of the account wrote both events: the features as the
+        // bot, or as one of its ghosts.
+        assert!(info.limits_room_powers(Some(&bot), Some(&bot), true));
+        assert!(info.limits_room_powers(Some(&bot), Some(&ghost), true));
+        // A bridge that is only known from room state.
+        assert!(!info.limits_room_powers(Some(&bot), Some(&bot), false));
+        // Someone else wrote the bridge info that names the user's bridge.
+        assert!(!info.limits_room_powers(Some(&ghost), Some(&bot), true));
+        assert!(!info.limits_room_powers(Some(&mallory), Some(&bot), true));
+        assert!(!info.limits_room_powers(None, Some(&bot), true));
+        // The bridge wrote the info, and a member of the room the features.
+        assert!(!info.limits_room_powers(Some(&bot), Some(&mallory), true));
+        assert!(!info.limits_room_powers(Some(&bot), None, true));
+    }
+
+    #[test]
+    fn the_bridges_own_features_win_over_a_members() {
+        let info: BridgeInfo = serde_json::from_value(whatsapp_dm()).unwrap();
+        let user = |id: &str| Some(UserId::parse(id).unwrap());
+        let bot = user("@whatsappbot:example.org");
+        let ghost = user("@whatsapp_15550100:example.org");
+        let mallory = user("@mallory:elsewhere.example");
+
+        // Mallory's state key sorts before the bridge's. The bridge's event
+        // is picked all the same, whether the bot or a ghost sent it.
+        for bridge_user in [&bot, &ghost] {
+            let picked = info.select_features([
+                ("!first", mallory.clone(), "mallory's"),
+                ("localhost/whatsapp", bridge_user.clone(), "the bridge's"),
+            ]);
+            assert_eq!(picked, Some((bridge_user.clone(), "the bridge's")));
+        }
+        // The order the events come in does not matter.
+        let picked = info.select_features([
+            ("localhost/whatsapp", bot.clone(), "the bridge's"),
+            ("!first", mallory.clone(), "mallory's"),
+        ]);
+        assert_eq!(picked, Some((bot.clone(), "the bridge's")));
+
+        // Among the bridge's own events, the lowest state key.
+        let picked = info.select_features([
+            ("b", bot.clone(), "second"),
+            ("a", ghost.clone(), "first"),
+            ("!", mallory.clone(), "mallory's"),
+        ]);
+        assert_eq!(picked, Some((ghost, "first")));
+
+        // With nothing from the bridge, the lowest state key among the
+        // rest, as before. An event without a sender is nobody's.
+        let picked = info.select_features([("b", mallory.clone(), "second"), ("a", None, "first")]);
+        assert_eq!(picked, Some((None, "first")));
+        let picked = info.select_features([("a", None, "nobody's"), ("b", bot.clone(), "ours")]);
+        assert_eq!(picked, Some((bot, "ours")));
+
+        let none: [(&str, Option<OwnedUserId>, &str); 0] = [];
+        assert_eq!(info.select_features(none), None);
+    }
+
+    #[test]
+    fn a_moderator_cannot_hide_kick_and_ban_from_the_room() {
+        use crate::gate::FeatureGate;
+
+        // Mallory, a moderator, wrote bridge info that names herself as the
+        // bot, and features that list one member action and leave out the
+        // rest.
+        let mallory = UserId::parse("@mallory:elsewhere.example").unwrap();
+        let info: BridgeInfo = serde_json::from_value(json!({
+            "bridgebot": mallory,
+            "protocol": { "id": "x" },
+            "channel": { "id": "x" },
+        }))
+        .unwrap();
+        let features: RoomFeatures =
+            serde_json::from_value(json!({ "member_actions": { "leave": 2 } })).unwrap();
+
+        // Taken at their word, the features hide Kick and Ban from everybody.
+        let at_their_word = Some(&features);
+        assert!(!at_their_word.can_member_action("kick"));
+        assert!(!at_their_word.can_member_action("ban"));
+        // Mallory is not a bridge of ours, so her features take nothing
+        // away, and the power levels decide.
+        let believed = info.limits_room_powers(Some(&mallory), Some(&mallory), false);
+        let limits = believed.then_some(&features);
+        assert!(limits.can_member_action("kick"));
+        assert!(limits.can_member_action("ban"));
     }
 
     #[test]

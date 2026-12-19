@@ -139,9 +139,16 @@ class TheWorkflowReportsEveryAppOnEveryPullRequest(unittest.TestCase):
     def test_every_pull_request_starts_it(self):
         on = self.wf.get("on", self.wf.get(True))
         self.assertIn("pull_request", on)
-        self.assertFalse(on["pull_request"],
-                         "a paths: filter on render-real.yml stops its checks reporting "
-                         "on pull requests outside it; decide per app in the scope step")
+        trigger = on["pull_request"] or {}
+        for key in ("paths", "paths-ignore", "branches-ignore"):
+            self.assertNotIn(key, trigger,
+                             "a paths: filter on render-real.yml stops its checks reporting "
+                             "on pull requests outside it; decide per app in the scope step")
+        # Extra activity types (ready_for_review, #2903) are fine; dropping
+        # one of the defaults would leave a push that reports nothing.
+        types = trigger.get("types")
+        if types is not None:
+            self.assertLessEqual({"opened", "synchronize", "reopened"}, set(types))
 
     def test_the_job_itself_always_runs(self):
         self.assertNotIn("if", self.job,
@@ -333,3 +340,68 @@ def test_a_baselined_document_that_was_not_fetched_fails_the_ratchet(tmp_path):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ADraftRendersNothingUnlessAskedTo(unittest.TestCase):
+    """#2903: a draft pull request takes no render out of the runner queue,
+    unless it carries the `render-ci` label. The scope steps decide it, so
+    the required checks still report. Each case runs the step's own script
+    in an empty directory: a draft stops before it touches git, and any
+    other pull request goes on to the diff, which fails here for want of a
+    merge commit."""
+
+    def scope_step(self, workflow, job, name_start):
+        with open(workflow, encoding="utf-8") as handle:
+            wf = yaml.safe_load(handle)
+        for step in wf["jobs"][job]["steps"]:
+            if step.get("name", "").startswith(name_start):
+                return step
+        self.fail(f"no {name_start!r} step in {workflow.name}")
+
+    def run_step(self, step, draft, render_ci):
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            out, summary = Path(tmp, "out"), Path(tmp, "summary")
+            out.touch()
+            summary.touch()
+            env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", GITHUB_OUTPUT=str(out),
+                       GITHUB_STEP_SUMMARY=str(summary), RUNNER_TEMP=tmp, APP="decks",
+                       DRAFT=draft, RENDER_CI=render_ci, GIT_CEILING_DIRECTORIES=tmp)
+            done = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp, env=env,
+                                  capture_output=True, text=True)
+            return done.returncode, out.read_text(), summary.read_text()
+
+    def cases(self):
+        return [
+            (self.scope_step(WORKFLOW, "lab", "Does the change reach"), "run=false"),
+            (self.scope_step(PARITY_WORKFLOW, "scope", "Which apps"), "apps=[]"),
+        ]
+
+    def test_the_steps_read_draft_and_label_from_the_event(self):
+        for step, _ in self.cases():
+            env = step.get("env", {})
+            self.assertEqual(env.get("DRAFT"), "${{ github.event.pull_request.draft }}")
+            self.assertIn("'render-ci'", env.get("RENDER_CI", ""))
+
+    def test_a_draft_renders_nothing(self):
+        for step, empty in self.cases():
+            code, out, summary = self.run_step(step, "true", "false")
+            self.assertEqual(code, 0, step["name"])
+            self.assertEqual(out.strip(), empty)
+            self.assertIn("render-ci", summary)
+
+    def test_a_labelled_draft_or_a_ready_pull_request_goes_on_to_the_diff(self):
+        for step, empty in self.cases():
+            for draft, label in (("true", "true"), ("false", "false")):
+                code, out, _ = self.run_step(step, draft, label)
+                self.assertNotEqual(code, 0, (step["name"], draft, label))
+                self.assertNotIn(empty, out)
+
+    def test_marking_a_draft_ready_starts_a_run(self):
+        for workflow in (WORKFLOW, PARITY_WORKFLOW):
+            with open(workflow, encoding="utf-8") as handle:
+                wf = yaml.safe_load(handle)
+            on = wf.get("on", wf.get(True))
+            self.assertIn("ready_for_review", on["pull_request"]["types"], workflow.name)
+            self.assertNotIn("labeled", on["pull_request"]["types"], workflow.name)

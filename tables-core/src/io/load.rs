@@ -3,7 +3,7 @@
 //
 // Split out of io.rs (issue #247).
 
-use super::props::{parse_sheet_qualified_range, read_sheet_props_from_ods_within, read_sheet_props_from_xlsx};
+use super::props::{parse_print_titles, parse_sheet_qualified_range, read_sheet_props_from_ods_within, read_sheet_props_from_xlsx};
 
 // io.rs — Spreadsheet file I/O: xlsx/ods/csv/tsv import, xlsx export.
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -693,6 +693,17 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
                     if r0 < sheet.rows && c0 < sheet.cols {
                         sheet.print_area = Some((r0, c0, r1.min(sheet.rows - 1), c1.min(sheet.cols - 1)));
                     }
+                }
+            }
+            continue;
+        }
+        // `_xlnm.Print_Titles`, the rows and columns every printed page
+        // repeats (#2922), likewise belongs to its sheet.
+        if name == "_xlnm.Print_Titles" {
+            if let Some((sheet_name, rows, cols)) = parse_print_titles(formula) {
+                if let Some(sheet) = sheets.iter_mut().find(|s| s.name == sheet_name) {
+                    sheet.print_title_rows = rows.filter(|&(r0, _)| r0 < sheet.rows).map(|(r0, r1)| (r0, r1.min(sheet.rows - 1)));
+                    sheet.print_title_cols = cols.filter(|&(c0, _)| c0 < sheet.cols).map(|(c0, c1)| (c0, c1.min(sheet.cols - 1)));
                 }
             }
             continue;
@@ -1416,6 +1427,75 @@ mod tests {
         zip.write_all(content.as_bytes()).unwrap();
         zip.finish().unwrap();
         path
+    }
+
+    /// #2724, trimmed from bics-sectoral-consumption-estimates (gov.uk): a
+    /// sheet of all-text cells ("1041", "<1", "2.9 - 4.2") under bold headings
+    /// merged down two rows and across four columns. Pins what the loader
+    /// hands the grid: the strings as Calc displayed them, kept as text, the
+    /// merges, the column widths and the fitted row heights.
+    #[test]
+    fn an_all_text_ods_with_merged_headings_loads_as_calc_shows_it() {
+        use crate::style::HAlign;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bics.ods");
+        let s = |style: &str, v: &str| format!(r#"<table:table-cell office:value-type="string" table:style-name="{style}"><text:p>{v}</text:p></table:table-cell>"#);
+        let content = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" office:version="1.4">
+<office:automatic-styles>
+<style:style style:name="ce1" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"/>
+<style:style style:name="ce2" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"><style:paragraph-properties fo:text-align="end"/><style:text-properties fo:font-weight="bold"/></style:style>
+<style:style style:name="ce3" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"><style:paragraph-properties fo:text-align="end"/></style:style>
+<style:style style:name="ce4" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-weight="bold"/></style:style>
+<style:style style:name="co1" style:family="table-column"><style:table-column-properties style:column-width="2.54cm"/></style:style>
+<style:style style:name="co2" style:family="table-column"><style:table-column-properties style:column-width="16.906875cm"/></style:style>
+<style:style style:name="co3" style:family="table-column"><style:table-column-properties style:column-width="2.27541666666667cm"/></style:style>
+<style:style style:name="co4" style:family="table-column"><style:table-column-properties style:column-width="1.905cm"/></style:style>
+<style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="15pt" style:use-optimal-row-height="true"/></style:style>
+<style:style style:name="ro2" style:family="table-row"><style:table-row-properties style:row-height="14.25pt" style:use-optimal-row-height="true"/></style:style>
+</office:automatic-styles>
+<office:body><office:spreadsheet><table:table table:name="Consumption_Estimates">
+<table:table-column table:style-name="co1"/><table:table-column table:style-name="co2"/><table:table-column table:style-name="co3"/><table:table-column table:style-name="co4" table:number-columns-repeated="3"/>
+<table:table-row table:style-name="ro1"><table:table-cell office:value-type="string" table:number-columns-spanned="1" table:number-rows-spanned="2" table:style-name="ce4"><text:p>SIC07 4-digit</text:p></table:table-cell><table:table-cell office:value-type="string" table:number-columns-spanned="1" table:number-rows-spanned="2" table:style-name="ce4"><text:p>Sector Description</text:p></table:table-cell><table:table-cell office:value-type="string" table:number-columns-spanned="4" table:number-rows-spanned="1" table:style-name="ce4"><text:p>Consumption Range (GWh)</text:p></table:table-cell><table:covered-table-cell table:number-columns-repeated="3"/></table:table-row>
+<table:table-row table:style-name="ro1"><table:covered-table-cell/><table:covered-table-cell/>{h1}{h2}{h3}{h4}</table:table-row>
+<table:table-row table:style-name="ro2">{a}{b}{c1}{c2}{c3}{c4}</table:table-row>
+<table:table-row table:style-name="ro2">{a2}{b2}{lt}{lt}{lt}{lt}</table:table-row>
+</table:table></office:spreadsheet></office:body></office:document-content>"#,
+            h1 = s("ce2", "2027-2028"), h2 = s("ce2", "2028-2029"), h3 = s("ce2", "2029-2030"), h4 = s("ce2", "2030-2031"),
+            a = s("ce1", "1041"), b = s("ce1", "Manufacture of oils and fats"),
+            c1 = s("ce3", "2.9 - 4.2"), c2 = s("ce3", "3 - 4.3"), c3 = s("ce3", "3.1 - 4.4"), c4 = s("ce3", "3.2 - 4.6"),
+            a2 = s("ce1", "1062"), b2 = s("ce1", "Manufacture of starches and starch products"), lt = s("ce3", "&lt;1"),
+        );
+        {
+            use std::io::Write;
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(b"application/vnd.oasis.opendocument.spreadsheet").unwrap();
+            zip.start_file("META-INF/manifest.xml", stored).unwrap();
+            zip.write_all(br#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#).unwrap();
+            zip.start_file("content.xml", stored).unwrap();
+            zip.write_all(content.as_bytes()).unwrap();
+            zip.finish().unwrap();
+        }
+        let (_engine, sheets) = load_ods_workbook(path.to_str().unwrap()).expect("the workbook opens");
+        let sh = &sheets[0];
+        let shown = |r: usize| (0..6).map(|c| sh.data[r][c].as_str()).collect::<Vec<_>>();
+        assert_eq!(shown(0), ["SIC07 4-digit", "Sector Description", "Consumption Range (GWh)", "", "", ""]);
+        assert_eq!(shown(1), ["", "", "2027-2028", "2028-2029", "2029-2030", "2030-2031"]);
+        assert_eq!(shown(2), ["1041", "Manufacture of oils and fats", "2.9 - 4.2", "3 - 4.3", "3.1 - 4.4", "3.2 - 4.6"]);
+        assert_eq!(shown(3)[2..], ["<1", "<1", "<1", "<1"]);
+        // "1041" is text: the cell is not a number, so it stays at the left.
+        assert!(sh.text[2][0] && sh.text[2][2], "text cells that read as numbers stay text");
+        assert_eq!(sh.styles[2][0].h_align, HAlign::General);
+        assert_eq!(sh.styles[2][2].h_align, HAlign::Right);
+        assert_eq!(sh.styles[1][2].h_align, HAlign::Right);
+        assert!(sh.styles[1][2].bold && !sh.styles[2][2].bold);
+        assert_eq!(sh.styles[0][0].h_align, HAlign::Center);
+        assert_eq!(sh.merges, vec![(0, 0, 2, 1), (0, 1, 2, 1), (0, 2, 1, 4)]);
+        assert_eq!(&sh.col_widths[..6], &[96.0, 639.0, 86.0, 72.0, 72.0, 72.0]);
+        assert_eq!(&sh.row_heights[..4], &[20.0, 20.0, 19.0, 19.0]);
     }
 
     /// Calc's hidden caches of linked workbooks aren't this workbook's

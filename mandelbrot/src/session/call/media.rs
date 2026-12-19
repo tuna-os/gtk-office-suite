@@ -288,22 +288,8 @@ async fn run(
                     let Some(event) = event else {
                         break 'outer Ok(());
                     };
-                    match event {
-                        RtcCallSessionEvent::EncryptionKeyChanged {
-                            key,
-                            key_index,
-                            rtc_backend_identity,
-                            ..
-                        } => {
-                            connection.set_participant_key(
-                                &rtc_backend_identity, key_index, key,
-                            );
-                        }
-                        RtcCallSessionEvent::JoinStateChanged(false) => {
-                            debug!("User left the call; stopping media");
-                            break 'outer Ok(());
-                        }
-                        _ => {}
+                    if handle_engine_event(&connection, event).is_break() {
+                        break 'outer Ok(());
                     }
                 }
                 event = room_events.recv() => {
@@ -326,12 +312,7 @@ async fn run(
             break 'outer Ok(());
         }
 
-        warn!(
-            "SFU disconnected; reconnecting in {} ms",
-            reconnect_backoff.as_millis()
-        );
-        tokio::time::sleep(reconnect_backoff).await;
-        reconnect_backoff = (reconnect_backoff * 2).min(Duration::from_secs(30));
+        back_off(&mut reconnect_backoff).await;
 
         // Re-fetch the SFU config (token may have changed) and reconnect.
         match connect_to_sfu(&client, &http, &service_url, &room_id, &device_id).await {
@@ -363,6 +344,40 @@ async fn run(
     }
     let _ = connection.disconnect().await;
     result
+}
+
+/// Wait out `backoff` before a reconnect, then double it, up to 30 s.
+async fn back_off(backoff: &mut Duration) {
+    warn!(
+        "SFU disconnected; reconnecting in {} ms",
+        backoff.as_millis()
+    );
+    tokio::time::sleep(*backoff).await;
+    *backoff = (*backoff * 2).min(Duration::from_secs(30));
+}
+
+/// Apply an event of the call session to the connection. Breaks when the
+/// user left the call.
+fn handle_engine_event(
+    connection: &LivekitCallConnection,
+    event: RtcCallSessionEvent,
+) -> ControlFlow<()> {
+    match event {
+        RtcCallSessionEvent::EncryptionKeyChanged {
+            key,
+            key_index,
+            rtc_backend_identity,
+            ..
+        } => {
+            connection.set_participant_key(&rtc_backend_identity, key_index, key);
+        }
+        RtcCallSessionEvent::JoinStateChanged(false) => {
+            debug!("User left the call; stopping media");
+            return ControlFlow::Break(());
+        }
+        _ => {}
+    }
+    ControlFlow::Continue(())
 }
 
 /// Apply every encryption key the session has received so far.

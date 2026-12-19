@@ -25,10 +25,10 @@ mod create_poll_dialog;
 mod outgoing_content;
 
 pub(crate) use self::composer_state::{ComposerState, MessageEventSource, RelationInfo};
-use self::outgoing_content::SendFailure;
 use self::{
     attachment_dialog::AttachmentDialog, completion::CompletionPopover,
     composer_parser::ComposerParser, create_poll_dialog::CreatePollDialog,
+    outgoing_content::SendFailure,
 };
 use super::message_row::MessageContent;
 use crate::{
@@ -782,11 +782,13 @@ mod imp {
                     };
                     let unmanaged = room
                         .direct_member()
-                        .and_then(|member| {
-                            room.session()?.bridges().bridge(member.user_id())
-                        })
+                        .and_then(|member| room.session()?.bridges().bridge(member.user_id()))
                         .is_some_and(|bridge| !bridge.is_managed());
-                    if unmanaged && imp.helped_rooms.borrow_mut().insert(room.room_id().to_owned())
+                    if unmanaged
+                        && imp
+                            .helped_rooms
+                            .borrow_mut()
+                            .insert(room.room_id().to_owned())
                     {
                         let content =
                             ruma::events::room::message::RoomMessageEventContent::text_plain(
@@ -808,7 +810,10 @@ mod imp {
                 popover,
                 move |_, row| {
                     popover.popdown();
-                    let Some(command) = commands.get(row.index() as usize) else {
+                    let Some(command) = usize::try_from(row.index())
+                        .ok()
+                        .and_then(|index| commands.get(index))
+                    else {
                         return;
                     };
                     let buffer = imp.message_entry.buffer();
@@ -1068,10 +1073,40 @@ mod imp {
                 return;
             }
 
-            if let Err(failure) =
+            // The network keeps the text but drops formatting it doesn't
+            // support; say so once the message is sent.
+            let formatted = match &content.msgtype {
+                MessageType::Text(message) => message.formatted.as_ref(),
+                MessageType::Emote(message) => message.formatted.as_ref(),
+                MessageType::Notice(message) => message.formatted.as_ref(),
+                _ => None,
+            };
+            let drops_formatting = formatted.is_some_and(|formatted| {
+                !features
+                    .as_ref()
+                    .unsupported_formatting(&formatted.body)
+                    .is_empty()
+            });
+
+            let result =
                 outgoing_content::send_message(&timeline, content, composer_state.related_to())
-                    .await
-            {
+                    .await;
+            if result.is_ok() && drops_formatting {
+                let network = room
+                    .bridge()
+                    .map(|bridge| bridge.network_name())
+                    .unwrap_or_default();
+                toast!(
+                    self.obj(),
+                    crate::gettext_f(
+                        // Translators: Do NOT translate the content between '{' and '}', this
+                        // is a variable name.
+                        "Some formatting won’t show on {network}",
+                        &[("network", &network)],
+                    )
+                );
+            }
+            if let Err(failure) = result {
                 let message = match failure {
                     SendFailure::Reply => gettext("Could not send reply"),
                     SendFailure::Edit => gettext("Could not send edit"),
@@ -1228,6 +1263,13 @@ mod imp {
 
             let obj = self.obj();
             let dialog = CreatePollDialog::new();
+            // In a bridged room, keep to what the other network accepts (#2629).
+            let features = timeline.room().bridge_features();
+            let features = features.as_ref();
+            dialog.set_limits(
+                features.poll_max_options(),
+                features.poll_option_max_length(),
+            );
             let Some(content) = dialog.response_future(&*obj).await else {
                 return;
             };
@@ -1841,6 +1883,63 @@ impl MessageToolbar {
     }
 }
 
+/// Why the bridged network would not accept a file of this width, height or
+/// duration, if it would not.
+fn media_rejection(check: mandelbrot_bridges::gate::MediaCheck, network: &str) -> Option<String> {
+    use mandelbrot_bridges::gate::MediaCheck;
+
+    match check {
+        MediaCheck::Ok
+        | MediaCheck::TooBig {
+            max_width: None,
+            max_height: None,
+        } => None,
+        MediaCheck::TooBig {
+            max_width: Some(width),
+            max_height: Some(height),
+        } => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', these are
+            // variable names.
+            "This file is too big for {network}, which accepts up to {width}×{height} pixels",
+            &[
+                ("network", network),
+                ("width", &width.to_string()),
+                ("height", &height.to_string()),
+            ],
+        )),
+        MediaCheck::TooBig {
+            max_width: Some(max),
+            max_height: None,
+        } => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', these are
+            // variable names.
+            "This file is too wide for {network}, which accepts up to {max} pixels",
+            &[("network", network), ("max", &max.to_string())],
+        )),
+        MediaCheck::TooBig {
+            max_width: None,
+            max_height: Some(max),
+        } => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', these are
+            // variable names.
+            "This file is too tall for {network}, which accepts up to {max} pixels",
+            &[("network", network), ("max", &max.to_string())],
+        )),
+        MediaCheck::TooLong { max_duration } => Some(crate::gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}', these are
+            // variable names.
+            "This file is too long for {network}, which accepts up to {duration}",
+            &[
+                ("network", network),
+                (
+                    "duration",
+                    &crate::session::CallState::format_duration(max_duration),
+                ),
+            ],
+        )),
+    }
+}
+
 /// Why the bridged network of `timeline`'s room would not accept this
 /// attachment, if it would not.
 fn bridge_file_rejection(
@@ -1849,7 +1948,7 @@ fn bridge_file_rejection(
     mime: &mime::Mime,
     info: &AttachmentInfo,
 ) -> Option<String> {
-    use mandelbrot_bridges::gate::FileCheck;
+    use mandelbrot_bridges::gate::{FileCheck, MediaSize};
 
     let room = timeline.room();
     let features = room.bridge_features()?;
@@ -1868,8 +1967,25 @@ fn bridge_file_rejection(
         .bridge()
         .map(|bridge| bridge.network_name())
         .unwrap_or_default();
+    let media = match info {
+        AttachmentInfo::Image(image) => MediaSize {
+            width: image.width.map(u64::from),
+            height: image.height.map(u64::from),
+            duration: None,
+        },
+        AttachmentInfo::Video(video) => MediaSize {
+            width: video.width.map(u64::from),
+            height: video.height.map(u64::from),
+            duration: video.duration,
+        },
+        AttachmentInfo::Audio(audio) | AttachmentInfo::Voice(audio) => MediaSize {
+            duration: audio.duration,
+            ..MediaSize::default()
+        },
+        AttachmentInfo::File(_) => MediaSize::default(),
+    };
     match Some(&features).check_file(msgtype, mime.essence_str(), size) {
-        FileCheck::Ok => None,
+        FileCheck::Ok => media_rejection(Some(&features).check_media(msgtype, media), &network),
         FileCheck::Unsupported => Some(crate::gettext_f(
             // Translators: Do NOT translate the content between '{' and '}', this is a
             // variable name.

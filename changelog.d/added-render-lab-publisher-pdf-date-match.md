@@ -1,0 +1,1 @@
+- Render lab: `publisher_pdfs.py --fixtures DIR` now records PDF and OOXML document dates and reports `date_match` / `office_date_match` as a revision hint for Office-made publisher PDFs (#1534).

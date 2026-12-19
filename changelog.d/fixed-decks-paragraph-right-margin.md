@@ -1,0 +1,1 @@
+- Decks: a paragraph's right margin (`marR`) is kept: its lines wrap short of it and a right-aligned line ends there, as in PowerPoint and Impress, and it is written back on save.

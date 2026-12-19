@@ -178,7 +178,10 @@ mod imp {
         }
 
         fn show_error(&self, message: &str) {
-            self.error_page.set_description(Some(message));
+            // A status page reads its description as markup, and the
+            // message can be the bridge's own.
+            self.error_page
+                .set_description(Some(&glib::markup_escape_text(message)));
             self.stack.set_visible_child_name("error");
         }
 

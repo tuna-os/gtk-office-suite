@@ -192,12 +192,12 @@ mod imp {
 
             let security = session.security();
             let recovery_state = security.recovery_state();
-            let initial_page =
-                match dialog_page(recovery_state, security.backup_exists_on_server()) {
-                    RecoveryDialogPage::Enable => CryptoRecoverySetupInitialPage::Enable,
-                    RecoveryDialogPage::Recover => CryptoRecoverySetupInitialPage::Recover,
-                    RecoveryDialogPage::Reset => CryptoRecoverySetupInitialPage::Reset,
-                };
+            let initial_page = match dialog_page(recovery_state, security.backup_exists_on_server())
+            {
+                RecoveryDialogPage::Enable => CryptoRecoverySetupInitialPage::Enable,
+                RecoveryDialogPage::Recover => CryptoRecoverySetupInitialPage::Recover,
+                RecoveryDialogPage::Reset => CryptoRecoverySetupInitialPage::Reset,
+            };
 
             self.update_reset();
             self.set_initial_page(initial_page);

@@ -1,0 +1,1 @@
+- Tables: a row at the default height whose cells hold one line in a font no larger than the sheet's default keeps its height, as in Calc. Arial 11 rows under a Calibri 11 default were drawn 23 px tall where Calc draws 20 (#1939).

@@ -1,0 +1,1 @@
+- Mandelbrot: in a bridged room, the New Poll dialog keeps to the other network's limits. It offers no more answers than the network allows (`poll_max_options`) and marks an answer that is longer than the network accepts (`poll_option_max_length`). Create stays off until the poll fits.
