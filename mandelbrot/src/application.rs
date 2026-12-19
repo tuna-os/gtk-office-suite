@@ -78,21 +78,6 @@ mod imp {
             self.set_up_gactions();
             self.set_up_accels();
 
-            // Hold the application in the background when enabled so the sync
-            // service and notifications stay active after the window closes or
-            // when started with `--gapplication-service`.
-            self.sync_background_hold();
-            self.settings.connect_changed(
-                Some(SETTINGS_KEY_RUN_IN_BACKGROUND),
-                clone!(
-                    #[weak(rename_to = imp)]
-                    self,
-                    move |_, _| {
-                        imp.sync_background_hold();
-                    }
-                ),
-            );
-
             // The suite's Toggle Dark Mode and the style it chose, saved in
             // our `style` setting and restored at startup (suite-common,
             // #2848). It hooks `startup`, so it is installed before it.
@@ -149,6 +134,20 @@ mod imp {
 
         fn startup(&self) {
             self.parent_startup();
+
+            // Hold the application in the background only after registration so
+            // `g_application_hold()` does not fire before `is_registered`.
+            self.sync_background_hold();
+            self.settings.connect_changed(
+                Some(SETTINGS_KEY_RUN_IN_BACKGROUND),
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, _| {
+                        imp.sync_background_hold();
+                    }
+                ),
+            );
 
             // Set icons for shell
             gtk::Window::set_default_icon_name(crate::APP_ID);
@@ -318,6 +317,7 @@ mod imp {
             ]);
 
             self.set_up_matrix_account_action();
+            self.set_up_push_notification_action();
         }
 
         /// Set up the actions that the other suite apps and the desktop file
@@ -411,8 +411,14 @@ mod imp {
                         }
                     })
                     .build(),
-                // Resolve and show a push notification for `(session_id, room_id, event_id)`
-                // using the SDK's `NotificationClient` without presenting a window.
+            ]);
+        }
+
+        /// Register `app.push-notification`, which resolves `(session_id,
+        /// room_id, event_id)` through the SDK's `NotificationClient` without
+        /// presenting a window.
+        fn set_up_push_notification_action(&self) {
+            self.obj().add_action_entries([
                 gio::ActionEntry::builder("push-notification")
                     .parameter_type(Some(&<(String, String, String)>::static_variant_type()))
                     .activate(|obj: &super::Application, _, variant| {
@@ -790,8 +796,8 @@ mod imp {
             }
         }
 
-        /// Handle an incoming push notification `(session_id, room_id, event_id)`
-        /// without opening a window.
+        /// Handle an incoming push notification `(session_id, room_id,
+        /// event_id)` without opening a window.
         async fn handle_push_notification(
             &self,
             session_id: String,
@@ -931,7 +937,7 @@ impl Application {
     /// autostart with `--gapplication-service` when `autostart` is set).
     ///
     /// Returns `Ok(true)` if permission was granted, `Ok(false)` if denied.
-    pub(crate) async fn request_background(&self, autostart: bool) -> Result<bool, String> {
+    pub(crate) async fn request_background(autostart: bool) -> Result<bool, String> {
         #[cfg(target_os = "linux")]
         {
             let reason = gettext(
@@ -941,7 +947,7 @@ impl Application {
                 let response = ashpd::desktop::background::Background::request()
                     .reason(reason.as_str())
                     .auto_start(autostart)
-                    .command(&["fractal", "--gapplication-service"])
+                    .command(["fractal", "--gapplication-service"])
                     .send()
                     .await?
                     .response()?;

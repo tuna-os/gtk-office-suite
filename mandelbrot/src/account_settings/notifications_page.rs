@@ -100,8 +100,12 @@ mod imp {
         }
 
         fn dispose(&self) {
-            if let Some(handler) = self.background_setting_handler.take() {
-                Application::default().settings().disconnect(handler);
+            if let Some((handler, app)) = self
+                .background_setting_handler
+                .take()
+                .zip(gio::Application::default().and_downcast::<Application>())
+            {
+                app.settings().disconnect(handler);
             }
         }
     }
@@ -298,7 +302,7 @@ mod imp {
             self.background_row.set_sensitive(false);
             self.set_background_loading(true);
 
-            match app.request_background(true).await {
+            match Application::request_background(true).await {
                 Ok(true) => {
                     if let Err(error) = app
                         .settings()

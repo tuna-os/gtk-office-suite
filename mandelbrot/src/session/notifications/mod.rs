@@ -24,7 +24,7 @@ mod notifications_settings;
 pub(crate) use self::notifications_settings::{
     NotificationsGlobalSetting, NotificationsRoomSetting, NotificationsSettings,
 };
-use super::{IdentityVerification, Room, Session, VerificationKey};
+use super::{IdentityVerification, Session, VerificationKey};
 use crate::{
     Application, Window, gettext_f,
     intent::SessionIntent,
@@ -344,8 +344,8 @@ impl Notifications {
         self.present_resolved_notification(session_id, resolved, icon.as_ref());
     }
 
-    /// Resolve and show a notification for an incoming push `(room_id, event_id)`
-    /// through the SDK's `NotificationClient`.
+    /// Resolve and show a notification for an incoming push `(room_id,
+    /// event_id)` through the SDK's `NotificationClient`.
     pub(crate) async fn show_push_for_event(&self, room_id: &RoomId, event_id: &EventId) {
         if !self.enabled() {
             return;
@@ -419,9 +419,10 @@ impl Notifications {
         );
 
         let room = session.room_list().get(room_id);
-        let room_display_name = room
-            .as_ref()
-            .map_or_else(|| item.room_computed_display_name, Room::display_name);
+        let room_display_name = room.as_ref().map_or_else(
+            || item.room_computed_display_name,
+            PillSourceExt::display_name,
+        );
 
         let Some(resolved) = resolve_push_notification(PushNotificationInput {
             session_id,
