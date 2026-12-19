@@ -158,6 +158,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: p2p-resolved-versions
           path: results/
           if-no-files-found: warn
@@ -838,6 +839,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: spike-c-upstream
           path: upstream.txt
           if-no-files-found: warn
@@ -893,6 +895,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: spike-c-test
           path: results/
           if-no-files-found: warn
@@ -933,6 +936,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: spike-c-measure
           path: results/
           if-no-files-found: warn
@@ -967,6 +971,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: spike-c-relay
           path: results/
           if-no-files-found: warn
@@ -1022,6 +1027,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: spike-c-flatpak
           path: results/
           if-no-files-found: warn
@@ -1796,6 +1802,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: relay-probe
           path: results/
           if-no-files-found: warn
@@ -1887,6 +1894,7 @@ jobs:
           grep -A1 -E 'name = "(iroh|iroh-relay|iroh-blobs|noq|p2panda-core|p2panda-spaces)"' Cargo.lock | grep -v '^--' | paste - - | tee -a "$GITHUB_WORKSPACE/wanbin/versions.txt"
       - uses: actions/upload-artifact@v7.0.2
         with:
+          retention-days: 7
           name: wan-bin
           path: wanbin/
           if-no-files-found: error
@@ -1994,6 +2002,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: wan-${{ matrix.cond.name }}-${{ matrix.group }}
           path: results/
           if-no-files-found: warn
@@ -2024,6 +2033,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: footprint
           path: results/
           if-no-files-found: warn

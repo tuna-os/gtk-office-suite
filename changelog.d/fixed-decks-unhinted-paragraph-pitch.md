@@ -1,0 +1,1 @@
+- Decks: a paragraph keeps its full height where type is not hinted (a PDF export, GTK's unhinted text), so single-line paragraphs no longer drift up a pixel each against Impress.

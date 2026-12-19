@@ -39,7 +39,12 @@ Then, for tag runs only, the `github-release` job writes the GitHub Release for 
   `mandelbrot/build-aux/release-notes.py`, followed by install instructions;
 * the notes list, per architecture, the `<tag>-<arch>` image and its immutable digest
   (`ghcr.io/tuna-os/mandelbrot@sha256:…`), read back from GHCR with `skopeo inspect`;
-* releases whose metainfo `type` is not `stable` are marked as pre-releases.
+* releases whose metainfo `type` is not `stable` are marked as pre-releases;
+* it is never this repository's `releases/latest`, which FlatPark's resolvers for Letters, Tables
+  and Decks read: the reusable workflow creates the release as latest, so the job's last step,
+  `tools/release/keep_suite_latest.sh`, moves `latest` back to the newest `v*` release, also
+  after a failed publish. Mandelbrot's FlatPark resolver picks the newest `mandelbrot-v*` release
+  instead.
 
 A manual dispatch builds both architectures. It pushes to GHCR only when it runs on a tag with
 `publish` ticked (see Recovery); a dispatch from a branch, such as `main`, never pushes, even with
@@ -72,6 +77,7 @@ Mandelbrot journeys yet.
    * `mandelbrot/meson.build`: update `version` in `project()` and `major_version` (and
      `pre_release_version` for a beta/pre-release; leave it empty for stable).
    * `mandelbrot/Cargo.toml`: update `version` to match, using semver.
+
 2. Update `mandelbrot/data/org.tunaos.mandelbrot.metainfo.xml.in.in`: add a new `release` entry
    at the top of `releases`, with `version` equal to the tag without its `mandelbrot-v` (tag
    `mandelbrot-v14.3.0` → `14.3.0`),
@@ -85,7 +91,15 @@ Mandelbrot journeys yet.
 
 3. Commit these version-bump changes and get them merged to the suite's `main` through a pull
    request.
-4. Tag the merge commit and push the tag:
+
+4. Nothing to tag: the suite's `.github/workflows/app-autorelease.yml` does it. Every day at
+   09:17 UTC it checks whether `mandelbrot/Cargo.toml` on `main` names a version newer than the
+   last `mandelbrot-v*` tag. If so, and the Mandelbrot workflow's push run passed at the newest
+   commit that changed what it tests, it tags `main`'s head `mandelbrot-vMAJOR.MINOR.PATCH` and
+   dispatches `publish-mandelbrot.yml` on the tag (`tools/release/app_release.py`). A version
+   with no metainfo `<release>` entry fails that run and is not tagged.
+
+   To release before the next run, tag the merge commit by hand and push the tag:
 
    ```sh
    git tag mandelbrot-vMAJOR.MINOR.PATCH
@@ -93,7 +107,10 @@ Mandelbrot journeys yet.
    ```
 
    The tag must start with `mandelbrot-v`: that is what `publish-mandelbrot.yml` triggers on. A
-   plain `v*` tag would release the office apps instead.
+   plain `v*` tag would release the office apps instead. The automation leaves Mandelbrot alone
+   until its first `mandelbrot-v*` tag, which is pushed by hand once `ghcr.io/tuna-os/mandelbrot`
+   grants this repository write access.
+
 5. Watch the **Publish Mandelbrot** run for the tag. When it finishes, the suite's
    [Releases page](https://github.com/tuna-os/gtk-office-suite/releases) shows the new release
    with the image digests, the `.flatpak` bundles and the `/app` tarballs.
@@ -103,11 +120,14 @@ Mandelbrot journeys yet.
 * **A build or publish job failed** (for example a transient CI failure): re-run the failed jobs
   of the tag's run from the Actions page. Re-running publishes the same tag again and the
   `github-release` job updates the existing release instead of failing.
+
 * **Only the `github-release` job failed**: re-run just that job. It reads the digests of the
   images already pushed for the tag, so nothing is rebuilt.
+
 * **The release notes are wrong**: fix the metainfo entry on `main` for future builds, and edit
   the text of the existing GitHub Release by hand (the tag cannot change). A later re-run of the
   job for that tag would overwrite manual edits with the metainfo text of the tagged commit.
+
 * **A tag was published without a GitHub Release** (such as tags from before the
   `github-release` job existed): create it by hand from an up-to-date `main` checkout — the
   metainfo keeps the entries of past releases. Read the digests, write the notes, and create the
@@ -123,11 +143,12 @@ Mandelbrot journeys yet.
 
   Do **not** re-run the publish workflow on an old tag just to get a release: that rebuilds the
   tag and publishes it as `latest`, which rolls users back.
+
 * **A release is broken and users must go back**: publishing is what moves `latest`, so roll back
   by publishing a known-good build — run **Actions → Publish Mandelbrot → Run workflow** on the
-  last good tag, with `publish` ticked. That rebuilds the tag and points `latest` at it. Then mark the broken
-  GitHub Release as a pre-release (or delete it) and fix forward with a new tag. Never move or
-  re-push an existing tag.
+  last good tag, with `publish` ticked. That rebuilds the tag and points `latest` at it. Then
+  mark the broken GitHub Release as a pre-release (or delete it) and fix forward with a new tag.
+  Never move or re-push an existing tag.
 
 ## Translations
 

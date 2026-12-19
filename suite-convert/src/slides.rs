@@ -117,7 +117,7 @@ fn shape(
             pt(0.0),
             pt(h / 2.0)
         ),
-        ShapeKind::Other(name) => {
+        ShapeKind::Other(name) | ShapeKind::Adjusted { prst: name, .. } => {
             *approximated = Some(format!("`{name}` is drawn as its bounding rectangle"));
             format!("rect(width: {wp}, height: {hp}, fill: {fill}, stroke: {stroke})")
         }

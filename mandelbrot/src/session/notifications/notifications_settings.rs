@@ -594,8 +594,8 @@ impl NotificationsSettings {
         } else {
             serde_json::json!({})
         };
-        let Ok(content) =
-            matrix_sdk::ruma::serde::Raw::new(&content).map(|raw| raw.cast_unchecked())
+        let Ok(content) = matrix_sdk::ruma::serde::Raw::new(&content)
+            .map(matrix_sdk::ruma::serde::Raw::cast_unchecked)
         else {
             return;
         };
