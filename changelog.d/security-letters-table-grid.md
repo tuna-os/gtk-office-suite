@@ -1,0 +1,1 @@
+- Letters: a table of one long row and many one-cell rows no longer states a grid of their product. A 2 KB .odt of 4,000 such cells took 4 seconds and 1 GB to open; it now takes milliseconds. A table with far more empty grid positions than cells is laid out from the cells it holds, and a table with rows a few cells short is drawn as before (#2999).

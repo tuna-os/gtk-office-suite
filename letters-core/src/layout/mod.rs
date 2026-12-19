@@ -1490,6 +1490,19 @@ fn shape_beside_floats(flow: &mut Flow, para: &Paragraph, col_w: f64, opts: &Lay
 /// A shaped paragraph of a table cell: its index, lines and height.
 type CellParagraph = (usize, Shaped, f64);
 
+/// How many grid positions without a cell a table may have for each
+/// position that holds one, and still be drawn as a full grid with an
+/// empty box at every such position.
+///
+/// The grid is as wide as the table's longest row and as tall as its row
+/// count, so one long row and many one-cell rows state a grid of their
+/// product: 4,000 cells in a 2 KB file stated 4 million empty boxes, and
+/// took 4 seconds and 1 GB. A table past this share is drawn from the
+/// cells it holds; each row then costs what it holds, and no box is drawn
+/// where no cell is. A table with rows a few cells short stays far under
+/// it.
+const MAX_EMPTY_PER_CELL: u64 = 8;
+
 /// Lay out the table made of cell paragraphs `range`: the file's column
 /// widths (scaled down to the column box if they are wider), or equal
 /// columns across it without them; rows as tall as their tallest cell,
@@ -1500,6 +1513,10 @@ type CellParagraph = (usize, Shaped, f64);
 /// nothing to that row's height, and makes its last row tall enough for
 /// what is left of it; its box is drawn once that row is placed. The grid
 /// positions a merged cell covers are not drawn.
+///
+/// A grid position no cell holds is an empty box, up to
+/// `MAX_EMPTY_PER_CELL` of them for each cell the table holds; past that
+/// only the cells the table holds are laid out.
 #[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
 fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, ordinals: &[u32], shaper: &mut dyn Shaper) {
     let cells: Vec<(usize, crate::model::TableCell)> =
@@ -1511,6 +1528,23 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
     }
     let cols = cells.iter().map(|(_, c)| c.col).max().unwrap_or(0) + 1;
     let rows = cells.iter().map(|(_, c)| c.row).max().unwrap_or(0) + 1;
+    // Each grid position's paragraphs in the file's order, found once: a
+    // scan of every cell for every position cost rows x columns x cells.
+    let mut held: std::collections::HashMap<(u32, u32), Vec<usize>> = std::collections::HashMap::new();
+    for &(i, c) in &cells {
+        held.entry((c.row, c.col)).or_default().push(i);
+    }
+    // The columns each row holds a cell in, when the grid states far more
+    // positions than the table holds cells (`MAX_EMPTY_PER_CELL`).
+    let empty = u64::from(rows) * u64::from(cols) - held.len() as u64;
+    let sparse: Option<std::collections::HashMap<u32, Vec<u32>>> = (empty > MAX_EMPTY_PER_CELL * held.len() as u64).then(|| {
+        let mut by_row: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
+        for &(row, col) in held.keys() {
+            by_row.entry(row).or_default().push(col);
+        }
+        by_row.values_mut().for_each(|cols| cols.sort_unstable());
+        by_row
+    });
     let table_w = flow.column_width();
     // A table the file made wider than the text runs on into the right
     // margin, as Word and Writer draw it; only one wider than the page's
@@ -1580,12 +1614,17 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
         // Shape each cell of the row (a cell may hold several paragraphs).
         let mut row_cells: Vec<(u32, f64, Vec<CellParagraph>)> = Vec::new();
         let mut starting: Vec<(u32, f64, u32, Vec<CellParagraph>)> = Vec::new();
-        for col in 0..cols {
+        let all = 0..cols;
+        let columns: &mut dyn Iterator<Item = u32> = match &sparse {
+            Some(by_row) => &mut by_row.get(&row).map_or(&[][..], Vec::as_slice).iter().copied(),
+            None => &mut all.into_iter(),
+        };
+        for col in columns {
             let Some((ncols, nrows)) = cell_at(row, col) else { continue };
             let width = span_w(col, ncols);
             let inner_w = (width - pad.left_pt - pad.right_pt).max(1.0);
             let mut paras = Vec::new();
-            for &(i, _) in cells.iter().filter(|(_, c)| c.row == row && c.col == col) {
+            for &i in held.get(&(row, col)).map_or(&[][..], Vec::as_slice) {
                 let p = &doc.paragraphs[i];
                 let s = shape_paragraph(p, inner_w, &opts, shaper, ordinals.get(i).copied().unwrap_or(1));
                 let ph: f64 = s.lines.iter().map(|l| line_height(p, l)).sum::<f64>()
