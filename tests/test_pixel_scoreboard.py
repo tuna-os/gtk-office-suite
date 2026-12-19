@@ -54,6 +54,19 @@ class Scoring(unittest.TestCase):
         for n, dy in enumerate(ours, 1):
             page(os.path.join(d, f"A-{n}.png"), dy or 0, dy is not None)
 
+    def test_scores_against_office_pages_when_asked(self):
+        """The Office reference tier (#1534): with ref="office" a document is
+        scored against office-N.png, and only documents that have them."""
+        self.doc("both", [0], [0])
+        self.doc("lo-only", [0], [0])
+        d = os.path.join(self.out, "letters", "both")
+        page(os.path.join(d, "office-1.png"), 12)
+        got = pixel_diff.measure(self.out, "letters", "A", 64, False, ref="office")
+        self.assertEqual(list(got), ["letters/both"])
+        self.assertGreater(got["letters/both"]["score"], 0.0)
+        lo = pixel_diff.measure(self.out, "letters", "A", 64, False)
+        self.assertEqual(lo["letters/both"]["score"], 0.0)
+
     def test_identical_pages_score_zero(self):
         self.doc("same", [0, 0], [0, 0])
         r = pixel_diff.measure(self.out, "letters", "A", 64, False)["letters/same"]
