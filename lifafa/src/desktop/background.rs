@@ -64,6 +64,18 @@ fn request_args(reason: &str, autostart: bool) -> gtk::glib::Variant {
     gtk::glib::Variant::tuple_from_iter(["".to_variant(), options.end()])
 }
 
+/// Whether to offer "keep running in the background" now (#3041): on Tuna,
+/// once, with an account to notify about, and only while the user has not
+/// already chosen it (`run_in_background`).
+pub(crate) fn should_offer(
+    tuna: bool,
+    already_shown: bool,
+    run_in_background: bool,
+    has_accounts: bool,
+) -> bool {
+    tuna && has_accounts && !already_shown && !run_in_background
+}
+
 /// Set the line GNOME shows beside Hylki in Background Apps.
 ///
 /// Truncated to the portal's 96-character limit — an over-long status is
@@ -101,6 +113,15 @@ pub(crate) fn status_text(unread: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offer_is_once_on_tuna_and_respects_the_setting() {
+        assert!(should_offer(true, false, false, true));
+        assert!(!should_offer(false, false, false, true), "not Tuna");
+        assert!(!should_offer(true, true, false, true), "already shown");
+        assert!(!should_offer(true, false, true, true), "already enabled");
+        assert!(!should_offer(true, false, false, false), "no account yet");
+    }
 
     #[test]
     fn status_says_what_it_is_doing() {

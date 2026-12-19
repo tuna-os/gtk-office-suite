@@ -215,9 +215,22 @@ pub struct PerMessageProfile {
 }
 
 impl PerMessageProfile {
+    /// Read `com.beeper.per_message_profile` from a message `content` object.
+    pub fn from_content(content: &Value) -> Option<Self> {
+        field(content.as_object()?, PER_MESSAGE_PROFILE_KEY)
+    }
+
     /// The avatar, if there is one.
     pub fn avatar(&self) -> Option<BridgedImage> {
         BridgedImage::pick(self.avatar_url.as_ref(), self.avatar_file.as_ref())
+    }
+
+    /// The display name when the bridge also put `"Name: "` in front of the
+    /// text (`has_fallback`).
+    pub fn fallback_name(&self) -> Option<&str> {
+        self.has_fallback
+            .then_some(self.display_name.as_deref())
+            .flatten()
     }
 }
 
@@ -555,8 +568,14 @@ mod tests {
             kind: DisappearingType::AfterSend,
             timer: 60_000,
         };
-        assert_eq!(disappearing_remaining_ms(&after_send, 1_000, 21_000), Some(40_000));
-        assert_eq!(disappearing_remaining_ms(&after_send, 1_000, 99_000), Some(0));
+        assert_eq!(
+            disappearing_remaining_ms(&after_send, 1_000, 21_000),
+            Some(40_000)
+        );
+        assert_eq!(
+            disappearing_remaining_ms(&after_send, 1_000, 99_000),
+            Some(0)
+        );
         let after_read = DisappearingTimer {
             kind: DisappearingType::AfterRead,
             timer: 60_000,
@@ -846,5 +865,70 @@ mod tests {
             displayed_content(&original, Some(&json!({"body": "no new content"}))),
             &original
         );
+    }
+
+    /// The app's quote path: profile -> fallback name -> strip.
+    fn quote(content: &Value) -> (Option<String>, String, Option<String>) {
+        let profile = PerMessageProfile::from_content(content);
+        let body = content["body"].as_str().unwrap();
+        let html = content["formatted_body"].as_str();
+        let (body, html) = match profile.as_ref().and_then(PerMessageProfile::fallback_name) {
+            Some(name) => crate::room::strip_profile_fallback(name, body, html),
+            None => (body.to_owned(), html.map(str::to_owned)),
+        };
+        (profile.and_then(|p| p.display_name), body, html)
+    }
+
+    #[test]
+    fn reply_to_relayed_message_strips_quote_fallback() {
+        let relayed = json!({
+            "msgtype": "m.text",
+            "body": "Ann & Bo: hello there",
+            "format": "org.matrix.custom.html",
+            "formatted_body": "<strong data-mx-profile-fallback>Ann &amp; Bo: </strong>hello <em>there</em>",
+            "com.beeper.per_message_profile": {
+                "id": "ann",
+                "displayname": "Ann & Bo",
+                "has_fallback": true
+            }
+        });
+        let (name, body, html) = quote(&relayed);
+        assert_eq!(name.as_deref(), Some("Ann & Bo"));
+        assert_eq!(body, "hello there");
+        assert_eq!(html.as_deref(), Some("hello <em>there</em>"));
+
+        let plain = json!({"msgtype": "m.text", "body": "hi Ann"});
+        assert_eq!(quote(&plain), (None, "hi Ann".to_owned(), None));
+
+        // Without `has_fallback` the name stays, literal "Ann: " is kept.
+        let no_fallback = json!({
+            "body": "Ann: literal colon",
+            "com.beeper.per_message_profile": {
+                "id": "ann", "displayname": "Ann", "has_fallback": false
+            }
+        });
+        let (name, body, _) = quote(&no_fallback);
+        assert_eq!(name.as_deref(), Some("Ann"));
+        assert_eq!(body, "Ann: literal colon");
+
+        // A non-bridge member cannot forge the profile.
+        let spoofed = MessageExtras::from_content(&relayed).kept_from_any_sender();
+        assert!(spoofed.per_message_profile.is_none());
+    }
+
+    #[test]
+    fn empty_profile_name_is_absent() {
+        for name in ["", "   "] {
+            let content = json!({
+                "body": ": hi",
+                "com.beeper.per_message_profile": {
+                    "id": "x", "displayname": name, "has_fallback": true
+                }
+            });
+            let profile = PerMessageProfile::from_content(&content).unwrap();
+            assert_eq!(profile.display_name, None);
+            assert_eq!(profile.fallback_name(), None);
+            assert_eq!(quote(&content).1, ": hi");
+        }
     }
 }

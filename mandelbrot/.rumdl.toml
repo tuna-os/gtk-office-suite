@@ -4,6 +4,7 @@ exclude = ["data/resources/mapstyle/osm-liberty/*.md"]
 [per-file-ignores]
 ".gitlab/issue_templates/*.md" = ["first-line-heading", "line-length"]
 "README.md" = ["first-line-heading"]
+"mandelbrot/README.md" = ["first-line-heading"]
 
 [code-block-style]
 style = "fenced"

@@ -278,7 +278,7 @@ async fn the_wrong_key_fails_closed() {
     let blob = rig
         .owner
         .http()
-        .read_bytes(&format!("dcp/{}/f/{id}", rig.doc))
+        .read_bytes(&format!("dcp/{}/f/{id}", rig.doc), 1 << 30)
         .await
         .unwrap();
     let key0 = rig.owner.held_keys(&rig.doc).await[0].1;
@@ -475,7 +475,7 @@ async fn decrypt_everything_with_every_key(
             }
         }
     }
-    let blob = viewer.http().read_bytes(blob_path).await.unwrap();
+    let blob = viewer.http().read_bytes(blob_path, 1 << 30).await.unwrap();
     let mut blobs_opened = 0;
     for (_, k) in &held {
         let aad = dcp_streams::wire::blob_aad(doc, blob_id, blob_epoch);
