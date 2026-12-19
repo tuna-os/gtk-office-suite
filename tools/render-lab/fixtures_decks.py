@@ -765,16 +765,13 @@ def decks(img):
     # draws their lines 16.81pt apart, 1.2 sizes, as it does for Carlito.
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
-    grid = s.shapes.add_table(2, 2, Inches(1), Inches(1.2), Inches(8), Inches(1)).table
+    grid = s.shapes.add_table(2, 2, Inches(1), Inches(1.2), Inches(4), Inches(1)).table
     for r_ in range(2):
         for c in range(2):
-            tf = grid.cell(r_, c).text_frame
-            for i in range(3):
-                para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
-                run = para.add_run()
-                run.text = f"Cell {r_ + 1}.{c + 1} line {i + 1}"
-                run.font.size, run.font.name = Pt(14), "Arial"
-    save(p, "table-cell-line-pitch-arial", "A 2x2 table of Arial 14pt cells, three lines each, with no line spacing set: lines 1.2 sizes apart")
+            run = grid.cell(r_, c).text_frame.paragraphs[0].add_run()
+            run.text = f"Cell {r_ + 1}.{c + 1} wraps over three lines because its one paragraph is longer than the cell is wide"
+            run.font.size, run.font.name = Pt(14), "Arial"
+    save(p, "table-cell-line-pitch-arial", "A 2x2 table of Arial 14pt cells, one wrapping paragraph of several lines each, with no line spacing set: lines 1.2 sizes apart")
 
     # A table cell's own line spacing (#3004): one row of three cells,
     # each four 20pt paragraphs at 100%, 90% and 70%. The row grows to its
