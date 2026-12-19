@@ -96,6 +96,36 @@ def decks(img):
         "A 48pt centre title shrunk to 90%, top-anchored by its layout over a centred master: the text sits at the top of the box",
     )
 
+    # Reduction of #1399's title slide: a ctrTitle stored with
+    # normAutofit fontScale 90000 holding two wide all-caps 53pt runs and a
+    # smaller 31pt subtitle run, separated by line breaks. Impress draws the caps title at
+    # full size over three lines; the stored 90% must not narrow it to two.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[0])
+    t = s.shapes.title
+    t.left, t.top, t.width, t.height = Emu(393336), Emu(1477350), Emu(10297766), Emu(2387600)
+    tf = t.text_frame
+    para = tf.paragraphs[0]
+    r = para.add_run()
+    r.text = "Staffing Support Division"
+    para.add_line_break()
+    r2 = para.add_run()
+    r2.text = "annual Questionnaire results"
+    para.add_line_break()
+    r3 = para.add_run()
+    r3.text = "Satisfaction with PSC Staffing Support Services"
+    for run, size in ((r, 53), (r2, 53), (r3, 31)):
+        run.font.size, run.font.bold = Pt(size), True
+        if size == 53:
+            run._r.get_or_add_rPr().set("cap", "all")
+    fit = etree.SubElement(tf._bodyPr, qn("a:normAutofit"))
+    fit.set("fontScale", "90000")
+    save(
+        p,
+        "autofit-caps-title",
+        "A 53pt bold all-caps title with a stored 90% normAutofit is measured against LibreOffice for wrapping and position, including the y of the 31pt subtitle line below it (target: same wrap and y)",
+    )
+
     # Reduces #1393's hyperlink diff: a run with an external link must be
     # drawn in the theme hyperlink colour and underlined, not plain black.
     p = deck()
