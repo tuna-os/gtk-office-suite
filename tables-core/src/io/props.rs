@@ -1817,6 +1817,20 @@ pub fn read_sheet_props_from_ods(
     read_sheet_props_from_ods_within(path, None)
 }
 
+/// The validations `content.xml` declares, by the name cells refer to.
+fn odf_named_validations(xml: &str) -> std::collections::HashMap<String, ValidationSource> {
+    let mut validations = std::collections::HashMap::new();
+    for v in split_elements(xml, "table:content-validation") {
+        let tag = v.split('>').next().unwrap_or("");
+        if let (Some(name), Some(cond)) = (xml_attr(tag, "table:name"), xml_attr(tag, "table:condition")) {
+            if let Some(source) = odf_validation(&unescape(cond)) {
+                validations.insert(name.to_string(), source);
+            }
+        }
+    }
+    validations
+}
+
 /// [`read_sheet_props_from_ods`], keeping to the rows and columns each
 /// sheet opens at (`sizes`, by sheet name; a sheet it does not name gets
 /// nothing). Without `sizes` the bound is the grid.
@@ -1858,8 +1872,7 @@ pub(super) fn read_sheet_props_from_ods_within(
     // stored 12.75 pt in Calc).
     let row_styles = odf_styles_by_family(&xml, "table-row", "style:row-height");
     let optimal: std::collections::HashSet<String> = odf_optimal_row_styles(&xml).into_iter().collect();
-    let col_break_styles = odf_break_styles(&xml, "table-column");
-    let row_break_styles = odf_break_styles(&xml, "table-row");
+    let (col_break_styles, row_break_styles) = (odf_break_styles(&xml, "table-column"), odf_break_styles(&xml, "table-row"));
     // Data styles live in content.xml's automatic styles, and a named one
     // can be in styles.xml.
     let styles_xml = zip.optional_part_to_string("styles.xml", &mut budget);
@@ -1870,23 +1883,12 @@ pub(super) fn read_sheet_props_from_ods_within(
     let page_setups = OdfPageSetups::parse(&xml, &styles_xml);
 
     // Validations are declared once and named by the cells they apply to.
-    let mut validations: std::collections::HashMap<String, ValidationSource> = std::collections::HashMap::new();
-    for v in split_elements(&xml, "table:content-validation") {
-        let tag = v.split('>').next().unwrap_or("");
-        if let (Some(name), Some(cond)) = (xml_attr(tag, "table:name"), xml_attr(tag, "table:condition")) {
-            if let Some(source) = odf_validation(&unescape(cond)) {
-                validations.insert(name.to_string(), source);
-            }
-        }
-    }
+    let validations = odf_named_validations(&xml);
 
     for table in split_elements(&xml, "table:table") {
         let head = table.split('>').next().unwrap_or("");
         let Some(name) = xml_attr(head, "table:name") else { continue };
-        let (max_rows, max_cols) = match sizes {
-            Some(sizes) => sizes.get(name).copied().unwrap_or((0, 0)),
-            None => (crate::sheet::SHEET_MAX_ROWS, crate::sheet::SHEET_MAX_COLS),
-        };
+        let (max_rows, max_cols) = sizes.map_or((usize::MAX, usize::MAX), |s| s.get(name).copied().unwrap_or((0, 0)));
         let (max_rows, max_cols) = (max_rows.min(crate::sheet::SHEET_MAX_ROWS), max_cols.min(crate::sheet::SHEET_MAX_COLS));
         let body = table.split("</table:table>").next().unwrap_or("");
         let mut props = SheetXlsxProps { default_font: default_font.clone(), ..SheetXlsxProps::default() };
