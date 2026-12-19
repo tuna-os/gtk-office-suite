@@ -330,6 +330,31 @@ mod tests {
         }
     }
 
+    /// The `letters/table-cell-content-control` fixture (#1359): a two-column
+    /// grid whose second cell is a control in each of the first two rows.
+    #[test]
+    fn a_two_column_table_with_control_cells_keeps_two_cells_a_row() {
+        let tc = |w: u32, t: &str| format!("<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/></w:tcPr><w:p><w:r><w:t>{t}</w:t></w:r></w:p></w:tc>");
+        let sdt = |t: &str| format!("<w:sdt><w:sdtPr><w:alias w:val=\"a\"/></w:sdtPr><w:sdtContent>{}</w:sdtContent></w:sdt>", tc(5885, t));
+        let rows = [
+            ("Date of activity", sdt("Click or tap to enter a date.")),
+            ("General Licence", sdt("Choose an item.")),
+            ("Description of activity", tc(5885, "Provision of trade financing")),
+        ];
+        let body: String = rows.iter().map(|(l, r)| format!("<w:tr>{}{r}</w:tr>", tc(2990, l))).collect();
+        let xml = format!("<w:tbl><w:tblGrid><w:gridCol w:w=\"2990\"/><w:gridCol w:w=\"5885\"/></w:tblGrid>{body}</w:tbl>");
+        let lifted = lift_cells(&xml).expect("controls are lifted");
+        assert!(!lifted.contains("<w:sdt"));
+        let found: Vec<&str> = lifted.split("<w:tr>").skip(1).collect();
+        assert_eq!(found.len(), 3);
+        for (row, (left, _)) in found.iter().zip(&rows) {
+            assert_eq!(row.matches("<w:tc>").count(), 2, "{row}");
+            assert!(row.find(left).unwrap() < row.find("5885").unwrap());
+        }
+        assert!(found[0].contains("Click or tap to enter a date.</w:t>"));
+        assert!(found[1].contains("Choose an item.</w:t>"));
+    }
+
     /// A lifted control is looked into again, and so is one that stays.
     #[test]
     fn the_controls_inside_a_control_are_taken_next() {

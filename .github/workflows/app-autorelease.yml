@@ -1,0 +1,82 @@
+name: App autorelease
+
+# Tag and publish Lifafa and Mandelbrot without anyone pushing a tag by hand.
+# They keep their own versions and tags (`lifafa-v*`, `mandelbrot-v*`), so
+# autorelease.yml, which releases Letters, Tables and Decks as `v*`, does not
+# release them. Once a day, for each app, tools/release/app_release.py decides:
+#
+#   lifafa      when lifafa/ changed (not just its Markdown) since its last tag, the next
+#               `lifafa-v<version>-tuna<n>`.
+#   mandelbrot  when mandelbrot/Cargo.toml names a version newer than its last
+#               tag, `mandelbrot-v<version>`. The bump stays a pull request
+#               (mandelbrot/RELEASING.md): it carries the metainfo <release>
+#               entry the release notes are written from.
+#
+# Either only after its own CI passed: the push run of lifafa.yml or
+# mandelbrot.yml at the newest commit touching what that run tests. The tag
+# goes on main's head, which has the same files there, and the job dispatches
+# the app's publish workflow on it (a tag pushed with GITHUB_TOKEN starts no
+# workflow). That workflow's own gates still apply: Lifafa's Pages job waits
+# for a maintainer in the lifafa-release environment.
+#
+# An app is left alone until its first release has been tagged by hand: that
+# release proves its GHCR package takes pushes from this repository
+# (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 3).
+#
+# Scheduled only, never dispatched: a manual run could pick any branch, and
+# this job pushes tags (tests/test_workflow_credentials.py). To release
+# between runs, push the tag by hand as before.
+
+on:
+  schedule:
+    # 09:17 UTC: after lifafa.yml (05:17) and mandelbrot.yml (05:37), and
+    # clear of autorelease.yml's 07:41 release and its soak.
+    - cron: '17 9 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-autorelease
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: lifafa
+            publish: lifafa-flatpak.yml
+          - app: mandelbrot
+            publish: publish-mandelbrot.yml
+    permissions:
+      contents: write   # create the tag
+      actions: write    # dispatch the publish on it
+    env:
+      APP: ${{ matrix.app }}
+      PUBLISH: ${{ matrix.publish }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Decide whether there is a release
+        id: plan
+        run: |
+          set -euo pipefail
+          python3 tools/release/app_release.py "$APP" --repo "$GITHUB_REPOSITORY" \
+            >> "$GITHUB_OUTPUT"
+      - name: Tag main and publish
+        if: steps.plan.outputs.tag != ''
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$COMMIT" >/dev/null
+          gh workflow run "$PUBLISH" --ref "$TAG" -f publish=true
+          echo "Tagged $TAG at ${COMMIT::12} and dispatched $PUBLISH on it." | tee -a "$GITHUB_STEP_SUMMARY"

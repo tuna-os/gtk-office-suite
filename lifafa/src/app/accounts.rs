@@ -328,6 +328,30 @@ impl AppModel {
         dialog.present();
     }
 
+    /// The one-time offer to keep running in the background so new-mail
+    /// notifications still arrive with the window closed (#3041).
+    #[expect(deprecated)] // adw::MessageDialog, see crate::ui::dialog
+    fn show_background_offer(&self, sender: &ComponentSender<Self>) {
+        config::mark_background_offer_shown();
+        let dialog = crate::ui::dialog::message_dialog(
+            Some(&self.window),
+            Some(&i18n("Keep Running in the Background?")),
+            Some(&i18n(
+                "Keep running in the background for new-mail notifications, so you hear about new mail with the window closed. You can change this in Preferences.",
+            )),
+        );
+        dialog.add_response("no", &i18n("Not Now"));
+        dialog.add_response("yes", &i18n("Keep Running"));
+        dialog.set_default_response(Some("yes"));
+        let sender = sender.clone();
+        dialog.connect_response(None, move |_, id| {
+            if id == "yes" {
+                sender.input(AppMsg::EnableBackgroundFromOffer);
+            }
+        });
+        dialog.present();
+    }
+
     /// The messages the router sends here (see `AppModel::route`).
     pub(super) fn on_accounts(&mut self, msg: AppMsg, sender: ComponentSender<Self>) {
         match msg {
@@ -349,6 +373,14 @@ impl AppModel {
             }
 
             AppMsg::ShowKeyringHelp { problem } => self.show_keyring_help(problem),
+            AppMsg::ShowBackgroundOffer => self.show_background_offer(&sender),
+            AppMsg::EnableBackgroundFromOffer => {
+                if !self.run_in_background.get() {
+                    self.run_in_background.set(true);
+                    self.save_settings();
+                    crate::desktop::background::request(self.autostart);
+                }
+            }
             AppMsg::KeyringRead { account_id, read } => {
                 self.on_keyring_read(account_id, read, &sender)
             }
@@ -730,6 +762,15 @@ impl AppModel {
             && !config::mint_keyring_help_dismissed()
         {
             sender.input(AppMsg::ShowKeyringHelp { problem: false });
+        }
+
+        if crate::desktop::background::should_offer(
+            crate::desktop::platform::is_tuna(),
+            config::background_offer_shown(),
+            self.run_in_background.get(),
+            !self.config.is_empty(),
+        ) {
+            sender.input(AppMsg::ShowBackgroundOffer);
         }
 
         // An earlier install's data came across at this start (see

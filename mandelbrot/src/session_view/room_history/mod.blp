@@ -113,6 +113,7 @@ template $ContentRoomHistory: Adw.Bin {
 
       // Older messages a bridge can still fetch from the network (#2631).
       Adw.Banner network_history_banner {
+        use-markup: false;
         button-clicked => $network_history_action() swapped;
       }
 

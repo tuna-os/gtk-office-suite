@@ -11,10 +11,16 @@ on:
     paths:
       - 'mandelbrot/**'
       - '.github/workflows/mandelbrot.yml'
-  # No paths filter: `Mandelbrot gate` is a required check, so it has to
-  # report on every pull request. The `changes` job skips the real work when
-  # nothing under mandelbrot/ changed.
+  # Pull requests: the unprivileged jobs (MatrixRTC and bridges clippy and
+  # tests, the code checks, the coverage floor) run on the tuna-os cluster,
+  # .tekton/mandelbrot.yaml, reported on every pull request as the check
+  # "Pipelines as Code CI / gtk-office-suite-mandelbrot". What stays here
+  # needs a privileged container (the Flatpak sandbox), Docker (bridges e2e)
+  # or is advisory, so it runs only on the pull requests it can judge.
   pull_request:
+    paths:
+      - 'mandelbrot/**'
+      - '.github/workflows/mandelbrot.yml'
   # A new advisory against Mandelbrot's lock lands with no change in this
   # repository, so the advisory gate also runs on a schedule. The build jobs
   # do not: nothing they read changes overnight.
@@ -60,7 +66,8 @@ jobs:
 
   matrixrtc:
     needs: changes
-    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
+    # On a pull request: .tekton/mandelbrot.yaml.
+    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: Mandelbrot MatrixRTC engine (clippy, tests)
     runs-on: ubuntu-24.04
     steps:
@@ -83,10 +90,12 @@ jobs:
   # mandelbrot/rustfmt.toml needs, typos, unused and allowed dependencies,
   # POTFILES, blueprints, resources, Cargo.toml order and Markdown.
   # RUSTFMT_TOOLCHAIN pins rustfmt itself; the toolchain installed below only
-  # builds the checks binary. Bump both together (see mandelbrot/AGENTS.md).
+  # builds the checks binary. Bump both together (see mandelbrot/AGENTS.md),
+  # here and in .tekton/mandelbrot.yaml, which runs this job on pull requests.
   checks:
     needs: changes
-    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
+    # On a pull request: .tekton/mandelbrot.yaml.
+    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: Mandelbrot code checks (fmt, typos, i18n)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -186,7 +195,8 @@ jobs:
   # matrixrtc/src only, and not livekit_connection.rs (no `livekit` feature).
   matrixrtc-coverage:
     needs: changes
-    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
+    # On a pull request: .tekton/mandelbrot.yaml.
+    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: Mandelbrot MatrixRTC coverage floor
     runs-on: ubuntu-24.04
     steps:

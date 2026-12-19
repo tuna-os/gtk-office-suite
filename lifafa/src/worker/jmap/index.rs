@@ -233,9 +233,24 @@ pub(super) async fn jmap_load_folder(
         .map(|(m, _)| m)
 }
 
+/// [`jmap_sync_folder_inner`] inside a heap-peak window for the memory report.
+pub(super) async fn jmap_sync_folder(
+    s: &JmapSession,
+    account_id: u32,
+    folder_id: u32,
+    path: &str,
+    cache: Option<&Cache>,
+    state: &mut JmapState,
+) -> Result<(Vec<Message>, bool), String> {
+    let mark = crate::desktop::memory_report::begin_cycle();
+    let result = jmap_sync_folder_inner(s, account_id, folder_id, path, cache, state).await;
+    crate::desktop::memory_report::end_cycle(mark, "jmap", path);
+    result
+}
+
 /// [`jmap_load_folder`], saying too whether the listing was the whole
 /// folder (it fitted in [`JMAP_FIRST_PAGE`]).
-pub(super) async fn jmap_sync_folder(
+pub(super) async fn jmap_sync_folder_inner(
     s: &JmapSession,
     account_id: u32,
     folder_id: u32,

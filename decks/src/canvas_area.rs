@@ -142,7 +142,7 @@ impl ObjectAccessible {
                     ShapeKind::Ellipse => "Ellipse".to_string(),
                     ShapeKind::Triangle => "Triangle".to_string(),
                     ShapeKind::Diamond => "Diamond".to_string(),
-                    ShapeKind::Other(prst) => format!("Shape ({prst})"),
+                    ShapeKind::Other(prst) | ShapeKind::Adjusted { prst, .. } => format!("Shape ({prst})"),
                     ShapeKind::Freeform(_) => "Freeform".to_string(),
                 };
                 (name, (*x, *y, *w, *h))

@@ -50,7 +50,7 @@ mod strip;
 mod summary;
 #[cfg(test)]
 mod test_support;
-mod tls;
+pub(crate) mod tls;
 mod tuta;
 
 pub(crate) use api::{

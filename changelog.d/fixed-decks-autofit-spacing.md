@@ -1,0 +1,1 @@
+- Decks closes a shrunk box's spacing as Impress does: its paragraph spacing and exact line heights take the box's spacing scale, and an exact line height no longer takes its type's scale, so a 92.5% box of 15 pt text is no longer drawn at 14 pt, and a 46 pt exact pitch in a box at 90% is 41.4 pt, not 43.7.

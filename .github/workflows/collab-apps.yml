@@ -253,6 +253,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: letters-core-collab-junit
           path: target/nextest/collab/junit.xml
           if-no-files-found: warn
@@ -301,6 +302,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: letters-ui-collab-junit
           path: target/nextest/collab/junit.xml
           if-no-files-found: warn
@@ -372,6 +374,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: collab-apps-letters-headless-logs
           path: logs/
           if-no-files-found: warn
@@ -466,6 +469,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
+          retention-days: 7
           name: collab-apps-logs
           path: logs/
           if-no-files-found: warn
