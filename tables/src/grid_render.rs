@@ -542,6 +542,7 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     for r in 0..sheet.rows {
         let fit = sheet.fit_rows.contains(&r);
         let grow = sheet.grow_rows.contains(&r);
+        let sheet_default_row = grow;
         let at_builtin = (sheet.row_heights[r] - tables_core::sheet::ROW_HEIGHT).abs() <= 0.5;
         let own_height = !grow && !at_builtin;
         // A sheet default equal to the built-in height changes nothing: such
@@ -582,7 +583,7 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             // row to the line with its own small pad: ukhsa-gpc's 12 pt
             // Arial rows are 20 px in Calc, where its 14.5 pt default is
             // 19.3 (#2430). Never shorter than the row already is.
-            if grow && !fit && style.wrap && calc_fit_needs_second_line(&layout, width) {
+            if sheet_default_row && !fit && style.wrap && calc_fit_needs_second_line(&layout, width) {
                 if let Some(face) = face_line_px(&layout) {
                     need = need.max(wrapped_row_need(2, face));
                     continue;
@@ -1415,6 +1416,17 @@ mod tests {
     /// a two-line row (tables/wrap-wide-default-font, #1875).
     #[test]
     fn a_wrapped_line_that_fits_only_at_its_true_size_gets_a_two_line_row() {
+        two_line_row_at_default(12.0 * 96.0 / 72.0 * 1.2);
+    }
+
+    /// The same at openpyxl's 15 pt default row, which is the built-in
+    /// height: the fixture's real case, where the row must still be fit.
+    #[test]
+    fn the_two_line_row_fit_holds_at_the_built_in_row_height() {
+        two_line_row_at_default(tables_core::sheet::ROW_HEIGHT);
+    }
+
+    fn two_line_row_at_default(default: f64) {
         let text = "Young adult programme coverage for participating regions up to the end of September";
         let make = |col: f64| {
             let mut sheet = SheetModel::new("S", 2, 1, 0);
@@ -1425,7 +1437,6 @@ mod tests {
             sheet.styles[0][0].bold = true;
             sheet.styles[0][0].wrap = true;
             sheet.col_widths[0] = col; // past set_col_width's 500 px clamp
-            let default = 12.0 * 96.0 / 72.0 * 1.2;
             sheet.row_heights.fill(default);
             sheet.grow_rows.extend([0, 1]);
             sheet
