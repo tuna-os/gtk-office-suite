@@ -75,6 +75,7 @@ fn deck_with_links() -> Deck {
                 cell_margins: None,
                 style_id: None,
                 file_bold: None,
+                text_factor: Default::default(),
             },
         },
     ];
@@ -162,4 +163,28 @@ fn a_saved_deck_with_links_reports_no_loss() {
             "{ext}: our own links must not warn on reopen"
         );
     }
+}
+
+/// A link that says it has no underline (`u="none"`, the status report's
+/// footer link) keeps saying so through a PPTX save, so it is drawn
+/// without one as Impress draws it; a link that says nothing does not
+/// gain the flag.
+#[test]
+fn a_link_without_an_underline_keeps_none_through_pptx() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut deck = deck_with_links();
+    if let SlideObject::TextBox { runs, .. } = &mut deck.slides[0].objects[0] {
+        runs[1].style.underline = false;
+        runs[1].style.no_underline = true;
+        runs[3].style.underline = false;
+    }
+    let path = dir.path().join("plain-link.pptx");
+    decks_core::write_deck(path.to_str().unwrap(), &deck).unwrap();
+    let back = decks_core::read_deck(path.to_str().unwrap()).unwrap();
+    let SlideObject::TextBox { runs, .. } = &back.slides[0].objects[0] else { panic!("no text box") };
+    let by = |t: &str| runs.iter().find(|r| r.text == t).map(|r| r.style.clone()).unwrap();
+    let site = by("the site");
+    assert!(site.no_underline && !site.underline && site.link.is_some(), "{site:?}");
+    let mail = by("write");
+    assert!(!mail.no_underline && !mail.underline && mail.link.is_some(), "{mail:?}");
 }

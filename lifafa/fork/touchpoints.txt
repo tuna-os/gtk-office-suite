@@ -37,6 +37,11 @@ src/cache/testdata/schema-upgraded.txt
 src/config/accounts.rs
 src/config/filter_tests.rs
 src/config/secrets.rs
+src/config/state.rs
+src/config/testdata/state.toml
+src/config/testdata/state-default.toml
+src/config/testdata/state-empty-file.toml
+src/desktop/background.rs
 src/desktop/brand.rs
 src/desktop/platform.rs
 src/main.rs
@@ -303,3 +308,11 @@ src/ui/dialog.rs
 src/ui/message_view/tests/wrapper.rs
 src/ui/sidebar/unified_ring.rs
 src/ui/sidebar/widgets.rs
+
+# New-mail notification invite buttons (#3041). invites.rs: answer_invite
+# becomes pub(super) so the notification's Accept/Tentative/Decline reuse the
+# card's reply path rather than a copy. showcase/messages.rs: the showcase
+# builds a MailNotice literal that needs the new preview, has_attachment and
+# invite fields. One-line changes each; upstream could take both.
+src/app/invites.rs
+src/app/showcase/messages.rs

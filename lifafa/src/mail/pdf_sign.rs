@@ -6,9 +6,19 @@
 //! signature covers to a callback; [`sign_pdf_with_gpgsm`] makes that the
 //! S/MIME path (`smime::sign_detached`), so the key stays in gpg-agent.
 //!
-//! Out of scope here, each with its own error: encrypted PDFs,
-//! cross-reference streams, a PDF that already has an `/AcroForm`.
-#![cfg_attr(not(test), expect(dead_code, reason = "used by the reply flow in a later slice"))]
+//! A PDF with a cross-reference stream gets its update as a new (unfiltered)
+//! cross-reference stream. A catalog or page kept inside an object stream is
+//! read from there and rewritten as a plain object, so the update leaves the
+//! stream itself untouched.
+//!
+//! A PDF that already has an `/AcroForm` keeps it: the widget joins its
+//! `/Fields` and earlier signatures stay in place. The form, its `/Fields`
+//! and the page's `/Annots` may each be inline or an indirect object; an
+//! indirect one is rewritten in the update under its own number.
+//!
+//! Out of scope here, each with its own error: encrypted PDFs, hybrid
+//! `/XRefStm` files, an `/AcroForm`, `/Fields` or `/Annots` that cannot be
+//! read and extended (a dangling reference, or not a dictionary or array).
 
 use std::collections::HashMap;
 
@@ -21,14 +31,19 @@ const SIG_BYTES: usize = 16384;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PdfSignError<E> {
     Encrypted,
-    /// The PDF uses a cross-reference stream (or a hybrid `/XRefStm`).
+    /// The PDF is a hybrid file (`/XRefStm`) or has a cross-reference stream
+    /// this module does not decode.
     XrefStream,
-    /// The catalog already has an `/AcroForm`.
+    /// The catalog's `/AcroForm` (or its `/Fields`) cannot be read and
+    /// extended.
     AcroFormExists,
     /// The structure is not one this module reads.
     Unparseable(&'static str),
     /// The signature does not fit the placeholder.
-    SignatureTooLarge { len: usize, max: usize },
+    SignatureTooLarge {
+        len: usize,
+        max: usize,
+    },
     /// The signing callback refused.
     Sign(E),
 }
@@ -39,9 +54,23 @@ pub(crate) fn sign_pdf_with_gpgsm(
     pdf: &[u8],
     signer: &str,
 ) -> Result<Vec<u8>, PdfSignError<SignError>> {
-    sign_pdf(pdf, |data| {
+    sign_pdf_named(pdf, Some(signer), |data| {
         sign_detached(gpgsm, data, signer).map(|(der, _micalg)| der)
     })
+}
+
+/// A PDF literal string for `s`: parentheses and backslashes escaped, and
+/// anything outside printable ASCII dropped (the field is a label only).
+fn pdf_literal(s: &str) -> String {
+    let mut out = String::from("(");
+    for c in s.chars().filter(|c| (' '..='~').contains(c)) {
+        if matches!(c, '(' | ')' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push(')');
+    out
 }
 
 /// `pdf` with an incremental update holding an invisible signature field.
@@ -51,49 +80,79 @@ pub(crate) fn sign_pdf<E>(
     pdf: &[u8],
     sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
 ) -> Result<Vec<u8>, PdfSignError<E>> {
+    sign_pdf_named(pdf, None, sign)
+}
+
+/// [`sign_pdf`] that also records `name` as the signature's `/Name`, which
+/// readers show as the signer.
+pub(crate) fn sign_pdf_named<E>(
+    pdf: &[u8],
+    name: Option<&str>,
+    sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
+) -> Result<Vec<u8>, PdfSignError<E>> {
     use PdfSignError::*;
 
     let start = rfind(pdf, b"startxref").ok_or(Unparseable("no startxref"))?;
     let mut p = start + b"startxref".len();
     let xref_at = read_uint(pdf, &mut p).ok_or(Unparseable("bad startxref"))? as usize;
 
-    let (xref, trailer) = read_xref_chain(pdf, xref_at)?;
+    let (xref, trailer, stream_xref) = read_xref_chain(pdf, xref_at)?;
     let size = int_after(trailer, b"/Size").ok_or(Unparseable("no /Size"))? as u32;
     let (root, root_gen) = ref_after(trailer, b"/Root").ok_or(Unparseable("no /Root"))?;
 
     let catalog = object_body(pdf, &xref, root)?;
-    if find_key(catalog, b"/AcroForm").is_some() {
-        return Err(AcroFormExists);
-    }
-    let (pages, _) = ref_after(catalog, b"/Pages").ok_or(Unparseable("no /Pages"))?;
+    let (pages, _) = ref_after(&catalog, b"/Pages").ok_or(Unparseable("no /Pages"))?;
 
     // The first leaf of the page tree.
     let mut page = pages;
     let mut depth = 0;
     let page_body = loop {
         let body = object_body(pdf, &xref, page)?;
-        if name_after(body, b"/Type") == Some(&b"Page"[..]) {
+        if name_after(&body, b"/Type") == Some(&b"Page"[..]) {
             break body;
         }
         depth += 1;
-        let kids = find_key(body, b"/Kids").ok_or(Unparseable("page tree without /Kids"))?;
-        let mut q = skip_ws(body, kids);
+        let kids = find_key(&body, b"/Kids").ok_or(Unparseable("page tree without /Kids"))?;
+        let mut q = skip_ws(&body, kids);
         if depth > 32 || body.get(q) != Some(&b'[') {
             return Err(Unparseable("page tree"));
         }
         q += 1;
-        page = ref_at(body, q).ok_or(Unparseable("empty /Kids"))?.0;
+        page = ref_at(&body, q).ok_or(Unparseable("empty /Kids"))?.0;
     };
-    let page_gen = xref[&page].map(|(_, g)| g).unwrap_or(0);
+    let page_gen = match xref.get(&page) {
+        Some(XrefEntry::Direct { gen, .. }) => *gen,
+        _ => 0,
+    };
 
     let sig_num = size;
     let widget_num = size + 1;
-    let new_catalog = with_entry(
-        catalog,
-        format!("/AcroForm << /Fields [{widget_num} 0 R] /SigFlags 3 >>").as_bytes(),
-    )
-    .ok_or(Unparseable("catalog is not a dictionary"))?;
-    let new_page = add_annot(page_body, widget_num).ok_or(Unparseable("page /Annots"))?;
+    let mut edit = Edit {
+        pdf,
+        xref: &xref,
+        taken: vec![root, page],
+        rewrites: Vec::new(),
+    };
+    let widget_ref = format!("{widget_num} 0 R");
+    let field_name = format!("Signature{}", next_signature_number(pdf));
+    let new_catalog = match find_key(&catalog, b"/AcroForm") {
+        None => with_entry(
+            &catalog,
+            format!("/AcroForm << /Fields [{widget_ref}] /SigFlags 3 >>").as_bytes(),
+        )
+        .ok_or(Unparseable("catalog is not a dictionary"))?,
+        Some(k) => edit
+            .acroform(&catalog, k, &widget_ref)
+            .ok_or(AcroFormExists)?,
+    };
+    let new_page = match find_key(&page_body, b"/Annots") {
+        None => with_entry(&page_body, format!("/Annots [{widget_ref}]").as_bytes())
+            .ok_or(Unparseable("page /Annots"))?,
+        Some(k) => edit
+            .push_to_array(&page_body, k, &widget_ref)
+            .ok_or(Unparseable("page /Annots"))?,
+    };
+    let rewrites = edit.rewrites;
 
     let mut out = pdf.to_vec();
     if out.last() != Some(&b'\n') {
@@ -106,9 +165,11 @@ pub(crate) fn sign_pdf<E>(
     out.extend_from_slice(
         format!(
             "{sig_num} 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite \
-             /SubFilter /adbe.pkcs7.detached /M ({}) \
+             /SubFilter /adbe.pkcs7.detached /M ({}) {}\
              /ByteRange [0 0000000000 0000000000 0000000000] /Contents <",
-            chrono::Utc::now().format("D:%Y%m%d%H%M%SZ")
+            chrono::Utc::now().format("D:%Y%m%d%H%M%SZ"),
+            name.map(|n| format!("/Name {} ", pdf_literal(n)))
+                .unwrap_or_default()
         )
         .as_bytes(),
     );
@@ -122,7 +183,7 @@ pub(crate) fn sign_pdf<E>(
     out.extend_from_slice(
         format!(
             "{widget_num} 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig \
-             /T (Signature1) /Rect [0 0 0 0] /F 132 /P {page} {page_gen} R \
+             /T ({field_name}) /Rect [0 0 0 0] /F 132 /P {page} {page_gen} R \
              /V {sig_num} 0 R >>\nendobj\n"
         )
         .as_bytes(),
@@ -138,26 +199,58 @@ pub(crate) fn sign_pdf<E>(
     out.extend_from_slice(&new_page);
     out.extend_from_slice(b"\nendobj\n");
 
+    for (n, g, body) in &rewrites {
+        offsets.push((*n, *g, out.len()));
+        out.extend_from_slice(format!("{n} {g} obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+
     let new_xref = out.len();
     offsets.sort_unstable();
-    out.extend_from_slice(b"xref\n");
-    for (n, g, off) in &offsets {
-        out.extend_from_slice(format!("{n} 1\n{off:010} {g:05} n \n").as_bytes());
+    if stream_xref {
+        let xref_num = size + 2;
+        let mut data = Vec::new();
+        let mut index = String::new();
+        let all = offsets.iter().copied().chain([(xref_num, 0, new_xref)]);
+        for (n, g, off) in all {
+            let off = u32::try_from(off).map_err(|_| Unparseable("file too large"))?;
+            data.push(1);
+            data.extend_from_slice(&off.to_be_bytes());
+            data.extend_from_slice(&g.to_be_bytes());
+            index.push_str(&format!("{n} 1 "));
+        }
+        out.extend_from_slice(
+            format!(
+                "{xref_num} 0 obj\n<< /Type /XRef /Size {} /W [1 4 2] /Index [{}] \
+                 /Root {root} {root_gen} R /Prev {xref_at} /Length {} >>\nstream\n",
+                size + 3,
+                index.trim_end(),
+                data.len()
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(&data);
+        out.extend_from_slice(
+            format!("\nendstream\nendobj\nstartxref\n{new_xref}\n%%EOF\n").as_bytes(),
+        );
+    } else {
+        out.extend_from_slice(b"xref\n");
+        for (n, g, off) in &offsets {
+            out.extend_from_slice(format!("{n} 1\n{off:010} {g:05} n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root {root} {root_gen} R /Prev {xref_at} >>\n\
+                 startxref\n{new_xref}\n%%EOF\n",
+                size + 2
+            )
+            .as_bytes(),
+        );
     }
-    out.extend_from_slice(
-        format!(
-            "trailer\n<< /Size {} /Root {root} {root_gen} R /Prev {xref_at} >>\n\
-             startxref\n{new_xref}\n%%EOF\n",
-            size + 2
-        )
-        .as_bytes(),
-    );
 
     // /ByteRange: the whole file but the hex string with its brackets.
-    let br = format!(
-        "[0 {lt:010} {gt_after:010} {:010}]",
-        out.len() - gt_after
-    );
+    let br = format!("[0 {lt:010} {gt_after:010} {:010}]", out.len() - gt_after);
     let at = find(&out[sig_off..], b"[0 0000000000 0000000000 0000000000]")
         .map(|i| i + sig_off)
         .ok_or(Unparseable("placeholder lost"))?;
@@ -177,13 +270,25 @@ pub(crate) fn sign_pdf<E>(
     Ok(out)
 }
 
-type Xref = HashMap<u32, Option<(usize, u16)>>;
+/// Where the cross-reference says an object lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum XrefEntry {
+    Free,
+    Direct { off: usize, gen: u16 },
+    /// Inside object stream `stm`, at index `idx`.
+    Compressed { stm: u32, idx: u32 },
+}
 
-/// The merged cross-reference tables (newest wins) and the newest trailer.
-fn read_xref_chain<E>(pdf: &[u8], first: usize) -> Result<(Xref, &[u8]), PdfSignError<E>> {
+type Xref = HashMap<u32, XrefEntry>;
+
+/// The merged cross-reference sections (newest wins), the newest trailer
+/// (or cross-reference stream dictionary), and whether the newest section
+/// is a cross-reference stream.
+fn read_xref_chain<E>(pdf: &[u8], first: usize) -> Result<(Xref, &[u8], bool), PdfSignError<E>> {
     use PdfSignError::*;
     let mut xref = Xref::new();
     let mut newest: Option<&[u8]> = None;
+    let mut newest_is_stream = false;
     let mut at = first;
     for _ in 0..64 {
         if at >= pdf.len() {
@@ -191,12 +296,18 @@ fn read_xref_chain<E>(pdf: &[u8], first: usize) -> Result<(Xref, &[u8]), PdfSign
         }
         let mut p = skip_ws(pdf, at);
         if !pdf[p..].starts_with(b"xref") {
-            let mut q = p;
-            return Err(if read_uint(pdf, &mut q).is_some() {
-                XrefStream
-            } else {
-                Unparseable("no xref table")
-            });
+            let dict = read_xref_stream(pdf, p, &mut xref)?;
+            if newest.is_none() {
+                newest = Some(dict);
+                newest_is_stream = true;
+            }
+            match int_after(dict, b"/Prev") {
+                Some(prev) => {
+                    at = prev as usize;
+                    continue;
+                }
+                None => return Ok((xref, dict, newest_is_stream)),
+            }
         }
         p += 4;
         loop {
@@ -214,8 +325,11 @@ fn read_xref_chain<E>(pdf: &[u8], first: usize) -> Result<(Xref, &[u8]), PdfSign
                 let flag = *pdf.get(p).ok_or(Unparseable("xref entry"))?;
                 p += 1;
                 let entry = match flag {
-                    b'n' => Some((off as usize, gen as u16)),
-                    b'f' => None,
+                    b'n' => XrefEntry::Direct {
+                        off: off as usize,
+                        gen: gen as u16,
+                    },
+                    b'f' => XrefEntry::Free,
                     _ => return Err(Unparseable("xref entry flag")),
                 };
                 xref.entry((first_obj + i) as u32).or_insert(entry);
@@ -238,7 +352,7 @@ fn read_xref_chain<E>(pdf: &[u8], first: usize) -> Result<(Xref, &[u8]), PdfSign
             Some(prev) => at = prev as usize,
             None => {
                 return newest
-                    .map(|t| (xref, t))
+                    .map(|t| (xref, t, newest_is_stream))
                     .ok_or(Unparseable("no trailer"));
             }
         }
@@ -246,25 +360,301 @@ fn read_xref_chain<E>(pdf: &[u8], first: usize) -> Result<(Xref, &[u8]), PdfSign
     Err(Unparseable("xref chain too long"))
 }
 
-/// The text between `N G obj` and `endobj` of object `num`.
-fn object_body<'a, E>(
+/// Reads the cross-reference stream object at `p` into `xref` (entries
+/// already present win) and gives its dictionary.
+fn read_xref_stream<'a, E>(
     pdf: &'a [u8],
-    xref: &Xref,
-    num: u32,
+    mut p: usize,
+    xref: &mut Xref,
 ) -> Result<&'a [u8], PdfSignError<E>> {
     use PdfSignError::*;
-    let (off, gen) = xref
-        .get(&num)
-        .copied()
-        .flatten()
-        .ok_or(Unparseable("object missing from xref"))?;
-    let head = format!("{num} {gen} obj");
-    if !pdf.get(off..).is_some_and(|r| r.starts_with(head.as_bytes())) {
+    read_uint(pdf, &mut p).ok_or(Unparseable("no xref table"))?;
+    read_uint(pdf, &mut p).ok_or(Unparseable("no xref table"))?;
+    p = skip_ws(pdf, p);
+    if !pdf[p..].starts_with(b"obj") {
+        return Err(Unparseable("no xref table"));
+    }
+    p = skip_ws(pdf, p + 3);
+    if !pdf[p..].starts_with(b"<<") {
+        return Err(Unparseable("xref stream"));
+    }
+    let end = dict_end(pdf, p).ok_or(Unparseable("xref stream"))?;
+    let dict = &pdf[p..end];
+    if find_key(dict, b"/Encrypt").is_some() {
+        return Err(Encrypted);
+    }
+    if name_after(dict, b"/Type") != Some(&b"XRef"[..]) {
+        return Err(Unparseable("not an xref stream"));
+    }
+    let mut s = skip_ws(pdf, end);
+    if !pdf[s..].starts_with(b"stream") {
+        return Err(Unparseable("xref stream"));
+    }
+    s += 6;
+    if pdf.get(s) == Some(&b'\r') {
+        s += 1;
+    }
+    if pdf.get(s) != Some(&b'\n') {
+        return Err(Unparseable("xref stream"));
+    }
+    s += 1;
+    let len = int_after(dict, b"/Length").ok_or(Unparseable("xref stream /Length"))? as usize;
+    let raw = pdf
+        .get(s..s.checked_add(len).ok_or(Unparseable("xref stream"))?)
+        .ok_or(Unparseable("xref stream"))?;
+
+    let mut data = match find_key(dict, b"/Filter") {
+        None => raw.to_vec(),
+        Some(_) => {
+            if find(dict, b"/FlateDecode").is_none() {
+                return Err(XrefStream);
+            }
+            use std::io::Read;
+            let mut v = Vec::new();
+            flate2::read::ZlibDecoder::new(raw)
+                .take(64 << 20)
+                .read_to_end(&mut v)
+                .map_err(|_| Unparseable("xref stream inflate"))?;
+            v
+        }
+    };
+    let predictor = int_after(dict, b"/Predictor").unwrap_or(1);
+    if predictor >= 10 {
+        let columns = int_after(dict, b"/Columns").unwrap_or(1) as usize;
+        data = png_unpredict(&data, columns).ok_or(Unparseable("xref stream predictor"))?;
+    } else if predictor != 1 {
+        return Err(XrefStream);
+    }
+
+    let w = int_array_after(dict, b"/W").ok_or(Unparseable("xref stream /W"))?;
+    if w.len() != 3 || w.iter().any(|&n| n > 8) {
+        return Err(Unparseable("xref stream /W"));
+    }
+    let w: Vec<usize> = w.into_iter().map(|n| n as usize).collect();
+    let row = w[0] + w[1] + w[2];
+    if row == 0 {
+        return Err(Unparseable("xref stream /W"));
+    }
+    let size = int_after(dict, b"/Size").ok_or(Unparseable("no /Size"))?;
+    let index = int_array_after(dict, b"/Index").unwrap_or_else(|| vec![0, size]);
+    if !index.len().is_multiple_of(2) {
+        return Err(Unparseable("xref stream /Index"));
+    }
+    let field = |r: &[u8], from: usize, n: usize| -> u64 {
+        r[from..from + n].iter().fold(0, |a, &b| a << 8 | b as u64)
+    };
+    let mut rows = data.chunks_exact(row);
+    for pair in index.chunks(2) {
+        for i in 0..pair[1] {
+            let r = rows.next().ok_or(Unparseable("xref stream too short"))?;
+            let kind = if w[0] == 0 { 1 } else { field(r, 0, w[0]) };
+            let entry = match kind {
+                1 => XrefEntry::Direct {
+                    off: field(r, w[0], w[1]) as usize,
+                    gen: field(r, w[0] + w[1], w[2]) as u16,
+                },
+                2 => XrefEntry::Compressed {
+                    stm: field(r, w[0], w[1]) as u32,
+                    idx: field(r, w[0] + w[1], w[2]) as u32,
+                },
+                _ => XrefEntry::Free,
+            };
+            xref.entry((pair[0] + i) as u32).or_insert(entry);
+        }
+    }
+    Ok(dict)
+}
+
+/// Undoes the PNG row predictors (`/Predictor` 10..=15) of `columns` bytes.
+fn png_unpredict(data: &[u8], columns: usize) -> Option<Vec<u8>> {
+    if columns == 0 {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(data.len());
+    let mut prev = vec![0u8; columns];
+    for row in data.chunks_exact(columns + 1) {
+        let mut cur = row[1..].to_vec();
+        for i in 0..columns {
+            let left = if i > 0 { cur[i - 1] } else { 0 };
+            let up = prev[i];
+            let up_left = if i > 0 { prev[i - 1] } else { 0 };
+            let add = match row[0] {
+                0 => 0,
+                1 => left,
+                2 => up,
+                3 => ((left as u16 + up as u16) / 2) as u8,
+                4 => {
+                    let (a, b, c) = (left as i32, up as i32, up_left as i32);
+                    let pp = a + b - c;
+                    let (pa, pb, pc) = ((pp - a).abs(), (pp - b).abs(), (pp - c).abs());
+                    if pa <= pb && pa <= pc {
+                        left
+                    } else if pb <= pc {
+                        up
+                    } else {
+                        up_left
+                    }
+                }
+                _ => return None,
+            };
+            cur[i] = cur[i].wrapping_add(add);
+        }
+        out.extend_from_slice(&cur);
+        prev = cur;
+    }
+    Some(out)
+}
+
+/// The integers of the array after `key`.
+fn int_array_after(d: &[u8], key: &[u8]) -> Option<Vec<u64>> {
+    let mut p = skip_ws(d, find_key(d, key)?);
+    if d.get(p) != Some(&b'[') {
+        return None;
+    }
+    p += 1;
+    let mut v = Vec::new();
+    loop {
+        p = skip_ws(d, p);
+        if d.get(p) == Some(&b']') {
+            return Some(v);
+        }
+        v.push(read_uint(d, &mut p)?);
+    }
+}
+
+/// The text between `N G obj` and `endobj` of object `num`, or inside its
+/// object stream when the cross-reference says it is compressed there.
+fn object_body<E>(pdf: &[u8], xref: &Xref, num: u32) -> Result<Vec<u8>, PdfSignError<E>> {
+    use PdfSignError::*;
+    match xref.get(&num).copied() {
+        Some(XrefEntry::Direct { off, gen }) => {
+            let head = format!("{num} {gen} obj");
+            if !pdf
+                .get(off..)
+                .is_some_and(|r| r.starts_with(head.as_bytes()))
+            {
+                return Err(Unparseable("xref offset misses its object"));
+            }
+            let from = off + head.len();
+            let end = find(&pdf[from..], b"endobj").ok_or(Unparseable("no endobj"))?;
+            Ok(trim(&pdf[from..from + end]).to_vec())
+        }
+        Some(XrefEntry::Compressed { stm, idx }) => read_compressed(pdf, xref, num, stm, idx),
+        Some(XrefEntry::Free) | None => Err(Unparseable("object missing from xref")),
+    }
+}
+
+/// The body of compressed object `num`, from object stream `stm` at index `idx`.
+fn read_compressed<E>(
+    pdf: &[u8],
+    xref: &Xref,
+    num: u32,
+    stm: u32,
+    idx: u32,
+) -> Result<Vec<u8>, PdfSignError<E>> {
+    use PdfSignError::*;
+    let (off, gen) = match xref.get(&stm) {
+        Some(XrefEntry::Direct { off, gen }) => (*off, *gen),
+        _ => return Err(Unparseable("object stream missing")),
+    };
+    let head = format!("{stm} {gen} obj");
+    if !pdf
+        .get(off..)
+        .is_some_and(|r| r.starts_with(head.as_bytes()))
+    {
         return Err(Unparseable("xref offset misses its object"));
     }
     let from = off + head.len();
     let end = find(&pdf[from..], b"endobj").ok_or(Unparseable("no endobj"))?;
-    Ok(trim(&pdf[from..from + end]))
+    let obj = &pdf[from..from + end];
+    let start = skip_ws(obj, 0);
+    if !obj[start..].starts_with(b"<<") {
+        return Err(Unparseable("object stream"));
+    }
+    let dend = dict_end(obj, start).ok_or(Unparseable("object stream"))?;
+    let dict = &obj[start..dend];
+    if name_after(dict, b"/Type") != Some(&b"ObjStm"[..]) {
+        return Err(Unparseable("not an object stream"));
+    }
+    let n = int_after(dict, b"/N").ok_or(Unparseable("object stream /N"))? as usize;
+    let first = int_after(dict, b"/First").ok_or(Unparseable("object stream /First"))? as usize;
+    let len = int_after(dict, b"/Length").ok_or(Unparseable("object stream /Length"))? as usize;
+    let mut s = skip_ws(obj, dend);
+    if !obj[s..].starts_with(b"stream") {
+        return Err(Unparseable("object stream"));
+    }
+    s += 6;
+    if obj.get(s) == Some(&b'\r') {
+        s += 1;
+    }
+    if obj.get(s) != Some(&b'\n') {
+        return Err(Unparseable("object stream"));
+    }
+    s += 1;
+    let raw = obj
+        .get(s..s.checked_add(len).ok_or(Unparseable("object stream"))?)
+        .ok_or(Unparseable("object stream"))?;
+
+    let mut data = match find_key(dict, b"/Filter") {
+        None => raw.to_vec(),
+        Some(_) => {
+            if find(dict, b"/FlateDecode").is_none() {
+                return Err(Unparseable("object stream filter"));
+            }
+            use std::io::Read;
+            let mut v = Vec::new();
+            flate2::read::ZlibDecoder::new(raw)
+                .take(64 << 20)
+                .read_to_end(&mut v)
+                .map_err(|_| Unparseable("object stream inflate"))?;
+            v
+        }
+    };
+    let predictor = int_after(dict, b"/Predictor").unwrap_or(1);
+    if predictor >= 10 {
+        let columns = int_after(dict, b"/Columns").unwrap_or(1) as usize;
+        data = png_unpredict(&data, columns).ok_or(Unparseable("object stream predictor"))?;
+    } else if predictor != 1 {
+        return Err(Unparseable("object stream predictor"));
+    }
+
+    if n == 0 || first > data.len() {
+        return Err(Unparseable("object stream header"));
+    }
+    let mut p = 0;
+    let mut entries = Vec::new();
+    for _ in 0..n {
+        let m = read_uint(&data, &mut p).ok_or(Unparseable("object stream header"))? as u32;
+        let o = read_uint(&data, &mut p).ok_or(Unparseable("object stream header"))? as usize;
+        entries.push((m, o));
+    }
+    // The index names the slot; fall back to the number when a writer disagrees.
+    let off_in_stream = if (idx as usize) < entries.len() && entries[idx as usize].0 == num {
+        entries[idx as usize].1
+    } else {
+        entries
+            .iter()
+            .find(|&&(m, _)| m == num)
+            .map(|&(_, o)| o)
+            .ok_or(Unparseable("object not in its stream"))?
+    };
+    let mut offs: Vec<usize> = entries.iter().map(|&(_, o)| o).collect();
+    offs.sort_unstable();
+    let pos = offs
+        .iter()
+        .position(|&o| o == off_in_stream)
+        .ok_or(Unparseable("object stream header"))?;
+    let start = first
+        .checked_add(off_in_stream)
+        .ok_or(Unparseable("object stream"))?;
+    let end = match offs.get(pos + 1) {
+        Some(&next) => first.checked_add(next).ok_or(Unparseable("object stream"))?,
+        None => data.len(),
+    };
+    if start >= end || end > data.len() {
+        return Err(Unparseable("object stream"));
+    }
+    Ok(trim(&data[start..end]).to_vec())
 }
 
 /// `dict` with `entry` added before its closing `>>`.
@@ -272,30 +662,117 @@ fn with_entry(dict: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
     if !dict.starts_with(b"<<") || !dict.ends_with(b">>") {
         return None;
     }
-    let mut v = dict[..dict.len() - 2].to_vec();
+    let mut v = trim(&dict[..dict.len() - 2]).to_vec();
     v.push(b' ');
     v.extend_from_slice(entry);
     v.extend_from_slice(b" >>");
     Some(v)
 }
 
-/// The page dictionary with widget `num` in an inline or new `/Annots`.
-fn add_annot(page: &[u8], num: u32) -> Option<Vec<u8>> {
-    let widget = format!("{num} 0 R");
-    match find_key(page, b"/Annots") {
-        None => with_entry(page, format!("/Annots [{widget}]").as_bytes()),
-        Some(k) => {
-            let open = skip_ws(page, k);
-            if page.get(open) != Some(&b'[') {
-                return None; // an indirect array: not rewritten here
-            }
-            let close = open + page[open..].iter().position(|&b| b == b']')?;
-            let mut v = page[..close].to_vec();
-            v.push(b' ');
-            v.extend_from_slice(widget.as_bytes());
-            v.extend_from_slice(&page[close..]);
-            Some(v)
+/// Objects the update rewrites besides the signature, widget, catalog and
+/// page: an indirect `/AcroForm`, `/Fields` or `/Annots` that gains the widget.
+struct Edit<'a> {
+    pdf: &'a [u8],
+    xref: &'a Xref,
+    /// Object numbers already rewritten; none is rewritten twice.
+    taken: Vec<u32>,
+    rewrites: Vec<(u32, u16, Vec<u8>)>,
+}
+
+impl Edit<'_> {
+    /// The body and generation of object `num`, which is then marked as
+    /// rewritten. `None` when it was already or cannot be read.
+    fn take(&mut self, num: u32) -> Option<(Vec<u8>, u16)> {
+        if self.taken.contains(&num) {
+            return None;
         }
+        let body = object_body::<()>(self.pdf, self.xref, num).ok()?;
+        self.taken.push(num);
+        let gen = match self.xref.get(&num) {
+            Some(XrefEntry::Direct { gen, .. }) => *gen,
+            _ => 0,
+        };
+        Some((body, gen))
+    }
+
+    /// `d` with `entry` added to the array that follows the key ending at
+    /// `key_end`. An inline array is edited in `d`. An indirect one is read,
+    /// extended and queued as a rewrite, and `d` comes back unchanged.
+    fn push_to_array(&mut self, d: &[u8], key_end: usize, entry: &str) -> Option<Vec<u8>> {
+        let open = skip_ws(d, key_end);
+        if d.get(open) == Some(&b'[') {
+            let close = open + d[open..].iter().position(|&b| b == b']')?;
+            let mut v = d[..close].to_vec();
+            while v.last().is_some_and(u8::is_ascii_whitespace) {
+                v.pop();
+            }
+            v.push(b' ');
+            v.extend_from_slice(entry.as_bytes());
+            v.extend_from_slice(&d[close..]);
+            return Some(v);
+        }
+        let (num, _) = ref_at(d, open)?;
+        let (body, gen) = self.take(num)?;
+        if !body.starts_with(b"[") || !body.ends_with(b"]") {
+            return None;
+        }
+        let mut v = body[..body.len() - 1].to_vec();
+        while v.last().is_some_and(u8::is_ascii_whitespace) {
+            v.pop();
+        }
+        v.push(b' ');
+        v.extend_from_slice(entry.as_bytes());
+        v.push(b']');
+        self.rewrites.push((num, gen, v));
+        Some(d.to_vec())
+    }
+
+    /// `catalog` with its `/AcroForm` (whose value follows `key_end`)
+    /// extended by `widget`. An indirect form is queued as a rewrite and the
+    /// catalog comes back unchanged. `None` for a form that is not a
+    /// dictionary or cannot be read.
+    fn acroform(&mut self, catalog: &[u8], key_end: usize, widget: &str) -> Option<Vec<u8>> {
+        let start = skip_ws(catalog, key_end);
+        if catalog[start..].starts_with(b"<<") {
+            let end = dict_end(catalog, start)?;
+            let form = self.extend_form(&catalog[start..end], widget)?;
+            let mut out = catalog[..start].to_vec();
+            out.extend_from_slice(&form);
+            out.extend_from_slice(&catalog[end..]);
+            return Some(out);
+        }
+        let (num, _) = ref_at(catalog, start)?;
+        let (body, gen) = self.take(num)?;
+        if !body.starts_with(b"<<") || dict_end(&body, 0)? != body.len() {
+            return None;
+        }
+        let form = self.extend_form(&body, widget)?;
+        self.rewrites.push((num, gen, form));
+        Some(catalog.to_vec())
+    }
+
+    /// The form dictionary with `widget` in `/Fields` and bits 1 and 2 set
+    /// in `/SigFlags`, so signatures already in the form keep their fields.
+    fn extend_form(&mut self, form: &[u8], widget: &str) -> Option<Vec<u8>> {
+        let mut form = match find_key(form, b"/Fields") {
+            None => with_entry(form, format!("/Fields [{widget}]").as_bytes())?,
+            Some(k) => self.push_to_array(form, k, widget)?,
+        };
+        form = match find_key(&form, b"/SigFlags") {
+            None => with_entry(&form, b"/SigFlags 3")?,
+            Some(k) => {
+                if ref_at(&form, skip_ws(&form, k)).is_some() {
+                    return None; // an indirect number: not rewritten here
+                }
+                let mut e = k;
+                let flags = read_uint(&form, &mut e)? | 3;
+                let mut v = form[..k].to_vec();
+                v.extend_from_slice(format!(" {flags}").as_bytes());
+                v.extend_from_slice(&form[e..]);
+                v
+            }
+        };
+        Some(form)
     }
 }
 
@@ -344,6 +821,22 @@ fn ref_at(d: &[u8], mut p: usize) -> Option<(u32, u16)> {
     (d.get(p) == Some(&b'R')).then_some((n as u32, g as u16))
 }
 
+/// The number for the next `/T (SignatureN)` field name, one past the
+/// highest already in the file, so a countersigned PDF keeps unique names.
+fn next_signature_number(pdf: &[u8]) -> u32 {
+    const KEY: &[u8] = b"/T (Signature";
+    let mut highest = 0;
+    let mut from = 0;
+    while let Some(i) = find(&pdf[from..], KEY) {
+        let mut p = from + i + KEY.len();
+        if let Some(n) = read_uint(pdf, &mut p) {
+            highest = highest.max(n as u32);
+        }
+        from += i + KEY.len();
+    }
+    highest + 1
+}
+
 fn find(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).position(|w| w == n)
 }
@@ -380,7 +873,10 @@ fn name_after<'a>(d: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
         return None;
     }
     let s = p + 1;
-    let e = d[s..].iter().position(|&b| is_delim(b)).map_or(d.len(), |i| s + i);
+    let e = d[s..]
+        .iter()
+        .position(|&b| is_delim(b))
+        .map_or(d.len(), |i| s + i);
     Some(&d[s..e])
 }
 
@@ -412,6 +908,20 @@ mod tests {
 
     const FAKE_SIG: [u8; 5] = [0x30, 0x03, 0x01, 0x02, 0x03];
 
+    #[test]
+    fn named_signature_records_an_escaped_name() {
+        let pdf = fixture("", "", "");
+        let out = sign_pdf_named(&pdf, Some("a(b)\\c@x.example"), |_| {
+            Ok::<_, Infallible>(FAKE_SIG.to_vec())
+        })
+        .unwrap();
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.contains("/Name (a\\(b\\)\\\\c@x.example) "), "{text}");
+        assert!(out.starts_with(&pdf));
+        let plain = sign_pdf(&pdf, |_| Ok::<_, Infallible>(FAKE_SIG.to_vec())).unwrap();
+        assert!(!String::from_utf8_lossy(&plain).contains("/Name"));
+    }
+
     /// A one-page PDF with a classic xref.
     fn fixture(catalog_extra: &str, trailer_extra: &str, page_extra: &str) -> Vec<u8> {
         let mut pdf = b"%PDF-1.4\n".to_vec();
@@ -439,6 +949,118 @@ mod tests {
         pdf
     }
 
+    /// Like [`fixture`] with classic-xref objects 4, 5, ... from `extra`.
+    fn fixture_with(catalog_extra: &str, page_extra: &str, extra: &[&str]) -> Vec<u8> {
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offs = Vec::new();
+        let mut bodies = vec![
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra} >>"),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {page_extra} >>"),
+        ];
+        bodies.extend(extra.iter().map(|b| b.to_string()));
+        for body in &bodies {
+            offs.push(pdf.len());
+            let n = offs.len();
+            pdf.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let xref = pdf.len();
+        let size = bodies.len() + 1;
+        pdf.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+        for o in offs {
+            pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n")
+                .as_bytes(),
+        );
+        pdf
+    }
+
+    /// The text of object `n` as the newest xref entry points at it.
+    fn newest_object(out: &[u8], n: u32) -> String {
+        let sx = rfind(out, b"startxref").unwrap();
+        let mut p = sx + 9;
+        let at = read_uint(out, &mut p).unwrap() as usize;
+        let end = at + find(&out[at..], b"trailer").unwrap();
+        let toks: Vec<&str> = std::str::from_utf8(&out[at + 5..end])
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        let e = toks
+            .chunks(5)
+            .find(|e| e[0] == n.to_string())
+            .unwrap_or_else(|| panic!("object {n} not in the update"));
+        let off: usize = e[2].parse().unwrap();
+        let stop = off + find(&out[off..], b"endobj").unwrap();
+        String::from_utf8_lossy(&out[off..stop]).to_string()
+    }
+
+    #[test]
+    fn an_indirect_acroform_with_indirect_fields_is_rewritten() {
+        // 4: the form, 5: its /Fields, 6: the page's /Annots.
+        let pdf = fixture_with(
+            "/AcroForm 4 0 R",
+            "/Annots 6 0 R",
+            &[
+                "<< /Fields 5 0 R /NeedAppearances true /SigFlags 1 >>",
+                "[ 2 0 R ]",
+                "[ 3 0 R ]",
+            ],
+        );
+        let out = signed(&pdf);
+        assert!(out.starts_with(&pdf));
+        // The catalog and page keep pointing at the same objects.
+        let catalog = newest_object(&out, 1);
+        assert!(catalog.contains("/AcroForm 4 0 R"), "{catalog}");
+        assert!(!catalog.contains("/Fields"), "{catalog}");
+        assert!(newest_object(&out, 3).contains("/Annots 6 0 R"));
+        // The signature is object 7 (/Size was 7), the widget object 8.
+        let form = newest_object(&out, 4);
+        assert!(form.contains("/Fields 5 0 R"), "{form}");
+        assert!(form.contains("/NeedAppearances true"), "{form}");
+        assert!(form.contains("/SigFlags 3"), "{form}");
+        assert!(newest_object(&out, 5).contains("[ 2 0 R 8 0 R]"));
+        assert!(newest_object(&out, 6).contains("[ 3 0 R 8 0 R]"));
+        assert!(String::from_utf8_lossy(&out).contains("/Size 9"));
+    }
+
+    #[test]
+    fn an_indirect_acroform_with_inline_fields_is_rewritten() {
+        let pdf = fixture_with(
+            "/AcroForm 4 0 R",
+            "",
+            &["<< /Fields [2 0 R] >>"],
+        );
+        let out = signed(&pdf);
+        let form = newest_object(&out, 4);
+        assert!(form.contains("/Fields [2 0 R 6 0 R]"), "{form}");
+        assert!(form.contains("/SigFlags 3"), "{form}");
+        assert!(newest_object(&out, 1).contains("/AcroForm 4 0 R"));
+    }
+
+    #[test]
+    fn an_unreadable_indirect_form_still_errors() {
+        // Object 4 is an array, not a dictionary.
+        assert_eq!(
+            sign_pdf(&fixture_with("/AcroForm 4 0 R", "", &["[ 1 2 ]"]), fake),
+            Err(PdfSignError::AcroFormExists)
+        );
+        // /Fields points at a dictionary.
+        assert_eq!(
+            sign_pdf(
+                &fixture_with("/AcroForm 4 0 R", "", &["<< /Fields 5 0 R >>", "<< >>"]),
+                fake
+            ),
+            Err(PdfSignError::AcroFormExists)
+        );
+        // /Annots is an indirect non-array.
+        assert!(matches!(
+            sign_pdf(&fixture_with("", "/Annots 4 0 R", &["<< >>"]), fake),
+            Err(PdfSignError::Unparseable(_))
+        ));
+    }
+
     fn fake(_: &[u8]) -> Result<Vec<u8>, Infallible> {
         Ok(FAKE_SIG.to_vec())
     }
@@ -457,6 +1079,15 @@ mod tests {
             .map(|n| n.parse().unwrap())
             .collect();
         v.try_into().unwrap()
+    }
+
+    #[test]
+    fn a_second_signature_gets_its_own_field_name() {
+        let once = signed(&fixture("", "", ""));
+        let twice = signed(&once);
+        let tail = String::from_utf8_lossy(&twice[once.len()..]).to_string();
+        assert!(tail.contains("/T (Signature2)"), "{tail}");
+        assert!(!tail.contains("/T (Signature1)"), "{tail}");
     }
 
     #[test]
@@ -532,17 +1163,223 @@ mod tests {
     }
 
     #[test]
+    fn an_inline_acroform_is_extended_not_replaced() {
+        let form = "/AcroForm << /Fields [8 0 R] /NeedAppearances true /SigFlags 1 >>";
+        let out = String::from_utf8_lossy(&signed(&fixture(form, "", ""))).to_string();
+        assert!(
+            out.contains("/AcroForm << /Fields [8 0 R 5 0 R] /NeedAppearances true /SigFlags 3 >>")
+        );
+        // No /Fields and no /SigFlags: both are added to the existing form.
+        let out = String::from_utf8_lossy(&signed(&fixture("/AcroForm << /DA (x) >>", "", "")))
+            .to_string();
+        assert!(out.contains("/AcroForm << /DA (x) /Fields [5 0 R] /SigFlags 3 >>"));
+    }
+
+    /// A one-page PDF whose only cross-reference is a stream (object 4),
+    /// optionally Flate-compressed with the PNG "up" predictor.
+    fn stream_fixture(flate: bool) -> Vec<u8> {
+        let mut pdf = b"%PDF-1.5\n".to_vec();
+        let mut offs = Vec::new();
+        for body in [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ] {
+            offs.push(pdf.len());
+            let n = offs.len();
+            pdf.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let at = pdf.len();
+        offs.push(at);
+        // W [1 2 1]: free head, then four in-use entries.
+        let mut rows: Vec<[u8; 4]> = vec![[0, 0, 0, 255]];
+        for o in &offs {
+            rows.push([1, (o >> 8) as u8, *o as u8, 0]);
+        }
+        let (data, extra) = if flate {
+            use std::io::Write;
+            let mut prev = [0u8; 4];
+            let mut raw = Vec::new();
+            for r in &rows {
+                raw.push(2);
+                raw.extend((0..4).map(|i| r[i].wrapping_sub(prev[i])));
+                prev = *r;
+            }
+            let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            z.write_all(&raw).unwrap();
+            (
+                z.finish().unwrap(),
+                "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 >>",
+            )
+        } else {
+            (rows.concat(), "")
+        };
+        pdf.extend_from_slice(
+            format!(
+                "4 0 obj\n<< /Type /XRef /Size 5 /W [1 2 1] /Root 1 0 R {extra} /Length {} >>\nstream\n",
+                data.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(&data);
+        pdf.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+        pdf
+    }
+
+    #[test]
+    fn xref_stream_pdfs_get_an_xref_stream_update() {
+        for flate in [false, true] {
+            let pdf = stream_fixture(flate);
+            let out = signed(&pdf);
+            assert!(out.starts_with(&pdf));
+            let sx = rfind(&out, b"startxref").unwrap();
+            let mut p = sx + 9;
+            let at = read_uint(&out, &mut p).unwrap() as usize;
+            assert!(out[at..].starts_with(b"7 0 obj"), "flate={flate}");
+            let text = String::from_utf8_lossy(&out[at..]).to_string();
+            assert!(text.contains("/Type /XRef /Size 8 /W [1 4 2]"));
+            assert!(text.contains("/Index [1 1 3 1 5 1 6 1 7 1]"));
+            assert!(text.contains("/Root 1 0 R"));
+            assert!(text.contains(&format!("/Prev {}", find(&pdf, b"4 0 obj").unwrap())));
+            // Every entry of the new stream points at its object.
+            let s = at + find(&out[at..], b"stream\n").unwrap() + 7;
+            let entries = &out[s..s + 5 * 7];
+            for (e, n) in entries.chunks(7).zip([1u32, 3, 5, 6, 7]) {
+                let off = u32::from_be_bytes([e[1], e[2], e[3], e[4]]) as usize;
+                let head = format!("{n} 0 obj");
+                assert!(out[off..].starts_with(head.as_bytes()), "{head} at {off}");
+            }
+        }
+    }
+
+    /// A one-page PDF whose catalog (1) and page (3) live in object stream 5,
+    /// with the cross-reference itself a stream (4). The object stream is
+    /// Flate-compressed when `flate` is set.
+    fn objstm_fixture(flate: bool) -> Vec<u8> {
+        let mut pdf = b"%PDF-1.5\n".to_vec();
+        let pages_off = pdf.len();
+        pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+
+        let catalog = "<< /Type /Catalog /Pages 2 0 R >>";
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>";
+        let second = catalog.len() + 1;
+        let header = format!("1 0 3 {second} ");
+        let first = header.len();
+        let mut decoded = header.into_bytes();
+        decoded.extend_from_slice(catalog.as_bytes());
+        decoded.push(b' ');
+        decoded.extend_from_slice(page.as_bytes());
+
+        let (data, extra) = if flate {
+            use std::io::Write;
+            let mut z =
+                flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+            z.write_all(&decoded).unwrap();
+            (z.finish().unwrap(), " /Filter /FlateDecode")
+        } else {
+            (decoded, "")
+        };
+        let objstm_off = pdf.len();
+        pdf.extend_from_slice(
+            format!(
+                "5 0 obj\n<< /Type /ObjStm /N 2 /First {first}{extra} /Length {} >>\nstream\n",
+                data.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(&data);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+
+        let xref_at = pdf.len();
+        let bytes = |off: usize| [(off >> 8) as u8, off as u8];
+        let [p_hi, p_lo] = bytes(pages_off);
+        let [o_hi, o_lo] = bytes(objstm_off);
+        let [x_hi, x_lo] = bytes(xref_at);
+        let rows: [[u8; 4]; 6] = [
+            [0, 0, 0, 255],
+            [2, 0, 5, 0],
+            [1, p_hi, p_lo, 0],
+            [2, 0, 5, 1],
+            [1, x_hi, x_lo, 0],
+            [1, o_hi, o_lo, 0],
+        ];
+        let xref_data = rows.concat();
+        pdf.extend_from_slice(
+            format!(
+                "4 0 obj\n<< /Type /XRef /Size 6 /W [1 2 1] /Root 1 0 R /Length {} >>\nstream\n",
+                xref_data.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(&xref_data);
+        pdf.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+        pdf
+    }
+
+    #[test]
+    fn catalog_and_page_in_an_object_stream_sign() {
+        for flate in [false, true] {
+            let pdf = objstm_fixture(flate);
+            let out = signed(&pdf);
+            assert!(out.starts_with(&pdf), "flate={flate}");
+            let [a, b, c, d] = byte_range(&out);
+            assert_eq!(a, 0, "flate={flate}");
+            assert_eq!(out[b], b'<', "flate={flate}");
+            assert_eq!(out[c - 1], b'>', "flate={flate}");
+            assert_eq!(c + d, out.len(), "flate={flate}");
+
+            let text = String::from_utf8_lossy(&out).to_string();
+            assert!(
+                text.contains("/AcroForm << /Fields [7 0 R] /SigFlags 3 >>"),
+                "flate={flate}"
+            );
+            assert!(text.contains("/Annots [7 0 R]"), "flate={flate}");
+            assert!(text.contains("/P 3 0 R"), "flate={flate}");
+
+            let sx = rfind(&out, b"startxref").unwrap();
+            let mut p = sx + 9;
+            let at = read_uint(&out, &mut p).unwrap() as usize;
+            assert!(out[at..].starts_with(b"8 0 obj"), "flate={flate}");
+            let update = String::from_utf8_lossy(&out[at..]).to_string();
+            assert!(update.contains("/Type /XRef /Size 9 /W [1 4 2]"), "flate={flate}");
+            assert!(
+                update.contains("/Index [1 1 3 1 6 1 7 1 8 1]"),
+                "flate={flate}"
+            );
+            assert!(update.contains("/Root 1 0 R"), "flate={flate}");
+            let old_sx = rfind(&pdf, b"startxref").unwrap();
+            let mut q = old_sx + 9;
+            let old_at = read_uint(&pdf, &mut q).unwrap();
+            assert!(update.contains(&format!("/Prev {old_at}")), "flate={flate}");
+            let s = at + find(&out[at..], b"stream\n").unwrap() + 7;
+            let entries = &out[s..s + 5 * 7];
+            for (e, n) in entries.chunks(7).zip([1u32, 3, 6, 7, 8]) {
+                assert_eq!(e[0], 1, "flate={flate}");
+                let off = u32::from_be_bytes([e[1], e[2], e[3], e[4]]) as usize;
+                let head = format!("{n} 0 obj");
+                assert!(out[off..].starts_with(head.as_bytes()), "{head} at {off}");
+            }
+        }
+    }
+
+    #[test]
     fn unsupported_inputs_get_their_errors() {
         assert_eq!(
             sign_pdf(&fixture("", "/Encrypt 9 0 R", ""), fake),
             Err(PdfSignError::Encrypted)
         );
         assert_eq!(
-            sign_pdf(&fixture("/AcroForm << /Fields [] >>", "", ""), fake),
+            sign_pdf(&fixture("/AcroForm 9 0 R", "", ""), fake),
             Err(PdfSignError::AcroFormExists)
         );
-        let xref_stream = b"%PDF-1.5\n4 0 obj\n<< /Type /XRef >>\nendobj\nstartxref\n9\n%%EOF\n";
-        assert_eq!(sign_pdf(xref_stream, fake), Err(PdfSignError::XrefStream));
+        assert_eq!(
+            sign_pdf(&fixture("/AcroForm << /Fields 9 0 R >>", "", ""), fake),
+            Err(PdfSignError::AcroFormExists)
+        );
+        assert_eq!(
+            sign_pdf(&fixture("", "/XRefStm 9", ""), fake),
+            Err(PdfSignError::XrefStream)
+        );
         assert!(matches!(
             sign_pdf(b"not a pdf", fake),
             Err(PdfSignError::Unparseable(_))

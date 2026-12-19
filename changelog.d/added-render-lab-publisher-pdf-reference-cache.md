@@ -1,0 +1,1 @@
+- Render lab: `publisher_pdfs.py` can now select the best Office-made publisher PDF per corpus document, cache it by source-document SHA-256 (`--download-dir`), and write a publisher-PDF reference manifest (`--refs-out`) for the #1534 Office-reference tier (publisher-PDF source only).
