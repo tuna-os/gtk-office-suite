@@ -333,6 +333,7 @@ mod imp {
             {
                 member.upcast_ref::<User>().disconnect(handler);
             }
+            self.parent_dispose();
         }
     }
 
@@ -1257,12 +1258,14 @@ mod imp {
                 return false;
             };
             let bridges = session.bridges();
-            bridges.is_management_room(self.matrix_room().room_id())
-                || self.direct_member.borrow().as_ref().is_some_and(|member| {
-                    bridges.bridge(member.user_id()).is_some()
-                        || (self.is_bridge_sender(member.user_id())
-                            && member.upcast_ref::<User>().is_bridge_bot())
-                })
+            let is_management_room = bridges.is_management_room(self.matrix_room().room_id());
+            let member = self.direct_member.borrow();
+            let member = member.as_ref().map(|member| DirectMemberBotInfo {
+                is_known_bridge: bridges.bridge(member.user_id()).is_some(),
+                is_bridge_sender: self.is_bridge_sender(member.user_id()),
+                has_bot_profile_flag: member.upcast_ref::<User>().is_bridge_bot(),
+            });
+            is_bridge_bot_dm(is_management_room, member)
         }
 
         /// Whether Beeper's inbox has this chat as done since its latest
@@ -2459,5 +2462,56 @@ async fn set_beeper_inbox_done(matrix_room: &MatrixRoom, done: bool) {
     .await
     {
         warn!("Could not update the Beeper inbox state: {error}");
+    }
+}
+
+/// What is known about the other member of a direct chat, to tell whether
+/// they are a bridge bot.
+#[derive(Debug, Clone, Copy)]
+struct DirectMemberBotInfo {
+    /// The member is a configured bridge's bot.
+    is_known_bridge: bool,
+    /// The member is a user one of the account's bridges speaks as.
+    is_bridge_sender: bool,
+    /// The member's profile has the `com.beeper.bridge.is_bridge_bot` field.
+    has_bot_profile_flag: bool,
+}
+
+/// Whether a chat is a bridge bot management chat.
+fn is_bridge_bot_dm(is_management_room: bool, member: Option<DirectMemberBotInfo>) -> bool {
+    is_management_room
+        || member.is_some_and(|member| {
+            member.is_known_bridge || (member.is_bridge_sender && member.has_bot_profile_flag)
+        })
+}
+
+#[cfg(test)]
+mod bridge_bot_tests {
+    use super::*;
+
+    fn member(known: bool, sender: bool, flag: bool) -> Option<DirectMemberBotInfo> {
+        Some(DirectMemberBotInfo {
+            is_known_bridge: known,
+            is_bridge_sender: sender,
+            has_bot_profile_flag: flag,
+        })
+    }
+
+    #[test]
+    fn profile_flag_from_bridge_sender_is_a_bot_chat() {
+        assert!(is_bridge_bot_dm(false, member(false, true, true)));
+    }
+
+    #[test]
+    fn profile_flag_from_non_bridge_user_is_a_person() {
+        assert!(!is_bridge_bot_dm(false, member(false, false, true)));
+        assert!(!is_bridge_bot_dm(false, member(false, true, false)));
+        assert!(!is_bridge_bot_dm(false, None));
+    }
+
+    #[test]
+    fn known_bridge_and_management_room_are_bot_chats() {
+        assert!(is_bridge_bot_dm(false, member(true, false, false)));
+        assert!(is_bridge_bot_dm(true, None));
     }
 }
