@@ -1,0 +1,1 @@
+- CI: Lifafa releases no longer build or wait on the signed Pages Flatpak repository. A `lifafa-v*` tag's GitHub Release is written by the new `lifafa-release.yml` once the build and GHCR push succeed, with no approval step.

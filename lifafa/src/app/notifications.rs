@@ -110,7 +110,30 @@ impl AppModel {
             in_place,
             code,
             code_only: false,
+            preview: m.preview.clone(),
+            has_attachment: m.has_attachment,
+            invite: others == 0 && self.cached_invite_answerable(m),
         }
+    }
+
+    /// The answerable invitation a cached message carries (#3041).
+    fn invite_of(
+        &self,
+        account_id: u32,
+        folder_id: u32,
+        uid: u32,
+    ) -> Option<crate::models::Invite> {
+        let path = self.folder_path(account_id, folder_id)?;
+        crate::cache::Cache::open()
+            .ok()?
+            .load_sender_check(account_id, &path, uid)?
+            .invite
+            .map(|i| *i)
+            .filter(crate::desktop::notify::invite_answerable)
+    }
+
+    fn cached_invite_answerable(&self, m: &Message) -> bool {
+        self.invite_of(m.account_id, m.folder_id, m.uid).is_some()
     }
 
     /// A body came in: when it is the body of the message the account's
@@ -120,6 +143,13 @@ impl AppModel {
         let Some((account_id, folder_id, uid)) = key else {
             return;
         };
+        // The body's sender check is stored with it: an invitation in it
+        // puts its answers on the notification (#3041).
+        if crate::desktop::notify::invite_wanted(account_id) == Some((folder_id, uid))
+            && self.invite_of(account_id, folder_id, uid).is_some()
+        {
+            crate::desktop::notify::add_invite(account_id, folder_id, uid);
+        }
         if let Some(notice) = crate::desktop::notify::take_awaited(account_id, folder_id, uid) {
             self.notify_awaited_code(notice, body);
             return;
@@ -223,6 +253,21 @@ impl AppModel {
                     // The same path as the Delete key: to Trash, with the
                     // usual undo; a message already there asks first.
                     self.delete_messages(vec![m], &sender);
+                    crate::desktop::notify::withdraw_mail(account_id);
+                }
+            }
+
+            AppMsg::NotificationInvite {
+                account_id,
+                folder_id,
+                message_id,
+                rsvp,
+            } => {
+                if let Some(m) = notified_message(account_id, folder_id, message_id, &self.folders)
+                {
+                    if let Some(invite) = self.invite_of(account_id, folder_id, m.uid) {
+                        self.answer_invite(&m, &invite, rsvp);
+                    }
                     crate::desktop::notify::withdraw_mail(account_id);
                 }
             }
@@ -463,6 +508,7 @@ impl AppModel {
         let ty = &*<(u32, u32, u32)>::static_variant_type();
         self.install_open_message_action(sender, ty);
         install_quiet_message_actions(sender, ty);
+        install_invite_actions(sender, ty);
         self.install_windowed_message_actions(sender, ty);
         install_copy_code_action(sender);
     }
@@ -611,6 +657,40 @@ fn install_copy_code_action(sender: &ComponentSender<AppModel>) {
         });
     });
     app.add_action(&act);
+}
+
+/// The invitation's Accept, Tentative and Decline buttons (#3041).
+fn install_invite_actions(sender: &ComponentSender<AppModel>, ty: &gtk::glib::VariantTy) {
+    use crate::models::Rsvp;
+    let app = crate::relm::main_application();
+    for (name, rsvp) in [
+        (crate::desktop::notify::INVITE_ACCEPT_ACTION, Rsvp::Accepted),
+        (
+            crate::desktop::notify::INVITE_TENTATIVE_ACTION,
+            Rsvp::Tentative,
+        ),
+        (
+            crate::desktop::notify::INVITE_DECLINE_ACTION,
+            Rsvp::Declined,
+        ),
+    ] {
+        let act = gtk::gio::SimpleAction::new(name, Some(ty));
+        let asender = sender.clone();
+        act.connect_activate(move |_, param| {
+            crate::desktop::startup::complete();
+            if let Some((account_id, folder_id, message_id)) =
+                param.and_then(|v| v.get::<(u32, u32, u32)>())
+            {
+                asender.input(AppMsg::NotificationInvite {
+                    account_id,
+                    folder_id,
+                    message_id,
+                    rsvp,
+                });
+            }
+        });
+        app.add_action(&act);
+    }
 }
 
 /// The alert buttons that act on the message where it lies.

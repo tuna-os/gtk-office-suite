@@ -760,7 +760,7 @@ mod tests {
     #[test]
     fn empty_graph() {
         let graph = SpaceGraph::new(vec![]);
-        assert!(graph.top_level_spaces().is_empty());
+        assert_eq!(graph.top_level_spaces(), id_vec(&[]));
         assert!(is_valid_path(&graph, &[]));
         assert!(!is_valid_path(&graph, &id_vec(&["!a:x"])));
     }

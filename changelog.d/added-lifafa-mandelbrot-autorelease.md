@@ -1,0 +1,1 @@
+- Lifafa and Mandelbrot release themselves: every day `app-autorelease.yml` tags Lifafa when `lifafa/` changed since its last release, and Mandelbrot when its version was raised, each once its own CI has passed, and starts the app's publish workflow on the tag.

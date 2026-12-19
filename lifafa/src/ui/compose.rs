@@ -51,7 +51,7 @@ pub(crate) use model::Compose;
 use send::{pick_send_time, start_autosave};
 use setup::{add_toolbar_end_buttons, connect_editor};
 use showcase::showcase_hooks;
-use signature::sig_html;
+pub(crate) use signature::sig_html;
 use subject::wire_subject;
 use suggest::{load_suggestions, wire_recipient_rows};
 pub(crate) use types::{ComposeAccount, ComposeInit, ComposePrefill, Original};
