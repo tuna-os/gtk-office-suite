@@ -54,9 +54,23 @@ pub(crate) fn sign_pdf_with_gpgsm(
     pdf: &[u8],
     signer: &str,
 ) -> Result<Vec<u8>, PdfSignError<SignError>> {
-    sign_pdf(pdf, |data| {
+    sign_pdf_named(pdf, Some(signer), |data| {
         sign_detached(gpgsm, data, signer).map(|(der, _micalg)| der)
     })
+}
+
+/// A PDF literal string for `s`: parentheses and backslashes escaped, and
+/// anything outside printable ASCII dropped (the field is a label only).
+fn pdf_literal(s: &str) -> String {
+    let mut out = String::from("(");
+    for c in s.chars().filter(|c| (' '..='~').contains(c)) {
+        if matches!(c, '(' | ')' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push(')');
+    out
 }
 
 /// `pdf` with an incremental update holding an invisible signature field.
@@ -64,6 +78,16 @@ pub(crate) fn sign_pdf_with_gpgsm(
 /// and returns the detached DER signature.
 pub(crate) fn sign_pdf<E>(
     pdf: &[u8],
+    sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
+) -> Result<Vec<u8>, PdfSignError<E>> {
+    sign_pdf_named(pdf, None, sign)
+}
+
+/// [`sign_pdf`] that also records `name` as the signature's `/Name`, which
+/// readers show as the signer.
+pub(crate) fn sign_pdf_named<E>(
+    pdf: &[u8],
+    name: Option<&str>,
     sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
 ) -> Result<Vec<u8>, PdfSignError<E>> {
     use PdfSignError::*;
@@ -110,6 +134,7 @@ pub(crate) fn sign_pdf<E>(
         rewrites: Vec::new(),
     };
     let widget_ref = format!("{widget_num} 0 R");
+    let field_name = format!("Signature{}", next_signature_number(pdf));
     let new_catalog = match find_key(&catalog, b"/AcroForm") {
         None => with_entry(
             &catalog,
@@ -140,9 +165,11 @@ pub(crate) fn sign_pdf<E>(
     out.extend_from_slice(
         format!(
             "{sig_num} 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite \
-             /SubFilter /adbe.pkcs7.detached /M ({}) \
+             /SubFilter /adbe.pkcs7.detached /M ({}) {}\
              /ByteRange [0 0000000000 0000000000 0000000000] /Contents <",
-            chrono::Utc::now().format("D:%Y%m%d%H%M%SZ")
+            chrono::Utc::now().format("D:%Y%m%d%H%M%SZ"),
+            name.map(|n| format!("/Name {} ", pdf_literal(n)))
+                .unwrap_or_default()
         )
         .as_bytes(),
     );
@@ -156,7 +183,7 @@ pub(crate) fn sign_pdf<E>(
     out.extend_from_slice(
         format!(
             "{widget_num} 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig \
-             /T (Signature1) /Rect [0 0 0 0] /F 132 /P {page} {page_gen} R \
+             /T ({field_name}) /Rect [0 0 0 0] /F 132 /P {page} {page_gen} R \
              /V {sig_num} 0 R >>\nendobj\n"
         )
         .as_bytes(),
@@ -794,6 +821,22 @@ fn ref_at(d: &[u8], mut p: usize) -> Option<(u32, u16)> {
     (d.get(p) == Some(&b'R')).then_some((n as u32, g as u16))
 }
 
+/// The number for the next `/T (SignatureN)` field name, one past the
+/// highest already in the file, so a countersigned PDF keeps unique names.
+fn next_signature_number(pdf: &[u8]) -> u32 {
+    const KEY: &[u8] = b"/T (Signature";
+    let mut highest = 0;
+    let mut from = 0;
+    while let Some(i) = find(&pdf[from..], KEY) {
+        let mut p = from + i + KEY.len();
+        if let Some(n) = read_uint(pdf, &mut p) {
+            highest = highest.max(n as u32);
+        }
+        from += i + KEY.len();
+    }
+    highest + 1
+}
+
 fn find(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).position(|w| w == n)
 }
@@ -864,6 +907,20 @@ mod tests {
     use std::convert::Infallible;
 
     const FAKE_SIG: [u8; 5] = [0x30, 0x03, 0x01, 0x02, 0x03];
+
+    #[test]
+    fn named_signature_records_an_escaped_name() {
+        let pdf = fixture("", "", "");
+        let out = sign_pdf_named(&pdf, Some("a(b)\\c@x.example"), |_| {
+            Ok::<_, Infallible>(FAKE_SIG.to_vec())
+        })
+        .unwrap();
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.contains("/Name (a\\(b\\)\\\\c@x.example) "), "{text}");
+        assert!(out.starts_with(&pdf));
+        let plain = sign_pdf(&pdf, |_| Ok::<_, Infallible>(FAKE_SIG.to_vec())).unwrap();
+        assert!(!String::from_utf8_lossy(&plain).contains("/Name"));
+    }
 
     /// A one-page PDF with a classic xref.
     fn fixture(catalog_extra: &str, trailer_extra: &str, page_extra: &str) -> Vec<u8> {
@@ -1022,6 +1079,15 @@ mod tests {
             .map(|n| n.parse().unwrap())
             .collect();
         v.try_into().unwrap()
+    }
+
+    #[test]
+    fn a_second_signature_gets_its_own_field_name() {
+        let once = signed(&fixture("", "", ""));
+        let twice = signed(&once);
+        let tail = String::from_utf8_lossy(&twice[once.len()..]).to_string();
+        assert!(tail.contains("/T (Signature2)"), "{tail}");
+        assert!(!tail.contains("/T (Signature1)"), "{tail}");
     }
 
     #[test]

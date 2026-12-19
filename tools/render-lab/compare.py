@@ -236,6 +236,40 @@ def window_to_page(ref, ours, scale):
     return ref, window, k
 
 
+# A printed page's header and footer sit in its top and bottom margins, and
+# the editor's grid never shows them (#1335: "Page 1 of 87" and the date).
+# Ink in the outer FURNITURE_BAND px (96 dpi) that a clear gap of
+# FURNITURE_GAP px separates from the rest of the page's ink is whitened.
+FURNITURE_BAND = 60
+FURNITURE_GAP = 12
+
+
+def strip_page_furniture(img):
+    """`img` (a printed Tables page) with its header and footer ink erased."""
+    mask = ink_mask(np.asarray(img))
+    rows = np.flatnonzero(mask.any(axis=1))
+    if len(rows) < 2:
+        return img
+    h = mask.shape[0]
+    lo, hi = 0, h
+    body = rows[rows < h - FURNITURE_BAND]
+    foot = rows[rows >= h - FURNITURE_BAND]
+    if len(body) and len(foot) and foot[0] - body[-1] > FURNITURE_GAP:
+        hi = h - FURNITURE_BAND
+    body = rows[rows >= FURNITURE_BAND]
+    head = rows[rows < FURNITURE_BAND]
+    if len(body) and len(head) and body[0] - head[-1] > FURNITURE_GAP:
+        lo = FURNITURE_BAND
+    if (lo, hi) == (0, h):
+        return img
+    out = img.copy()
+    if hi < h:
+        out.paste((255, 255, 255), (0, hi, img.width, h))
+    if lo:
+        out.paste((255, 255, 255), (0, 0, img.width, lo))
+    return out
+
+
 def align(app, lo_path, ours_path, page_window=False):
     """Put both renderings in one coordinate space; returns (ref, ours,
     scale) where scale is our size / LibreOffice's for the same content
@@ -256,6 +290,7 @@ def align(app, lo_path, ours_path, page_window=False):
     ref_raw = load(lo_path)
     if app != "tables":
         return ref_raw, load(ours_path, ref_raw.size), None
+    ref_raw = strip_page_furniture(ref_raw)
     ys_r, xs_r = np.nonzero(ink_mask(np.asarray(ref_raw)))
     ref = ref_raw.crop((xs_r.min(), ys_r.min(), xs_r.max() + 1, ys_r.max() + 1)) if len(xs_r) else ref_raw
     ours = load(ours_path)

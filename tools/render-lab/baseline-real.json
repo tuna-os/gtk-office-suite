@@ -45,7 +45,7 @@
     "C": "amber"
   },
   "decks/real-2024-2025-annual-report-on-delegated-authorities": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -343,8 +343,8 @@
     "C": "amber"
   },
   "tables/real-ewco-claim-form": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-exceptional-learning-support-final-cost-form-for": {

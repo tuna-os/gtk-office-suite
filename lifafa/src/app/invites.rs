@@ -88,7 +88,7 @@ impl AppModel {
     /// No copy is filed in Sent — an RSVP is machinery, not correspondence,
     /// and the same is true of the unsubscribe requests the reader sends. A
     /// send that fails is reported and queued in the Outbox like any other.
-    fn answer_invite(
+    pub(super) fn answer_invite(
         &mut self,
         message: &Message,
         invite: &crate::models::Invite,

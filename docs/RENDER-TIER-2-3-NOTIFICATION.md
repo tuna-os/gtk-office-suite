@@ -69,7 +69,7 @@ In Letters (`letters-core/src/docx.rs`):
 ## Synthetic reduction fixture
 
 `tools/render-lab/fixtures.py` defines `letters/table-cell-content-control`:
-- An independent DOCX document with a 3-row `Table Grid` table.
+- An independent DOCX document with a 3-row `Table Grid` table and a real two-column `tblGrid` (`gridCol` 2990 and 5885 dxa, as in the real document). Column 0 cells have `tcW` 2990 and column 1 cells `tcW` 5885. The table XML is written directly, because `add_table(cols=1)` gave a one-column grid.
 - Row 0 has Column 0 as a regular `<w:tc>` and Column 1 wrapped in `<w:sdt><w:sdtContent><w:tc>...<w:t>Click or tap to enter a date.</w:t>...</w:tc></w:sdtContent></w:sdt>`.
 - Row 1 has Column 0 as a regular `<w:tc>` and Column 1 wrapped in `<w:sdt><w:sdtContent><w:tc>...<w:t>Choose an item.</w:t>...</w:tc></w:sdtContent></w:sdt>`.
 - Row 2 has both columns as standard `<w:tc>` cells to verify following row geometry and alignment.
@@ -97,9 +97,10 @@ measured this fixture green in Tiers A and B, with all reference words found
 and zero lost lines. Reviewed the captured Letters and LibreOffice images and
 locked those measured verdicts into `tools/render-lab/baseline.json`. The check
 failed only because the new fixture was absent from the baseline (`RATCHET STALE`).
-The reference image also omits the content-control placeholder text, while
-Letters retains the two-column grid and the final ordinary cell text. The green
-score (0.57pt displacement, SSIM 0.966) therefore does not establish that the
-missing placeholders in the real document are fixed. A stronger reduction is
-still needed to make those placeholders visible in the LibreOffice reference.
+That run's reference image omitted the content-control placeholder text. The
+cause was the fixture: it was built with `add_table(rows=3, cols=1)`, so
+`tblGrid` held one `gridCol` and the second cell was appended past the grid,
+which LibreOffice drops. The fixture now has the real two-column grid, so the
+placeholders should appear in the reference. The score on the corrected fixture
+is not yet measured and may be worse: it now exercises the real case.
 The real-document acceptance criteria above remain open.
