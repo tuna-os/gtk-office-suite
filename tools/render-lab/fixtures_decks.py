@@ -16,6 +16,9 @@ core = None  # the fixtures module; bound by fixtures.py at import
 def decks(img):
     from pptx import Presentation
     from pptx.dml.color import RGBColor
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.enum.dml import MSO_THEME_COLOR
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.oxml.ns import qn
     from pptx.util import Emu, Inches, Pt
@@ -799,6 +802,36 @@ def decks(img):
             r.text = f"Line {n + 1}"
             r.font.size, r.font.name = Pt(20), "Arial"
     save(p, "autofit-search", "Twelve boxes 80 to 135pt tall, five 20pt lines each, shrunk to fit: 15, 13, 14, 14, 17, 16 / 19, 18, 19, 19, 20, 20pt")
+
+    # Reduced from the adults' People and Nature Survey infographic
+    # (https://www.gov.uk/government/statistics/the-people-and-nature-survey-for-england-data-tables-and-publications-from-adults-survey-year-3-april-2022-march-2023-official-statistics,
+    # decks/real-infographic-for-the-adults-people-and-nature-sur): 18 of its
+    # charts are thin doughnuts (holeSize 87, no labels or legend) whose
+    # slices take theme colours, one with a lumMod (bg2 at 85%), on no chart
+    # background. A static read of the file found nothing else unsupported,
+    # so this is the feature most likely behind its ink and colour gap.
+    # Its baseline.json entry records the verdict this fixture's own Render lab run measured.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    data = CategoryChartData()
+    data.categories = ["Yes", "No"]
+    data.add_series("Response", (65, 35))
+    chart = s.shapes.add_chart(XL_CHART_TYPE.DOUGHNUT, Inches(4.2), Inches(1.2), Inches(5), Inches(5), data).chart
+    chart.has_legend = False
+    chart.has_title = False
+    plot = chart.plots[0]
+    plot.has_data_labels = False
+    plot.vary_by_categories = True
+    pts = plot.series[0].points
+    pts[0].format.fill.solid()
+    pts[0].format.fill.fore_color.theme_color = MSO_THEME_COLOR.ACCENT_1
+    pts[1].format.fill.solid()
+    pts[1].format.fill.fore_color.theme_color = MSO_THEME_COLOR.BACKGROUND_2
+    pts[1].format.fill.fore_color.brightness = -0.15
+    hole = chart._chartSpace.xpath(".//c:holeSize")[0]
+    hole.set("val", "87")
+    save(p, "chart-doughnut-thin-theme-colours",
+         "A thin doughnut ring (hole 87%): a 65% accent-colour arc from 12 o'clock clockwise, the other 35% the theme's background-2 colour darkened 15%, no labels or legend")
 
     # Deep shrink-to-fit (#1401): slide 12 of a real deck has two side by
     # side normAutofit boxes of long paragraphs stored at fontScale 47.5%,
