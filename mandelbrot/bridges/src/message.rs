@@ -925,7 +925,9 @@ mod tests {
         assert_eq!(reply_to_event_id(&plain_reply["content"]), Some("$relayed"));
 
         let quoted_profile = PerMessageProfile::from_content(&relayed["content"]);
-        let quoted_name = quoted_profile.as_ref().and_then(|p| p.display_name.as_deref());
+        let quoted_name = quoted_profile
+            .as_ref()
+            .and_then(|p| p.display_name.as_deref());
         assert_eq!(quoted_name, Some("Ann & Bo"));
         let (quoted_body, quoted_html) = strip_profile_fallback_for(
             quoted_profile.as_ref(),
@@ -982,7 +984,9 @@ mod tests {
             }
         });
         let no_fallback_profile = PerMessageProfile::from_content(&no_fallback);
-        let name = no_fallback_profile.as_ref().and_then(|p| p.display_name.as_deref());
+        let name = no_fallback_profile
+            .as_ref()
+            .and_then(|p| p.display_name.as_deref());
         assert_eq!(name, Some("Ann"));
         let (body, _) = strip_profile_fallback_for(
             no_fallback_profile.as_ref(),
