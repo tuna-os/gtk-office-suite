@@ -1,0 +1,1 @@
+- Decks runs a justified paragraph's lines out to the right margin. Lines after a paragraph's first ended one space short, because of how Pango justifies a line that breaks where its line heights change; the future delivery deck's justified overview now has the straight right edge it has in PowerPoint and LibreOffice.

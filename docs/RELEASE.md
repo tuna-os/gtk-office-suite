@@ -73,7 +73,14 @@ an unchanged `main`):
    release as `<app>-<arch>.tar.gz` (with a `.sha256`), and publishes the
    draft. FlatPark repackages these tarballs (extra-data) and its update
    resolvers read them from `releases/latest`, which is why the release
-   stays a draft until they are attached.
+   stays a draft until they are attached. For the same reason Lifafa's and
+   Mandelbrot's releases (`lifafa-v*`, `mandelbrot-v*`, from this repository
+   too) never stay `latest`: their workflows run
+   `tools/release/keep_suite_latest.sh`, which moves it back to the newest
+   `v*` release. `.github/workflows/app-autorelease.yml` tags those two
+   every day at 09:17 UTC: Lifafa when `lifafa/` changed since its last tag,
+   Mandelbrot when its version was raised, each after its own CI passed
+   (`tools/release/app_release.py`).
 
 Merges arrive faster than a release takes (the lanes run for a while), so the
 workflow's concurrency group keeps one run going and one waiting: a burst of

@@ -65,7 +65,7 @@ fn a_translucent_fills_outline_stays_opaque() {
     let path = dir.path().join("s.pptx");
     let mut d = deck(None);
     if let SlideObject::Shape { style, .. } = &mut d.slides[0].objects[0] {
-        style.stroke = Some(Stroke { color: Color(0x20, 0x30, 0x40), width: 2.0 });
+        style.stroke = Some(Stroke { color: Color(0x20, 0x30, 0x40), width: 2.0, dash: Default::default() });
     }
     write_pptx(path.to_str().unwrap(), &d).unwrap();
     let slide = {

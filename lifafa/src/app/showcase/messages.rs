@@ -57,6 +57,9 @@ impl AppModel {
                             in_place: true,
                             code: None,
                             code_only: false,
+                            preview: m.preview.clone(),
+                            has_attachment: m.has_attachment,
+                            invite: false,
                         })
                 });
                 match newest {

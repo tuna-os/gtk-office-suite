@@ -1531,6 +1531,7 @@ fn paragraph_styles_survive_a_snapshot() {
         placeholder_key: None,
         frame: None,
         columns: None,
+        no_wrap: true,
         text_factor: Default::default(),
     };
     let deck = deck_of(vec![slide_of(
@@ -1951,6 +1952,7 @@ fn recovery_rich_state_round_trip() {
                     cell_margins: None,
                     style_id: None,
                     file_bold: None,
+                    text_factor: Default::default(),
                 },
             },
         ],
