@@ -66,10 +66,16 @@ mod imp {
             self.obj().notify_show_related_content_header();
         }
 
-        /// Set the sender of the replied-to event.
-        pub(super) fn set_related_content_sender(&self, user: &User) {
+        /// Set the sender of the replied-to event, and an optional per-message
+        /// profile name overriding the sender's display name.
+        pub(super) fn set_related_content_sender(&self, user: &User, override_name: Option<&str>) {
             if let Some(binding) = self.related_display_name_binding.take() {
                 binding.unbind();
+            }
+
+            if let Some(name) = override_name.filter(|name| !name.is_empty()) {
+                self.related_content_sender.set_label(name);
+                return;
             }
 
             let related_display_name_binding = user
@@ -104,9 +110,10 @@ impl MessageReply {
         glib::Object::new()
     }
 
-    /// Set the sender of the replied-to event.
-    pub(crate) fn set_related_content_sender(&self, user: &User) {
-        self.imp().set_related_content_sender(user);
+    /// Set the sender of the replied-to event, and an optional per-message
+    /// profile name overriding the sender's display name.
+    pub(crate) fn set_related_content_sender(&self, user: &User, override_name: Option<&str>) {
+        self.imp().set_related_content_sender(user, override_name);
     }
 
     /// The widget containing the replied-to content.

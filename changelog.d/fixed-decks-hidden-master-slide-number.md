@@ -1,0 +1,1 @@
+- Decks: a slide that hides its master's shapes no longer draws the slide number or footer it takes from the master, as Impress hides them; a date, or a number the slide places itself, is still drawn.

@@ -145,6 +145,28 @@ pub struct Options<'a> {
     /// height, where the file places it by hand: a pie fills the square
     /// centred in it.
     pub plot: Option<[f64; 4]>,
+    /// The hand-placed plot holds the axes' labels too; else a column
+    /// chart's columns stand in exactly that rectangle.
+    pub plot_outer: bool,
+    /// By series, whether its own labels are deleted (`c:dLbls/c:delete`):
+    /// a stacked chart labels its first series only.
+    pub unlabelled: &'a [bool],
+    /// The first series' labels moved by hand, by category: x and y offsets
+    /// from the usual place, in the drawing's units. A moved label is
+    /// drawn in the chart's text colour, off its column.
+    pub label_offsets: &'a [Option<(f64, f64)>],
+}
+
+/// Series `k`'s label in category `i` moved by hand, where the file moves
+/// it.
+fn label_offset(opts: &Options, k: usize, i: usize) -> Option<(f64, f64)> {
+    opts.label_offsets.get(i).copied().flatten().filter(|_| k == 0)
+}
+
+/// Whether series `k`'s points are labelled: the chart's labels are on and
+/// the series hasn't deleted its own.
+fn labelled(opts: &Options, k: usize) -> bool {
+    opts.labels && !opts.unlabelled.get(k).copied().unwrap_or(false)
 }
 
 /// As [`draw_chart_series`], laid out as `opts` asks. Stacking and labels
@@ -189,7 +211,11 @@ pub fn draw_chart_with(cr: &Context, categories: &[String], series: &[Series], k
     }
     if !series.is_empty() {
         match kind {
-            ChartKind::Bar => draw_bars(cr, categories, series, w, h, opts),
+            ChartKind::Bar => {
+                // Columns in an inner plot placed by hand stand in it.
+                let rect = opts.plot.filter(|_| !opts.plot_outer).map(|[x, y, pw, ph]| (x * width, y * height - top, pw * width, ph * height));
+                draw_bars(cr, categories, series, w, h, opts, rect)
+            }
             ChartKind::Line => draw_category(cr, categories, series, w, h, Style::Line, opts),
             ChartKind::Area => draw_category(cr, categories, series, w, h, Style::Area, opts),
             ChartKind::Pie => {
@@ -304,7 +330,7 @@ pub fn draw_chart_decorated(cr: &Context, categories: &[String], series: &[Serie
     cr.clip();
     if !series.is_empty() {
         match kind {
-            ChartKind::Bar => draw_bars(cr, categories, &plot_series, plot_w, plot_h, &Options::default()),
+            ChartKind::Bar => draw_bars(cr, categories, &plot_series, plot_w, plot_h, &Options::default(), None),
             ChartKind::Line => draw_category(cr, categories, &plot_series, plot_w, plot_h, Style::Line, &Options::default()),
             ChartKind::Area => draw_category(cr, categories, &plot_series, plot_w, plot_h, Style::Area, &Options::default()),
             ChartKind::Pie => draw_pie(cr, categories, &plot_series[0], plot_w, plot_h, &Options::default(), None),
@@ -570,7 +596,7 @@ fn max_of(series: &[Series]) -> f64 {
 /// A clustered column chart: value axis from 0 with round ticks and
 /// horizontal gridlines, categories under the bars, and the legend at the
 /// right when a series has a name.
-fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: f64, opts: &Options) {
+fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: f64, opts: &Options, rect: Option<(f64, f64, f64, f64)>) {
     if opts.horizontal {
         return draw_horizontal_bars(cr, categories, series, w, h, opts);
     }
@@ -586,7 +612,10 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
     let legend = if opts.no_legend { Vec::new() } else { legend_in(series, opts) };
     let legend_w = legend.iter().map(|(n, _)| text_w(cr, n) + 30.0).fold(0.0, f64::max);
     let axis_w = if opts.hide_value_axis { 0.0 } else { axis.widest(cr) + 4.0 };
-    let (left, right, top_y, bottom) = (axis_w + 10.0, w - 10.0 - legend_w, 12.0, h - CHART_TEXT_PX - 14.0);
+    let (left, right, top_y, bottom) = match rect {
+        Some((x, y, pw, ph)) => (x, x + pw, y, y + ph),
+        None => (axis_w + 10.0, w - 10.0 - legend_w, 12.0, h - CHART_TEXT_PX - 14.0),
+    };
     if right <= left || bottom <= top_y || categories.is_empty() {
         return;
     }
@@ -601,6 +630,8 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
     let slot = (right - left) / categories.len() as f64;
     let n = if opts.stacked { 1.0 } else { series.len() as f64 };
     let bar_w = slot / (n + opts.gap.unwrap_or(150.0) / 100.0);
+    // Labels moved off their columns, drawn over every column.
+    let mut moved: Vec<(f64, f64, String)> = Vec::new();
     for (i, cat) in categories.iter().enumerate() {
         let at = if opts.reversed { categories.len() - 1 - i } else { i };
         let start = left + at as f64 * slot + (slot - n * bar_w) / 2.0;
@@ -617,10 +648,15 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
             set(cr, bar_color(series, opts, k, i));
             cr.rectangle(x, y_of(to), bar_w, y_of(from) - y_of(to));
             cr.fill().unwrap();
-            if opts.labels {
+            if labelled(opts, k) {
                 let t = point_label(k, i, val, opts);
                 let tw = text_w(cr, &t);
-                if opts.stacked {
+                if let Some((dx, dy)) = label_offset(opts, k, i) {
+                    // Its usual place, the segment's middle or over the
+                    // column, moved as the file says.
+                    let y = if opts.stacked { (y_of(from) + y_of(to)) / 2.0 + CHART_TEXT_PX * 0.35 } else { y_of(to) - 3.0 };
+                    moved.push((x + (bar_w - tw) / 2.0 + dx, y + dy, t));
+                } else if opts.stacked {
                     // In the segment, white on the accent, as PowerPoint's
                     // default centred label reads.
                     show_in(cr, (1.0, 1.0, 1.0), x + (bar_w - tw) / 2.0, (y_of(from) + y_of(to)) / 2.0 + CHART_TEXT_PX * 0.35, &t);
@@ -634,6 +670,9 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
         }
     }
 
+    for (x, y, t) in &moved {
+        show(cr, *x, *y, t);
+    }
     draw_legend(cr, right + 12.0, (top_y + bottom) / 2.0, &legend, Key::Square);
 }
 
@@ -708,6 +747,8 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
     let slot = (bottom - top_y) / count as f64;
     let n = if opts.stacked { 1.0 } else { series.len() as f64 };
     let bar_h = slot / (n + opts.gap.unwrap_or(150.0) / 100.0);
+    // Labels moved off their bars, drawn over every bar.
+    let mut moved: Vec<(f64, f64, String)> = Vec::new();
     for (i, lines) in wrapped.iter().enumerate() {
         let row = if opts.reversed { i } else { count - 1 - i };
         let start = top_y + row as f64 * slot + (slot - n * bar_h) / 2.0;
@@ -724,10 +765,13 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
             set(cr, bar_color(series, opts, k, i));
             cr.rectangle(x_of(from), y, x_of(to) - x_of(from), bar_h);
             cr.fill().unwrap();
-            if opts.labels {
+            if labelled(opts, k) {
                 let t = point_label(k, i, val, opts);
                 let ty = y + bar_h / 2.0 + CHART_TEXT_PX * 0.35;
-                if opts.stacked {
+                if let Some((dx, dy)) = label_offset(opts, k, i) {
+                    let x = if opts.stacked { (x_of(from) + x_of(to) - text_w(cr, &t)) / 2.0 } else { x_of(to) + 4.0 };
+                    moved.push((x + dx, ty + dy, t));
+                } else if opts.stacked {
                     let tw = text_w(cr, &t);
                     show_in(cr, (1.0, 1.0, 1.0), (x_of(from) + x_of(to) - tw) / 2.0, ty, &t);
                 } else {
@@ -741,6 +785,9 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
         }
     }
 
+    for (x, y, t) in &moved {
+        show(cr, *x, *y, t);
+    }
     draw_legend(cr, w - legend_w + 2.0, (top_y + bottom) / 2.0, &legend, Key::Square);
 }
 
@@ -877,12 +924,13 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
             cr.close_path();
         }
         cr.fill().unwrap();
-        if opts.labels && *val > 0.0 {
+        if labelled(opts, 0) && *val > 0.0 {
             // On the segment, halfway across the ring (or the slice).
             let mid = angle + sweep / 2.0;
             let rad = (r + inner) / 2.0 + if inner > 0.0 { 0.0 } else { r * 0.15 };
             let t = point_label(0, i, *val, opts);
-            show(cr, cx + rad * mid.cos() - text_w(cr, &t) / 2.0, cy + rad * mid.sin() + CHART_TEXT_PX * 0.35, &t);
+            let (dx, dy) = label_offset(opts, 0, i).unwrap_or((0.0, 0.0));
+            show(cr, cx + rad * mid.cos() - text_w(cr, &t) / 2.0 + dx, cy + rad * mid.sin() + CHART_TEXT_PX * 0.35 + dy, &t);
         }
         angle += sweep;
     }
@@ -1118,6 +1166,41 @@ mod tests {
         let mut side = draw_with(&categories, &two, ChartKind::Bar, &Options::default());
         let (f, g) = (columns_with(&mut side, (0x4f, 0x81, 0xbd)), columns_with(&mut side, (0xc0, 0x50, 0x4d)));
         assert_ne!(plot(f), plot(g), "clustered columns stand side by side");
+    }
+
+    /// A series that deletes its own labels draws none while the others
+    /// keep theirs: labels on with every series deleted draws as labels
+    /// off, and deleting one series' labels draws neither.
+    #[test]
+    fn a_series_whose_labels_are_deleted_draws_none() {
+        let categories: Vec<String> = ["May", "June"].iter().map(|s| s.to_string()).collect();
+        let (a, b) = ([951.0, 3623.0], [923.0, 1587.0]);
+        let two = [Series { name: Some("$48"), values: &a }, Series { name: Some("$418"), values: &b }];
+        let pixels = |opts: &Options| draw_with(&categories, &two, ChartKind::Bar, opts).take_data().unwrap().to_vec();
+        let plain = Options { stacked: true, ..Options::default() };
+        let all = Options { labels: true, ..plain };
+        let none = pixels(&Options { unlabelled: &[true, true], ..all });
+        assert_eq!(none, pixels(&plain));
+        let first = pixels(&Options { unlabelled: &[false, true], ..all });
+        assert_ne!(first, none, "the first series keeps its labels");
+        assert_ne!(first, pixels(&all), "the second series' labels are gone");
+    }
+
+    /// Columns in an inner plot placed by hand stand in exactly that
+    /// rectangle; an outer one leaves them where the chart lays them out.
+    #[test]
+    fn columns_stand_in_an_inner_plot_placed_by_hand() {
+        let categories: Vec<String> = ["May", "June"].iter().map(|s| s.to_string()).collect();
+        let a = [1.0, 2.0];
+        let one = [Series { name: None, values: &a }];
+        let inner = Options { no_legend: true, hide_value_axis: true, plot: Some([0.5, 0.5, 0.25, 0.25]), ..Options::default() };
+        let mut s = draw_with(&categories, &one, ChartKind::Bar, &inner);
+        let accent = columns_with(&mut s, (0x4f, 0x81, 0xbd));
+        assert!(!accent.is_empty());
+        // 400 wide: the plot runs from x 200 to 300.
+        assert!(accent.iter().all(|x| (200..=300).contains(x)), "{accent:?}");
+        let mut o = draw_with(&categories, &one, ChartKind::Bar, &Options { plot_outer: true, ..inner });
+        assert!(columns_with(&mut o, (0x4f, 0x81, 0xbd)).iter().any(|x| *x < 200), "an outer plot keeps the usual layout");
     }
 
     /// A doughnut leaves its centre unpainted, its slices take the file's

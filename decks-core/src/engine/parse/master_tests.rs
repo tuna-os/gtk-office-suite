@@ -53,7 +53,7 @@ fn a_masters_decorations_keep_their_preset_fill_gradient_and_outline() {
                 angle: 90.0,
             };
             assert_eq!(style.gradient.as_ref(), Some(&want));
-            assert_eq!(style.stroke, Some(Stroke { color: Color(0xB5, 0x5A, 0x3C), width: 2.0 }));
+            assert_eq!(style.stroke, Some(Stroke { color: Color(0xB5, 0x5A, 0x3C), width: 2.0, dash: Default::default() }));
         }
         other => panic!("expected the gradient ellipse, got {other:?}"),
     }
