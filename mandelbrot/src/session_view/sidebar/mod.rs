@@ -21,7 +21,7 @@ use self::{
 use crate::{
     account_settings::{AccountSettings, AccountSettingsSubpage},
     account_switcher::AccountSwitcherButton,
-    components::{Avatar, OfflineBanner},
+    components::{Avatar, AvatarData, OfflineBanner},
     prelude::*,
     session::{
         CryptoIdentityState, RecoveryBannerAction, RecoveryState, Room, RoomCategory, Session,
@@ -533,7 +533,7 @@ mod imp {
                 self.space_header_avatar
                     .set_data(network.avatar_data().as_ref());
             } else {
-                self.space_header_avatar.set_data(None);
+                self.space_header_avatar.set_data(None::<AvatarData>);
             }
 
             let is_space = space.is_some();

@@ -202,7 +202,7 @@ mod imp {
                 }
             ));
             if let Some(room_list) = self.room_list.get() {
-                self.room_watch_model.set_model(Some(room_list));
+                self.room_watch_model.set_model(Some(room_list.clone()));
             }
         }
 
