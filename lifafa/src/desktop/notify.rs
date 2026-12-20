@@ -21,9 +21,6 @@ pub(crate) const ARCHIVE_ACTION: &str = "notify-archive";
 pub(crate) const DELETE_ACTION: &str = "notify-delete";
 /// These two raise the window as well: a composer needs it.
 pub(crate) const REPLY_ACTION: &str = "notify-reply";
-/// App action (bare name) the shell's inline reply field invokes, with the
-/// target and the typed text (#3040).
-pub(crate) const REPLY_TEXT_ACTION: &str = "notify-reply-text";
 pub(crate) const FORWARD_ACTION: &str = "notify-forward";
 pub(crate) const SPAM_ACTION: &str = "notify-spam";
 /// The verification code's button: copies the code from a small window of

@@ -117,14 +117,6 @@ pub(crate) enum AppMsg {
         message_id: u32,
         text: String,
     },
-    /// The shell's inline reply field (portal `im.reply-with-text`): the text
-    /// is sent as the Quick reply window would send it (#3040).
-    NotificationInlineReply {
-        account_id: u32,
-        folder_id: u32,
-        message_id: u32,
-        text: String,
-    },
     /// Send in the Quick reply window (#3040).
     QuickReplySend {
         account_id: u32,

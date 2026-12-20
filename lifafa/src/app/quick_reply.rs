@@ -35,51 +35,6 @@ pub(super) enum ReplyRoute {
     Window,
 }
 
-/// The button purpose the notification portal advertises for a reply field.
-pub(crate) const INLINE_REPLY_PURPOSE: &str = "im.reply-with-text";
-
-/// Whether the shell offers an inline reply field, from the button purposes
-/// its notification portal lists in `SupportedOptions`.
-pub(crate) fn supports_inline_reply(button_purposes: &[String]) -> bool {
-    button_purposes.iter().any(|p| p == INLINE_REPLY_PURPOSE)
-}
-
-/// Asks the notification portal whether the shell offers an inline reply
-/// field. False when the portal, the property or the purpose is absent, so
-/// the Quick reply window is the fallback.
-pub(crate) fn shell_offers_inline_reply() -> bool {
-    use gtk::prelude::*;
-    let Ok(proxy) = gtk::gio::DBusProxy::for_bus_sync(
-        gtk::gio::BusType::Session,
-        gtk::gio::DBusProxyFlags::DO_NOT_LOAD_PROPERTIES,
-        None,
-        "org.freedesktop.portal.Desktop",
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.Notification",
-        gtk::gio::Cancellable::NONE,
-    ) else {
-        return false;
-    };
-    let Ok(reply) = proxy.call_sync(
-        "org.freedesktop.DBus.Properties.Get",
-        Some(&("org.freedesktop.portal.Notification", "SupportedOptions").to_variant()),
-        gtk::gio::DBusCallFlags::NONE,
-        500,
-        gtk::gio::Cancellable::NONE,
-    ) else {
-        return false;
-    };
-    // (v) holding a{sv}; "button-purpose" is an as.
-    let purposes = reply
-        .child_value(0)
-        .as_variant()
-        .and_then(|d| d.lookup_value("button-purpose", None))
-        .and_then(|v| v.as_variant().or(Some(v)))
-        .and_then(|v| v.get::<Vec<String>>())
-        .unwrap_or_default();
-    supports_inline_reply(&purposes)
-}
-
 pub(super) fn reply_route(shell_offers_inline_reply: bool) -> ReplyRoute {
     if shell_offers_inline_reply {
         ReplyRoute::Inline
@@ -452,18 +407,6 @@ mod tests {
     fn inline_reply_is_used_when_offered_else_the_window() {
         assert_eq!(reply_route(true), ReplyRoute::Inline);
         assert_eq!(reply_route(false), ReplyRoute::Window);
-    }
-
-    #[test]
-    fn inline_reply_is_detected_from_the_portal_purposes() {
-        let has = |v: &[&str]| {
-            supports_inline_reply(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>())
-        };
-        assert!(has(&["call.accept", "im.reply-with-text"]));
-        assert!(!has(&[]));
-        assert!(!has(&["call.accept"]));
-        // No portal answer means the window.
-        assert_eq!(reply_route(has(&[])), ReplyRoute::Window);
     }
 
     #[test]
