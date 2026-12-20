@@ -314,6 +314,16 @@ pub(super) fn master_shapes(
                     }
                     in_rpr = true;
                 }
+                // The run's own typeface, theme references resolved, as a
+                // slide's run takes it: without it a master's Calibri label
+                // was set in the deck's body font (#1393).
+                "a:latin" if in_rpr => {
+                    if let Some(p) = cur.as_mut() {
+                        if let Some(t) = e.attributes().filter_map(|a| a.ok()).find(|a| a.key.as_ref() == "typeface") {
+                            p.cur_style.font_family = theme.typeface(&t.unescape_value().unwrap_or_default());
+                        }
+                    }
+                }
                 "a:srgbClr" if in_rpr => {
                     if let Some(p) = cur.as_mut() {
                         if let Some(val) = e
