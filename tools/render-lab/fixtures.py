@@ -260,8 +260,7 @@ def tables(img=None):
     # Reduced from real-nbs-chis-kpi-submission-template (#1337): rows without
     # customHeight are fitted to the largest font among their cells, empty
     # styled cells included, as in Calc. No row carries ht or customHeight.
-    from openpyxl.utils.indexed_list import IndexedList
-    wb._fonts = IndexedList([Font(name="Arial", size=10)])
+    wb._fonts[0] = Font(name="Arial", size=10)
     ws.sheet_format.defaultRowHeight = 12.75
     for col in "ABC":
         ws.column_dimensions[col].width = 20
