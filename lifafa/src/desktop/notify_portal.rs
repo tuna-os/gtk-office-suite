@@ -58,6 +58,20 @@ pub(crate) fn reply_text_from_params(params: &[OwnedValue]) -> Option<String> {
     })
 }
 
+/// Whether an `ActionInvoked` signal is for one of our own notifications:
+/// the portal names the app (empty outside a sandbox) and the id is ours.
+pub(crate) fn signal_is_ours(app_id: &str, notification_id: &str, our_app_id: &str) -> bool {
+    (app_id.is_empty() || app_id == our_app_id) && notification_id.starts_with("hylki-mail-")
+}
+
+/// Post through the portal only when the shell offers the reply field, the
+/// notification has no sender face (the portal carries none) and the
+/// notification has a reply button. Otherwise gio posts it, and the Reply
+/// button opens the Quick Reply window.
+pub(crate) fn use_portal(inline: bool, has_face: bool, has_reply_button: bool) -> bool {
+    inline && !has_face && has_reply_button
+}
+
 /// The (account, folder, message) target at the front of `parameter`.
 pub(crate) fn target_from_params(params: &[OwnedValue]) -> Option<(u32, u32, u32)> {
     params
@@ -202,12 +216,15 @@ fn listen_loop(send: &dyn Fn(u32, u32, u32, String)) -> zbus::Result<()> {
         let proxy = zbus::Proxy::new(&conn, DEST, PATH, IFACE).await?;
         let mut signals = proxy.receive_signal("ActionInvoked").await?;
         while let Some(msg) = signals.next().await {
-            let Ok((_app, _id, action, params)) =
-                msg.body()
-                    .deserialize::<(String, String, String, Vec<OwnedValue>)>()
+            let Ok((app, id, action, params)) = msg
+                .body()
+                .deserialize::<(String, String, String, Vec<OwnedValue>)>()
             else {
                 continue;
             };
+            if !signal_is_ours(&app, &id, crate::APP_ID) {
+                continue;
+            }
             if action.strip_prefix("app.").unwrap_or(&action) != INLINE_REPLY_ACTION {
                 continue;
             }
@@ -278,6 +295,22 @@ mod tests {
             Some("Thanks, see you then")
         );
         assert_eq!(target_from_params(&params), Some((1, 2, 3)));
+    }
+
+    #[test]
+    fn only_our_notifications_are_answered() {
+        assert!(signal_is_ours("", "hylki-mail-3", "a.b"));
+        assert!(signal_is_ours("a.b", "hylki-mail-3", "a.b"));
+        assert!(!signal_is_ours("x.y", "hylki-mail-3", "a.b"));
+        assert!(!signal_is_ours("a.b", "other-3", "a.b"));
+    }
+
+    #[test]
+    fn portal_is_used_only_with_the_field_and_the_button_else_the_window() {
+        assert!(use_portal(true, false, true));
+        assert!(!use_portal(false, false, true));
+        assert!(!use_portal(true, true, true));
+        assert!(!use_portal(true, false, false));
     }
 
     #[test]

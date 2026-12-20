@@ -495,7 +495,7 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
         }
     }
     // Only a notification with the Reply button has anything to gain.
-    let inline = inline && portal_buttons.iter().any(|b| b.purpose.is_some());
+    let has_reply_button = portal_buttons.iter().any(|b| b.purpose.is_some());
     let face_addr = notice.from_addr.clone();
     NOTICES.with(|m| m.borrow_mut().insert(account_id, notice));
     let serial = next_mail_serial(account_id);
@@ -510,8 +510,7 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
             n.set_icon(&icon);
         }
         let portal_id = mail_id(account_id);
-        let via_portal = inline
-            && !face
+        let via_portal = crate::desktop::notify_portal::use_portal(inline, face, has_reply_button)
             && match crate::desktop::notify_portal::post(
                 &portal_id,
                 &portal_title,
