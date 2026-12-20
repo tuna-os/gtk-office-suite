@@ -84,7 +84,7 @@ jobs:
       - name: Install pytest and the pieces of GUI setup under test
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq python3-pytest xvfb x11-utils libglib2.0-bin python3-numpy python3-pil
+          sudo apt-get install -y -qq python3-pytest xvfb x11-utils libglib2.0-bin python3-numpy python3-pil tesseract-ocr
 
       # --junitxml: the outcomes this lane's ledger step judges below. A
       # collection says a test exists; only the report says it ran (SH-001).
@@ -383,8 +383,18 @@ jobs:
       # request (main, a tag, a dispatch): all of it, here.
       - name: Which heavy lanes does the change reach?
         id: scope
+        env:
+          MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            # The queue's branch is not a merge commit under squash/rebase
+            # merges, so diff against the queue's base instead. The workspace
+            # lanes run here (Pipelines-as-Code does not run on the queue),
+            # scoped to what the change reaches.
+            git fetch --no-tags --depth=1 origin "$MERGE_BASE_SHA"
+            git diff --no-renames --name-only "$MERGE_BASE_SHA" HEAD > "$RUNNER_TEMP/changed.txt"
+            python3 scripts/ci_scope.py --changed "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             python3 scripts/ci_scope.py --all | tee -a "$GITHUB_OUTPUT"
           else
             git rev-parse --verify -q HEAD^2 >/dev/null || {
