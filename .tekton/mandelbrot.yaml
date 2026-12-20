@@ -74,7 +74,7 @@ spec:
               image: mirror.gcr.io/library/buildpack-deps:noble-scm
               workingDir: /workspace/src
               computeResources:
-                requests: {cpu: 100m, memory: 256Mi}
+                requests: {cpu: 50m, memory: 128Mi}
                 limits: {cpu: "1", memory: 1Gi}
               env:
                 - {name: REPO, value: $(params.repo_url)}
@@ -124,7 +124,7 @@ spec:
           stepTemplate:
             workingDir: $(workspaces.source.path)
             computeResources:
-              requests: {cpu: 100m, memory: 256Mi}
+              requests: {cpu: 50m, memory: 128Mi}
               limits: {cpu: "1", memory: 1Gi}
             env:
               - {name: REPO, value: $(params.repo_url)}
@@ -142,8 +142,12 @@ spec:
                 git log -1 --oneline
             - name: mandelbrot
               image: mirror.gcr.io/library/buildpack-deps:noble
+              # A pod reserves the SUM of its steps' requests although the
+              # steps run one at a time, so the clone asks for little.
+              # Request near the build's typical use; the limit lets cargo
+              # (CARGO_BUILD_JOBS=6) burst on an idle node.
               computeResources:
-                requests: {cpu: "2", memory: 4Gi}
+                requests: {cpu: "1", memory: 2Gi}
                 limits: {cpu: "6", memory: 12Gi}
               env:
                 - {name: RUSTUP_HOME, value: $(workspaces.cache.path)/rustup}
