@@ -320,7 +320,7 @@ pub(super) fn master_shapes(
                 "a:latin" if in_rpr => {
                     if let Some(p) = cur.as_mut() {
                         if let Some(t) = e.attributes().filter_map(|a| a.ok()).find(|a| a.key.as_ref() == "typeface") {
-                            p.cur_style.font_family = theme.typeface(&t.unescape_value().unwrap_or_default());
+                            p.cur_style.font_family = theme.typeface(&t.value);
                         }
                     }
                 }
