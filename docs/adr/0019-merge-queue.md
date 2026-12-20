@@ -1,4 +1,4 @@
-# 0019. Merge queue for the heavy render lanes
+# ADR 0019: Merge queue for the heavy render lanes
 
 Status: accepted, partly implemented (#2931)
 
