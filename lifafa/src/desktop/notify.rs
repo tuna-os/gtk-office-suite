@@ -407,6 +407,11 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
             format!("{line}\n{body}")
         };
     }
+    let inline = crate::app::quick_reply::reply_route(
+        crate::desktop::notify_portal::shell_offers_inline_reply(),
+    ) == crate::app::quick_reply::ReplyRoute::Inline;
+    let (portal_title, portal_body) = (title.clone(), body.clone());
+    let mut portal_buttons: Vec<crate::desktop::notify_portal::Button> = Vec::new();
     let n = MailFields::new(title, body).build();
     let target = (account_id, folder_id, message_id).to_variant();
     n.set_default_action_and_target_value(&format!("app.{OPEN_MESSAGE_ACTION}"), Some(&target));
@@ -422,6 +427,8 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
             &format!("app.{COPY_CODE_ACTION}"),
             Some(&copy_target),
         );
+        // The portal path carries the message's target only, which the code's
+        // button does not read: it is left to the gio path.
         room -= 1;
     }
     // Action buttons (#38), only when the notification covers exactly one
@@ -440,6 +447,11 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
         .take(room)
         {
             n.add_button_with_target_value(&label, &format!("app.{action}"), Some(&target));
+            portal_buttons.push(crate::desktop::notify_portal::Button {
+                label,
+                action: format!("app.{action}"),
+                purpose: None,
+            });
         }
     } else if others == 0 && in_place && !notice.code_only {
         use crate::config::NotificationButton;
@@ -458,8 +470,21 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
                 NotificationButton::Spam => (i18n("Mark as Spam"), SPAM_ACTION),
             };
             n.add_button_with_target_value(&label, &format!("app.{action}"), Some(&target));
+            // With a reply field in the shell, Reply is that field.
+            let inline_reply = inline && action == REPLY_ACTION;
+            portal_buttons.push(crate::desktop::notify_portal::Button {
+                label,
+                action: if inline_reply {
+                    crate::desktop::notify_portal::INLINE_REPLY_ACTION.to_string()
+                } else {
+                    format!("app.{action}")
+                },
+                purpose: inline_reply.then_some(crate::desktop::notify_portal::REPLY_PURPOSE),
+            });
         }
     }
+    // Only a notification with the Reply button has anything to gain.
+    let inline = inline && portal_buttons.iter().any(|b| b.purpose.is_some());
     let face_addr = notice.from_addr.clone();
     NOTICES.with(|m| m.borrow_mut().insert(account_id, notice));
     let serial = next_mail_serial(account_id);
@@ -471,7 +496,32 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
         if let Some(icon) = icon {
             n.set_icon(&icon);
         }
-        send(&mail_id(account_id), &n);
+        let portal_id = mail_id(account_id);
+        let via_portal = inline
+            && match crate::desktop::notify_portal::post(
+                &portal_id,
+                &portal_title,
+                &portal_body,
+                (account_id, folder_id, message_id),
+                OPEN_MESSAGE_ACTION,
+                &portal_buttons,
+            ) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::debug!("notification portal: post failed, using GNotification ({e})");
+                    false
+                }
+            };
+        PORTAL_POSTED.with(|p| {
+            if via_portal {
+                p.borrow_mut().insert(account_id);
+            } else {
+                p.borrow_mut().remove(&account_id);
+            }
+        });
+        if !via_portal {
+            send(&portal_id, &n);
+        }
         POSTED.with(|p| p.borrow_mut().insert(account_id, (folder_id, message_id)));
         if with_sound {
             sound_for_new_mail();
@@ -486,6 +536,13 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
     } else {
         post(None);
     }
+}
+
+thread_local! {
+    /// Accounts whose new-mail notification was posted through the portal
+    /// (inline reply), and so is withdrawn through it.
+    static PORTAL_POSTED: std::cell::RefCell<std::collections::HashSet<u32>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
 thread_local! {
@@ -629,6 +686,9 @@ pub(crate) fn play_sound(sound: &crate::config::SoundSource, restart: bool) {
 /// Withdraw an account's new-mail notification (once its mail has been read).
 pub(crate) fn withdraw_mail(account_id: u32) {
     next_mail_serial(account_id);
+    if PORTAL_POSTED.with(|p| p.borrow_mut().remove(&account_id)) {
+        crate::desktop::notify_portal::remove(&mail_id(account_id));
+    }
     crate::relm::main_application().withdraw_notification(&mail_id(account_id));
     POSTED.with(|p| p.borrow_mut().remove(&account_id));
     NOTICES.with(|n| n.borrow_mut().remove(&account_id));

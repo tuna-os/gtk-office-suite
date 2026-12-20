@@ -28,14 +28,14 @@ pub(super) fn default_signature_html(cfg: Option<&AccountConfig>) -> String {
 
 /// Where a notification's Reply goes.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub(super) enum ReplyRoute {
+pub(crate) enum ReplyRoute {
     /// The shell has a reply field: the text arrives with the action.
     Inline,
     /// No such field: open the compact Quick reply window.
     Window,
 }
 
-pub(super) fn reply_route(shell_offers_inline_reply: bool) -> ReplyRoute {
+pub(crate) fn reply_route(shell_offers_inline_reply: bool) -> ReplyRoute {
     if shell_offers_inline_reply {
         ReplyRoute::Inline
     } else {
