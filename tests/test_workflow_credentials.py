@@ -128,7 +128,6 @@ DISPATCH_WRITE_KNOWN = {
     ("render-parity.yml", "report-post"),
     ("render-parity.yml", "export-report-post"),
     ("render-real.yml", "publish"),
-    ("screenshots.yml", "capture"),
 }
 ISSUES_WRITE = WRITE_SCOPES | {"issues"}
 
