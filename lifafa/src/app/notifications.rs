@@ -355,6 +355,19 @@ impl AppModel {
                 }
             }
 
+            // The shell took the text itself: it goes the Quick reply way.
+            AppMsg::NotificationInlineReply {
+                account_id,
+                folder_id,
+                message_id,
+                text,
+            } => sender.input(AppMsg::QuickReplySend {
+                account_id,
+                folder_id,
+                message_id,
+                text,
+            }),
+
             AppMsg::QuickReplySend {
                 account_id,
                 folder_id,
@@ -665,6 +678,25 @@ impl AppModel {
             });
             app.add_action(&act);
         }
+        // The shell's reply field hands over the text with the target.
+        let text_act = gtk::gio::SimpleAction::new(
+            crate::desktop::notify::REPLY_TEXT_ACTION,
+            Some(gtk::glib::VariantTy::new("((uuu)s)").expect("valid type")),
+        );
+        let tsender = sender.clone();
+        text_act.connect_activate(move |_, param| {
+            if let Some(((account_id, folder_id, message_id), text)) =
+                param.and_then(|v| v.get::<((u32, u32, u32), String)>())
+            {
+                tsender.input(AppMsg::NotificationInlineReply {
+                    account_id,
+                    folder_id,
+                    message_id,
+                    text,
+                });
+            }
+        });
+        app.add_action(&text_act);
     }
 
     /// A notification's Reply, once the body is known: the compact Quick

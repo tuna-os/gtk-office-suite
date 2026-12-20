@@ -73,6 +73,7 @@ impl AppModel {
             | AppMsg::NotificationReply { .. }
             | AppMsg::QuickReplyFull { .. }
             | AppMsg::QuickReplySend { .. }
+            | AppMsg::NotificationInlineReply { .. }
             | AppMsg::NotificationForward { .. }
             | AppMsg::Status { .. }
             | AppMsg::CopyProgress { .. }
