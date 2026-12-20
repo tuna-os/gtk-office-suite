@@ -115,6 +115,7 @@ fi
 
 python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 close-window \
     >"$LOG_DIR/drive-close.log" 2>&1 || cat "$LOG_DIR/drive-close.log"
+# settling: give the window time to hide before checking the app survived
 sleep 3
 
 bus_has_app() {
@@ -136,6 +137,7 @@ dbus-monitor --session \
     "type='method_call',interface='org.freedesktop.portal.Notification',member='AddNotification'" \
     >"$MONITOR_LOG" 2>&1 &
 MONITOR_PID=$!
+# pacing: let dbus-monitor attach before the first message is sent
 sleep 2
 
 send_message() { # room body_json_content -> event id
@@ -177,8 +179,10 @@ check_notification() { # name room_id needle
     for _ in $(seq 1 "$NOTIFY_TIMEOUT"); do
         count=$(notification_count "$needle")
         [ "$count" -gt 0 ] && break
+        # pacing: poll interval, no state to wait on between checks
         sleep 1
     done
+    # settling: grace period so a duplicate notification would show up
     sleep 5
     count=$(notification_count "$needle")
     if [ "$count" = 1 ]; then
