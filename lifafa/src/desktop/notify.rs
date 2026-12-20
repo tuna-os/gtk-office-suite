@@ -427,8 +427,17 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
             &format!("app.{COPY_CODE_ACTION}"),
             Some(&copy_target),
         );
-        // The portal path carries the message's target only, which the code's
-        // button does not read: it is left to the gio path.
+        portal_buttons.push(crate::desktop::notify_portal::Button {
+            label: i18n("Copy Code"),
+            action: format!("app.{COPY_CODE_ACTION}"),
+            purpose: None,
+            target: Some(zbus::Variant::new((
+                account_id,
+                folder_id,
+                message_id,
+                code.to_string(),
+            ))),
+        });
         room -= 1;
     }
     // Action buttons (#38), only when the notification covers exactly one
@@ -451,6 +460,7 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
                 label,
                 action: format!("app.{action}"),
                 purpose: None,
+                target: None,
             });
         }
     } else if others == 0 && in_place && !notice.code_only {
@@ -480,6 +490,7 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
                     format!("app.{action}")
                 },
                 purpose: inline_reply.then_some(crate::desktop::notify_portal::REPLY_PURPOSE),
+                target: None,
             });
         }
     }
@@ -493,11 +504,14 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
         if MAIL_SERIAL.with(|m| m.borrow().get(&account_id) != Some(&serial)) {
             return;
         }
+        // The portal notification has no sender face: with one, gio posts it.
+        let face = icon.is_some();
         if let Some(icon) = icon {
             n.set_icon(&icon);
         }
         let portal_id = mail_id(account_id);
         let via_portal = inline
+            && !face
             && match crate::desktop::notify_portal::post(
                 &portal_id,
                 &portal_title,

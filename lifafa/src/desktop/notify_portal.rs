@@ -65,17 +65,27 @@ pub(crate) fn target_from_params(params: &[OwnedValue]) -> Option<(u32, u32, u32
         .find_map(|p| <(u32, u32, u32)>::try_from(peel(p).try_clone().ok()?).ok())
 }
 
-/// Whether the session's shell offers an inline reply field. False on any
-/// error, and after the first answer it is not asked again.
+/// Whether the session's shell offers an inline reply field. Never blocks:
+/// the first call starts the D-Bus probe on its own thread and answers false
+/// (the Quick Reply window); later calls give the probe's answer.
 pub(crate) fn shell_offers_inline_reply() -> bool {
     static OFFERED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *OFFERED.get_or_init(|| match query_offered() {
-        Ok(offered) => offered,
-        Err(e) => {
-            tracing::debug!("notification portal: no inline reply ({e})");
-            false
-        }
-    })
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if let Some(offered) = OFFERED.get() {
+        return *offered;
+    }
+    if !STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let _ = std::thread::Builder::new()
+            .name("notify-portal-probe".into())
+            .spawn(|| {
+                let offered = query_offered().unwrap_or_else(|e| {
+                    tracing::debug!("notification portal: no inline reply ({e})");
+                    false
+                });
+                let _ = OFFERED.set(offered);
+            });
+    }
+    false
 }
 
 fn query_offered() -> zbus::Result<bool> {
@@ -94,6 +104,8 @@ pub(crate) struct Button {
     /// An `app.` action name.
     pub action: String,
     pub purpose: Option<&'static str>,
+    /// What the action receives; the message's target when none.
+    pub target: Option<Value<'static>>,
 }
 
 thread_local! {
@@ -137,7 +149,8 @@ pub(crate) fn post(
             let mut m: HashMap<&str, Value> = HashMap::new();
             m.insert("label", Value::from(b.label.as_str()));
             m.insert("action", Value::from(b.action.clone()));
-            m.insert("target", Value::Variant(Box::new(tv())));
+            let t = b.target.as_ref().and_then(|t| t.try_clone().ok());
+            m.insert("target", Value::Variant(Box::new(t.unwrap_or_else(tv))));
             if let Some(p) = b.purpose {
                 m.insert("purpose", Value::from(p));
             }
