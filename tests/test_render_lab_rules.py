@@ -3,6 +3,7 @@ removes grid-, border- and axis lines and coloured legend keys, and keeps
 filled areas and glyphs (tools/render-lab/compare.py)."""
 
 import os
+import shutil
 import sys
 import unittest
 
@@ -119,6 +120,7 @@ class BlankRulesTest(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+@unittest.skipUnless(shutil.which("tesseract"), "rescue_unread reads headings with tesseract")
 class InvertDarkFillTest(unittest.TestCase):
     """White/light text on a dark fill inverts to black-on-white before
     blank_rules runs so rescue_unread can read dark-banded headings (#1345)."""
