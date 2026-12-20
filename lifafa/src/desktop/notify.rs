@@ -510,30 +510,35 @@ fn post_mail(notice: MailNotice, with_sound: bool) {
             n.set_icon(&icon);
         }
         let portal_id = mail_id(account_id);
-        let via_portal = crate::desktop::notify_portal::use_portal(inline, face, has_reply_button)
-            && match crate::desktop::notify_portal::post(
-                &portal_id,
+        let gio_id = portal_id.clone();
+        let gio_post = move || send(&gio_id, &n);
+        if crate::desktop::notify_portal::use_portal(inline, face, has_reply_button) {
+            PORTAL_POSTED.with(|p| p.borrow_mut().insert(account_id));
+            let fallback_id = mail_id(account_id);
+            // The D-Bus call runs on a worker thread; if it fails, gio posts
+            // it here on the main thread, unless a newer notice came first.
+            crate::desktop::notify_portal::post_async(
+                &mail_id(account_id),
                 &portal_title,
                 &portal_body,
                 (account_id, folder_id, message_id),
                 OPEN_MESSAGE_ACTION,
-                &portal_buttons,
-            ) {
-                Ok(()) => true,
-                Err(e) => {
-                    tracing::debug!("notification portal: post failed, using GNotification ({e})");
-                    false
-                }
-            };
-        PORTAL_POSTED.with(|p| {
-            if via_portal {
-                p.borrow_mut().insert(account_id);
-            } else {
-                p.borrow_mut().remove(&account_id);
+                std::mem::take(&mut portal_buttons),
+                move || {
+                    if MAIL_SERIAL.with(|m| m.borrow().get(&account_id) != Some(&serial)) {
+                        return;
+                    }
+                    tracing::debug!("notification portal: using GNotification for {fallback_id}");
+                    PORTAL_POSTED.with(|p| p.borrow_mut().remove(&account_id));
+                    gio_post();
+                },
+            );
+        } else {
+            // A portal notification of an earlier mail would stay on screen.
+            if PORTAL_POSTED.with(|p| p.borrow_mut().remove(&account_id)) {
+                crate::desktop::notify_portal::remove(&portal_id);
             }
-        });
-        if !via_portal {
-            send(&portal_id, &n);
+            gio_post();
         }
         POSTED.with(|p| p.borrow_mut().insert(account_id, (folder_id, message_id)));
         if with_sound {
