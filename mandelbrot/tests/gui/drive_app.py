@@ -337,10 +337,15 @@ def step_close_window(driver, args):
         if not is_showing(frame):
             continue
         for node, depth in walk(frame):
-            if depth <= 4 and close(node) and is_showing(node) and action_names(node):
+            if depth <= 16 and close(node) and is_showing(node) and action_names(node):
                 log("close-window: pressing the Close button")
                 driver.press(node, "window Close")
-                return
+                time.sleep(1)  # settling: let the window react before checking it hid
+                if not any(is_showing(f) for f in children(driver.app)):
+                    log("close-window: window hidden via the Close button")
+                    return
+                log("close-window: Close button did not hide the window, trying Ctrl+W")
+                break
     for frame in children(driver.app):
         if not is_showing(frame):
             continue

@@ -114,7 +114,12 @@ else
 fi
 
 python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 close-window \
-    >"$LOG_DIR/drive-close.log" 2>&1 || cat "$LOG_DIR/drive-close.log"
+    >"$LOG_DIR/drive-close.log" 2>&1 ||
+    {
+        cat "$LOG_DIR/drive-close.log"
+        result FAIL close-window "could not close the main window; see drive-close.log"
+        exit 1
+    }
 # settling: give the window time to hide before checking the app survived
 sleep 3
 
@@ -209,17 +214,21 @@ log "sent events dm=$DM_EVENT group=$GROUP_EVENT"
 action() {
     flatpak --user run --command=gapplication "$APP_ID" action "$APP_ID" "$@"
 }
-open_and_check() { # name room_id room_name
+open_and_check() { # name room_id room_name message_text
+    # The sidebar already lists the room by name, so also wait for the
+    # message text, which only the opened room's timeline shows.
     if action open-room "'$2'" >"$LOG_DIR/open-$1.log" 2>&1 &&
         python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 wait-name "$3" \
-            >"$LOG_DIR/drive-open-$1.log" 2>&1; then
+            >"$LOG_DIR/drive-open-$1.log" 2>&1 &&
+        python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 wait-name "$4" \
+            >>"$LOG_DIR/drive-open-$1.log" 2>&1; then
         result PASS "$1-opens-room" "the window now shows '$3'"
     else
         result FAIL "$1-opens-room" "see open-$1.log and drive-open-$1.log"
     fi
 }
-open_and_check group "$GROUP_ROOM" "$GROUP_NAME"
-open_and_check dm "$DM_ROOM" "$BOT_USER"
+open_and_check group "$GROUP_ROOM" "$GROUP_NAME" "$GROUP_TEXT"
+open_and_check dm "$DM_ROOM" "$BOT_USER" "$DM_TEXT"
 
 FATAL=$(fatal_log_lines "$APP_LOG")
 if [ -z "$FATAL" ]; then

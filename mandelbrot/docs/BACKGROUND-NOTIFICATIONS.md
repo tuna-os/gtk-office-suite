@@ -138,7 +138,8 @@ decisions below are made.
    event-ID deduplication rule above. E2EE limits are documented in `PRIVACY.md`.
 4. Future issue: UnifiedPush registration and gateway privacy defaults.
 
-Steps 2 and 3 are checked end to end by
+Step 2 and the sync-driven notification path (which shares the
+resolve/dedup rule with step 3, but does not call `app.push-notification`) are checked end to end by
 `tests/e2e/run-gui-background-notification.sh`. It runs the Flatpak bundle
 headlessly against the local synapse stack, sets `run-in-background` directly
 (there is no portal UI to answer), closes the window, then has a bot send a DM
