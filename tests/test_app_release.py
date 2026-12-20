@@ -202,7 +202,9 @@ class Workflow(unittest.TestCase):
             self.assertEqual(publish, app_release.APPS[name]["publish"])
             triggers = workflow(publish)["triggers"]
             self.assertEqual(triggers["push"]["tags"], [app_release.APPS[name]["prefix"] + "*"])
-            self.assertIn("publish", triggers["workflow_dispatch"]["inputs"])
+            # A publish workflow may be tag-only (#1690).
+            if "workflow_dispatch" in triggers:
+                self.assertIn("publish", triggers["workflow_dispatch"]["inputs"])
 
     def test_scheduled_only(self):
         # A dispatch could run this job's tag push from any branch.
