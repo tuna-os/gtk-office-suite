@@ -243,10 +243,15 @@ def window_to_page(ref, ours, scale):
 # FURNITURE_GAP px separates from the rest of the page's ink is whitened.
 FURNITURE_BAND = 60
 FURNITURE_GAP = 12
+# Only an image at least this tall (96 dpi px; a printed page is ~1056) can
+# have furniture: on a smaller crop the bands cover content ink.
+FURNITURE_MIN_HEIGHT = 800
 
 
 def strip_page_furniture(img):
     """`img` (a printed Tables page) with its header and footer ink erased."""
+    if img.height < FURNITURE_MIN_HEIGHT:
+        return img
     mask = ink_mask(np.asarray(img))
     rows = np.flatnonzero(mask.any(axis=1))
     if len(rows) < 2:

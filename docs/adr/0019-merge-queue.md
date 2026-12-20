@@ -6,7 +6,7 @@ Status: accepted, partly implemented (#2931)
 
 #2903 path-gated the render lanes per pull request. #2931 asked for a week of
 measurement (2026-12-12 to 2026-12-19, `scripts/ci_queue_metrics.py`), then a
-decision on a merge queue. The maintainer's measurement:
+decision on a merge queue. [The maintainer's measurement](https://github.com/tuna-os/gtk-office-suite/issues/2931#issuecomment-7875618373):
 
 - `test` queue wait: median 24.9 min (p90 74.3, n=116).
 - `Mandelbrot gate` queue wait: median 45.5 min (p90 74.1, n=43).

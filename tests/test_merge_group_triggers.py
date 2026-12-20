@@ -24,11 +24,26 @@ def test_workflows_declare_merge_group():
         assert "paths" not in config, name
 
 
+def _cancel_ok(cancel):
+    """cancel-in-progress is false, or an expression naming pull_request/push
+    and not merge_group."""
+    if cancel is False:
+        return True
+    if not isinstance(cancel, str) or "${{" not in cancel:
+        return False
+    return ("pull_request" in cancel or "push" in cancel) and "merge_group" not in cancel
+
+
 def test_merge_group_runs_are_never_cancelled():
     for name in NAMES:
         doc = yaml.safe_load((WORKFLOWS / name).read_text())
-        cancel = str(doc["concurrency"]["cancel-in-progress"])
-        assert "merge_group" not in cancel, name
+        assert _cancel_ok(doc["concurrency"]["cancel-in-progress"]), name
+
+
+def test_cancel_check_can_fail():
+    assert not _cancel_ok(True)
+    assert not _cancel_ok("${{ github.event_name == 'merge_group' }}")
+    assert _cancel_ok(False)
 
 
 def test_ci_scope_step_diffs_merge_group_base():
