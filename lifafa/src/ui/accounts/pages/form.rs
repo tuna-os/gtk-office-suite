@@ -115,6 +115,8 @@ pub(in crate::ui::accounts) struct EditorForm {
     pub(in crate::ui::accounts) autocrypt_row: adw::SwitchRow,
     pub(in crate::ui::accounts) autocrypt_mutual_row: adw::SwitchRow,
     pub(in crate::ui::accounts) smime_sign_row: adw::SwitchRow,
+    pub(in crate::ui::accounts) smime_certificate_row: adw::ActionRow,
+    pub(in crate::ui::accounts) smime_import_button: gtk::Button,
     pub(in crate::ui::accounts) keyring_note: gtk::Label,
 }
 
@@ -1071,6 +1073,8 @@ impl EditorForm {
             autocrypt_row: encryption.autocrypt_row,
             autocrypt_mutual_row: encryption.autocrypt_mutual_row,
             smime_sign_row: encryption.smime_sign_row,
+            smime_certificate_row: encryption.smime_certificate_row,
+            smime_import_button: encryption.smime_import_button,
             tuta_group,
             confidential_default_row,
             keyring_note,
