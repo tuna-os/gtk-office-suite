@@ -715,5 +715,21 @@ class DecksCanvasCoordinates(unittest.TestCase):
                 self._journey(frames)._slide_to_window()
 
 
+class MandelbrotHeadlessSession(unittest.TestCase):
+    def test_the_default_manifest_is_the_one_the_bundle_is_built_from(self):
+        # install_bundle reads the runtime to install from MANIFEST. Mandelbrot
+        # is a subdirectory of this repository, so the repository's top level
+        # is not where its manifest is (#1966).
+        mandelbrot = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mandelbrot")
+        env = {k: v for k, v in os.environ.items() if k != "MANIFEST"}
+        # Sourced by the relative path the e2e scripts use, from their directory.
+        manifest = subprocess.run(
+            ["bash", "-c", '. ../gui/headless-session.sh && printf %s "$MANIFEST"'],
+            cwd=os.path.join(mandelbrot, "tests", "e2e"), env=env, check=True, capture_output=True, text=True,
+        ).stdout
+        self.assertEqual(os.path.realpath(manifest), os.path.join(os.path.realpath(mandelbrot), "org.tunaos.mandelbrot.json"))
+        self.assertTrue(os.path.isfile(manifest), manifest)
+
+
 if __name__ == "__main__":
     unittest.main()

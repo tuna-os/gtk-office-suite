@@ -153,7 +153,8 @@ cd tests/e2e
 ./run-gui-background-notification.sh path/to/Mandelbrot.flatpak
 ```
 
-It needs the host packages listed in `tests/gui/headless-session.sh` and runs
-as the non-gating `gui-background-notification` job in `mandelbrot.yml`. An
-encrypted room is not covered (the bot has no crypto stack); see the E2EE
-limits in `PRIVACY.md`.
+It needs the host packages listed in `tests/gui/headless-session.sh`. The
+non-gating `gui-background-notification` job in `mandelbrot.yml` runs it against
+the bundle that workflow builds. The job has no recorded result yet, so the
+done-when check of issue #1966 stays open until it passes. An encrypted room is
+not covered (the bot has no crypto stack); see the E2EE limits in `PRIVACY.md`.
