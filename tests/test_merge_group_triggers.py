@@ -95,9 +95,15 @@ def test_render_parity_scope_diffs_merge_group_base():
 def test_render_real_scope_diffs_merge_group_base():
     step = _scope_step("render-real.yml", "lab")
     assert step["env"]["MERGE_BASE_SHA"] == "${{ github.event.merge_group.base_sha }}"
-    merge = step["run"].split('"$GITHUB_EVENT_NAME" = merge_group', 1)[1].split("else", 1)[0]
+    lines = step["run"].splitlines()
+    merge_start = next(i for i, line in enumerate(lines) if '"$GITHUB_EVENT_NAME" = merge_group' in line)
+    merge_end = next(i for i in range(merge_start + 1, len(lines)) if lines[i].strip() == "fi")
+    merge = "\n".join(lines[merge_start : merge_end + 1])
     assert '"$MERGE_BASE_SHA" HEAD' in merge
-    assert "--changed" in merge
+    assert '"$RUNNER_TEMP/changed.txt"' in merge
+    shared_scope = "\n".join(lines[merge_end + 1 :])
+    assert "real_scope.py" in shared_scope
+    assert '--changed "$RUNNER_TEMP/changed.txt"' in shared_scope
 
 
 def test_scope_steps_fail_closed():
