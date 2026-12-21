@@ -222,6 +222,7 @@ pub(crate) struct AccountsWindow {
 /// This is what `#[relm4::component]`'s `view!` block and its
 /// `additional_fields!` used to generate.
 pub(crate) struct AccountsWindowWidgets {
+    toasts: adw::ToastOverlay,
     nav: adw::NavigationView,
     list_stack: gtk::Stack,
     editor_page: adw::NavigationPage,
@@ -306,9 +307,23 @@ fn build_widgets(
     let nav = adw::NavigationView::new();
     nav.add(&list_page);
     nav.add(&editor_page);
-    root.set_child(Some(&nav));
+    let toasts = adw::ToastOverlay::new();
+    toasts.set_child(Some(&nav));
+    root.set_child(Some(&toasts));
 
-    AccountsWindowWidgets { nav, list_stack, editor_page, remove_btn, accounts, tags, smart, filters, senders, form }
+    AccountsWindowWidgets {
+        toasts,
+        nav,
+        list_stack,
+        editor_page,
+        remove_btn,
+        accounts,
+        tags,
+        smart,
+        filters,
+        senders,
+        form,
+    }
 }
 
 impl Component for AccountsWindow {
@@ -343,7 +358,9 @@ impl Component for AccountsWindow {
         let filters = FiltersPage::build(&sender);
         let senders = SendersPage::build(&sender, senders_box, blacklist_box);
         let form = EditorForm::build(&sender);
-        let widgets = build_widgets(&root, &sender, accounts, tags, smart, filters, senders, form);
+        let widgets = build_widgets(
+            &root, &sender, accounts, tags, smart, filters, senders, form,
+        );
         prepare_editor_page(&widgets, &sender);
         tracing::debug!(
             "settings window: accounts view built in {:?}",
@@ -398,6 +415,11 @@ impl Component for AccountsWindow {
             }
             AccountsInput::EditAccount(i) => self.on_edit_account(i, widgets, sender),
             AccountsInput::EmailChanged => self.on_email_changed(widgets),
+            AccountsInput::RefreshSmimeStatus => self.refresh_smime_certificate(widgets, &sender),
+            AccountsInput::ImportSmimeCertificate => self.on_import_smime_certificate(&sender),
+            AccountsInput::SmimeCertificateFile(path) => {
+                self.on_smime_certificate_file(path, widgets, &sender)
+            }
             AccountsInput::MoveRow { from, to } => self.on_move_row(from, to, widgets, sender),
             AccountsInput::ToggleEnabled { index, enabled } => {
                 self.on_toggle_enabled(index, enabled, widgets, sender)
@@ -531,6 +553,14 @@ impl Component for AccountsWindow {
             AccountsCmd::SharedMailbox(checked) => {
                 self.on_shared_checked(checked, widgets, sender, root)
             }
+            AccountsCmd::SmimeCertificateStatus { email, result } => {
+                self.on_smime_certificate_status(email, result, widgets)
+            }
+            AccountsCmd::SmimeCertificateImported {
+                email,
+                result,
+                available,
+            } => self.on_smime_certificate_imported(email, result, available, widgets),
         }
     }
 }
