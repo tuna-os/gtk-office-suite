@@ -170,15 +170,29 @@ def fetch_jobs(repo, since, until, token):
     return jobs
 
 
+def _is_rate_limit_error(error):
+    headers = error.headers or {}
+    if (headers.get("Retry-After")
+            or headers.get("X-RateLimit-Remaining") == "0"):
+        return True
+    try:
+        message = json.loads(error.read()).get("message", "")
+    except (AttributeError, UnicodeDecodeError, json.JSONDecodeError):
+        message = ""
+    return "rate limit" in f"{error.reason} {message}".lower()
+
+
 def count_org_jobs(org, since, until, token):
-    """Jobs across the org's repos; repos the token cannot read (403/404)
-    are skipped and counted on stderr, so they never sink the run."""
+    """Jobs across the org's repos; unreadable repos (permission 403/404)
+    are skipped and counted on stderr. Rate limiting aborts the count."""
     total = 0
     skipped = 0
     for repo in _paginate(f"/orgs/{org}/repos", {"type": "all"}, None, token):
         try:
             total += len(fetch_jobs(repo["full_name"], since, until, token))
         except urllib.error.HTTPError as e:
+            if e.code == 403 and _is_rate_limit_error(e):
+                raise
             if e.code not in (403, 404):
                 raise
             skipped += 1

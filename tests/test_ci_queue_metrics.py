@@ -79,6 +79,34 @@ class OrgCountTest(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError):
                 m.count_org_jobs("o", "d1", "d2", "t")
 
+    def test_rate_limited_repo_is_not_skipped(self):
+        import io
+        import json
+        import urllib.error
+        from unittest import mock
+
+        repos = [{"full_name": "o/a"}]
+        errors = [
+            urllib.error.HTTPError(
+                "u", 403, "rate limit", {"X-RateLimit-Remaining": "0"}, None
+            ),
+            urllib.error.HTTPError(
+                "u",
+                403,
+                "Forbidden",
+                {},
+                io.BytesIO(json.dumps({
+                    "message": "You have exceeded a secondary rate limit."
+                }).encode()),
+            ),
+        ]
+        with mock.patch.object(m, "_paginate", lambda *a, **k: iter(repos)):
+            for error in errors:
+                with self.subTest(error=str(error)), \
+                        mock.patch.object(m, "fetch_jobs", side_effect=error):
+                    with self.assertRaises(urllib.error.HTTPError):
+                        m.count_org_jobs("o", "d1", "d2", "t")
+
 
 if __name__ == "__main__":
     unittest.main()
