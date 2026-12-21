@@ -153,6 +153,7 @@ cd tests/e2e
 ./run-gui-background-notification.sh path/to/Mandelbrot.flatpak
 ```
 
-It needs the host packages listed in `tests/gui/headless-session.sh` and is not
-a required CI job. An encrypted room is not covered (the bot has no crypto
-stack); see the E2EE limits in `PRIVACY.md`.
+It needs the host packages listed in `tests/gui/headless-session.sh` and runs
+as the non-gating `gui-background-notification` job in `mandelbrot.yml`. An
+encrypted room is not covered (the bot has no crypto stack); see the E2EE
+limits in `PRIVACY.md`.
