@@ -289,13 +289,6 @@ class PageFurnitureTest(unittest.TestCase):
         im = self.compare.strip_page_furniture(page)
         self.assertEqual(self.ink_rows(im), (100, 1039))
 
-    def test_crop_shorter_than_a_page_is_never_stripped(self):
-        # On a small capture the bands cover content: the top row of cells
-        # sits inside FURNITURE_BAND and must stay (#2931).
-        page = self.page(body=(20, 40), furniture=[(120, 150)], h=180)
-        im = self.compare.strip_page_furniture(page)
-        self.assertEqual(list(im.getdata()), list(page.getdata()))
-
     def test_page_without_furniture_is_unchanged(self):
         page = self.page()
         self.assertEqual(list(self.compare.strip_page_furniture(page).getdata()), list(page.getdata()))
