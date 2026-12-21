@@ -1,16 +1,19 @@
-use std::{cell::RefCell, collections::HashSet};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashSet},
+};
 
 use futures_util::StreamExt;
 use gettextrs::gettext;
 use gtk::{
-    glib,
+    gio, glib,
     glib::{clone, closure_local},
     prelude::*,
     subclass::prelude::*,
 };
 use matrix_sdk::{
     Result as MatrixResult, RoomDisplayName, RoomMemberships, RoomState,
-    deserialized_responses::{AmbiguityChange, RawSyncOrStrippedState},
+    deserialized_responses::{AmbiguityChange, RawAnySyncOrStrippedState, RawSyncOrStrippedState},
     event_handler::EventHandlerDropGuard,
     room::Room as MatrixRoom,
     send_queue::RoomSendQueueUpdate,
@@ -27,6 +30,7 @@ use ruma::{
         history_visibility::HistoryVisibility,
         member::{MembershipState, RoomMemberEventContent, SyncRoomMemberEvent},
     },
+    events::{AnySyncStateEvent, StateEventType},
     room_version_rules::RoomVersionRules,
 };
 use serde::Deserialize;
@@ -44,8 +48,6 @@ mod moderation;
 mod permissions;
 mod timeline;
 mod typing_list;
-// TODO: Remove the cfg(test) gate when the room widget panel calls the parser.
-#[cfg(test)]
 mod widgets;
 
 pub(crate) use self::{
@@ -59,6 +61,7 @@ pub(crate) use self::{
     permissions::*,
     timeline::*,
     typing_list::TypingList,
+    widgets::{Widget, WidgetContext},
 };
 use super::{
     IdentityVerification, Session, User, notifications::NotificationsRoomSetting,
@@ -162,6 +165,11 @@ mod imp {
         #[property(get)]
         pub(super) members: glib::WeakRef<MemberList>,
         members_drop_guard: OnceCell<EventHandlerDropGuard>,
+        /// The current widgets in this room.
+        #[property(get)]
+        widgets: OnceCell<gio::ListStore>,
+        widget_values: RefCell<BTreeMap<String, widgets::Widget>>,
+        widgets_drop_guard: OnceCell<EventHandlerDropGuard>,
         /// The number of joined members in the room, according to the
         /// homeserver.
         #[property(get)]
@@ -358,10 +366,15 @@ mod imp {
                 .set(matrix_room)
                 .expect("matrix room is uninitialized");
 
+            self.widgets
+                .set(gio::ListStore::new::<glib::BoxedAnyObject>())
+                .expect("widgets model is uninitialized");
+
             self.init_live_timeline();
             self.aliases.init(&obj);
             self.load_predecessor();
             self.watch_members();
+            self.watch_widgets_state();
             self.join_rule.init(&obj);
             self.set_up_typing();
             self.watch_send_queue();
@@ -429,6 +442,121 @@ mod imp {
         /// The room API of the SDK.
         pub(super) fn matrix_room(&self) -> &MatrixRoom {
             self.matrix_room.get().expect("matrix room was initialized")
+        }
+
+        /// Keep the widget model in sync with room state.
+        fn watch_widgets_state(&self) {
+            let matrix_room = self.matrix_room();
+            let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
+            let handle = matrix_room.add_event_handler(move |event: Raw<AnySyncStateEvent>| {
+                let obj_weak = obj_weak.clone();
+                async move {
+                    if event.get_field::<String>("type").ok().flatten().as_deref()
+                        != Some(widgets::WIDGET_EVENT_TYPE)
+                    {
+                        return;
+                    }
+                    let Some(state_key) = event.get_field::<String>("state_key").ok().flatten()
+                    else {
+                        return;
+                    };
+                    let content = event
+                        .get_field::<serde_json::Value>("content")
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+
+                    let ctx = glib::MainContext::default();
+                    ctx.spawn(async move {
+                        spawn!(async move {
+                            if let Some(obj) = obj_weak.upgrade() {
+                                obj.imp().update_widget_state(&state_key, &content);
+                            }
+                        });
+                    });
+                }
+            });
+            let drop_guard = matrix_room.client().event_handler_drop_guard(handle);
+            self.widgets_drop_guard
+                .set(drop_guard)
+                .expect("widget handler is set once");
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    imp.load_widgets().await;
+                }
+            ));
+        }
+
+        /// Load the current widget state from the store.
+        async fn load_widgets(&self) {
+            let matrix_room = self.matrix_room().clone();
+            let handle = spawn_tokio!(async move {
+                matrix_room
+                    .get_state_events(StateEventType::from(widgets::WIDGET_EVENT_TYPE))
+                    .await
+            });
+            let events = match handle.await.expect("task was not aborted") {
+                Ok(events) => events,
+                Err(error) => {
+                    error!(room_id = %self.room_id(), "Could not load room widgets: {error}");
+                    return;
+                }
+            };
+            let events = events
+                .into_iter()
+                .filter_map(|raw| match raw {
+                    RawAnySyncOrStrippedState::Sync(raw) => Some((
+                        raw.get_field::<String>("state_key").ok().flatten()?,
+                        raw.get_field::<serde_json::Value>("content")
+                            .ok()
+                            .flatten()?,
+                    )),
+                    RawAnySyncOrStrippedState::Stripped(_) => None,
+                })
+                .collect::<Vec<_>>();
+            let widgets = widgets::widgets_from_state(
+                events
+                    .iter()
+                    .map(|(state_key, content)| (state_key.as_str(), content)),
+            );
+            self.set_widgets(widgets);
+        }
+
+        /// Apply a state event to the live widget model.
+        fn update_widget_state(&self, state_key: &str, content: &serde_json::Value) {
+            let changed = widgets::apply_widget_state_event(
+                &mut self.widget_values.borrow_mut(),
+                state_key,
+                content,
+            );
+            if changed {
+                self.update_widgets_model();
+            }
+        }
+
+        /// Replace the current widgets after loading room state.
+        fn set_widgets(&self, widgets: BTreeMap<String, widgets::Widget>) {
+            if *self.widget_values.borrow() == widgets {
+                return;
+            }
+            self.widget_values.replace(widgets);
+            self.update_widgets_model();
+        }
+
+        /// Publish the current widgets through the room's list model.
+        fn update_widgets_model(&self) {
+            let model = self.widgets.get().expect("widgets model is initialized");
+            let objects = self
+                .widget_values
+                .borrow()
+                .values()
+                .cloned()
+                .map(glib::BoxedAnyObject::new)
+                .collect::<Vec<_>>();
+            model.splice(0, model.n_items(), &objects);
         }
 
         /// Set the current session

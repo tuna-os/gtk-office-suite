@@ -30,7 +30,7 @@ use crate::{
     prelude::*,
     session::{
         HistoryVisibilityValue, Member, MemberList, MembershipListKind, NotificationsRoomSetting,
-        Room, RoomBridge, RoomCategory,
+        Room, RoomBridge, RoomCategory, Widget, WidgetContext,
     },
     spawn, spawn_tokio, toast,
     utils::{BoundObjectWeakRef, TemplateCallbacks, expression, matrix::MatrixIdUri},
@@ -54,6 +54,10 @@ mod imp {
         avatar: TemplateChild<Avatar>,
         #[template_child]
         room_topic: TemplateChild<gtk::Label>,
+        #[template_child]
+        widgets_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        widgets_list: TemplateChild<gtk::ListBox>,
         #[template_child]
         delete_bridged_chat_row: TemplateChild<adw::ButtonRow>,
         #[template_child]
@@ -143,6 +147,8 @@ mod imp {
         canonical_alias_handler: RefCell<Option<glib::SignalHandlerId>>,
         alt_aliases_handler: RefCell<Option<glib::SignalHandlerId>>,
         join_rule_handler: RefCell<Option<glib::SignalHandlerId>>,
+        widgets_model: RefCell<Option<gio::ListStore>>,
+        widgets_handler: RefCell<Option<glib::SignalHandlerId>>,
     }
 
     #[glib::object_subclass]
@@ -383,6 +389,16 @@ mod imp {
             ];
 
             self.room.set(room, room_handler_ids);
+            let widgets_model = room.widgets();
+            let widgets_handler = widgets_model.connect_items_changed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_, _, _, _| {
+                    imp.update_widgets();
+                }
+            ));
+            self.widgets_model.replace(Some(widgets_model));
+            self.widgets_handler.replace(Some(widgets_handler));
             self.update_bridge_actions();
             obj.notify_room();
 
@@ -411,6 +427,7 @@ mod imp {
 
             self.init_edit_details();
             self.update_members();
+            self.update_widgets();
             self.update_notifications();
             self.update_edit_addresses_button();
             self.update_addresses();
@@ -606,6 +623,99 @@ mod imp {
                 .set_visible(!is_direct_with_few_members);
         }
 
+        /// Update the room widgets shown in the details page.
+        fn update_widgets(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let Some(session) = room.session() else {
+                self.widgets_group.set_visible(false);
+                return;
+            };
+            let Some(avatar_url) = room
+                .own_member()
+                .avatar_data()
+                .image()
+                .and_then(|image| image.uri())
+            else {
+                self.populate_widgets(&room, &session, "");
+                return;
+            };
+            self.populate_widgets(&room, &session, avatar_url.as_str());
+        }
+
+        /// Rebuild the widget rows with the current session template values.
+        fn populate_widgets(
+            &self,
+            room: &Room,
+            session: &crate::session::Session,
+            avatar_url: &str,
+        ) {
+            while let Some(child) = self.widgets_list.first_child() {
+                self.widgets_list.remove(&child);
+            }
+
+            let model = room.widgets();
+            self.widgets_group.set_visible(model.n_items() > 0);
+            let display_name = room.own_member().display_name();
+            let client_id = session
+                .client_id()
+                .map(ToString::to_string)
+                .unwrap_or_else(|| "org.tunaos.mandelbrot".to_owned());
+            let room_id = room.room_id_string();
+            let context = WidgetContext {
+                user_id: session.user_id().as_str(),
+                room_id: &room_id,
+                display_name: &display_name,
+                avatar_url,
+                device_id: session.device_id().as_str(),
+                client_id: &client_id,
+            };
+
+            for position in 0..model.n_items() {
+                let item = model
+                    .item(position)
+                    .expect("widget model item exists")
+                    .downcast::<glib::BoxedAnyObject>()
+                    .expect("widget model contains boxed widgets");
+                let widget = item.borrow::<Widget>().clone();
+                let name = widget
+                    .name
+                    .as_deref()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(&widget.id);
+                let kind = if widget.kind.is_empty() {
+                    gettext("Unknown")
+                } else {
+                    widget.kind.clone()
+                };
+                let url = widget.resolve_url(&context);
+
+                let row = adw::ActionRow::new();
+                row.set_title(name);
+                row.set_subtitle(&format!("{kind} · {url}"));
+                row.set_subtitle_selectable(true);
+                row.set_activatable(false);
+
+                let copy_button = gtk::Button::from_icon_name("edit-copy-symbolic");
+                copy_button.set_tooltip_text(Some(&gettext("Copy Widget URL")));
+                copy_button.set_valign(gtk::Align::Center);
+                let obj = self.obj();
+                copy_button.connect_clicked(clone!(
+                    #[weak]
+                    obj,
+                    #[strong]
+                    url,
+                    move |_| {
+                        obj.clipboard().set_text(&url);
+                        toast!(obj, gettext("Widget URL copied to clipboard"));
+                    }
+                ));
+                row.add_suffix(&copy_button);
+                self.widgets_list.append(&row);
+            }
+        }
+
         /// Disconnect all the signals.
         fn disconnect_all(&self) {
             if let Some(room) = self.room.obj() {
@@ -634,6 +744,12 @@ mod imp {
                 if let Some(handler) = self.join_rule_handler.take() {
                     room.join_rule().disconnect(handler);
                 }
+            }
+
+            if let (Some(model), Some(handler)) =
+                (self.widgets_model.take(), self.widgets_handler.take())
+            {
+                model.disconnect(handler);
             }
 
             self.room.disconnect_signals();
