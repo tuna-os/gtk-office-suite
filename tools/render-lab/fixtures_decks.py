@@ -617,6 +617,8 @@ def decks(img):
     # Reduced from Chart 6 on slide 4 of
     # decks/real-infographic-for-the-adults-people-and-nature-sur: a
     # 100%-stacked response bar with small, separately positioned labels.
+    # Decks ignores the inner plot rectangle for horizontal bars, so the bar
+    # is too tall and its percentages land on the captions below them.
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     data = CategoryChartData()
@@ -736,11 +738,14 @@ def decks(img):
         tf.margin_top = tf.margin_bottom = Emu(0)
         paragraph = tf.paragraphs[0]
         paragraph.alignment = PP_ALIGN.CENTER
-        run = paragraph.add_run()
-        run.text = text
-        run.font.size = Pt(9)
-        run.font.bold = True
-        run.font.color.rgb = color
+        for i, line in enumerate(text.split("\n")):
+            if i:
+                paragraph.add_line_break()
+            run = paragraph.add_run()
+            run.text = line
+            run.font.size = Pt(9)
+            run.font.bold = True
+            run.font.color.rgb = color
     save(
         p,
         "chart-compact-survey-scale-labels",

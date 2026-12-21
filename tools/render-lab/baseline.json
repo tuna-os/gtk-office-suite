@@ -26,6 +26,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/chart-compact-survey-scale-labels": {
+    "A": "red",
+    "B": "amber"
+  },
   "decks/chart-horizontal-percent": {
     "A": "green",
     "B": "green",
