@@ -11,6 +11,10 @@ pub(crate) fn sign_detached(
     data: &[u8],
     local_user: &str,
 ) -> Result<(Vec<u8>, String), String> {
+    // A key of the user's in Sequoia's key store (#759) signs there.
+    if let Some(signed) = super::v6::sign_detached(gpg, data, local_user) {
+        return signed;
+    }
     let out = run(
         gpg,
         &["--armor", "--local-user", local_user, "--detach-sign"],
@@ -18,6 +22,9 @@ pub(crate) fn sign_detached(
         None,
     );
     if out.stdout.is_empty() {
+        if let Some(b) = super::agent_blocked(gpg) {
+            return Err(b.one_line());
+        }
         return Err(out
             .detail
             .unwrap_or_else(|| i18n("gpg did not sign the message.")));
@@ -67,6 +74,11 @@ pub(crate) fn encrypt(
     hidden: &[Recipient],
     local_user: Option<&str>,
 ) -> Result<Vec<u8>, String> {
+    // A recipient with a key gpg cannot hold (#759), or a signing key in
+    // Sequoia's key store: Sequoia encrypts.
+    if let Some(sealed) = super::v6::encrypt(gpg, data, recipients, hidden, local_user) {
+        return sealed;
+    }
     let mut files = KeyFiles::default();
     let mut args: Vec<String> = vec![
         "--armor".into(),
@@ -91,6 +103,9 @@ pub(crate) fn encrypt(
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = run(gpg, &args, data, None);
     if out.stdout.is_empty() {
+        if let Some(b) = super::agent_blocked(gpg) {
+            return Err(b.one_line());
+        }
         return Err(out
             .detail
             .unwrap_or_else(|| i18n("gpg did not encrypt the message.")));

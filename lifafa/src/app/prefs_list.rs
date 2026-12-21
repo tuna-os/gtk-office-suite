@@ -125,10 +125,7 @@ impl AppModel {
                     self.sidebars_emit(SidebarInput::SetCalendarRow(show));
                     self.calendar_page
                         .emit(crate::ui::calendar_page::CalendarInput::Enabled(show));
-                    if self.day_panel_shown() {
-                        self.calendar_page
-                            .emit(crate::ui::calendar_page::CalendarInput::PanelShown);
-                    }
+                    self.fill_side_panel();
                     if !show && self.showing_calendar {
                         self.showing_calendar = false;
                         self.mirror_selection(crate::ui::sidebar::Sel::Unified);
@@ -142,10 +139,12 @@ impl AppModel {
             PrefOutput::SetCalendarsHidden(list) => {
                 self.calendar_page
                     .emit(crate::ui::calendar_page::CalendarInput::Hidden(list));
+                self.task_panel.emit(crate::ui::task_panel::TaskInput::HiddenChanged);
             }
             PrefOutput::CalendarAccountsChanged => {
                 self.calendar_page
                     .emit(crate::ui::calendar_page::CalendarInput::Reload);
+                self.task_panel.emit(crate::ui::task_panel::TaskInput::Reload);
             }
             PrefOutput::ResetColumnWidths => {
                 if pref!(self.list_column_widths = Default::default()) {
@@ -161,17 +160,10 @@ impl AppModel {
                 }
             }
 
-            PrefOutput::SetHoverActions(on, actions) => {
-                if self.hover_actions != on || self.hover_action_buttons != actions {
-                    self.hover_actions = on;
-                    self.hover_action_buttons = actions.clone();
-                    self.save_settings();
+            PrefOutput::SetRowActions(actions) => {
+                if pref!(self.row_actions = actions.clone()) {
                     self.message_list
-                        .emit(MessageListInput::SetHoverActions(if on {
-                            actions
-                        } else {
-                            Vec::new()
-                        }));
+                        .emit(MessageListInput::SetRowActions(actions));
                 }
             }
 

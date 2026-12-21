@@ -2,7 +2,7 @@
 //! into the ⋯ menu when the window is narrow, and that menu.
 
 use super::types::{MessageWindowInput, MessageWindowOutput};
-use super::MessageWindow;
+use super::{MessageWindow, Place};
 use crate::config::ToolbarItem;
 use crate::i18n::i18n;
 use crate::ui::context_menu::{show_context_menu, MenuEntry};
@@ -23,8 +23,12 @@ pub(super) struct Toolbar {
 /// and tooltips, and the ⋯ and spinner the row also needs.
 pub(super) fn build_toolbar(
     header: &adw::HeaderBar,
+    place: &Place,
     sender: &ComponentSender<MessageWindow>,
 ) -> Toolbar {
+    if let Some(b) = place.sidebar_button() {
+        header.pack_start(&b);
+    }
     let button = |icon: &str, tooltip: String, msg: fn() -> MessageWindowInput| {
         let b = gtk::Button::from_icon_name(icon);
         b.set_tooltip_text(Some(&tooltip));
@@ -37,8 +41,10 @@ pub(super) fn build_toolbar(
     };
     // The icons are the main toolbar's own (`ToolbarItem::icon`); the
     // tooltips name the shortcut where the main window's menu would.
+    // Go Back (#824) is the main window's: a window holds one message.
     let buttons = ToolbarItem::ALL
         .iter()
+        .filter(|item| **item != ToolbarItem::Back)
         .map(|item| {
             let (tooltip, msg): (String, fn() -> MessageWindowInput) = match item {
                 ToolbarItem::Reply => (i18n("Reply"), || MessageWindowInput::Reply),
@@ -64,6 +70,7 @@ pub(super) fn build_toolbar(
                 ToolbarItem::Print => (i18n("Print Preview (Ctrl+Shift+P)"), || {
                     MessageWindowInput::PrintPreview
                 }),
+                ToolbarItem::Back => unreachable!("left out above"),
             };
             (*item, button(item.icon(), tooltip, msg))
         })
@@ -91,18 +98,20 @@ pub(super) fn build_toolbar(
 }
 
 impl MessageWindow {
-    /// With breakpoints a window's minimum width is its own size request,
+    /// With breakpoints the page's minimum width is its own size request,
     /// not its content's, and narrower content is cut off at the right. The
     /// toolbar folds to fit, but the reader and the drawer's header cannot,
-    /// so the window is kept at least as wide as they need. Measured once
+    /// so the page is kept at least as wide as they need. Measured once
     /// the drawer has taken in its files.
     pub(super) fn fit_min_width(&self) {
-        let window = self.window.clone();
+        let page = self.page.clone();
         let content = self.content.clone();
-        gtk::glib::idle_add_local_once(move || {
+        let fit = move || {
             let need = content.measure(gtk::Orientation::Horizontal, -1).0;
-            window.set_size_request(need.max(360), 294);
-        });
+            page.set_size_request(need.max(360), 294);
+        };
+        fit();
+        gtk::glib::idle_add_local_once(fit);
     }
 
     pub(super) fn button(&self, item: ToolbarItem) -> Option<&gtk::Button> {
@@ -139,7 +148,14 @@ impl MessageWindow {
             }
         }
         header.pack_end(&self.bar.spinner);
+        self.fit_fold();
+    }
 
+    /// Where the row folds, measured with the page in its window: the window
+    /// controls count, and which of them this header has depends on whether
+    /// a sidebar is beside it.
+    pub(super) fn fit_fold(&self) {
+        let header = &self.bar.header;
         // The width the whole row needs: every packed button shown, the
         // folded state's ⋯ hidden, plus a little slack so the fold comes a
         // step ahead of a squeeze. Tags without any tag counts too.
@@ -154,11 +170,20 @@ impl MessageWindow {
         }
         let overflow = self.bar.overflow.is_visible();
         self.bar.overflow.set_visible(false);
+        // The sidebar's button comes and goes; the row has room for it.
+        let sidebar = self.place.sidebar_button();
+        let sidebar_shown = sidebar.as_ref().is_some_and(|b| b.is_visible());
+        if let Some(b) = &sidebar {
+            b.set_visible(true);
+        }
         let need = header.measure(gtk::Orientation::Horizontal, -1).1;
         for (b, visible) in shown {
             b.set_visible(visible);
         }
         self.bar.overflow.set_visible(overflow);
+        if let Some(b) = &sidebar {
+            b.set_visible(sidebar_shown);
+        }
         self.bar
             .breakpoint
             .set_condition(Some(&adw::BreakpointCondition::new_length(
@@ -391,6 +416,7 @@ impl MessageWindow {
                 ToolbarItem::Print => {
                     section.push(entry(A::PrintPreview, || MessageWindowInput::PrintPreview))
                 }
+                ToolbarItem::Back => {}
             }
         }
         let b = &self.bar.overflow;

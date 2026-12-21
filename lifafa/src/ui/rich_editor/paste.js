@@ -1,14 +1,7 @@
 
 (function(){
   window.__hylkiPasteOnce = null;
-  /* Text written without spaces (Chinese, Japanese, Korean particles, Thai)
-     runs straight on after a link and ends it (#684); the ranges are
-     src/mail/unspaced.rs's. */
-  var unspaced = '\\u0E00-\\u0EFF\\u1000-\\u109F\\u1100-\\u11FF\\u1780-\\u17FF' +
-    '\\u3000-\\u303F\\u3040-\\u30FF\\u3130-\\u318F\\u31F0-\\u31FF\\u3400-\\u4DBF' +
-    '\\u4E00-\\u9FFF\\uAC00-\\uD7AF\\uF900-\\uFAFF\\uFF00-\\uFFEF\\u{20000}-\\u{3FFFF}';
-  var urlRe = new RegExp('((?:https?://|www\\.)[^\\s<>()' + unspaced + ']+' +
-    '[^\\s<>().,;:!?\'"' + unspaced + '])', 'giu');
+  var urlRe = window.__hylkiLinks.urlRe, hrefOf = window.__hylkiLinks.hrefOf;
   /* Quotes too: a linkified address goes inside href="", and urlRe lets a
      `"` through in the middle of one. */
   function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
@@ -679,7 +672,7 @@
     for(var i = 0; i < node.childNodes.length; i++) s += hylkiTxt(node.childNodes[i], inPre);
     if(tag === 'a'){
       var h = node.getAttribute('href') || '';
-      if(h && h !== s.trim() && h.indexOf('mailto:') !== 0) s += ' <' + h + '>';
+      if(h && h !== hrefOf(s.trim()) && h.indexOf('mailto:') !== 0) s += ' <' + h + '>';
     }
     if(tag === 'li') return '- ' + s.replace(/^[ \n]+/, '') + '\n';
     if(tag === 'hr') return '\n----\n';
@@ -778,14 +771,17 @@
       var mark = markOf(n);
       if(!mark){ run.push(n); return; }
       flush();
-      segs.push([n.tagName === 'P' ? 'p' : 'div', mark, plainTextOf([n])]);
+      segs.push([n.tagName === 'P' ? 'p' : 'div', mark, plainTextOf([n]),
+                 n.hasAttribute('data-hylki-part')]);
     });
     flush();
     var out = document.createDocumentFragment();
     /* The first block stays even when empty: it is the line a new
        message or a reply is typed on. */
     segs.forEach(function(g, i){
-      if(g[2] || i === 0) out.appendChild(plainBlock(g[0], g[1], g[2]));
+      if(!g[2] && i !== 0) return;
+      var e = out.appendChild(plainBlock(g[0], g[1], g[2]));
+      if(g[3]) e.setAttribute('data-hylki-part', '');
     });
     b.textContent = '';
     b.appendChild(out);
@@ -815,6 +811,7 @@
      out. A draft is saved through the plain reader above, so quality is
      never lost to a save. */
   window.__hylkiBodyHtmlForSend = function(){
+    window.__hylkiLinkTyped();
     rsFlatten();
     Array.prototype.forEach.call(
       document.querySelectorAll('img[data-hylki-fit]'), function(n){
@@ -924,8 +921,7 @@
     while((m = urlRe.exec(text)) !== null){
       out += esc(text.slice(last, m.index));
       var url = m[0];
-      var href = /^www\./i.test(url) ? 'http://'+url : url;
-      out += '<a href="'+esc(href)+'">'+esc(url)+'</a>';
+      out += '<a href="'+esc(hrefOf(url))+'">'+esc(url)+'</a>';
       last = m.index + url.length;
     }
     out += esc(text.slice(last));

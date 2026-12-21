@@ -25,7 +25,10 @@ pub(super) struct SidebarShape {
     account_click_folds: bool,
     rail_dots: bool,
     message_totals: bool,
+    trash_junk_unread: bool,
     compose_button: bool,
+    refresh_bottom: bool,
+    rail_hold_lists: bool,
     rail_fold: config::RailFold,
     filtered_placement: config::SectionPlacement,
     tags_placement: config::SectionPlacement,
@@ -108,7 +111,10 @@ impl AppModel {
             account_click_folds: self.account_click_folds,
             rail_dots,
             message_totals: self.message_totals_now(),
+            trash_junk_unread: self.trash_junk_unread,
             compose_button: self.compose_button,
+            refresh_bottom: self.refresh_bottom,
+            rail_hold_lists: self.rail_hold_lists,
             rail_fold: self.rail_fold,
             filtered_placement: self.filtered_placement_now(),
             tags_placement: self.tags_placement_now(),
@@ -215,7 +221,10 @@ impl AppModel {
             account_click_folds: shape.account_click_folds,
             rail_dots: shape.rail_dots,
             message_totals: shape.message_totals,
+            trash_junk_unread: shape.trash_junk_unread,
             compose_button: shape.compose_button,
+            refresh_bottom: shape.refresh_bottom,
+            rail_hold_lists: shape.rail_hold_lists,
             rail_fold: shape.rail_fold,
             unified_unread,
             unified_folders,
@@ -228,7 +237,11 @@ impl AppModel {
             smart_folders: self
                 .smart_folders
                 .iter()
-                .map(|f| (f.id.clone(), f.name.clone()))
+                .map(|f| crate::ui::sidebar::SmartRow {
+                    id: f.id.clone(),
+                    name: f.name.clone(),
+                    mark: crate::ui::folder_mark::Mark::of(f),
+                })
                 .collect(),
         });
 

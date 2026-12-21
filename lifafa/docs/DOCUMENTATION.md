@@ -295,8 +295,22 @@ time. Right-clicking its circle, or holding it on a touch screen,
 opens the account's menu, as its header has in the classic layout. Clicking the item already picked goes back to its Inbox, or to All
 Inboxes. When Hylki opens a folder by itself, from a notification or **Go to
 Message**, the strip moves to that folder's account. Collapsed, the sidebar is
-the strip alone, with Refresh at its head. Focus Mode keeps the strip and
+the strip alone, with Refresh at its head. **Settings → Sidebar → Refresh
+button position** set to **Bottom of the sidebar** puts Refresh in the strip
+above the gear instead, folded or not, and the circles move up into its
+place; the classic layout keeps it at the top, and the setting is greyed out there. Focus Mode keeps the strip and
 folds the sidebar down to it while it is on.
+**Settings → Sidebar → Show folders on long press in rail**, off by
+default, makes the collapsed strip work as the classic icon rail does: a long press on an
+account's circle lists its folders under it, and a long press on the
+Inboxes button at the top lists each inbox of the accounts in All Inboxes.
+Another long press folds the list. The account's own folders sit behind a
+Folders row (Labels on Gmail), open or folded as in the sidebar, and a click
+on that row shows or hides them. A click on a folder or an inbox in the list
+opens it. On a touch screen, holding a circle opens its list rather than
+the account's menu, which a right click still opens. The lists are only in
+the collapsed strip, fold again when Hylki restarts, and the setting is
+greyed out in the classic layout.
 **Show Accounts** off (the main menu, <kbd>Ctrl+Shift+A</kbd> or **Settings →
 Sidebar → Show accounts**) leaves the strip with the unified views alone, as
 it leaves the sidebar with the unified section; it is greyed out, the
@@ -308,12 +322,12 @@ counts on rail**, in **Settings → Sidebar → Layout**, applies to both rails.
 **Main Menu → Layout → Collapse Sidebar** (**Expand Sidebar** while it is
 folded), or <kbd>F9</kbd>, does what the sidebar button does. While the
 sidebar is folded, a **+** at the end of the message list's header starts a
-new message. **Show New Message button** off, in the same group (or **Main
-Menu → Layout → New Message Button**, or <kbd>Ctrl+Shift+B</kbd>), takes the
-button out of the sidebar, and the **+** stays in the header whether the
-sidebar is folded or not. Right-clicking or holding the **+** offers **New
-Message from Template…**, as the button does. With
-**Show the sidebar when hovering its button**, in the same group, resting the
+new message. **Show New Message button**, in the same group (or **Main
+Menu → Layout → New Message Button**, or <kbd>Ctrl+Shift+B</kbd>), puts a
+button for it in the sidebar. Off, as a new install has it, the **+** stays
+in the header whether the sidebar is folded or not. Right-clicking or
+holding the **+** offers **New Message from Template…**, as the button does.
+With **Show the sidebar when hovering its button**, in the same group, resting the
 pointer on the sidebar button for half a second while the sidebar is folded
 slides the full sidebar out over the panes, with the button on its edge
 where it will be once the sidebar is open beside them; a click on it keeps
@@ -323,6 +337,14 @@ sidebar's layout for every install, an existing one included. **Main Menu →
 Layout → Classic Layout**, <kbd>Ctrl+Shift+L</kbd>, or **Settings → Sidebar →
 Classic layout** goes back to the sidebar from before it, with the accounts
 in the sidebar and no strip; it is off by default.
+
+Dragging the right edge of the sidebar beside the panes makes it wider, for
+long folder, calendar or address book names, in either layout. It goes no
+narrower than its usual width, and a double click on the edge puts that back;
+the width is kept across restarts. The sidebar that slides out over the panes
+from the rail has the same width, and in the phone layout the usual one; it
+has no edge to drag. A widened sidebar folds to its rail at a wider window,
+where it would leave the list and the reader less than their room.
 
 ### Favorites
 
@@ -349,6 +371,11 @@ Folder…** makes one; so do **New Smart Folder…** in the row's right-click
 menu and in the command palette. Right-clicking a smart folder edits or
 deletes it. Deleting one takes only the search away, never the mail.
 
+- **Icon:** an emoji (**Emoji…**) or a symbol (**Symbol…**) shown in place
+  of the folder icon, in the sidebar and in Settings, so smart folders can
+  be told apart when the sidebar is collapsed to icons. The emoji chooser's
+  **Color / One Color** switch decides the emoji's look: in one color it
+  takes the color of the text around it, like the icons.
 - **Account:** one account, or all accounts, meaning those in the unified
   section.
 - **Folders:** one kind of folder (Inbox, Sent, Drafts, Archive, Junk or
@@ -1136,15 +1163,27 @@ Nextcloud), those of [CardDAV accounts](#carddav-accounts) with
 Without Evolution Data Server, Hylki keeps calendars of its own as `.ics`
 files in `~/.local/share/hylki/calendars/`. The switch at the top of
 **Settings → Calendars** turns the calendar off altogether: the row, the
-day panel and the reminders go. The launcher's **Calendar** action opens Hylki on it.
+day panel, the task panel and the reminders go. The launcher's **Calendar** action opens Hylki on it.
+
+To make Hylki the desktop's calendar, choose **Hylki** under **Calendar** in
+GNOME Settings → Apps → Default Apps. The calendar in the clock menu then
+opens Hylki on its calendar, and an `.ics` file opened from Files, a browser
+or another program asks which calendar its events go to, as **Add Calendar →
+Import Events…** does.
 
 The **day panel** shows one day's hours down the right of the window,
-beside the mail, Contacts or the attachments, with what is coming up in the
-week after it underneath. The calendar button at the right of the reader's
+beside the mail, Contacts or the attachments, with **Coming Up** underneath:
+the rest of today, then the week after. Settings → Calendars → Day Panel
+hides the hours and sets how far ahead the list looks, from a week to 90
+days. Another day's list starts the day after it. With the hours hidden the
+panel is named **Coming Up** and always lists from now on, with no arrows,
+and each day in the list has its own button that opens the calendar on that
+day. The calendar button at the right of the reader's
 toolbar, **Main Menu → Layout → Day Panel** or Ctrl+Shift+D shows and hides it; it
 stays out of the way while the calendar itself is open. The arrows move it
-a day at a time, the calendar button returns it to today, and its last
-button opens the calendar on that day. Events are made, moved, opened and
+a day at a time, the calendar button returns it to today, **+** adds an
+event as the calendar's own **+** does (its **New Event…** on the panel's
+day), and its last button opens the calendar on that day. Events are made, moved, opened and
 answered in it as in the Day view.
 
 The header switches between **Day**, **Week**, **Month**, **Year** and
@@ -1177,7 +1216,9 @@ the people invited and where each stands, the notes, and **Join Meeting**
 when it links to Zoom, Google Meet, Teams, Webex, Jitsi or a similar
 service. A meeting someone else organized has **Accept**, **Maybe** and
 **Decline**, which mail the organizer the answer from your account and
-keep it in your copy. Double-click, or **Edit**, for the editor.
+keep it in your copy. For a repeating meeting they ask whether the answer is
+for that event only, that one and the ones after it, or all of them.
+Double-click, or **Edit**, for the editor.
 
 Drag an event to move it, and drag its bottom edge to make it longer or
 shorter; times snap to the quarter hour, and Ctrl and the wheel make the
@@ -1185,12 +1226,18 @@ hours taller or shorter. A change to a repeating event asks whether it is
 for that event only, that one and the ones after it, or all of them. A
 deleted event can be put back with **Undo** in the notice that follows.
 
-The editor has the title, place, calendar, start and end, **Repeat** (every
+The editor has the title, place, calendar, its color, start and end, **Repeat** (every
 day, weekday, week, two weeks, month or year, or **Custom…** for every so
 many days, weeks, months or years, on chosen weekdays, or on the first or
 last Tuesday of the month), how a repeat ends, two alerts, whether the time
 shows as busy or free, the status, **Private**, the people invited, a link
 and notes. Moving an event to another calendar moves its whole series.
+An event's **Color** is its calendar's until another is picked: one of the
+palette's, or any color from the last disc. It is kept in the event (the
+iCalendar `COLOR` property), where Evolution and other apps that read it
+show it too. iCloud, Nextcloud and Fastmail keep it; Google, Microsoft 365
+and Exchange drop it, so on their calendars the row is greyed out and says
+so.
 People added under **Invitees** get an invitation by mail when it is saved,
 from the account whose address is the organizer's, and a notice when it is
 cancelled. Their answers update the event when they come back to the
@@ -1204,12 +1251,87 @@ new events go to, and **Accept** or **Maybe** adds it with your answer on
 it. **Create Event…** in a message's menu writes to the same calendars.
 
 **Settings → Calendars** sets the first day of the week, whether Week shows
-seven days or five, week numbers, the working hours (shaded outside them),
-a new event's length, alert and calendar, and whether declined meetings
-show. **Show reminders** decides who shows an event's alerts: **Automatic**
+seven days or five, week numbers, whether events that have ended are drawn
+faded, the working hours (shaded outside them), a new event's length, alert
+and calendar, and whether declined meetings show. A declined meeting is drawn
+faded and struck through. **Show reminders** decides who shows an event's alerts: **Automatic**
 leaves them to Evolution Data Server's alarm service where it runs, as it
 does on GNOME, and shows them here otherwise; **Always** and **Never** do
 what they say.
+
+### Tasks
+
+The **task panel** shows the task lists down the right of the window, in
+the day panel's place, beside the mail, Contacts, the attachments or the
+calendar. The tasks button at the right of the reader's toolbar or of the
+calendar's header, **Main Menu → Layout → Task Panel** or Ctrl+Shift+O
+shows and hides it, and puts the day panel away while it shows.
+
+The lists are the ones Evolution Data Server keeps in step with their
+servers: Google Tasks and Microsoft To Do from GNOME Online Accounts (with
+**Calendar** switched on for the account), Nextcloud and other CalDAV
+servers, and lists on this computer. A change made here reaches the server
+and the other apps that read it, Endeavour and Evolution among them, and a
+change made elsewhere shows up here. **Refresh** in the panel's header asks
+the servers for changes, and the accounts for lists made since; the panel
+asks again every few minutes while it is open.
+
+The list at the top of the panel picks one task list, or **All Tasks**.
+The **Task Lists** button beside it shows and hides lists: a check for each
+list, grouped by account, and one for each account that does all of its
+lists. A hidden list is left out of **All Tasks**, the list at the top and
+the task dialog. Right-click a list for **Show Only This List**; **Show
+All** brings every one back. The button is tinted while any list is hidden.
+An account's switch in **Settings → Calendar** hides its task lists along
+with its calendars, and the account's page there has a switch for each
+list.
+Tasks are grouped as **Overdue**, **Today**, **Tomorrow**, **This Week**,
+**Later** and **No Due Date**, a subtask under its task unless it is due at
+another time. Completed tasks are folded under **Completed** at the end, the
+latest 100 listed.
+
+- Type in the field at the top and press Enter to add a task to the list
+  shown, or with **All Tasks** to the list used last. A day in the text sets
+  the due date and is left out of the title: "Pay rent on Friday". **+**
+  opens the full dialog, with the list, the due date and a note.
+- The circle completes a task, and its subtasks with it; **Undo** in the
+  notice that follows takes it back. A repeating task moves on to the next
+  day it is due instead, except on Microsoft 365 and Exchange, whose
+  servers do that themselves.
+- A click opens a task to change its title, list, due date or note, or to
+  delete it. A task with subtasks stays in its list, since the subtasks
+  would lose it.
+- The right-click menu sets the due date to today, tomorrow or a week from
+  today, or takes it away, and deletes the task. **Delete** does too. A
+  task with subtasks asks first and takes them with it.
+
+**Settings → Calendars → Tasks → Show tasks in the calendar** puts each task
+with a due date in the calendar's views and the day panel as well, beside
+the events: in the all-day row and the month's cells on the day it is due,
+and on the hour grid where it is due at a time. A task has a round check in
+its list's color where an event has its stripe or dot. A task with no due
+date stays in the task panel only.
+
+- The check completes a task, as the panel's circle does, with **Undo**.
+- A click shows its list, its due date and its note, with **Delete**,
+  **Mark as Completed** and **Edit**. A double click or **Edit** opens the
+  task dialog, and Delete or Backspace deletes the task selected.
+- Dragging a task to another day moves its due date; on the hour grid it
+  moves the time, and its start goes with it.
+- The right-click menu sets the due date, completes and deletes the task.
+  The menu on an empty day or time has **New Task Here**, due that day.
+
+An open task whose day has gone by shows on today, its check red, while
+**Show overdue tasks on today** is on; off, it stays on the day it was due.
+**Show completed tasks** keeps completed tasks in the views, faded and
+struck through. The lists hidden with the panel's **Task Lists** button are
+hidden in the calendar too, and a search of the calendar finds tasks as
+well. The task panel reads and writes the tasks for both, so what is done in
+one shows in the other at once.
+
+Tasks made from a message with **Create Task…** (see
+[Events and tasks from mail](#events-and-tasks-from-mail)) go to the same
+lists. Without Evolution Data Server there are no task lists.
 
 ### CalDAV accounts
 
@@ -1223,6 +1345,15 @@ Calendars menu does; other apps go on showing them. Its page has a switch
 for each calendar, and says where its sign-in is changed: **Open Online
 Accounts** for GNOME Online Accounts, its page under **Contacts** on the
 same Accounts page for a CardDAV account (**Back to Accounts**).
+
+**On This Computer**, first in the list, holds the calendars and task lists
+kept on this computer: the **Personal** calendar and task list Evolution
+Data Server makes, which cannot be deleted, **Birthdays & Anniversaries**,
+and calendars made with **Add Calendar**. Switched off, they are left out of
+Hylki altogether: the calendar's list, the views, the task panel and the
+calendars new events can go to. Other apps go on showing them. Stored as
+`left_out` in `calendar.toml`. **Delete Calendar…** on the Personal
+calendar says it cannot be deleted, and **Open Settings** opens this page.
 
 Mail accounts set up in Hylki whose service keeps calendars (iCloud,
 Fastmail, Yahoo, Google and Microsoft 365), but whose calendars no account
@@ -1436,6 +1567,9 @@ Keep compose windows above the main window**, switched off, lets the main
 window come in front of it, so other mail can be read while a message is
 being written.
 
+A compose window opens at the size the last one was given, maximized if
+that one was.
+
 A reply opens with a line above the quoted message, "On Oct 25, 2026 at
 14:03, Ada wrote:" in the app's language. **Settings → Composing → Reply
 Header** changes it: `{name}`, `{address}`, `{date}` and `{time}` are
@@ -1461,6 +1595,14 @@ reach the folded quote, such as Select All and Delete, opens it instead of
 removing text that cannot be seen; the next one removes it. Markdown and
 HTML source show the quote as source. **Settings → Composing → Fold quoted
 text**, on by default, switched off, opens every quote in full.
+
+To quote only part of a message, select the text in the reader, right-click
+it and choose Reply, Reply All or Forward under **Quote Selection**. The
+quote keeps paragraphs, lists, links, tables, bold and italics, without the
+sender's colors, fonts and pictures, and opens unfolded. Text selected in an
+older quote stays marked as one. A forward made this way leaves the
+message's attachments out; **Forward** itself still takes them along. Every
+other way to answer quotes the whole message, whatever is selected.
 
 A message that was replied to shows a reply arrow in the message list, one
 that was forwarded a forward arrow, and one that was both shows both. A
@@ -1776,6 +1918,19 @@ still starts the next item, and pressed twice in a quote it still leaves the
 quote. The setting applies when a composer opens. Markdown, HTML and plain
 text are written as source, where <kbd>Return</kbd> is always a new line.
 
+### Links
+
+In the rich text editor a web address that starts with `http://`,
+`https://` or `www.` becomes a link once it is typed: at the next space or
+<kbd>Return</kbd>, when the cursor leaves it, or when the message is sent.
+Editing the address changes where the link goes. <kbd>Ctrl</kbd> and a click
+opens a link; a plain click puts the cursor in it.
+
+<kbd>Ctrl+Z</kbd> right after the link appears takes it off and keeps the
+address. So does **Remove Link** in the right-click menu, at any time and
+for any link. An address whose link was taken off stays text while the
+message is open. The menu also has **Open Link** and **Copy Link Address**.
+
 ### Pasting
 
 **Settings → Composing → Paste as plain text**, on by default, makes
@@ -1815,6 +1970,11 @@ rest of what a mail can carry:
   under the one above it.
 - **Insert emoji** (also <kbd>Ctrl+.</kbd>) and **Insert picture**, which puts
   pictures in the message at the cursor, as dropping or pasting them does.
+  Every emoji chooser in Hylki, here and in any text field, has **Color /
+  One Color** beside its search field: One Color puts the emoji in as an
+  outline (followed by U+FE0E, the request for text presentation, which
+  the recipient's mail program honours if it has a one-color emoji font).
+  The last choice is remembered.
 
 Colors, fonts and sizes go out as inline styles, which every mail client keeps.
 Markdown has no words for them, so switching such a message to Markdown or
@@ -2095,13 +2255,24 @@ here needs a terminal.
 
 - The Flatpak build carries GnuPG and is set up already. A source or RPM
   install needs the `gnupg2` package (on Fedora it is installed by default).
+- The Flatpak uses the computer's gpg-agent when one is running. When none
+  is, it starts its own, which asks for passphrases through GNOME Shell's
+  prompt; on another desktop, run
+  `systemctl --user enable --now gpg-agent.socket` once so the computer's
+  agent is always there.
+- A Flatpak that mounts `~/.gnupg` read-only, such as FlatPark's repackage
+  of Hylki, cannot start that agent or import a key. Settings → Encryption,
+  the message's OpenPGP details and a failed import then give the command
+  that allows it,
+  `flatpak override --user --filesystem=~/.gnupg co.hyprlab.Hylki`; restart
+  Hylki after running it.
 - Hylki never stores a decrypted message on disk: an encrypted message is
   decrypted for the reading pane each time you open it, and its body and
   attachments are kept out of the cache.
 
 **1. Make a key for your address**
 
-Open *Settings → OpenPGP*. The top row says whether GnuPG was found. Under
+Open *Settings → Encryption*. The OpenPGP row says whether GnuPG was found. Under
 *Your keys*, click **Generate…**, pick the address the key is for, choose how
 long it lasts, and enter a passphrase twice. Hylki hands the passphrase to gpg
 over a pipe and does not keep it; from then on gpg asks for it when the key is
@@ -2134,10 +2305,22 @@ signature. There are four ways to get one, none of which need a terminal:
   found keys, never yours (see below).
 - A message with a key file attached shows an **Import OpenPGP key** button on
   that attachment.
-- Under *Settings → OpenPGP → Other people's keys*, **Fetch by address…**
+- Under *Settings → Encryption → Other people's keys*, **Fetch by address…**
   looks a key up by email address the same way, and **Import…** reads a key
   file.
 - A key someone sends you by any other route can be imported the same way.
+
+Every key in the list shows its whole fingerprint, with the first and the last
+group of four in bold, the parts people usually read out first.
+
+Clicking a key, yours or someone else's, shows its details, as
+`sq inspect --cert` prints them: the fingerprint, with a button that copies
+it, the OpenPGP version (v4 or v6), how far the key is trusted and whether
+GnuPG or Sequoia keeps it; each user ID and how far it is trusted; and every
+key inside it, the primary key and each subkey, with its algorithm, what it
+does (certifies, signs, encrypts, authenticates), when it was made and when
+it expires, its fingerprint, and for your own keys whether its secret half is
+at hand. Expired, revoked and invalid parts are dimmed.
 
 Other people's keys are listed by name. The search field above the list finds
 a key by name, address, key ID or fingerprint, and the menu beside it shows only the trusted keys, the ones not trusted yet, or
@@ -2149,9 +2332,13 @@ An imported key checks signatures, but until you have vouched for it the
 shield stays amber and says the key is not trusted yet. Compare the key's
 fingerprint with the one its owner gives you in person, on their website or
 over another channel, then click **Trust…** on the key's row (or **Trust this
-key…** in the shield's popover). Hylki signs the key locally with your own,
+key…** in the shield's popover). The dialog shows the fingerprint, and a field
+under it takes the one the owner gave you: paste it there and the dialog says
+whether the two match, ignoring spaces, colons and case. While they differ,
+**Trust** is unavailable. Hylki signs the key locally with your own,
 which is what turns the shield green. Trusting a key you have not checked
-lets an impostor's signature pass as theirs, so do check.
+lets an impostor's signature pass as theirs, so do check. The shield's popover
+also shows the whole fingerprint of the key that signed a message.
 
 Trust covers the addresses the key has when you give it. If a trusted key later
 gains an address, its row offers **Trust…** again and the dialog names the new
@@ -2170,7 +2357,7 @@ When a recipient's key is one you have not trusted yet (step 4), **Send**
 names them and asks first: anyone can publish a key with any address on it.
 **Send Anyway** encrypts to the key as it is and does not ask about that key
 again; it asks again if the address gets a different key. Those keys are listed
-under *Settings → OpenPGP → Unchecked keys you encrypt to*, where **Ask Again**
+under *Settings → Encryption → Unchecked keys you encrypt to*, where **Ask Again**
 takes the answer back. Removing a key does the same. With several keys for one
 address, the one you trusted is used.
 
@@ -2192,14 +2379,25 @@ window and a printout show the subject inside.
 
 Each account uses the key whose address matches. To use another key for an
 account, open the account in *Settings → Accounts* and choose it under
-*OpenPGP*.
+*OpenPGP*. *Settings → Encryption → Accounts* lists every account; clicking
+one opens its editor at its *OpenPGP* and *S/MIME* groups.
 
 To sign everything an account sends, turn on **Sign messages by default**
 under the same *OpenPGP* group. New messages, replies and forwards from that
 account then open with Sign on, and a reopened draft does too. Changing From
 in the composer moves Sign to the new account's setting until you press Sign
 yourself; after that the composer leaves it as you set it. Stored on the
-account as `sign_by_default = true` in `accounts.toml`.
+account as `sign_by_default = true` in `accounts.toml`. When the address has
+more than one key, the one signed with is the account's *Key*.
+
+To encrypt whenever you can, turn on **Encrypt when every recipient has a
+key** in the same group. Once every recipient has a key, in your keyring or
+found through Autocrypt, WKD or keys.openpgp.org, the composer turns Encrypt
+on, and Sign with it; adding a recipient without one turns Encrypt off
+again, and Sign too if it came on with it.
+A key passed on in someone else's mail, or one their recent mail no longer
+carries, does not count. Pressing Encrypt yourself ends this for the
+message. Stored as `encrypt_with_keys = true`.
 
 **Autocrypt, found keys and encrypted drafts**
 
@@ -2229,7 +2427,7 @@ one passed on by someone else or that may be out of date, and dim (red while
 Encrypt is on) for none. Hovering says where the key came from. The pills
 only show locks when your From address has a key of its own.
 
-*Settings → OpenPGP → Finding keys* has two switches, both off to start
+*Settings → Encryption → Finding keys* has two switches, both off to start
 with. **Look up recipients' keys** asks each recipient's own domain (WKD) a
 moment after you add them, which tells that domain that you are writing to
 the address. **Also ask a keyserver** asks keys.openpgp.org for addresses WKD
@@ -2241,6 +2439,73 @@ cache holds its text. Opening it again asks for your passphrase if the agent
 needs it, and the message opens with Encrypt on. This works for IMAP, JMAP and
 Microsoft 365 accounts. Without a key of your own for the From address, the
 draft is saved readable, as it was before.
+
+**OpenPGP v6 keys**
+
+GnuPG does not read keys made to the current OpenPGP standard (RFC 9580, "v6
+keys"), which Sequoia-based programs such as `sq` and some mail clients make.
+Hylki reads them itself, with the Sequoia library, and leaves every other key
+to GnuPG:
+
+- A v6 key you import, fetch or receive by Autocrypt goes into the shared
+  certificate store that `sq` and `gpg-sq` use (`~/.local/share/pgp.cert.d`,
+  or `$PGP_CERT_D`), not into `~/.gnupg`. Keys Hylki finds by itself go into a
+  store beside its own keyring of found keys. The keys are listed under
+  *Settings → Encryption* with the others.
+- Signatures made with a v6 key are checked, in signed mail, in clear-signed
+  text and inside encrypted mail.
+- Mail to someone with a v6 key is signed by gpg as usual and encrypted by
+  Hylki, to their key and yours, so your Sent copy still opens with GnuPG.
+- **Trust…** on a v6 key records the check in Hylki's data folder
+  (`checked-keys.toml`), since gpg cannot sign a key it cannot read. As with
+  other keys, the check covers the addresses the key has at the time.
+
+Keys that are only in Sequoia's stores are used from there as well, whatever
+their version. `sq` makes v4 keys unless it is given `--profile rfc9580`, and
+neither a key it makes nor a certificate `sq cert import` adds reaches GnuPG.
+Hylki lists them under *Settings → Encryption* and treats them as it treats v6
+keys: their signatures are checked, mail to them is encrypted by Hylki, and
+**Trust…** records the check in `checked-keys.toml`. A key GnuPG has too is
+left to GnuPG and listed once. The keys `sq` keeps in the store for its own
+records, its trust root and the authorities it makes for where a key came
+from, are not listed.
+
+A key in the store that `sq` authenticates is trusted in Hylki as well, for
+the addresses `sq` authenticates: one you linked with `sq pki link add`, or
+one vouched for (`sq pki vouch add`) by a key you linked as an authority, as
+your own keys are after `sq key generate --own-key`. Hylki reads this the way
+`sq pki authenticate` does, so retracting a link in `sq` takes the trust away
+here too. A check made with **Trust…** in Hylki stays whatever `sq` says, and
+`sq` does not see it.
+
+Your own keys of either kind are used from Sequoia's key store, the soft keys
+that `sq key import` and `sq key generate` keep in
+`~/.local/share/sequoia/keystore/softkeys` (or under `$SEQUOIA_HOME`):
+
+- They are listed under *Settings → Encryption* with your GnuPG keys, marked
+  "in Sequoia's key store", and can be chosen for an account like any other.
+- They sign what you send and open mail encrypted to them. Hylki asks the key
+  store to do it and keeps no copy of the secret key.
+- A key with a password asks for it through gpg-agent, in the same pinentry
+  dialog as your GnuPG keys, and the agent remembers it for as long as it
+  remembers theirs.
+- Importing a v6 secret key in Hylki puts its secret half in the key store,
+  where `sq` finds it too. Deleting the key under *Settings → Encryption* takes
+  it out of the key store.
+
+Hylki does not create v6 keys: make one with
+`sq key generate --own-key --profile rfc9580`. GnuPG and the programs that use
+it still do not see v6 keys, nor the keys that are only in Sequoia's stores.
+
+When an address has more than one key of yours, for instance a GnuPG key and
+a v6 key, turning on **Sign** or **Encrypt** in the composer lists them under
+the button, as *OpenPGP Key*: each key's first user ID, with its whole
+fingerprint under it, and on hover its version and algorithms ("OpenPGP v6 ·
+Ed25519, X25519"), whether Sequoia's key store keeps it, and its other user
+IDs. The one marked is the account's choice; picking
+another signs this message with it and encrypts its Sent copy to it. To
+change the key while Sign or Encrypt is on, right-click either button, or
+hold it on a touchscreen. The button's tooltip names the key in use.
 
 **Reading the result**
 
@@ -2266,6 +2531,9 @@ signature** or **Signed, unknown key**.
 - *No passphrase prompt appears when you expect one*: gpg-agent remembers a
   passphrase for a while after you type it. `gpg-connect-agent reloadagent /bye`
   clears it, or shorten `default-cache-ttl` in `~/.gnupg/gpg-agent.conf`.
+- *The passphrase prompt was cancelled*: cancelling the prompt answers for
+  the whole conversation, so the other messages in it are not asked for
+  again. Open the conversation again to be asked once more.
 - *Could not be decrypted*: the message was encrypted to a key you do not
   have. Ask the sender to use the public key you exported in step 2.
 - *Nothing to encrypt with for an address*: that person's key is missing;
@@ -2302,6 +2570,11 @@ gpgsm signs only with a certificate whose chain ends at a root it trusts. If
 sending says the certificate *is not trusted*, `gpgsm --list-chain
 your@address` names the root; check its fingerprint against your system's
 certificate store and add it to `~/.gnupg/trustlist.txt` as `FINGERPRINT S`.
+
+*Settings → Encryption → S/MIME* says whether gpgsm was found and lists the
+certificates it has a private key for, with the name and address on each,
+who issued it, its fingerprint and when it expires. Certificates are imported
+and removed with gpgsm itself.
 
 **2. Turn it on for the account**
 
@@ -2511,18 +2784,58 @@ narrow for it.
 of the toolbar, by dragging them; right-clicking an empty part of the
 toolbar opens it there.
 
+### Going back to a message
+
+Hylki remembers the messages read since it started, and the list each was
+read in: a folder, a unified view, a tag or a smart folder. A message read
+from a search is gone back to in its own folder. <kbd>Alt+←</kbd> goes back
+to the message read before, list and all, and <kbd>Alt+→</kbd> forward
+again, as in a browser; the mouse's back and forward buttons do the same.
+<kbd>Ctrl+Tab</kbd> switches to the message read before, and a second press
+comes back, so a message a notification opened doesn't lose the one you
+were reading. <kbd>Ctrl+Shift+Tab</kbd> (<kbd>g</kbd> <kbd>h</kbd> with Gmail
+keys) opens **Recently Read**, the last twelve messages read, to pick one;
+the command palette has it too. A message moved since is found in the folder
+it went to, when that folder has been opened.
+
+**Go Back** can also sit in the toolbar: drag it in from **Settings →
+Appearance → Toolbar**. A click goes back, and a right-click, or a finger
+held on it, opens Recently Read.
+
 ### A message in its own window
 
 Double-clicking a message in the list, or a message's header in a
 conversation, opens it in a window of its own. Its toolbar is the reader's:
-the same buttons in the order **Settings → Appearance → Toolbar** gives
-them, and the right-hand group folds into a ⋯ menu as it does in the main
+the same buttons, Go Back aside, in the order **Settings → Appearance →
+Toolbar** gives them, and the right-hand group folds into a ⋯ menu as it does in the main
 window. Its files are in the attachment drawer under the
 message, and on each message's card when those are switched on, and images
 and PDFs open in the same full-window preview. A conversation's window
 gathers the files of every message in it. Its Reader View switch changes
 that window alone; the main window and the choice Hylki remembers stay as
 they were. **Ctrl+F** finds in the message and **Ctrl+P** prints it.
+
+**Settings → Reading → Open messages in one window** puts every message
+opened this way in the same window. Once it holds two, a sidebar lists them by
+sender and subject, in the order they were opened, and a click shows one.
+Opening a message that is there already goes to it. Unlike a
+message's own window, which stays above the main one, this window can go
+behind it.
+
+- **Ctrl+Tab** and **Ctrl+Shift+Tab**, or **Ctrl+Page Down** and
+  **Ctrl+Page Up**, go to the next message and the one before. **Alt+1** to
+  **Alt+9** go to one by its place in the list.
+- The button on a row, a middle click on it, **Ctrl+W** or **Esc** closes a
+  message, and the window goes with the last one. A right-click on a row, or a
+  finger held on it, also has **Close Others**. Closing the window closes
+  every message in it.
+- Archiving, deleting or moving a message closes it and shows the next.
+- The sidebar button or **F9** hides the sidebar. In a narrow window it slides
+  over the message instead of sitting beside it.
+
+A message left behind another for five minutes gives its memory back, and is
+drawn again where it was when you return to it. Changing the setting leaves
+the windows already open as they are.
 
 ### Message files (.eml, .msg and .mbox)
 
@@ -2559,6 +2872,25 @@ otherwise its sender, recipients, subject and date are read from the file.
 Its HTML or plain text, its attachments and the pictures in its text all
 come through. A message whose text Outlook kept only as RTF shows no text,
 and a message attached to it is left out.
+
+### Attached messages
+
+Messages attached to a message, as in a mailing list digest or mail
+forwarded as an attachment, are shown below its text, each in a box with its
+own sender, subject, recipients and date, and its own files under its text.
+They are in the attachment drawer as `.eml` files too. A click on a box's
+header closes or opens it. A double click on the header, or the button at its
+end, opens the message in a window of its own, where it can be answered and
+copied to a folder.
+
+The first 30 messages, or 4 MB of them, open by themselves, and the rest
+show their header until clicked. A message attached to an attached one is
+listed among that one's files. An encrypted message is shown only as a file,
+as reading it can ask for a passphrase.
+
+Remote content in attached messages is blocked or loaded with that of the
+message they came with. Printing includes them.
+**Settings → Conversations → Show attached messages in full** turns them off.
 
 ### Plain text
 
@@ -2653,7 +2985,7 @@ task has no due date until **Due** is switched on.
 The event or task is written to the calendar or task list chosen in the
 dialog, from those in GNOME Online Accounts, Evolution or GNOME Calendar
 (Evolution Data Server). Events show up in GNOME Calendar, Evolution and the
-clock menu's agenda; tasks in Endeavour and Evolution. Calendars that only
+clock menu's agenda; tasks in the [task panel](#tasks), Endeavour and Evolution. Calendars that only
 read, such as Birthdays & Anniversaries, are not offered, nor is the
 Reminders list iCloud shows with a warning sign: Apple serves upgraded
 reminders over no calendar protocol, so a task written there never reaches
@@ -2729,6 +3061,42 @@ ellipsis, as in "Ann … Carol, me", keeping as many of the latest as fit.
 The name's tooltip lists everyone in full and who started the
 conversation. The names of those with unread mail in the folder are bold. **Settings → Conversations → Show all senders**, on
 by default, switched off, shows only who wrote last.
+
+**Settings → Conversations → Group messages by conversation**, on by default,
+switched off lists every message separately; <kbd>Ctrl+T</kbd> switches it
+from the main window. The open message stays in view: when the list is
+grouped, a reply's conversation opens, and when it is not, the reply does
+again.
+
+A conversation sits in the list by the newest message the folder holds.
+With **Settings → Conversations → Show your own replies in the message
+list** on, its row describes the newest message anywhere in the account,
+usually your reply in Sent. **Move conversations up when you reply**, below
+it and off by default, places the conversation by that reply too, so one you
+answered today sits with today's mail. It applies when the list is sorted by
+date, newest first, and reads the newest 5,000 messages of each account's
+Sent folder.
+
+With **Settings → Conversations → Expandable conversations** on, a
+conversation's row opens out into its messages. On one line, **Show replies
+as a tree**, on by default, puts each reply under the message it answers,
+set in a step further at each level: a patch series reads with the replies
+to each patch under that patch. A reply is placed by its References and
+In-Reply-To headers; one whose parent is not in the list goes under the
+nearest message it descends from, or under the conversation's row. A reply
+with replies of its own has an arrow before its subject that folds them away
+and opens them again, and the conversation's row has one for the whole
+conversation, as its count does. Clicking a reply that has replies opens it
+in the reader with them and none of the rest; one without opens alone, as
+before. With the list focused, <kbd>→</kbd> opens a reply's folded replies
+and <kbd>←</kbd> folds them, or, on a reply with none open, folds the
+branch it is in and selects the message it answers. With single-key
+shortcuts, <kbd>*</kbd> opens out every conversation in the list and
+<kbd>\</kbd> folds them all; Gmail keys leave both without a key, as
+<kbd>*</kbd> starts Gmail's selection shortcuts there. Cards keep a
+conversation in time order, and
+so does one line with the setting off. The setting is stored as
+`thread_tree` in `privacy.toml`.
 
 **Settings → Message List → Columns** chooses what a single line shows and
 in what order: drag a column between **Shown** and **Not shown**, or along
@@ -2808,18 +3176,31 @@ tags, Gmail labels and folder pill on a line of their own under the
 message's text, so the subject keeps the row's full width. It is off unless
 switched on; a single-line list keeps them in its Tags column.
 
-**Settings → Message List → Hover Actions** puts a line of buttons under a
-row's text while the pointer is on it: Star, Archive and Delete unless
-changed. The row grows to make room, so the buttons never cover the date or
-the text, and shuts again when the pointer leaves. **Show actions on hover**
+**Settings → Message List → Actions** puts buttons on the rows of the list:
+Star, Archive and Delete unless changed. **Show actions in the message list**
 turns them on or off: on for a new install, off after an update from a
-version without them. Below it, a sample row shows the buttons as the list will:
-drag an action from **Not shown** onto the row to add it, along the row to
-move it, or back to **Not shown** to take it off. A row shows up to eight,
-from Star, Read/Unread, Archive, Delete, Spam, Reply, Reply All and Forward.
-Star and Read/Unread show the message's state, Spam is Not Spam in Junk, and
-Drafts leave out Read/Unread. A button acts on its row's message, or on the
-whole conversation on a conversation's row, as a swipe does.
+version without them. With **Only on hover** on, the default, a row shows
+them while the pointer is on it; off, every row shows them all the time.
+
+**Position** sets where they go: **Right** for a new install, **Under the
+text** after an update from a version without it. **Under the text** gives
+them a line of their own: the row grows to make room, so they never cover the
+date or the text, and shuts again when the pointer leaves. **Left** and
+**Right** put them at that end of the row, so the list is no taller. On
+hover they slide open there and push the text aside while the pointer is on
+the row; shown all the time, they keep their room on every row and in the
+headings, and the text has less width. A card stacks them in two rows, or
+keeps them in one when it has no preview line; a single line keeps them in
+one, and puts them under the text while the list is too narrow to have them
+beside it. A row never grows as they open, so the rows under it stay still.
+
+Below that, a sample row shows the buttons where the list will: drag an
+action from **Not shown** onto the row to add it, along the row to move it,
+or back to **Not shown** to take it off. A row shows up to eight, from Star,
+Read/Unread, Archive, Delete, Spam, Reply, Reply All and Forward. Star and
+Read/Unread show the message's state, Spam is Not Spam in Junk, and Drafts
+leave out Read/Unread. A button acts on its row's message, or on the whole
+conversation on a conversation's row, as a swipe does.
 
 **Settings → Message List → Keep the search field open** shows the search
 field with the list all the time, instead of only after the search button,
@@ -3030,6 +3411,15 @@ without opening anything. Junk, Trash, Drafts and Sent are left out of these
 sums. Opened again, each row shows its own count. With **Highlight only new
 unread mail** on, the sum is in the accent color while any folder in it has
 new mail.
+
+### Unread counts on Trash and Junk
+
+Trash and Junk wear no unread count in the sidebar, as Sent wears none: mail
+there is on its way out. That holds for an account's own rows, Favorites and
+the unified Trash and Junk rows. **Settings → Sidebar → Show unread counts on
+Trash and Junk** gives them their chips back. It is off by default, and
+stored as `trash_junk_unread` in `privacy.toml`. Neither folder ever counts
+toward the tray icon, the app icon or a folded row, whatever the setting.
 
 ### Message totals
 
@@ -3258,9 +3648,10 @@ A new-mail notification shows the sender's face: their contact photo, else
 their Gravatar or their domain's icon when those Privacy switches are on, cut
 to a circle as in the list. A summary of several messages shows the face of
 the newest sender, the one its text names. A face not looked up yet is looked
-for for up to a second and a half before the notification goes up; without one
-the notification shows the app's icon, as it does with **Show sender and
-subject** off. Outside the Flatpak the
+for for up to four seconds before the notification goes up, which on most
+connections takes a fraction of a second. Without one by then the notification
+shows the domain's icon when one is stored, else the app's icon. With **Show
+sender and subject** off it shows the app's icon. Outside the Flatpak the
 picture is kept in `~/.cache/hylki/notifications/` for the desktop to read,
 the newest 32 at most.
 
@@ -3349,10 +3740,60 @@ subject and the recipients. The file is cut back to its newest half when
 it passes 512 KB. **Export log** includes its last 30 days, without
 subjects and with addresses shortened to their domain.
 
+### Updates
+
+The Flatpak, the AppImage and the RPM and DEB packages from
+hylki.hyprlab.co say when a newer version is out with a button: in the account rail, above
+Settings; in the classic sidebar, a round one at the bottom right (an icon
+row once the sidebar is collapsed). No dialog opens by itself. The button
+opens a dialog with
+**Update**, **Later** (the button stays) or **Skip This Version** (the
+button goes until a newer version; **Check for Updates…** still offers that
+one). **Release Notes** opens the version's release page. A build from
+source, or a distribution's own package, never looks.
+
+- **Flatpak:** the Flatpak portal watches the installed app and looks at
+  the repository every 30 minutes. **Update** installs the newer build, and
+  **Restart Now** starts it. The first time, the desktop asks whether Hylki
+  may update itself; the answer is kept under the app's permissions in
+  GNOME Settings. When GNOME
+  Software has already installed it in the background, the dialog only
+  offers the restart. An update that needs a new permission cannot be
+  installed this way, and the dialog says to use Software or
+  `flatpak update` instead. The portal reports builds, not version numbers,
+  so its own reports name none. **Check for Updates…** does not wait for
+  the portal: it compares the running build's commit (`/.flatpak-info`)
+  with the one in the repository's summary, and reads the version from the
+  apt repository, which every release publishes alongside the Flatpak.
+- **AppImage:** once a day, Hylki reads the header of its channel's
+  `.zsync` file, the same file AppImageUpdate reads, and compares the
+  newest AppImage's SHA-1 with its own. **Update** downloads the new
+  AppImage next to the old one as a hidden `.update` file, checks its length
+  and SHA-1, and renames it over the old file, which needs write access to
+  its folder. **Restart Now** starts it.
+- **RPM and DEB:** once a day, Hylki reads the package index of each
+  repository that dnf or apt has turned on (`/etc/yum.repos.d/hylki*.repo`,
+  `/etc/apt/sources.list.d/hylki*.sources`), so a beta repository that is
+  on counts too. Installing needs the administrator, so the dialog gives the
+  command to run (`sudo dnf upgrade --refresh hylki`, or
+  `sudo apt update && sudo apt install --only-upgrade hylki`) with
+  **Copy Command**. GNOME Software installs it as well.
+
+The burger menu shows **Check for Updates…**, and **Update Available…**,
+**Updating…** or **Restart to Update…** while an update is pending. The
+download's dialog can be hidden, and the button brings it back; when an
+update has installed, the button says **Restart to Update**.
+**Restart Now** stays unavailable while a message is being written.
+**Settings → System → Check for updates** turns the daily check and the
+button off; **Check for Updates…** still works. Stored as `update-checks`
+in `~/.config/hylki/`, and a skipped version as `update-skipped`.
+
 ## Privacy
 
 Hylki collects no telemetry and sends no analytics. Remote content in messages is
-blocked by default to defeat tracking pixels. Passwords and OAuth refresh tokens
+blocked by default to defeat tracking pixels. The only request Hylki makes
+of its own server is the daily update check (see [Updates](#updates)), which
+sends nothing but the request itself and can be turned off. Passwords and OAuth refresh tokens
 live in the system keyring (secret-service), never in plain files.
 
 **Where things live.** Settings are TOML files in `~/.config/hylki/`
@@ -3410,7 +3851,10 @@ importing it on the same computer keeps the secret already there, and on
 another one, an account with its own OAuth client needs the secret typed in
 again.
 
-**Remote content**, once allowed for a message, is fetched by Hylki itself, with
+**Remote content** is loaded for one message by **Load** in the bar above
+it, **Show Remote Content** in its right-click menu or <kbd>Ctrl+I</kbd>, the
+key Evolution uses; the menu entry is there when Settings hides the bar.
+Once allowed for a message, it is fetched by Hylki itself, with
 no cookies and no Referer, and kept in `~/.cache/hylki/remote/` for a week, up
 to 2 GB, so a message shown again does not fetch it again. **Settings →
 Privacy → Pre-load remote content for the next messages** fetches it for the next

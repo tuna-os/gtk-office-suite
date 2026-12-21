@@ -16,9 +16,10 @@ use super::model::AppModel;
 use super::msg::AppMsg;
 use super::send::machine_message;
 
-/// The addresses each account answers to, and who a meeting made here is
-/// organized by: the first account that sends.
-fn identities(configs: &[AccountConfig]) -> (Vec<String>, Option<InvitePerson>) {
+/// The addresses each account answers to, and the identities mail goes
+/// out as, the first account's first: a meeting made here is organized by
+/// the one its calendar belongs to (#814).
+fn identities(configs: &[AccountConfig]) -> (Vec<String>, Vec<InvitePerson>) {
     let mut me = Vec::new();
     for c in configs {
         me.push(c.email.trim().to_lowercase());
@@ -29,26 +30,36 @@ fn identities(configs: &[AccountConfig]) -> (Vec<String>, Option<InvitePerson>) 
     }
     me.retain(|a| !a.is_empty());
     me.dedup();
-    let organizer = configs
+    let person = |name: &str, email: &str| InvitePerson {
+        name: name.to_string(),
+        email: email.trim().to_string(),
+        status: "ACCEPTED".into(),
+        rsvp: false,
+        resource: false,
+    };
+    let mut senders = Vec::new();
+    for c in configs
         .iter()
-        .find(|c| c.enabled && !c.is_local() && !c.email.trim().is_empty())
-        .map(|c| InvitePerson {
-            name: c.name.clone(),
-            email: c.email.trim().to_string(),
-            status: "ACCEPTED".into(),
-            rsvp: false,
-            resource: false,
-        });
-    (me, organizer)
+        .filter(|c| c.enabled && !c.is_local() && !c.email.trim().is_empty())
+    {
+        senders.push(person(&c.name, &c.email));
+        for a in &c.aliases {
+            let (name, addr) = config::split_identity(&a.identity);
+            if !addr.trim().is_empty() {
+                senders.push(person(if name.is_empty() { &c.name } else { &name }, &addr));
+            }
+        }
+    }
+    (me, senders)
 }
 
 /// What the calendar starts with.
 pub(super) fn calendar_init(configs: &[AccountConfig]) -> CalendarInit {
-    let (me, organizer) = identities(configs);
+    let (me, senders) = identities(configs);
     CalendarInit {
         names: AccountNames::default(),
         me,
-        organizer,
+        senders,
     }
 }
 
@@ -68,33 +79,6 @@ pub(super) fn window_control_headers(w: &gtk::Widget, out: &mut Vec<adw::HeaderB
 }
 
 impl AppModel {
-    /// The window's controls go to the rightmost pane: the day panel while
-    /// it shows, else the view beside it. The mail panes' headers follow
-    /// by their own watches.
-    pub(super) fn sync_window_controls(&self) {
-        let panel = self.day_panel_shown();
-        if self.panel_controls.get() == Some(panel) {
-            return;
-        }
-        self.panel_controls.set(Some(panel));
-        self.calendar_page.model().set_panel_controls(panel);
-        for h in self.controls_headers.get().into_iter().flatten() {
-            h.set_show_end_title_buttons(!panel);
-        }
-    }
-
-    /// Whether the day panel is on screen: the calendar switched on, the
-    /// calendar itself not showing, not the phone layout, and asked for:
-    /// by the setting where it docks, for now where it floats.
-    pub(super) fn day_panel_shown(&self) -> bool {
-        let wanted = if self.day_panel_float {
-            self.day_panel_peek
-        } else {
-            self.day_panel
-        };
-        wanted && self.show_calendar && !self.showing_calendar && !self.phone.on
-    }
-
     /// Show the calendar in place of the mail panes.
     pub(super) fn show_calendar_view(&mut self) {
         self.close_sidebar_peek();
@@ -103,11 +87,13 @@ impl AppModel {
         self.leave_gallery();
         self.showing_contacts = false;
         self.showing_calendar = true;
-        self.day_panel_peek = false;
-        let (me, organizer) = identities(self.effective_config());
+        // The floating task panel goes too: a click on the calendar is one
+        // beside it.
+        self.side_panel_peek = None;
+        let (me, senders) = identities(self.effective_config());
         self.calendar_page.emit(CalendarInput::Identities {
             me,
-            organizer,
+            senders,
             names: self.calendar_account_names(),
         });
         self.calendar_page.emit(CalendarInput::Shown);
@@ -144,41 +130,11 @@ impl AppModel {
                 self.show_calendar_view();
                 return;
             }
-            AppMsg::ToggleDayPanel => {
-                if !self.show_calendar {
-                    return;
-                }
-                if self.day_panel_float {
-                    self.day_panel_peek = !self.day_panel_peek;
-                } else {
-                    self.day_panel = !self.day_panel;
-                    let mut p = crate::calendar::prefs::CalendarPrefs::load();
-                    p.day_panel = self.day_panel;
-                    p.save();
-                }
-                if self.day_panel_shown() {
-                    self.calendar_page.emit(CalendarInput::PanelShown);
-                }
-                return;
-            }
-            AppMsg::DayPanelFloat(float) => {
-                if self.day_panel_float != float {
-                    let was = self.day_panel_shown();
-                    self.day_panel_float = float;
-                    // A narrowed window puts the docked panel away, and a
-                    // widened one gives the setting back, as the sidebar
-                    // goes to its rail and back.
-                    self.day_panel_peek = false;
-                    if self.day_panel_shown() && !was {
-                        self.calendar_page.emit(CalendarInput::PanelShown);
-                    }
-                }
-                return;
-            }
-            AppMsg::DayPanelDismissed => {
-                if self.day_panel_float {
-                    self.day_panel_peek = false;
-                }
+            AppMsg::ImportCalendar(file) => {
+                // An attachment can be opened from a pop-out, over the window.
+                crate::desktop::session::present_window(&self.window);
+                self.show_calendar_view();
+                self.calendar_page.emit(CalendarInput::Import(file));
                 return;
             }
             AppMsg::Calendar(out) => out,
@@ -279,9 +235,15 @@ impl AppModel {
                 );
             }
             CalendarOutput::Open => self.show_calendar_view(),
+            CalendarOutput::ToggleTasks => sender.input(AppMsg::ToggleTaskPanel),
+            CalendarOutput::Task(act) => self.on_calendar_task(act),
             CalendarOutput::AddAccount => {
                 sender.input(AppMsg::OpenSettings);
                 sender.input(AppMsg::AddCalendarAccount);
+            }
+            CalendarOutput::LeaveOut => {
+                sender.input(AppMsg::OpenSettings);
+                sender.input(AppMsg::ShowLocalCalendars);
             }
         }
     }

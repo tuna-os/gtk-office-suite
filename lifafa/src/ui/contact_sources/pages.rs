@@ -119,7 +119,7 @@ impl ContactSources {
         self.toasts.add_toast(toast);
     }
 
-    fn on_editor(&self) -> bool {
+    pub(super) fn on_editor(&self) -> bool {
         self.nav
             .visible_page()
             .and_then(|p| p.tag())
@@ -149,6 +149,8 @@ impl ContactSources {
         toasts: adw::ToastOverlay,
         input: relm4::Sender<ContactSourcesInput>,
     ) -> adw::PreferencesGroup {
+        // An open page cannot change navigation.
+        self.close_editor();
         self.nav.remove(&self.editor_page);
         nav.add(&self.editor_page);
         watch_editor(&nav, input);
@@ -158,7 +160,7 @@ impl ContactSources {
         self.books_group.clone()
     }
 
-    pub(super) fn close_editor(&mut self) {
+    pub(crate) fn close_editor(&mut self) {
         self.editing = None;
         if self.on_editor() {
             self.nav.pop();

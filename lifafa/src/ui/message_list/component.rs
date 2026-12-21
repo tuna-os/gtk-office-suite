@@ -402,7 +402,10 @@ impl SimpleComponent for MessageList {
                 size,
             } => self.on_conversation_size(account_id, id, size),
             MessageListInput::SetThreadRowNewest(on) => self.on_set_thread_row_newest(on),
+            MessageListInput::SetThreadSortReplies(on) => self.on_set_thread_sort_replies(on),
+            MessageListInput::SetReplyTimes(times) => self.on_set_reply_times(times),
             MessageListInput::SetThreadSenders(on) => self.on_set_thread_senders(on),
+            MessageListInput::SetThreadTree(on) => self.on_set_thread_tree(on),
             MessageListInput::SetOwnAddresses(addresses) => self.on_set_own_addresses(addresses),
             MessageListInput::SetThreading(on) => self.on_set_threading(on),
             MessageListInput::SetThreadExpansion(on) => self.on_set_thread_expansion(on),
@@ -543,6 +546,11 @@ impl SimpleComponent for MessageList {
             MessageListInput::SetPillsBelow(on) => self.on_set_pills_below(on),
             MessageListInput::SortByColumn(column) => self.on_sort_by_column(column, &sender),
             MessageListInput::ToggleThread(key) => self.on_toggle_thread(key, &sender),
+            MessageListInput::ToggleBranch { key, focus } => {
+                self.on_toggle_branch(key, focus, &sender)
+            }
+            MessageListInput::FinishFoldBranch(key) => self.on_finish_fold_branch(key),
+            MessageListInput::OpenAllConversations(open) => self.on_open_all_conversations(open),
             MessageListInput::FoldByKey { key, head } => {
                 if let Some(head) = head {
                     self.select_positions(&[head]);
@@ -577,6 +585,7 @@ impl SimpleComponent for MessageList {
                 keywords,
                 labels,
             } => self.on_set_keywords(slot, keywords, labels),
+            MessageListInput::SetKeywordsMany(changes) => self.on_set_keywords_many(changes),
             MessageListInput::SetTags(tags) => self.on_set_tags(tags),
             MessageListInput::SetHasAttachment {
                 account_id,
@@ -595,9 +604,9 @@ impl SimpleComponent for MessageList {
             }
             MessageListInput::SetSwipeReversed(on) => self.shared.swipe_reversed.set(on),
             MessageListInput::SetSwipeEnabled(on) => self.on_set_swipe_enabled(on),
-            MessageListInput::SetHoverActions(actions) => {
-                if self.hover_actions != actions {
-                    self.hover_actions = actions;
+            MessageListInput::SetRowActions(actions) => {
+                if self.row_actions != actions {
+                    self.row_actions = actions;
                     self.sync_look();
                 }
             }

@@ -115,7 +115,10 @@ pub(crate) fn show(
     }
 
     if !c.description.trim().is_empty() {
-        let notes = gtk::Label::new(Some(c.description.trim()));
+        // Google writes notes as HTML; a label showing them as text shows
+        // the tags (#223).
+        let notes = gtk::Label::new(None);
+        notes.set_markup(&crate::mail::markdown::notes_markup(&c.description));
         notes.set_wrap(true);
         notes.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         notes.set_xalign(0.0);
@@ -229,10 +232,21 @@ pub(crate) fn show(
         });
     });
     crate::ui::context_menu::popup(&pop);
+    // Left to itself, the popover focuses its first focusable widget, the
+    // title, and GTK selects all of a selectable label when it takes the
+    // focus: the title looked open for typing (#761). Edit takes the focus
+    // instead, and the selection the title was given on the way goes.
+    match edit.ancestor(adw::Dialog::static_type()).and_downcast::<adw::Dialog>() {
+        Some(sheet) => sheet.set_focus(Some(&edit)),
+        None => {
+            edit.grab_focus();
+        }
+    }
+    title.select_region(0, 0);
     pop
 }
 
-fn line(icon: &str, text: &str) -> gtk::Box {
+pub(super) fn line(icon: &str, text: &str) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let img = gtk::Image::from_icon_name(icon);
     img.add_css_class("dim-label");
@@ -354,7 +368,7 @@ pub(crate) fn meeting_link(c: &Comp) -> Option<String> {
     let links = |text: &str| -> Vec<String> {
         text.split(|ch: char| ch.is_whitespace() || ch == '<' || ch == '>' || ch == '"')
             .filter(|w| w.starts_with("https://"))
-            .map(|w| w.trim_end_matches(['.', ',', ')', ';']).to_string())
+            .map(|w| w.trim_end_matches(['.', ',', ')', ';']).replace("&amp;", "&"))
             .collect()
     };
     let is_meeting = |l: &str| HOSTS.iter().any(|h| l.contains(h));
@@ -395,6 +409,13 @@ mod tests {
         assert_eq!(
             meeting_link(&comp("LOCATION:https://meet.google.com/abc-defg-hij\n")).as_deref(),
             Some("https://meet.google.com/abc-defg-hij")
+        );
+        assert_eq!(
+            meeting_link(&comp(
+                "DESCRIPTION:<a href=\"https://zoom.us/j/1?pwd=x&amp;from=y\">Join</a>\n"
+            ))
+            .as_deref(),
+            Some("https://zoom.us/j/1?pwd=x&from=y")
         );
         assert_eq!(meeting_link(&comp("DESCRIPTION:see https://example.org\n")), None);
     }

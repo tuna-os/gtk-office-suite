@@ -1,4 +1,4 @@
-//! The rows of the OpenPGP page: one per key, one per Send Anyway to take
+//! The rows of the Encryption page: one per key, one per Send Anyway to take
 //! back, and which of other people's keys a search and the show filter leave
 //! in view (#432).
 
@@ -69,7 +69,8 @@ impl KeyShow {
     }
 }
 
-/// One key as a row: who it is for, its id and standing, and its actions.
+/// One key as a row: who it is for, its fingerprint and standing, and its
+/// actions.
 pub(super) fn key_row(
     key: &KeyInfo,
     own: bool,
@@ -78,7 +79,7 @@ pub(super) fn key_row(
     let row = adw::ActionRow::new();
     row.add_css_class(crate::ui::preferences::NOT_SEARCHED);
     row.set_title(&gtk::glib::markup_escape_text(key.primary_uid()));
-    let mut parts = vec![pgp::key_display(&key.key_id)];
+    let mut parts = Vec::new();
     if let Some(exp) = key.expires {
         let date = chrono::DateTime::from_timestamp(exp, 0)
             .map(|d| d.format("%Y-%m-%d").to_string())
@@ -95,6 +96,9 @@ pub(super) fn key_row(
         } else {
             i18n("signs only: no encryption subkey")
         });
+        if key.sequoia {
+            parts.push(i18n("in Sequoia’s key store"));
+        }
     } else {
         parts.push(key.validity.label());
     }
@@ -106,10 +110,24 @@ pub(super) fn key_row(
             &[("n", &(key.uids.len() - 1).to_string())],
         ));
     }
-    row.set_subtitle(&gtk::glib::markup_escape_text(&parts.join(" · ")));
-    row.set_tooltip_text(Some(&key.fingerprint_display()));
+    // The whole fingerprint, its ends in bold, so two keys for one address
+    // tell apart at a glance (#759).
+    row.set_subtitle(&format!(
+        "<span font_family=\"monospace\">{}</span>\n{}",
+        // A v6 fingerprint is too long for one line; two even ones read
+        // better than a wrap.
+        pgp::fingerprint_markup(&key.fingerprint, key.fingerprint.len() > 40),
+        gtk::glib::markup_escape_text(&parts.join(" · "))
+    ));
     if !key.usable() {
         row.add_css_class("dim-label");
+    }
+    // The whole key, as `sq inspect` shows it, opens on a click (#759).
+    row.set_activatable(true);
+    {
+        let s = sender.clone();
+        let fpr = key.fingerprint.clone();
+        row.connect_activated(move |_| s.input(PgpKeysInput::Details(fpr.clone())));
     }
     let action = |icon: &str, tip: &str| {
         let b = gtk::Button::from_icon_name(icon);
@@ -159,5 +177,6 @@ pub(super) fn key_row(
         });
         row.add_suffix(&remove);
     }
+    row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     row
 }

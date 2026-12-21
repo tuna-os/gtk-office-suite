@@ -6,11 +6,13 @@
 //! the originals are only used once the user (or a trusted sender) allows them.
 //! Link clicks open in the browser.
 
+mod attached;
 mod bridge;
 mod card_drag;
 mod cards;
 mod chrome;
 mod code_banner;
+mod unsent_banner;
 mod component;
 mod dark;
 mod document;
@@ -52,7 +54,7 @@ use crate::models::Message;
 pub(crate) use faces::set_face_tiers;
 pub(crate) use frame::ground_rgba;
 pub(crate) use frame::theme_grounds_for;
-pub(crate) use links::set_clean_links;
+pub(crate) use links::{is_launchable_uri, link_to_open, set_clean_links};
 pub(crate) use menu::{hit_menu_entries, strip_navigation_items};
 pub(crate) use menu::{MenuHit, PlainTextEntry};
 pub(crate) use remote::remote_urls;
@@ -80,6 +82,8 @@ pub(crate) struct MessageView {
     card_atts: std::collections::HashMap<(u32, u32), Vec<CardAttachment>>,
     /// Preference: cards list their own attachments (#213).
     card_atts_shown: bool,
+    /// The messages among those files, shown beneath their carrier (#778).
+    attached: attached::Attached,
     /// Preference: the attachment drawer is in use. A lone message's files
     /// are listed on its card only when the drawer is not there to show them.
     drawer_on: bool,
@@ -199,6 +203,9 @@ pub(crate) struct MessageView {
     /// Every account's Templates folder, as (account, folder) (#360): a
     /// message from one wears a banner offering to use it or edit it.
     template_folders: std::collections::HashSet<(u32, u32)>,
+    /// Why the Outbox message on screen was not sent, keyed by its row
+    /// (#802): the bar that said so is long gone by the time it is read.
+    outbox_reason: Option<((u32, u32), String)>,
     /// The saved anchor was set by the app, not by a scroll: the render
     /// lands it below the page's top gutter (where an unscrolled pane has
     /// its first card), not flush at the top the way a place the user
@@ -302,6 +309,11 @@ pub(crate) struct MessageView {
     /// The web process was ended while the window runs in the background
     /// (#727), and nothing is loaded until the view is on screen again.
     web_released: bool,
+    /// The view is behind another message of its window (#835): nothing is
+    /// loaded until it is back on screen. The number tells one stay there
+    /// from the next.
+    aside: bool,
+    aside_stay: u32,
     /// The open scroll went to a document loaded while the view was hidden,
     /// which never painted (#332): the next document loaded on screen is owed
     /// it, unless the reader has a place to keep by then.

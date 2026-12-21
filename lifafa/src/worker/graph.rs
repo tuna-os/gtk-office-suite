@@ -95,7 +95,7 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
         rx: mpsc::UnboundedReceiver<MailRequest>,
         emit: E,
     ) -> Self {
-        let cache = Cache::open()
+        let cache = Cache::open_for(account_id, &account.email)
             .map_err(|e| tracing::warn!("cache unavailable: {e}"))
             .ok();
         let mut worker = GraphWorker {
@@ -308,6 +308,13 @@ impl<E: Fn(WorkerEvent)> GraphWorker<E> {
                 add,
                 ..
             } => self.on_set_keyword(path, uid, keyword, add).await,
+            MailRequest::SetKeywordMany {
+                path,
+                uids,
+                keyword,
+                add,
+                ..
+            } => self.on_set_keyword_many(path, uids, keyword, add).await,
             MailRequest::MarkAllRead { folder_id, path } => {
                 self.on_mark_all_read(folder_id, path).await
             }

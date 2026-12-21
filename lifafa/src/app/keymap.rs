@@ -20,6 +20,10 @@ pub(super) fn ctrl_shortcut_for(key: gtk::gdk::Key, shift: bool) -> Option<AppMs
         // No mail app has a key for it; T for text. The composer's own
         // Ctrl+Shift+T (To) is out of reach here.
         Key::t | Key::T if shift => Some(AppMsg::TogglePlainText),
+        // T for threads (PR #834).
+        Key::t | Key::T => Some(AppMsg::ToggleThreading),
+        // Evolution's key for it (#785). The composer keeps its italic.
+        Key::i | Key::I if !shift => Some(AppMsg::LoadRemoteContent),
         _ => None,
     }
 }
@@ -64,9 +68,17 @@ mod tests {
             ctrl_shortcut_for(Key::T, true),
             Some(AppMsg::TogglePlainText)
         ));
+        assert!(matches!(
+            ctrl_shortcut_for(Key::i, false),
+            Some(AppMsg::LoadRemoteContent)
+        ));
+        assert!(matches!(
+            ctrl_shortcut_for(Key::t, false),
+            Some(AppMsg::ToggleThreading)
+        ));
         // Taken elsewhere, or not ours.
         assert!(ctrl_shortcut_for(Key::U, true).is_none());
         assert!(ctrl_shortcut_for(Key::f, false).is_none());
-        assert!(ctrl_shortcut_for(Key::t, false).is_none());
+        assert!(ctrl_shortcut_for(Key::I, true).is_none());
     }
 }

@@ -14,6 +14,8 @@ use crate::models::{Message, ThreadSummary};
 pub(crate) use crate::ui::message_row::{tag_menu_entries, RowAction};
 use crate::ui::message_row::{RowData, RowShared};
 
+mod activity;
+mod branches;
 mod component;
 mod conversations;
 mod day_fold;
@@ -31,6 +33,7 @@ mod on_search;
 mod on_selection;
 mod on_threads;
 mod query;
+mod reply_tree;
 mod rows;
 mod scrub;
 mod search;
@@ -40,6 +43,7 @@ mod types;
 mod views;
 mod writers;
 
+pub(crate) use activity::ReplyTimes;
 pub(crate) use filters::{CheckFilter, DateBound, QuickFilter, QuickFilters};
 pub(crate) use layout::after_next_paint;
 pub(crate) use on_flags::RowFlag;
@@ -96,6 +100,12 @@ pub(crate) struct MessageList {
     /// does not hold yet, and when: it is selected once a rebuild brings it,
     /// unless the user picks something first (#332).
     late_select: Option<((u32, u32), std::time::Instant)>,
+    /// Conversations were switched on and are still being worked out: the
+    /// rebuild that has them follows the open message (PR #834).
+    regrouping: bool,
+    /// The reply that was open when its conversation's row took it in, and
+    /// that row, to go back to when conversations are switched off again.
+    taken_in: Option<((u32, u32), (u32, u32))>,
     /// All messages for the current folder (full searchable index). Shared
     /// with the rows rather than copied: a large folder is listed whole.
     all: Vec<Rc<Message>>,
@@ -203,9 +213,26 @@ pub(crate) struct MessageList {
     /// Off by default: the row describes the newest message this folder holds,
     /// as it always has. The sizes on the badges are not affected either way.
     thread_row_newest: bool,
+    /// Whether a reply you sent moves its conversation up the list, as its
+    /// row already says it does with `thread_row_newest` (#809). Off by
+    /// default.
+    thread_sort_replies: bool,
+    /// What your sent mail answers, per account, for `thread_sort_replies`;
+    /// read from the cache by the app, and empty until it is.
+    reply_times: Rc<activity::ReplyTimes>,
+    /// Bumped whenever `reply_times` changes, for a kept view's signature.
+    reply_times_gen: u64,
     /// Whether a conversation's row names everyone who wrote in it rather
     /// than only who wrote last (#752). On by default.
     thread_senders: bool,
+    /// Whether an opened-out conversation is a reply tree while the list is
+    /// one line per message (#820). On by default; cards keep time order.
+    thread_tree: bool,
+    /// The messages whose replies are folded away under them in a reply
+    /// tree (#820), by (account, id).
+    folded_branches: std::collections::HashSet<(u32, u32)>,
+    /// A branch whose replies are sliding shut, until they are dropped.
+    folding_branches: std::collections::HashMap<(u32, u32), gtk::glib::SourceId>,
     /// Every address you send from, lower case: with `thread_row_newest`
     /// off, the mail you sent is not nested under a conversation's row
     /// either (#388).
@@ -269,7 +296,7 @@ pub(crate) struct MessageList {
     /// The list shows Junk: "Not Spam" stands where "Mark as Spam" would.
     in_junk: bool,
     /// The buttons rows show on hover, none when the setting is off.
-    hover_actions: Vec<crate::config::HoverAction>,
+    row_actions: crate::config::RowActions,
     /// The list shows Drafts (a folder or the unified row): drafts are
     /// neither read nor unread, so the toggles are not offered.
     in_drafts: bool,

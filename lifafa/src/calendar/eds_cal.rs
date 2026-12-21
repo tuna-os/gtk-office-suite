@@ -21,7 +21,8 @@ use super::store::{CalInfo, CalKind, Loaded};
 use super::time::{vtimezone, Zones};
 use super::tree::Node;
 use crate::contacts::directory::eds_source::{
-    bus, create_source, new_source_uid, not_available, registry, remove_source, write_source,
+    bus, create_source, new_source_uid, not_available, registry, remove_source, write_source, MANAGER_IFACE,
+    MANAGER_PATH,
 };
 
 /// The calendars open on the shared connection: source UID → (bus name,
@@ -30,6 +31,45 @@ fn opened() -> &'static Mutex<HashMap<String, (String, String)>> {
     static OPENED: std::sync::LazyLock<Mutex<HashMap<String, (String, String)>>> =
         std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
     &OPENED
+}
+
+/// The calendars whose server mails a meeting's invitations itself,
+/// those EDS says save schedules (CalDAV with auto-schedule, Microsoft 365,
+/// Exchange): Evolution sends none of its own for them, and neither does
+/// Hylki, or each attendee would get two (#814).
+fn schedulers() -> &'static Mutex<std::collections::HashSet<String>> {
+    static SCHEDULERS: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
+    &SCHEDULERS
+}
+
+/// Whether the server of the calendar `uid` sends the invitations for a
+/// meeting made in it. Known once the calendar is open, which it is once
+/// its events are shown.
+pub(crate) fn server_invites(uid: &str) -> bool {
+    schedulers().lock().is_ok_and(|s| s.contains(uid))
+}
+
+/// Note whether the open calendar at `path` saves schedules.
+fn note_scheduling(conn: &gio::DBusConnection, uid: &str, (bus_name, path): (&str, &str)) {
+    let caps = call(
+        conn,
+        (bus_name, path, "org.freedesktop.DBus.Properties"),
+        "Get",
+        Some((CALENDAR_IFACE, "Capabilities").to_variant()),
+        5_000,
+    )
+    .ok()
+    .and_then(|v| v.child_value(0).as_variant())
+    .and_then(|v| v.get::<Vec<String>>())
+    .unwrap_or_default();
+    if let Ok(mut s) = schedulers().lock() {
+        if caps.iter().any(|c| c == "save-schedules") {
+            s.insert(uid.to_string());
+        } else {
+            s.remove(uid);
+        }
+    }
 }
 
 fn conn() -> Result<gio::DBusConnection, String> {
@@ -63,6 +103,7 @@ fn open(conn: &gio::DBusConnection, cal: &CalInfo) -> Result<(String, String), S
         .ok_or_else(|| format!("unexpected reply to {method}: {}", reply.type_()))?;
     // A server's calendar may go to its server for this.
     call(conn, (&bus_name, &path, CALENDAR_IFACE), "Open", None, 60_000)?;
+    note_scheduling(conn, &cal.uid, (&bus_name, &path));
     if let Ok(mut o) = opened().lock() {
         o.insert(cal.uid.clone(), (bus_name.clone(), path.clone()));
     }
@@ -131,6 +172,7 @@ pub(crate) fn load(cal: &CalInfo) -> Result<Loaded, String> {
         zones,
         writable,
         watch: Some((b, p)),
+        read_at: None,
     })
 }
 
@@ -156,6 +198,23 @@ pub(crate) fn refresh(cal: &CalInfo) {
         if let Err(e) = on_calendar(&conn, cal, "Refresh", None, 30_000) {
             tracing::debug!(calendar = %cal.uid, "calendar did not refresh: {e}");
         }
+    }
+}
+
+/// Have the account `uid` look for calendars and task lists made on its
+/// server since. One that can't be asked (a local collection) says so.
+pub(crate) fn find_lists(uid: &str) {
+    let asked = conn().and_then(|c| {
+        call(
+            &c,
+            (&registry()?, MANAGER_PATH, MANAGER_IFACE),
+            "RefreshBackend",
+            Some((uid,).to_variant()),
+            30_000,
+        )
+    });
+    if let Err(e) = asked {
+        tracing::debug!(account = %uid, "account did not look for new lists: {e}");
     }
 }
 
@@ -522,6 +581,78 @@ mod tests {
         delete(&again).expect("calendar removed");
     }
 
+    /// Answers to a repeating meeting against a real EDS (#777): one
+    /// occurrence, one and those after it, then all of them, each change
+    /// read back. Only in the sealed rig: on a new local calendar with
+    /// `HYLKI_CAL_RIG=1`, or on the calendar whose UID that names.
+    #[test]
+    #[ignore]
+    fn live_rig_answers() {
+        let Ok(which) = std::env::var("HYLKI_CAL_RIG") else {
+            return;
+        };
+        let uid = if which == "1" {
+            new_local("Rig answers", "#e66100").expect("calendar made")
+        } else {
+            which
+        };
+        let mut cal = None;
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            cal = crate::calendar::eds::calendars(AccountNames::default())
+                .unwrap_or_default()
+                .into_iter()
+                .find(|c| c.uid == uid);
+            if cal.is_some() {
+                break;
+            }
+        }
+        let cal = cal.expect("the calendar is listed");
+        let me = vec!["me@x.org".to_string()];
+        let node = Node::parse(
+            "BEGIN:VEVENT\nUID:rig-answers\nDTSTAMP:20261101T000000Z\nSUMMARY:Sync\n\
+             DTSTART;TZID=Europe/Paris:20261102T090000\nDTEND;TZID=Europe/Paris:20261102T093000\n\
+             RRULE:FREQ=DAILY;COUNT=6\nORGANIZER:mailto:ada@x.org\n\
+             ATTENDEE;PARTSTAT=ACCEPTED:mailto:ada@x.org\n\
+             ATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:me@x.org\nEND:VEVENT\n",
+        )
+        .unwrap();
+        apply(&cal, &[Change::Create(node)]).expect("meeting written");
+        let standing = || -> Vec<String> {
+            occurrences(&cal)
+                .iter()
+                .map(|o| o.comp.my_status(&me).unwrap_or_default().chars().take(1).collect())
+                .collect()
+        };
+        assert_eq!(standing().concat(), "NNNNNN");
+        for (nth, status, scope, want) in [
+            (1, "DECLINED", Scope::This, "NDNNNN"),
+            (3, "ACCEPTED", Scope::ThisAndFuture, "NDNAAA"),
+            (4, "DECLINED", Scope::This, "NDNADA"),
+            (2, "TENTATIVE", Scope::All, "TTTTTT"),
+        ] {
+            let mut l = load(&cal).unwrap();
+            let occ = occurrences(&cal)[nth].clone();
+            let a = crate::calendar::answer::answer(
+                &occ,
+                &l.book.series["rig-answers"],
+                &me,
+                status,
+                scope,
+                0,
+                &mut l.zones,
+            );
+            apply(&cal, &a.changes).expect("answer written");
+            let got = standing().concat();
+            eprintln!("{status} {scope:?} on {nth}: {got}");
+            assert_eq!(got, want);
+        }
+        apply(&cal, &[Change::Remove { uid: "rig-answers".into() }]).expect("removed");
+        if cal.kind == CalKind::Local {
+            delete(&cal).expect("calendar removed");
+        }
+    }
+
     /// A subscription behind a password, against a feed served with Basic
     /// auth in the sealed rig: `HYLKI_WEBCAL_RIG` is the feed's address with
     /// the user and password in it, `HYLKI_WEBCAL_BAD` the same with a
@@ -587,5 +718,89 @@ mod tests {
             assert_eq!(n, 0, "the server refused the wrong password");
             delete(&cal).expect("deleted");
         }
+    }
+
+    /// The task panel's writes (#783) against a real EDS: a task made,
+    /// completed, opened again, its due day moved, a repeating one moved
+    /// on, all deleted, in a task list on this computer. Only in the sealed
+    /// rig (`HYLKI_CAL_RIG=1`), never on a real session.
+    #[test]
+    #[ignore]
+    fn live_rig_tasks() {
+        use crate::calendar::store::{self, Backend};
+        use crate::calendar::tasks;
+        if std::env::var("HYLKI_CAL_RIG").is_err() {
+            return;
+        }
+        let kf = glib::KeyFile::new();
+        kf.set_string("Data Source", "DisplayName", "Rig tasks");
+        kf.set_boolean("Data Source", "Enabled", true);
+        kf.set_string("Data Source", "Parent", "local-stub");
+        kf.set_string("Task List", "BackendName", "local");
+        let uid = new_source_uid();
+        create_source(&bus().unwrap(), &registry().unwrap(), &uid, kf.to_data().to_string()).expect("list made");
+        let mut list = None;
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            list = store::calendars(Backend::Eds, AccountNames::default())
+                .unwrap_or_default()
+                .into_iter()
+                .find(|c| c.uid == uid);
+            if list.is_some() {
+                break;
+            }
+        }
+        let list = list.expect("the new list is listed");
+        assert!(list.tasks && list.writable);
+        let today = chrono::Local::now().date_naive();
+        let read = || {
+            let mut l = load(&list).expect("list loads");
+            tasks::read(&list.uid, &l.book, &mut l.zones)
+        };
+        let one = |title: &str| read().into_iter().find(|t| t.comp.summary == title).expect(title);
+
+        let node = tasks::create("Rig task", "Some notes", Some(today));
+        let made = node.text("UID");
+        apply(&list, &[Change::Create(node)]).expect("task made");
+        let t = one("Rig task");
+        assert_eq!(t.key.uid, made);
+        assert_eq!(t.due, Some(today));
+        assert!(!t.done);
+
+        let mut zones = Zones::default();
+        apply(&list, &[Change::Replace(tasks::complete(&t.comp, false, today, &mut zones))]).expect("completed");
+        let t = one("Rig task");
+        assert!(t.done);
+        assert!(t.comp.node.prop("COMPLETED").is_some());
+        apply(&list, &[Change::Replace(tasks::reopen(&t.comp))]).expect("reopened");
+        let t = one("Rig task");
+        assert!(!t.done);
+
+        let later = today + chrono::Duration::days(3);
+        let edited = tasks::edit(&t.comp, "Rig task, renamed", "Other notes", Some(later), &mut zones);
+        apply(&list, &[Change::Replace(edited)]).expect("edited");
+        let t = one("Rig task, renamed");
+        assert_eq!(t.due, Some(later));
+        assert_eq!(t.comp.description, "Other notes");
+
+        let mut weekly = tasks::create("Rig weekly", "", Some(today));
+        weekly.push("RRULE:FREQ=WEEKLY".into());
+        apply(&list, &[Change::Create(weekly)]).expect("weekly made");
+        let w = one("Rig weekly");
+        apply(&list, &[Change::Replace(tasks::complete(&w.comp, false, today, &mut zones))]).expect("weekly done");
+        let w = one("Rig weekly");
+        assert!(!w.done, "a repeating task moves on");
+        assert_eq!(w.due, Some(today + chrono::Duration::days(7)));
+
+        let mut step = tasks::create("Rig step", "", None);
+        step.push(format!("RELATED-TO:{}", t.key.uid));
+        apply(&list, &[Change::Create(step)]).expect("step made");
+        let s = one("Rig step");
+        assert_eq!(s.parent.as_deref(), Some(t.key.uid.as_str()));
+
+        let all: Vec<Change> = read().into_iter().map(|t| Change::Remove { uid: t.key.uid }).collect();
+        apply(&list, &all).expect("deleted");
+        assert!(read().is_empty());
+        delete(&list).expect("list removed");
     }
 }

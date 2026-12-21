@@ -96,6 +96,9 @@ fn mark(id: &str, px: i32) -> gtk::Widget {
 /// answers whether it took the form.
 type SaveAction = Rc<dyn Fn() -> bool>;
 
+/// The UID the row of calendars on this computer goes by.
+const LOCAL: &str = "on-this-computer";
+
 /// One row of the list.
 #[derive(Debug, Clone)]
 enum Row {
@@ -105,9 +108,17 @@ enum Row {
         account: Account,
         status: Status,
         calendars: Vec<(String, String)>,
+        /// Its task lists, the same way (#783).
+        task_lists: Vec<(String, String)>,
     },
     /// An account set up elsewhere.
     Other(CalAccount),
+    /// The calendars and task lists kept on this computer, which its
+    /// switches leave out altogether: EDS's own can't be deleted (#800).
+    Local {
+        calendars: Vec<(String, String)>,
+        task_lists: Vec<(String, String)>,
+    },
 }
 
 impl Row {
@@ -115,6 +126,7 @@ impl Row {
         match self {
             Row::CalDav { account, .. } => &account.uid,
             Row::Other(a) => &a.uid,
+            Row::Local { .. } => LOCAL,
         }
     }
 
@@ -122,6 +134,7 @@ impl Row {
         match self {
             Row::CalDav { account, .. } => account.title(),
             Row::Other(a) => a.name.clone(),
+            Row::Local { .. } => i18n("On This Computer"),
         }
     }
 
@@ -131,6 +144,7 @@ impl Row {
                 crate::contacts::contact_sources::carddav_mark(&account.url)
             }
             Row::Other(a) => a.mark,
+            Row::Local { .. } => "computer-symbolic",
         }
     }
 
@@ -138,6 +152,15 @@ impl Row {
         match self {
             Row::CalDav { calendars, .. } => calendars,
             Row::Other(a) => &a.calendars,
+            Row::Local { calendars, .. } => calendars,
+        }
+    }
+
+    fn task_lists(&self) -> &[(String, String)] {
+        match self {
+            Row::CalDav { task_lists, .. } => task_lists,
+            Row::Other(a) => &a.task_lists,
+            Row::Local { task_lists, .. } => task_lists,
         }
     }
 }
@@ -147,6 +170,15 @@ struct Found {
     rows: Vec<Row>,
     suggestions: Vec<Suggestion>,
     eds: bool,
+}
+
+/// A page asked for from outside Settings.
+#[derive(Clone, Copy)]
+enum Wanted {
+    /// The add page, on a CalDAV server (#830).
+    Add,
+    /// The calendars on this computer (#800), once the list is read.
+    Local,
 }
 
 /// What Settings gets told by the accounts.
@@ -181,6 +213,11 @@ struct Inner {
     /// The UID of the account whose page is open.
     editing: RefCell<String>,
     save: RefCell<Option<SaveAction>>,
+    /// The page asked for from outside, until it can be opened.
+    wanted: std::cell::Cell<Option<Wanted>>,
+    /// Settings → Accounts holds the list (see `rehome`): a page opened
+    /// before then would be left behind on Settings → Calendars.
+    homed: std::cell::Cell<bool>,
     calls: Calls,
 }
 
@@ -280,6 +317,8 @@ impl Accounts {
             suggestion_rows: RefCell::new(Vec::new()),
             editing: RefCell::new(String::new()),
             save: RefCell::new(None),
+            wanted: std::cell::Cell::new(None),
+            homed: std::cell::Cell::new(false),
             calls,
         }));
         let w = this.weak();
@@ -360,6 +399,8 @@ impl Accounts {
         nav: &adw::NavigationView,
         toasts: &adw::ToastOverlay,
     ) -> [adw::PreferencesGroup; 2] {
+        // An open page cannot change navigation.
+        self.close_editor();
         let old = self.0.nav.replace(nav.clone());
         old.remove(&self.0.editor);
         nav.add(&self.0.editor);
@@ -367,6 +408,11 @@ impl Accounts {
         self.0.toasts.replace(toasts.clone());
         crate::ui::preferences::take_off_page(&self.0.group);
         crate::ui::preferences::take_off_page(&self.0.suggested);
+        self.0.homed.set(true);
+        let w = self.weak();
+        glib::idle_add_local_once(move || with(&w, |a| {
+            a.open_wanted();
+        }));
         [self.0.group.clone(), self.0.suggested.clone()]
     }
 
@@ -391,6 +437,7 @@ impl Accounts {
                 *a.0.rows.borrow_mut() = found.rows;
                 a.rebuild();
                 a.suggest(found.suggestions);
+                a.open_wanted();
             });
         });
     }
@@ -400,7 +447,8 @@ impl Accounts {
         while let Some(child) = list.first_child() {
             list.remove(&child);
         }
-        let hidden = hidden();
+        let (hidden, hidden_tasks) = hidden();
+        let left_out = left_out();
         // Marks and badges each get a column, held to one width down the
         // list, as on Mail Accounts.
         let mark_widths = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
@@ -443,6 +491,8 @@ impl Accounts {
             let (label, tip) = badge(r);
             let badge = gtk::Label::new(Some(&label));
             badge.add_css_class("account-source-badge");
+            // Its slot stays, to keep the switches in line.
+            badge.set_visible(!label.is_empty());
             if matches!(
                 r,
                 Row::Other(CalAccount {
@@ -458,9 +508,22 @@ impl Accounts {
             toggle.set_valign(gtk::Align::Center);
             toggle.set_active(match r {
                 Row::CalDav { account, .. } => account.enabled,
-                Row::Other(a) => a.calendars.iter().any(|(u, _)| !hidden.contains(u)),
+                Row::Other(a) => {
+                    a.calendars.iter().any(|(u, _)| !hidden.contains(u))
+                        || a.task_lists.iter().any(|(u, _)| !hidden_tasks.contains(u))
+                }
+                Row::Local { .. } => r
+                    .calendars()
+                    .iter()
+                    .chain(r.task_lists())
+                    .any(|(u, _)| !left_out.contains(u)),
             });
-            toggle.set_tooltip_text(Some(&i18n("Show its calendars")));
+            let tip = if r.task_lists().is_empty() {
+                i18n("Show its calendars")
+            } else {
+                i18n("Show its calendars and task lists")
+            };
+            toggle.set_tooltip_text(Some(&tip));
             let w = self.weak();
             toggle.connect_state_set(move |_, on| {
                 with(&w, |a| a.toggle(i, on));
@@ -513,22 +576,50 @@ impl Accounts {
             }
             Row::Other(a) => {
                 let uids: Vec<String> = a.calendars.into_iter().map(|(u, _)| u).collect();
-                self.show(&uids, on);
+                let lists: Vec<String> = a.task_lists.into_iter().map(|(u, _)| u).collect();
+                self.show(&uids, &lists, on);
+            }
+            Row::Local {
+                calendars,
+                task_lists,
+            } => {
+                let uids: Vec<String> =
+                    calendars.into_iter().chain(task_lists).map(|(u, _)| u).collect();
+                self.keep(&uids, on);
             }
         }
     }
 
-    /// Show or hide calendars in the calendar, as its Calendars menu does.
-    fn show(&self, uids: &[String], on: bool) {
+    /// Keep calendars and task lists on this computer in the calendar and
+    /// the task panel, or leave them out of both and of every list there.
+    fn keep(&self, uids: &[String], on: bool) {
         let mut p = CalendarPrefs::load();
         for uid in uids {
             if on {
-                p.hidden.retain(|h| h != uid);
-            } else if !p.hidden.contains(uid) {
-                p.hidden.push(uid.clone());
+                p.left_out.retain(|u| u != uid);
+            } else if !p.left_out.contains(uid) {
+                p.left_out.push(uid.clone());
             }
         }
-        p.hidden.sort();
+        p.left_out.sort();
+        p.save();
+        (self.0.calls.changed)();
+    }
+
+    /// Show or hide calendars in the calendar, as its Calendars menu does,
+    /// and task lists in the task panel (#783).
+    fn show(&self, uids: &[String], task_lists: &[String], on: bool) {
+        let mut p = CalendarPrefs::load();
+        for (list, uids) in [(&mut p.hidden, uids), (&mut p.hidden_tasks, task_lists)] {
+            for uid in uids {
+                if on {
+                    list.retain(|h| h != uid);
+                } else if !list.contains(uid) {
+                    list.push(uid.clone());
+                }
+            }
+            list.sort();
+        }
         p.save();
         (self.0.calls.hidden)(p.hidden);
     }
@@ -563,9 +654,46 @@ impl Accounts {
         (self.0.calls.page_open)(true, form);
     }
 
-    /// The add page, on a CalDAV server.
+    /// Open the page of the calendars on this computer, from the
+    /// calendar's Delete Calendar… on one EDS keeps (#800).
+    pub(crate) fn open_local(&self) {
+        self.0.wanted.set(Some(Wanted::Local));
+        if !self.open_wanted() {
+            self.load();
+        }
+    }
+
+    /// Open the add page on a CalDAV server, from the calendar's Add
+    /// CalDAV Account….
     pub(crate) fn add(&self) {
-        self.open_add(0, String::new());
+        self.0.wanted.set(Some(Wanted::Add));
+        self.open_wanted();
+    }
+
+    /// Open the page asked for from outside if it can be now: answers
+    /// whether it is open.
+    fn open_wanted(&self) -> bool {
+        if !self.0.homed.get() {
+            return false;
+        }
+        let local = match self.0.wanted.get() {
+            None => return false,
+            Some(Wanted::Add) => None,
+            Some(Wanted::Local) => {
+                let rows = self.0.rows.borrow();
+                let at = rows.iter().position(|r| matches!(r, Row::Local { .. }));
+                if at.is_none() {
+                    return false;
+                }
+                at
+            }
+        };
+        self.0.wanted.set(None);
+        match local {
+            Some(i) => self.open(i),
+            None => self.open_add(0, String::new()),
+        }
+        true
     }
 
     /// Close the open page, keeping nothing typed in it.
@@ -591,9 +719,16 @@ fn with(w: &Weak<Inner>, f: impl FnOnce(Accounts)) {
     }
 }
 
-/// The calendars hidden in the calendar.
-fn hidden() -> HashSet<String> {
-    CalendarPrefs::load().hidden.into_iter().collect()
+/// The calendars hidden in the calendar, and the task lists in the task
+/// panel.
+fn hidden() -> (HashSet<String>, HashSet<String>) {
+    let p = CalendarPrefs::load();
+    (p.hidden.into_iter().collect(), p.hidden_tasks.into_iter().collect())
+}
+
+/// The calendars and task lists on this computer left out (#800).
+fn left_out() -> HashSet<String> {
+    CalendarPrefs::load().left_out.into_iter().collect()
 }
 
 /// Everything the list shows. Blocking: EDS, the keyring and the mail
@@ -621,7 +756,7 @@ fn find() -> Found {
         }
     }
     let cals = if eds {
-        crate::calendar::store::calendars(crate::calendar::store::Backend::Eds, names)
+        crate::calendar::store::every_calendar(crate::calendar::store::Backend::Eds, names)
             .unwrap_or_default()
     } else {
         Vec::new()
@@ -635,15 +770,18 @@ fn find() -> Found {
         .into_iter()
         .map(|account| {
             let status = carddav::status(&account);
-            let calendars = cals
-                .iter()
-                .filter(|c| c.parent == account.uid && !c.tasks)
-                .map(|c| (c.uid.clone(), c.name.clone()))
-                .collect();
+            let lists = |tasks: bool| {
+                cals.iter()
+                    .filter(|c| c.parent == account.uid && c.tasks == tasks)
+                    .map(|c| (c.uid.clone(), c.name.clone()))
+                    .collect()
+            };
+            let (calendars, task_lists) = (lists(false), lists(true));
             Row::CalDav {
                 account,
                 status,
                 calendars,
+                task_lists,
             }
         })
         .collect();
@@ -653,6 +791,23 @@ fn find() -> Found {
             .map(Row::Other),
     );
     rows.sort_by_key(|r| r.title().to_lowercase());
+    // First, as in the calendar's own list.
+    let here = |tasks: bool| -> Vec<(String, String)> {
+        cals.iter()
+            .filter(|c| c.tasks == tasks && crate::calendar::store::can_leave_out(c))
+            .map(|c| (c.uid.clone(), c.name.clone()))
+            .collect()
+    };
+    let (calendars, task_lists) = (here(false), here(true));
+    if !calendars.is_empty() || !task_lists.is_empty() {
+        rows.insert(
+            0,
+            Row::Local {
+                calendars,
+                task_lists,
+            },
+        );
+    }
     let suggestions = if eds {
         let signed_in = crate::calendar::accounts::signed_in(&registry);
         crate::calendar::accounts::suggestions(&mail, &signed_in)
@@ -681,6 +836,7 @@ fn badge(r: &Row) -> (String, String) {
                 i18n("Kept by Evolution Data Server, set up in Evolution or GNOME Calendar"),
             ),
         },
+        Row::Local { .. } => (String::new(), String::new()),
     }
 }
 

@@ -3,9 +3,9 @@
 //! body with the settings the page script reads.
 
 use super::frame::{
-    theme_colors_for, LIVE_ATTS, LIVE_CODE, LIVE_COLORS, LIVE_FOLDBAR, LIVE_FOLDED, LIVE_GROUNDS,
-    LIVE_INVITE, LIVE_MARKS, LIVE_PLAIN, LIVE_READ, LIVE_RECEIPT, LIVE_SENT, LIVE_TAGS,
-    LIVE_TEMPLATES, LIVE_TRANSLATE, LIVE_TRANSLATE_ON, LIVE_UNSUB,
+    theme_colors_for, LIVE_ATTACHED, LIVE_ATTS, LIVE_CODE, LIVE_COLORS, LIVE_FOLDBAR, LIVE_FOLDED,
+    LIVE_GROUNDS, LIVE_INVITE, LIVE_MARKS, LIVE_PLAIN, LIVE_READ, LIVE_RECEIPT, LIVE_SENT,
+    LIVE_TAGS, LIVE_TEMPLATES, LIVE_UNSENT, LIVE_TRANSLATE, LIVE_TRANSLATE_ON, LIVE_UNSUB,
 };
 use super::types::TrState;
 use super::MessageView;
@@ -36,11 +36,12 @@ impl MessageView {
         // Only the window counts: behind the reader's spinner the view is off
         // screen just until the stack shows it, later in this same turn, and
         // loading the page a second time then made every open wait for two.
-        if !self.webview.root().is_some_and(|r| r.is_mapped()) {
+        // A view behind another message of its window waits as well (#835).
+        if self.aside || !self.webview.root().is_some_and(|r| r.is_mapped()) {
             self.painted_hidden = true;
             // Loading would start the web process again, for mail arriving
             // in the background that nobody sees yet (#727).
-            if self.web_released {
+            if self.web_released || self.aside {
                 self.shown_fingerprint = None;
                 return true;
             }
@@ -67,6 +68,7 @@ impl MessageView {
             self.webview_ready = false;
         }
         let html = self.document_html(dark);
+        self.note_attached_drawn();
         // A message painted alone that has since grown into a conversation
         // gets the conversation's open scroll, unless the reader has been
         // scrolled meanwhile: otherwise it stays at the top, on the oldest
@@ -178,6 +180,7 @@ impl MessageView {
             self.template_folders
                 .contains(&(m.account_id, m.folder_id))
                 .hash(&mut h);
+            self.unsent_reason(m).hash(&mut h);
             // Tags are patched into a card live; Gmail labels (#374) only
             // change with a sync, and are drawn with the card.
             m.labels.hash(&mut h);
@@ -199,6 +202,7 @@ impl MessageView {
                 Default::default()
             }
         });
+        LIVE_ATTACHED.with(|a| *a.borrow_mut() = self.attached_html(dark));
         LIVE_UNSUB.with(|u| {
             *u.borrow_mut() = self
                 .thread
@@ -237,6 +241,13 @@ impl MessageView {
         });
         LIVE_FOLDED.with(|f| *f.borrow_mut() = self.folded_cards());
         LIVE_SENT.with(|s| *s.borrow_mut() = self.sent.clone());
+        LIVE_UNSENT.with(|u| {
+            *u.borrow_mut() = self
+                .thread
+                .iter()
+                .filter_map(|m| Some(((m.account_id, m.id), self.unsent_reason(m)?.to_string())))
+                .collect()
+        });
         LIVE_TEMPLATES.with(|t| {
             *t.borrow_mut() = self
                 .thread

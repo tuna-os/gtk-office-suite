@@ -7,7 +7,7 @@ use crate::ui::column_bin::ColumnBin;
 use adw::prelude::*;
 use relm4::prelude::*;
 
-/// How long the hover actions take to slide open or shut.
+/// How long the actions under a row take to slide open or shut.
 pub(super) const HOVER_REVEAL_MS: u32 = 120;
 
 /// The row's widget tree. The host is what the view wraps in its item
@@ -62,7 +62,8 @@ pub(super) fn build_widgets() -> RowWidgets {
     content.set_overflow(gtk::Overflow::Hidden);
     overlay.set_child(Some(&content));
     let main = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    content.append(&main);
+    let main_lock = super::height_lock::HeightLock::new(&main);
+    content.append(&main_lock);
 
     // The circle sits in a revealer so Focus Mode can slide it away (and
     // back). SlideRight: folding, the circle moves off past the left edge.
@@ -223,6 +224,18 @@ pub(super) fn build_widgets() -> RowWidgets {
     let (account, account_col) = column_label(ACCOUNT_COLUMN_PX);
     let name_col = ColumnBin::new(SENDER_COLUMN_PX);
     let subject_col = ColumnBin::new(0);
+    let subject_cell = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    // A reply tree's fold arrow (#820): the messages under one fold and
+    // open from it, as a conversation does from its chip.
+    let twig = gtk::Button::new();
+    twig.add_css_class("flat");
+    twig.add_css_class("thread-twig");
+    twig.set_valign(gtk::Align::Center);
+    twig.set_focus_on_click(false);
+    twig.set_visible(false);
+    let twig_caret = gtk::Image::from_icon_name("pan-end-symbolic");
+    twig_caret.add_css_class("thread-toggle-icon");
+    twig.set_child(Some(&twig_caret));
     let date_col = ColumnBin::new(-1);
     let tags_col = ColumnBin::new(TAGS_COLUMN_PX);
     tags_col.set_visible(false);
@@ -260,11 +273,19 @@ pub(super) fn build_widgets() -> RowWidgets {
     let hover_reveal = gtk::Revealer::new();
     hover_reveal.set_transition_type(gtk::RevealerTransitionType::SlideDown);
     hover_reveal.set_transition_duration(HOVER_REVEAL_MS);
-    let hover_box = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    // Put in its place, there or beside the text, once a row is filled.
+    let hover_box = gtk::Grid::new();
     hover_box.add_css_class("row-hover-actions");
-    hover_box.set_halign(gtk::Align::End);
-    hover_reveal.set_child(Some(&hover_box));
+    hover_box.set_row_spacing(2);
+    hover_box.set_column_spacing(2);
     content.append(&hover_reveal);
+    // Holds the strip beside the text, and slides it open there as the
+    // other does under it. Out of the row while shut, so the row's spacing
+    // keeps no room for it.
+    let side_reveal = gtk::Revealer::new();
+    side_reveal.set_transition_duration(HOVER_REVEAL_MS);
+    let side_bin = super::strip_bin::StripBin::new(&side_reveal);
+    side_bin.set_visible(false);
 
     RowWidgets {
         host,
@@ -277,12 +298,17 @@ pub(super) fn build_widgets() -> RowWidgets {
         swipe_label,
         overlay,
         hover_reveal,
+        side_reveal,
+        side_bin,
         hover_box,
         hover_buttons: Default::default(),
+        hover_place: Default::default(),
         hover_motion: gtk::EventControllerMotion::new(),
         rail_stub,
         node,
         content,
+        main,
+        main_lock,
         recipients,
         recipients_col,
         people,
@@ -295,6 +321,9 @@ pub(super) fn build_widgets() -> RowWidgets {
         due_col,
         name_col,
         subject_col,
+        subject_cell,
+        twig,
+        twig_caret,
         date_col,
         avatar_revealer,
         avatar,

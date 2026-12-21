@@ -22,6 +22,7 @@ pub(in crate::ui::preferences) struct SystemPage {
     pub(in crate::ui::preferences) launcher_badge_row: adw::ComboRow,
     pub(in crate::ui::preferences) single_key_row: adw::SwitchRow,
     pub(in crate::ui::preferences) gmail_keys_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) keys_editor_row: adw::ActionRow,
     pub(in crate::ui::preferences) status_bar_row: adw::ComboRow,
     pub(in crate::ui::preferences) console_mode_row: adw::SwitchRow,
     pub(in crate::ui::preferences) storage_row: adw::ActionRow,
@@ -39,6 +40,7 @@ pub(in crate::ui::preferences) struct SystemPage {
 
 impl SystemPage {
     pub(in crate::ui::preferences) fn build(model: &Preferences, sender: &ViewSender) -> Self {
+<<<<<<< ours
         let page = adw::PreferencesPage::default();
         let preferences_group_1 = adw::PreferencesGroup::default();
         preferences_group_1.set_title(&i18n("System"));
@@ -227,6 +229,197 @@ impl SystemPage {
         let preferences_group_5 = adw::PreferencesGroup::default();
         preferences_group_5.set_title(&i18n("GNOME Files Integration"));
         preferences_group_5.set_description(Some(
+=======
+        relm4::view! {
+            page = adw::PreferencesPage {
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("System"),
+
+                    #[name = "language_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Language"),
+                        set_subtitle: &i18n("Applies after app restarts."),
+                        connect_selected_notify[sender] => move |row| {
+                            sender.input(PrefInput::ChangeLanguage(row.selected()));
+                        },
+                    },
+
+                    #[name = "renderer_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Renderer"),
+                        set_subtitle: &i18n("Try OpenGL or Software on older graphics. Applies after a restart."),
+                        connect_selected_notify[sender] => move |row| {
+                            sender.input(PrefInput::ChangeRenderer(row.selected()));
+                        },
+                    },
+
+                    #[name = "background_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Keep running in the background"),
+                        set_subtitle: &i18n("Closing the window hides it. Quit from Background Apps."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetRunInBackground(row.is_active()));
+                        },
+                    },
+
+                    #[name = "autostart_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Start at login"),
+                        set_subtitle: &i18n("Starts hidden."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetAutostart(row.is_active()));
+                        },
+                    },
+
+                    #[name = "fullscreen_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Start fullscreen"),
+                        set_subtitle: &i18n("F11 switches fullscreen on and off."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetStartFullscreen(row.is_active()));
+                        },
+                    },
+
+                    #[name = "tray_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Show a tray icon"),
+                        set_subtitle: &i18n("To use on GNOME, install an AppIndicator extension."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetTray(row.is_active()));
+                        },
+                    },
+
+                    #[name = "tray_icon_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Tray icon"),
+                        connect_selected_notify[sender] => move |row| {
+                            sender.input(PrefInput::ChangeTrayIcon(row.selected()));
+                        },
+                    },
+
+                    #[name = "tray_mail_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Unread mail in the tray menu"),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetTrayMail(row.is_active()));
+                        },
+                    },
+
+                    #[name = "launcher_badge_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Unread count on the app icon"),
+                        set_subtitle: &i18n("To use on GNOME, install a dock extension such as Dash to Dock."),
+                        connect_selected_notify[sender] => move |row| {
+                            sender.input(PrefInput::ChangeLauncherBadge(row.selected()));
+                        },
+                    },
+
+                    #[name = "single_key_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Single-key shortcuts"),
+                        set_subtitle: &i18n("Press Ctrl+? to list all shortcuts."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetSingleKey(row.is_active()));
+                        },
+                    },
+
+                    #[name = "gmail_keys_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Gmail keys"),
+                        set_subtitle: &i18n("Swaps the single-key shortcuts for Gmail equivalents."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetGmailKeys(row.is_active()));
+                        },
+                    },
+
+                    // Opened in init_rows, which has the Gmail switch to
+                    // read the scheme from (#803).
+                    #[name = "keys_editor_row"]
+                    adw::ActionRow {
+                        set_title: &i18n("Customize Shortcuts"),
+                        set_subtitle: &i18n("Give an action another single key."),
+                        set_activatable: true,
+                        add_suffix = &gtk::Image {
+                            set_icon_name: Some("go-next-symbolic"),
+                        },
+                    },
+
+                    #[name = "status_bar_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Status bar"),
+                        connect_selected_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetStatusBarTop(row.selected() == 1));
+                        },
+                    },
+
+                    #[name = "console_mode_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Console mode"),
+                        set_subtitle: &i18n("Shows a console in the status bar."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetConsoleMode(row.is_active()));
+                        },
+                    },
+
+                    // Read and written here alone: the app looks at the
+                    // file each time it would check or alert.
+                    adw::SwitchRow {
+                        set_title: &i18n("Check for updates"),
+                        set_subtitle: &i18n("Asks the server this copy was installed from, once a day."),
+                        set_visible: crate::desktop::updates::Install::detect().is_some(),
+                        set_active: crate::config::update_checks_on(),
+                        connect_active_notify => move |row| {
+                            crate::config::save_update_checks(row.is_active());
+                        },
+                    },
+
+                    adw::ActionRow {
+                        set_title: &i18n("Export log"),
+                        set_subtitle: &i18n("For bug reports. Addresses are cut to their domain for privacy."),
+                        set_activatable: true,
+                        connect_activated => PrefInput::ExportLog,
+                        add_suffix = &gtk::Image {
+                            set_icon_name: Some("go-next-symbolic"),
+                        },
+                    },
+                },
+
+                // What downloaded mail takes up, and how long it
+                // stays (#394).
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("Storage"),
+
+                    #[name = "storage_row"]
+                    adw::ActionRow {
+                        set_title: &i18n("Downloaded mail"),
+                        // Kept current by update_view.
+                        set_subtitle: &storage_text(model.storage),
+                        #[name = "storage_remove_btn"]
+                        add_suffix = &gtk::Button {
+                            set_label: &i18n("Remove…"),
+                            set_valign: gtk::Align::Center,
+                            add_css_class: "destructive-action",
+                            // Kept current by update_view.
+                            set_sensitive: model.storage.is_some_and(|(b, f, _)| b + f > 0),
+                            connect_clicked => PrefInput::RemoveDownloads,
+                        },
+                    },
+
+                    #[name = "keep_downloads_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Keep downloaded mail"),
+                        set_subtitle: &i18n("Mail inside an account’s offline period is kept."),
+                        connect_selected_notify[sender] => move |row| {
+                            sender.input(PrefInput::ChangeKeepDownloads(row.selected()));
+                        },
+                    },
+                },
+
+                // The Files right-click extension (#188).
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("GNOME Files Integration"),
+                    set_description: Some(
+>>>>>>> theirs
                         i18n("Adds “Send with Hylki” to the right-click menu in Files. Needs the nautilus-python package and a restart of Files.").as_str()
                     ));
         let nautilus_row = adw::ActionRow::default();
@@ -366,6 +559,7 @@ impl SystemPage {
             launcher_badge_row,
             single_key_row,
             gmail_keys_row,
+            keys_editor_row,
             status_bar_row,
             console_mode_row,
             storage_row,

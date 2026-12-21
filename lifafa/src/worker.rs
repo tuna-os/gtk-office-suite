@@ -84,7 +84,7 @@ use pop3::run_pop3;
 pub(crate) use render::attachments::{extract_attachments_of, guess_mime};
 pub(crate) use render::body::{extract_body, extract_plain, plain_document, wrap_plain};
 pub(crate) use render::body::{is_plain_version, PLAIN_VERSION_MARK};
-pub(crate) use render::{render_raw, set_prefer_plain};
+pub(crate) use render::{render_attached, render_raw, set_prefer_plain};
 pub(crate) use summary::summary_from_raw;
 pub(crate) use tls::is_hostname_mismatch;
 pub(crate) use tuta::{ask_recipients, TutaRecipientsAsk};
@@ -129,10 +129,11 @@ pub(crate) fn spawn(
     let (ui_tx, lane_rx) = mpsc::unbounded_channel();
     {
         let protocol = account.as_ref().map(|a| a.protocol);
+        let owner = account.as_ref().map(|a| a.email.clone());
         let emit = emit.clone();
         std::thread::Builder::new()
             .name(format!("hylki-cache-{account_id}"))
-            .spawn(move || cache_lane(account_id, protocol, lane_rx, tx, emit))
+            .spawn(move || cache_lane(account_id, protocol, owner, lane_rx, tx, emit))
             .expect("failed to spawn cache lane thread");
     }
 

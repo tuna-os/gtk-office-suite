@@ -243,6 +243,17 @@ pub(crate) enum ComposeInput {
     /// Save to Drafts only if edited, then close (used when superseded / on nav).
     SaveDraftIfDirty,
     AccountChanged,
+    /// The From identity's OpenPGP keys, for Sign and Encrypt to list
+    /// (#759), and the account's chosen one.
+    OwnKeys {
+        generation: u64,
+        keys: Vec<crate::mail::pgp::KeyInfo>,
+        account_key: Option<String>,
+    },
+    /// A key was picked from the list.
+    ChoosePgpKey(String),
+    /// List the keys under the Sign (or Encrypt) button.
+    PgpKeyMenu { encrypt: bool },
     AttachFiles,
     /// Show a recipient row, with the field rows if a compact reply has
     /// them folded away, and put the cursor in it (#491).
@@ -301,6 +312,8 @@ pub(crate) enum ComposeInput {
     },
     /// Zoom the body one step in (1) or out (-1), or back to 100% (0).
     Zoom(i8),
+    /// Ctrl+F: find in the text (#825). Inline, the main window's key.
+    Find,
     /// The Light / Dark Mode switch: on draws the editor opposite the
     /// system's scheme.
     EditorDark(bool),

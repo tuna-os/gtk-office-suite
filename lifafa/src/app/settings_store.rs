@@ -35,7 +35,9 @@ impl AppModel {
             threads_expanded: self.threads_expanded,
             thread_expansion: self.thread_expansion,
             thread_row_newest: self.thread_row_newest,
+            thread_sort_replies: self.thread_sort_replies,
             thread_senders: self.thread_senders,
+            thread_tree: self.thread_tree,
             thread_newest_first: self.thread_newest_first,
             fold_messages: self.fold_messages,
             always_show_recipients: self.always_show_recipients,
@@ -56,6 +58,8 @@ impl AppModel {
             reader_default: self.reader_default,
             reader_zoom: self.zoom_default,
             card_attachments: self.card_attachments,
+            attached_messages: self.attached_messages,
+            message_tabs: self.message_tabs_on,
             attachment_drawer: self.drawer_enabled,
             previewer_pictures: self.previewer_pictures,
             confirm_thread_delete: self.confirm_thread_delete,
@@ -74,8 +78,10 @@ impl AppModel {
             show_calendar: self.show_calendar,
             settings_open_accounts: self.settings_open_accounts,
             swipe_enabled: self.swipe_enabled,
-            hover_actions: self.hover_actions,
-            hover_action_buttons: config::HoverAction::to_keys(&self.hover_action_buttons),
+            hover_actions: self.row_actions.on,
+            hover_action_buttons: config::HoverAction::to_keys(&self.row_actions.buttons),
+            actions_on_hover: self.row_actions.on_hover,
+            actions_place: self.row_actions.place,
             swipe_reversed: self.swipe_reversed,
             swipe_sensitivity: self.swipe_sensitivity,
             compose_inline: self.compose_inline,
@@ -135,6 +141,7 @@ impl AppModel {
             list_column_widths: config::list_column_widths_to(&self.list_column_widths),
             single_key_shortcuts: self.single_key.get(),
             gmail_keys: self.gmail_keys.get(),
+            key_changes: crate::ui::keymap::key_changes(),
             keep_downloads_days: self.keep_downloads_days,
             run_in_background: self.run_in_background.get(),
             autostart: self.autostart,
@@ -157,7 +164,10 @@ impl AppModel {
             rail_dots: self.rail_dots,
             seen_counts: self.seen_counts,
             message_totals: self.message_totals,
+            trash_junk_unread: self.trash_junk_unread,
             compose_button: self.compose_button,
+            refresh_bottom: self.refresh_bottom,
+            rail_hold_lists: self.rail_hold_lists,
             rail_fold: self.rail_fold,
             app_theme: self.app_theme,
             text_scale: self.text_scale,
@@ -253,7 +263,11 @@ impl AppModel {
         self.message_list
             .emit(MessageListInput::SetThreadRowNewest(self.thread_row_newest));
         self.message_list
+            .emit(MessageListInput::SetThreadSortReplies(self.thread_sort_replies));
+        self.message_list
             .emit(MessageListInput::SetThreadSenders(self.thread_senders));
+        self.message_list
+            .emit(MessageListInput::SetThreadTree(self.thread_tree));
         self.message_list
             .emit(MessageListInput::SetThreadsExpanded(self.threads_expanded));
         self.message_view.emit(MessageViewInput::SetContentTheme(
@@ -296,6 +310,8 @@ impl AppModel {
             .emit(MessageViewInput::SetCardAttachmentsShown(
                 self.card_attachments,
             ));
+        self.message_view
+            .emit(MessageViewInput::SetAttachedShown(self.attached_messages));
         self.message_view
             .emit(MessageViewInput::SetAttachmentDrawer(self.drawer_enabled));
         self.message_view
