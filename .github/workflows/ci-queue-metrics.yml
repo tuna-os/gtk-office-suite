@@ -40,6 +40,7 @@ jobs:
           REPO: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           args=(--repo "$REPO" --since "$SINCE" --until "$UNTIL" --threshold-report)
           if [ -n "$ORG" ]; then args+=(--org "$ORG"); fi
           python3 scripts/ci_queue_metrics.py "${args[@]}" | tee ci-queue-metrics.md >> "$GITHUB_STEP_SUMMARY"

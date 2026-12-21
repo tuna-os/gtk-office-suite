@@ -89,6 +89,7 @@ jobs:
           MERGE_GROUP_ONLY: ${{ vars.RENDER_MERGE_GROUP_ONLY }}
           MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
+          set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_EVENT_NAME" != merge_group ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0

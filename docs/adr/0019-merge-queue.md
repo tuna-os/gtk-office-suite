@@ -15,8 +15,11 @@ decision on a merge queue. [The maintainer's measurement](https://github.com/tun
 - Jobs queued from this repo: 4164. The share of the org queue was not
   collected: the `--org` run hit HTTP 502 twice.
 
-The adoption rule (median wait over ~10 min, or render lanes a large share)
-is met on both counts.
+The adoption rule (median wait over ~10 min, or the render lanes a large
+share of the org queue) is an OR, and is met on wait time: 24.9 and 45.5 min
+medians against a ~10 min threshold. The org-queue share itself is unknown
+(the `--org` run hit HTTP 502 twice); the 4560.8-vs-461.6 figure is render
+runner-minutes concentrated on `pull_request`, not org share.
 
 ## Decision
 

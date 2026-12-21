@@ -386,6 +386,7 @@ jobs:
         env:
           MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
+          set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
             # The queue's branch is not a merge commit under squash/rebase
             # merges, so diff against the queue's base instead. The workspace
