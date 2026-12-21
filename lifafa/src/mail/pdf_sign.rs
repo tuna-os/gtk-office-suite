@@ -27,6 +27,36 @@ use super::smime::{sign_detached, Gpgsm, SignError};
 /// Bytes reserved for the DER signature; the hex placeholder is twice this.
 const SIG_BYTES: usize = 16384;
 
+/// A classic-xref one-page PDF fixture shared with S/MIME integration tests.
+#[cfg(test)]
+pub(crate) fn fixture_for_tests(
+    catalog_extra: &str,
+    trailer_extra: &str,
+    page_extra: &str,
+) -> Vec<u8> {
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offs = Vec::new();
+    for body in [
+        format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra} >>"),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {page_extra} >>"),
+    ] {
+        offs.push(pdf.len());
+        let n = offs.len();
+        pdf.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+    for o in offs {
+        pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!("trailer\n<< /Size 4 /Root 1 0 R {trailer_extra} >>\nstartxref\n{xref}\n%%EOF\n")
+            .as_bytes(),
+    );
+    pdf
+}
+
 /// Why a PDF was not signed.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PdfSignError<E> {
@@ -924,29 +954,7 @@ mod tests {
 
     /// A one-page PDF with a classic xref.
     fn fixture(catalog_extra: &str, trailer_extra: &str, page_extra: &str) -> Vec<u8> {
-        let mut pdf = b"%PDF-1.4\n".to_vec();
-        let mut offs = Vec::new();
-        for body in [
-            format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra} >>"),
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {page_extra} >>"),
-        ] {
-            offs.push(pdf.len());
-            let n = offs.len();
-            pdf.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
-        }
-        let xref = pdf.len();
-        pdf.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
-        for o in offs {
-            pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
-        }
-        pdf.extend_from_slice(
-            format!(
-                "trailer\n<< /Size 4 /Root 1 0 R {trailer_extra} >>\nstartxref\n{xref}\n%%EOF\n"
-            )
-            .as_bytes(),
-        );
-        pdf
+        super::fixture_for_tests(catalog_extra, trailer_extra, page_extra)
     }
 
     /// Like [`fixture`] with classic-xref objects 4, 5, ... from `extra`.
