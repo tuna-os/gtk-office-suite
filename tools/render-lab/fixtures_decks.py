@@ -614,6 +614,42 @@ def decks(img):
     save(p, "chart-horizontal-percent",
          "On a green panel, five white horizontal bars, Garden at the top to Other at the bottom, each labelled in white with its percentage (72% to 1%)")
 
+    # Reduced from decks/real-infographic-for-the-adults-people-and-nature-sur:
+    # slides 4, 6 and 13 use compact horizontal charts with small category
+    # and value labels; these are the labels missing from Tier A.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    data = CategoryChartData()
+    data.categories = [
+        "Strong disagreement across survey responses",
+        "Pollution affecting rivers, lakes and groundwater",
+        "Changes to the local climate and environment",
+        "Long-distance journeys to natural places",
+        "Walking and active journeys close to home",
+        "Use of local parks and green spaces",
+        "Healthy outdoor activity and wellbeing",
+    ]
+    data.add_series("Share", (0.12, 0.11, 0.10, 0.34, 0.31, 0.32, 0.33), number_format="0%")
+    chart = s.shapes.add_chart(XL_CHART_TYPE.BAR_CLUSTERED, Inches(8.6), Inches(0.9), Inches(4.2), Inches(5.6), data).chart
+    chart.has_legend = False
+    chart.category_axis.reverse_order = True
+    chart.category_axis.tick_labels.font.size = Pt(9)
+    chart.value_axis.visible = False
+    chart.value_axis.has_major_gridlines = False
+    plot = chart.plots[0]
+    plot.has_data_labels = True
+    plot.data_labels.number_format = "0%"
+    plot.data_labels.number_format_is_linked = False
+    plot.data_labels.position = XL_LABEL_POSITION.OUTSIDE_END
+    plot.data_labels.font.size = Pt(9)
+    chart.font.size = Pt(9)
+    chart.has_title = False
+    save(
+        p,
+        "chart-compact-labels",
+        "A compact horizontal bar chart with seven long category labels wrapping cleanly and small, legible percentage labels: 12%, 11%, 10%, 34%, 31%, 32% and 33%",
+    )
+
     # DCK-004, reduced from the adults' nature survey: its illustration of
     # people walking in a park is mirrored (a:xfrm flipH="1" on the
     # picture). Decks drew it the way the file stores it, facing away.
