@@ -119,7 +119,6 @@ DISPATCH_WRITE_KNOWN = {
     ("autorelease.yml", "release"),
     ("feature-verification.yml", "publish"),
     ("gui-container.yml", "publish"),
-    ("lifafa-flatpak.yml", "publish"),
     ("lifafa-upstream-sync.yml", "sync"),
     ("overview-videos.yml", "record"),
     ("publish-flatpak.yml", "publish"),
@@ -175,6 +174,41 @@ def job_writes(wf, job):
     return {scope for scope, level in perms.items() if level == "write"} & ISSUES_WRITE
 
 
+def tag_pinned(job):
+    condition = job.get("if")
+    if not isinstance(condition, str):
+        return False
+    condition = re.sub(r"\$\{\{|\}\}", "", condition).strip()
+    depth = 0
+    quote = None
+    for index, char in enumerate(condition):
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif depth == 0 and condition[index:index + 2] == "||":
+            return False
+    tag_prefix = re.compile(
+        r"""startsWith\(\s*github\.ref\s*,\s*(['"])refs/tags/[^'"]+\1\s*\)"""
+    )
+    return any(tag_prefix.fullmatch(part.strip()) for part in condition.split("&&"))
+
+
+def dispatch_write_jobs(workflows):
+    reach = dispatchable(workflows)
+    return {
+        (name, jname)
+        for name in reach
+        for jname, job in (workflows[name].get("jobs") or {}).items()
+        if job_writes(workflows[name], job) and not tag_pinned(job)
+    }
+
+
 class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
     """A manual run can select any branch, so branch-selected workflow code
     must not run with repository write authority (#1690). Write authority
@@ -183,13 +217,7 @@ class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.workflows = load_all()
-        reach = dispatchable(cls.workflows)
-        cls.found = {
-            (name, jname)
-            for name in reach
-            for jname, job in (cls.workflows[name].get("jobs") or {}).items()
-            if job_writes(cls.workflows[name], job)
-        }
+        cls.found = dispatch_write_jobs(cls.workflows)
 
     def test_no_new_write_job_in_a_dispatchable_workflow(self):
         new = sorted(self.found - DISPATCH_WRITE_KNOWN)
@@ -207,6 +235,61 @@ class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
             stale, [],
             "these jobs no longer hold writes in a dispatchable workflow; "
             "delete them from DISPATCH_WRITE_KNOWN so the gate tightens",
+        )
+
+
+class TagPinnedDispatchJobs(unittest.TestCase):
+    def findings(self, condition=None):
+        job = {"permissions": {"contents": "write"}}
+        if condition is not None:
+            job["if"] = condition
+        workflows = {
+            "manual.yml": {
+                "on": {"workflow_dispatch": {}},
+                "jobs": {"publish": job},
+            },
+        }
+        return dispatch_write_jobs(workflows)
+
+    def test_tag_prefix_guards_a_write_job(self):
+        self.assertEqual(
+            self.findings("startsWith(github.ref, 'refs/tags/x-v')"), set()
+        )
+
+    def test_tag_prefix_in_an_and_conjunction_guards_a_write_job(self):
+        self.assertEqual(
+            self.findings(
+                "${{ !cancelled() && startsWith(github.ref, 'refs/tags/x-v') }}"
+            ),
+            set(),
+        )
+
+    def test_tag_prefix_guards_a_nested_manual_publish_choice(self):
+        self.assertEqual(
+            self.findings(
+                "${{ startsWith(github.ref, 'refs/tags/x-v') && "
+                "(github.event_name != 'workflow_dispatch' || inputs.publish) }}"
+            ),
+            set(),
+        )
+
+    def test_tag_prefix_or_another_condition_does_not_guard_a_write_job(self):
+        self.assertEqual(
+            self.findings(
+                "startsWith(github.ref, 'refs/tags/x-v') || inputs.publish"
+            ),
+            {("manual.yml", "publish")},
+        )
+
+    def test_missing_condition_does_not_guard_a_write_job(self):
+        self.assertEqual(
+            self.findings(), {("manual.yml", "publish")}
+        )
+
+    def test_branch_prefix_does_not_guard_a_write_job(self):
+        self.assertEqual(
+            self.findings("startsWith(github.ref, 'refs/heads/main')"),
+            {("manual.yml", "publish")},
         )
 
 

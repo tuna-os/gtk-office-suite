@@ -106,9 +106,9 @@ The questions those answer:
   transition). `.github/workflows/lifafa-flatpak.yml` builds both
   architectures (`lifafa/fork/with-suite-common.py` brings `../suite-common`
   and `../suite-common-core` into the tree first, since flatpak-builder
-  copies only `lifafa/` into the sandbox). On a `lifafa-v*` tag, or a manual
-  run with `publish` on, it also pushes the OCI images to
-  `ghcr.io/tuna-os/lifafa` (no index: the TunaOS remote is retired) and
+  copies only `lifafa/` into the sandbox). Only a `lifafa-v*` tag can publish
+  OCI images; a manual dispatch must target that tag prefix and have
+  `publish` on. Images go to `ghcr.io/tuna-os/lifafa` (no index: the TunaOS remote is retired), and
   `lifafa-release.yml` then attaches the bundles and `lifafa-<arch>.tar.gz`
   for FlatPark to the tag's release. None of it needs a signing key, only the
   GHCR grant in step 3. Decided 2026-12-17: there is no Pages OSTree

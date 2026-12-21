@@ -13,7 +13,8 @@ tuna-os/mandelbrot with plain `v*` tags, and their GitHub Releases stay there.
 ## How a build reaches users
 
 The suite's `.github/workflows/publish-mandelbrot.yml` runs on a
-`mandelbrot-v*` tag push or on manual dispatch. Its `publish` job calls the
+`mandelbrot-v*` tag push or on manual dispatch. Dispatches are tag-pinned:
+the `publish` input must also be enabled to publish. Its `publish` job calls the
 org's reusable `tuna-os/.github/.github/workflows/publish-flatpak.yml`, the same
 one that publishes Letters, Tables and Decks, which:
 
@@ -46,9 +47,10 @@ Then, for tag runs only, the `github-release` job writes the GitHub Release for 
   after a failed publish. Mandelbrot's FlatPark resolver picks the newest `mandelbrot-v*` release
   instead.
 
-A manual dispatch builds both architectures. It pushes to GHCR only when it runs on a tag with
-`publish` ticked (see Recovery); a dispatch from a branch, such as `main`, never pushes, even with
-`publish` ticked. A manual dispatch creates no version tag and no GitHub Release.
+A dispatch from a branch skips the publisher and release jobs. A dispatch on a
+`mandelbrot-v*` tag publishes to GHCR only when `publish` is ticked (see
+Recovery). A manual dispatch does not create a version tag; the tag-guarded
+`github-release` job writes the GitHub Release.
 
 Mandelbrot's release waits on its own CI (`mandelbrot.yml`), not on the suite's soak, which has no
 Mandelbrot journeys yet.
@@ -63,8 +65,8 @@ Mandelbrot journeys yet.
   [Mandelbrot workflow](https://github.com/tuna-os/gtk-office-suite/actions/workflows/mandelbrot.yml):
   the MatrixRTC engine's Clippy and tests (the `matrixrtc/` suite ported from matrix-js-sdk,
   including the Element Call scenarios) and the Flatpak build. A read-only manual run of
-  `mandelbrot.yml` checks the Flatpak build of both architectures; `publish-mandelbrot.yml` runs
-  only on `mandelbrot-v*` tags.
+  `mandelbrot.yml` checks the Flatpak build of both architectures;
+  `publish-mandelbrot.yml` runs only on `mandelbrot-v*` tag refs (push or manual dispatch).
 * For releases that change calling, also run the live-stack MatrixRTC harness locally as
   described in `tests/e2e/README.md`. Its workflow was not imported into the suite; its state was
   tracked in [tuna-os/mandelbrot#66](https://github.com/tuna-os/mandelbrot/issues/66). Record in

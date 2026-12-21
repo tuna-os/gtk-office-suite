@@ -13,12 +13,19 @@ name: Publish Mandelbrot
 # Its release waits on its CI (mandelbrot.yml) rather than the suite's soak,
 # which has no Mandelbrot journeys yet (the cutover's step 0).
 #
-# Tag-only release workflow: mandelbrot.yml provides read-only manual Flatpak
-# builds via workflow_dispatch without holding write permissions (#1690).
+# A tag push, or app-autorelease's dispatch on that tag, publishes. A manual
+# dispatch on a branch skips every job; mandelbrot.yml remains the read-only
+# manual build workflow (#1690).
 
 on:
   push:
     tags: ['mandelbrot-v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish from a mandelbrot-v* tag ref only
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,6 +36,7 @@ concurrency:
 
 jobs:
   publish:
+    if: startsWith(github.ref, 'refs/tags/mandelbrot-v')
     permissions:
       contents: write
       packages: write
@@ -46,11 +54,7 @@ jobs:
       # (extra-data), as it does Letters, Tables and Decks.
       app-tarball: mandelbrot
       app-tarball-command: fractal
-      # Not `A && B || C`, which publishes when B is false (see
-      # publish-flatpak.yml). Only on a tag: the reusable workflow skips its
-      # central-index step on tag refs, and the tuna-os Flatpak remote
-      # (tunaos.org/flatpak) is retired, so a branch run never publishes.
-      publish: ${{ startsWith(github.ref, 'refs/tags/') && github.event_name == 'push' }}
+      publish: ${{ startsWith(github.ref, 'refs/tags/mandelbrot-v') && (github.event_name == 'push' || inputs.publish) }}
 
   # The GitHub Release for a tag, as tuna-os/mandelbrot's publish workflow
   # wrote it (mandelbrot/RELEASING.md): "Mandelbrot <version>", the notes of
