@@ -7,6 +7,14 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Fixed: Tuta messages took a minute or more to open.** Opening a
+  message the account had not loaded since Lifafa started listed its whole
+  folder page first, a request per header, and the background index held
+  the account for a minute at a time listing 200 headers per folder just to
+  learn its mail ids. Both now ask for one header, which brings the
+  folder's ids in seconds, and the index fetches missing mail 25 headers a
+  step, so a click waits seconds rather than minutes.
+
 - **Fixed: a Tuta or Proton account could look added when it was not.**
   Sign In only checks the password and opens a session; Save is what adds
   the account. After a sign-in the editor said "signed in" and nothing
