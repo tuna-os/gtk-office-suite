@@ -26,6 +26,7 @@ use crate::{
     components::{
         Avatar, ButtonCountRow, CheckLoadingRow, CopyableRow, LoadingButton, SwitchLoadingRow,
     },
+    config::APP_ID,
     gettext_f,
     prelude::*,
     session::{
@@ -658,10 +659,6 @@ mod imp {
             let model = room.widgets();
             self.widgets_group.set_visible(model.n_items() > 0);
             let display_name = room.own_member().display_name();
-            let client_id = session
-                .client_id()
-                .map(ToString::to_string)
-                .unwrap_or_else(|| "org.tunaos.mandelbrot".to_owned());
             let room_id = room.room_id_string();
             let context = WidgetContext {
                 user_id: session.user_id().as_str(),
@@ -669,7 +666,7 @@ mod imp {
                 display_name: &display_name,
                 avatar_url,
                 device_id: session.device_id().as_str(),
-                client_id: &client_id,
+                client_id: APP_ID,
             };
 
             for position in 0..model.n_items() {
@@ -691,7 +688,7 @@ mod imp {
                 };
                 let url = widget.resolve_url(&context);
 
-                let row = adw::ActionRow::new();
+                let row = adw::ActionRow::builder().use_markup(false).build();
                 row.set_title(name);
                 row.set_subtitle(&format!("{kind} · {url}"));
                 row.set_subtitle_selectable(true);
