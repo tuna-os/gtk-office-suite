@@ -135,7 +135,7 @@ pub(super) enum VoiceRefusal {
     Remote,
 }
 
-pub(super) const DEFAULT_VOICE_ENDPOINT: &str = "http://127.0.0.1:8080/v1/audio/transcriptions";
+pub(super) const DEFAULT_VOICE_ENDPOINT: &str = "http://127.0.0.1:8080/v1";
 
 pub(super) fn voice_endpoint(p: &PrivacyFile) -> Result<String, VoiceRefusal> {
     if !p.voice_reply {
@@ -150,6 +150,18 @@ pub(super) fn voice_endpoint(p: &PrivacyFile) -> Result<String, VoiceRefusal> {
     } else {
         Err(VoiceRefusal::Remote)
     }
+}
+
+fn can_offer_dictation(endpoint: Option<&str>) -> bool {
+    endpoint.is_some()
+}
+
+fn apply_transcript(transcript: &str, insert: impl FnOnce(&str)) -> bool {
+    if transcript.trim().is_empty() {
+        return false;
+    }
+    insert(transcript);
+    true
 }
 
 /// `file` with the voice settings from Preferences → Privacy; every other
@@ -198,6 +210,7 @@ fn endpoint_is_loopback(url: &str) -> bool {
 pub(super) fn present(
     parent: &impl gtk::prelude::IsA<gtk::Widget>,
     m: &Message,
+    endpoint: Option<String>,
     send: impl Fn(String) + 'static,
     full: impl Fn(String) + 'static,
 ) {
@@ -236,11 +249,29 @@ pub(super) fn present(
         .sensitive(false)
         .build();
     let full_btn = gtk::Button::with_label(&i18n("Open in Full Composer"));
+    let error = gtk::Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["error"])
+        .visible(false)
+        .build();
     let buttons = gtk::Box::builder()
         .spacing(6)
         .halign(gtk::Align::End)
         .build();
     buttons.append(&full_btn);
+    let dictate_btn = endpoint.as_ref().and_then(|endpoint| {
+        can_offer_dictation(Some(endpoint.as_str())).then(|| {
+            let button = gtk::ToggleButton::new();
+            button.set_child(Some(&gtk::Image::from_icon_name(
+                "audio-input-microphone-symbolic",
+            )));
+            button.set_tooltip_text(Some(&i18n("Dictate")));
+            button.update_property(&[gtk::accessible::Property::Label("Dictate")]);
+            buttons.append(&button);
+            button
+        })
+    });
     buttons.append(&send_btn);
     let body = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -252,6 +283,7 @@ pub(super) fn present(
         .build();
     body.append(&quoted);
     body.append(&scroll);
+    body.append(&error);
     body.append(&buttons);
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&adw::HeaderBar::new());
@@ -288,6 +320,60 @@ pub(super) fn present(
         full_btn.connect_clicked(move |_| {
             full(text_of());
             dialog.close();
+        });
+    }
+    if let (Some(endpoint), Some(button)) = (endpoint, dictate_btn) {
+        use std::{cell::RefCell, rc::Rc};
+
+        let recorder = Rc::new(RefCell::new(None));
+        let button_for_signal = button.clone();
+        let error_for_signal = error.clone();
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                match super::audio_recorder::AudioRecorder::start() {
+                    Ok(active) => {
+                        *recorder.borrow_mut() = Some(active);
+                        error_for_signal.set_visible(false);
+                    }
+                    Err(reason) => {
+                        button.set_active(false);
+                        error_for_signal.set_label(&reason.to_string());
+                        error_for_signal.set_visible(true);
+                    }
+                }
+                return;
+            }
+
+            let Some(active) = recorder.borrow_mut().take() else {
+                return;
+            };
+            button.set_sensitive(false);
+            error_for_signal.set_visible(false);
+            let buffer = buffer.clone();
+            let button = button_for_signal.clone();
+            let error = error_for_signal.clone();
+            let endpoint = endpoint.clone();
+            gtk::glib::spawn_future_local(async move {
+                let result = gtk::gio::spawn_blocking(move || {
+                    let wav = active.stop().map_err(|e| e.to_string())?;
+                    super::voice_transcribe::transcribe(&endpoint, &wav).map_err(|e| e.to_string())
+                })
+                .await;
+                button.set_sensitive(true);
+                match result {
+                    Ok(Ok(transcript)) => {
+                        apply_transcript(&transcript, |text| buffer.insert_at_cursor(text));
+                    }
+                    Ok(Err(message)) => {
+                        error.set_label(&message);
+                        error.set_visible(true);
+                    }
+                    Err(_) => {
+                        error.set_label(&i18n("Dictation failed."));
+                        error.set_visible(true);
+                    }
+                }
+            });
         });
     }
     dialog.present(Some(parent));
@@ -414,6 +500,33 @@ mod tests {
         let p = PrivacyFile::default();
         assert!(!p.voice_reply && !p.voice_allow_remote);
         assert_eq!(voice_endpoint(&p), Err(VoiceRefusal::Off));
+    }
+
+    #[test]
+    fn dictation_button_requires_a_resolved_endpoint() {
+        assert!(!can_offer_dictation(None));
+        assert!(can_offer_dictation(Some("http://127.0.0.1:8080/v1")));
+    }
+
+    #[test]
+    fn transcription_handler_only_inserts_nonempty_text() {
+        use std::cell::Cell;
+
+        let insertions = Cell::new(0);
+        let mut buffer = String::new();
+        assert!(apply_transcript(" dictated words ", |text| {
+            buffer.push_str(text);
+            insertions.set(insertions.get() + 1);
+        }));
+        assert_eq!(buffer, " dictated words ");
+        assert_eq!(insertions.get(), 1);
+    }
+
+    #[test]
+    fn empty_transcript_is_ignored() {
+        let mut buffer = String::new();
+        assert!(!apply_transcript(" \n\t ", |text| buffer.push_str(text)));
+        assert!(buffer.is_empty());
     }
 
     #[test]
