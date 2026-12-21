@@ -1,7 +1,7 @@
 //! Desktop notifications for new mail and what their buttons do.
 
-use adw::prelude::*;
 use crate::relm::prelude::*;
+use adw::prelude::*;
 
 use crate::models::{Folder, FolderKind, Message};
 use crate::ui::message_list::MessageListInput;
@@ -558,6 +558,18 @@ impl AppModel {
         install_invite_actions(sender, ty);
         self.install_windowed_message_actions(sender, ty);
         install_copy_code_action(sender);
+        // Inline reply text from the shell's reply field (#3040).
+        // Start the shell probe now, so the first mail already knows.
+        let _ = crate::desktop::notify_portal::shell_offers_inline_reply();
+        let tx = sender.input_sender().clone();
+        crate::desktop::notify_portal::listen(move |account_id, folder_id, message_id, text| {
+            tx.emit(AppMsg::QuickReplySend {
+                account_id,
+                folder_id,
+                message_id,
+                text,
+            });
+        });
     }
 
     /// Present (a click on an alert) and the "message ready" alerts'
