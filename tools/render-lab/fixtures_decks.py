@@ -614,40 +614,137 @@ def decks(img):
     save(p, "chart-horizontal-percent",
          "On a green panel, five white horizontal bars, Garden at the top to Other at the bottom, each labelled in white with its percentage (72% to 1%)")
 
-    # Reduced from decks/real-infographic-for-the-adults-people-and-nature-sur:
-    # slides 4, 6 and 13 use compact horizontal charts with small category
-    # and value labels; these are the labels missing from Tier A.
+    # Reduced from Chart 6 on slide 4 of
+    # decks/real-infographic-for-the-adults-people-and-nature-sur: a
+    # 100%-stacked response bar with small, separately positioned labels.
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     data = CategoryChartData()
-    data.categories = [
-        "Strong disagreement across survey responses",
-        "Pollution affecting rivers, lakes and groundwater",
-        "Changes to the local climate and environment",
-        "Long-distance journeys to natural places",
-        "Walking and active journeys close to home",
-        "Use of local parks and green spaces",
-        "Healthy outdoor activity and wellbeing",
-    ]
-    data.add_series("Share", (0.12, 0.11, 0.10, 0.34, 0.31, 0.32, 0.33), number_format="0%")
-    chart = s.shapes.add_chart(XL_CHART_TYPE.BAR_CLUSTERED, Inches(8.6), Inches(0.9), Inches(4.2), Inches(5.6), data).chart
+    data.categories = ["Series 1"]
+    for label, value in (
+        ("Strongly disagree", 0.12),
+        ("Disagree", 0.11),
+        ("Neither agree nor disagree", 0.10),
+        ("Agree", 0.34),
+        ("Strongly agree", 0.31),
+    ):
+        data.add_series(label, (value,))
+    chart = s.shapes.add_chart(
+        XL_CHART_TYPE.BAR_STACKED_100,
+        Emu(282256),
+        Emu(3234199),
+        Emu(11627488),
+        Emu(2429108),
+        data,
+    ).chart
     chart.has_legend = False
-    chart.category_axis.reverse_order = True
-    chart.category_axis.tick_labels.font.size = Pt(9)
+    chart.category_axis.visible = False
     chart.value_axis.visible = False
-    chart.value_axis.has_major_gridlines = False
     plot = chart.plots[0]
-    plot.has_data_labels = True
-    plot.data_labels.number_format = "0%"
-    plot.data_labels.number_format_is_linked = False
-    plot.data_labels.position = XL_LABEL_POSITION.OUTSIDE_END
-    plot.data_labels.font.size = Pt(9)
-    chart.font.size = Pt(9)
+    plot.gap_width = 0
+    plot.overlap = 100
+    chart.font.size = Pt(16)
     chart.has_title = False
+    plot_area = chart._chartSpace.xpath(".//c:plotArea")[0]
+    plot_area.insert(
+        0,
+        etree.fromstring(
+            '<c:layout xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+            '<c:manualLayout><c:layoutTarget val="inner"/><c:xMode val="edge"/><c:yMode val="edge"/>'
+            '<c:x val="0.012227596801953894"/><c:y val="0.045582881719110908"/>'
+            '<c:w val="0.9755448063960922"/><c:h val="0.6484794365465616"/>'
+            '</c:manualLayout></c:layout>'
+        ),
+    )
+    label_offsets = (
+        (-0.0065534361334107644, -0.015684769882607114),
+        (0.0, -0.020913026510142915),
+        (0.0, -0.010456513255071409),
+        (0.0, -0.020913026510142818),
+        (0.0010922393555682997, -0.015684769882607114),
+    )
+    for series, color in zip(
+        plot.series,
+        (
+            RGBColor(0x1A, 0x10, 0x1D),
+            RGBColor(0x59, 0x59, 0x59),
+            RGBColor(0xFB, 0xF6, 0xF3),
+            RGBColor(0xB7, 0x90, 0xC3),
+            RGBColor(0x83, 0x4F, 0x93),
+        ),
+    ):
+        series.format.fill.solid()
+        series.format.fill.fore_color.rgb = color
+        series.format.line.fill.background()
+    for series, offset, color in zip(
+        plot.series,
+        label_offsets,
+        (
+            RGBColor(255, 255, 255),
+            RGBColor(255, 255, 255),
+            RGBColor(0x83, 0x4F, 0x93),
+            RGBColor(255, 255, 255),
+            RGBColor(255, 255, 255),
+        ),
+    ):
+        labels = series.data_labels
+        labels.show_value = True
+        labels.show_category_name = False
+        labels.show_series_name = False
+        labels.number_format = "0%"
+        labels.number_format_is_linked = False
+        labels.position = XL_LABEL_POSITION.CENTER
+        labels.font.size = Pt(16)
+        labels.font.bold = True
+        labels.font.color.rgb = color
+        dlabels = series._element.xpath("./c:dLbls")[0]
+        dlabel = etree.fromstring(
+            '<c:dLbl xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+            '<c:idx val="0"/><c:layout><c:manualLayout>'
+            f'<c:x val="{offset[0]}"/><c:y val="{offset[1]}"/>'
+            '</c:manualLayout></c:layout><c:dLblPos val="ctr"/>'
+            '<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/>'
+            '<c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/>'
+            '</c:dLbl>'
+        )
+        dlabels.insert(0, dlabel)
+        flags = ("showLegendKey", "showVal", "showCatName", "showSerName", "showPercent", "showBubbleSize")
+        for flag in flags:
+            for element in dlabels.findall(qn(f"c:{flag}")):
+                dlabels.remove(element)
+        label_pos = dlabels.find(qn("c:dLblPos"))
+        index = dlabels.index(label_pos) + 1 if label_pos is not None else len(dlabels)
+        for flag, value in zip(flags, ("0", "1", "0", "0", "0", "0")):
+            element = etree.Element(qn(f"c:{flag}"))
+            element.set("val", value)
+            dlabels.insert(index, element)
+            index += 1
+
+    from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
+
+    for text, x, y, w, h, inset, color in (
+        ("STRONGLY DISAGREE", 444239, 4394575, 1341019, 276999, 144000, RGBColor(255, 255, 255)),
+        ("DISAGREE", 1818949, 4394575, 1245247, 138499, 144000, RGBColor(255, 255, 255)),
+        ("NEITHER AGREE\nNOR DISAGREE", 3070416, 4394575, 1177634, 276999, 0, RGBColor(0x83, 0x4F, 0x93)),
+        ("AGREE", 4254269, 4394575, 3914865, 138499, 0, RGBColor(255, 255, 255)),
+        ("STRONGLY AGREE", 8169133, 4394575, 3587265, 138499, 0, RGBColor(255, 255, 255)),
+    ):
+        tf = s.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(h)).text_frame
+        tf.word_wrap = True
+        tf.auto_size = MSO_AUTO_SIZE.SHAPE_TO_FIT_TEXT
+        tf.margin_left = tf.margin_right = Emu(inset)
+        tf.margin_top = tf.margin_bottom = Emu(0)
+        paragraph = tf.paragraphs[0]
+        paragraph.alignment = PP_ALIGN.CENTER
+        run = paragraph.add_run()
+        run.text = text
+        run.font.size = Pt(9)
+        run.font.bold = True
+        run.font.color.rgb = color
     save(
         p,
-        "chart-compact-labels",
-        "A compact horizontal bar chart with seven long category labels wrapping cleanly and small, legible percentage labels: 12%, 11%, 10%, 34%, 31%, 32% and 33%",
+        "chart-compact-survey-scale-labels",
+        "A 100%-stacked bar with five segments labeled 12%, 11%, 10%, 34%, 31%, and the centered response captions 'Strongly disagree', 'Disagree', 'Neither agree nor disagree', 'Agree', 'Strongly agree'",
     )
 
     # DCK-004, reduced from the adults' nature survey: its illustration of
