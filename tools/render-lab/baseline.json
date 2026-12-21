@@ -26,6 +26,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/chart-compact-labels": {
+    "A": "green",
+    "B": "green"
+  },
   "decks/chart-horizontal-percent": {
     "A": "green",
     "B": "green",
