@@ -25,12 +25,14 @@ use ruma::{
         client::receipt::create_receipt::v3::ReceiptType as ApiReceiptType,
         error::{ErrorKind, LimitExceededErrorData, RetryAfter},
     },
-    events::room::{
-        guest_access::GuestAccess,
-        history_visibility::HistoryVisibility,
-        member::{MembershipState, RoomMemberEventContent, SyncRoomMemberEvent},
+    events::{
+        AnySyncStateEvent, StateEventType,
+        room::{
+            guest_access::GuestAccess,
+            history_visibility::HistoryVisibility,
+            member::{MembershipState, RoomMemberEventContent, SyncRoomMemberEvent},
+        },
     },
-    events::{AnySyncStateEvent, StateEventType},
     room_version_rules::RoomVersionRules,
 };
 use serde::Deserialize;
