@@ -27,8 +27,12 @@ class UnprintedHeadingsTest(unittest.TestCase):
             cells[20:70, 5] = 0
         if clipped:
             cells[79, 10:35] = 0
-        ref = Image.new("RGB", (220, 180), "white")
-        ref.paste(Image.fromarray(cells), (30, 40))
+        # The cells lie clear of the page's top and bottom margins, as on a
+        # printed page: ink inside compare.FURNITURE_BAND of either edge is
+        # a header or footer, which align() erases (#1335).
+        top = compare.FURNITURE_BAND
+        ref = Image.new("RGB", (220, top + 80 + compare.FURNITURE_BAND), "white")
+        ref.paste(Image.fromarray(cells), (30, top))
         if moved:
             cells[40:48, 50:85] = 255
             cells[55:63, 50:85] = 0
