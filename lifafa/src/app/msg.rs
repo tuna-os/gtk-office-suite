@@ -109,6 +109,21 @@ pub(crate) enum AppMsg {
         folder_id: u32,
         message_id: u32,
     },
+    /// Open in Full Composer from the Quick reply window (#3040): the text
+    /// typed there goes into the full composer's reply.
+    QuickReplyFull {
+        account_id: u32,
+        folder_id: u32,
+        message_id: u32,
+        text: String,
+    },
+    /// Send in the Quick reply window (#3040).
+    QuickReplySend {
+        account_id: u32,
+        folder_id: u32,
+        message_id: u32,
+        text: String,
+    },
     /// A notification's Forward button (#244), as Reply.
     NotificationForward {
         account_id: u32,

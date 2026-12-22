@@ -156,6 +156,26 @@ class TheHeavyStepsAreGated(unittest.TestCase):
         for step in body:
             self.assertIn("needs.test.outputs.flatpak", str(step.get("if", "")), step.get("name", step))
 
+    def test_a_draft_runs_no_heavy_lane_unless_labelled(self):
+        # As the render labs skip drafts without `render-ci` (#2903).
+        for workflow, job in (("ci.yml", "test"), ("gui-tests.yml", "smoke")):
+            scope = next(step for step in steps(workflow, job) if step.get("id") == "scope")
+            self.assertEqual(scope["env"]["DRAFT"], "${{ github.event.pull_request.draft }}", workflow)
+            self.assertIn("'full-ci'", scope["env"]["FULL_CI"], workflow)
+            self.assertIn("ci_scope.py --draft", scope["run"], workflow)
+
+    def test_marking_a_draft_ready_starts_the_run(self):
+        for workflow in ("ci.yml", "gui-tests.yml"):
+            with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
+                on = yaml.safe_load(handle)[True]  # PyYAML reads `on:` as True
+            self.assertIn("ready_for_review", on["pull_request"]["types"], workflow)
+            self.assertIn("synchronize", on["pull_request"]["types"], workflow)
+
+    def test_the_draft_scope_runs_nothing(self):
+        out = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "ci_scope.py"), "--draft"],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.split(), ["heavy=false", "flatpak=[]"])
+
     def test_no_heavy_job_is_skipped_as_a_whole(self):
         for workflow, job in (("ci.yml", "test"), ("ci.yml", "flatpak"), ("gui-tests.yml", "smoke")):
             with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
