@@ -27,9 +27,9 @@ class UnprintedHeadingsTest(unittest.TestCase):
             cells[20:70, 5] = 0
         if clipped:
             cells[79, 10:35] = 0
-        # Clear of the page's top and bottom FURNITURE_BAND, where ink is
-        # taken for a printed header or footer and erased.
-        ref = Image.new("RGB", (220, 300), "white")
+        # Clear of the 60 px bands where strip_page_furniture looks for a
+        # printed header and footer: a row of cells there reads as one.
+        ref = Image.new("RGB", (220, 280), "white")
         ref.paste(Image.fromarray(cells), (30, 100))
         if moved:
             cells[40:48, 50:85] = 255

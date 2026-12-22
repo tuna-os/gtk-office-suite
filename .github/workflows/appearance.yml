@@ -42,8 +42,9 @@ jobs:
       run:
         shell: bash -e {0}
     steps:
-      # The Fedora image has no git. Without it checkout unpacks an archive
-      # with no history, and the scope step has nothing to diff.
+      # The bare Fedora image has no git. Without it, checkout downloads an
+      # archive with no .git, `git config` below exits 127, and the scope
+      # step has no merge commit to diff.
       - name: Install git
         run: dnf install -y --setopt=install_weak_deps=False git
 
@@ -80,16 +81,18 @@ jobs:
         run: |
           dnf install -y --setopt=install_weak_deps=False \
             gcc gcc-c++ make git pkgconf-pkg-config glib2-devel openssl-devel \
-            dbus-devel gettext gtk4-devel libadwaita-devel webkitgtk6.0-devel \
+            dbus-devel gettext desktop-file-utils gtk4-devel libadwaita-devel webkitgtk6.0-devel \
             poppler-glib-devel cairo-devel pango-devel meson ninja-build \
             blueprint-compiler gtksourceview5-devel glycin-devel \
             glycin-gtk4-devel libshumate-devel libwebp-devel sqlite-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel \
+            gstreamer1-plugins-bad-free-devel \
             xorg-x11-server-Xvfb xdotool xprop xdpyinfo weston \
             dbus-daemon dbus-x11 xdg-desktop-portal xdg-desktop-portal-gtk \
             gnome-keyring libsecret gsettings-desktop-schemas glib2 \
             adwaita-icon-theme adwaita-fonts-all dejavu-sans-fonts librsvg2 \
-            at-spi2-core python3-pytest python3-pillow python3-gobject python3-pip
+            at-spi2-core util-linux-core \
+            python3-dogtail python3-pytest python3-pillow python3-gobject python3-pip
           python3 -m pip install --break-system-packages --require-hashes \
             -r tests/gui/requirements-capture.txt
 
@@ -130,15 +133,28 @@ jobs:
           meson compile -C _build-mandelbrot
           meson install -C _build-mandelbrot --no-rebuild
 
+      # $PWD, not the github.workspace expression: in a container job that is
+      # the host's path, which does not exist in here.
+      # setpriv: as root in the container gnome-keyring-daemon holds some
+      # capabilities but not ipc_lock, and Fedora 45's aborts when it cannot
+      # keep that one. With none it only warns, as in lifafa.yml.
+      # ADW_DISABLE_PORTAL: xdg-desktop-portal-gtk has no accent-color, and
+      # libadwaita reads that key from GSettings only with the portal disabled.
+      # WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: this container allows no user
+      # namespaces, so WebKitGTK's bubblewrap sandbox cannot start and Lifafa
+      # aborts. The journey shows only Lifafa's built-in demo mail.
       - name: Run five-app appearance journey
         if: steps.scope.outputs.run == 'true'
         env:
-          MANDELBROT_BIN: ${{ github.workspace }}/_mandelbrot-install/bin/fractal
-          MANDELBROT_SCHEMA_DIR: ${{ github.workspace }}/_mandelbrot-install/share/glib-2.0/schemas
-          GUI_APPEARANCE_OUT: ${{ github.workspace }}/tests/gui/appearance/out
+          ADW_DISABLE_PORTAL: "1"
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
         run: |
+          export MANDELBROT_BIN="$PWD/_mandelbrot-install/bin/fractal"
+          export MANDELBROT_SCHEMA_DIR="$PWD/_mandelbrot-install/share/glib-2.0/schemas"
+          export GUI_APPEARANCE_OUT="$PWD/tests/gui/appearance/out"
           export XDG_DATA_DIRS="$PWD/_mandelbrot-install/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-          tests/gui/run_appearance_tests.sh
+          setpriv --bounding-set=-all --inh-caps=-all -- \
+            tests/gui/run_appearance_tests.sh
 
       - name: Summary
         if: always() && steps.scope.outputs.run == 'true'

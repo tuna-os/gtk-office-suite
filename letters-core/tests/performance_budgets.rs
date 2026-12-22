@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use letters_core::edit::{self, apply_all};
 use letters_core::Document;
+use suite_common_core::perf_budget::scaled;
 
 mod support;
 use support::{document, Size, LARGE, MEDIUM, SMALL};
@@ -30,6 +31,7 @@ use support::{document, Size, LARGE, MEDIUM, SMALL};
 const SAMPLES: usize = 7;
 
 fn measure<F: FnMut()>(name: &str, budget: Duration, mut operation: F) {
+    let budget = scaled(budget);
     let mut samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let start = Instant::now();
@@ -159,14 +161,20 @@ fn a_frame_of_a_500_page_document_draws_only_the_visible_pages() {
     for (name, top) in [("first page", 0.0), ("last page", bottom)] {
         measure(&format!("{pages}-page document, frame at the {name}"), Duration::from_millis(250), || frame(top));
     }
-    // And finding them costs nothing measurable at either end.
+    // And finding them costs nothing measurable at either end. The fastest of
+    // several samples: one alone is under a millisecond, so a busy node that
+    // takes the core away once fails the comparison below (#3216), while a
+    // walk over the pages is slow in every sample.
     let find = |top: f64| {
-        let start = Instant::now();
-        for _ in 0..1_000 {
-            black_box(stack.visible(top, top + view_h));
-            black_box(stack.nearest(top + view_h / 2.0));
-        }
-        start.elapsed()
+        let sample = || {
+            let start = Instant::now();
+            for _ in 0..1_000 {
+                black_box(stack.visible(top, top + view_h));
+                black_box(stack.nearest(top + view_h / 2.0));
+            }
+            start.elapsed()
+        };
+        (0..SAMPLES).map(|_| sample()).min().unwrap()
     };
     let (at_top, at_bottom) = (find(0.0), find(bottom));
     eprintln!("1000 lookups: top {at_top:?}, bottom {at_bottom:?}");

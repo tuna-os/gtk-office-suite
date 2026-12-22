@@ -9,13 +9,14 @@ Verifies that:
 - Mandelbrot takes its scheme persistence from `suite-common` (#2972);
 - Letters' page selection reads `suite_common::accent_rgb` instead of a
   hardcoded blue;
-- `.github/workflows/appearance.yml` runs the journey in CI.
+- `.github/workflows/appearance.yml` runs the journey in CI, and skips it for a
+  pull request that touches no app path.
 """
 
 from __future__ import annotations
 
 import os
-import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -115,14 +116,138 @@ class AppearanceJourneyWiring(unittest.TestCase):
         self.assertIn("upload-artifact", wf)
 
     def test_ci_workflow_installs_git_before_the_checkout(self):
-        # The Fedora image has no git. Without it actions/checkout unpacks an
-        # archive with no history, and the next `git` command exits 127.
+        """The bare Fedora image has no git (#3237): without it, checkout
+        downloads an archive with no .git and the scope step cannot diff."""
         wf = (ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8")
-        steps = yaml.safe_load(wf)["jobs"]["appearance"]["steps"]
-        checkout = next(i for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/checkout@"))
-        installs = [s for s in steps[:checkout] if re.search(r"dnf install\b.*\bgit\b", s.get("run", ""), re.S)]
-        self.assertTrue(installs, "git must be installed before actions/checkout")
-        self.assertNotIn("if", installs[0], "every run checks out, so every run needs git")
+        _, _, steps = wf.partition("\n    steps:\n")
+        before, checkout, _ = steps.partition("uses: actions/checkout@")
+        self.assertTrue(checkout, "appearance.yml no longer uses actions/checkout")
+        self.assertRegex(
+            before,
+            r"(?m)^ +run: dnf install -y --setopt=install_weak_deps=False git$",
+            "appearance.yml must install git, with this exact command, before actions/checkout",
+        )
+
+    def test_ci_workflow_installs_the_package_with_gstreamer_play(self):
+        """Mandelbrot's meson.build needs gstreamer-play-1.0, which Fedora
+        ships in plugins-bad-free-devel, not plugins-base-devel."""
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        install = next(
+            s for s in steps if s.get("name") == "Install build, portal, and nested Wayland dependencies"
+        )
+        self.assertIn("gstreamer1-plugins-bad-free-devel", install["run"].split())
+
+    def test_ci_workflow_runs_the_journey_without_capabilities(self):
+        """As root in the container gnome-keyring-daemon holds some capabilities
+        but not ipc_lock, and Fedora 45's aborts when it cannot keep that one.
+        With an empty bounding set it holds none and only warns."""
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        journey = next(s for s in steps if s.get("name") == "Run five-app appearance journey")
+        self.assertRegex(
+            journey["run"].replace("\\\n", " "),
+            r"(?m)^setpriv --bounding-set=-all --inh-caps=-all --\s+tests/gui/run_appearance_tests\.sh$",
+        )
+        install = next(
+            s for s in steps if s.get("name") == "Install build, portal, and nested Wayland dependencies"
+        )
+        self.assertIn("util-linux-core", install["run"].split(), "util-linux-core ships setpriv")
+
+    def test_ci_workflow_installs_the_dogtail_that_conftest_imports(self):
+        """pytest loads tests/gui/conftest.py for the journey, and that imports
+        dogtail: without it no journey is collected."""
+        self.assertIn("from dogtail import", (GUI / "conftest.py").read_text(encoding="utf-8"))
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        install = next(
+            s for s in steps if s.get("name") == "Install build, portal, and nested Wayland dependencies"
+        )
+        self.assertIn("python3-dogtail", install["run"].split())
+
+    def test_ci_workflow_gives_the_journey_paths_inside_the_container(self):
+        """In a container job `github.workspace` is the host's path, which does
+        not exist in the container: Mandelbrot would not be found there, and
+        the report would land outside the directory that is uploaded."""
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        journey = next(s for s in steps if s.get("name") == "Run five-app appearance journey")
+        self.assertNotIn("github.workspace", str(journey))
+        for line in (
+            'export MANDELBROT_BIN="$PWD/_mandelbrot-install/bin/fractal"',
+            'export MANDELBROT_SCHEMA_DIR="$PWD/_mandelbrot-install/share/glib-2.0/schemas"',
+            'export GUI_APPEARANCE_OUT="$PWD/tests/gui/appearance/out"',
+        ):
+            self.assertIn(line, journey["run"].splitlines())
+
+    def _journey_env(self) -> dict:
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        journey = next(s for s in steps if s.get("name") == "Run five-app appearance journey")
+        return journey.get("env", {})
+
+    def test_ci_workflow_lets_apps_read_the_accent_colour_from_gsettings(self):
+        """xdg-desktop-portal-gtk offers no accent-color, and libadwaita reads
+        it from GSettings only with the portal disabled: without this every app
+        stays blue and the accent check times out."""
+        self.assertEqual(self._journey_env().get("ADW_DISABLE_PORTAL"), "1")
+
+    def test_ci_workflow_starts_webkit_without_its_sandbox(self):
+        """The job's container allows no user namespaces, so WebKitGTK cannot
+        start its bubblewrap sandbox and aborts Lifafa before its window shows."""
+        self.assertEqual(self._journey_env().get("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"), "1")
+
+    def _scope_of_pull_request(self, changed: str) -> str:
+        """What the workflow's own 'Trust the checkout' and scope scripts write
+        to GITHUB_OUTPUT on the merge commit of a pull request changing `changed`."""
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        trust = next(s for s in steps if s.get("name") == "Trust the checkout")
+        scope = next(s for s in steps if s.get("id") == "scope")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, home, output = Path(tmp, "repo"), Path(tmp, "home"), Path(tmp, "output")
+            repo.mkdir()
+            home.mkdir()
+            env = {
+                "PATH": os.environ["PATH"],
+                "HOME": str(home),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GITHUB_WORKSPACE": str(repo),
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(Path(tmp, "summary")),
+                "EVENT_NAME": "pull_request",
+            }
+
+            def run(*cmd):
+                subprocess.run(cmd, cwd=repo, env=env, check=True, capture_output=True)
+
+            def git(*args):
+                run("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", *args)
+
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "base")
+            git("checkout", "-q", "-b", "pr")
+            path = repo / changed
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("changed\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "change")
+            git("checkout", "-q", "main")
+            git("merge", "-q", "--no-ff", "-m", "merge", "pr")
+            for step in (trust, scope):
+                run("bash", "-e", "-c", step["run"])
+            return output.read_text(encoding="utf-8").strip()
+
+    def test_ci_scope_skips_a_pull_request_that_touches_no_app_path(self):
+        for changed in ("docs/TESTING.md", ".github/workflows/ci.yml", "tests/test_ci_scope.py"):
+            with self.subTest(changed=changed):
+                self.assertEqual(self._scope_of_pull_request(changed), "run=false")
+
+    def test_ci_scope_runs_for_a_pull_request_that_touches_an_app_path(self):
+        for changed in ("letters/src/main.rs", "tests/gui/test_appearance.py", "Cargo.lock",
+                        ".github/workflows/appearance.yml"):
+            with self.subTest(changed=changed):
+                self.assertEqual(self._scope_of_pull_request(changed), "run=true")
 
 
 if __name__ == "__main__":
