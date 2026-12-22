@@ -1758,7 +1758,11 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
                 }
                 notes_h = need;
             };
-            let done = takes.iter().zip(&slices).all(|((n, _), c)| *n == c.len());
+            let done = takes
+                .iter()
+                .zip(&slices)
+                .zip(&row_cells)
+                .all(|(((n, _), c), (_, _, paras))| *n == c.len() || cell_rest_is_blank(doc, paras, c, *n));
             let placed_any = if slices.iter().any(|c| c.iter().any(|s| matches!(s, Slice::Line(..)))) {
                 slices
                     .iter()
@@ -1801,7 +1805,11 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
             } else {
                 takes
             };
-            let done = takes.iter().zip(&slices).all(|((n, _), c)| *n == c.len());
+            let done = takes
+                .iter()
+                .zip(&slices)
+                .zip(&row_cells)
+                .all(|(((n, _), c), (_, _, paras))| *n == c.len() || cell_rest_is_blank(doc, paras, c, *n));
             let content = takes.iter().zip(&leads).map(|((_, h), lead)| h + lead).fold(0.0, f64::max) + rule_pt;
             // Merged cells that ran past the foot of an earlier page go on
             // here, at this piece's top; the last row they span holds them.
@@ -2065,6 +2073,25 @@ fn drop_first_space(cells: &mut [Vec<Slice>]) {
 
 /// A cell's content as the steps it is laid down in, inside the cell's
 /// top and bottom padding.
+/// Whether the slices a cell still has to place, from `from` on, hold
+/// nothing a reader would miss: only spacing, and the lines of paragraphs
+/// with no text after the cell's last line that has any. LibreOffice ends
+/// a row there instead of carrying such a line on: the DCMS
+/// appointment-rules form's last row ends on its page, and the empty
+/// paragraph that closes its cell does not open a bordered row on the
+/// next one (#1616). A cell of nothing but empty paragraphs is not
+/// blank in this sense: its lines are all it has, and they still place.
+fn cell_rest_is_blank(doc: &Document, paras: &[CellParagraph], cell: &[Slice], from: usize) -> bool {
+    let has_text = cell.iter().any(|s| {
+        matches!(s, Slice::Line(k, _, _) if !layout_text(&doc.paragraphs[paras[*k].0].runs).is_empty())
+    });
+    has_text
+        && cell[from..].iter().all(|s| match s {
+            Slice::Gap(_) => true,
+            Slice::Line(k, _, _) => layout_text(&doc.paragraphs[paras[*k].0].runs).is_empty(),
+        })
+}
+
 fn cell_slices(doc: &Document, paras: &[CellParagraph], pad: &crate::model::CellPadding) -> Vec<Slice> {
     let mut out = vec![Slice::Gap(pad.top_pt)];
     // Between two paragraphs of a cell the space is as in the body

@@ -576,6 +576,52 @@ fn a_tall_row_splits_across_pages() {
     assert_eq!(b.first().map(String::as_str), Some(format!("line {n}").as_str()), "the next line, not a repeat or a gap");
 }
 
+/// A row whose last line is an empty paragraph's, and only that line does
+/// not fit what is left of the page, ends on the page: LibreOffice does
+/// not carry the empty paragraph that closes a cell onto the next page as
+/// a bordered row of its own. The DCMS appointment-rules form's last row
+/// ended 0.26pt short of its final empty line, and the carried line
+/// opened an empty bordered row at the top of page 3 and pushed the next
+/// table a line lower (#1616).
+#[test]
+fn a_row_ends_where_its_last_line_is_an_empty_paragraphs() {
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 2, 1);
+    for p in d.paragraphs.iter_mut() {
+        if p.style.table_cell == Some(TableCell { table, row: 0, col: 0 }) {
+            p.runs = vec![Run::plain("first")];
+        }
+    }
+    let at = d.paragraphs.iter().position(|p| p.style.table_cell == Some(TableCell { table, row: 1, col: 0 })).unwrap();
+    let mut cell: Vec<Paragraph> = (0..3)
+        .map(|n| Paragraph {
+            style: ParaStyle { table_cell: Some(TableCell { table, row: 1, col: 0 }), ..Default::default() },
+            runs: vec![Run::plain(format!("line {n}"))],
+        })
+        .collect();
+    cell.push(Paragraph { style: ParaStyle { table_cell: Some(TableCell { table, row: 1, col: 0 }), ..Default::default() }, runs: vec![] });
+    d.paragraphs.splice(at..=at, cell);
+    // Row 0 leaves 52.5pt of the page: three 15pt lines and 7.5pt, so the
+    // cell's fourth line, its closing empty paragraph's, does not fit.
+    // (The 8.5pt is that 7.5pt plus the table's top rule and the row's.)
+    let room = 841.9 - 144.0;
+    d.table_rows.insert(table, vec![Some(RowHeight { pt: room - 3.0 * LINE - 8.5, exact: false }), None]);
+    let t = lay(&d);
+    let cells = |page: usize| -> Vec<(u32, f64, f64)> {
+        t.pages[page].items.iter().filter_map(|i| match i { Item::Cell { row, y_pt, height_pt, .. } => Some((*row, *y_pt, *height_pt)), _ => None }).collect()
+    };
+    let first = cells(0);
+    assert_eq!(first.len(), 2, "both rows start on the first page: {first:?}");
+    assert!((first[1].1 + first[1].2 - (841.9 - 72.0 - 7.5)).abs() < 1e-6, "the row ends after its last line with text, not at the foot: {first:?}");
+    assert!(cells(1).is_empty(), "no continuation cell opens on the next page: {:?}", cells(1));
+    let second_texts: Vec<String> = t.pages[1]
+        .items
+        .iter()
+        .filter_map(|i| match i { Item::Line { text, .. } => Some(text.clone()), _ => None })
+        .collect();
+    assert_eq!(second_texts, vec!["after"], "only the paragraph after the table is on the next page");
+}
+
 /// A row whose declared minimum height does not fit what is left of the
 /// page starts the next one whole, as Writer moves it, even where its lines
 /// would split; one whose minimum fits splits as usual (#1930; measured in
