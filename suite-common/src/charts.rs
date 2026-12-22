@@ -90,6 +90,10 @@ pub struct Options<'a> {
     /// A column chart's series stacked in each category, one on another,
     /// instead of side by side.
     pub stacked: bool,
+    /// A stacked horizontal bar chart's categories each scaled to 100%:
+    /// every bar fills the axis, whatever its values sum to. Its labels
+    /// keep the values.
+    pub percent_stacked: bool,
     /// Each column's value written on it: in the middle of a stacked
     /// segment, over a clustered column.
     pub labels: bool,
@@ -145,8 +149,8 @@ pub struct Options<'a> {
     /// height, where the file places it by hand: a pie fills the square
     /// centred in it.
     pub plot: Option<[f64; 4]>,
-    /// The hand-placed plot holds the axes' labels too; else a column
-    /// chart's columns stand in exactly that rectangle.
+    /// The hand-placed plot holds the axes' labels too; else a bar or
+    /// column chart's bars stand in exactly that rectangle.
     pub plot_outer: bool,
     /// By series, whether its own labels are deleted (`c:dLbls/c:delete`):
     /// a stacked chart labels its first series only.
@@ -212,7 +216,7 @@ pub fn draw_chart_with(cr: &Context, categories: &[String], series: &[Series], k
     if !series.is_empty() {
         match kind {
             ChartKind::Bar => {
-                // Columns in an inner plot placed by hand stand in it.
+                // Bars and columns in an inner plot placed by hand stand in it.
                 let rect = opts.plot.filter(|_| !opts.plot_outer).map(|[x, y, pw, ph]| (x * width, y * height - top, pw * width, ph * height));
                 draw_bars(cr, categories, series, w, h, opts, rect)
             }
@@ -519,17 +523,22 @@ fn draw_legend(cr: &Context, x: f64, mid: f64, entries: &[(&str, (f64, f64, f64)
 struct ValueAxis {
     top: f64,
     step: f64,
+    /// Ticks read as percentages of 1 (a 100% stack's axis).
+    percent: bool,
 }
 
 impl ValueAxis {
     fn new(max: f64) -> Self {
         let (top, step) = nice_axis(max);
-        ValueAxis { top, step }
+        ValueAxis { top, step, percent: false }
     }
     fn ticks(&self) -> usize {
         (self.top / self.step).round() as usize
     }
     fn label(&self, i: usize) -> String {
+        if self.percent {
+            return format!("{}%", (i as f64 * self.step * 100.0).round());
+        }
         format!("{:.*}", if self.step < 1.0 { 1 } else { 0 }, i as f64 * self.step)
     }
     fn widest(&self, cr: &Context) -> f64 {
@@ -598,7 +607,7 @@ fn max_of(series: &[Series]) -> f64 {
 /// right when a series has a name.
 fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: f64, opts: &Options, rect: Option<(f64, f64, f64, f64)>) {
     if opts.horizontal {
-        return draw_horizontal_bars(cr, categories, series, w, h, opts);
+        return draw_horizontal_bars(cr, categories, series, w, h, opts, rect);
     }
     // Stacked, the axis reaches the tallest category's sum of positives.
     let max = if opts.stacked {
@@ -698,28 +707,40 @@ fn wrap_to(cr: &Context, text: &str, max_w: f64) -> Vec<String> {
 /// A horizontal bar chart (`c:barDir val="bar"`): categories down the left,
 /// right-aligned against the plot, values along the bottom with vertical
 /// gridlines, and each bar's label just past its end. The first category is
-/// at the bottom, as Excel draws it, unless the chart is reversed.
-fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: f64, opts: &Options) {
-    let max = if opts.stacked {
-        (0..categories.len())
-            .map(|i| series.iter().filter_map(|s| s.at(i)).filter(|v| *v > 0.0).sum::<f64>())
-            .fold(0.0, f64::max)
+/// at the bottom, as Excel draws it, unless the chart is reversed. The bars
+/// stand in `rect` (x, y, width, height) where the file places the inner
+/// plot by hand.
+fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: f64, opts: &Options, rect: Option<(f64, f64, f64, f64)>) {
+    // A category's sum of positives: a stacked bar's length.
+    let sum_at = |i: usize| series.iter().filter_map(|s| s.at(i)).filter(|v| *v > 0.0).sum::<f64>();
+    let percent_stacked = opts.stacked && opts.percent_stacked;
+    let axis = if percent_stacked {
+        // The axis ends at 100%, with no headroom past the bars.
+        ValueAxis { top: 1.0, step: 0.2, percent: true }
+    } else if opts.stacked {
+        ValueAxis::new((0..categories.len()).map(sum_at).fold(0.0, f64::max))
     } else {
-        max_of(series)
+        ValueAxis::new(max_of(series))
     };
-    let axis = ValueAxis::new(max);
     let legend = if opts.no_legend { Vec::new() } else { legend_in(series, opts) };
     let legend_w = legend.iter().map(|(n, _)| text_w(cr, n) + 30.0).fold(0.0, f64::max);
     // Category labels wrap at spaces to fit 45% of the width, as Calc and
-    // PowerPoint break a long one over lines.
-    let max_w = w * 0.45;
+    // PowerPoint break a long one over lines, or the room left of a plot
+    // placed by hand.
+    let max_w = rect.map_or(w * 0.45, |(x, ..)| (x - 8.0).max(0.0));
     let wrapped: Vec<Vec<String>> = categories.iter().map(|c| wrap_to(cr, c, max_w)).collect();
     let cat_w = if opts.hide_category_axis { 0.0 } else { wrapped.iter().flatten().map(|l| text_w(cr, l)).fold(0.0, f64::max) };
     let line_h = cr.font_matrix().xx() * 1.15;
     // Room past the longest bar for its label.
     let label_w = if opts.labels { text_w(cr, &label_for(axis.top, opts)) + 6.0 } else { 0.0 };
     let axis_h = if opts.hide_value_axis { 0.0 } else { CHART_TEXT_PX + 8.0 };
-    let (left, right, top_y, bottom) = (cat_w + 16.0, w - 10.0 - legend_w - label_w, 10.0, h - 10.0 - axis_h);
+    // The last tick label is centred on the plot's right edge: keep half
+    // of it inside the chart.
+    let tick_room = if opts.hide_value_axis { 0.0 } else { text_w(cr, &axis.label(axis.ticks())) / 2.0 + 2.0 };
+    let (left, right, top_y, bottom) = match rect {
+        Some((x, y, pw, ph)) => (x, x + pw, y, y + ph),
+        None => (cat_w + 16.0, w - 10.0f64.max(tick_room) - legend_w - label_w, 10.0, h - 10.0 - axis_h),
+    };
     if right <= left || bottom <= top_y || categories.is_empty() {
         return;
     }
@@ -733,7 +754,10 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
             cr.line_to(x, bottom);
             cr.stroke().unwrap();
             let t = axis.label(i);
-            show(cr, x - text_w(cr, &t) / 2.0, bottom + 4.0 + CHART_TEXT_PX, &t);
+            // Centred on its tick, but whole where a plot placed by hand
+            // reaches the chart's edge.
+            let tw = text_w(cr, &t);
+            show(cr, (x - tw / 2.0).min(w - tw - 1.0).max(1.0), bottom + 4.0 + CHART_TEXT_PX, &t);
         }
     }
     // The category axis line, where the bars start.
@@ -752,12 +776,16 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
     for (i, lines) in wrapped.iter().enumerate() {
         let row = if opts.reversed { i } else { count - 1 - i };
         let start = top_y + row as f64 * slot + (slot - n * bar_h) / 2.0;
+        // What a stacked value is drawn as: its share of the category's
+        // sum in a 100% stack, else itself.
+        let sum = sum_at(i);
+        let scale = if percent_stacked && sum > 0.0 { 1.0 / sum } else { 1.0 };
         let mut base = 0.0;
         for (k, s) in series.iter().enumerate() {
             let Some(val) = s.at(i) else { continue };
             let (y, from, to) = if opts.stacked {
                 let from = base;
-                base += val.max(0.0);
+                base += val.max(0.0) * scale;
                 (start, from, base)
             } else {
                 (start + k as f64 * bar_h, 0.0, val)
@@ -775,7 +803,17 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
                     let tw = text_w(cr, &t);
                     show_in(cr, (1.0, 1.0, 1.0), (x_of(from) + x_of(to) - tw) / 2.0, ty, &t);
                 } else {
-                    show(cr, x_of(to) + 4.0, ty, &t);
+                    // A plot placed by hand may leave no room past a long
+                    // bar: its label then sits inside the bar's end, in
+                    // white or black, whichever reads on the bar.
+                    let (past, inside) = (x_of(to) + 4.0, x_of(to) - 4.0 - text_w(cr, &t));
+                    if rect.is_some() && past + text_w(cr, &t) > w && inside >= x_of(from) {
+                        let (r, g, b) = bar_color(series, opts, k, i);
+                        let light = 0.299 * r + 0.587 * g + 0.114 * b > 0.5;
+                        show_in(cr, if light { (0.0, 0.0, 0.0) } else { (1.0, 1.0, 1.0) }, inside, ty, &t);
+                    } else {
+                        show(cr, past, ty, &t);
+                    }
                 }
             }
         }
@@ -1201,6 +1239,179 @@ mod tests {
         assert!(accent.iter().all(|x| (200..=300).contains(x)), "{accent:?}");
         let mut o = draw_with(&categories, &one, ChartKind::Bar, &Options { plot_outer: true, ..inner });
         assert!(columns_with(&mut o, (0x4f, 0x81, 0xbd)).iter().any(|x| *x < 200), "an outer plot keeps the usual layout");
+    }
+
+    /// Horizontal bars in an inner plot placed by hand stand in exactly
+    /// that rectangle, from its left edge and filling its height with no
+    /// gap; an outer one leaves them where the chart lays them out (#1381).
+    #[test]
+    fn horizontal_bars_stand_in_an_inner_plot_placed_by_hand() {
+        let categories = ["A fairly long category name".to_string()];
+        let a = [1.0];
+        let one = [Series { name: None, values: &a }];
+        let accent = (0x4f, 0x81, 0xbd);
+        let inner = Options {
+            horizontal: true,
+            no_legend: true,
+            hide_value_axis: true,
+            gap: Some(0.0),
+            plot: Some([0.5, 0.25, 0.25, 0.5]),
+            ..Options::default()
+        };
+        // 400 by 260: the plot runs from x 200 to 300 and y 65 to 195.
+        let (y0, y1, x0, x1, _) = extent(&mut draw_with(&categories, &one, ChartKind::Bar, &inner), accent).expect("a bar");
+        assert!((200..=201).contains(&x0) && (201..300).contains(&x1), "x {x0}..{x1}");
+        assert_eq!((y0, y1), (65, 194), "the bar fills the plot's height");
+        // The category's name wraps to the room left of the plot.
+        let black = extent(&mut draw_with(&categories, &one, ChartKind::Bar, &inner), (0, 0, 0)).expect("the category's name");
+        assert!(black.3 < 200, "the name stays left of the plot: {black:?}");
+
+        let outer = Options { plot_outer: true, ..inner };
+        let mut placed = draw_with(&categories, &one, ChartKind::Bar, &outer);
+        let mut usual = draw_with(&categories, &one, ChartKind::Bar, &Options { plot: None, ..outer });
+        assert_eq!(bytes(&mut placed), bytes(&mut usual), "an outer plot keeps the usual layout");
+    }
+
+    /// The staffing deck's satisfaction bars: a plot placed by hand can end
+    /// at the chart's edge, so a label that has no room past its bar is
+    /// written inside the bar's end instead of cut off (#1381).
+    #[test]
+    fn a_label_with_no_room_past_its_bar_sits_inside_it() {
+        let categories = ["A".to_string()];
+        let a = [1.0];
+        let one = [Series { name: None, values: &a }];
+        let opts = |plot: &'static [f64; 4], fill: &'static [Option<(f64, f64, f64)>]| Options {
+            horizontal: true,
+            labels: true,
+            no_legend: true,
+            transparent: true,
+            hide_value_axis: true,
+            hide_category_axis: true,
+            text_px: Some(40.0),
+            plot: Some(*plot),
+            series_colors: fill,
+            ..Options::default()
+        };
+        // The axis ends at 1.2, so the bar ends at x 366 of 400 in the plot
+        // that reaches the edge, and at 266 in the one that leaves room.
+        const EDGE: [f64; 4] = [0.5, 0.25, 0.5, 0.5];
+        const ROOM: [f64; 4] = [0.25, 0.25, 0.5, 0.5];
+        let texts = [Some("100%".to_string())];
+        let white = (0xff, 0xff, 0xff);
+        let mut inside = draw_with(&categories, &one, ChartKind::Bar, &Options { label_texts: &texts, ..opts(&EDGE, &[]) });
+        let at = extent(&mut inside, white).expect("a white label on the dark bar");
+        assert!(at.2 > 200 && at.3 < 366, "inside the bar's end: {at:?}");
+        let mut light = draw_with(&categories, &one, ChartKind::Bar, &Options { label_texts: &texts, ..opts(&EDGE, &[Some((0.9, 0.9, 0.9))]) });
+        assert_eq!(count(&mut light, white), 0, "not white on a light bar");
+        let mut past = draw_with(&categories, &one, ChartKind::Bar, &Options { label_texts: &texts, ..opts(&ROOM, &[]) });
+        assert_eq!(count(&mut past, white), 0, "a label with room stays past its bar");
+    }
+
+    /// The nature survey's response bar: 100%-stacked shares that rounding
+    /// leaves summing to 0.98 still fill the plot's width, each in
+    /// proportion, and a category twice as large fills it too. Plainly
+    /// stacked, they stop short of it (#1381).
+    #[test]
+    fn a_percent_stacked_bar_fills_the_plot() {
+        let categories: Vec<String> = ["A", "B"].iter().map(|s| s.to_string()).collect();
+        let (a, b) = ([0.49, 1.5], [0.49, 0.5]);
+        let two = [Series { name: None, values: &a }, Series { name: None, values: &b }];
+        let (first, second) = ((0x4f, 0x81, 0xbd), (0xc0, 0x50, 0x4d));
+        let percent = Options {
+            horizontal: true,
+            stacked: true,
+            percent_stacked: true,
+            no_legend: true,
+            hide_value_axis: true,
+            hide_category_axis: true,
+            gap: Some(0.0),
+            plot: Some([0.25, 0.25, 0.5, 0.5]),
+            ..Options::default()
+        };
+        // The plot runs from x 100 to 300. A row's last pixel of a colour:
+        // the first category's bar is the lower one.
+        let ends = |s: &mut ImageSurface, row: usize| {
+            let (w, stride) = (s.width() as usize, s.stride() as usize);
+            let px = s.data().unwrap();
+            let last = |(r, g, b): (u8, u8, u8)| (0..w).rfind(|x| px[row * stride + x * 4..][..3] == [b, g, r]).expect("a segment");
+            (last(first), last(second))
+        };
+        let mut s = draw_with(&categories, &two, ChartKind::Bar, &percent);
+        assert_eq!(ends(&mut s, 170), (199, 299), "0.49 and 0.49: two halves");
+        assert_eq!(ends(&mut s, 90), (249, 299), "1.5 and 0.5: three quarters and one");
+        let mut plain = draw_with(&categories, &two, ChartKind::Bar, &Options { percent_stacked: false, ..percent });
+        assert!(ends(&mut plain, 170).1 < 250, "plainly stacked, 0.98 stops short of 2");
+
+        // The labels print the file's values, not the scaled shares.
+        let texts = [Some("49%".to_string()), Some("150%".to_string())];
+        let labelled = Options { labels: true, percent: true, ..percent };
+        let mut own = draw_with(&categories, &two, ChartKind::Bar, &labelled);
+        let mut stated = draw_with(&categories, &two, ChartKind::Bar, &Options { label_texts: &texts, ..labelled });
+        assert_eq!(bytes(&mut own), bytes(&mut stated), "the first series reads 49% and 150%");
+    }
+
+    /// A 100% axis reads 0% … 100%, not 0.0 … 1.0.
+    #[test]
+    fn a_percent_axis_is_labelled_in_percent() {
+        let axis = ValueAxis { top: 1.0, step: 0.2, percent: true };
+        let labels: Vec<String> = (0..=axis.ticks()).map(|i| axis.label(i)).collect();
+        assert_eq!(labels, ["0%", "20%", "40%", "60%", "80%", "100%"]);
+        assert_eq!(ValueAxis::new(10.0).label(0), "0", "a plain axis keeps its numbers");
+    }
+
+    /// With the value axis shown, the last tick label (centred on the plot's
+    /// right edge) keeps all its ink inside the chart.
+    #[test]
+    fn the_last_tick_label_of_a_percent_axis_is_not_cut_off() {
+        let categories = ["A".to_string()];
+        let (a, b) = ([1.0], [3.0]);
+        let two = [Series { name: None, values: &a }, Series { name: None, values: &b }];
+        let opts = Options { horizontal: true, stacked: true, percent_stacked: true, no_legend: true, ..Options::default() };
+        let mut s = draw_with(&categories, &two, ChartKind::Bar, &opts);
+        let (w, h, stride) = (s.width() as usize, s.height() as usize, s.stride() as usize);
+        let px = s.data().unwrap();
+        // Dark ink in the last column would mean glyphs run off the edge.
+        let dark = |x: usize| (0..h).any(|y| px[y * stride + x * 4..][..3].iter().all(|c| *c < 0x80) && px[y * stride + x * 4 + 3] > 0x80);
+        assert!(!dark(w - 1), "the last label runs to the chart's edge");
+    }
+
+    /// A plot placed by hand can reach both edges of the chart: its first
+    /// and last tick labels move in to stay whole, and one with room around
+    /// it keeps them centred on their ticks.
+    #[test]
+    fn tick_labels_of_a_plot_reaching_the_charts_edges_are_not_cut_off() {
+        let categories = ["A".to_string()];
+        let (a, b) = ([1.0], [3.0]);
+        let two = [Series { name: None, values: &a }, Series { name: None, values: &b }];
+        // The columns of dark ink under the plot, which ends at y 130 of 260.
+        let ink = |plot: [f64; 4]| -> Vec<usize> {
+            let opts = Options {
+                horizontal: true,
+                stacked: true,
+                percent_stacked: true,
+                no_legend: true,
+                hide_category_axis: true,
+                plot: Some(plot),
+                ..Options::default()
+            };
+            let mut s = draw_with(&categories, &two, ChartKind::Bar, &opts);
+            let (w, h, stride) = (s.width() as usize, s.height() as usize, s.stride() as usize);
+            let px = s.data().unwrap();
+            (0..w).filter(|x| (132..h).any(|y| px[y * stride + x * 4..][..3].iter().all(|c| *c < 0x80))).collect()
+        };
+        // How wide the first and the last label's ink is.
+        let ends = |ink: &[usize]| {
+            let (first, last) = (ink[0], ink[ink.len() - 1]);
+            let width = |near: &dyn Fn(usize) -> bool| {
+                let xs: Vec<usize> = ink.iter().copied().filter(|x| near(*x)).collect();
+                xs[xs.len() - 1] - xs[0]
+            };
+            (width(&|x| x < first + 40), width(&|x| x + 40 > last))
+        };
+        let (edge, room) = (ink([0.0, 0.0, 1.0, 0.5]), ink([0.1, 0.0, 0.8, 0.5]));
+        let (edge_ends, room_ends) = (ends(&edge), ends(&room));
+        assert!(edge_ends.0.abs_diff(room_ends.0) <= 1 && edge_ends.1.abs_diff(room_ends.1) <= 1, "whole labels: {edge_ends:?}, {room_ends:?}");
+        assert!(room[0] < 40 && room[room.len() - 1] > 360, "centred on x 40 and 360: {}..{}", room[0], room[room.len() - 1]);
     }
 
     /// A doughnut leaves its centre unpainted, its slices take the file's
