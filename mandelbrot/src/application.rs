@@ -153,6 +153,9 @@ mod imp {
                 ),
             );
 
+            // Copies of received files that were opened can be left after a crash.
+            crate::utils::open_file::remove_opened_files();
+
             // Set icons for shell
             gtk::Window::set_default_icon_name(crate::APP_ID);
 
@@ -163,6 +166,12 @@ mod imp {
             if let Some(connection) = self.obj().dbus_connection() {
                 LauncherBadge::start(connection, crate::APP_ID, &self.session_list);
             }
+        }
+
+        fn shutdown(&self) {
+            crate::utils::open_file::remove_opened_files();
+
+            self.parent_shutdown();
         }
 
         fn open(&self, files: &[gio::File], _hint: &str) {

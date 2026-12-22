@@ -39,6 +39,23 @@ template $ContentMessageFile: Adw.Bin {
       }
     }
 
+    Gtk.Button open {
+      visible: bind template.compact inverted;
+      valign: center;
+      icon-name: "external-link-symbolic";
+      tooltip-text: _("Open File");
+      action-name: "event.file-open";
+
+      styles [
+        "flat",
+        "circular",
+      ]
+
+      accessibility {
+        label: _("Open File");
+      }
+    }
+
     Gtk.Button save {
       visible: bind template.compact inverted;
       valign: center;

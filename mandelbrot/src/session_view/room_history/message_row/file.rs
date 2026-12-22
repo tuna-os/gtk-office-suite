@@ -1,6 +1,6 @@
 use adw::subclass::prelude::*;
 use gettextrs::gettext;
-use gtk::{glib, prelude::*};
+use gtk::{gdk, glib, glib::clone, prelude::*};
 
 use super::ContentFormat;
 use crate::gettext_f;
@@ -52,6 +52,23 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
             self.update_style();
+
+            // Open the file by clicking anywhere on the card. The button does the same for
+            // the keyboard and assistive technologies.
+            let click = gtk::GestureClick::builder()
+                .button(gdk::BUTTON_PRIMARY)
+                .build();
+            click.connect_released(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |gesture, _, _, _| {
+                    let obj = imp.obj();
+                    if !imp.compact.get() && obj.activate_action("event.file-open", None).is_ok() {
+                        gesture.set_state(gtk::EventSequenceState::Claimed);
+                    }
+                }
+            ));
+            self.obj().add_controller(click);
         }
     }
 

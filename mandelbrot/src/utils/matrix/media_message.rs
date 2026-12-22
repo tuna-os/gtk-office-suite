@@ -25,6 +25,7 @@ use crate::{
                 ThumbnailDownloader, ThumbnailSettings,
             },
         },
+        open_file::{OpenFileOutcome, open_received_file},
         save_data_to_tmp_file,
     },
 };
@@ -204,6 +205,32 @@ impl MediaMessage {
     pub(crate) async fn into_tmp_file(self, client: &Client) -> Result<File, MediaFileError> {
         let data = self.into_content(client).await?;
         Ok(save_data_to_tmp_file(data).await?)
+    }
+
+    /// Open the content of the media in another application.
+    ///
+    /// The other application gets a read-only copy.
+    pub(crate) async fn open_in_app(
+        self,
+        timestamp: &glib::DateTime,
+        client: &Client,
+        parent: &impl IsA<gtk::Widget>,
+    ) {
+        let filename = self.filename(timestamp);
+
+        let data = match self.into_content(client).await {
+            Ok(data) => data,
+            Err(error) => {
+                error!("Could not retrieve media file: {error}");
+                toast!(parent, error.to_user_facing());
+
+                return;
+            }
+        };
+
+        if open_received_file(&filename, data, parent).await == OpenFileOutcome::Failed {
+            toast!(parent, gettext("Could not open file"));
+        }
     }
 
     /// Save the content of the media to a file selected by the user.

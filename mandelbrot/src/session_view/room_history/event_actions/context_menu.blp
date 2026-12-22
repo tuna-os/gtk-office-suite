@@ -70,6 +70,18 @@ menu event-actions-menu {
     }
 
     item {
+      label: _("_Open File");
+      action: "event.file-open";
+      hidden-when: "action-missing";
+    }
+
+    item {
+      label: _("S_ave File");
+      action: "event.file-save";
+      hidden-when: "action-missing";
+    }
+
+    item {
       label: _("S_ave Image");
       action: "event.save-image";
       hidden-when: "action-missing";
