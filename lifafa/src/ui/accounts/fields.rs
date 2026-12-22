@@ -20,6 +20,179 @@ impl AccountsWindow {
             widgets.form.label_row.set_text(&email);
         }
         self.label_synced = email;
+        widgets
+            .form
+            .smime_certificate_row
+            .set_subtitle(&i18n(if self.label_synced.is_empty() {
+                "Enter an account address to check."
+            } else {
+                "Checking…"
+            }));
+    }
+
+    pub(super) fn refresh_smime_certificate(
+        &self,
+        widgets: &AccountsWindowWidgets,
+        sender: &ComponentSender<Self>,
+    ) {
+        let email = trimmed(&widgets.form.email_row);
+        if email.is_empty() {
+            widgets
+                .form
+                .smime_certificate_row
+                .set_subtitle(&i18n("Enter an account address to check."));
+            return;
+        }
+        widgets
+            .form
+            .smime_certificate_row
+            .set_subtitle(&i18n("Checking…"));
+        sender.oneshot_command(async move {
+            let query = email.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                crate::mail::smime::has_signing_certificate(
+                    &crate::mail::smime::Gpgsm::system(),
+                    &query,
+                )
+            })
+            .await
+            .map_err(|error| format!("Certificate status check failed: {error}"));
+            AccountsCmd::SmimeCertificateStatus { email, result }
+        });
+    }
+
+    pub(super) fn on_import_smime_certificate(&self, sender: &ComponentSender<Self>) {
+        let dialog = gtk::FileDialog::builder()
+            .title(i18n("Import S/MIME Certificate"))
+            .build();
+        let filter = gtk::FileFilter::new();
+        filter.set_name(Some(&i18n("Certificates")));
+        for pattern in ["*.p12", "*.pfx", "*.pem", "*.crt"] {
+            filter.add_pattern(pattern);
+        }
+        let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&filter);
+        dialog.set_filters(Some(&filters));
+        let parent = crate::relm::main_application().active_window();
+        let input = sender.input_sender().clone();
+        dialog.open(
+            parent.as_ref(),
+            gtk::gio::Cancellable::NONE,
+            move |result| {
+                if let Ok(file) = result {
+                    if let Some(path) = file.path() {
+                        input.emit(AccountsInput::SmimeCertificateFile(path));
+                    }
+                }
+            },
+        );
+    }
+
+    pub(super) fn on_smime_certificate_file(
+        &self,
+        path: std::path::PathBuf,
+        widgets: &AccountsWindowWidgets,
+        sender: &ComponentSender<Self>,
+    ) {
+        let email = trimmed(&widgets.form.email_row);
+        if email.is_empty() {
+            widgets.toasts.add_toast(adw::Toast::new(&i18n(
+                "Enter an account address before importing a certificate.",
+            )));
+            return;
+        }
+        widgets
+            .form
+            .smime_certificate_row
+            .set_subtitle(&i18n("Importing certificate…"));
+        let query = email.clone();
+        sender.oneshot_command(async move {
+            let outcome = tokio::task::spawn_blocking(move || {
+                let gpgsm = crate::mail::smime::Gpgsm::system();
+                let result = crate::mail::smime::import_certificate(&gpgsm, &path);
+                let available = crate::mail::smime::has_signing_certificate(&gpgsm, &query);
+                (result, available)
+            })
+            .await
+            .unwrap_or_else(|error| {
+                (
+                    Err(crate::mail::smime::ImportError::Other(format!(
+                        "Certificate import task failed: {error}"
+                    ))),
+                    false,
+                )
+            });
+            AccountsCmd::SmimeCertificateImported {
+                email,
+                result: outcome.0,
+                available: outcome.1,
+            }
+        });
+    }
+
+    pub(super) fn on_smime_certificate_status(
+        &self,
+        email: String,
+        result: Result<bool, String>,
+        widgets: &AccountsWindowWidgets,
+    ) {
+        if trimmed(&widgets.form.email_row).eq_ignore_ascii_case(&email) {
+            match result {
+                Ok(available) => widgets.form.smime_certificate_row.set_subtitle(&i18n(
+                    if available {
+                        "Available for signing."
+                    } else {
+                        "No signing certificate found."
+                    },
+                )),
+                Err(error) => {
+                    widgets
+                        .form
+                        .smime_certificate_row
+                        .set_subtitle(&i18n("Could not check the signing certificate."));
+                    widgets.toasts.add_toast(adw::Toast::new(
+                        &crate::i18n::i18n_f(
+                            "Could not check signing certificate: {error}",
+                            &[("error", &error)],
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    pub(super) fn on_smime_certificate_imported(
+        &self,
+        email: String,
+        result: Result<crate::mail::smime::ImportSummary, crate::mail::smime::ImportError>,
+        available: bool,
+        widgets: &AccountsWindowWidgets,
+    ) {
+        if trimmed(&widgets.form.email_row).eq_ignore_ascii_case(&email) {
+            widgets
+                .form
+                .smime_certificate_row
+                .set_subtitle(&i18n(if available {
+                    "Available for signing."
+                } else {
+                    "No signing certificate found."
+                }));
+        }
+        let text = match result {
+            Ok(summary) => crate::i18n::i18n_f(
+                "{imported} certificate(s) imported; {unchanged} unchanged; {keys} private key(s) imported.",
+                &[
+                    ("imported", &summary.imported.to_string()),
+                    ("unchanged", &summary.unchanged.to_string()),
+                    ("keys", &summary.secret_keys_imported.to_string()),
+                ],
+            ),
+            Err(error) => crate::i18n::i18n_f(
+                "Could not import certificate: {error}",
+                &[("error", &error.to_string())],
+            ),
+        };
+        widgets.toasts.add_toast(adw::Toast::new(&text));
     }
 
     pub(super) fn on_set_emoji(&mut self, text: String, widgets: &AccountsWindowWidgets) {

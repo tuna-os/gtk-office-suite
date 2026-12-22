@@ -24,5 +24,8 @@
       "permitted_losses": [],
       "used_by": ["letters-core/tests/markdown_corpus.rs"]
     }
+  },
+  "not_fixtures": {
+    "ci_queue_jobs.json": "hand-written CI queue job records read by tests/test_ci_queue_metrics.py; test data for a CI script, not a document fixture"
   }
 }

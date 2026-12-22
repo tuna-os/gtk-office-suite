@@ -45,14 +45,10 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      packages: write
+      packages: read
     outputs:
       ref: ${{ steps.resolve.outputs.ref }}
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
       - uses: docker/login-action@v4.8.0
         with:
           registry: ghcr.io
@@ -61,20 +57,18 @@ jobs:
 
       # Same image the recorded journeys use (gui-container.yml), so a
       # campaign result and a verification video describe the same
-      # environment. Building it here as a fallback means this workflow
-      # works before that one has ever published.
+      # environment. Published only from main by gui-container.yml; if
+      # missing, fail instead of building from a dispatched branch.
       - id: resolve
         env:
           REPOSITORY: ${{ github.repository }}
         run: |
           ref="ghcr.io/${REPOSITORY}/gui-test:main"
-          if docker manifest inspect "$ref" >/dev/null 2>&1; then
-            echo "Using published image $ref"
-          else
-            echo "No published image yet; building and publishing $ref"
-            docker build -t "$ref" -f tests/gui/container/Containerfile tests/gui/container
-            docker push "$ref"
+          if ! docker manifest inspect "$ref" >/dev/null 2>&1; then
+            echo "::error::$ref is not published. Run gui-container.yml on main first."
+            exit 1
           fi
+          echo "Using published image $ref"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
   campaign:

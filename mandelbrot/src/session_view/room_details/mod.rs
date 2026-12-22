@@ -19,6 +19,7 @@ mod members_page;
 mod membership_subpage_item;
 mod permissions;
 mod upgrade_dialog;
+mod widget_window;
 
 pub(super) use self::general_page::disappearing_label;
 use self::{
