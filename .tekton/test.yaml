@@ -9,7 +9,7 @@
 # scope rule: scripts/ci_scope.py decides from the pull request's diff
 # against its merge base whether the heavy lanes have anything to judge.
 #
-# Caches live on the PVC gtk-office-suite-cache: apt archives, rustup and
+# Caches live in /var/lib/tuna-ci-cache/gtk-office-suite on each node: apt archives, rustup and
 # CARGO_HOME, and two cargo target directories. A run takes a free target
 # slot under flock and holds it to the end, so two runs never build into
 # (or run tests out of) the same directory; a third builds in a private
@@ -37,8 +37,6 @@ spec:
   workspaces:
     - name: source
       emptyDir: {}
-    - name: cache
-      persistentVolumeClaim: {claimName: gtk-office-suite-cache}
   pipelineSpec:
     params:
       - {name: repo_url}
@@ -47,7 +45,6 @@ spec:
       - {name: target_branch}
     workspaces:
       - {name: source}
-      - {name: cache}
     tasks:
       # Which heavy lanes does the change reach? (ci.yml's `scope` step) A
       # small pod of its own, so a pull request the workspace lanes have
@@ -79,7 +76,7 @@ spec:
               image: mirror.gcr.io/library/buildpack-deps:noble
               workingDir: $(workspaces.source.path)
               computeResources:
-                requests: {cpu: 100m, memory: 256Mi}
+                requests: {cpu: 50m, memory: 128Mi}
                 limits: {cpu: "1", memory: 1Gi}
               env:
                 - {name: REPO, value: $(params.repo_url)}
@@ -121,7 +118,6 @@ spec:
           - {input: $(tasks.scope.results.heavy), operator: in, values: ["true"]}
         workspaces:
           - {name: source, workspace: source}
-          - {name: cache, workspace: cache}
         params:
           - {name: repo_url, value: $(params.repo_url)}
           - {name: revision, value: $(params.revision)}
@@ -131,16 +127,24 @@ spec:
             - {name: revision}
           workspaces:
             - {name: source}
-            - {name: cache}
+          # The cache is a directory at the same path on every node, so Kueue
+          # can admit a run to whichever node has room (one ResourceFlavor
+          # per node, karnataka first; tuna-os/cluster) and the run uses that
+          # node's copy. The gtk-office-suite-cache PVC pinned it to one node.
+          volumes:
+            - name: cache
+              hostPath: {path: /var/lib/tuna-ci-cache/gtk-office-suite, type: DirectoryOrCreate}
           stepTemplate:
             workingDir: $(workspaces.source.path)
+            volumeMounts:
+              - {name: cache, mountPath: /workspace/cache}
             computeResources:
-              requests: {cpu: 100m, memory: 256Mi}
+              requests: {cpu: 50m, memory: 128Mi}
               limits: {cpu: "1", memory: 1Gi}
             env:
               - {name: REPO, value: $(params.repo_url)}
               - {name: REV, value: $(params.revision)}
-              - {name: CACHE, value: $(workspaces.cache.path)}
+              - {name: CACHE, value: /workspace/cache}
           steps:
             - name: clone
               image: mirror.gcr.io/library/buildpack-deps:noble-scm
@@ -153,13 +157,17 @@ spec:
                 git log -1 --oneline
             - name: test
               image: mirror.gcr.io/library/buildpack-deps:noble
+              # A pod reserves the SUM of its steps' requests although the
+              # steps run one at a time, so clone and scope ask for little.
+              # Request near the build's typical use; the limit lets cargo
+              # (CARGO_BUILD_JOBS=8) burst on an idle node.
               computeResources:
-                requests: {cpu: "2", memory: 4Gi}
+                requests: {cpu: "1", memory: 2Gi}
                 limits: {cpu: "8", memory: 16Gi}
               env:
                 - {name: DEBIAN_FRONTEND, value: noninteractive}
-                - {name: RUSTUP_HOME, value: $(workspaces.cache.path)/rustup}
-                - {name: CARGO_HOME, value: $(workspaces.cache.path)/cargo}
+                - {name: RUSTUP_HOME, value: /workspace/cache/rustup}
+                - {name: CARGO_HOME, value: /workspace/cache/cargo}
                 - {name: CARGO_TERM_COLOR, value: always}
                 - {name: CARGO_PROFILE_DEV_DEBUG, value: line-tables-only}
                 - {name: CARGO_PROFILE_TEST_DEBUG, value: line-tables-only}
@@ -171,7 +179,7 @@ spec:
                 - {name: SCCACHE_SHA256, value: 178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80}
                 # Named exactly `sccache`: renamed, it does not recognise itself
                 # when cargo stacks it with clippy-driver, and recurses forever.
-                - {name: RUSTC_WRAPPER, value: $(workspaces.cache.path)/sccache/v0.21.0/sccache}
+                - {name: RUSTC_WRAPPER, value: /workspace/cache/sccache/v0.21.0/sccache}
                 - {name: SCCACHE_WEBDAV_ENDPOINT, value: "http://sccache.build-cache.svc.cluster.local:8080/"}
                 - {name: SCCACHE_WEBDAV_KEY_PREFIX, value: gtk-office-suite}
                 # The container sees every host CPU; build and test with

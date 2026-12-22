@@ -178,10 +178,30 @@ impl AccountsWindow {
 
         // Auto-fill the label from the email as it's typed (until customized).
         let es = sender.clone();
+        let smime_status_timer =
+            std::rc::Rc::new(std::cell::RefCell::new(None::<gtk::glib::SourceId>));
+        widgets.form.email_row.connect_changed(move |_| {
+            es.input_sender().emit(AccountsInput::EmailChanged);
+            if let Some(timer) = smime_status_timer.borrow_mut().take() {
+                timer.remove();
+            }
+            let timer_slot = smime_status_timer.clone();
+            let input = es.input_sender().clone();
+            let timer = gtk::glib::timeout_add_local_once(
+                std::time::Duration::from_millis(250),
+                move || {
+                    timer_slot.borrow_mut().take();
+                    input.emit(AccountsInput::RefreshSmimeStatus);
+                },
+            );
+            *smime_status_timer.borrow_mut() = Some(timer);
+        });
+
+        let s = sender.clone();
         widgets
             .form
-            .email_row
-            .connect_changed(move |_| es.input_sender().emit(AccountsInput::EmailChanged));
+            .smime_import_button
+            .connect_clicked(move |_| s.input_sender().emit(AccountsInput::ImportSmimeCertificate));
 
         // The preview circle follows the name, label and email (its
         // initials) as they are typed; its color is a stylesheet.

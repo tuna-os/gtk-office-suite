@@ -42,6 +42,7 @@ mod actions;
 mod assistant;
 mod assistant_organize;
 mod attachments;
+mod audio_recorder;
 // Fork-only: reply with an attachment edited in another app (A2).
 mod reply_with_edit;
 mod boot;
@@ -140,6 +141,7 @@ mod text_search;
 mod theme;
 mod to_calendar;
 mod transfer;
+mod voice_transcribe;
 mod tray;
 mod types;
 mod undo;
