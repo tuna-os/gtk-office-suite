@@ -684,9 +684,11 @@ impl AppModel {
     pub(super) fn notified_reply(&self, m: Message, sender: &ComponentSender<Self>) {
         let key = (m.account_id, m.folder_id, m.id);
         let (s1, s2) = (sender.clone(), sender.clone());
+        let endpoint = super::quick_reply::voice_endpoint(&crate::config::load_privacy()).ok();
         super::quick_reply::present(
             &self.window,
             &m,
+            endpoint,
             move |text| {
                 s1.input(AppMsg::QuickReplySend {
                     account_id: key.0,
