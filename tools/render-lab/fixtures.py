@@ -1024,10 +1024,15 @@ def tables(img=None):
     ws.page_setup.orientation = ws.ORIENTATION_PORTRAIT
     for col in "ABCD":
         ws.column_dimensions[col].width = 12
+    # A word of its own in each row (#1936): Tier B sees the whole sheet,
+    # and compare.py finds page 1 in it from the words both sides read
+    # exactly once. "Left 01" repeated row 1's number, so none were, page 1
+    # was not found and all four pages were squeezed onto it (#3244).
+    probes = "alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima".split()
     for r in range(1, 13):
         ws.row_dimensions[r].height = 18
         ws.cell(r, 1, f"Break item {r:02d}")
-        ws.cell(r, 2, f"Left {r:02d}")
+        ws.cell(r, 2, f"Left {probes[r - 1]}")
         ws.cell(r, 3, f"Right {r:02d}")
         ws.cell(r, 4, r * 10)
     ws.row_breaks.append(Break(id=6))
