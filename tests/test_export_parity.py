@@ -234,9 +234,11 @@ class ScreenRatchetTest(unittest.TestCase):
         _, notes, _ = self.verdict_output(*self.CHANGED, actions="")
         self.assertEqual(notes, [])
 
+    LOST = {"verdict": "amber", "lost_lines": 1, "missed_words": ["pulse"],
+            "lost_line_words": [[{"text": "Opinion", "found": True}, {"text": "pulse", "found": False}]]}
+
     def test_tier_a_losses_name_every_non_green_document(self):
-        lost = {"verdict": "amber", "lost_lines": 1, "missed_words": ["pulse"],
-                "lost_line_words": [[{"text": "Opinion", "found": True}, {"text": "pulse", "found": False}]]}
+        lost = self.LOST
         text = self.compare.tier_a_losses({
             "decks/real-survey": {"A": lost, "B": lost},
             "decks/real-moved": {"A": {"verdict": "amber", "lost_lines": 0}},
@@ -247,6 +249,25 @@ class ScreenRatchetTest(unittest.TestCase):
             "decks/real-moved A:amber no lost lines",
             f"decks/real-survey A:amber {self.compare.format_lost_lines(lost)}",
         ])
+
+    def test_compare_writes_the_lost_lines_run_sh_prints(self):
+        # Through main(): run.sh only ever sees the file, and prints nothing
+        # at all when it is absent.
+        write_json(os.path.join(self.tmp.name, "manifest.json"), [fx("decks", "real-survey"), fx("decks", "real-fine")])
+        write_json(self.base, {"decks/real-survey": {"A": "amber"}, "decks/real-fine": {"A": "green"}})
+
+        def score(_app, _dir, tier, _cache, feature):
+            if tier != "A":
+                return None
+            unscored = dict.fromkeys((*self.compare.METRICS, "pages_ours", "pages_lo"))
+            return {**unscored, **(self.LOST if feature == "real-survey" else {"verdict": "green"})}
+
+        argv = ["compare.py", self.tmp.name, self.tmp.name, "--baseline", self.base]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(self.compare, "score_fixture", score), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.compare.main()
+        with open(os.path.join(self.tmp.name, "lost-lines.txt")) as f:
+            self.assertEqual(f.read(), f"decks/real-survey A:amber {self.compare.format_lost_lines(self.LOST)}\n")
 
 
 class RunShPrintsTheVerdictLast(unittest.TestCase):
