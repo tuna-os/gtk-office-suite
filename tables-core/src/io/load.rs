@@ -639,6 +639,8 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
                     sheet.row_heights[r] = px;
                 }
             }
+            sheet.show_headings = props.show_headings.unwrap_or(true);
+            sheet.show_gridlines = props.show_gridlines;
             if let Some((rows, cols)) = props.frozen {
                 sheet.frozen_rows = rows.min(sheet.rows);
                 sheet.frozen_cols = cols.min(sheet.cols);
@@ -938,6 +940,8 @@ pub fn load_ods_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>), 
         }
         sheet.print_header = p.print_header.clone();
         sheet.print_footer = p.print_footer.clone();
+        sheet.show_headings = p.show_headings.unwrap_or(true);
+        sheet.show_gridlines = p.show_gridlines;
         if let Some((family, size)) = &p.default_font {
             (sheet.default_font_family, sheet.default_font_size) = (family.clone(), *size);
         }
