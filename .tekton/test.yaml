@@ -194,6 +194,8 @@ spec:
                 export PATH="$CARGO_HOME/bin:$PATH"
 
                 echo "==> GTK4 + libadwaita dev libraries and Xvfb"
+                # The container is thrown away: no flush to disk per unpacked file.
+                echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/ci-unsafe-io
                 mkdir -p "$CACHE/apt/archives/partial"
                 (
                   flock 9
