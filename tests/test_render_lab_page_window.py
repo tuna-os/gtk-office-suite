@@ -103,6 +103,79 @@ def test_less_than_a_row_past_the_page_is_scored_whole(monkeypatch):
     assert same is ours and scale == 1.01
 
 
+def _rows(size, origin, rows):
+    """`rows` lines of text 20 px apart from `origin`, each line inked
+    differently, so a line drawn at another line's place does not match."""
+    img = Image.new("RGB", size, "white")
+    x0, y0 = origin
+    for r in range(rows):
+        for c in range(40):
+            if c in (0, 39) or (r * 7919 + c * c * 31 + r * c * 13) % 5 < 2:
+                img.paste((0, 0, 0), (x0 + c * 8, y0 + r * 20, x0 + c * 8 + 6, y0 + r * 20 + 10))
+    return img
+
+
+def _score_pages(compare, monkeypatch, d, tier, feature, ours_pages, lo_pages=2):
+    """The verdict on a 44-row sheet LibreOffice printed on `lo_pages`
+    pages, 42 rows on the first, where we wrote `ours_pages` images: one is
+    the whole sheet, as on screen; more are pages like LibreOffice's.
+    Scored on pixels alone: no OCR, the page placed as its words would."""
+    page = _rows((816, 1056), (96, 96), 42)
+    for n in range(1, lo_pages + 1):
+        page.save(d / f"lo-{n}.png")
+    for n in range(1, ours_pages + 1):
+        rows = 44 if ours_pages == 1 else 42
+        ours = _rows((400, 30 + rows * 20), (44, 25), rows)
+        ours.paste((243, 243, 243), (0, 0, 400, 20))
+        ours.paste((243, 243, 243), (0, 0, 40, ours.height))
+        ours.save(d / f"{tier}-{n}.png")
+    monkeypatch.setattr(compare, "page_bag", lambda path: None)
+    monkeypatch.setattr(compare, "word_overlap", lambda lo, ours: 0.0)
+    monkeypatch.setattr(compare, "ocr_words", lambda img, tables: None)
+    monkeypatch.setattr(compare, "reference_words", lambda lo, ref, app: None)
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (0.0, 0.0, r.width, r.height, 1.0))
+    return compare.score_fixture("tables", str(d), tier, {}, feature)
+
+
+@pytest.mark.parametrize("feature", ["paginated-letter", "paginated-ods-header-margin"])
+def test_a_lost_page_break_is_not_green_in_tier_a(monkeypatch, tmp_path, feature):
+    """Tier A writes one image per page for these fixtures, so one image of
+    a sheet LibreOffice printed on two pages is our pagination losing the
+    break, not a screen to cut page 1 out of (#3244)."""
+    m = _score_pages(_compare(), monkeypatch, tmp_path, "A", feature, ours_pages=1)
+    assert m["verdict"] == "amber"
+    assert not m["page_count_match"]
+    assert (m["pages_ours"], m["pages_lo"]) == (1, 2)
+
+
+def test_the_same_capture_in_tier_b_is_cut_to_the_page(monkeypatch, tmp_path):
+    m = _score_pages(_compare(), monkeypatch, tmp_path, "B", "paginated-letter", ours_pages=1)
+    assert m["verdict"] == "green"
+    assert m["ssim"] > 0.95
+    assert m["page_count_match"]
+
+
+@pytest.mark.parametrize("ours_pages,lo_pages", [(2, 3), (3, 2), (2, 1)])
+def test_any_other_page_count_is_not_green_in_tier_a(monkeypatch, tmp_path, ours_pages, lo_pages):
+    """The pages both sides have match here; only their number differs."""
+    m = _score_pages(_compare(), monkeypatch, tmp_path, "A", "paginated-letter", ours_pages, lo_pages)
+    assert m["ssim"] > 0.95
+    assert m["verdict"] == "amber"
+    assert (m["pages_ours"], m["pages_lo"]) == (ours_pages, lo_pages)
+
+
+def test_the_same_page_count_is_green_in_tier_a(monkeypatch, tmp_path):
+    m = _score_pages(_compare(), monkeypatch, tmp_path, "A", "paginated-letter", ours_pages=2)
+    assert m["verdict"] == "green" and m["page_count_match"]
+
+
+def test_a_fixture_dumped_as_one_image_is_cut_in_tier_a(monkeypatch, tmp_path):
+    """Not in capture.py's PAGED_DUMP: Tier A writes the whole sheet too,
+    and one image says nothing about our pagination."""
+    m = _score_pages(_compare(), monkeypatch, tmp_path, "A", "tall-sheet", ours_pages=1)
+    assert m["verdict"] == "green" and m["page_count_match"]
+
+
 def test_without_paired_words_the_capture_is_scored_whole(monkeypatch):
     compare = _compare()
     ref = Image.new("RGB", (100, 100), "white")

@@ -56,6 +56,7 @@ from PIL import Image, ImageOps
 # Sibling modules: this file is also loaded by path (tests, export_compare).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from capture import PAGED_DUMP
 from compare_ocr import (  # noqa: F401  (re-exported: tests and export_compare use compare.<name>)
     LOST_LINE_MIN_WORDS,
     PX_TO_PT,
@@ -767,10 +768,12 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
     ours_pages = sorted(glob.glob(os.path.join(d, f"{tier}-[0-9]*.png")), key=page_no)
     if not lo_pages or not ours_pages:
         return None
+    n_printed = len(lo_pages)
     # Tier B can only see the pages on screen (capture.py stops at the
     # viewport), so it is scored on those; Tier A judges the rest. Tables
     # has no pages on screen: its Tier A dump is the grid's viewport too
-    # (tables/src/window.rs writes A-1 only), so a sheet LibreOffice prints
+    # (tables/src/window.rs writes A-1 only, but for PAGED_DUMP, whose page
+    # count is checked below), so a sheet LibreOffice prints
     # on nine pages scored eight of them as missing. The real corpus showed
     # it (#1200): every Tables document red in A, amber in B, from the same
     # picture.
@@ -832,6 +835,14 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
     m["lost_line_words"] = [ln for p in per_page for ln in p.get("lost_line_words", [])]
     m["pages_lo"], m["pages_ours"] = len(lo_pages), len(ours_pages)
     m["page_count_match"] = partial or len(lo_pages) == len(ours_pages)
+    if tier == "A" and f"{app}/{feature}" in PAGED_DUMP:
+        # Here Tier A does write one image per printed page, so another
+        # number of images is our pagination differing from LibreOffice's.
+        # One image alone is a lost page break: Tables then writes the whole
+        # sheet, and window_to_page cuts a page 1 out of it that scores
+        # green (#3244).
+        m["pages_lo"] = n_printed
+        m["page_count_match"] = n_printed == len(ours_pages)
     if lo_page is not None:
         m["lo_page"] = lo_page
     if app == "tables" and feature == "wrap-text":
