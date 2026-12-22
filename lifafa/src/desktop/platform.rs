@@ -182,7 +182,7 @@ fn install_command_for(text: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{field_in, install_command_for, text_is_mint};
+    use super::{field_in, install_command_for, text_is_mint, text_is_tuna};
 
     #[test]
     fn install_command_follows_the_distribution_family() {

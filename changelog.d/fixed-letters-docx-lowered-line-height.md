@@ -1,0 +1,1 @@
+- Letters: lines of raised or lowered text (Word's `w:position`) are as tall as LibreOffice draws them, to the twip, so a page of them no longer drifts up (#1616).

@@ -307,8 +307,8 @@ fn a_keystroke_on_200_paragraphs_relays_out_within_budget() {
         let (median, p95) = (samples[10], samples[19]);
         eprintln!("keystroke relayout on 200 paragraphs: p95 {p95:?}, median {median:?}; full layout {full:?}");
         // Generous for an unoptimised build on a shared CI runner.
-        const BUDGET: Duration = Duration::from_millis(100);
-        assert!(p95 <= BUDGET, "keystroke p95 {p95:?} over {BUDGET:?}");
+        let budget = suite_common::perf_budget::scaled(Duration::from_millis(100));
+        assert!(p95 <= budget, "keystroke p95 {p95:?} over {budget:?}");
         assert!(median < full, "a keystroke must cost less than laying out from scratch ({median:?} vs {full:?})");
         check(&buf, &live, "typing");
     });

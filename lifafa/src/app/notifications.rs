@@ -1,7 +1,7 @@
 //! Desktop notifications for new mail and what their buttons do.
 
-use adw::prelude::*;
 use crate::relm::prelude::*;
+use adw::prelude::*;
 
 use crate::models::{Folder, FolderKind, Message};
 use crate::ui::message_list::MessageListInput;
@@ -324,19 +324,66 @@ impl AppModel {
                     if m.body.is_empty() {
                         self.pending_notified_reply = Some(m);
                     } else {
-                        self.open_reply(
-                            m.account_id,
-                            self.reply_context(
-                                &m,
-                                reply_prefill(
-                                    &m,
-                                    &self.own_identities(m.account_id),
-                                    &self.reply_header,
-                                ),
-                            ),
-                            (m.account_id, m.id),
-                            &sender,
-                        );
+                        self.notified_reply(m, &sender);
+                    }
+                }
+            }
+
+            AppMsg::QuickReplyFull {
+                account_id,
+                folder_id,
+                message_id,
+                text,
+            } => {
+                if let Some(m) = notified_message(account_id, folder_id, message_id, &self.folders)
+                {
+                    let m = self.with_cached_body(m);
+                    let own = self.own_identities(m.account_id);
+                    let prefill = super::quick_reply::quick_reply_prefill(
+                        &m,
+                        &own,
+                        &self.reply_header,
+                        &text,
+                    )
+                    .unwrap_or_else(|| reply_prefill(&m, &own, &self.reply_header));
+                    self.open_reply(
+                        m.account_id,
+                        self.reply_context(&m, prefill),
+                        (m.account_id, m.id),
+                        &sender,
+                    );
+                }
+            }
+
+            AppMsg::QuickReplySend {
+                account_id,
+                folder_id,
+                message_id,
+                text,
+            } => {
+                if let Some(m) = notified_message(account_id, folder_id, message_id, &self.folders)
+                {
+                    let m = self.with_cached_body(m);
+                    let own = self.own_identities(m.account_id);
+                    let signature = super::quick_reply::default_signature_html(
+                        self.account_config(m.account_id),
+                    );
+                    let out = super::quick_reply::quick_reply_send(
+                        &m,
+                        &own,
+                        &self.reply_header,
+                        &text,
+                        |p| self.reply_context(&m, p),
+                        &signature,
+                        crate::config::load_privacy().signature_dashes,
+                    );
+                    if let Some(out) = out {
+                        // No composer sent it. Composer ids start at 1, so 0 never
+                        // matches `reader_compose` and no send morph is built.
+                        sender.input(AppMsg::SendMessage {
+                            from: 0,
+                            out: Box::new(out),
+                        });
                     }
                 }
             }
@@ -511,6 +558,18 @@ impl AppModel {
         install_invite_actions(sender, ty);
         self.install_windowed_message_actions(sender, ty);
         install_copy_code_action(sender);
+        // Inline reply text from the shell's reply field (#3040).
+        // Start the shell probe now, so the first mail already knows.
+        let _ = crate::desktop::notify_portal::shell_offers_inline_reply();
+        let tx = sender.input_sender().clone();
+        crate::desktop::notify_portal::listen(move |account_id, folder_id, message_id, text| {
+            tx.emit(AppMsg::QuickReplySend {
+                account_id,
+                folder_id,
+                message_id,
+                text,
+            });
+        });
     }
 
     /// Present (a click on an alert) and the "message ready" alerts'
@@ -618,6 +677,35 @@ impl AppModel {
             });
             app.add_action(&act);
         }
+    }
+
+    /// A notification's Reply, once the body is known: the compact Quick
+    /// reply window (#3040).
+    pub(super) fn notified_reply(&self, m: Message, sender: &ComponentSender<Self>) {
+        let key = (m.account_id, m.folder_id, m.id);
+        let (s1, s2) = (sender.clone(), sender.clone());
+        let endpoint = super::quick_reply::voice_endpoint(&crate::config::load_privacy()).ok();
+        super::quick_reply::present(
+            &self.window,
+            &m,
+            endpoint,
+            move |text| {
+                s1.input(AppMsg::QuickReplySend {
+                    account_id: key.0,
+                    folder_id: key.1,
+                    message_id: key.2,
+                    text,
+                })
+            },
+            move |text| {
+                s2.input(AppMsg::QuickReplyFull {
+                    account_id: key.0,
+                    folder_id: key.1,
+                    message_id: key.2,
+                    text,
+                })
+            },
+        );
     }
 
     /// GNOME keeps a notification after the app that posted it has quit,
