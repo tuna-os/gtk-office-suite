@@ -466,6 +466,12 @@ const CALC_STD_ROW_PX: f64 = 0.178 * 96.0;
 fn calc_optimal_row_px(size_pt: f64) -> f64 {
     ((1.18 * size_pt + 0.84) * 96.0 / 72.0).max(CALC_STD_ROW_PX)
 }
+
+/// Whether one line in a cell's own font size fits a row of `row_px` as
+/// Calc fits it (`calc_optimal_row_px`), so the row needn't grow for it.
+fn one_line_fits_row(font_size: Option<f64>, row_px: f64) -> bool {
+    font_size.is_some_and(|size| calc_optimal_row_px(size) <= row_px + 0.5)
+}
 /// What any other grown row adds (an xlsx row with no height of its own
 /// holding wrapped or resized text). Taking Calc's 2 here too turned
 /// july-2026-fiscal-risks' Tier A red in CI.
@@ -596,6 +602,14 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             // are 20 px in Calc, where the grown row's padding made them 23
             // (tables/unheaded-bordered-musts, #1939).
             if !fit && layout.line_count() <= 1 && !style.font_size.is_some_and(|s| s > sheet.default_font_size) {
+                continue;
+            }
+            // Nor does one line in a larger font that Calc's optimal height
+            // still fits in the row as it is: 12 pt needs 20 px, so the 12 pt
+            // Arial rows of avian-influenza and exceptional-learning, under
+            // an 11 pt default and a 15.5 or 15 pt row, are 20 px in Calc,
+            // where growing them for the font made them 24.
+            if !fit && layout.line_count() <= 1 && one_line_fits_row(style.font_size, sheet.row_heights[r]) {
                 continue;
             }
             // A row at the sheet's own default grows by the grown row's
@@ -1453,6 +1467,27 @@ mod tests {
             assert!((h - want).abs() <= 0.1, "{face} {size} pt: {h} px, Calc {want}");
         }
         assert!((calc_optimal_row_px(36.0) - 57.75).abs() <= 0.1);
+    }
+
+    /// One line of 12 pt text needs the 20 px Calc gives it, so a 20 px row
+    /// keeps its height (avian-influenza's rows were 24); 14 pt still grows
+    /// it, as the titles of the wide-unheaded fixtures do in Calc.
+    #[test]
+    fn a_larger_font_that_still_fits_the_row_does_not_grow_it() {
+        assert!(one_line_fits_row(Some(12.0), 20.0));
+        assert!(!one_line_fits_row(Some(14.0), 20.0));
+        assert!(!one_line_fits_row(None, 20.0));
+        let mut sheet = SheetModel::new("S", 1, 2, 0);
+        sheet.data[0][0] = "Week 1 (2025)".into();
+        sheet.styles[0][0].font_size = Some(12.0);
+        sheet.data[0][1] = "Title".into();
+        sheet.grow_rows.insert(0);
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], tables_core::sheet::ROW_HEIGHT);
+        sheet.styles[0][1].font_size = Some(14.0);
+        sheet.grow_rows.insert(0);
+        fit_rows_to_content(&mut sheet);
+        assert!(sheet.row_heights[0] > tables_core::sheet::ROW_HEIGHT + 1.0, "{}", sheet.row_heights[0]);
     }
 
     /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a
