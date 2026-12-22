@@ -15,11 +15,13 @@ Verifies that:
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -111,6 +113,16 @@ class AppearanceJourneyWiring(unittest.TestCase):
         wf = (ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8")
         self.assertIn("tests/gui/run_appearance_tests.sh", wf)
         self.assertIn("upload-artifact", wf)
+
+    def test_ci_workflow_installs_git_before_the_checkout(self):
+        # The Fedora image has no git. Without it actions/checkout unpacks an
+        # archive with no history, and the next `git` command exits 127.
+        wf = (ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8")
+        steps = yaml.safe_load(wf)["jobs"]["appearance"]["steps"]
+        checkout = next(i for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/checkout@"))
+        installs = [s for s in steps[:checkout] if re.search(r"dnf install\b.*\bgit\b", s.get("run", ""), re.S)]
+        self.assertTrue(installs, "git must be installed before actions/checkout")
+        self.assertNotIn("if", installs[0], "every run checks out, so every run needs git")
 
 
 if __name__ == "__main__":
