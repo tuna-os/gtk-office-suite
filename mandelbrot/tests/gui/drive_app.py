@@ -261,7 +261,7 @@ def step_login(driver, args):
     driver.fill(user_entry, args.username, "username")
     password_entry = wait_editable(driver, ("Password",), 10)
     driver.fill(password_entry, args.password, "password", secret=True)
-    driver.press(driver.wait_for("next", named("Next", roles=BUTTON), 10), "Next")
+    driver.press(driver.wait_for("log-in", named("Log In", roles=BUTTON), 10), "Log In")
 
     # Session setup for a brand-new account: create the crypto identity, then
     # account recovery, then acknowledge the recovery key. Each page is

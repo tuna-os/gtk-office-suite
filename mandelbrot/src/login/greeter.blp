@@ -9,6 +9,9 @@ template $Greeter: Adw.NavigationPage {
   child: Adw.ToolbarView {
     [top]
     Adw.HeaderBar {
+      // The page shows the title itself.
+      show-title: false;
+
       [start]
       Gtk.Button back_button {
         action-name: "win.show-session";
@@ -114,7 +117,7 @@ template $Greeter: Adw.NavigationPage {
 
               Gtk.Button qr_login_button {
                 can-shrink: true;
-                label: _("Sign in with _QR Code");
+                label: _("Log In With _QR Code");
                 use-underline: true;
                 action-name: "navigation.push";
                 action-target: "'qr-code'";
@@ -127,7 +130,7 @@ template $Greeter: Adw.NavigationPage {
               // Beeper accounts have no Matrix password (#2592).
               Gtk.Button beeper_login_button {
                 can-shrink: true;
-                label: _("Sign in with _Beeper");
+                label: _("Log In With _Beeper");
                 use-underline: true;
                 action-name: "navigation.push";
                 action-target: "'beeper'";

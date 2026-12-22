@@ -88,7 +88,7 @@ sliding sync mid-session). The active mode is logged at startup.
 Both directions, on OAuth 2.0 homeservers (matrix.org and anything running
 matrix-authentication-service):
 
-* **Sign in with QR code** (login screen): scan the code shown by your
+* **Log in with QR code** (login screen): scan the code shown by your
   existing device, compare the two-digit check code, and the new session is
   set up with encryption transferred — no password typing.
 

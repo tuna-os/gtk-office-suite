@@ -17,6 +17,7 @@ mod imp {
     #[derive(Debug, Default, glib::Properties)]
     #[properties(wrapper_type = super::CallDialog)]
     pub struct CallDialog {
+        pub(super) toolbar_view: adw::ToolbarView,
         pub(super) stack: gtk::Stack,
         pub(super) header_bar: adw::HeaderBar,
         pub(super) prescreen: CallPrescreen,
@@ -45,31 +46,28 @@ mod imp {
             obj.set_follows_content_size(false);
             obj.set_title(&gettext("Call"));
 
-            let close_button = gtk::Button::builder()
-                .icon_name("close-symbolic")
-                .tooltip_text(gettext("Close"))
-                .css_classes(["flat"])
-                .build();
-            close_button.connect_clicked(clone!(
-                #[weak]
-                obj,
-                move |_| {
-                    obj.close();
-                }
-            ));
-            self.header_bar.pack_end(&close_button);
-
             self.stack
                 .set_transition_type(gtk::StackTransitionType::Crossfade);
             self.stack.add_named(&self.prescreen, Some("prescreen"));
             self.stack.add_named(&self.call_view, Some("call"));
 
-            let toolbar_view = adw::ToolbarView::new();
-            toolbar_view.add_top_bar(&self.header_bar);
-            toolbar_view.set_content(Some(&self.stack));
-            obj.set_child(Some(&toolbar_view));
-
             let state = self.state.borrow().clone();
+
+            // Say which room this is about, before the camera or the microphone are
+            // used.
+            if let Some(state) = &state {
+                let title = adw::WindowTitle::new("", &gettext("Call"));
+                state
+                    .bind_property("room-name", &title, "title")
+                    .sync_create()
+                    .build();
+                self.header_bar.set_title_widget(Some(&title));
+            }
+
+            self.toolbar_view.add_top_bar(&self.header_bar);
+            self.toolbar_view.set_content(Some(&self.stack));
+            obj.set_child(Some(&self.toolbar_view));
+
             self.prescreen.set_state(state.clone());
             self.call_view.set_state(state.clone());
 
@@ -141,6 +139,8 @@ mod imp {
 
             let page = if disconnected { "prescreen" } else { "call" };
             self.stack.set_visible_child_name(page);
+            // The call view has its own bar, with the name of the room and a way back.
+            self.toolbar_view.set_reveal_top_bars(disconnected);
         }
     }
 }

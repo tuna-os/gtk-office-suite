@@ -1,0 +1,1 @@
+- Mandelbrot: the call window shows the room before you join, says when nobody else is there, and has one close button. The login pages are simpler and use the same words everywhere.
