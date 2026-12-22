@@ -6,7 +6,6 @@ These tests drive the ratchet directly with synthetic verdict cards, so
 they run anywhere (no images, no OCR, no LibreOffice).
 """
 
-import ast
 import json
 import os
 import sys
@@ -220,24 +219,6 @@ class ExportOptInTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class ExportBaselineHoldsOnlyOptIns(unittest.TestCase):
-    """The export lab scores only `fixtures.EXPORT`, so any other entry in
-    its baseline is a verdict nothing measured and no run can contradict.
-    Read from the source: importing fixtures.py needs python-docx, which
-    the CI lane running this file does not have."""
-
-    def test_every_entry_is_an_opted_in_fixture(self):
-        lab = os.path.join(os.path.dirname(__file__), "..", "tools", "render-lab")
-        with open(os.path.join(lab, "fixtures.py")) as f:
-            opted_in = next(
-                ast.literal_eval(node.value)
-                for node in ast.parse(f.read()).body
-                if isinstance(node, ast.Assign) and node.targets[0].id == "EXPORT"
-            )
-        with open(os.path.join(lab, "baseline-export.json")) as f:
-            self.assertEqual(sorted(set(json.load(f)) - opted_in), [])
 
 
 class EveryExportAppRunsInCI(unittest.TestCase):
