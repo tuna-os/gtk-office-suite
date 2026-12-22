@@ -483,15 +483,17 @@ fn face_line_px(layout: &pango::Layout) -> Option<f64> {
     (units > 0).then(|| units as f64 / pango::SCALE as f64)
 }
 
-/// The row Calc gives one wrapped line in a row with no height of its own:
-/// the line's font's glyph box (`head` yMax - yMin) at its size, in whole
-/// twips, floored to whole pixels. Calc sizes wrapped text with its edit engine, which measures
-/// the box, not the line: Inter (where Aptos Narrow falls back) has a
-/// 1.43 em box, so its wrapped 11 pt rows are 21 px where its plain ones
-/// are 19 (fruit-and-vegetable's table). LibreOffice 26.2, one line under
-/// a 14.5 pt default: Inter 11 and 12 pt wrap to 21 and 22, Liberation
-/// Sans 12 and 14 to 20 and 23 (boxes 1.283 em), Carlito 11 to 18.7, under
-/// the default.
+/// The row Calc gives one wrapped line in a row with no height of its own,
+/// when the line's font has CFF outlines: the font's glyph box (`head`
+/// yMax - yMin) at its size, in whole twips, floored to whole pixels.
+/// Calc sizes wrapped text with its edit engine, which measures a CFF
+/// font by its box: Inter (where Aptos Narrow and missing fonts fall
+/// back) has a 1.43 em box, so its wrapped 11 pt rows are 21 px where its
+/// plain ones are 19 (fruit-and-vegetable's table). TrueType fonts keep
+/// their line's row however tall their box: LibreOffice 26.2, one line
+/// under a 14.5 pt default, wraps Inter 11 and 12 pt to 21 and 22 px,
+/// and DejaVu Sans 11 (a 1.70 em box), Carlito 11 and Liberation Sans 12
+/// to 19, 19 and 20, as unwrapped.
 fn calc_wrap_row_px(layout: &pango::Layout) -> Option<f64> {
     use gtk4::pango::prelude::FontExt;
     let (_, size_pt, dpi) = layout_line_metrics(layout)?;
@@ -511,7 +513,8 @@ fn wrap_row_px(em: f64, size_pt: f64, dpi: f64) -> f64 {
     (twips * dpi / 1440.0).floor()
 }
 
-/// A system font's glyph box height in ems, read once per face.
+/// A system font's glyph box height in ems, read once per face; `None`
+/// unless the face has CFF outlines (see `calc_wrap_row_px`).
 fn font_box_em(family: &str, bold: bool, italic: bool) -> Option<f64> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
@@ -537,6 +540,10 @@ fn font_box_em(family: &str, bold: bool, italic: bool) -> Option<f64> {
     let em = db.query(&query).and_then(|id| {
         db.with_face_data(id, |data, index| {
             let face = ttf_parser::Face::parse(data, index).ok()?;
+            let tables = face.tables();
+            if tables.cff.is_none() && tables.cff2.is_none() {
+                return None;
+            }
             let bbox = face.global_bounding_box();
             let upem = f64::from(face.units_per_em());
             (upem > 0.0).then(|| f64::from(bbox.y_max - bbox.y_min) / upem)
@@ -1526,15 +1533,21 @@ mod tests {
         assert!((calc_optimal_row_px(36.0) - 57.75).abs() <= 0.1);
     }
 
-    /// LibreOffice 26.2's rows for one wrapped line, from the glyph boxes
-    /// of Inter (1.4302 em) and Liberation Sans (1.2832 em).
+    /// LibreOffice 26.2's rows for one wrapped line of Inter, from its
+    /// glyph box (1.4302 em).
     #[test]
     fn a_wrapped_line_is_as_tall_as_calc_measures_its_glyph_box() {
-        let (inter, liberation) = ((2269.0 + 660.0) / 2048.0, (2007.0 + 621.0) / 2048.0);
+        let inter = (2269.0 + 660.0) / 2048.0;
         assert_eq!(wrap_row_px(inter, 11.0, 96.0), 21.0);
         assert_eq!(wrap_row_px(inter, 12.0, 96.0), 22.0);
-        assert_eq!(wrap_row_px(liberation, 12.0, 96.0), 20.0);
-        assert_eq!(wrap_row_px(liberation, 14.0, 96.0), 23.0);
+    }
+
+    /// A TrueType font is not measured by its box, however tall: Calc
+    /// keeps DejaVu Sans's wrapped rows at its line's height.
+    #[test]
+    fn a_truetype_font_has_no_wrapped_box_row() {
+        assert_eq!(font_box_em("DejaVu Sans", false, false), None);
+        assert_eq!(font_box_em("Liberation Sans", false, false), None);
     }
 
     /// A row at the sheet's default with one wrapped line grows to the
