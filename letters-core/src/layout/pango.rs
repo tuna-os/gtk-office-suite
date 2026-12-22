@@ -118,6 +118,31 @@ impl PangoShaper {
         layout
     }
 
+    /// How far text set in `style` is raised (or, negative, lowered) by its
+    /// `position_hp`, in points: what Writer moves it and grows its line
+    /// by. Writer keeps the shift as a whole percent of the font size and
+    /// takes that share of the font's height, cut to a whole twip: 12pt
+    /// Arial lowered half a point moves 11 twips, not 10. `base` is the
+    /// paragraph's font, at the size a run without its own has.
+    fn shift_pt(&self, style: &crate::model::RunStyle, base: &pango::FontDescription) -> f64 {
+        let Some(hp) = style.position_hp.filter(|&hp| hp != 0) else { return 0.0 };
+        let pt = f64::from(hp) / 2.0;
+        let mut desc = base.clone();
+        if let Some(family) = &style.font_family {
+            desc.set_family(&with_fallback(family));
+        }
+        if let Some(size) = style.font_size_hp {
+            desc.set_size(to_units(f64::from(size) / 2.0));
+        }
+        let size = to_pt(desc.size());
+        if size <= 0.0 {
+            return pt;
+        }
+        let height = (to_pt(self.context.metrics(Some(&desc), None).height()) * 20.0).round();
+        let percent = (pt * 100.0 / size).round();
+        (height * percent / 100.0).trunc() / 20.0
+    }
+
     /// Installed family names, lowercased: what `Typeset` checks the
     /// document's families against for missing-font reporting.
     fn family_names(&self) -> HashSet<String> {
@@ -307,9 +332,9 @@ impl PangoShaper {
                     shrunk.push((at, at + 1, space * JUSTIFY_SHRINK));
                 }
             }
-            // Pango grows the line by the rise, as LibreOffice does.
-            if let Some(hp) = st.position_hp {
-                add(pango::AttrInt::new_rise(to_units(f64::from(hp) / 2.0)).into());
+            // `shape` grows the line by as much, as LibreOffice does.
+            if st.position_hp.is_some() {
+                add(pango::AttrInt::new_rise(to_units(self.shift_pt(st, &base))).into());
             }
             if let Some((r, g, b)) = st.color.as_deref().and_then(parse_hex) {
                 add(pango::AttrColor::new_foreground(r, g, b).into());
@@ -583,9 +608,10 @@ impl Shaper for PangoShaper {
                 }
             }
         }
-        // Raised or lowered text (`position_hp`) grows its line by as much,
-        // as LibreOffice draws it; Pango (since 1.50) sizes a line by its
-        // fonts alone.
+        // Raised or lowered text (`position_hp`) grows its line by as much
+        // as it moves (`shift_pt`), as LibreOffice draws it; Pango (since
+        // 1.50) sizes a line by its fonts alone.
+        let base = layout.font_description().unwrap_or_default();
         let mut at = 0;
         let shifts: Vec<(usize, usize, f64)> = req
             .runs
@@ -593,7 +619,7 @@ impl Shaper for PangoShaper {
             .map(|r| {
                 let n = r.text.chars().count();
                 at += n;
-                (at - n, at, r.style.position_hp.map_or(0.0, |hp| f64::from(hp) / 2.0))
+                (at - n, at, self.shift_pt(&r.style, &base))
             })
             .filter(|&(_, _, pt)| pt != 0.0)
             .collect();
@@ -2090,7 +2116,7 @@ mod tests {
 
     /// Text lowered from its baseline (`w:position`) grows its line by as
     /// much, as LibreOffice draws it: the business appointment rules'
-    /// Normal lowers every run half a point, and its lines stand 14.3pt
+    /// Normal lowers every run half a point, and its lines stand 14.35pt
     /// apart where plain 12pt Arial's stand 13.8pt.
     #[test]
     fn lowered_text_grows_its_line() {
@@ -2104,6 +2130,33 @@ mod tests {
         };
         let (plain, lowered) = (height(None), height(Some(-2)));
         assert!((lowered - plain - 1.0).abs() < 0.1, "{plain} {lowered}");
+    }
+
+    /// The line grows by Writer's own measure, not by the shift itself:
+    /// the shift as a whole percent of the font size, of the font's
+    /// height, cut to a whole twip. The business appointment rules' lines
+    /// (12pt Arial lowered half a point) stand 287 twips apart, not 286,
+    /// which adds up down a page. Growth measured in LibreOffice 24.2.
+    #[test]
+    fn a_shifted_lines_growth_is_writers() {
+        let opts = LayoutOptions { font_family: "Liberation Sans".into(), ..LayoutOptions::default() };
+        let height = |size_hp: u16, position_hp: Option<i32>| {
+            let mut d = doc(1, "Shifted");
+            let style = &mut d.paragraphs[0].runs[0].style;
+            style.font_size_hp = Some(size_hp);
+            style.position_hp = position_hp;
+            let t = layout(&d, &opts, &mut PangoShaper::new());
+            let line = t.pages[0].lines().next().map(|l| match l { Item::Line { height_pt, .. } => *height_pt, _ => 0.0 }).unwrap();
+            (line * 20.0).round() as i32
+        };
+        // (size in half-points, position in half-points, growth in twips)
+        let measured = [
+            (18, -1, 12), (18, -2, 22), (18, -6, 68), (20, -1, 11), (20, -2, 23), (22, -1, 12), (22, 3, 35),
+            (24, -1, 11), (24, -2, 22), (24, -3, 35), (24, 1, 11), (28, -1, 12), (28, -6, 67),
+        ];
+        for (size, position, growth) in measured {
+            assert_eq!(height(size, Some(position)) - height(size, None), growth, "{size} half-points shifted {position}");
+        }
     }
 
     #[test]

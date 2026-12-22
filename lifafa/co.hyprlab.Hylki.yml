@@ -31,7 +31,7 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri                                 # WebKit rendering
-  - --socket=pulseaudio                          # the new-mail sound (#292)
+  - --socket=pulseaudio                          # the new-mail sound (#292); the microphone, for dictated quick replies (#3040, off by default)
   - --talk-name=org.freedesktop.secrets          # keyring: passwords + OAuth tokens
   - --talk-name=org.gnome.OnlineAccounts          # import GNOME Online Accounts
   - --talk-name=org.gnome.Settings                 # "Open Online Accounts" button

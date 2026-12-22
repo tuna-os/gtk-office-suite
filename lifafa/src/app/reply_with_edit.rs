@@ -17,6 +17,7 @@ use crate::relm::prelude::*;
 use adw::prelude::*;
 
 use crate::i18n::{i18n, i18n_f};
+use crate::mail::pdf_sign::VisibleStamp;
 use crate::models::Attachment;
 
 use super::hand_off::FileHandOff;
@@ -165,17 +166,26 @@ fn is_pdf_name(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".pdf")
 }
 
-/// `pdf` signed by `signer` through the user's gpgsm. A failure is logged
-/// and gives `None`: a reply the person asked to sign never goes out
-/// unsigned.
+/// `pdf` signed by `signer` through the user's gpgsm, with a visible stamp on
+/// its last page. A failure is logged and gives `None`: a reply the person
+/// asked to sign never goes out unsigned.
 fn sign_for_reply(pdf: &[u8], signer: &str) -> Option<Vec<u8>> {
     let gpgsm = crate::mail::smime::Gpgsm::system();
-    match crate::mail::pdf_sign::sign_pdf_with_gpgsm(&gpgsm, pdf, signer) {
+    let stamp = stamp_for(signer, chrono::Local::now().date_naive());
+    match crate::mail::pdf_sign::sign_pdf_with_gpgsm(&gpgsm, pdf, signer, Some(&stamp)) {
         Ok(signed) => Some(signed),
         Err(e) => {
             tracing::warn!("could not sign the PDF: {e:?}");
             None
         }
+    }
+}
+
+/// The stamp a PDF signed by `signer` on `day` shows.
+fn stamp_for(signer: &str, day: chrono::NaiveDate) -> VisibleStamp {
+    VisibleStamp {
+        signer: signer.to_string(),
+        signed_at: day.format("%Y-%m-%d").to_string(),
     }
 }
 
@@ -234,7 +244,7 @@ fn prepare_reply_file(
 mod tests {
     use super::{
         PrepareError, is_pdf_name, prepare_reply_file, sign_response_id, signed_notice,
-        signer_from_response, signers_with_certificate,
+        signer_from_response, signers_with_certificate, stamp_for,
     };
     use std::path::PathBuf;
 
@@ -282,6 +292,14 @@ mod tests {
         assert_eq!(signer_from_response(&id), Some("me@x.example"));
         assert_eq!(signer_from_response("reply"), None);
         assert_eq!(signer_from_response("cancel"), None);
+    }
+
+    #[test]
+    fn the_stamp_shows_the_signer_and_the_day() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 1, 9).unwrap();
+        let stamp = stamp_for("me@x.example", day);
+        assert_eq!(stamp.signer, "me@x.example");
+        assert_eq!(stamp.signed_at, "2026-01-09");
     }
 
     #[test]

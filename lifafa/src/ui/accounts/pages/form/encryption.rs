@@ -14,6 +14,8 @@ pub(super) struct Encryption {
     pub(super) autocrypt_mutual_row: adw::SwitchRow,
     pub(super) smime_group: adw::PreferencesGroup,
     pub(super) smime_sign_row: adw::SwitchRow,
+    pub(super) smime_certificate_row: adw::ActionRow,
+    pub(super) smime_import_button: gtk::Button,
 }
 
 impl Encryption {
@@ -71,6 +73,14 @@ impl Encryption {
         smime_sign_row.set_title(&i18n("Sign messages by default"));
         smime_sign_row.set_subtitle(&i18n("The Send menu turns it off for one message."));
         smime_group.add(&smime_sign_row);
+        let smime_certificate_row = adw::ActionRow::default();
+        smime_certificate_row.set_title(&i18n("Signing certificate"));
+        smime_certificate_row.set_subtitle(&i18n("Enter an account address to check."));
+        smime_group.add(&smime_certificate_row);
+        let smime_import_button = gtk::Button::default();
+        smime_import_button.set_label(&i18n("Import Certificate…"));
+        smime_import_button.set_valign(gtk::Align::Center);
+        smime_certificate_row.add_suffix(&smime_import_button);
 
         // A preference for encryption means nothing without the key going
         // out with the mail.
@@ -87,6 +97,8 @@ impl Encryption {
             autocrypt_mutual_row,
             smime_group,
             smime_sign_row,
+            smime_certificate_row,
+            smime_import_button,
         }
     }
 }

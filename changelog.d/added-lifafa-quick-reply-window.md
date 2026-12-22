@@ -1,0 +1,1 @@
+Lifafa: the notification's Reply button opens a compact Quick reply window with the quoted sender and subject, a text field, Send and Open in full composer; it sends through the normal compose path with identity, signature and threading headers (#3040).

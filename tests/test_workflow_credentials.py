@@ -119,23 +119,15 @@ DISPATCH_WRITE_KNOWN = {
     ("autorelease.yml", "release"),
     ("feature-verification.yml", "publish"),
     ("gui-container.yml", "publish"),
-    ("gui-stress.yml", "image"),
     ("lifafa-flatpak.yml", "publish"),
     ("lifafa-upstream-sync.yml", "sync"),
     ("overview-videos.yml", "record"),
-    ("publish-flatpak.yml", "soak"),
     ("publish-flatpak.yml", "publish"),
     ("publish-flatpak.yml", "release"),
-    ("publish-mandelbrot.yml", "publish"),
-    ("publish-mandelbrot.yml", "github-release"),
-    ("release-evidence.yml", "visual"),
     ("release-evidence.yml", "publish"),
-    ("release-soak.yml", "image"),
     ("render-parity.yml", "report-post"),
     ("render-parity.yml", "export-report-post"),
     ("render-real.yml", "publish"),
-    ("screenshots.yml", "capture"),
-    ("visual-matrix.yml", "image"),
 }
 ISSUES_WRITE = WRITE_SCOPES | {"issues"}
 
