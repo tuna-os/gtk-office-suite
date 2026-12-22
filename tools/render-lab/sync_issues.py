@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Keep exactly one GitHub issue per non-green render-parity fixture.
+"""Keep exactly one GitHub issue per non-green render-parity fixture, and
+one tracker per app for the real-document corpus.
 
 This turns the render lab into a work queue that agents (the hive) and
 humans can pick from. Each issue has one acceptance criterion that CI
@@ -28,10 +29,13 @@ LABEL = "render-parity"
 MARK = "<!-- render-parity:{} -->"
 LABEL_EXPORT = "export-parity"
 MARK_EXPORT = "<!-- export-parity:{} -->"
-# The real-document corpus (real_corpus/, #1200): one issue per document
-# that is not green, under its own label, closing when it turns green.
+# The real-document corpus (real_corpus/, #1200): one tracker issue per
+# app, a table of its documents that are not green (#3099, tuna-os/.github
+# #364). MARK_REAL marks the per-document issues filed before that, which
+# the sync closes into the trackers.
 LABEL_REAL = "render-real"
 MARK_REAL = "<!-- render-real:{} -->"
+MARK_REAL_TRACKER = "<!-- render-real-tracker:{} -->"
 REAL_CORPUS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "real_corpus", "manifest.json")
 RANK = {"missing": 0, "red": 1, "amber": 2, "green": 3}
 # Architecture item -> what it is, for fixtures.py NEEDS (empty since
@@ -235,6 +239,98 @@ xdg-open render-lab-out/report.html   # look at {key}
 """
 
 
+def doc_link(fx):
+    """The document's name, linked to its publisher's page when the corpus
+    records one."""
+    src = real_source(fx)
+    name = clean(src.get("expect", fx.get("expect", fx["feature"])))[:80]
+    return f"[{name}]({src['page']})" if src.get("page") else name
+
+
+def tracker_title(app, n):
+    return f"[{LABEL_REAL}] {app}: {n} real document{'s' if n != 1 else ''} not green"
+
+
+def tracker_body(app, fixtures, run_url):
+    """One app's tracker: a row per real document that is not green, worst
+    first, with what each tier measured."""
+
+    def cell(fx, tier, key, spec):
+        return fmt((fx["metrics"].get(tier) or {}).get(key), spec)
+
+    rows = "\n".join(
+        f"| `{fx['feature']}` | {doc_link(fx)} | **{worst(fx['verdicts'])}** | "
+        f"{fx['verdicts'].get('A', '–')} | {fx['verdicts'].get('B', '–')} | "
+        f"{cell(fx, 'A', 'words', '{:.0%}')} | {cell(fx, 'A', 'ssim', '{:.2f}')} | "
+        f"{cell(fx, 'A', 'scale', '{:.2f}×')} | {pages_cell(fx['metrics'].get('A') or {})} |"
+        for fx in sorted(fixtures, key=lambda f: (RANK[worst(f["verdicts"])], f["feature"]))
+    )
+    run = f"\nLatest CI run with the side-by-side report: {run_url}\n" if run_url else ""
+    return f"""{MARK_REAL_TRACKER.format(app)}
+Published documents from the real-document corpus that {app.capitalize()} does not yet render like
+LibreOffice. This issue is kept up to date by `Render parity (real documents)` on `main`: rows leave
+the table as documents turn green, and it closes when none is left.
+
+| document | source | worst | A | B | words (A) | SSIM (A) | scale (A) | pages (A) |
+|---|---|---|---|---|---|---|---|---|
+{rows}
+{run}
+### How to move a document
+
+A real document mixes many features, so first find which one is wrong in the side-by-side report and
+reduce it to a single-feature fixture in `tools/render-lab/fixtures.py`: that fixture gets its own
+`render-parity` issue, and fixing it is how the document moves. Record the improvement in
+`tools/render-lab/baseline-real.json` from a measured `Render parity (real documents)` run.
+
+### Reproduce
+
+```bash
+podman build -t gui-test tests/gui/container && podman build -t render-lab tools/render-lab
+RENDER_LAB_CORPUS=real tools/render-lab/run.sh --app {app}
+xdg-open render-lab-out/report.html
+```
+"""
+
+
+def sync_real(summary, existing, repo, run_url, dry_run):
+    """One tracker per app (#3099); per-document issues are closed into it."""
+    trackers, per_doc = {}, []
+    for issue in existing:
+        text = issue["body"] or ""
+        app = next((a for a in ("letters", "tables", "decks") if MARK_REAL_TRACKER.format(a) in text), None)
+        if app:
+            trackers[app] = issue["number"]
+        elif "<!-- render-real:" in text:
+            per_doc.append(issue["number"])
+    apps = sorted({fx["app"] for fx in summary["fixtures"]})
+    for app in apps:
+        open_docs = [fx for fx in summary["fixtures"] if fx["app"] == app and worst(fx["verdicts"]) != "green"]
+        num = trackers.get(app)
+        if not open_docs:
+            if num:
+                print(f"close tracker #{num} {app}")
+                if not dry_run:
+                    gh("issue", "close", str(num), *repo, "--comment", f"Every real {app} document is green on main. {run_url or ''}")
+                trackers.pop(app)
+            continue
+        title, text = tracker_title(app, len(open_docs)), tracker_body(app, open_docs, run_url)
+        if num:
+            print(f"update tracker #{num} {app} ({len(open_docs)})")
+            if not dry_run:
+                gh("issue", "edit", str(num), *repo, "--title", title, "--body-file", "-", input=text)
+        else:
+            print(f"open tracker {app} ({len(open_docs)})")
+            if not dry_run:
+                url = gh("issue", "create", *repo, "--title", title, "--label", f"{LABEL_REAL},app:{app}", "--body-file", "-", input=text)
+                trackers[app] = int(url.strip().rsplit("/", 1)[-1])
+    for num in per_doc:
+        where = ", ".join(f"#{n}" for _, n in sorted(trackers.items())) or "nothing: every document is green"
+        print(f"close per-document #{num}")
+        if not dry_run:
+            gh("issue", "close", str(num), *repo, "--comment", f"Real documents are now tracked in one issue per app (#3099): {where}.")
+    print(f"{LABEL_REAL}: {len(trackers)} tracker(s), {len(per_doc)} per-document issue(s) closed")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("summary")
@@ -254,6 +350,9 @@ def main():
         existing = json.loads(gh("issue", "list", *repo, "--label", label, "--state", "open", "--limit", "500", "--json", "number,body"))
     else:
         existing = []
+    if args.mode == "real":
+        sync_real(summary, existing, repo, args.run_url, args.dry_run)
+        return
     by_key = {}
     for issue in existing:
         for fx in summary["fixtures"]:
