@@ -1,0 +1,1 @@
+- Mandelbrot: the 14.3.0 notes cover what was added since 17 December (running in the background, room widgets, bridged network filters), and the GitHub Release notes say how to install the attached `.flatpak` file and how to move off the retired `tuna-os` remote. They said the release had no downloads.

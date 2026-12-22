@@ -1,6 +1,10 @@
-//! PDF signing, slice 1 of #2537: an invisible approval signature
-//! (`/adbe.pkcs7.detached`) appended to a PDF as an incremental update.
-//! The original bytes are never rewritten, so earlier signatures stay valid.
+//! PDF signing (#2537): an approval signature (`/adbe.pkcs7.detached`)
+//! appended to a PDF as an incremental update. The original bytes are never
+//! rewritten, so earlier signatures stay valid.
+//!
+//! The signature is invisible, on the first page, unless it is given a
+//! [`VisibleStamp`]: that is drawn in the bottom right corner of the last
+//! page and says who signed and when.
 //!
 //! The module makes no signature itself. [`sign_pdf`] hands the bytes a
 //! signature covers to a callback; [`sign_pdf_with_gpgsm`] makes that the
@@ -27,6 +31,41 @@ use super::smime::{sign_detached, Gpgsm, SignError};
 /// Bytes reserved for the DER signature; the hex placeholder is twice this.
 const SIG_BYTES: usize = 16384;
 
+/// A classic-xref one-page PDF fixture shared with S/MIME integration tests.
+#[cfg(test)]
+pub(crate) fn fixture_for_tests(
+    catalog_extra: &str,
+    trailer_extra: &str,
+    page_extra: &str,
+) -> Vec<u8> {
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offs = Vec::new();
+    for body in [
+        format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra} >>"),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {page_extra} >>"),
+    ] {
+        offs.push(pdf.len());
+        let n = offs.len();
+        pdf.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+    for o in offs {
+        pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!("trailer\n<< /Size 4 /Root 1 0 R {trailer_extra} >>\nstartxref\n{xref}\n%%EOF\n")
+            .as_bytes(),
+    );
+    pdf
+}
+
+/// The stamp's size, and its distance from the page's edges, in points. A
+/// page too small for these gets a smaller stamp.
+const STAMP_SIZE: (f64, f64) = (220.0, 50.0);
+const STAMP_INSET: f64 = 36.0;
+
 /// Why a PDF was not signed.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PdfSignError<E> {
@@ -48,13 +87,23 @@ pub(crate) enum PdfSignError<E> {
     Sign(E),
 }
 
-/// Signs `pdf` through gpgsm for `signer` (an address or fingerprint).
+/// What a visible signature shows, on the last page of the PDF.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct VisibleStamp {
+    pub(crate) signer: String,
+    /// The date, as it is to be read.
+    pub(crate) signed_at: String,
+}
+
+/// Signs `pdf` through gpgsm for `signer` (an address or fingerprint), with
+/// `stamp` drawn on its last page when there is one.
 pub(crate) fn sign_pdf_with_gpgsm(
     gpgsm: &Gpgsm,
     pdf: &[u8],
     signer: &str,
+    stamp: Option<&VisibleStamp>,
 ) -> Result<Vec<u8>, PdfSignError<SignError>> {
-    sign_pdf_named(pdf, Some(signer), |data| {
+    sign_pdf_named(pdf, Some(signer), stamp, |data| {
         sign_detached(gpgsm, data, signer).map(|(der, _micalg)| der)
     })
 }
@@ -73,6 +122,126 @@ fn pdf_literal(s: &str) -> String {
     out
 }
 
+/// `s` as a PDF literal string in WinAnsiEncoding: accented letters are
+/// written as octal escapes, and what Latin-1 cannot print becomes `?`.
+fn latin1_literal(s: &str) -> String {
+    let mut out = String::from("(");
+    for c in s.chars() {
+        match c {
+            '(' | ')' | '\\' => out.extend(['\\', c]),
+            ' '..='~' => out.push(c),
+            '\u{a0}'..='\u{ff}' => out.push_str(&format!("\\{:03o}", c as u32)),
+            _ => out.push('?'),
+        }
+    }
+    out.push(')');
+    out
+}
+
+/// No less than the width of `s` in Helvetica, in ems.
+fn helvetica_width(s: &str) -> f64 {
+    s.chars()
+        .map(|c| match c {
+            'm' | 'w' | 'M' | 'W' | '@' | '%' => 1.02,
+            ' ' | '-' | '.' | '/' | 'I' | 'f' | 'i' | 'j' | 'l' | 'r' | 't' => 0.34,
+            'A'..='Z' | '&' => 0.78,
+            ' '..='~' => 0.59,
+            _ => 1.0,
+        })
+        .sum()
+}
+
+impl VisibleStamp {
+    /// The body of the Form XObject that draws the stamp `w` by `h` points:
+    /// a thin border and two lines of text.
+    fn form(&self, w: f64, h: f64) -> String {
+        let line = format!("Digitally signed by {}", self.signer);
+        let pad = w * 0.04;
+        let longest = helvetica_width(&line).max(helvetica_width(&self.signed_at));
+        // A long name is set smaller rather than cut off at the border.
+        let size = (h * 0.2).min((w - 2.0 * pad) / longest);
+        let draw = format!(
+            "q 0.5 w 0.25 0.25 {:.2} {:.2} re S Q\n\
+             BT /F1 {size:.2} Tf {pad:.2} {:.2} Td {} Tj 0 {:.2} Td {} Tj ET",
+            w - 0.5,
+            h - 0.5,
+            h * 0.58,
+            latin1_literal(&line),
+            h * -0.34,
+            latin1_literal(&self.signed_at),
+        );
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 {w:.2} {h:.2}] \
+             /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 \
+             /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >> >> \
+             /Length {} >>\nstream\n{draw}\nendstream",
+            draw.len()
+        )
+    }
+}
+
+/// `[left, bottom, right, top]` in points.
+type Rect = [f64; 4];
+
+/// Where the stamp goes on a page that shows `page`.
+fn stamp_rect(page: Rect) -> Rect {
+    // How much of an edge of `len` is margin, and how much is stamp.
+    let fit = |len: f64, want: f64| {
+        let inset = STAMP_INSET.min(len / 4.0);
+        (inset, want.min(len - 2.0 * inset))
+    };
+    let (dx, w) = fit(page[2] - page[0], STAMP_SIZE.0);
+    let (dy, h) = fit(page[3] - page[1], STAMP_SIZE.1);
+    let (right, bottom) = (page[2] - dx, page[1] + dy);
+    [right - w, bottom, right, bottom + h]
+}
+
+/// The part of a page readers show: its `/MediaBox`, cut to its `/CropBox`
+/// when it has one. `path` holds the page and then its ancestors, nearest
+/// first, which it inherits both from.
+fn visible_box(pdf: &[u8], xref: &Xref, path: &[Vec<u8>]) -> Option<Rect> {
+    let inherited = |key: &[u8]| {
+        let (node, at) = path.iter().find_map(|n| Some((n, find_key(n, key)?)))?;
+        match ref_at(node, at) {
+            Some((num, _)) => rect_at(&object_body::<()>(pdf, xref, num).ok()?, 0),
+            None => rect_at(node, at),
+        }
+    };
+    let media = inherited(b"/MediaBox")?;
+    let cut = inherited(b"/CropBox").map(|crop| {
+        [
+            media[0].max(crop[0]),
+            media[1].max(crop[1]),
+            media[2].min(crop[2]),
+            media[3].min(crop[3]),
+        ]
+    });
+    let has_area = |r: &Rect| r[0] < r[2] && r[1] < r[3];
+    Some(cut.filter(has_area).unwrap_or(media)).filter(has_area)
+}
+
+/// The rectangle at `p`: an array of four numbers, any two opposite corners.
+fn rect_at(d: &[u8], p: usize) -> Option<Rect> {
+    let mut p = skip_ws(d, p);
+    if d.get(p) != Some(&b'[') {
+        return None;
+    }
+    p += 1;
+    let mut v = [0.0; 4];
+    for n in &mut v {
+        p = skip_ws(d, p);
+        let len = d[p..]
+            .iter()
+            .take_while(|b| b.is_ascii_digit() || b"+-.".contains(b))
+            .count();
+        let text = std::str::from_utf8(&d[p..p + len]).ok()?;
+        *n = text.parse().ok().filter(|n: &f64| n.is_finite())?;
+        p += len;
+    }
+    let [a, b, c, e] = v;
+    (d.get(skip_ws(d, p)) == Some(&b']')).then_some([a.min(c), b.min(e), a.max(c), b.max(e)])
+}
+
 /// `pdf` with an incremental update holding an invisible signature field.
 /// `sign` gets the signed bytes (everything but the `/Contents` hex string)
 /// and returns the detached DER signature.
@@ -80,14 +249,16 @@ pub(crate) fn sign_pdf<E>(
     pdf: &[u8],
     sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
 ) -> Result<Vec<u8>, PdfSignError<E>> {
-    sign_pdf_named(pdf, None, sign)
+    sign_pdf_named(pdf, None, None, sign)
 }
 
 /// [`sign_pdf`] that also records `name` as the signature's `/Name`, which
-/// readers show as the signer.
+/// readers show as the signer, and draws `stamp` on the last page. Without a
+/// stamp the signature field is invisible and sits on the first page.
 pub(crate) fn sign_pdf_named<E>(
     pdf: &[u8],
     name: Option<&str>,
+    stamp: Option<&VisibleStamp>,
     sign: impl FnOnce(&[u8]) -> Result<Vec<u8>, E>,
 ) -> Result<Vec<u8>, PdfSignError<E>> {
     use PdfSignError::*;
@@ -103,22 +274,30 @@ pub(crate) fn sign_pdf_named<E>(
     let catalog = object_body(pdf, &xref, root)?;
     let (pages, _) = ref_after(&catalog, b"/Pages").ok_or(Unparseable("no /Pages"))?;
 
-    // The first leaf of the page tree.
+    // The first leaf of the page tree, or the last one for a stamp. `path`
+    // collects the nodes above it, nearest first.
     let mut page = pages;
-    let mut depth = 0;
+    let mut path: Vec<Vec<u8>> = Vec::new();
     let page_body = loop {
         let body = object_body(pdf, &xref, page)?;
         if name_after(&body, b"/Type") == Some(&b"Page"[..]) {
             break body;
         }
-        depth += 1;
         let kids = find_key(&body, b"/Kids").ok_or(Unparseable("page tree without /Kids"))?;
         let mut q = skip_ws(&body, kids);
-        if depth > 32 || body.get(q) != Some(&b'[') {
+        if path.len() >= 32 || body.get(q) != Some(&b'[') {
             return Err(Unparseable("page tree"));
         }
         q += 1;
         page = ref_at(&body, q).ok_or(Unparseable("empty /Kids"))?.0;
+        while let (true, Some((kid, _))) = (stamp.is_some(), ref_at(&body, q)) {
+            page = kid;
+            q += body[q..]
+                .iter()
+                .position(|&b| b == b'R')
+                .map_or(0, |i| i + 1);
+        }
+        path.insert(0, body);
     };
     let page_gen = match xref.get(&page) {
         Some(XrefEntry::Direct { gen, .. }) => *gen,
@@ -127,6 +306,18 @@ pub(crate) fn sign_pdf_named<E>(
 
     let sig_num = size;
     let widget_num = size + 1;
+    let form_num = size + 2;
+    let mut next_num = size + 2;
+    let mut look = "/Rect [0 0 0 0] /F 132".to_string();
+    let mut form = None;
+    if let Some(stamp) = stamp {
+        path.insert(0, page_body.clone());
+        let shown = visible_box(pdf, &xref, &path).ok_or(Unparseable("page /MediaBox"))?;
+        let [x0, y0, x1, y1] = stamp_rect(shown);
+        look = format!("/Rect [{x0:.2} {y0:.2} {x1:.2} {y1:.2}] /F 4 /AP << /N {form_num} 0 R >>");
+        form = Some(stamp.form(x1 - x0, y1 - y0));
+        next_num += 1;
+    }
     let mut edit = Edit {
         pdf,
         xref: &xref,
@@ -183,11 +374,16 @@ pub(crate) fn sign_pdf_named<E>(
     out.extend_from_slice(
         format!(
             "{widget_num} 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig \
-             /T ({field_name}) /Rect [0 0 0 0] /F 132 /P {page} {page_gen} R \
+             /T ({field_name}) {look} /P {page} {page_gen} R \
              /V {sig_num} 0 R >>\nendobj\n"
         )
         .as_bytes(),
     );
+
+    if let Some(form) = form {
+        offsets.push((form_num, 0, out.len()));
+        out.extend_from_slice(format!("{form_num} 0 obj\n{form}\nendobj\n").as_bytes());
+    }
 
     offsets.push((root, root_gen, out.len()));
     out.extend_from_slice(format!("{root} {root_gen} obj\n").as_bytes());
@@ -209,7 +405,7 @@ pub(crate) fn sign_pdf_named<E>(
     let new_xref = out.len();
     offsets.sort_unstable();
     if stream_xref {
-        let xref_num = size + 2;
+        let xref_num = next_num;
         let mut data = Vec::new();
         let mut index = String::new();
         let all = offsets.iter().copied().chain([(xref_num, 0, new_xref)]);
@@ -224,7 +420,7 @@ pub(crate) fn sign_pdf_named<E>(
             format!(
                 "{xref_num} 0 obj\n<< /Type /XRef /Size {} /W [1 4 2] /Index [{}] \
                  /Root {root} {root_gen} R /Prev {xref_at} /Length {} >>\nstream\n",
-                size + 3,
+                xref_num + 1,
                 index.trim_end(),
                 data.len()
             )
@@ -243,7 +439,7 @@ pub(crate) fn sign_pdf_named<E>(
             format!(
                 "trailer\n<< /Size {} /Root {root} {root_gen} R /Prev {xref_at} >>\n\
                  startxref\n{new_xref}\n%%EOF\n",
-                size + 2
+                next_num
             )
             .as_bytes(),
         );
@@ -306,7 +502,7 @@ fn read_xref_chain<E>(pdf: &[u8], first: usize) -> Result<(Xref, &[u8], bool), P
                     at = prev as usize;
                     continue;
                 }
-                None => return Ok((xref, dict, newest_is_stream)),
+                None => return Ok((xref, newest.unwrap_or(dict), newest_is_stream)),
             }
         }
         p += 4;
@@ -911,7 +1107,7 @@ mod tests {
     #[test]
     fn named_signature_records_an_escaped_name() {
         let pdf = fixture("", "", "");
-        let out = sign_pdf_named(&pdf, Some("a(b)\\c@x.example"), |_| {
+        let out = sign_pdf_named(&pdf, Some("a(b)\\c@x.example"), None, |_| {
             Ok::<_, Infallible>(FAKE_SIG.to_vec())
         })
         .unwrap();
@@ -924,42 +1120,27 @@ mod tests {
 
     /// A one-page PDF with a classic xref.
     fn fixture(catalog_extra: &str, trailer_extra: &str, page_extra: &str) -> Vec<u8> {
-        let mut pdf = b"%PDF-1.4\n".to_vec();
-        let mut offs = Vec::new();
-        for body in [
-            format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra} >>"),
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {page_extra} >>"),
-        ] {
-            offs.push(pdf.len());
-            let n = offs.len();
-            pdf.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
-        }
-        let xref = pdf.len();
-        pdf.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
-        for o in offs {
-            pdf.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
-        }
-        pdf.extend_from_slice(
-            format!(
-                "trailer\n<< /Size 4 /Root 1 0 R {trailer_extra} >>\nstartxref\n{xref}\n%%EOF\n"
-            )
-            .as_bytes(),
-        );
-        pdf
+        super::fixture_for_tests(catalog_extra, trailer_extra, page_extra)
     }
 
     /// Like [`fixture`] with classic-xref objects 4, 5, ... from `extra`.
     fn fixture_with(catalog_extra: &str, page_extra: &str, extra: &[&str]) -> Vec<u8> {
-        let mut pdf = b"%PDF-1.4\n".to_vec();
-        let mut offs = Vec::new();
         let mut bodies = vec![
             format!("<< /Type /Catalog /Pages 2 0 R {catalog_extra} >>"),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
             format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] {page_extra} >>"),
         ];
         bodies.extend(extra.iter().map(|b| b.to_string()));
-        for body in &bodies {
+        classic_pdf(&bodies)
+    }
+
+    /// A classic-xref PDF of objects 1, 2, ... with these bodies; 1 is the
+    /// catalog.
+    fn classic_pdf<S: AsRef<str>>(bodies: &[S]) -> Vec<u8> {
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offs = Vec::new();
+        for body in bodies {
+            let body = body.as_ref();
             offs.push(pdf.len());
             let n = offs.len();
             pdf.extend_from_slice(format!("{n} 0 obj\n{body}\nendobj\n").as_bytes());
@@ -1362,6 +1543,215 @@ mod tests {
         }
     }
 
+    // --- the visible stamp ------------------------------------------------
+
+    fn stamp(signer: &str) -> VisibleStamp {
+        VisibleStamp {
+            signer: signer.to_string(),
+            signed_at: "2026-12-22".to_string(),
+        }
+    }
+
+    fn stamped(pdf: &[u8], signer: &str) -> Vec<u8> {
+        sign_pdf_named(pdf, Some(signer), Some(&stamp(signer)), fake).expect("signs")
+    }
+
+    /// Three pages under two levels of `/Pages`; the last one (6) has no
+    /// `/MediaBox` of its own. `inherited` goes into its parent (5).
+    fn nested_fixture(inherited: &str) -> Vec<u8> {
+        classic_pdf(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 3 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+            "<< /Type /Page /Parent 5 0 R /MediaBox [0 0 200 200] >>",
+            &format!("<< /Type /Pages /Parent 2 0 R /Kids [4 0 R 6 0 R] /Count 2 {inherited} >>"),
+            "<< /Type /Page /Parent 5 0 R >>",
+            "[0 0 612 792]",
+        ])
+    }
+
+    /// The numbers of the array after `key`.
+    fn numbers(d: &str, key: &str) -> Vec<f64> {
+        let from = d.find(key).unwrap_or_else(|| panic!("{key} in {d}")) + key.len();
+        let open = from + d[from..].find('[').unwrap() + 1;
+        let close = open + d[open..].find(']').unwrap();
+        d[open..close]
+            .split_whitespace()
+            .map(|n| n.parse().unwrap())
+            .collect()
+    }
+
+    /// The page, widget and appearance stream of the stamp in `out`, read
+    /// through the cross-reference as a PDF reader would.
+    fn stamp_objects(out: &[u8], page: u32) -> [String; 3] {
+        let mut p = rfind(out, b"startxref").unwrap() + 9;
+        let at = read_uint(out, &mut p).unwrap() as usize;
+        let (xref, _, _) = read_xref_chain::<()>(out, at).unwrap();
+        let body = |n| object_body::<()>(out, &xref, n).unwrap();
+        let page = body(page);
+        let mut q = find_key(&page, b"/Annots").expect("the page has /Annots");
+        q = skip_ws(&page, q) + 1;
+        let widget = body(ref_at(&page, q).unwrap().0);
+        let ap = find_key(&widget, b"/AP").expect("the widget has an appearance");
+        let form = body(ref_after(&widget[ap..], b"/N").unwrap().0);
+        [page, widget, form].map(|b| String::from_utf8(b).expect("ASCII"))
+    }
+
+    #[test]
+    fn a_stamp_goes_on_the_last_page() {
+        let pdf = nested_fixture("/MediaBox [0 0 612 792]");
+        let out = stamped(&pdf, "me@x.example");
+        assert!(out.starts_with(&pdf));
+        let update = String::from_utf8_lossy(&out[pdf.len()..]).to_string();
+        assert!(
+            !update.contains("\n3 0 obj"),
+            "the first page is left alone"
+        );
+
+        let [_, widget, form] = stamp_objects(&out, 6);
+        assert!(widget.contains("/P 6 0 R"), "{widget}");
+        assert!(widget.contains("/F 4 "), "{widget}");
+        // 220 x 50, 36 from the right and bottom edges.
+        assert_eq!(numbers(&widget, "/Rect"), [356.0, 36.0, 576.0, 86.0]);
+        assert_eq!(numbers(&form, "/BBox"), [0.0, 0.0, 220.0, 50.0]);
+        assert!(form.contains("/Subtype /Form"), "{form}");
+        assert!(form.contains("/BaseFont /Helvetica"), "{form}");
+        assert!(
+            form.contains("(Digitally signed by me@x.example) Tj"),
+            "{form}"
+        );
+        assert!(form.contains("(2026-12-22) Tj"), "{form}");
+        // /Length is the length of the stream's data.
+        let data = form.find("stream\n").unwrap() + 7;
+        let len = int_after(form.as_bytes(), b"/Length").unwrap() as usize;
+        assert_eq!(&form[data + len..], "\nendstream");
+    }
+
+    #[test]
+    fn a_stamped_update_keeps_the_rules_of_an_invisible_one() {
+        for (what, pdf) in [
+            ("classic", fixture("", "", "")),
+            ("xref stream", stream_fixture(false)),
+            ("flate xref stream", stream_fixture(true)),
+            ("object stream", objstm_fixture(true)),
+        ] {
+            let out = stamped(&pdf, "me@x.example");
+            assert!(out.starts_with(&pdf), "{what}");
+
+            let [a, b, c, d] = byte_range(&out);
+            assert_eq!((a, c + d), (0, out.len()), "{what}");
+            assert_eq!((out[b], out[c - 1]), (b'<', b'>'), "{what}");
+            assert_eq!(c - b, SIG_BYTES * 2 + 2, "{what}");
+
+            // Every new entry points at its object, and all of them are there:
+            // catalog, page, signature, widget, appearance.
+            let mut p = rfind(&out, b"startxref").unwrap() + 9;
+            let at = read_uint(&out, &mut p).unwrap() as usize;
+            let (xref, trailer, _) = read_xref_chain::<()>(&out, at).unwrap();
+            let size = int_after(trailer, b"/Size").unwrap() as u32;
+            let mut new = 0;
+            for (&n, e) in &xref {
+                assert!(n < size, "{what}: object {n}, /Size {size}");
+                if let XrefEntry::Direct { off, gen } = *e {
+                    let head = format!("{n} {gen} obj");
+                    assert!(
+                        out[off..].starts_with(head.as_bytes()),
+                        "{what}: {head} at {off}"
+                    );
+                    new += usize::from(off >= pdf.len() && off != at);
+                }
+            }
+            assert_eq!(new, 5, "{what}");
+
+            // The page is 200 x 200: the stamp narrows to stay inside it.
+            let [_, widget, _] = stamp_objects(&out, 3);
+            assert_eq!(
+                numbers(&widget, "/Rect"),
+                [36.0, 36.0, 164.0, 86.0],
+                "{what}"
+            );
+        }
+    }
+
+    /// The second update must number its objects after the first one's, or it
+    /// replaces the first signature.
+    #[test]
+    fn a_second_signature_on_an_xref_stream_pdf_keeps_the_first() {
+        let once = signed(&stream_fixture(false));
+        let twice = signed(&once);
+        assert!(twice.starts_with(&once));
+        let tail = String::from_utf8_lossy(&twice[once.len()..]).to_string();
+        // The first update used 5, 6 and 7.
+        assert!(tail.contains("8 0 obj\n<< /Type /Sig"), "{tail}");
+        assert!(tail.contains("/Fields [6 0 R 9 0 R]"), "{tail}");
+        assert!(tail.contains("/Type /XRef /Size 11 "), "{tail}");
+    }
+
+    #[test]
+    fn a_stamp_escapes_the_name() {
+        let out = stamped(&fixture("", "", ""), "A (B) \\ Zo\u{eb} \u{141}\n");
+        let [_, _, form] = stamp_objects(&out, 3);
+        assert!(
+            form.contains(r"(Digitally signed by A \(B\) \\ Zo\353 ??) Tj"),
+            "{form}"
+        );
+    }
+
+    #[test]
+    fn a_long_name_is_set_smaller_not_cut_off() {
+        let size = |name: &str| -> f64 {
+            let [_, _, form] = stamp_objects(&stamped(&nested_fixture("/MediaBox 7 0 R"), name), 6);
+            let end = form.find(" Tf").unwrap();
+            form[..end].rsplit(' ').next().unwrap().parse().unwrap()
+        };
+        assert_eq!(size("me@x.example"), 10.0);
+        // Helvetica's W is 0.944 em wide.
+        let wide = size(&"W".repeat(60));
+        assert!(wide > 0.0 && wide * 0.944 * 60.0 < 220.0, "{wide}");
+    }
+
+    #[test]
+    fn the_stamp_follows_the_box_the_page_shows() {
+        let rect = |inherited: &str| {
+            let out = stamped(&nested_fixture(inherited), "me@x.example");
+            numbers(&stamp_objects(&out, 6)[1], "/Rect")
+        };
+        // An indirect box, one with its corners swapped, one off the origin.
+        assert_eq!(rect("/MediaBox 7 0 R"), [356.0, 36.0, 576.0, 86.0]);
+        assert_eq!(rect("/MediaBox [612 792 0 0]"), [356.0, 36.0, 576.0, 86.0]);
+        assert_eq!(
+            rect("/MediaBox [-10 -20.5 602 771.5]"),
+            [346.0, 15.5, 566.0, 65.5]
+        );
+        // Readers show the /CropBox only.
+        assert_eq!(
+            rect("/MediaBox [0 0 612 792] /CropBox [50 50 500 700]"),
+            [244.0, 86.0, 464.0, 136.0]
+        );
+        // A page smaller than the margins still holds the stamp.
+        assert_eq!(rect("/MediaBox [0 0 40 40]"), [10.0, 10.0, 30.0, 30.0]);
+    }
+
+    #[test]
+    fn a_page_without_a_usable_media_box_is_an_error() {
+        for bad in [
+            "",
+            "/MediaBox 9 0 R",
+            "/MediaBox [0 0 612]",
+            "/MediaBox [0 0 x 792]",
+            "/MediaBox [0 0 0 792]",
+        ] {
+            let pdf = nested_fixture(bad);
+            assert_eq!(
+                sign_pdf_named(&pdf, None, Some(&stamp("me")), fake),
+                Err(PdfSignError::Unparseable("page /MediaBox")),
+                "{bad}"
+            );
+            // The invisible signature needs no box.
+            assert!(sign_pdf(&pdf, fake).is_ok(), "{bad}");
+        }
+    }
+
     #[test]
     fn unsupported_inputs_get_their_errors() {
         assert_eq!(
@@ -1438,10 +1828,12 @@ mod tests {
              Name-DN: CN=Sender\nName-Email: sender@hylki.invalid\n",
         )
         .unwrap();
-        let cert = home.join("cert.der");
+        // PEM, because `openssl cms -certfile` reads PEM.
+        let cert = home.join("cert.pem");
         let mut gen = gpgsm
             .command()
             .args(["--pinentry-mode", "loopback", "--passphrase-fd", "0"])
+            .arg("--armor")
             .arg("--generate-key")
             .arg("-o")
             .arg(&cert)
@@ -1483,10 +1875,18 @@ mod tests {
         let _guard = DropKeybox(home.clone());
         let gpgsm = keybox(&home);
 
-        let out = sign_pdf_with_gpgsm(&gpgsm, &fixture("", "", ""), "sender@hylki.invalid")
+        let signer = "sender@hylki.invalid";
+        let out = sign_pdf_with_gpgsm(&gpgsm, &fixture("", "", ""), signer, None)
             .expect("signed through gpgsm");
+        verify(&home, &out);
+        let out = sign_pdf_with_gpgsm(&gpgsm, &fixture("", "", ""), signer, Some(&stamp(signer)))
+            .expect("signed through gpgsm with a stamp");
+        verify(&home, &out);
+    }
 
-        let [_, b, c, _] = byte_range(&out);
+    /// Checks the signature in `out` with openssl, and with pdfsig if there.
+    fn verify(home: &std::path::Path, out: &[u8]) {
+        let [_, b, c, _] = byte_range(out);
         let hex = std::str::from_utf8(&out[b + 1..c - 1]).unwrap();
         let der: Vec<u8> = (0..hex.len())
             .step_by(2)
@@ -1501,6 +1901,9 @@ mod tests {
         std::fs::write(dir.join("data.bin"), &data).unwrap();
         let v = Command::new("openssl")
             .args(["cms", "-verify", "-binary", "-inform", "DER", "-noverify"])
+            // gpgsm leaves a self-signed certificate out of the signature.
+            .arg("-certfile")
+            .arg(home.join("cert.pem"))
             .arg("-in")
             .arg(dir.join("sig.der"))
             .arg("-content")
@@ -1513,7 +1916,7 @@ mod tests {
 
         if installed("pdfsig") {
             let f = dir.join("signed.pdf");
-            std::fs::write(&f, &out).unwrap();
+            std::fs::write(&f, out).unwrap();
             let r = Command::new("pdfsig").arg(&f).output().unwrap();
             eprintln!("pdfsig: {}", String::from_utf8_lossy(&r.stdout));
         } else {

@@ -681,7 +681,11 @@ impl AccountsWindow {
         self.rebuild_alias_list(&widgets.form.aliases_list, &sender);
         self.hidden_edits = acc.hidden_folders.clone();
         self.rebuild_hidden_list(widgets, &sender);
+        let address_unchanged = trimmed(&widgets.form.email_row) == acc.email;
         fill_editor(widgets, &acc);
+        if address_unchanged {
+            self.refresh_smime_certificate(widgets, &sender);
+        }
         self.show_push_row(widgets);
         // Hidden until this account's server answers; a page opened
         // before it must not show the last account's figure.
