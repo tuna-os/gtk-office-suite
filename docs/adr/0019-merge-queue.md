@@ -28,25 +28,31 @@ request runs the fast checks.
 
 ## What the change does
 
-- `ci.yml`, `mandelbrot.yml`, `render-parity.yml` and `render-real.yml`
-  trigger on `merge_group` (`checks_requested`). Their concurrency groups
-  already key on the ref (the queue's own branch) and never cancel a
-  `merge_group` run.
+- `ci.yml`, `render-parity.yml` and `render-real.yml` trigger on
+  `merge_group` (`checks_requested`). Their concurrency groups already key on
+  the ref (the queue's own branch) and never cancel a `merge_group` run.
 - On `merge_group`, the render scope steps diff `merge_group.base_sha`
-  against HEAD instead of rendering everything; Mandelbrot's change detector
-  does the same.
+  against HEAD instead of rendering everything.
 - When the repository variable `RENDER_MERGE_GROUP_ONLY` is `true`, a pull
   request takes the empty-scope path (as a draft does), so the required
   `scope`, `report`, `export-report` and `lab` checks still report. With
   the variable unset nothing changes. Unsetting it reverts.
 
-## Admin steps still to do, in order
+## Steps still to do, in order
 
-1. Make the Pipelines-as-Code required checks (`.tekton/test.yaml`,
+1. Add the `merge_group` trigger and the `merge_group` base/head diff to
+   `mandelbrot.yml` in its own pull request, once main's Mandelbrot build and
+   Matrix SDK advisories are fixed (#3226).
+2. Make the Pipelines-as-Code required checks (`.tekton/test.yaml`,
    `.tekton/mandelbrot.yaml`, which trigger on `pull_request` only) report
    on merge-queue refs.
-2. Enable the merge queue in main's ruleset, with the required checks.
-3. Only then set the repository variable `RENDER_MERGE_GROUP_ONLY=true`.
+3. Enable the merge queue in main's ruleset, with the required checks.
+4. Only then set the repository variable `RENDER_MERGE_GROUP_ONLY=true`.
+
+The queue must not be enabled before steps 1 and 2 are done. Without step 1
+the queue would merge Mandelbrot changes without running `mandelbrot.yml`.
+Without step 2 the required checks would never report, and every queued pull
+request would wait forever.
 
 Setting the variable first would leave PRs without any render run before the
 queue exists to run it.

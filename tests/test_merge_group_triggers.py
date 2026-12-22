@@ -9,7 +9,8 @@ from pathlib import Path
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
-NAMES = ["ci.yml", "mandelbrot.yml", "render-parity.yml", "render-real.yml"]
+# mandelbrot.yml joins this list when it gets its merge_group trigger (ADR 0019).
+NAMES = ["ci.yml", "render-parity.yml", "render-real.yml"]
 
 
 def _on(name):
