@@ -6,7 +6,10 @@ on:
   push:
     branches: [main]
     tags: ['**']
+  # ready_for_review on top of the default types: a draft builds no Flatpak
+  # (the scope step below), so marking it ready has to start the run that does.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # A pull request opened by a workflow (the Screenshots refresh) gets no
   # CI from its own push: GitHub does not start workflows for pushes made
   # with GITHUB_TOKEN. A dispatch is the one event that token may start,
@@ -126,6 +129,7 @@ jobs:
             tests/test_roadmap_figures.py \
             tests/test_skip_reasons.py \
             tests/test_actions_pinned.py \
+            tests/test_workflow_gha_cache.py \
             tests/test_advisory_waivers.py \
             tests/test_autosave_defaults.py \
             tests/test_suite_schema.py \
@@ -135,8 +139,10 @@ jobs:
             tests/test_matrix_sdk_pin.py \
             tests/test_ci_test_list.py \
             tests/test_ci_scope.py \
+            tests/test_ci_queue_metrics.py \
             tests/test_render_lab_rules.py \
             tests/test_render_lab_words.py \
+            tests/test_render_lab_office_render.py \
             tests/test_cut_release.py \
             tests/test_app_release.py \
             tests/test_tables_dynamic_arrays.py \
@@ -170,6 +176,7 @@ jobs:
             tests/test_tables_window_split.py \
             tests/test_scheduled_check_report.py \
             tests/test_appearance_journey.py \
+            tests/test_buildx_cache_export.py \
             tests/adaptive_editor_contract.py
 
       # E1-E3: green rows cite evidence, referenced paths exist, journey-gated
@@ -240,6 +247,7 @@ jobs:
             tests/test_roadmap_figures.py \
             tests/test_skip_reasons.py \
             tests/test_actions_pinned.py \
+            tests/test_workflow_gha_cache.py \
             tests/test_advisory_waivers.py \
             tests/test_autosave_defaults.py \
             tests/test_suite_schema.py \
@@ -249,8 +257,10 @@ jobs:
             tests/test_matrix_sdk_pin.py \
             tests/test_ci_test_list.py \
             tests/test_ci_scope.py \
+            tests/test_ci_queue_metrics.py \
             tests/test_render_lab_rules.py \
             tests/test_render_lab_words.py \
+            tests/test_render_lab_office_render.py \
             tests/test_cut_release.py \
             tests/test_app_release.py \
             tests/test_tables_dynamic_arrays.py \
@@ -284,6 +294,7 @@ jobs:
             tests/test_tables_window_split.py \
             tests/test_scheduled_check_report.py \
             tests/test_appearance_journey.py \
+            tests/test_buildx_cache_export.py \
             tests/adaptive_editor_contract.py > python-collected.txt
           # The collection and the run's own report together: a test that
           # was collected and has no outcome did not run, and a lane whose
@@ -372,11 +383,20 @@ jobs:
       # hour. On a pull request this job only scopes the Flatpak builds,
       # which need a privileged container and so stay on GitHub. Not a pull
       # request (main, a tag, a dispatch): all of it, here.
+      # A draft builds no Flatpak unless it carries the `full-ci` label, as
+      # drafts render nothing without `render-ci` (#2903): drafts are where
+      # pushes come fastest, and most of their runs were cancelled by the next.
       - name: Which heavy lanes does the change reach?
         id: scope
+        env:
+          DRAFT: ${{ github.event.pull_request.draft }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             python3 scripts/ci_scope.py --all | tee -a "$GITHUB_OUTPUT"
+          elif [ "$DRAFT" = true ] && [ "$FULL_CI" != true ]; then
+            python3 scripts/ci_scope.py --draft | tee -a "$GITHUB_OUTPUT"
+            echo "A draft pull request builds no Flatpak; mark it ready for review, or add the \`full-ci\` label and push, to build them (scripts/ci_scope.py)." >> "$GITHUB_STEP_SUMMARY"
           else
             git rev-parse --verify -q HEAD^2 >/dev/null || {
               echo "::error::expected the pull request's merge commit at HEAD; cannot tell what it changes"

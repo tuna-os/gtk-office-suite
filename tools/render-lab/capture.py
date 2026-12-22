@@ -343,20 +343,19 @@ def app_argv(app, doc):
 
 
 # Fixtures whose Tier A dump is split into one image per printed page
-# (GTK_OFFICE_RENDER_PAGES). The Tables page model does not yet match
-# LibreOffice's row heights and column splits on real documents, so a
-# page-for-page comparison there scored 10 real documents worse (#1619);
-# they keep the single used-range image until the model catches up.
-# tables/paginated-columns prints its three wide columns down then across
-# (#2829): scored as one continuous grid against Calc's first page it can
-# only be red, so it is compared page for page, which is what it tests.
-PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
-# #2765 first slice: tables/real-hmt-annual-report-and-accounts-core-tables-2025
-# and tables/real-insolvency-service-transactions-april-2026 were tried and
-# dropped after the CI render trial. Remove this entry if the render comment
-# shows it regressed, and widen the list only once Calc's print
-# row-height/column-split model is fixed.
-PAGED_DUMP |= {
+# (GTK_OFFICE_RENDER_PAGES). Multi-sheet and scaled workbooks still keep the
+# single-image dump while Tables dumps only the first printed sheet.
+# Real documents join only once a render-real run shows the paged score is no
+# worse than the single image (#2765); hampshire, hmt, insolvency and norfolk
+# are not yet proven and stay on the single image.
+PAGED_DUMP = {
+    "tables/paginated",
+    "tables/paginated-columns",
+    "tables/paginated-margins",
+    "tables/paginated-letter",
+    "tables/paginated-default-col-width",
+    "tables/paginated-manual-breaks",
+    "tables/paginated-ods-header-margin",
     "tables/real-ukhsa-government-procurement-card-gpc-transactio",
 }
 

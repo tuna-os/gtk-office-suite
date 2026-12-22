@@ -357,6 +357,42 @@ class TheScriptRunsAsACommand(unittest.TestCase):
             with open(out, encoding="utf-8") as handle:
                 self.assertEqual(json.load(handle)["count"], 0)
 
+    def run_with_junit(self, junit):
+        with Fixture("#[test]\nfn fine() {}\n") as fixture:
+            paths = {}
+            for name, text in (("list.json", json.dumps(fixture.listing([("fine", False)]))),
+                               ("junit.xml", junit)):
+                paths[name] = os.path.join(fixture.dir.name, name)
+                with open(paths[name], "w", encoding="utf-8") as handle:
+                    handle.write(text)
+            return subprocess.run(
+                [sys.executable,
+                 os.path.join(REPO_ROOT, "conformance", "collect_skip_reasons.py"),
+                 "--nextest-list", paths["list.json"], "--junit", paths["junit.xml"],
+                 "--root", fixture.dir.name],
+                capture_output=True, text=True, timeout=120)
+
+    def test_failed_tests_in_the_junit_report_are_named_last(self):
+        """This report runs after a red test run too, and the check on a pull
+        request shows only the log's tail (#3216)."""
+        proc = self.run_with_junit("""<testsuites><testsuite name="letters-core">
+            <testcase classname="letters-core::budgets" name="save">
+              <failure message="panicked at x.rs:1:2">panicked at x.rs:1:2:
+              p95 9s over 3s</failure></testcase>
+            <testcase classname="letters-core::budgets" name="open"/>
+            </testsuite></testsuites>""")
+        # The test run already failed the job; this report's own verdict is about skips.
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.splitlines()[-1],
+                         "FAILED TEST: letters-core::budgets save - panicked at x.rs:1:2: p95 9s over 3s")
+
+    def test_a_report_with_no_failed_test_says_so(self):
+        """So a red run points at another command, not at a lost test name."""
+        proc = self.run_with_junit(
+            '<testsuites><testsuite name="a"><testcase classname="a" name="b"/></testsuite></testsuites>')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertRegex(proc.stdout.splitlines()[-1], r"^no failed test among the 1 in .*junit\.xml$")
+
 
 if __name__ == "__main__":
     unittest.main()

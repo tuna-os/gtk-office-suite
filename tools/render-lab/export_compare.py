@@ -209,6 +209,11 @@ def ratchet(args, manifest, card):
     with open(os.path.join(args.out, "summary-export.md"), "w") as f:
         f.write("\n".join(md) + "\n")
 
+    if getattr(args, "propose", None):
+        # As compare.py --propose: judged once, both results written.
+        with open(args.propose, "w") as f:
+            json.dump({**base, **now}, f, indent=2, sort_keys=True)
+            f.write("\n")
     if args.update_baseline:
         with open(args.baseline, "w") as f:
             json.dump({**base, **now}, f, indent=2, sort_keys=True)
@@ -231,6 +236,7 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--baseline")
     ap.add_argument("--update-baseline", action="store_true")
+    ap.add_argument("--propose", metavar="PATH", help="as in compare.py")
     ap.add_argument("--app", action="append", help="repeatable, as in compare.py")
     args = ap.parse_args()
 

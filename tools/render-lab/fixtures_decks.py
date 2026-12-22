@@ -16,6 +16,9 @@ core = None  # the fixtures module; bound by fixtures.py at import
 def decks(img):
     from pptx import Presentation
     from pptx.dml.color import RGBColor
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.enum.dml import MSO_THEME_COLOR
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.oxml.ns import qn
     from pptx.util import Emu, Inches, Pt
@@ -843,6 +846,35 @@ def decks(img):
             r.font.size, r.font.name = Pt(20), "Arial"
     save(p, "autofit-search", "Twelve boxes 80 to 135pt tall, five 20pt lines each, shrunk to fit: 15, 13, 14, 14, 17, 16 / 19, 18, 19, 19, 20, 20pt")
 
+    # Reduced from the adults' People and Nature Survey infographic
+    # (https://www.gov.uk/government/statistics/the-people-and-nature-survey-for-england-data-tables-and-publications-from-adults-survey-year-3-april-2022-march-2023-official-statistics,
+    # decks/real-infographic-for-the-adults-people-and-nature-sur): 18 of its
+    # charts are thin doughnuts (holeSize 87, no labels or legend) whose
+    # slices take theme colours, one with a lumMod (bg2 at 85%), on no chart
+    # background. A static read of the file found nothing else unsupported,
+    # so this is the feature most likely behind its ink and colour gap.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    data = CategoryChartData()
+    data.categories = ["Yes", "No"]
+    data.add_series("Response", (65, 35))
+    chart = s.shapes.add_chart(XL_CHART_TYPE.DOUGHNUT, Inches(4.2), Inches(1.2), Inches(5), Inches(5), data).chart
+    chart.has_legend = False
+    chart.has_title = False
+    plot = chart.plots[0]
+    plot.has_data_labels = False
+    plot.vary_by_categories = True
+    pts = plot.series[0].points
+    pts[0].format.fill.solid()
+    pts[0].format.fill.fore_color.theme_color = MSO_THEME_COLOR.ACCENT_1
+    pts[1].format.fill.solid()
+    pts[1].format.fill.fore_color.theme_color = MSO_THEME_COLOR.BACKGROUND_2
+    pts[1].format.fill.fore_color.brightness = -0.15
+    hole = chart._chartSpace.xpath(".//c:holeSize")[0]
+    hole.set("val", "87")
+    save(p, "chart-doughnut-thin-theme-colours",
+         "A thin doughnut ring (hole 87%): a 65% accent-colour arc from 12 o'clock clockwise, the other 35% the theme's background-2 colour darkened 15%, no labels or legend")
+
     # Deep shrink-to-fit (#1401): slide 12 of a real deck has two side by
     # side normAutofit boxes of long paragraphs stored at fontScale 47.5%,
     # lines 20% closer. Heading lines are bold; the rest are 18pt prose.
@@ -976,6 +1008,51 @@ def decks(img):
         r.text = text
         r.font.size, r.font.bold, r.font.name = Pt(size), bold, "Arial"
     save(p, "autofit-stakeholders", "A body of 26 and 22 pt paragraphs with 6 pt spacing, stored at 92.5% with lines 20% closer, is drawn at 22/19 pt with lines 10% closer, as LibreOffice draws it; every line is readable")
+
+    # Reduced from slide 6 of the real deck in #1406: the title "Virtual
+    # Assistant \u2013 Data sources and governance". It is a type=title
+    # placeholder with a bare normAutofit, word wrap on, anchor middle,
+    # default insets, 90% line spacing and a 40 pt bold Arial run in 22C2F3,
+    # in a 828 x 61.1 pt box at (66, 73.3) pt. Layout 2 draws a navy banner
+    # (Rectangle 8, 16283E, 960 x 137 pt) behind it; the banner's decorative
+    # picture at the right (Picture 11) is added to the slide behind the
+    # title, as a layout picture relationship is awkward to build here. It is
+    # a dark navy gradient so the light-blue title stays readable over it.
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+    p = deck()
+    layout = p.slide_layouts[5]
+    ns = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+    layout.shapes._spTree.append(etree.fromstring(
+        f"""<p:sp {ns}><p:nvSpPr><p:cNvPr id="92" name="Rectangle 8"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="1741179"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        <a:solidFill><a:srgbClr val="16283E"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"""))
+    grad_path = os.path.join(d, "title-data-sources-banner.png")
+    grad = Image.new("RGB", (300, 137))
+    gd = ImageDraw.Draw(grad)
+    for x in range(300):
+        gd.line([(x, 0), (x, 136)], fill=(22 + x // 12, 40 + x // 10, 62 + x // 6))
+    grad.save(grad_path)
+    s = p.slides.add_slide(layout)
+    pic = s.shapes.add_picture(grad_path, Emu(8356434), Emu(9244), Emu(3824680), Emu(1741179))
+    s.shapes._spTree.remove(pic._element)
+    s.shapes._spTree.insert(2, pic._element)  # behind the title
+    title = s.shapes.title
+    title.left, title.top, title.width, title.height = Emu(838200), Emu(931195), Emu(10515600), Emu(775698)
+    tf = title.text_frame
+    tf.word_wrap = True
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    etree.SubElement(body, qn("a:normAutofit"))
+    para = tf.paragraphs[0]
+    para.alignment = PP_ALIGN.LEFT
+    etree.SubElement(etree.SubElement(para._p.get_or_add_pPr(), qn("a:lnSpc")), qn("a:spcPct")).set("val", "90000")
+    r = para.add_run()
+    r.text = "Virtual Assistant \u2013 Data sources and governance"
+    r.font.size, r.font.bold, r.font.name = Pt(40), True, "Arial"
+    r.font.color.rgb = RGBColor(0x22, 0xC2, 0xF3)
+    save(p, "title-data-sources", "LibreOffice draws the light-blue title whole and readable over the navy banner, with the picture at the right")
 
     from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
     p = deck()
