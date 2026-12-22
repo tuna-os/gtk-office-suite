@@ -8,6 +8,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The merge queue (#2931, docs/adr/0019-merge-queue.md): `smoke` is a
+  # required check, so it has to report on the queue's temporary branch.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 # Only pull requests cancel a superseded run; main, the schedule and a
@@ -68,8 +72,16 @@ jobs:
       # never by a job-level `if:`, so `smoke` reports on every pull request.
       - name: Does the change reach the apps?
         id: scope
+        env:
+          MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            # Not a merge commit under squash or rebase merges, so diff
+            # against the queue's base (in this full checkout's history).
+            git diff --no-renames --name-only "$MERGE_BASE_SHA" HEAD > "$RUNNER_TEMP/changed.txt"
+            python3 scripts/ci_scope.py --changed "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             python3 scripts/ci_scope.py --all | tee -a "$GITHUB_OUTPUT"
           else
             git rev-parse --verify -q HEAD^2 >/dev/null || {
@@ -80,7 +92,7 @@ jobs:
             python3 scripts/ci_scope.py --changed "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
           fi
           if grep -qx 'heavy=false' "$GITHUB_OUTPUT"; then
-            echo "Nothing this pull request changes reaches the apps, so no journey ran: they would give main's result (scripts/ci_scope.py)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Nothing this change touches reaches the apps, so no journey ran: they would give main's result (scripts/ci_scope.py)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       # #108: only run the AT-SPI journeys for apps a change could
@@ -100,6 +112,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
@@ -110,6 +123,8 @@ jobs:
             *)
               if [ "$EVENT_NAME" = "pull_request" ]; then
                 base="$PR_BASE_SHA"
+              elif [ "$EVENT_NAME" = "merge_group" ]; then
+                base="$MERGE_BASE_SHA"
               else
                 base="$PUSH_BEFORE"
               fi

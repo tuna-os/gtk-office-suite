@@ -168,7 +168,11 @@ class InvertDarkFillTest(unittest.TestCase):
                 return "actions"
             return ""
 
-        with mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr):
+        # Both readers mocked: rescue_unread tries ocr_crop_text then
+        # ocr_line_text, and the uninverted read agrees on neither.
+        with mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr), mock.patch.object(
+            compare_ocr, "ocr_line_text", return_value=""
+        ):
             res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
         self.assertEqual(res, "actions")
 
@@ -186,10 +190,13 @@ class InvertDarkFillTest(unittest.TestCase):
             calls.append(int(np.asarray(grey)[2, 2]))
             return "actions"
 
-        with mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr):
+        with mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr), mock.patch.object(
+            compare_ocr, "ocr_line_text"
+        ) as line:
             res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
         self.assertEqual(res, "actions")
         self.assertEqual(len(calls), 2)
+        line.assert_not_called()
 
     def test_rescue_unread_requires_both_sides_dark_filled(self):
         from unittest import mock
@@ -200,7 +207,9 @@ class InvertDarkFillTest(unittest.TestCase):
         ref[8:18, 12:60] = 255
         ours = np.full((30, 80), 255, dtype=np.uint8)
 
-        with mock.patch.object(compare_ocr, "ocr_crop_text", return_value=""):
+        with mock.patch.object(compare_ocr, "ocr_crop_text", return_value=""), mock.patch.object(
+            compare_ocr, "ocr_line_text", return_value=""
+        ):
             res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
         self.assertIsNone(res)
 

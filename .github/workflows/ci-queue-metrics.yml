@@ -1,0 +1,128 @@
+# Measures PR render gating for #2931: jobs queued, queue wait of `test` and
+# `Mandelbrot gate`, render runner-minutes, and optionally the share of the
+# org queue. Read-only; run by hand, then post the summary on the issue.
+#
+# It takes hours by design. The script needs a request per workflow run, about
+# 6,000 for the default week, and GITHUB_TOKEN gets 1,000 an hour for the whole
+# repository; the script waits for the limit to reset and leaves a fifth of it
+# to the other workflows. A hosted job ends after six hours, so each day is
+# fetched in a job of its own. "Re-run failed jobs" repeats only the days that
+# failed.
+name: ci-queue-metrics
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: First day of the window (YYYY-MM-DD, UTC)
+        default: '2026-12-12'
+      until:
+        description: Last day of the window (YYYY-MM-DD, UTC, counted whole)
+        default: '2026-12-19'
+      org:
+        description: Org for the queue share. Needs a request per run of every repo in it, so a busy week does not finish; empty skips it
+        default: ''
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: ci-queue-metrics
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Days in the window
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      days: ${{ steps.days.outputs.days }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: List the days
+        id: days
+        env:
+          SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          days=$(python3 scripts/ci_queue_metrics.py --repo "$REPO" --since "$SINCE" --until "$UNTIL" --list-days)
+          echo "days=$days" >> "$GITHUB_OUTPUT"
+
+  fetch:
+    name: Jobs of ${{ matrix.day }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350  # the busiest day of the first window had 1,759 runs: over two hours at 800 requests an hour
+    strategy:
+      fail-fast: false
+      max-parallel: 1  # every job draws on the same rate limit
+      matrix:
+        day: ${{ fromJSON(needs.plan.outputs.days) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the day's jobs
+        env:
+          DAY: ${{ matrix.day }}
+          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p jobs
+          python3 scripts/ci_queue_metrics.py --repo "$REPO" --since "$DAY" --until "$DAY" --jobs-out "jobs/$DAY.json"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ci-queue-jobs-${{ matrix.day }}
+          path: jobs/${{ matrix.day }}.json
+          retention-days: 14
+
+  metrics:
+    name: Queue metrics
+    needs: [plan, fetch]
+    # Also when a day failed: the report names the days it lacks, and fails.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: ci-queue-jobs-*
+          path: jobs
+          merge-multiple: true
+      - name: Measure
+        env:
+          SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_queue_metrics.py --repo "$REPO" --since "$SINCE" --until "$UNTIL" \
+            --threshold-report --jobs-in jobs | tee ci-queue-metrics.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: ci-queue-metrics
+          path: ci-queue-metrics.md
+      # Last, and with the report above already uploaded: it can run into the
+      # job's time limit.
+      - name: Measure the org share
+        if: inputs.org != ''
+        env:
+          SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
+          ORG: ${{ inputs.org }}
+          REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_queue_metrics.py --repo "$REPO" --since "$SINCE" --until "$UNTIL" \
+            --threshold-report --jobs-in jobs --org "$ORG" >> "$GITHUB_STEP_SUMMARY"

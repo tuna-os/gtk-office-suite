@@ -135,8 +135,8 @@ required contexts, and why each other job is optional, is in
 
 | Workflow | Trigger | Fails the run? | Contents |
 |---|---|---|---|
-| `ci.yml` | push, PR | yes | cargo check, clippy, unit tests; coverage on main; Flatpak builds |
-| `gui-tests.yml` → `smoke` | push/PR to main | yes | tier 2 under Xvfb |
+| `ci.yml` | push, PR, merge queue | yes | cargo check, clippy, unit tests; coverage on main; Flatpak builds |
+| `gui-tests.yml` → `smoke` | push/PR to main, merge queue | yes | tier 2 under Xvfb |
 | `gui-tests.yml` → `vlm-audit` | daily 06:00 UTC, manual | no | tier 3 + screenshot artifacts |
 | `gui-container.yml` | container file changes, weekly, manual | yes (for itself) | builds/verifies/publishes the GUI test image |
 | `feature-verification.yml` | `verify-video` label, manual | yes | records journeys in the container, posts the clips on the PR; without the label no job starts |
