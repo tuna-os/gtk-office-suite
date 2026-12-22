@@ -12,7 +12,9 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
   has a microphone button. The recording goes to an OpenAI-compatible
   transcription server, on this computer unless you allow a remote one,
   and the text lands in the reply for you to edit. It is never sent for
-  you. Building Lifafa now needs the GStreamer headers
+  you. On Tuna, with the Dictation input source enabled, the button is not
+  shown, because the text field already takes dictation. Building Lifafa now
+  needs the GStreamer headers
   ([BUILDING.md](../docs/BUILDING.md)).
 
 - **Fixed: a Tuta or Proton account could look added when it was not.**
