@@ -116,9 +116,14 @@ class AppearanceJourneyWiring(unittest.TestCase):
         """The bare Fedora image has no git (#3237): without it, checkout
         downloads an archive with no .git and the scope step cannot diff."""
         wf = (ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8")
-        before, checkout, _ = wf.partition("uses: actions/checkout@")
-        self.assertTrue(checkout)
-        self.assertRegex(before, r"(?m)^ +run: dnf install -y .*\bgit$")
+        _, _, steps = wf.partition("\n    steps:\n")
+        before, checkout, _ = steps.partition("uses: actions/checkout@")
+        self.assertTrue(checkout, "appearance.yml no longer uses actions/checkout")
+        self.assertRegex(
+            before,
+            r"(?m)^ +run: dnf install -y --setopt=install_weak_deps=False git$",
+            "appearance.yml must install git, with this exact command, before actions/checkout",
+        )
 
 
 if __name__ == "__main__":
