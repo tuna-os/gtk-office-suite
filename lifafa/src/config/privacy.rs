@@ -244,8 +244,9 @@ pub(crate) struct PrivacyFile {
     /// recording is sent to a transcription server.
     #[serde(default)]
     pub(crate) voice_reply: bool,
-    /// An OpenAI-compatible `/v1/audio/transcriptions` endpoint. Empty = the
-    /// local default; a non-loopback one is refused unless `voice_allow_remote`.
+    /// An OpenAI-compatible API base endpoint, usually ending in `/v1`.
+    /// `/audio/transcriptions` is appended; a non-loopback one is refused
+    /// unless `voice_allow_remote`.
     #[serde(default)]
     pub(crate) voice_endpoint: String,
     /// Allow `voice_endpoint` to be a remote host. Off by default.
