@@ -32,21 +32,41 @@ pub enum WidgetWindowAction {
     Close,
 }
 
-/// Decides what the window showing `opened` does, given the widget's new
-/// state (`None` when it was removed).
-#[must_use]
-pub fn window_action(
-    opened: &Url,
-    updated: Option<&Widget>,
-    ctx: &WidgetContext<'_>,
-) -> WidgetWindowAction {
-    let Some(widget) = updated else {
-        return WidgetWindowAction::Close;
-    };
-    match widget.open_url(ctx) {
-        Ok(url) if url == *opened => WidgetWindowAction::Keep,
-        Ok(url) if url.origin() == opened.origin() => WidgetWindowAction::Reload(url),
-        _ => WidgetWindowAction::Close,
+/// A widget that was opened, and the URL it was opened at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenedWidget {
+    pub widget: Widget,
+    pub url: Url,
+}
+
+impl OpenedWidget {
+    /// Follows a change of the room's widget state, and decides what the
+    /// window showing this widget does. `updated` is the widget's new state,
+    /// `None` when it was removed.
+    pub fn update(
+        &mut self,
+        updated: Option<Widget>,
+        ctx: &WidgetContext<'_>,
+    ) -> WidgetWindowAction {
+        let Some(updated) = updated else {
+            return WidgetWindowAction::Close;
+        };
+        let Ok(url) = updated.open_url(ctx) else {
+            return WidgetWindowAction::Close;
+        };
+
+        // Also resolve the previous state with the current values: a new
+        // display name or avatar alone must not reload the page.
+        let action = if url == self.url || self.widget.open_url(ctx).as_ref() == Ok(&url) {
+            WidgetWindowAction::Keep
+        } else if url.origin() == self.url.origin() {
+            self.url = url.clone();
+            WidgetWindowAction::Reload(url)
+        } else {
+            return WidgetWindowAction::Close;
+        };
+        self.widget = updated;
+        action
     }
 }
 
@@ -162,6 +182,15 @@ fn data_value_to_string(v: &Value) -> Option<String> {
 }
 
 impl Widget {
+    /// The name to show for this widget: its ID if it has no name.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        self.name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&self.id)
+    }
+
     /// The resolved URL, only if it is `https` with a host. The check is made
     /// after substitution.
     ///
@@ -384,26 +413,73 @@ mod tests {
         );
     }
 
+    fn opened(url: &str) -> OpenedWidget {
+        let widget = widget(url);
+        let url = widget.open_url(&ctx()).unwrap();
+        OpenedWidget { widget, url }
+    }
+
     #[test]
-    fn window_action_cases() {
+    fn opened_widget_update_cases() {
         let c = ctx();
-        let opened = Url::parse("https://w.example/a").unwrap();
+        let initial = opened("https://w.example/a");
+
+        let mut w = initial.clone();
         assert_eq!(
-            window_action(&opened, Some(&widget("https://w.example/a")), &c),
+            w.update(Some(widget("https://w.example/a")), &c),
             WidgetWindowAction::Keep
         );
+        assert_eq!(w, initial);
+
+        let url = Url::parse("https://w.example/b").unwrap();
         assert_eq!(
-            window_action(&opened, Some(&widget("https://w.example/b")), &c),
-            WidgetWindowAction::Reload(Url::parse("https://w.example/b").unwrap())
+            w.update(Some(widget("https://w.example/b")), &c),
+            WidgetWindowAction::Reload(url.clone())
         );
+        assert_eq!(w.url, url);
+
+        for updated in [
+            None,
+            Some(widget("https://other.example/a")),
+            Some(widget("http://w.example/a")),
+            Some(widget("not a url")),
+        ] {
+            let mut w = initial.clone();
+            assert_eq!(w.update(updated, &c), WidgetWindowAction::Close);
+        }
+    }
+
+    #[test]
+    fn profile_change_does_not_reload_opened_widget() {
+        const URL: &str = "https://w.example/?n=$matrix_display_name";
+        let mut w = opened(URL);
+        let mut c = ctx();
+        c.display_name = "Bob";
+
+        // The widget itself did not change.
+        assert_eq!(w.update(Some(widget(URL)), &c), WidgetWindowAction::Keep);
+        // Now it does, and it is resolved with the current values.
         assert_eq!(
-            window_action(&opened, Some(&widget("https://other.example/a")), &c),
-            WidgetWindowAction::Close
+            w.update(Some(widget(&format!("{URL}&v=2"))), &c),
+            WidgetWindowAction::Reload(Url::parse("https://w.example/?n=Bob&v=2").unwrap())
         );
-        assert_eq!(
-            window_action(&opened, Some(&widget("http://w.example/a")), &c),
-            WidgetWindowAction::Close
+    }
+
+    #[test]
+    fn opened_widget_follows_name_and_wait_for_load() {
+        let mut w = opened("https://w.example/a");
+        assert_eq!(w.widget.label(), "w");
+        assert!(w.widget.wait_for_iframe_load);
+
+        let updated = parse_widget(
+            "w",
+            &json!({"url":"https://w.example/a","name":"Pad","waitForIframeLoad":false}),
         );
-        assert_eq!(window_action(&opened, None, &c), WidgetWindowAction::Close);
+        assert_eq!(w.update(updated, &ctx()), WidgetWindowAction::Keep);
+        assert_eq!(w.widget.label(), "Pad");
+        assert!(!w.widget.wait_for_iframe_load);
+
+        let unnamed = parse_widget("w", &json!({"url":"https://w.example/a","name":""})).unwrap();
+        assert_eq!(unnamed.label(), "w");
     }
 }

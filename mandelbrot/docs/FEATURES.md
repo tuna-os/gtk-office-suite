@@ -62,10 +62,10 @@ first, naming the site, because a widget is a third-party website that may get
 your Matrix ID, display name, avatar, room ID and device ID in its URL.
 
 * **Works**: listing, opening, and live updates. A changed URL on the same site
-  reloads the window; a removed widget, an invalid URL or another site closes
-  it. Only `https` URLs open. The page runs with no stored data, no developer
-  tools and no camera, microphone, location or notification access, and honours
-  `waitForIframeLoad`.
+  reloads the window; a removed widget, an invalid URL, another site or logging
+  out closes it. Only `https` URLs open. The page runs with no stored data, no
+  downloads, no developer tools and no camera, microphone, location or
+  notification access, and honours `waitForIframeLoad`.
 * **Does not work yet**: the widget `postMessage` API (so widgets cannot talk to
   the room), capabilities, adding or editing widgets, and remembering your
   consent (you are asked every time).

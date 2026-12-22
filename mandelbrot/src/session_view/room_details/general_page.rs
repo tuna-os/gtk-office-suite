@@ -27,12 +27,12 @@ use crate::{
         Avatar, AvatarData, AvatarImage, ButtonCountRow, CheckLoadingRow, CopyableRow,
         LoadingButton, SwitchLoadingRow,
     },
-    config::APP_ID,
     gettext_f,
     prelude::*,
     session::{
         HistoryVisibilityValue, Member, MemberList, MembershipListKind, NotificationsRoomSetting,
-        Room, RoomBridge, RoomCategory, Widget, WidgetContext, WidgetWindowAction, window_action,
+        OpenedWidget, Room, RoomBridge, RoomCategory, SessionState, Widget, WidgetContext,
+        WidgetWindowAction,
     },
     spawn, spawn_tokio, toast,
     utils::{BoundObjectWeakRef, TemplateCallbacks, expression, matrix::MatrixIdUri},
@@ -661,45 +661,22 @@ mod imp {
             let Some(room) = self.room.obj() else {
                 return;
             };
-            let Some(session) = room.session() else {
+            let shown = widget_window::with_widget_context(&room, |context| {
+                self.populate_widgets(&room, context);
+            });
+            if shown.is_none() {
                 self.widgets_group.set_visible(false);
-                return;
-            };
-            let Some(avatar_url) = room
-                .own_member()
-                .avatar_data()
-                .image()
-                .and_then(|image| image.uri())
-            else {
-                self.populate_widgets(&room, &session, "");
-                return;
-            };
-            self.populate_widgets(&room, &session, avatar_url.as_str());
+            }
         }
 
         /// Rebuild the widget rows with the current session template values.
-        fn populate_widgets(
-            &self,
-            room: &Room,
-            session: &crate::session::Session,
-            avatar_url: &str,
-        ) {
+        fn populate_widgets(&self, room: &Room, context: &WidgetContext<'_>) {
             while let Some(child) = self.widgets_list.first_child() {
                 self.widgets_list.remove(&child);
             }
 
             let model = room.widgets();
             self.widgets_group.set_visible(model.n_items() > 0);
-            let display_name = room.own_member().display_name();
-            let room_id = room.room_id_string();
-            let context = WidgetContext {
-                user_id: session.user_id().as_str(),
-                room_id: &room_id,
-                display_name: &display_name,
-                avatar_url,
-                device_id: session.device_id().as_str(),
-                client_id: APP_ID,
-            };
 
             for position in 0..model.n_items() {
                 let item = model
@@ -708,20 +685,15 @@ mod imp {
                     .downcast::<glib::BoxedAnyObject>()
                     .expect("widget model contains boxed widgets");
                 let widget = item.borrow::<Widget>().clone();
-                let name = widget
-                    .name
-                    .as_deref()
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or(&widget.id);
                 let kind = if widget.kind.is_empty() {
                     gettext("Unknown")
                 } else {
                     widget.kind.clone()
                 };
-                let url = widget.resolve_url(&context);
+                let url = widget.resolve_url(context);
 
                 let row = adw::ActionRow::builder().use_markup(false).build();
-                row.set_title(name);
+                row.set_title(widget.label());
                 row.set_subtitle(&format!("{kind} · {url}"));
                 row.set_subtitle_selectable(true);
                 row.set_activatable(false);
@@ -745,21 +717,18 @@ mod imp {
                 let open_button = gtk::Button::from_icon_name("external-link-symbolic");
                 open_button.set_tooltip_text(Some(&gettext("Open Widget")));
                 open_button.set_valign(gtk::Align::Center);
-                match widget.open_url(&context) {
-                    Ok(open_url) => {
-                        let room = room.clone();
+                match widget.open_url(context) {
+                    Ok(url) => {
+                        let opened = OpenedWidget { widget, url };
                         open_button.connect_clicked(clone!(
                             #[weak]
                             obj,
                             #[weak]
                             room,
-                            #[strong]
-                            widget,
                             move |_| {
-                                let (widget, open_url) = (widget.clone(), open_url.clone());
+                                let opened = opened.clone();
                                 spawn!(async move {
-                                    super::confirm_and_open_widget(&obj, &room, &widget, open_url)
-                                        .await;
+                                    super::confirm_and_open_widget(&obj, &room, opened).await;
                                 });
                             }
                         ));
@@ -1772,9 +1741,9 @@ mod imp {
     }
 }
 
-/// Ask the user before loading the third-party widget `widget`, then open it.
-async fn confirm_and_open_widget(page: &GeneralPage, room: &Room, widget: &Widget, url: url::Url) {
-    let host = url.host_str().unwrap_or_default();
+/// Ask the user before loading the third-party widget, then open it.
+async fn confirm_and_open_widget(page: &GeneralPage, room: &Room, mut opened: OpenedWidget) {
+    let host = opened.url.host_str().unwrap_or_default();
     let dialog = adw::AlertDialog::builder()
         .default_response("cancel")
         .close_response("cancel")
@@ -1791,23 +1760,26 @@ async fn confirm_and_open_widget(page: &GeneralPage, room: &Room, widget: &Widge
     if dialog.choose_future(Some(page)).await != "open" {
         return;
     }
-    if let Some(parent) = page.root().and_downcast::<gtk::Window>() {
-        // The widget may have changed while the dialog was open.
-        let current = widget_window::find_widget(room, &widget.id);
-        let action = widget_window::with_widget_context(room, |context| {
-            window_action(&url, current.as_ref(), context)
-        })
-        .unwrap_or(WidgetWindowAction::Close);
-        match (action, current) {
-            (WidgetWindowAction::Keep, Some(current)) => {
-                widget_window::open(&parent, room, &current, &url);
-            }
-            (WidgetWindowAction::Reload(new_url), Some(current)) => {
-                widget_window::open(&parent, room, &current, &new_url);
-            }
-            _ => toast!(page, gettext("The widget was removed or changed")),
-        }
+
+    let Some(parent) = page.root().and_downcast::<gtk::Window>() else {
+        return;
+    };
+    // The session may have been logged out while the dialog was open.
+    let Some(session) = room
+        .session()
+        .filter(|session| session.state() != SessionState::LoggedOut)
+    else {
+        return;
+    };
+    // The widget may have changed, too.
+    let current = widget_window::find_widget(room, &opened.widget.id);
+    let action =
+        widget_window::with_widget_context(room, |context| opened.update(current, context));
+    if matches!(action, None | Some(WidgetWindowAction::Close)) {
+        toast!(page, gettext("The widget was removed or changed"));
+        return;
     }
+    widget_window::open(&parent, &session, room, opened);
 }
 
 glib::wrapper! {
