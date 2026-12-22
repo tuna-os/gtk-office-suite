@@ -1,6 +1,23 @@
 //! Fixtures shared by the performance and peak-memory budgets (#1208).
 #![allow(dead_code)] // each test binary uses its own subset
 
+/// CI-only headroom for the elapsed-time budgets. A budget measured on a
+/// shared node includes whatever else the node is running, so the CI
+/// pipeline sets `PERF_BUDGET_SCALE` (e.g. 3) and every budget in the
+/// `performance_budgets` binaries is multiplied by it. Unset, empty,
+/// unparsable or below 1 means 1: local runs keep the strict budgets, and
+/// the scale can only loosen them.
+pub fn parse_scale(value: Option<&str>) -> f64 {
+    match value.and_then(|v| v.trim().parse::<f64>().ok()) {
+        Some(s) if s.is_finite() && s >= 1.0 => s,
+        _ => 1.0,
+    }
+}
+
+pub fn scaled(budget: std::time::Duration) -> std::time::Duration {
+    budget.mul_f64(parse_scale(std::env::var("PERF_BUDGET_SCALE").ok().as_deref()))
+}
+
 use decks_core::engine::{Deck, SlideObject};
 
 fn crc32(bytes: &[u8]) -> u32 {
