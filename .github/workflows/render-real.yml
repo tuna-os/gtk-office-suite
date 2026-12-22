@@ -26,13 +26,6 @@ name: Render parity (real documents)
 # shows as `missing` against its baseline verdict.
 
 on:
-  # The merge queue (#2931, docs/adr/0019-merge-queue.md): a run on the
-  # queue's temporary branch renders what the queued change reaches. Once the
-  # repository variable RENDER_MERGE_GROUP_ONLY is true, pull requests stop
-  # rendering unless they carry `render-ci`. The concurrency group is the
-  # queue branch's own ref and the run is never cancelled.
-  merge_group:
-    types: [checks_requested]
   schedule:
     - cron: '50 3 * * *'
   workflow_dispatch:
@@ -80,47 +73,33 @@ jobs:
       # change does not reach passes here, in seconds. Not a pull request
       # (schedule, dispatch): every app runs.
       # A draft without the `render-ci` label passes here too (#2903), as
-      # render-parity.yml's scope does, and under RENDER_MERGE_GROUP_ONLY
-      # so does every pull request without it.
+      # render-parity.yml's scope does.
       - name: Does the change reach ${{ matrix.app }}'s rendering?
         id: scope
         env:
           APP: ${{ matrix.app }}
           DRAFT: ${{ github.event.pull_request.draft }}
           RENDER_CI: ${{ contains(github.event.pull_request.labels.*.name, 'render-ci') }}
-          MERGE_GROUP_ONLY: ${{ vars.RENDER_MERGE_GROUP_ONLY }}
-          MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_EVENT_NAME" != merge_group ]; then
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MERGE_GROUP_ONLY" = true ] && [ "$RENDER_CI" != true ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "$APP's real documents render in the merge queue, not on the pull request. To render this pull request before it is queued (and get the proposed baseline a rendering change has to commit), add the \`render-ci\` label and push (#2931)." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$DRAFT" = true ] && [ "$RENDER_CI" != true ]; then
+          if [ "$DRAFT" = true ] && [ "$RENDER_CI" != true ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "A draft pull request renders nothing; mark it ready for review, or add the \`render-ci\` label and push, to render $APP's real documents (#2903)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
-            git fetch --no-tags --depth=1 origin "$MERGE_BASE_SHA"
-            git diff --no-renames --name-only "$MERGE_BASE_SHA" HEAD > "$RUNNER_TEMP/changed.txt"
-          else
-            git rev-parse --verify -q HEAD^2 >/dev/null || {
-              echo "::error::expected the pull request's merge commit at HEAD; cannot tell what it changes"
-              exit 1
-            }
-            git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-          fi
+          git rev-parse --verify -q HEAD^2 >/dev/null || {
+            echo "::error::expected the pull request's merge commit at HEAD; cannot tell what it changes"
+            exit 1
+          }
+          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
           run=$(python3 tools/render-lab/real_scope.py --workflow .github/workflows/render-real.yml \
                   --app "$APP" --changed "$RUNNER_TEMP/changed.txt")
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ "$run" = false ]; then
-            echo "Nothing this change touches reaches $APP's rendering (tools/render-lab/real_scope.py), so its real documents were not rendered: they would render as on main." >> "$GITHUB_STEP_SUMMARY"
+            echo "Nothing this pull request changes reaches $APP's rendering (tools/render-lab/real_scope.py), so its real documents were not rendered: they would render as on main." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - uses: docker/setup-buildx-action@v4.4.1
@@ -137,23 +116,9 @@ jobs:
           build-args: BASE=ghcr.io/${{ github.repository }}/gui-test:main
           cache-from: type=gha,scope=render-lab
 
-      # On the merge queue, restore only: no later run can read a cache saved
-      # on the queue's temporary branch, and it would evict one that can be.
       - name: Cache cargo
-        if: steps.scope.outputs.run == 'true' && github.event_name != 'merge_group'
+        if: steps.scope.outputs.run == 'true'
         uses: actions/cache@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
-        with:
-          path: |
-            ~/.cache/render-lab-cargo
-            target
-          key: render-lab-cargo-${{ matrix.app }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            render-lab-cargo-${{ matrix.app }}-
-            render-lab-cargo-
-
-      - name: Restore the cargo cache (merge queue)
-        if: steps.scope.outputs.run == 'true' && github.event_name == 'merge_group'
-        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ~/.cache/render-lab-cargo
@@ -164,17 +129,8 @@ jobs:
             render-lab-cargo-
 
       - name: Cache the real documents
-        if: steps.scope.outputs.run == 'true' && github.event_name != 'merge_group'
+        if: steps.scope.outputs.run == 'true'
         uses: actions/cache@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
-        with:
-          path: .cache/render-lab-corpus
-          key: render-lab-corpus-${{ matrix.app }}-${{ hashFiles('tools/render-lab/real_corpus/manifest.json') }}
-          restore-keys: |
-            render-lab-corpus-${{ matrix.app }}-
-
-      - name: Restore the real documents (merge queue)
-        if: steps.scope.outputs.run == 'true' && github.event_name == 'merge_group'
-        uses: actions/cache/restore@v6.1.0
         with:
           path: .cache/render-lab-corpus
           key: render-lab-corpus-${{ matrix.app }}-${{ hashFiles('tools/render-lab/real_corpus/manifest.json') }}

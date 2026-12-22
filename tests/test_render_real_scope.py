@@ -365,13 +365,9 @@ class ADraftRendersNothingUnlessAskedTo(unittest.TestCase):
             out, summary = Path(tmp, "out"), Path(tmp, "summary")
             out.touch()
             summary.touch()
-            # MERGE_GROUP_ONLY mirrors the step's env: the repository variable is
-            # always defined in the workflow (empty when the queue is off), and
-            # the script runs under `set -u`.
             env = dict(os.environ, GITHUB_EVENT_NAME="pull_request", GITHUB_OUTPUT=str(out),
                        GITHUB_STEP_SUMMARY=str(summary), RUNNER_TEMP=tmp, APP="decks",
-                       DRAFT=draft, RENDER_CI=render_ci, MERGE_GROUP_ONLY="",
-                       GIT_CEILING_DIRECTORIES=tmp)
+                       DRAFT=draft, RENDER_CI=render_ci, GIT_CEILING_DIRECTORIES=tmp)
             done = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp, env=env,
                                   capture_output=True, text=True)
             return done.returncode, out.read_text(), summary.read_text()
@@ -392,7 +388,7 @@ class ADraftRendersNothingUnlessAskedTo(unittest.TestCase):
         for step, empty in self.cases():
             code, out, summary = self.run_step(step, "true", "false")
             self.assertEqual(code, 0, step["name"])
-            self.assertIn(empty, out.splitlines())
+            self.assertEqual(out.strip(), empty)
             self.assertIn("render-ci", summary)
 
     def test_a_labelled_draft_or_a_ready_pull_request_goes_on_to_the_diff(self):

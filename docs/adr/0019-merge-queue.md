@@ -33,24 +33,20 @@ request runs the fast checks.
 
 ## What the change does
 
-- Every workflow with a required check in `conformance/required-checks.json`
-  triggers on `merge_group` (`checks_requested`): `ci.yml`, `gui-tests.yml`,
-  `render-parity.yml` and `render-real.yml`.
-  `tests/test_merge_group_triggers.py` derives that list, so a check that
-  becomes required later cannot be forgotten. Their concurrency groups already
-  key on the ref (the queue's own branch) and never cancel a `merge_group` run.
+- `ci.yml` and `gui-tests.yml` trigger on `merge_group` (`checks_requested`).
+  Their concurrency groups already key on the ref (the queue's own branch) and
+  never cancel a `merge_group` run.
+- `render-parity.yml` and `render-real.yml` also have required checks, but
+  their triggers are deferred to step 3 below: editing either file makes the
+  pull request render every app, against baselines that are stale on main
+  (#3208).
+- `tests/test_merge_group_triggers.py` derives the workflows that need the
+  trigger from `conformance/required-checks.json` and names the deferred ones,
+  so a check that becomes required later cannot be forgotten.
 - On `merge_group`, the scope steps diff `merge_group.base_sha` against HEAD
   instead of running everything.
-- A `merge_group` run restores caches but saves none, except the render-lab
-  image layers its own report jobs read: no later run can restore a cache
-  saved on the queue's temporary branch.
-- When the repository variable `RENDER_MERGE_GROUP_ONLY` is `true`, a pull
-  request takes the empty-scope path (as a draft does), so the required
-  `scope`, `report`, `export-report` and `lab` checks still report, and say
-  that the queue renders the change. The `render-ci` label still renders it on
-  the pull request. A change that alters a rendering needs that: the ratchet
-  fails in the queue unless the new baseline is committed. With the variable
-  unset nothing changes. Unsetting it reverts.
+- A `merge_group` run saves no cache: no later run can restore a cache saved
+  on the queue's temporary branch.
 
 ## Steps still to do, in order
 
@@ -60,16 +56,30 @@ request runs the fast checks.
 2. Add the `merge_group` trigger and the `merge_group` base/head diff to
    `mandelbrot.yml` in its own pull request, once main's Mandelbrot build and
    Matrix SDK advisories are fixed (#3226).
-3. Make the Pipelines-as-Code required checks (`.tekton/test.yaml`,
+3. Add the `merge_group` trigger, the base diff, the restore-only caches and
+   the `RENDER_MERGE_GROUP_ONLY` switch to `render-parity.yml` and
+   `render-real.yml` in their own pull request, once #3208 is fixed. Start
+   from commit ec97e179, which also holds the matching tests and the
+   `AGENTS.md`, `CONTRIBUTING.md` and `docs/TESTING.md` text.
+   - Restore-only caches: as above, except the render-lab image layers, which
+     the run's own report jobs read.
+   - The switch: when the repository variable `RENDER_MERGE_GROUP_ONLY` is
+     `true`, a pull request takes the empty-scope path (as a draft does), so
+     the required `scope`, `report`, `export-report` and `lab` checks still
+     report, and say that the queue renders the change. The `render-ci` label
+     still renders it on the pull request. A change that alters a rendering
+     needs that: the ratchet fails in the queue unless the new baseline is
+     committed. With the variable unset nothing changes. Unsetting it reverts.
+4. Make the Pipelines-as-Code required checks (`.tekton/test.yaml`,
    `.tekton/mandelbrot.yaml`, which trigger on `pull_request` only) report
    on merge-queue refs.
-4. Enable the merge queue in main's ruleset, with the required checks.
-5. Only then set the repository variable `RENDER_MERGE_GROUP_ONLY=true`.
+5. Enable the merge queue in main's ruleset, with the required checks.
+6. Only then set the repository variable `RENDER_MERGE_GROUP_ONLY=true`.
 
-The queue must not be enabled before steps 2 and 3 are done. Without step 2
+The queue must not be enabled before steps 2, 3 and 4 are done. Without step 2
 the queue would merge Mandelbrot changes without running `mandelbrot.yml`.
-Without step 3 the required checks would never report, and every queued pull
-request would wait forever.
+Without steps 3 and 4 required checks would never report, and every queued
+pull request would wait forever.
 
 Setting the variable first would leave PRs without any render run before the
 queue exists to run it.

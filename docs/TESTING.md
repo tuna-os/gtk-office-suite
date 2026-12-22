@@ -166,13 +166,6 @@ renders nothing in either workflow unless it carries the `render-ci` label
 (#2921): the scope comes out empty, as for a docs-only PR, so the checks
 still report. The label takes effect on the next push, and marking the
 draft ready for review starts the full run.
-These workflows also run on a merge queue's branch, for the apps the queued
-change reaches. While the repository variable `RENDER_MERGE_GROUP_ONLY` is
-`true` (unset today; [ADR 0019](adr/0019-merge-queue.md)), the queue does the
-rendering and a PR, draft or ready, renders only with the `render-ci` label.
-A change that alters a rendering needs that label: the ratchet fails in the
-queue unless the PR commits the new baseline, and `baseline.proposed.json`
-comes from a render.
 Path-filtered workflows (`file-corpus.yml`, `gui-container.yml`,
 `release-gate.yml`, `nightly.yml`'s oracle) run only when their inputs
 change. `release-gate.yml` triggers on the module-ceiling files as well, but
