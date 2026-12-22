@@ -1726,11 +1726,22 @@ fn odf_text_code(xml: &str) -> String {
     out.trim_end_matches('\n').to_string()
 }
 
+/// Height in mm of one line of Calc's default header text (10 pt Liberation
+/// Sans, 11.17 pt from ascent to descent). An active header with an empty
+/// paragraph is at least this plus its gap tall. Measured against Calc 26.2
+/// with `fo:min-height="0"`: the 44th and 43rd 15 pt rows drop between gaps
+/// of 0.80/0.82 in and 0.90/0.92 in, which puts the line between 3.74 and
+/// 4.14 mm.
+const ODF_HEADER_LINE_MM: f64 = 3.94;
+
 /// Page height reserved in mm by `<style:header-style>` or
-/// `<style:footer-style>` inside a `<style:page-layout>`: Calc subtracts
-/// `fo:min-height` plus the inner gap (`fo:margin-bottom` for header,
-/// `fo:margin-top` for footer) from the printable body height whenever
+/// `<style:footer-style>` inside a `<style:page-layout>` whenever
 /// `<style:header>` / `<style:footer>` on the master page is active (#2922).
+/// `fo:min-height` already counts the inner gap (`fo:margin-bottom` for a
+/// header, `fo:margin-top` for a footer), so Calc reserves the larger of it
+/// and the gap plus one line of text, not their sum: with a 0.5 in
+/// min-height and a 0.1 in gap it fits 48 rows of 15 pt on A4 at 0.3 in
+/// margins, where the sum would leave room for 47.
 fn odf_header_footer_reserve_mm(layout_body: &str, style_tag: &str, gap_attr: &str) -> f64 {
     let Some(block) = split_elements(layout_body, style_tag).into_iter().next() else {
         return 0.0;
@@ -1749,7 +1760,7 @@ fn odf_header_footer_reserve_mm(layout_body: &str, style_tag: &str, gap_attr: &s
         .or_else(|| xml_attr(props_tag, "fo:margin"))
         .and_then(odf_length_to_mm)
         .unwrap_or(0.0);
-    (min_h + gap).max(0.0)
+    min_h.max(gap + ODF_HEADER_LINE_MM).max(0.0)
 }
 
 /// Style names of `family` (`"table-row"` or `"table-column"`) that force a
@@ -2709,7 +2720,8 @@ Due &lt;Friday&gt;</t></r></text></comment>
         let props = read_sheet_props_from_ods(path.to_str().unwrap());
         let plain = props["Plain"].page_setup.as_ref().unwrap();
         let scaled = props["Scaled"].page_setup.as_ref().unwrap();
-        assert!((plain.margin_top_mm - 0.85 * 25.4).abs() < 0.05, "{}", plain.margin_top_mm);
+        // The header's 0.45 in min-height covers its 0.1 in gap and a line.
+        assert!((plain.margin_top_mm - 0.75 * 25.4).abs() < 0.05, "{}", plain.margin_top_mm);
         assert!((plain.margin_bottom_mm - 0.75 * 25.4).abs() < 0.05, "{}", plain.margin_bottom_mm);
         assert!((scaled.margin_top_mm - 0.3 * 25.4).abs() < 0.05, "{}", scaled.margin_top_mm);
         assert!((scaled.margin_bottom_mm - 0.3 * 25.4).abs() < 0.05, "{}", scaled.margin_bottom_mm);
