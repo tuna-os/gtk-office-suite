@@ -32,7 +32,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Push to GHCR (leave off for a build-only run)
+        description: Push to GHCR, from a lifafa-v* tag ref only (a branch run only builds)
         type: boolean
         default: false
   schedule:

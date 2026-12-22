@@ -139,6 +139,13 @@ def triggers(wf):
     return set(on) if isinstance(on, list) else {on}
 
 
+def pushed_tags(wf):
+    """The tag patterns whose push starts the workflow."""
+    on = wf.get(True, wf.get("on"))
+    push = on.get("push") if isinstance(on, dict) else None
+    return (push or {}).get("tags") or []
+
+
 def load_all():
     out = {}
     for name in sorted(os.listdir(WORKFLOWS)):
@@ -174,29 +181,53 @@ def job_writes(wf, job):
     return {scope for scope, level in perms.items() if level == "write"} & ISSUES_WRITE
 
 
-def tag_pinned(job):
+TAG_PREFIX = re.compile(r"startsWith\(\s*github\.ref\s*,\s*'refs/tags/([^']+)'\s*\)")
+
+
+def conjuncts(condition):
+    """The operands of the `&&`s that join a whole `if:` condition, or none
+    when it is not such a conjunction: a `||` outside every bracket, an
+    unbalanced bracket, or a `${{ }}` that is not around all of it. GitHub
+    reads text outside `${{ }}`, even a final newline, as a string, and a
+    non-empty string is true on every ref."""
+    if "${{" in condition or "}}" in condition:
+        whole = re.fullmatch(r"\$\{\{(.*)\}\}", condition, re.DOTALL)
+        condition = whole.group(1) if whole else ""
+        if "${{" in condition or "}}" in condition:
+            return []
+    parts = []
+    start = depth = 0
+    quoted = False
+    for index, char in enumerate(condition):
+        if char == "'":
+            quoted = not quoted  # `''` inside a string toggles twice
+        elif quoted:
+            continue
+        elif char in "([":
+            depth += 1
+        elif char in ")]":
+            depth -= 1
+            if depth < 0:
+                return []
+        elif depth == 0 and condition.startswith("||", index):
+            return []
+        elif depth == 0 and condition.startswith("&&", index):
+            parts.append(condition[start:index].strip())
+            start = index + 2
+    if depth or quoted:
+        return []
+    return [*parts, condition[start:].strip()]
+
+
+def tag_pinned(wf, job):
+    """Whether the job's `if:` lets it run only on tags of a prefix whose
+    push starts the workflow anyway. Anything this cannot read as that
+    counts as not pinned."""
     condition = job.get("if")
     if not isinstance(condition, str):
         return False
-    condition = re.sub(r"\$\{\{|\}\}", "", condition).strip()
-    depth = 0
-    quote = None
-    for index, char in enumerate(condition):
-        if quote:
-            if char == quote:
-                quote = None
-        elif char in ("'", '"'):
-            quote = char
-        elif char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-        elif depth == 0 and condition[index:index + 2] == "||":
-            return False
-    tag_prefix = re.compile(
-        r"""startsWith\(\s*github\.ref\s*,\s*(['"])refs/tags/[^'"]+\1\s*\)"""
-    )
-    return any(tag_prefix.fullmatch(part.strip()) for part in condition.split("&&"))
+    pinned = filter(None, map(TAG_PREFIX.fullmatch, conjuncts(condition)))
+    return any(match.group(1) + "*" in pushed_tags(wf) for match in pinned)
 
 
 def dispatch_write_jobs(workflows):
@@ -205,14 +236,19 @@ def dispatch_write_jobs(workflows):
         (name, jname)
         for name in reach
         for jname, job in (workflows[name].get("jobs") or {}).items()
-        if job_writes(workflows[name], job) and not tag_pinned(job)
+        if job_writes(workflows[name], job) and not tag_pinned(workflows[name], job)
     }
 
 
 class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
     """A manual run can select any branch, so branch-selected workflow code
     must not run with repository write authority (#1690). Write authority
-    belongs in a default-branch publisher that consumes artifacts."""
+    belongs in a default-branch publisher that consumes artifacts.
+
+    One exemption (`tag_pinned`): a job whose `if:` admits only tags of a
+    prefix whose push starts the same workflow, so the dispatch adds no
+    authority over that push. A tag can name any commit, so this is weaker
+    than the default-branch boundary."""
 
     @classmethod
     def setUpClass(cls):
@@ -239,13 +275,13 @@ class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
 
 
 class TagPinnedDispatchJobs(unittest.TestCase):
-    def findings(self, condition=None):
+    def findings(self, condition=None, tags=("x-v*",)):
         job = {"permissions": {"contents": "write"}}
         if condition is not None:
             job["if"] = condition
         workflows = {
             "manual.yml": {
-                "on": {"workflow_dispatch": {}},
+                "on": {"workflow_dispatch": {}, "push": {"tags": list(tags)}},
                 "jobs": {"publish": job},
             },
         }
@@ -290,6 +326,51 @@ class TagPinnedDispatchJobs(unittest.TestCase):
         self.assertEqual(
             self.findings("startsWith(github.ref, 'refs/heads/main')"),
             {("manual.yml", "publish")},
+        )
+
+    def test_conditions_that_do_not_restrict_the_run_to_a_tag_are_refused(self):
+        tag = "startsWith(github.ref, 'refs/tags/x-v')"
+        for condition in (
+            # The tag test is an operand of a group, not of the condition.
+            f"!(inputs.x && {tag} && inputs.y)",
+            f"(inputs.publish || github.actor == 'a' && {tag} && true)",
+            f"always() && (inputs.publish || inputs.a && {tag} && inputs.b)",
+            f"github.event.inputs[inputs.a && {tag} && inputs.b]",
+            # Quoted text is a string, not an operator or a bracket.
+            f"inputs.x != ' && {tag.replace(chr(39), chr(39) * 2)} && '",
+            f"inputs.x != ')' || (true && {tag} && true)",
+            # Negated or compared, the test accepts other refs.
+            f"!{tag}",
+            f"{tag} == false && inputs.publish",
+            # GitHub reads text around `${{ }}` as a string, which is truthy.
+            f"${{{{ {tag} }}}} && foo",
+            f"foo && ${{{{ {tag} }}}}",
+            f"${{{{ {tag} }}}} && ${{{{ inputs.publish }}}}",
+            f"${{{{ inputs.publish }}}} && {tag} && ${{{{ inputs.a }}}}",
+            f"${{{{ {tag} }}}}\n",
+            # Not a valid expression.
+            f"true) && {tag} && (true",
+            f"{tag} && (true",
+        ):
+            with self.subTest(condition=condition):
+                self.assertEqual(
+                    self.findings(condition), {("manual.yml", "publish")}
+                )
+
+    def test_a_tag_whose_push_does_not_start_the_workflow_guards_nothing(self):
+        for tags in ((), ("y-v*",)):
+            with self.subTest(tags=tags):
+                self.assertEqual(
+                    self.findings("startsWith(github.ref, 'refs/tags/x-v')", tags),
+                    {("manual.yml", "publish")},
+                )
+
+    def test_a_block_scalar_without_delimiters_guards_a_write_job(self):
+        self.assertEqual(
+            self.findings(
+                "inputs.publish &&\nstartsWith(github.ref, 'refs/tags/x-v')\n"
+            ),
+            set(),
         )
 
 

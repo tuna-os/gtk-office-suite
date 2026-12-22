@@ -13,9 +13,10 @@ name: Publish Mandelbrot
 # Its release waits on its CI (mandelbrot.yml) rather than the suite's soak,
 # which has no Mandelbrot journeys yet (the cutover's step 0).
 #
-# A tag push, or app-autorelease's dispatch on that tag, publishes. A manual
-# dispatch on a branch skips every job; mandelbrot.yml remains the read-only
-# manual build workflow (#1690).
+# A tag push publishes, and so does a dispatch on that tag with `publish` on,
+# which is how app-autorelease starts it. Any other dispatch, on a branch or
+# without `publish`, skips every job; mandelbrot.yml is the read-only manual
+# build workflow (#1690).
 
 on:
   push:
@@ -23,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish from a mandelbrot-v* tag ref only
+        description: Publish, from a mandelbrot-v* tag ref only (anything else skips every job)
         type: boolean
         default: false
 
@@ -36,7 +37,9 @@ concurrency:
 
 jobs:
   publish:
-    if: startsWith(github.ref, 'refs/tags/mandelbrot-v')
+    # The reusable workflow attaches the downloads to a tag's release even
+    # with `publish: false`, so the choice is made here, for the whole job.
+    if: startsWith(github.ref, 'refs/tags/mandelbrot-v') && (github.event_name != 'workflow_dispatch' || inputs.publish)
     permissions:
       contents: write
       packages: write
@@ -54,7 +57,7 @@ jobs:
       # (extra-data), as it does Letters, Tables and Decks.
       app-tarball: mandelbrot
       app-tarball-command: fractal
-      publish: ${{ startsWith(github.ref, 'refs/tags/mandelbrot-v') && (github.event_name == 'push' || inputs.publish) }}
+      publish: true
 
   # The GitHub Release for a tag, as tuna-os/mandelbrot's publish workflow
   # wrote it (mandelbrot/RELEASING.md): "Mandelbrot <version>", the notes of
@@ -70,7 +73,7 @@ jobs:
   github-release:
     name: GitHub Release
     needs: publish
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/mandelbrot-v') }}
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/mandelbrot-v') && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write  # gh release create/edit

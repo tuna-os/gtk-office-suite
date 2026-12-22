@@ -42,6 +42,11 @@ jobs:
       run:
         shell: bash -e {0}
     steps:
+      # The image has no git. Without it checkout downloads an archive with no
+      # history, and the two git steps below fail.
+      - name: Install git for the checkout
+        run: dnf install -y --setopt=install_weak_deps=False git
+
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -80,6 +85,7 @@ jobs:
             blueprint-compiler gtksourceview5-devel glycin-devel \
             glycin-gtk4-devel libshumate-devel libwebp-devel sqlite-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel \
+            gstreamer1-plugins-bad-free-devel \
             xorg-x11-server-Xvfb xdotool xprop xdpyinfo weston \
             dbus-daemon dbus-x11 xdg-desktop-portal xdg-desktop-portal-gtk \
             gnome-keyring libsecret gsettings-desktop-schemas glib2 \

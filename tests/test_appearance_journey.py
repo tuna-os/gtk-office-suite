@@ -112,6 +112,22 @@ class AppearanceJourneyWiring(unittest.TestCase):
         self.assertIn("tests/gui/run_appearance_tests.sh", wf)
         self.assertIn("upload-artifact", wf)
 
+    def test_ci_workflow_has_git_before_it_checks_out(self):
+        """The fedora image has no git. Without it checkout downloads an
+        archive with no history, and the first `git` step exits 127."""
+        wf = (ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8")
+        before, checkout, _ = wf.partition("actions/checkout@")
+        self.assertTrue(checkout)
+        self.assertRegex(before, r"dnf install -y [^\n]*\bgit\b")
+
+    def test_ci_workflow_installs_gstreamer_play_for_mandelbrot(self):
+        """mandelbrot/meson.build requires gstreamer-play-1.0, which Fedora
+        ships in the plugins-bad-free development package."""
+        meson = (ROOT / "mandelbrot" / "meson.build").read_text(encoding="utf-8")
+        self.assertIn("'gstreamer-play-1.0'", meson)
+        wf = (ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8")
+        self.assertIn(" gstreamer1-plugins-bad-free-devel ", wf)
+
 
 if __name__ == "__main__":
     unittest.main()
