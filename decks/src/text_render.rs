@@ -127,31 +127,85 @@ impl Placed {
 
 const ZWSP: char = '\u{200B}';
 
-/// `para`'s runs with a zero-width space between a hyphen and the digit it
-/// joins to a digit before it ("2018-2019"), and the byte offsets of those
-/// spaces. Impress breaks such a range after its hyphen; Pango keeps a
-/// hyphen with a digit after it (UAX #14, LB25) and broke the number
-/// mid-digit instead (the delegated-authorities report's column headers).
+/// How far a number has got, as Impress's line rule reads one: digits,
+/// then a closing bracket, then a percent or currency sign.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Number {
+    None,
+    Digits,
+    Closed,
+    Signed,
+    /// A hyphen straight after any of these.
+    Hyphen,
+}
+
+impl Number {
+    /// Where the number stands after `c`.
+    fn then(self, c: char) -> Self {
+        match (self, c) {
+            (_, '0'..='9') => Self::Digits,
+            (Self::Digits, '/' | ',' | '.' | ':' | ';') => Self::Digits,
+            (Self::Digits, ')' | ']' | '}') => Self::Closed,
+            (Self::Digits | Self::Closed, '%' | '‰' | '°' | '+' | '$' | '¢' | '£' | '€') => Self::Signed,
+            (Self::Digits | Self::Closed | Self::Signed, '-') => Self::Hyphen,
+            _ => Self::None,
+        }
+    }
+}
+
+/// `para`'s runs with a zero-width space between a hyphen that follows a
+/// number and the digit after it ("2018-2019", "(12)-3456", "12%-20%"), and
+/// the byte offsets of those spaces. Impress breaks such a range after its
+/// hyphen; Pango keeps a hyphen with a digit after it (UAX #14, LB25) and
+/// broke the number mid-digit instead (the delegated-authorities report's
+/// column headers).
+///
+/// A hyphen after anything else gets none: LibreOffice 26.2 fills the line
+/// with "COVID-191919" and "A-1234567" and breaks them where it is full, and
+/// keeps the minus of "x -12345678" with its number. Nor does a digit in a
+/// linked run: Impress breaks nowhere inside a link, nor between a hyphen
+/// and a link after it.
 fn break_after_range_hyphens(para: &[Run]) -> (Vec<Run>, Vec<usize>) {
-    let (mut gaps, mut offset) = (Vec::new(), 0);
-    let (mut a, mut b) = (None::<char>, None::<char>);
+    let (mut gaps, mut offset, mut number) = (Vec::new(), 0, Number::None);
     let runs = para
         .iter()
         .map(|r| {
             let mut text = String::with_capacity(r.text.len());
             for c in r.text.chars() {
-                if c.is_ascii_digit() && b == Some('-') && a.is_some_and(|d| d.is_ascii_digit()) {
+                if c.is_ascii_digit() && number == Number::Hyphen && r.style.link.is_none() {
                     gaps.push(offset + text.len());
                     text.push(ZWSP);
                 }
                 text.push(c);
-                (a, b) = (b, Some(c));
+                number = number.then(c);
             }
             offset += text.len();
             Run { text, style: r.style.clone() }
         })
         .collect();
     (runs, gaps)
+}
+
+/// The zero-width spaces at `gaps` without their run's character spacing,
+/// which Pango adds to them as to any character: a spaced "2018-2019" drew
+/// one unit of it wider than its text.
+fn unspace_gaps(layout: &pango::Layout, runs: &[Run], gaps: &[usize]) {
+    if gaps.is_empty() || runs.iter().all(|r| r.style.letter_spacing_cpt.is_none()) {
+        return;
+    }
+    let attrs = layout.attributes().and_then(|a| a.copy()).unwrap_or_default();
+    for &g in gaps {
+        attrs.insert(no_letter_spacing(g as u32, ZWSP.len_utf8() as u32));
+    }
+    layout.set_attributes(Some(&attrs));
+}
+
+/// No character spacing over the `len` bytes at `start`.
+fn no_letter_spacing(start: u32, len: u32) -> pango::Attribute {
+    let mut a: pango::Attribute = pango::AttrInt::new_letter_spacing(0).into();
+    a.set_start_index(start);
+    a.set_end_index(start + len);
+    a
 }
 
 /// A box's insets where it states none, across and down, in model units
@@ -513,10 +567,12 @@ fn open_breaks(para: &[Run]) -> (Vec<Run>, Vec<u32>) {
     (runs, at)
 }
 
-/// `runs` set as `layout`'s text, their openers at `at` hidden.
-fn show(layout: &pango::Layout, runs: &[Run], at: &[u32], scale: f64) {
+/// `runs` set as `layout`'s text, their openers at `at` hidden and the
+/// spaces `break_after_range_hyphens` put at `gaps` given no width.
+fn show(layout: &pango::Layout, runs: &[Run], at: &[u32], gaps: &[usize], scale: f64) {
     let text: String = runs.iter().map(|r| r.text.as_str()).collect();
     set_styled_text(layout, &text, runs, scale);
+    unspace_gaps(layout, runs, gaps);
     hide_openers(layout, at);
 }
 
@@ -543,10 +599,7 @@ fn hide_openers(layout: &pango::Layout, at: &[u32]) {
         a.set_end_index(i + 2);
         attrs.insert(a);
         // Its run's character spacing would take it below nothing too.
-        let mut tight: pango::Attribute = pango::AttrInt::new_letter_spacing(0).into();
-        tight.set_start_index(i);
-        tight.set_end_index(i + 2);
-        attrs.insert(tight);
+        attrs.insert(no_letter_spacing(i, 2));
     }
     layout.set_attributes(Some(&attrs));
 }
@@ -666,6 +719,8 @@ fn place_inner(
     let mut placed = Vec::new();
     let mut y = 0.0;
     for (i, (para, st)) in paras.iter().zip(&styles).enumerate() {
+        // The type is measured by the text's own characters.
+        let own_ratio = measure_ratio(para, font_k, body.text_factor.get());
         let (widened, gaps) = break_after_range_hyphens(para);
         let para = &widened;
         let para_text: String = para.iter().map(|r| r.text.as_str()).collect();
@@ -676,7 +731,7 @@ fn place_inner(
         // type, a little wider or narrower than it draws it: wrapping at the
         // width that measure leaves breaks where Impress does. Pango
         // stretches a justified line to that width, so those keep the box's.
-        let ratio = if matches!(st.align, ParaAlign::Justify) { 1.0 } else { measure_ratio(para, font_k, body.text_factor.get()) };
+        let ratio = if matches!(st.align, ParaAlign::Justify) { 1.0 } else { own_ratio };
         layout.set_width((g.text_width / ratio * pango::SCALE as f64) as i32);
         layout.set_wrap(pango::WrapMode::WordChar);
         layout.set_indent((g.first_indent * pango::SCALE as f64) as i32);
@@ -713,10 +768,10 @@ fn place_inner(
             if let Some(last) = runs.last_mut() {
                 last.text.push('\u{200B}');
             }
-            show(&layout, &runs, &opened, text_scale);
+            show(&layout, &runs, &opened, &gaps, text_scale);
         } else {
             let (runs, opened) = open_breaks(para);
-            show(&layout, &runs, &opened, text_scale);
+            show(&layout, &runs, &opened, &gaps, text_scale);
         }
         let overhang = if body.no_wrap { unwrap(&layout, g.text_width, st.align) } else { 0.0 };
         let line_h = layout
@@ -1104,6 +1159,102 @@ mod tests {
         assert!(rects(4)[0].1 < rects(5)[0].1, "the caret before the 2 is on the second line");
         let click = (0.5, rects(5)[0].1 + 10.0);
         assert_eq!(offset_at(&ctx(), text, &runs(text), &body, (0.0, 0.0, w * 0.8, 200.0), 1.0, &desc(), click), 5, "{:?} {:?}", rects(4), rects(5));
+    }
+
+    const NO_INSETS: Insets = Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+
+    /// `runs` laid out `w` wide, as the text of each line without the
+    /// spaces `break_after_range_hyphens` adds.
+    fn wrapped(runs: &[Run], w: f64) -> Vec<String> {
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        let body = TextBody { insets: Some(NO_INSETS), ..Default::default() };
+        let placed = place(&ctx(), &text, runs, &body, (0.0, 0.0, w, 400.0), 1.0, &desc());
+        lines_of(&placed[0]).iter().map(|l| l.replace(ZWSP, "")).collect()
+    }
+
+    /// The width `runs` take on one line.
+    fn one_line_width(runs: &[Run]) -> f64 {
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        let body = TextBody { insets: Some(NO_INSETS), ..Default::default() };
+        let placed = place(&ctx(), &text, runs, &body, (0.0, 0.0, 4000.0, 400.0), 1.0, &desc());
+        assert_eq!(placed[0].layout.line_count(), 1);
+        f64::from(placed[0].layout.size().0) / f64::from(pango::SCALE)
+    }
+
+    /// Which hyphens before a digit Impress breaks after: those that follow
+    /// a number, its bracket or its sign. After a word or a space it fills
+    /// the line instead (measured in LibreOffice 26.2, Liberation Sans at
+    /// 24 pt in boxes 55 to 95% of the text's width).
+    #[test]
+    fn a_hyphen_breaks_before_a_digit_only_after_a_number() {
+        for (text, first) in [
+            ("613-555-1234", "613-555-"),
+            ("2022-10-26", "2022-10-"),
+            ("(12)-3456", "(12)-"),
+            ("12%-20%5", "12%-"),
+            ("$12-3456", "$12-"),
+            ("12)%-3456", "12)%-"),
+            ("a1-456789", "a1-"),
+        ] {
+            let lines = wrapped(&runs(text), one_line_width(&runs(text)) * 0.9);
+            assert_eq!(lines, [first, &text[first.len()..]], "{text}");
+        }
+        for text in ["COVID-191919", "A-1234567", "ab)-1234567", "ab%-1234567", "12a-3456789", "12%)-3456789"] {
+            let lines = wrapped(&runs(text), one_line_width(&runs(text)) * 0.9);
+            assert!(lines.len() == 2 && !lines[0].ends_with('-'), "{text} fills its line: {lines:?}");
+        }
+        let minus = wrapped(&runs("x -12345678"), one_line_width(&runs("-12345678")) + 1.0);
+        assert_eq!(minus, ["x ", "-12345678"], "a minus stays with its number");
+    }
+
+    /// A range split over runs breaks after its hyphen as it does in one.
+    #[test]
+    fn a_range_breaks_across_runs() {
+        let bold = RunStyle { bold: true, ..Default::default() };
+        for split in [4, 5] {
+            let (a, b) = "2018-2019".split_at(split);
+            let runs = [Run { text: a.into(), style: RunStyle::default() }, Run { text: b.into(), style: bold.clone() }];
+            assert_eq!(wrapped(&runs, one_line_width(&runs) * 0.8), ["2018-", "2019"], "split at {split}");
+        }
+    }
+
+    /// The space added after a range's hyphen takes no character spacing,
+    /// so a spaced range is as wide as its own characters.
+    #[test]
+    fn a_spaced_range_keeps_its_width() {
+        for text in ["2018-2019", "613-555-1234"] {
+            for cpt in [None, Some(600), Some(-300)] {
+                let runs = [Run { text: text.into(), style: RunStyle { letter_spacing_cpt: cpt, ..Default::default() } }];
+                let layout = text_layout(&ctx());
+                layout.set_font_description(Some(&desc()));
+                set_styled_text(&layout, text, &runs, 1.0);
+                let own = f64::from(layout.size().0) / f64::from(pango::SCALE);
+                let drawn = one_line_width(&runs);
+                assert!((drawn - own).abs() < 0.05, "{text} spaced {cpt:?}: {drawn} px for {own}");
+                assert_eq!(wrapped(&runs, own * 0.8).len(), 2, "{text} spaced {cpt:?} still breaks");
+            }
+        }
+    }
+
+    /// A year range inside a link is no place to break it: the link starts
+    /// the next line whole, and one longer than its line breaks where the
+    /// line is full. A plain digit after a link's hyphen is outside it.
+    #[test]
+    fn a_link_does_not_break_at_a_range() {
+        let link = RunStyle { link: Some("https://example.org/x".into()), ..Default::default() };
+        let run = |text: &str, style: &RunStyle| Run { text: text.into(), style: style.clone() };
+        let plain = RunStyle::default();
+        let url = "example.org/report-2018-2019";
+        let runs = [run("See ", &plain), run(url, &link), run(" end.", &plain)];
+        for w in [175.0, 185.0, 195.0] {
+            let lines = wrapped(&runs, w);
+            assert!(lines.iter().any(|l| l.contains(url)), "the link whole on one line at {w}: {lines:?}");
+        }
+        let long = [run(url, &link)];
+        let lines = wrapped(&long, one_line_width(&long) * 0.95);
+        assert!(!lines[0].ends_with('-'), "a long link fills its line: {lines:?}");
+        let after = [run("example.org/2018-", &link), run("201945", &plain)];
+        assert_eq!(wrapped(&after, one_line_width(&after) * 0.9), ["example.org/2018-", "201945"]);
     }
 
     /// A linked run breaks nowhere inside, as Impress lays out its link
