@@ -81,6 +81,15 @@ shows  session_view/room_details/general_page.rs  open_bridge_external_url  .bri
 shows  session/bridges/mod.rs  refresh  .bridge()  # lists every bot a room names on the Bridges page; a listed bridge can be anybody's account, secrets go through may_send (#2864)
 shows  session/bridges/mod.rs  refresh  .is_bridged()  # which rooms work their direct state and power limits out again once the account's bridges are known
 
+# --- Network filters and the Bridges group of the room list (#2580). ---
+
+bridge-user  session/room/mod.rs  is_bridge_bot_chat  is_bridge_sender(  # only sorts a DM with the room's bridge bot into the Bridges group; takes nothing from the user and sends nothing
+bridge-user  session/room/mod.rs  set_direct_member  is_bridge_sender(  # only asks the homeserver for the bridge bot flag of a DM member who is one of the bridge's users or on the account's own homeserver; takes nothing from the user and sends nothing
+shows  session/sidebar_data/space_item.rs  constructed  .bridge()  # keeps the rooms of one network in a network's row
+shows  session/sidebar_data/space_list.rs  constructed  .bridge()  # keeps the rooms of the selected network in the list
+shows  session/sidebar_data/space_list.rs  set_graph  .bridge()  # builds the list of networks, with their names and icons, for the filters
+shows  session/sidebar_data/space_list.rs  show_room  .bridge()  # leaves the network filter when the opened room is on another network
+
 # --- Hands the value on; the callers are above. ---
 
 passes-on  session/room/bridge.rs  is_bridge_user  is_bridge_user(  # RoomBridge asks its BridgeInfo

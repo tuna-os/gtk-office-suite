@@ -227,8 +227,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly
+      # Version pinned under #2297; Renovate or a person bumps it.
       - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz --locked
+        run: cargo install cargo-fuzz --version =0.13.2 --locked
 
       # A document package is a ZIP: a local header, a central directory and
       # a matching CRC have to be right before a reader looks at one byte of
