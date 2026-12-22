@@ -128,3 +128,93 @@ def test_ambiguous_partial_match_is_not_paired():
     ref = [_w("4122026", 60, 40)]
     ours = [_w("4122026it", 100, 44), _w("4122026run", 100, 64)]
     assert compare.pair_words(ref, ours) == []
+
+
+def _page_with_ink_edges(w, h):
+    """A printed page cropped to its ink: ink touches all four edges."""
+    ref = Image.new("RGB", (w, h), "white")
+    ref.paste((0, 0, 0), (0, 0, 8, 6))
+    ref.paste((0, 0, 0), (w - 8, h - 6, w, h))
+    return ref
+
+
+def _screen(size, text_box):
+    """A screen capture with grey heading bands 40 px wide and 20 px tall,
+    and `text_box` filled with letters: 4x2 px blocks 2 px apart in lines 6
+    px apart, the last letter and line ending on the box's edges."""
+    ours = Image.new("RGB", size, "white")
+    ours.paste((243, 243, 243), (0, 0, size[0], 20))
+    ours.paste((243, 243, 243), (0, 0, 40, size[1]))
+    _letters(ours, text_box)
+    return ours
+
+
+def _letters(img, box):
+    x0, y0, x1, y1 = box
+    for y in [*range(y0, y1 - 2, 6), y1 - 2]:
+        for x in [*range(x0, x1 - 4, 6), x1 - 4]:
+            img.paste((0, 0, 0), (x, y, x + 4, y + 2))
+
+
+def test_the_window_edges_meet_our_ink(monkeypatch):
+    """ukhsa's browser capture: the words placed the window 5 px inside
+    column A, cutting the first glyph off every word there, and its rows,
+    3% shorter on screen than printed, ran past the bottom edge. Each edge
+    moves to where our ink starts or ends, as the page's does."""
+    compare = _compare()
+    ref = _page_with_ink_edges(477, 508)
+    ours = _screen((1100, 522), (41, 25, 518, 517))
+    _letters(ours, (600, 25, 700, 517))  # the next column, past the page
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (45.7, 22.6, 513.4, 520.7, 0.98))
+    _, cut, scale = compare.window_to_page(ref, ours, 2.3)
+    assert cut.size == (518 - 41, 517 - 25)
+    assert scale == pytest.approx(0.98)
+    assert cut.getpixel((0, 0)) == (0, 0, 0), "the window starts at our first text"
+
+
+def test_a_gap_between_letters_is_not_an_edge(monkeypatch):
+    """Near a column's end only its longest heading reaches; the 2 px between
+    two of its letters is not where our ink ends."""
+    compare = _compare()
+    ref = _page_with_ink_edges(477, 508)
+    ours = _screen((1100, 522), (41, 25, 509, 517))
+    ours.paste((0, 0, 0), (511, 25, 518, 28))  # the heading's last letter
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (41, 25, 513.4, 517, 1.0))
+    _, cut, _ = compare.window_to_page(ref, ours, 2.3)
+    assert cut.size[0] == 518 - 41
+
+
+def test_a_rule_or_the_heading_band_is_not_an_edge(monkeypatch):
+    """A gridline inked down the whole window is not text the page starts
+    at, and the window never moves into our row headings."""
+    compare = _compare()
+    ref = _page_with_ink_edges(477, 508)
+    ours = _screen((1100, 522), (46, 25, 518, 517))
+    ours.paste((0, 0, 0), (42, 20, 43, 522))  # a rule down the window
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (42.0, 25, 518, 517, 1.0))
+    _, cut, _ = compare.window_to_page(ref, ours, 2.3)
+    assert cut.size[0] == 518 - 46
+
+
+def test_a_page_not_starting_at_ink_keeps_the_words_placement(monkeypatch):
+    """A page cropped to a frame or a margin has no ink on its edge to meet."""
+    compare = _compare()
+    ref = Image.new("RGB", (477, 508), "white")
+    ref.paste((0, 0, 0), (100, 100, 200, 200))
+    ours = _screen((1100, 522), (41, 25, 518, 517))
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (45.7, 22.6, 513.4, 520.7, 0.98))
+    _, cut, _ = compare.window_to_page(ref, ours, 2.3)
+    assert cut.size == (513 - 46, 521 - 23)
+
+
+def test_a_page_edged_by_a_gridline_keeps_the_words_placement(monkeypatch):
+    """A printed gridline on the page's edge is ink, but not text our
+    window should start at."""
+    compare = _compare()
+    ref = Image.new("RGB", (477, 508), "white")
+    ref.paste((0, 0, 0), (0, 0, 1, 508))
+    _letters(ref, (10, 10, 400, 400))
+    ours = _screen((1100, 522), (41, 25, 518, 517))
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (45.7, 22.6, 513.4, 520.7, 0.98))
+    _, cut, _ = compare.window_to_page(ref, ours, 2.3)
+    assert cut.size == (513 - 46, 521 - 23)

@@ -195,6 +195,75 @@ def page_in_capture(ref, ours):
     return tx, ty, tx + k * ref.width, ty + k * ref.height, k
 
 
+# How far (our pixels) an edge of a page window placed from word offsets may
+# move to meet the edge of our ink, as the page's own edges meet its ink.
+WINDOW_SNAP_PX = 6
+# Blank pixels beside an edge of ink: fewer is a gap between two letters,
+# which near a column's end only one long heading may reach.
+WINDOW_EDGE_GAP = 3
+
+
+def snap_window_to_ink(ref, ours, found):
+    """`found` (page_in_capture) with each edge moved to where our ink
+    starts or ends, where the page's own edge is ink.
+
+    The window is placed from the words both read with one scale for both
+    axes, but a screen grid need not match the page in both: ukhsa's rows
+    are 3% shorter on screen than printed while its columns match. The
+    window then cut 5 px into column A, so every word there lost its first
+    glyph ("JKHSA", ")5-08-2026"), and its rows drifted against the page's
+    (words 0.89, SSIM 0.71, where the same render scored whole gets 1.00
+    and 0.96). A page cropped to its ink starts and ends with ink, so each
+    window edge whose page edge is text moves to our nearest ink edge
+    within WINDOW_SNAP_PX: the
+    start of a run of inked columns (rows) for the left (top) edge, its end
+    for the right (bottom), counting ink over the whole window and needing
+    WINDOW_EDGE_GAP blank pixels beside it, so a gap between letters is not
+    an edge. A line unbroken along half the window is a rule, not text.
+    Never into our heading bands (our_cell_origin)."""
+    left, top, right, bottom, k = found
+    ref_ink = ink_mask(np.asarray(ref))
+    ink = ink_mask(np.asarray(ours))
+    ox, oy = our_cell_origin(ours)
+
+    def edges(band, axis):
+        # Columns (axis=0) or rows (axis=1) holding ink that is not a rule,
+        # with rules across the other way cleared first.
+        band = band & ~(longest_run(band, 1 - axis) >= 0.5 * band.shape[1 - axis])[
+            (slice(None), None) if axis == 0 else (None, slice(None))
+        ]
+        rule = longest_run(band, axis) >= 0.5 * band.shape[axis]
+        text = band.any(axis=axis) & ~rule
+        n = len(text)
+
+        def clear(i, j):
+            return not text[max(0, i) : max(0, min(n, j))].any()
+
+        starts = [i for i in range(n) if text[i] and clear(i - WINDOW_EDGE_GAP, i)]
+        ends = [i + 1 for i in range(n) if text[i] and clear(i + 1, i + 1 + WINDOW_EDGE_GAP)]
+        return starts, ends
+
+    def nearest(edge, candidates, floor):
+        near = [c for c in candidates if c >= floor and abs(c - edge) <= WINDOW_SNAP_PX]
+        return float(min(near, key=lambda c: abs(c - edge))) if near else edge
+
+    rows = slice(max(0, int(round(top))), max(0, int(round(bottom))))
+    cols = slice(max(0, int(round(left))), max(0, int(round(right))))
+    x_starts, x_ends = edges(ink[rows], 0)
+    y_starts, y_ends = edges(ink[:, cols], 1)
+    # The page's own edges: text there, not a printed gridline or frame.
+    ref_cols, ref_rows = edges(ref_ink, 0), edges(ref_ink, 1)
+    if 0 in ref_cols[0]:
+        left = nearest(left, x_starts, ox)
+    if ref_ink.shape[1] in ref_cols[1]:
+        right = nearest(right, x_ends, ox)
+    if 0 in ref_rows[0]:
+        top = nearest(top, y_starts, oy)
+    if ref_ink.shape[0] in ref_rows[1]:
+        bottom = nearest(bottom, y_ends, oy)
+    return left, top, right, bottom, k
+
+
 def window_to_page(ref, ours, scale):
     """Cut our capture to the part of the sheet one printed page shows.
 
@@ -214,6 +283,7 @@ def window_to_page(ref, ours, scale):
     found = page_in_capture(ref, ours)
     if not found:
         return ref, ours, scale
+    found = snap_window_to_ink(ref, ours, found)
     left, top, right, bottom, k = found
     left, top = max(0, int(round(left))), max(0, int(round(top)))
     right, bottom = min(ours.width, int(round(right))), min(ours.height, int(round(bottom)))
