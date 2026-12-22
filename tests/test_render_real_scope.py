@@ -77,6 +77,19 @@ class WhatReachesEachApp(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(apps_reached([path]), set())
 
+    def test_a_crates_tests_benches_and_examples_run_nothing(self):
+        # Not linked into the app: #3251's decks-core/tests/soffice_oracle.rs
+        # rendered every Decks document three ways (nextest still runs it).
+        for path in ("decks-core/tests/soffice_oracle.rs", "tables-core/examples/dump.rs",
+                     "letters-core/tests/corpus/README.md", "suite-common-core/benches/b.rs"):
+            with self.subTest(path=path):
+                self.assertEqual(apps_reached([path]), set())
+        self.assertEqual(apps_reached(["decks-core/src/engine/shape.rs"]), {"decks"})
+
+    def test_the_render_labs_own_tests_still_reach_every_app(self):
+        # Only a crate's test directories are left out, not a shared input's.
+        self.assertEqual(apps_reached(["tools/render-lab/tests/x.py"]), set(real_scope.APPS))
+
     def test_a_prefix_is_a_directory_not_a_name_prefix(self):
         self.assertEqual(apps_reached(["letters-core-extra/src/lib.rs", "decks.md",
                                        "Cargo.lock.orig"]), set())

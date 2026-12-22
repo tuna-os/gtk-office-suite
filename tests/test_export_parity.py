@@ -85,6 +85,16 @@ class ExportRatchetTest(unittest.TestCase):
             export_compare.ratchet(self.args(), MANIFEST[:1], card({"letters/toc": "green"}))
         self.assertEqual(cm.exception.code, 1)
 
+    def test_propose_writes_the_merged_baseline_and_still_judges(self):
+        json.dump(base({"letters/toc": "amber", "decks/autofit": "green"}), open(self.base, "w"))
+        proposed = os.path.join(self.tmp.name, "proposed.json")
+        args = types.SimpleNamespace(baseline=self.base, update_baseline=False, out=self.tmp.name, propose=proposed)
+        with self.assertRaises(SystemExit) as cm:
+            export_compare.ratchet(args, MANIFEST[:1], card({"letters/toc": "green"}))
+        self.assertEqual(cm.exception.code, 1)
+        self.assertEqual(json.load(open(proposed)), base({"letters/toc": "green", "decks/autofit": "green"}))
+        self.assertEqual(self.read_base(), base({"letters/toc": "amber", "decks/autofit": "green"}))
+
     def test_update_baseline_locks_in_and_merges(self):
         json.dump(
             base({"letters/toc": "amber", "letters/plain-paragraph": "amber", "decks/autofit": "green"}),
@@ -178,6 +188,21 @@ class ScreenRatchetTest(unittest.TestCase):
             {"letters/toc": {"A": "green"}, "decks/autofit": {"A": "green"}},
         )
         self.assertEqual(summary["regressed"], [])
+
+    def test_propose_writes_the_merged_baseline_and_still_judges(self):
+        # One scoring pass gives CI both the verdict against the committed
+        # baseline and the baseline to lock in (render-parity.yml used to
+        # score every fixture twice for that).
+        write_json(self.base, {"letters/toc": {"A": "amber", "B": "green"}, "decks/autofit": {"A": "green"}})
+        proposed = os.path.join(self.tmp.name, "proposed.json")
+        card = {"letters/toc": {"A": {"verdict": "green"}}}
+        args = types.SimpleNamespace(baseline=self.base, update_baseline=False, out=self.tmp.name, propose=proposed)
+        with self.assertRaises(SystemExit) as cm:
+            self.compare.ratchet(args, [fx("letters", "toc")], card, {})
+        self.assertEqual(cm.exception.code, 1, "an improvement not locked in is still stale")
+        self.assertEqual(json.load(open(proposed)),
+                         {"letters/toc": {"A": "green", "B": "green"}, "decks/autofit": {"A": "green"}})
+        self.assertEqual(json.load(open(self.base))["letters/toc"]["A"], "amber", "the committed baseline is untouched")
 
 
 try:
