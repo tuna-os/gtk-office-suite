@@ -808,6 +808,15 @@ def format_lost_lines(m):
     return f"lost: {' '.join(lines)} missed: {', '.join(m.get('missed_words') or [])}"
 
 
+def tier_a_losses(card):
+    """Tier A's lost lines, one line per document that is not green there."""
+    return "".join(
+        f"{key} A:{tiers['A']['verdict']} {format_lost_lines(tiers['A']) or 'no lost lines'}\n"
+        for key, tiers in sorted(card.items())
+        if tiers.get("A") and tiers["A"]["verdict"] != "green"
+    )
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("fixtures")
@@ -866,6 +875,9 @@ def main():
     }
     with open(os.path.join(args.out, "scorecard.json"), "w") as f:
         json.dump(card, f, indent=2, sort_keys=True)
+    # run.sh prints it beside the ratchet's verdict for the real documents.
+    with open(os.path.join(args.out, "lost-lines.txt"), "w") as f:
+        f.write(tier_a_losses(card))
     for t in TIERS:
         if any(totals[t][k] for k in ("green", "amber", "red")):
             print(f"Tier {t}: " + ", ".join(f"{totals[t][k]} {k}" for k in VERDICT_RANK))

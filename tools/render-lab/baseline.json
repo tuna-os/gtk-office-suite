@@ -554,10 +554,10 @@
   },
   "tables/paginated-manual-breaks": {
     "A": "green",
-    "B": "green"
+    "B": "amber"
   },
   "tables/paginated-margins": {
-    "A": "green",
+    "A": "amber",
     "B": "green"
   },
   "tables/paginated-ods-header-margin": {

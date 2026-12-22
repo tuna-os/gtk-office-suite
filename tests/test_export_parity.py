@@ -6,12 +6,16 @@ These tests drive the ratchet directly with synthetic verdict cards, so
 they run anywhere (no images, no OCR, no LibreOffice).
 """
 
+import contextlib
+import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools", "render-lab"))
 
@@ -178,6 +182,117 @@ class ScreenRatchetTest(unittest.TestCase):
             {"letters/toc": {"A": "green"}, "decks/autofit": {"A": "green"}},
         )
         self.assertEqual(summary["regressed"], [])
+
+    def verdict_output(self, baseline, measured, actions):
+        """(ratchet.txt, annotation lines, stderr) of one ratchet run."""
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": actions}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                contextlib.suppress(SystemExit):
+            self.run_ratchet(baseline, measured)
+        with open(os.path.join(self.tmp.name, "ratchet.txt")) as f:
+            text = f.read()
+        return text, [ln for ln in out.getvalue().splitlines() if ln.startswith("::")], err.getvalue()
+
+    # One regression per tier and one fixture the baseline does not know.
+    CHANGED = (
+        {"letters/toc": {"A": "green", "B": "green"}},
+        {"letters/toc": {"A": "amber", "B": "red"}, "decks/autofit": {"A": "amber", "B": "green"}},
+    )
+
+    def test_regressed_and_stale_verdicts_both_land_in_ratchet_txt(self):
+        text, _, err = self.verdict_output(*self.CHANGED, actions="")
+        self.assertIn("RATCHET FAILED", text)
+        self.assertIn("RATCHET STALE", text)
+        for delta in ("letters/toc A: green -> amber", "letters/toc B: green -> red",
+                      "decks/autofit A: missing -> amber", "decks/autofit B: missing -> green"):
+            self.assertIn(delta, text)
+        self.assertEqual(text, err, "the file and stderr say the same thing")
+
+    def test_no_verdict_change_is_one_line_in_ratchet_txt(self):
+        same = {"letters/toc": {"A": "green"}, "decks/autofit": {"A": "amber"}}
+        text, notes, err = self.verdict_output(same, same, actions="true")
+        self.assertEqual(text.count("\n"), 1)
+        self.assertIn("no verdict changes", text.lower())
+        self.assertEqual((notes, err), ([], ""))
+
+    def test_github_actions_gets_one_escaped_annotation_per_kind(self):
+        # GitHub caps annotations per step, so every delta shares its kind's.
+        with mock.patch(f"{__name__}.fx", lambda app, feature: {
+            "app": app, "feature": feature + "-50%", "file": "f", "expect": "e",
+        }):
+            changed = [{f"{k}-50%": v for k, v in side.items()} for side in self.CHANGED]
+            _, notes, _ = self.verdict_output(*changed, actions="true")
+        self.assertEqual(len(notes), 2, notes)
+        failed, stale = notes
+        self.assertRegex(failed, r"^::error title=[^:,]+::RATCHET FAILED")
+        self.assertIn("%0A  letters/toc-50%25 A: green -> amber%0A  letters/toc-50%25 B: green -> red", failed)
+        self.assertRegex(stale, r"^::error title=[^:,]+::RATCHET STALE")
+        self.assertIn("%0A  decks/autofit-50%25 A: missing -> amber%0A  decks/autofit-50%25 B: missing -> green", stale)
+
+    def test_no_annotations_outside_github_actions(self):
+        _, notes, _ = self.verdict_output(*self.CHANGED, actions="")
+        self.assertEqual(notes, [])
+
+    def test_tier_a_losses_name_every_non_green_document(self):
+        lost = {"verdict": "amber", "lost_lines": 1, "missed_words": ["pulse"],
+                "lost_line_words": [[{"text": "Opinion", "found": True}, {"text": "pulse", "found": False}]]}
+        text = self.compare.tier_a_losses({
+            "decks/real-survey": {"A": lost, "B": lost},
+            "decks/real-moved": {"A": {"verdict": "amber", "lost_lines": 0}},
+            "decks/real-fine": {"A": {"verdict": "green"}, "B": lost},
+            "decks/real-unmeasured": {},
+        })
+        self.assertEqual(text.splitlines(), [
+            "decks/real-moved A:amber no lost lines",
+            f"decks/real-survey A:amber {self.compare.format_lost_lines(lost)}",
+        ])
+
+
+class RunShPrintsTheVerdictLast(unittest.TestCase):
+    """CI log excerpts keep the end of a failed step, and the pixel scoring
+    ran after the ratchet, so its verdicts were cut off (#3235). run.sh is
+    driven with a stub `python3`: only its own control flow is under test."""
+
+    RUN_SH = os.path.join(os.path.dirname(__file__), "..", "tools", "render-lab", "run.sh")
+
+    def run_lab(self, compare, corpus="", args=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "out")
+            os.mkdir(out)
+            for stale in ("ratchet.txt", "lost-lines.txt"):
+                with open(os.path.join(out, stale), "w") as f:
+                    f.write("left over from an earlier run\n")
+            stub = os.path.join(tmp, "python3")
+            with open(stub, "w") as f:
+                f.write(f'#!/bin/bash\ncase "$1" in */compare.py) OUT="$3"; {compare};; esac\n')
+            os.chmod(stub, 0o755)
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "RENDER_LAB": "1",
+                   "RENDER_LAB_SKIP_BUILD": "1", "RENDER_LAB_OUT": out, "RENDER_LAB_CORPUS": corpus,
+                   "RENDER_LAB_OFFICE_REFS": ""}
+            run = subprocess.run(["bash", self.RUN_SH, "--app", "decks", *args], env=env,
+                                 capture_output=True, text=True, timeout=60)
+        self.assertIn("\nreport: ", run.stdout, run.stderr)
+        after_report = run.stdout.split("\nreport: ", 1)[1].splitlines()[1:]
+        return run.returncode, after_report
+
+    WRITES = 'echo DELTAS > "$OUT/ratchet.txt"; echo LOST > "$OUT/lost-lines.txt"; exit 1'
+
+    def test_the_ratchet_text_is_the_last_output(self):
+        self.assertEqual(self.run_lab(self.WRITES), (1, ["== verdict", "DELTAS"]))
+
+    def test_real_documents_print_their_lost_lines_before_it(self):
+        self.assertEqual(self.run_lab(self.WRITES, corpus="real"), (1, ["== verdict", "LOST", "DELTAS"]))
+
+    def test_a_crashed_compare_is_named_with_its_status(self):
+        code, block = self.run_lab("exit 3", corpus="real")
+        self.assertEqual((code, block[0], len(block)), (3, "== verdict", 2))
+        self.assertIn("exit status 3", block[1])
+
+    def test_updating_the_baseline_has_no_verdict_to_print(self):
+        code, block = self.run_lab("exit 0", args=("--update-baseline",))
+        self.assertEqual((code, block[0], len(block)), (0, "== verdict", 2))
+        self.assertIn("baseline", block[1])
 
 
 try:
