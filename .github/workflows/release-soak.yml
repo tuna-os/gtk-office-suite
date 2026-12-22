@@ -53,6 +53,8 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-24.04
+    # no completed run in 30 days: provisional; a cache miss rebuilds the image (#3199).
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: read
@@ -83,6 +85,8 @@ jobs:
   # How many shards the requested repetitions need.
   plan:
     runs-on: ubuntu-24.04
+    # no completed run in 30 days: provisional (#3199).
+    timeout-minutes: 60
     outputs:
       shards: ${{ steps.shards.outputs.shards }}
     steps:
