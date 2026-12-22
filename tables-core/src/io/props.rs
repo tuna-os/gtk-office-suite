@@ -51,6 +51,11 @@ pub struct SheetXlsxProps {
     /// the sheet has no split or a merely *split* (draggable) one, which
     /// this app has no model for and must not silently read as frozen.
     pub frozen: Option<(usize, usize)>,
+    /// The sheet's own view flags, absent when the file doesn't say: row
+    /// and column headings (xlsx `showRowColHeaders`, ods
+    /// `HasColumnRowHeaders`) and gridlines (`showGridLines`, `ShowGrid`).
+    pub show_headings: Option<bool>,
+    pub show_gridlines: Option<bool>,
     /// The workbook's default cell font, `(family, points)`.
     pub default_font: Option<(String, f64)>,
     /// The frozen pane's saved scroll position: the `(row, col)` of its
@@ -739,6 +744,15 @@ pub fn read_sheet_props_from_xlsx(
             }
         }
 
+        // The sheet's view flags (#3304): a contents sheet or a form turns
+        // its headings and gridlines off to read as a page.
+        if let Some(tag) = xml.split("<sheetView ").nth(1) {
+            let tag = tag.split('>').next().unwrap_or("");
+            let flag = |attr: &str| xml_attr(tag, attr).map(|v| !matches!(v, "0" | "false"));
+            props.show_headings = flag("showRowColHeaders");
+            props.show_gridlines = flag("showGridLines");
+        }
+
         // `<pane state="frozen">` — split panes are a different feature
         // (draggable, not locked) and this app models only frozen ones, so a
         // plain `<pane>` without that state is left alone rather than read
@@ -1258,6 +1272,52 @@ mod sheet_props_tests {
         assert_eq!(parse_xlsx_breaks(xml, "colBreaks"), [4].into_iter().collect());
     }
 
+    /// A contents sheet turned into a page (dpas, #3304): headings and
+    /// gridlines off. A sheet that says nothing leaves both to the app.
+    #[test]
+    fn a_sheets_headings_and_gridlines_flags_are_read() {
+        let write_xlsx = |path: &std::path::Path, view: &str| {
+            use std::io::Write;
+            let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+            w.start_file("xl/workbook.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(br#"<workbook><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>"#).unwrap();
+            w.start_file("xl/_rels/workbook.xml.rels", zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#).unwrap();
+            w.start_file("xl/worksheets/sheet1.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(format!(r#"<worksheet><sheetViews>{view}</sheetViews></worksheet>"#).as_bytes()).unwrap();
+            w.finish().unwrap();
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let read = |name: &str, view: &str| {
+            let path = dir.path().join(name);
+            write_xlsx(&path, view);
+            let props = read_sheet_props_from_xlsx(path.to_str().unwrap(), &["S".to_string()]);
+            (props["S"].show_headings, props["S"].show_gridlines)
+        };
+        assert_eq!(
+            read("off.xlsx", r#"<sheetView showGridLines="0" showRowColHeaders="0" tabSelected="1" zoomScale="85" workbookViewId="0"/>"#),
+            (Some(false), Some(false))
+        );
+        assert_eq!(read("on.xlsx", r#"<sheetView showGridLines="1" showRowColHeaders="true" workbookViewId="0"/>"#), (Some(true), Some(true)));
+        assert_eq!(read("plain.xlsx", r#"<sheetView workbookViewId="0"/>"#), (None, None));
+    }
+
+    /// Gridlines turned off survive a save; headings cannot yet (the
+    /// writer has no showRowColHeaders).
+    #[test]
+    fn gridlines_turned_off_survive_a_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("grid.xlsx");
+        let mut off = SheetModel::new("Off", 2, 2, 0);
+        off.show_gridlines = Some(false);
+        let plain = SheetModel::new("Plain", 2, 2, 0);
+        save_sheets_to_xlsx(path.to_str().unwrap(), &[off, plain]).unwrap();
+        let (_, sheets) = load_xlsx_workbook(path.to_str().unwrap()).unwrap();
+        assert_eq!(sheets[0].show_gridlines, Some(false));
+        assert_ne!(sheets[1].show_gridlines, Some(false));
+        assert!(sheets[0].show_headings && sheets[1].show_headings);
+    }
+
     #[test]
     fn default_col_width_is_read_and_zero_ignored() {
         let write_xlsx = |path: &std::path::Path, col_width: &str| {
@@ -1659,11 +1719,22 @@ fn odf_text_code(xml: &str) -> String {
     out.trim_end_matches('\n').to_string()
 }
 
+/// Height in mm of one line of Calc's default header text (10 pt Liberation
+/// Sans, 11.17 pt from ascent to descent). An active header with an empty
+/// paragraph is at least this plus its gap tall. Measured against Calc 26.2
+/// with `fo:min-height="0"`: the 44th and 43rd 15 pt rows drop between gaps
+/// of 0.80/0.82 in and 0.90/0.92 in, which puts the line between 3.74 and
+/// 4.14 mm.
+const ODF_HEADER_LINE_MM: f64 = 3.94;
+
 /// Page height reserved in mm by `<style:header-style>` or
-/// `<style:footer-style>` inside a `<style:page-layout>`: Calc subtracts
-/// `fo:min-height` plus the inner gap (`fo:margin-bottom` for header,
-/// `fo:margin-top` for footer) from the printable body height whenever
+/// `<style:footer-style>` inside a `<style:page-layout>` whenever
 /// `<style:header>` / `<style:footer>` on the master page is active (#2922).
+/// `fo:min-height` already counts the inner gap (`fo:margin-bottom` for a
+/// header, `fo:margin-top` for a footer), so Calc reserves the larger of it
+/// and the gap plus one line of text, not their sum: with a 0.5 in
+/// min-height and a 0.1 in gap it fits 48 rows of 15 pt on A4 at 0.3 in
+/// margins, where the sum would leave room for 47.
 fn odf_header_footer_reserve_mm(layout_body: &str, style_tag: &str, gap_attr: &str) -> f64 {
     let Some(block) = split_elements(layout_body, style_tag).into_iter().next() else {
         return 0.0;
@@ -1682,7 +1753,7 @@ fn odf_header_footer_reserve_mm(layout_body: &str, style_tag: &str, gap_attr: &s
         .or_else(|| xml_attr(props_tag, "fo:margin"))
         .and_then(odf_length_to_mm)
         .unwrap_or(0.0);
-    (min_h + gap).max(0.0)
+    min_h.max(gap + ODF_HEADER_LINE_MM).max(0.0)
 }
 
 /// Style names of `family` (`"table-row"` or `"table-column"`) that force a
@@ -1817,6 +1888,40 @@ pub fn read_sheet_props_from_ods(
     read_sheet_props_from_ods_within(path, None)
 }
 
+/// A boolean `config:config-item` named `name` in `block`, if one is there.
+fn odf_config_bool(block: &str, name: &str) -> Option<bool> {
+    let rest = block.split(&format!("config:name=\"{name}\"")).nth(1)?;
+    let value = rest.split('>').nth(1)?.split('<').next()?;
+    Some(value.trim() != "false")
+}
+
+/// The first view's headings and gridlines flags for a table, from
+/// settings.xml (#3304): the table's own entry when it has one (Calc writes
+/// `ShowGrid` per table), else the view's.
+fn odf_view_flags(settings: String) -> impl Fn(&str) -> (Option<bool>, Option<bool>) {
+    move |table: &str| {
+        let view = settings
+            .split("config:name=\"Views\"")
+            .nth(1)
+            .and_then(|v| v.split("</config:config-item-map-indexed>").next())
+            .unwrap_or("");
+        let (before, tables, after) = match view.split_once("config:name=\"Tables\"") {
+            Some((before, rest)) => rest.split_once("</config:config-item-map-named>").map_or((before, rest, ""), |(t, a)| (before, t, a)),
+            None => (view, "", ""),
+        };
+        // Both files spell the name as it appears in the attribute.
+        let entry = tables
+            .split(&format!("<config:config-item-map-entry config:name=\"{table}\""))
+            .nth(1)
+            .and_then(|e| e.split("</config:config-item-map-entry>").next())
+            .unwrap_or("");
+        let flag = |name: &str| {
+            odf_config_bool(entry, name).or_else(|| odf_config_bool(before, name)).or_else(|| odf_config_bool(after, name))
+        };
+        (flag("HasColumnRowHeaders"), flag("ShowGrid"))
+    }
+}
+
 /// The validations `content.xml` declares, by the name cells refer to.
 fn odf_named_validations(xml: &str) -> std::collections::HashMap<String, ValidationSource> {
     let mut validations = std::collections::HashMap::new();
@@ -1859,6 +1964,7 @@ pub(super) fn read_sheet_props_from_ods_within(
     let Ok(xml) = zip.part_to_string("content.xml", &mut budget) else {
         return out;
     };
+    let view_flags = odf_view_flags(zip.optional_part_to_string("settings.xml", &mut budget));
 
     let col_styles = odf_styles_by_family(&xml, "table-column", "style:column-width");
     // A row style marked optimal (`style:use-optimal-row-height="true"`)
@@ -2027,6 +2133,7 @@ pub(super) fn read_sheet_props_from_ods_within(
             row += repeat;
         }
 
+        (props.show_headings, props.show_gridlines) = view_flags(name);
         out.insert(name.to_string(), props);
     }
     out
@@ -2034,6 +2141,45 @@ pub(super) fn read_sheet_props_from_ods_within(
 
 /// Largest run of empty cells (columns x rows) that still gets its style.
 const MAX_STYLED_EMPTY_RUN: usize = 16;
+
+#[cfg(test)]
+mod odf_view_flag_tests {
+    use super::*;
+
+    const SETTINGS: &str = r#"<office:document-settings><office:settings>
+        <config:config-item-set config:name="ooo:view-settings">
+          <config:config-item-map-indexed config:name="Views"><config:config-item-map-entry>
+            <config:config-item-map-named config:name="Tables">
+              <config:config-item-map-entry config:name="Contents">
+                <config:config-item config:name="ShowGrid" config:type="boolean">false</config:config-item>
+              </config:config-item-map-entry>
+              <config:config-item-map-entry config:name="Data &amp; notes">
+                <config:config-item config:name="CursorPositionX" config:type="int">0</config:config-item>
+              </config:config-item-map-entry>
+            </config:config-item-map-named>
+            <config:config-item config:name="HasColumnRowHeaders" config:type="boolean">false</config:config-item>
+            <config:config-item config:name="ShowGrid" config:type="boolean">true</config:config-item>
+          </config:config-item-map-entry></config:config-item-map-indexed>
+        </config:config-item-set>
+        <config:config-item-set config:name="ooo:configuration-settings">
+          <config:config-item config:name="HasColumnRowHeaders" config:type="boolean">true</config:config-item>
+        </config:config-item-set>
+      </office:settings></office:document-settings>"#;
+
+    #[test]
+    fn a_tables_own_flag_wins_over_the_views() {
+        let flags = odf_view_flags(SETTINGS.to_string());
+        assert_eq!(flags("Contents"), (Some(false), Some(false)));
+        // The table's name as the attribute spells it; the view's flags apply.
+        assert_eq!(flags("Data &amp; notes"), (Some(false), Some(true)));
+        assert_eq!(flags("Absent"), (Some(false), Some(true)));
+    }
+
+    #[test]
+    fn no_settings_say_nothing() {
+        assert_eq!(odf_view_flags(String::new())("S"), (None, None));
+    }
+}
 
 #[cfg(test)]
 mod odf_tests {
@@ -2567,7 +2713,8 @@ Due &lt;Friday&gt;</t></r></text></comment>
         let props = read_sheet_props_from_ods(path.to_str().unwrap());
         let plain = props["Plain"].page_setup.as_ref().unwrap();
         let scaled = props["Scaled"].page_setup.as_ref().unwrap();
-        assert!((plain.margin_top_mm - 0.85 * 25.4).abs() < 0.05, "{}", plain.margin_top_mm);
+        // The header's 0.45 in min-height covers its 0.1 in gap and a line.
+        assert!((plain.margin_top_mm - 0.75 * 25.4).abs() < 0.05, "{}", plain.margin_top_mm);
         assert!((plain.margin_bottom_mm - 0.75 * 25.4).abs() < 0.05, "{}", plain.margin_bottom_mm);
         assert!((scaled.margin_top_mm - 0.3 * 25.4).abs() < 0.05, "{}", scaled.margin_top_mm);
         assert!((scaled.margin_bottom_mm - 0.3 * 25.4).abs() < 0.05, "{}", scaled.margin_bottom_mm);
