@@ -1,0 +1,1 @@
+- Decks: text set in columns breaks where the file breaks it on a slide that is not 16:9. The overpayment dashboard's three-column captions now fill their columns as in LibreOffice, instead of piling their bullets up in the last one and rising over the slide's title (#1407).

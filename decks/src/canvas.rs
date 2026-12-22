@@ -1148,7 +1148,12 @@ pub fn draw_object(
             // paragraph: the old single plain layout (no paragraph styles,
             // a 4 px inset) drew a file's plain text box apart from
             // Impress (#1392).
-            crate::text_render::draw_text_body(cr, text, runs, body, (sx, sy, sw, sh), scale, &desc, crate::text_render::Pitch::Slide);
+            let mut body = std::borrow::Cow::Borrowed(body);
+            if body.columns.is_some() {
+                // An export's frame can be the deck's own shape.
+                body.to_mut().text_factor = body.text_factor.in_frame((slide_w, slide_h));
+            }
+            crate::text_render::draw_text_body(cr, text, runs, &body, (sx, sy, sw, sh), scale, &desc, crate::text_render::Pitch::Slide);
         }
         SlideObject::Rect { .. } => {
             cr.set_source_rgb(0.3, 0.5, 0.9);

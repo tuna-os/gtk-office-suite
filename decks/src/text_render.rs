@@ -587,6 +587,10 @@ fn place_inner(
     // Impress fill them. A paragraph moves whole to the next column.
     let (count, gap) = body.columns.map_or((1usize, 0.0), |c| (c.count.max(1) as usize, c.gap * scale));
     let inner_w = ((box_w - gap * (count - 1) as f64) / count as f64).max(8.0);
+    // How far down a column runs: the box's height for its type in the
+    // file, which the model's 16:9 slide shortens on one of another shape
+    // (`FileTextFactor::stretch`). Impress breaks the columns there.
+    let column_h = inner_h * body.text_factor.stretch();
     let (mut column, mut tallest) = (0usize, 0.0f64);
     let paras: Vec<Vec<Run>> = if runs.is_empty() {
         text.split('\n').map(|p| vec![Run { text: p.to_string(), style: Default::default() }]).collect()
@@ -781,7 +785,7 @@ fn place_inner(
         } else {
             unrounded_height(&layout, first_h, first_h + layout.pixel_size().1 as f64 - line_h)
         };
-        if column + 1 < count && y > 0.0 && y + h > inner_h {
+        if column + 1 < count && y > 0.0 && y + h > column_h {
             (tallest, column, y) = (tallest.max(y), column + 1, 0.0);
         }
         let col_x = column as f64 * (inner_w + gap);
@@ -1545,6 +1549,31 @@ mod tests {
         assert_eq!(plain.size_pt(), Some(6.56));
     }
 
+    /// The overpayment dashboard's three-column caption (#1407), its box
+    /// `kx` model units per point across and `ky` down.
+    fn dashboard_caption(kx: f64, ky: f64) -> (&'static str, TextBody) {
+        use decks_core::engine::{Columns, Insets};
+        let text = "Top right: Title: Progress by Stream\nVertical stacked bar chart for each stream, with each bar showing the following proportions :\nCompleted (dark blue)\nTo Validate (light blue)\nPending Client Response (orange)\nResponse Received (yellow)\nResponse In Progress (gray)";
+        let body = TextBody {
+            anchor: Anchor::Middle,
+            insets: Some(Insets { left: 3.93 * kx, top: 1.966 * ky, right: 3.93 * kx, bottom: 1.966 * ky }),
+            columns: Some(Columns { count: 3, gap: 0.0 }),
+            ..Default::default()
+        };
+        (text, body)
+    }
+
+    /// How many paragraphs the caption sets in each column, and their tops.
+    fn caption_columns(text: &str, body: &TextBody, (kx, ky): (f64, f64), scale: f64) -> (Vec<usize>, Vec<f64>) {
+        let mut d = pango::FontDescription::from_string("Liberation Sans");
+        d.set_absolute_size(6.56 * kx * scale * pango::SCALE as f64);
+        let placed = place(&ctx(), text, &runs(text), body, (0.0, 0.0, 552.96 * kx * scale, 27.81 * ky * scale), scale, &d);
+        let mut xs: Vec<f64> = placed.iter().map(|p| p.x.round()).collect();
+        xs.dedup();
+        let per_column = xs.iter().map(|x| placed.iter().filter(|p| p.x.round() == *x).count()).collect();
+        (per_column, placed.iter().map(|p| p.y).collect())
+    }
+
     /// A box set in columns that just holds its lines fills each column
     /// at every zoom, as Impress does: the overpayment dashboard's caption
     /// (#1407) puts three 6.56 pt lines in a 23.9 pt box, and whole pixels
@@ -1552,24 +1581,29 @@ mod tests {
     /// piled the bullets in the last one and lifted the text off the box.
     #[test]
     fn columns_fill_to_the_box_at_any_zoom() {
-        use decks_core::engine::{Columns, Insets};
         let k = 960.0 / 1008.0; // model units per point of this slide
-        let text = "Top right: Title: Progress by Stream\nVertical stacked bar chart for each stream, with each bar showing the following proportions :\nCompleted (dark blue)\nTo Validate (light blue)\nPending Client Response (orange)\nResponse Received (yellow)\nResponse In Progress (gray)";
-        let body = TextBody {
-            anchor: Anchor::Middle,
-            insets: Some(Insets { left: 3.93 * k, top: 1.966 * k, right: 3.93 * k, bottom: 1.966 * k }),
-            columns: Some(Columns { count: 3, gap: 0.0 }),
-            ..Default::default()
-        };
+        let (text, body) = dashboard_caption(k, k);
         for scale in [1.0, 1.3333, 1.7, 2.0] {
-            let mut d = pango::FontDescription::from_string("Liberation Sans");
-            d.set_absolute_size(6.56 * k * scale * pango::SCALE as f64);
-            let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 552.96 * k * scale, 27.81 * k * scale), scale, &d);
-            let mut xs: Vec<f64> = placed.iter().map(|p| p.x.round()).collect();
-            xs.dedup();
-            let per_column: Vec<usize> = xs.iter().map(|x| placed.iter().filter(|p| p.x.round() == *x).count()).collect();
+            let (per_column, tops) = caption_columns(text, &body, (k, k), scale);
             assert_eq!(per_column, vec![2, 3, 2], "paragraphs per column at {scale}");
-            assert!(placed.iter().all(|p| p.y >= 0.0), "inside the box at {scale}: {:?}", placed.iter().map(|p| p.y).collect::<Vec<_>>());
+            assert!(tops.iter().all(|y| *y >= 0.0), "inside the box at {scale}: {tops:?}");
+        }
+    }
+
+    /// The same caption on the dashboard's own slide, which is not 16:9:
+    /// its box's height takes a smaller factor onto the model's slide than
+    /// its type does, so three lines the file's box holds outgrew it, the
+    /// bullets piled up in the last column and the text rose over the
+    /// title (#1407). The columns break where they do in the file.
+    #[test]
+    fn columns_break_as_in_the_file_on_a_slide_of_another_shape() {
+        use decks_core::engine::text_body::FileTextFactor;
+        // Model units per point, across and down, of a 1008 x 612 pt slide.
+        let (kx, ky) = (960.0 / 1008.0, 540.0 / 612.0);
+        let (text, mut body) = dashboard_caption(kx, ky);
+        body.text_factor = FileTextFactor { type_size: Some(714), stretch: Some(1079) };
+        for scale in [1.0, 1.3333, 1.7, 2.0] {
+            assert_eq!(caption_columns(text, &body, (kx, ky), scale).0, vec![2, 3, 2], "paragraphs per column at {scale}");
         }
     }
 
