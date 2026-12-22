@@ -243,13 +243,18 @@ def window_to_page(ref, ours, scale):
 # FURNITURE_GAP px separates from the rest of the page's ink is whitened.
 FURNITURE_BAND = 60
 FURNITURE_GAP = 12
+# Only a whole printed page has margins to hold furniture. The smallest
+# paper Calc prints, A5 landscape, is 559 px tall at 96 dpi; anything
+# shorter is a crop or a synthetic image whose first row of cells would
+# otherwise be taken for a header.
+FURNITURE_MIN_PAGE_HEIGHT = 500
 
 
 def strip_page_furniture(img):
     """`img` (a printed Tables page) with its header and footer ink erased."""
     mask = ink_mask(np.asarray(img))
     rows = np.flatnonzero(mask.any(axis=1))
-    if len(rows) < 2:
+    if len(rows) < 2 or mask.shape[0] < FURNITURE_MIN_PAGE_HEIGHT:
         return img
     h = mask.shape[0]
     lo, hi = 0, h
