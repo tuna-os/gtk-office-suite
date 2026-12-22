@@ -134,10 +134,7 @@ mod imp {
                 self.bridge_identifiers.replace(identifiers);
                 self.obj().notify_bridge_identifiers();
             }
-            if self.is_bridge_bot.get() != ghost.is_bot() {
-                self.is_bridge_bot.set(ghost.is_bot());
-                self.obj().notify_is_bridge_bot();
-            }
+            self.set_is_bridge_bot(ghost.is_bridge_bot);
         }
 
         /// Set the ID of this user.
