@@ -126,6 +126,7 @@ jobs:
             tests/test_roadmap_figures.py \
             tests/test_skip_reasons.py \
             tests/test_actions_pinned.py \
+            tests/test_workflow_gha_cache.py \
             tests/test_advisory_waivers.py \
             tests/test_autosave_defaults.py \
             tests/test_suite_schema.py \
@@ -241,6 +242,7 @@ jobs:
             tests/test_roadmap_figures.py \
             tests/test_skip_reasons.py \
             tests/test_actions_pinned.py \
+            tests/test_workflow_gha_cache.py \
             tests/test_advisory_waivers.py \
             tests/test_autosave_defaults.py \
             tests/test_suite_schema.py \
