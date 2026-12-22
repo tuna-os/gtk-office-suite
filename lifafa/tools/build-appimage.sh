@@ -127,9 +127,14 @@ echo "==> Installing build and runtime dependencies"
 # below, so the two packages spell-check the same languages; el, hu, ro and
 # en_GB come free with these packages and are kept. enchant finds them all
 # under share/hunspell inside the bundle.
+#
+# GStreamer is linked for dictation (#3040), which quick-sharun answers by
+# bundling the plugins installed here: gst-plugins-good has autoaudiosrc and
+# the PulseAudio source, gst-plugins-base the converters and the app sink.
 pacman -Syu --noconfirm --needed \
     base-devel git rust go pkgconf patchelf wget strace file xorg-server-xvfb \
     gtk4 libadwaita webkitgtk-6.0 poppler-glib poppler-data \
+    gstreamer gst-plugins-base gst-plugins-good \
     enchant hunspell \
     hunspell-de hunspell-el hunspell-en_us hunspell-en_gb hunspell-es_es \
     hunspell-fr-classical hunspell-hu hunspell-it hunspell-nl hunspell-pl \

@@ -52,7 +52,9 @@ test-group = 'letters-widgets'
 # every test thread, so nextest runs it with nothing else alongside.
 # These are the tests that assert on elapsed time: the three
 # `performance_budgets` binaries, Decks' 300-slide strip and canvas
-# frame, and Letters' keystroke relayout.
+# frame, and Letters' keystroke relayout. Under the `ci` profile their
+# budgets are also three times as long (suite-common-core's `perf_budget`):
+# running alone here does not stop a shared node's other pods (#3216).
 [[profile.default.overrides]]
 filter = 'binary(=performance_budgets) | test(=sidebar::tests::a_300_slide_strip_renders_thumbnails_only_in_view_and_the_canvas_one_slide) | test(=live::tests::a_keystroke_on_200_paragraphs_relays_out_within_budget)'
 threads-required = "num-cpus"

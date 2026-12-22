@@ -183,7 +183,23 @@ mod imp_canvas {
         type Interfaces = (gtk::Accessible,);
     }
 
-    impl ObjectImpl for CanvasArea {}
+    impl ObjectImpl for CanvasArea {
+        fn constructed(&self) {
+            self.parent_constructed();
+            // Redraw when the desktop scheme or accent changes (the custom
+            // drawing reads @accent_bg_color).
+            let sm = libadwaita::StyleManager::default();
+            let weak = self.obj().downgrade();
+            for prop in ["dark", "accent-color", "high-contrast"] {
+                let weak = weak.clone();
+                sm.connect_notify_local(Some(prop), move |_, _| {
+                    if let Some(o) = weak.upgrade() {
+                        o.queue_draw();
+                    }
+                });
+            }
+        }
+    }
     impl WidgetImpl for CanvasArea {}
     impl DrawingAreaImpl for CanvasArea {}
 
