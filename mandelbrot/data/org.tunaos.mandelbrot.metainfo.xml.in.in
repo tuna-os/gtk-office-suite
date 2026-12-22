@@ -78,7 +78,7 @@
   </content_rating>
 
   <releases>@development-release@
-    <release version="14.3.0" type="stable" date="2026-12-17">
+    <release version="14.3.0" type="stable" date="2026-12-22">
       <description>
         <p>
           The first release of Mandelbrot from the TunaOS office suite's repository, where it is now
@@ -92,6 +92,9 @@
           <li>A message that cannot be decrypted says why, and offers the encryption settings where they help.</li>
           <li>A Storage page shows the cache sizes, sets a limit for the media cache and clears it.</li>
           <li>Find rooms by name from the GNOME Shell overview search. The other suite apps can open a room, start a call or share a file to a room through Mandelbrot; a shared file waits in the composer for you to confirm.</li>
+          <li>Mandelbrot can keep running in the background, so messages and calls still notify you after you close the window. Turn it on in the notification settings.</li>
+          <li>Room details list the widgets of a room and can open one in its own window, after asking you first.</li>
+          <li>The sidebar can filter chats by bridged network, and chats archived in Beeper are archived here too.</li>
           <li>About shows the suite's dialog with a filled-in problem report, and bugs and security reports go to the suite's tracker instead of Fractal's. Dark mode is remembered across restarts.</li>
           <li>Security: room members can no longer forge another sender's name, a delivery mark or a direct chat through bridge fields, the account token goes only to bridges at the homeserver's own address, and a bridge's cookie login opens only https pages.</li>
           <li>Built against GNOME 51, with an updated Matrix Rust SDK, the two call security fixes made since 14.1.1 and security fixes in its dependencies.</li>
