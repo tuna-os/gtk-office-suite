@@ -138,6 +138,46 @@ fn place_with(
     desc: &pango::FontDescription,
     pitch: Pitch,
 ) -> Vec<Placed> {
+    let file = place_fitted(cr, (text, runs), body, rect, scale, desc, pitch);
+    if body.columns.is_none() || (body.text_factor.stretch() - 1.0).abs() < 1e-9 || stands_in_box(body, (rect.2, rect.3), scale, file.1) {
+        return file.0;
+    }
+    // Columns as tall as the file's can run out of the model's box: a third
+    // past it from a 4:3 slide, where the slide's foot cuts their last lines
+    // off, or over the title when they are anchored to the box's foot. Such
+    // a box breaks its columns at its own height, unless that leaves its
+    // text taller still.
+    let mut own = body.clone();
+    own.text_factor.stretch = None;
+    let own = place_fitted(cr, (text, runs), &own, rect, scale, desc, pitch);
+    if own.1 < file.1 {
+        own.0
+    } else {
+        file.0
+    }
+}
+
+/// Whether text `content_h` tall, anchored as `body` says, stays between the
+/// top and bottom edges of its box: it may run into the box's insets, but
+/// not out of an oval's text rectangle.
+fn stands_in_box(body: &TextBody, (bw, bh): (f64, f64), scale: f64, content_h: f64) -> bool {
+    let (_, t, _, b) = insets(body, (bw, bh), scale);
+    let (_, ft, _, fb) = body.frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.kind.text_inset(bw, bh));
+    let top = t + body.anchor.offset(bh - t - b, content_h);
+    top >= ft && top + content_h <= bh - fb
+}
+
+/// `place_with` at the one column height `column_height` gives `body`,
+/// shrunk to it where the box shrinks its text, and how tall the text is.
+fn place_fitted(
+    cr: &cairo::Context,
+    (text, runs): (&str, &[Run]),
+    body: &TextBody,
+    rect: (f64, f64, f64, f64),
+    scale: f64,
+    desc: &pango::FontDescription,
+    pitch: Pitch,
+) -> (Vec<Placed>, f64) {
     // A `normAutofit` box is measured, not trusted: the file's
     // `fontScale`/`lnSpcReduction` are the last editor's stale cache (see
     // `shrink_font_to_fit`'s note), so the fit is recomputed from full size and
@@ -167,7 +207,7 @@ fn place_with(
         }
         None => None,
     };
-    place_inner(cr, text, runs, body, rect, scale, desc, fit, pitch).0
+    place_inner(cr, text, runs, body, rect, scale, desc, fit, pitch)
 }
 
 /// The box's inner size after its insets, in canvas pixels.
@@ -181,6 +221,7 @@ fn content_box(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64) 
 /// model's 16:9 slide shortens on one of another shape
 /// (`FileTextFactor::stretch`): Impress breaks the columns there, and
 /// shrinks a shrink-to-fit box's text to it. One column keeps the box's own.
+/// `place_with` clears the stretch where the text would leave the box.
 fn column_height(body: &TextBody, inner_h: f64) -> f64 {
     if body.columns.is_some() {
         inner_h * body.text_factor.stretch()
@@ -1624,24 +1665,26 @@ mod tests {
     /// filled its first column past the model's box, and was shrunk until
     /// it all stood in that column (#1407). At every length it is drawn as
     /// in the file's own box, down to one that overflows both columns and
-    /// does shrink.
+    /// does shrink. (The box's foot inset has room for the longer columns;
+    /// `columns_never_leave_the_box_for_the_files_breaks` has none.)
     #[test]
     fn a_shrink_to_fit_box_in_columns_is_fitted_to_the_files_height() {
         use decks_core::engine::{text_body::FileTextFactor, Columns};
         const LINE: f64 = 14.4; // 12 units of type, 1.2 to the line
+        const FOOT: f64 = 3.0 * LINE;
         let mut d = pango::FontDescription::from_string("Liberation Sans");
         d.set_absolute_size(12.0 * pango::SCALE as f64);
         // How many items the first column takes, and how far apart.
         let list = |items: usize, lines_tall: f64, stretch: Option<u16>| {
             let text = vec!["Item"; items].join("\n");
             let body = TextBody {
-                insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+                insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: FOOT }),
                 columns: Some(Columns { count: 2, gap: 0.0 }),
                 autofit: Some(Autofit { font_scale: 1.0, line_reduction: 0.0 }),
                 text_factor: FileTextFactor { type_size: None, stretch },
                 ..Default::default()
             };
-            let placed = place(&ctx(), &text, &runs(&text), &body, (0.0, 0.0, 400.0, lines_tall * LINE), 1.0, &d);
+            let placed = place(&ctx(), &text, &runs(&text), &body, (0.0, 0.0, 400.0, lines_tall * LINE + FOOT), 1.0, &d);
             (placed.iter().filter(|p| p.x < 200.0).count(), placed[1].y - placed[0].y)
         };
         for (items, first) in [(10, 10), (12, 10), (14, 10), (16, 10), (20, 10)] {
@@ -1657,6 +1700,81 @@ mod tests {
             assert!((drawn.1 - file.1).abs() < 0.05, "{items} items: {} apart, {} in the file's box", drawn.1, file.1);
         }
         assert!(list(26, 7.6, Some(1333)).1 < LINE - 0.5, "text that overflows the file's box still shrinks");
+    }
+
+    /// Columns as tall as the file's are drawn only where they stand in the
+    /// model's box, or where its own breaks leave the text no shorter: from
+    /// a 4:3 slide they ran a third past the box, off the slide's foot, and
+    /// over its title when anchored to the foot (#1407). So the text never
+    /// reaches further out of its box than the box's own breaks take it.
+    #[test]
+    fn columns_never_leave_the_box_for_the_files_breaks() {
+        use decks_core::engine::{text_body::FileTextFactor, Columns, Insets};
+        const LINE: f64 = 14.4; // 12 units of type, 1.2 to the line
+        const BOX: f64 = 12.1 * LINE;
+        let mut d = pango::FontDescription::from_string("Liberation Sans");
+        d.set_absolute_size(12.0 * pango::SCALE as f64);
+        // How many items the first column takes, and where the ink of them
+        // all starts and ends.
+        let list = |items: usize, anchor: Anchor, shrinks: bool, stretch: Option<u16>| {
+            let text = vec!["Item"; items].join("\n");
+            let body = TextBody {
+                anchor,
+                insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+                columns: Some(Columns { count: 2, gap: 0.0 }),
+                autofit: shrinks.then_some(Autofit { font_scale: 1.0, line_reduction: 0.0 }),
+                text_factor: FileTextFactor { type_size: None, stretch },
+                ..Default::default()
+            };
+            let placed = place(&ctx(), &text, &runs(&text), &body, (0.0, 0.0, 400.0, BOX), 1.0, &d);
+            let ink = |p: &Placed| {
+                let ink = p.layout.pixel_extents().0;
+                (p.y + f64::from(ink.y()), p.y + f64::from(ink.y() + ink.height()))
+            };
+            let (top, foot) = placed.iter().map(ink).fold((f64::MAX, f64::MIN), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+            (placed.iter().filter(|p| p.x < 200.0).count(), top, foot)
+        };
+        // The file's 4:3 box holds 16 lines, the model's 12.
+        for shrinks in [false, true] {
+            for (items, first) in [(12, 12), (20, 12), (24, 12)] {
+                assert_eq!(list(items, Anchor::Top, shrinks, Some(1333)).0, first, "of {items} items, shrinks {shrinks}");
+            }
+        }
+        assert_eq!(list(32, Anchor::Top, false, Some(1333)).0, 16, "20 in the last column stand taller than the file's 16");
+        // A slide wider than 16:9: nine lines in the file's box.
+        assert_eq!(list(20, Anchor::Top, false, Some(750)).0, 9, "11 in the last column still stand in the box");
+        assert_eq!(list(22, Anchor::Top, false, Some(750)).0, 12, "13 would not");
+        for stretch in [750, 1079, 1333] {
+            for anchor in [Anchor::Top, Anchor::Middle, Anchor::Bottom] {
+                for (items, shrinks) in (6..40).step_by(3).flat_map(|n| [(n, false), (n, true)]) {
+                    let (_, top, foot) = list(items, anchor, shrinks, Some(stretch));
+                    let (_, own_top, own_foot) = list(items, anchor, shrinks, None);
+                    let what = format!("{items} items, {anchor:?}, shrinks {shrinks}, stretch {stretch}");
+                    assert!(top >= own_top.min(0.0) - 0.01, "{what}: top at {top}, {own_top} by the box's own breaks");
+                    assert!(foot <= own_foot.max(BOX) + 0.01, "{what}: foot at {foot}, {own_foot} by the box's own breaks");
+                }
+            }
+        }
+    }
+
+    /// An oval's text wraps inside the oval, so columns that would run past
+    /// that rectangle are out of the box even where its insets have room.
+    #[test]
+    fn columns_in_an_oval_keep_to_its_text_rectangle() {
+        use decks_core::engine::{shape::{ShapeKind, ShapeStyle}, text_body::{FileTextFactor, Frame}, Columns, Insets};
+        let mut d = pango::FontDescription::from_string("Liberation Sans");
+        d.set_absolute_size(12.0 * pango::SCALE as f64);
+        let text = ["I"; 12].join("\n");
+        let body = TextBody {
+            insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+            columns: Some(Columns { count: 2, gap: 0.0 }),
+            text_factor: FileTextFactor { type_size: None, stretch: Some(1150) },
+            frame: Some(Frame { kind: ShapeKind::Ellipse, style: ShapeStyle::default() }),
+            ..Default::default()
+        };
+        // 8.1 lines inside the oval, 9.3 in the file's.
+        let placed = place(&ctx(), &text, &runs(&text), &body, (0.0, 0.0, 400.0, 8.1 * 14.4 / std::f64::consts::FRAC_1_SQRT_2), 1.0, &d);
+        assert_eq!(placed.iter().filter(|p| p.x < 200.0).count(), 8);
     }
 
     /// A paragraph is as tall as Impress counts it on a surface whose

@@ -2224,9 +2224,10 @@ mod font_tests {
         (px.collect(), bg)
     }
 
-    /// How many lines of text each half of the slide shows, as `chrome`
-    /// draws it on a `w` by `h` canvas: the runs of pixel rows with ink.
-    fn lines_per_half(slide: &Slide, (w, h): (i32, i32), chrome: Chrome) -> [usize; 2] {
+    /// The lines of text each half of the slide shows, as `chrome` draws it
+    /// on a `w` by `h` canvas: the runs of pixel rows with ink, each its top
+    /// and foot in model units down the slide.
+    fn lines_per_half(slide: &Slide, (w, h): (i32, i32), chrome: Chrome) -> [Vec<(f64, f64)>; 2] {
         let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
         {
             let cr = cairo::Context::new(&surface).unwrap();
@@ -2238,9 +2239,19 @@ mod font_tests {
         // Clear of the frame's own edge, and of the editor's badge.
         let half = |from: f64, to: f64| {
             let xs = (fx + from * fw) as usize..(fx + to * fw) as usize;
-            let inked: Vec<bool> =
-                ((fy + 0.05 * fh) as usize..(fy + 0.98 * fh) as usize).map(|y| xs.clone().any(|x| data[y * stride + x * 4 + 1] < 128)).collect();
-            inked.windows(2).filter(|w| !w[0] && w[1]).count()
+            let (mut lines, mut top) = (Vec::new(), None);
+            for y in (fy + 2.0) as usize..(fy + fh - 2.0) as usize {
+                let at = (y as f64 - fy) / fh * 540.0;
+                match (xs.clone().any(|x| data[y * stride + x * 4 + 1] < 128), top) {
+                    (true, None) => top = Some(at),
+                    (false, Some(t)) => {
+                        lines.push((t, at));
+                        top = None;
+                    }
+                    _ => {}
+                }
+            }
+            lines
         };
         [half(0.05, 0.45), half(0.5, 0.85)]
     }
@@ -2252,11 +2263,12 @@ mod font_tests {
     #[test]
     fn columns_break_alike_in_the_editor_and_on_the_decks_own_page() {
         use decks_core::engine::{text_body::FileTextFactor, Columns, Insets, TextBody};
-        let text = vec!["H"; 14].join("\n");
-        // 18 pt lines stand 28.8 units apart; the 4:3 file's box holds ten,
-        // and the model's, three quarters as tall, seven.
+        const LINE: f64 = 28.8; // 18 pt type, 1.2 to the line
+        let text = vec!["H"; 13].join("\n");
+        // The 4:3 file's box holds ten lines, and the model's, three
+        // quarters as tall, seven, with room for ten over its foot inset.
         let body = |autofit| TextBody {
-            insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+            insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 2.5 * LINE }),
             columns: Some(Columns { count: 2, gap: 0.0 }),
             text_factor: FileTextFactor { type_size: None, stretch: Some(1333) },
             autofit,
@@ -2264,7 +2276,7 @@ mod font_tests {
         };
         for autofit in [None, Some(decks_core::engine::Autofit { font_scale: 1.0, line_reduction: 0.0 })] {
             let boxed = SlideObject::TextBox {
-                x: 96.0, y: 54.0, w: 768.0, h: 7.6 * 28.8,
+                x: 96.0, y: 54.0, w: 768.0, h: (7.55 + 2.5) * LINE,
                 runs: vec![decks_core::engine::Run::plain(&text)],
                 text: text.clone(),
                 body: body(autofit),
@@ -2277,7 +2289,48 @@ mod font_tests {
                 ("a 16:9 export", (960, 540), Chrome::Export),
                 ("the deck's own page", (960, 720), Chrome::Export),
             ] {
-                assert_eq!(lines_per_half(&slide, size, chrome), [10, 4], "{what}, autofit {autofit:?}");
+                assert_eq!(lines_per_half(&slide, size, chrome).map(|l| l.len()), [10, 3], "{what}, autofit {autofit:?}");
+            }
+        }
+    }
+
+    /// A 4:3 slide's body box in two columns shows every line inside itself,
+    /// wherever its text is anchored. Broken as in the file, 16 to a column,
+    /// the text ran a third past the model's box: the slide's foot cut two
+    /// lines off, and anchored to the box's foot it stood over the title
+    /// (#1407). On the deck's own page the file's breaks fit.
+    #[test]
+    fn a_four_three_slides_columns_stay_on_the_slide() {
+        use decks_core::engine::{text_body::FileTextFactor, Anchor, Autofit, Columns, TextBody};
+        // Off 457200, 1600200, ext 8229600 x 4525963, on 9144000 x 6858000.
+        let (y, h) = (126.0, 356.375);
+        for (items, on_page) in [(20, [16, 4]), (24, [16, 8])] {
+            let text = vec!["H"; items].join("\n");
+            for anchor in [Anchor::Top, Anchor::Middle, Anchor::Bottom] {
+                for autofit in [None, Some(Autofit { font_scale: 1.0, line_reduction: 0.0 })] {
+                    let boxed = SlideObject::TextBox {
+                        x: 48.0, y, w: 864.0, h,
+                        runs: vec![decks_core::engine::Run::plain(&text)],
+                        text: text.clone(),
+                        body: TextBody {
+                            anchor,
+                            columns: Some(Columns { count: 2, gap: 0.0 }),
+                            text_factor: FileTextFactor { type_size: None, stretch: Some(1333) },
+                            autofit,
+                            ..Default::default()
+                        },
+                        rotation: 0.0,
+                    };
+                    let slide = Slide { objects: vec![boxed], ..slide(None) };
+                    for (what, size, chrome) in [("a show", (960, 540), Chrome::Show), ("the editor", (1200, 675), Chrome::Editor)] {
+                        let lines = lines_per_half(&slide, size, chrome);
+                        let what = format!("{items} items in {what}, {anchor:?}, autofit {autofit:?}: {lines:?}");
+                        assert_eq!(lines.each_ref().map(|l| l.len()), [12, items - 12], "{what}");
+                        assert!(lines.iter().flatten().all(|(top, foot)| *top >= y && *foot <= y + h), "{what}");
+                    }
+                    let page = lines_per_half(&slide, (960, 720), Chrome::Export).map(|l| l.len());
+                    assert_eq!(page, on_page, "{items} items on the deck's own page, {anchor:?}, autofit {autofit:?}");
+                }
             }
         }
     }
