@@ -239,9 +239,10 @@ def main(argv=None):
     ap.add_argument("--app", action="append", help="app to measure (repeatable); default: every app in OUT")
     ap.add_argument("--tier", default="A")
     ap.add_argument("--tol", type=int, default=64)
-    ap.add_argument("--ref", default="lo", choices=("lo", "office"),
-                    help="reference pages to score against: LibreOffice's (lo-N.png) or a publisher "
-                         "Office PDF's (office-N.png, from office_render.py)")
+    ap.add_argument("--ref", default="lo", choices=("lo", "office", "craft"),
+                    help="reference pages to score against: LibreOffice's (lo-N.png), a publisher "
+                         "Office PDF's (office-N.png, from office_render.py) or the Craft engines' "
+                         "(craft-N.png, from craft_render.py)")
     ap.add_argument("--overlay", action="store_true")
     ap.add_argument("--scoreboard", metavar="FILE", help="write the ranked Markdown scoreboard here")
     ap.add_argument("--title", default="Pixel scoreboard")
