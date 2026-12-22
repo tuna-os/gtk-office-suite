@@ -1,0 +1,1 @@
+- The render lab no longer squeezes a Tables capture onto a printed page that holds a row or two less. When the words on both sides show the page at exactly our size, the extra rows are cut off, even when they are under 5% of the page. The browser captures of the US Letter and ODS header fixtures now score green, where they were amber.

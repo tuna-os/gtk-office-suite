@@ -128,6 +128,14 @@ PAGE_WINDOW_OVERFLOW = 1.15
 # 11% too big (tables/wide-unheaded-deep-sea-stock, #2657). An unsure
 # pairing (k far from 1) still needs the larger overflow.
 PAGE_WINDOW_OVERFLOW_SAME_SIZE = 1.05
+# Where the words put the page at exactly our size (within
+# PAGE_WINDOW_EXACT_SCALE), a row more than it holds is cut whatever share of
+# the page that is: two rows past a 42-row page are 4.9%, and scored whole
+# they were squeezed onto it, every line drifting (paginated-letter and
+# paginated-ods-header-margin B, #3244). Rows are 20 px by default, 16 px or
+# so in small print.
+PAGE_WINDOW_EXACT_SCALE = 0.01
+PAGE_WINDOW_ROW_PX = 16
 # Words both sides read once each, needed to place the page in ours.
 PAGE_WINDOW_MIN_PAIRS = 4
 PAGE_ROWS_SKEW = 1.15
@@ -287,7 +295,8 @@ def window_to_page(ref, ours, scale):
     (fit to page, a print scale) and need not start at A1. So the page is
     found in our capture from the words both read (page_in_capture), and
     `scale` becomes the size ratio those words give. Only when our capture
-    holds clearly more than that region (PAGE_WINDOW_OVERFLOW); otherwise,
+    holds clearly more than that region (PAGE_WINDOW_OVERFLOW, or a row
+    more at exactly our size, PAGE_WINDOW_ROW_PX); otherwise,
     or when too few words pair, the capture is scored whole, as before."""
     found = page_in_capture(ref, ours)
     if not found:
@@ -299,7 +308,8 @@ def window_to_page(ref, ours, scale):
     if right - left < 16 or bottom - top < 16:
         return ref, ours, scale
     overflow = PAGE_WINDOW_OVERFLOW_SAME_SIZE if abs(k - 1.0) <= GREEN_SCALE else PAGE_WINDOW_OVERFLOW
-    if ours.width <= (right - left) * overflow and ours.height <= (bottom - top) * overflow:
+    extra_row = abs(k - 1.0) <= PAGE_WINDOW_EXACT_SCALE and ours.height - (bottom - top) >= PAGE_WINDOW_ROW_PX
+    if not extra_row and ours.width <= (right - left) * overflow and ours.height <= (bottom - top) * overflow:
         return ref, ours, scale
     # Where the page runs past our capture (a capture cut at the screen's
     # height, a page holding more rows), the window keeps the page's size

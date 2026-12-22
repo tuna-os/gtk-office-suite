@@ -80,6 +80,29 @@ def test_a_slightly_larger_capture_is_whole_when_the_pairing_disagrees(monkeypat
     assert same is ours and scale == 1.1
 
 
+def test_two_rows_past_a_page_drawn_at_our_size_are_cut(monkeypatch):
+    """44 rows on screen, 42 on the page, the words placing it at exactly
+    our size: 5% is not reached, but the two rows were squeezed onto the
+    page and every line drifted (tables/paginated-letter B: SSIM 0.69,
+    #3244)."""
+    compare = _compare()
+    ref = Image.new("RGB", (324, 839), "white")
+    ours = Image.new("RGB", (326, 880), "white")
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (1.0, 1.75, 325.0, 840.75, 1.0))
+    _, cut, scale = compare.window_to_page(ref, ours, 1.027)
+    assert cut.size == (324, 839)
+    assert scale == pytest.approx(1.0)
+
+
+def test_less_than_a_row_past_the_page_is_scored_whole(monkeypatch):
+    compare = _compare()
+    ref = Image.new("RGB", (324, 839), "white")
+    ours = Image.new("RGB", (326, 850), "white")
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (1.0, 1.0, 325.0, 840.0, 1.0))
+    _, same, scale = compare.window_to_page(ref, ours, 1.01)
+    assert same is ours and scale == 1.01
+
+
 def test_without_paired_words_the_capture_is_scored_whole(monkeypatch):
     compare = _compare()
     ref = Image.new("RGB", (100, 100), "white")
