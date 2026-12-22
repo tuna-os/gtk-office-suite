@@ -1,16 +1,19 @@
-use std::{cell::RefCell, collections::HashSet};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashSet},
+};
 
 use futures_util::StreamExt;
 use gettextrs::gettext;
 use gtk::{
-    glib,
+    gio, glib,
     glib::{clone, closure_local},
     prelude::*,
     subclass::prelude::*,
 };
 use matrix_sdk::{
     Result as MatrixResult, RoomDisplayName, RoomMemberships, RoomState,
-    deserialized_responses::{AmbiguityChange, RawSyncOrStrippedState},
+    deserialized_responses::{AmbiguityChange, RawAnySyncOrStrippedState, RawSyncOrStrippedState},
     event_handler::EventHandlerDropGuard,
     room::Room as MatrixRoom,
     send_queue::RoomSendQueueUpdate,
@@ -22,12 +25,16 @@ use ruma::{
         client::receipt::create_receipt::v3::ReceiptType as ApiReceiptType,
         error::{ErrorKind, LimitExceededErrorData, RetryAfter},
     },
-    events::room::{
-        guest_access::GuestAccess,
-        history_visibility::HistoryVisibility,
-        member::{MembershipState, RoomMemberEventContent, SyncRoomMemberEvent},
+    events::{
+        AnySyncStateEvent, StateEventType,
+        room::{
+            guest_access::GuestAccess,
+            history_visibility::HistoryVisibility,
+            member::{MembershipState, RoomMemberEventContent, SyncRoomMemberEvent},
+        },
     },
     room_version_rules::RoomVersionRules,
+    serde::Raw,
 };
 use serde::Deserialize;
 use tokio_stream::wrappers::BroadcastStream;
@@ -44,8 +51,6 @@ mod moderation;
 mod permissions;
 mod timeline;
 mod typing_list;
-// TODO: Remove the cfg(test) gate when the room widget panel calls the parser.
-#[cfg(test)]
 mod widgets;
 
 pub(crate) use self::{
@@ -59,6 +64,7 @@ pub(crate) use self::{
     permissions::*,
     timeline::*,
     typing_list::TypingList,
+    widgets::{OpenedWidget, WIDGET_EVENT_TYPE, Widget, WidgetContext, WidgetWindowAction},
 };
 use super::{
     IdentityVerification, Session, User, notifications::NotificationsRoomSetting,
@@ -162,6 +168,14 @@ mod imp {
         #[property(get)]
         pub(super) members: glib::WeakRef<MemberList>,
         members_drop_guard: OnceCell<EventHandlerDropGuard>,
+        /// The current widgets in this room.
+        #[property(get)]
+        widgets: OnceCell<gio::ListStore>,
+        widget_values: RefCell<BTreeMap<String, widgets::Widget>>,
+        /// The number of widget state events applied, so that a load from the
+        /// store can tell that what it read is outdated.
+        widgets_revision: Cell<u64>,
+        widgets_drop_guard: OnceCell<EventHandlerDropGuard>,
         /// The number of joined members in the room, according to the
         /// homeserver.
         #[property(get)]
@@ -337,7 +351,6 @@ mod imp {
             {
                 member.upcast_ref::<User>().disconnect(handler);
             }
-            self.parent_dispose();
         }
     }
 
@@ -358,10 +371,15 @@ mod imp {
                 .set(matrix_room)
                 .expect("matrix room is uninitialized");
 
+            self.widgets
+                .set(gio::ListStore::new::<glib::BoxedAnyObject>())
+                .expect("widgets model is uninitialized");
+
             self.init_live_timeline();
             self.aliases.init(&obj);
             self.load_predecessor();
             self.watch_members();
+            self.watch_widgets_state();
             self.join_rule.init(&obj);
             self.set_up_typing();
             self.watch_send_queue();
@@ -429,6 +447,131 @@ mod imp {
         /// The room API of the SDK.
         pub(super) fn matrix_room(&self) -> &MatrixRoom {
             self.matrix_room.get().expect("matrix room was initialized")
+        }
+
+        /// Keep the widget model in sync with room state.
+        fn watch_widgets_state(&self) {
+            let matrix_room = self.matrix_room();
+            let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
+            let handle = matrix_room.add_event_handler(move |event: Raw<AnySyncStateEvent>| {
+                let obj_weak = obj_weak.clone();
+                async move {
+                    if event.get_field::<String>("type").ok().flatten().as_deref()
+                        != Some(widgets::WIDGET_EVENT_TYPE)
+                    {
+                        return;
+                    }
+                    let Some(state_key) = event.get_field::<String>("state_key").ok().flatten()
+                    else {
+                        return;
+                    };
+                    let content = event
+                        .get_field::<serde_json::Value>("content")
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+
+                    let ctx = glib::MainContext::default();
+                    ctx.spawn(async move {
+                        spawn!(async move {
+                            if let Some(obj) = obj_weak.upgrade() {
+                                obj.imp().update_widget_state(&state_key, &content);
+                            }
+                        });
+                    });
+                }
+            });
+            let drop_guard = matrix_room.client().event_handler_drop_guard(handle);
+            self.widgets_drop_guard
+                .set(drop_guard)
+                .expect("widget handler is set once");
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    imp.load_widgets().await;
+                }
+            ));
+        }
+
+        /// Load the current widget state from the store.
+        pub(super) async fn load_widgets(&self) {
+            let events = loop {
+                let revision = self.widgets_revision.get();
+                let matrix_room = self.matrix_room().clone();
+                let handle = spawn_tokio!(async move {
+                    matrix_room
+                        .get_state_events(StateEventType::from(widgets::WIDGET_EVENT_TYPE))
+                        .await
+                });
+                let events = match handle.await.expect("task was not aborted") {
+                    Ok(events) => events,
+                    Err(error) => {
+                        error!(room_id = %self.room_id(), "Could not load room widgets: {error}");
+                        return;
+                    }
+                };
+                // An event that arrived in the meantime may be newer than
+                // what was read, so read again rather than undo it.
+                if self.widgets_revision.get() == revision {
+                    break events;
+                }
+            };
+            let events = events
+                .into_iter()
+                .filter_map(|raw| match raw {
+                    RawAnySyncOrStrippedState::Sync(raw) => Some((
+                        raw.get_field::<String>("state_key").ok().flatten()?,
+                        raw.get_field::<serde_json::Value>("content")
+                            .ok()
+                            .flatten()?,
+                    )),
+                    RawAnySyncOrStrippedState::Stripped(_) => None,
+                })
+                .collect::<Vec<_>>();
+            let widgets = widgets::widgets_from_state(
+                events
+                    .iter()
+                    .map(|(state_key, content)| (state_key.as_str(), content)),
+            );
+            self.set_widgets(widgets);
+        }
+
+        /// Apply a state event to the live widget model.
+        fn update_widget_state(&self, state_key: &str, content: &serde_json::Value) {
+            self.widgets_revision
+                .set(self.widgets_revision.get().wrapping_add(1));
+            let changed = widgets::apply_widget_state_event(
+                &mut self.widget_values.borrow_mut(),
+                state_key,
+                content,
+            );
+            if changed {
+                self.update_widgets_model();
+            }
+        }
+
+        /// Replace the current widgets after loading room state.
+        fn set_widgets(&self, widgets: BTreeMap<String, widgets::Widget>) {
+            if *self.widget_values.borrow() == widgets {
+                return;
+            }
+            self.widget_values.replace(widgets);
+            self.update_widgets_model();
+        }
+
+        /// Publish the current widgets through the room's list model.
+        fn update_widgets_model(&self) {
+            let model = self.widgets.get().expect("widgets model is initialized");
+            let objects = self
+                .widget_values
+                .borrow()
+                .values()
+                .cloned()
+                .map(glib::BoxedAnyObject::new)
+                .collect::<Vec<_>>();
+            model.splice(0, model.n_items(), &objects);
         }
 
         /// Set the current session
@@ -1283,8 +1426,8 @@ mod imp {
             let member = self.direct_member.borrow();
             let member = member.as_ref().map(|member| DirectMemberBotInfo {
                 is_known_bridge: bridges.bridge(member.user_id()).is_some(),
-                is_bridge_sender: self.is_bridge_sender(member.user_id()),
-                is_own_server: self.is_own_server(member.user_id()),
+                is_profile_trusted: self.is_bridge_sender(member.user_id())
+                    || self.is_own_server(member.user_id()),
                 has_bot_profile_flag: member.upcast_ref::<User>().is_bridge_bot(),
             });
             is_bridge_bot_dm(is_management_room, member)
@@ -1683,7 +1826,7 @@ mod imp {
             let had_inbox_done = self.inbox_done_at.get() > 0;
             let unarchive_inbox = previous_category == RoomCategory::LowPriority || had_inbox_done;
             let was_marked_unread = self.is_marked_unread.get();
-            let now_ms = i64::try_from(glib::real_time() / 1000).unwrap_or(i64::MAX);
+            let now_ms = glib::real_time() / 1000;
             let handle = spawn_tokio!(async move {
                 apply_room_category(
                     &matrix_room,
@@ -2251,6 +2394,14 @@ impl Room {
         });
     }
 
+    /// Reload the widgets of this room from the room state.
+    pub(crate) fn reload_widgets(&self) {
+        let obj = self.clone();
+        spawn!(async move {
+            obj.imp().load_widgets().await;
+        });
+    }
+
     /// What the bridged network supports in this room, if this is a bridged
     /// room whose bridge says. `None` means no known limits.
     pub(crate) fn bridge_features(&self) -> Option<mandelbrot_bridges::room::RoomFeatures> {
@@ -2561,21 +2712,19 @@ async fn set_beeper_inbox_state(
 struct DirectMemberBotInfo {
     /// The member is a configured bridge's bot.
     is_known_bridge: bool,
-    /// The member is a user one of the account's bridges speaks as.
-    is_bridge_sender: bool,
+    /// The member's profile can be believed: they are a user one of the
+    /// account's bridges speaks as, or they are on the session user's own
+    /// homeserver.
+    is_profile_trusted: bool,
     /// The member's profile has the `com.beeper.bridge.is_bridge_bot` field.
     has_bot_profile_flag: bool,
-    /// The member is on the session user's own homeserver.
-    is_own_server: bool,
 }
 
 /// Whether a chat is a bridge bot management chat.
 fn is_bridge_bot_dm(is_management_room: bool, member: Option<DirectMemberBotInfo>) -> bool {
     is_management_room
         || member.is_some_and(|member| {
-            member.is_known_bridge
-                || (member.has_bot_profile_flag
-                    && (member.is_bridge_sender || member.is_own_server))
+            member.is_known_bridge || (member.has_bot_profile_flag && member.is_profile_trusted)
         })
 }
 
@@ -2583,40 +2732,33 @@ fn is_bridge_bot_dm(is_management_room: bool, member: Option<DirectMemberBotInfo
 mod bridge_bot_tests {
     use super::*;
 
-    fn member(known: bool, sender: bool, flag: bool, own: bool) -> Option<DirectMemberBotInfo> {
-        Some(DirectMemberBotInfo {
+    fn member(known: bool, trusted: bool, flag: bool) -> DirectMemberBotInfo {
+        DirectMemberBotInfo {
             is_known_bridge: known,
-            is_bridge_sender: sender,
+            is_profile_trusted: trusted,
             has_bot_profile_flag: flag,
-            is_own_server: own,
-        })
+        }
     }
 
     #[test]
-    fn profile_flag_from_bridge_sender_is_a_bot_chat() {
-        assert!(is_bridge_bot_dm(false, member(false, true, true, false)));
+    fn profile_flag_from_trusted_user_is_a_bot_chat() {
+        assert!(is_bridge_bot_dm(false, Some(member(false, true, true))));
     }
 
     #[test]
-    fn profile_flag_on_own_server_is_a_bot_chat() {
-        assert!(is_bridge_bot_dm(false, member(false, false, true, true)));
-    }
-
-    #[test]
-    fn profile_flag_from_remote_non_bridge_user_is_a_person() {
-        assert!(!is_bridge_bot_dm(false, member(false, false, true, false)));
+    fn profile_flag_from_untrusted_user_is_a_person() {
+        assert!(!is_bridge_bot_dm(false, Some(member(false, false, true))));
     }
 
     #[test]
     fn no_flag_is_a_person() {
-        assert!(!is_bridge_bot_dm(false, member(false, true, false, false)));
-        assert!(!is_bridge_bot_dm(false, member(false, false, false, true)));
+        assert!(!is_bridge_bot_dm(false, Some(member(false, true, false))));
         assert!(!is_bridge_bot_dm(false, None));
     }
 
     #[test]
     fn known_bridge_and_management_room_are_bot_chats() {
-        assert!(is_bridge_bot_dm(false, member(true, false, false, false)));
+        assert!(is_bridge_bot_dm(false, Some(member(true, false, false))));
         assert!(is_bridge_bot_dm(true, None));
     }
 }

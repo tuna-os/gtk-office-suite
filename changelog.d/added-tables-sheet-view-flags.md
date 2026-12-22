@@ -1,0 +1,1 @@
+Tables: a sheet that turns off its row/column headings or gridlines (xlsx `showRowColHeaders`/`showGridLines`, ods `HasColumnRowHeaders`/`ShowGrid`) now opens without them, as in Excel and Calc. Contents pages and forms read as pages instead of grids. Gridlines turned off stay off when saved as xlsx.

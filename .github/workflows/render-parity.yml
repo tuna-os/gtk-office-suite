@@ -137,7 +137,8 @@ jobs:
           tags: render-lab
           build-args: BASE=ghcr.io/${{ github.repository }}/gui-test:main
           cache-from: type=gha,scope=render-lab
-          cache-to: type=gha,mode=max,scope=render-lab
+          # The GHA cache can hit its budget and become read-only; a failed cache export must not fail the build.
+          cache-to: type=gha,mode=max,scope=render-lab,ignore-error=true
 
       - name: Cache cargo
         uses: actions/cache@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
@@ -309,11 +310,8 @@ jobs:
           docker run --rm -e APP_ARGS -v "$PWD:/workspace" -w /workspace render-lab bash -c '
             python3 tools/render-lab/fixtures.py render-lab-out/fixtures >/dev/null &&
             python3 tools/render-lab/edit_journeys.py render-lab-out/fixtures --manifest-only &&
-            cp tools/render-lab/baseline.json render-lab-out/baseline.proposed.json &&
             python3 tools/render-lab/compare.py render-lab-out/fixtures render-lab-out $APP_ARGS \
-              --baseline render-lab-out/baseline.proposed.json --update-baseline >/dev/null &&
-            python3 tools/render-lab/compare.py render-lab-out/fixtures render-lab-out $APP_ARGS \
-              --baseline tools/render-lab/baseline.json
+              --baseline tools/render-lab/baseline.json --propose render-lab-out/baseline.proposed.json
             status=$?
             # The pixel scoreboard, worst fixture first, whatever the ratchet said.
             python3 tools/render-lab/pixel_diff.py render-lab-out $APP_ARGS --overlay \
@@ -512,7 +510,7 @@ jobs:
           tags: render-lab
           build-args: BASE=ghcr.io/${{ github.repository }}/gui-test:main
           cache-from: type=gha,scope=render-lab
-          cache-to: type=gha,mode=max,scope=render-lab
+          cache-to: type=gha,mode=max,scope=render-lab,ignore-error=true
 
       - name: Cache cargo
         uses: actions/cache@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
@@ -655,11 +653,9 @@ jobs:
         run: |
           docker run --rm -e APP_ARGS -v "$PWD:/workspace" -w /workspace render-lab bash -c '
             python3 tools/render-lab/fixtures.py render-lab-out/fixtures >/dev/null &&
-            cp tools/render-lab/baseline-export.json render-lab-out/baseline-export.proposed.json &&
             python3 tools/render-lab/export_compare.py render-lab-out/fixtures render-lab-out $APP_ARGS \
-              --baseline render-lab-out/baseline-export.proposed.json --update-baseline >/dev/null &&
-            python3 tools/render-lab/export_compare.py render-lab-out/fixtures render-lab-out $APP_ARGS \
-              --baseline tools/render-lab/baseline-export.json'
+              --baseline tools/render-lab/baseline-export.json \
+              --propose render-lab-out/baseline-export.proposed.json'
 
       - name: Job summary
         if: always()
