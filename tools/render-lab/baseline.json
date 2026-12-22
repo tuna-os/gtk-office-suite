@@ -594,15 +594,15 @@
   },
   "tables/paginated-manual-breaks": {
     "A": "green",
-    "B": "amber"
+    "B": "green"
   },
   "tables/paginated-margins": {
     "A": "green",
     "B": "green"
   },
   "tables/paginated-ods-header-margin": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green"
   },
   "tables/pivot-crosstab": {
     "A": "green",
@@ -618,6 +618,10 @@
     "A": "green",
     "B": "green",
     "C": "red"
+  },
+  "tables/row-height-without-custom-height": {
+    "A": "green",
+    "B": "green"
   },
   "tables/row-pitch-optimal": {
     "A": "green",
@@ -686,10 +690,6 @@
     "A": "green",
     "B": "green",
     "C": "amber"
-  },
-  "tables/row-height-without-custom-height": {
-    "A": "green",
-    "B": "green"
   },
   "tables/worksheet-image": {
     "A": "green",
