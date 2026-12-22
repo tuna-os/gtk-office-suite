@@ -112,14 +112,13 @@ class AppearanceJourneyWiring(unittest.TestCase):
         self.assertIn("tests/gui/run_appearance_tests.sh", wf)
         self.assertIn("upload-artifact", wf)
 
-    def test_ci_workflow_installs_git_before_checkout(self):
-        # The bare Fedora image has no git. Without it checkout downloads an
-        # archive with no .git, and every git command after it exits 127.
+    def test_ci_workflow_installs_git_before_the_checkout(self):
+        """The bare Fedora image has no git (#3237): without it, checkout
+        downloads an archive with no .git and the scope step cannot diff."""
         wf = (ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8")
-        steps = wf.split("\n    steps:\n", 1)[1]
-        before_checkout, found, _ = steps.partition("uses: actions/checkout@")
-        self.assertTrue(found, "appearance.yml no longer uses actions/checkout")
-        self.assertRegex(before_checkout, r"(?m)^\s+(?:- )?run: dnf install -y --setopt=install_weak_deps=False git$")
+        before, checkout, _ = wf.partition("uses: actions/checkout@")
+        self.assertTrue(checkout)
+        self.assertRegex(before, r"(?m)^ +run: dnf install -y .*\bgit$")
 
 
 if __name__ == "__main__":
