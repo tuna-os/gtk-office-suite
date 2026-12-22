@@ -62,7 +62,8 @@ pub(crate) fn target_to_uri(target: &str) -> Result<String, TargetError> {
         return Err(TargetError::NotMatrix(target.to_owned()));
     };
 
-    if !is_local_and_server(rest) {
+    let is_valid = is_local_and_server(rest) || (kind == "roomid" && is_room_hash(rest));
+    if !is_valid {
         return Err(TargetError::NotMatrix(target.to_owned()));
     }
 
@@ -115,8 +116,10 @@ impl ShareRequest {
         let room = room.trim();
         let room = if room.is_empty() {
             None
-        } else if (room.starts_with('!') || room.starts_with('#'))
-            && is_local_and_server(&room[1..])
+        } else if room
+            .strip_prefix(['!', '#'])
+            .is_some_and(is_local_and_server)
+            || room.strip_prefix('!').is_some_and(is_room_hash)
         {
             Some(room.to_owned())
         } else {
@@ -138,9 +141,47 @@ fn is_local_and_server(rest: &str) -> bool {
         && !rest.contains(['/', '?', '#', ' '])
 }
 
+/// Whether `rest` is the room ID of a room since version 12, without its `!`.
+///
+/// It has no server: it is the hash of the event that created the room, a
+/// SHA-256 in URL-safe Base64 without padding.
+fn is_room_hash(rest: &str) -> bool {
+    rest.len() == 43
+        && rest
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ID of a room of version 12.
+    const ROOM_HASH: &str = "!dkGQV3itogGN0IeqV5llnJEf03_WX3PxvfiKKGsU3J0";
+
+    #[test]
+    fn a_room_id_without_a_server_is_accepted() {
+        let uri = target_to_uri(ROOM_HASH).unwrap();
+        assert_eq!(uri, format!("matrix:roomid/{}", &ROOM_HASH[1..]));
+        assert!(matches!(
+            crate::utils::matrix::MatrixIdUri::parse(&uri),
+            Ok(crate::utils::matrix::MatrixIdUri::Room(_))
+        ));
+
+        assert_eq!(
+            ShareRequest::parse("/x/a.pdf", ROOM_HASH)
+                .unwrap()
+                .room
+                .as_deref(),
+            Some(ROOM_HASH)
+        );
+
+        // Only rooms have such an ID, and nothing can be added to it.
+        assert!(target_to_uri(&ROOM_HASH.replace('!', "@")).is_err());
+        assert!(target_to_uri(&ROOM_HASH.replace('!', "#")).is_err());
+        assert!(target_to_uri(&format!("{ROOM_HASH}/x")).is_err());
+        assert!(ShareRequest::parse("/x/a.pdf", &ROOM_HASH.replace('!', "#")).is_err());
+    }
 
     #[test]
     fn a_room_id_becomes_a_roomid_uri() {
