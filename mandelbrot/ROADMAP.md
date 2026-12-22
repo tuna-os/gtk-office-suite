@@ -34,36 +34,36 @@ Matrix get a native desktop experience instead of a web app.
 ## Gap Review (2026-12-22)
 
 A review of the code against what other Matrix clients offer, the GNOME HIG,
-and what the TunaOS desktop can use. The issue numbers are the ones that exist
-already; a dash means that nothing tracks the item yet.
+and what the TunaOS desktop can use. Every item is tracked by the issue in its last
+column.
 
 ### Matrix features that are missing
 
 | Priority | Feature | Notes | Tracking |
 |----------|---------|-------|----------|
-| P1 | Pinned messages | They cannot be seen or changed. The SDK has a pinned-events timeline. | — |
-| P1 | Search in messages | Only room names can be searched. | — |
+| P1 | Pinned messages | They cannot be seen or changed. The SDK has a pinned-events timeline. | #3261 |
+| P1 | Search in messages | Only room names can be searched. | #3262 |
 | P1 | Message previews in the room list | The SDK's `LatestEvents` | #1967 |
-| P1 | Writing captions for images and files | Received ones are shown. Also needed for the caption limits of bridges. | — |
-| P2 | Custom emoji and sticker packs | Received stickers are shown, none can be sent. matrix-sdk 0.21 adds image packs. | — |
+| P1 | Writing captions for images and files | Received ones are shown. Also needed for the caption limits of bridges. | #3263 |
+| P2 | Custom emoji and sticker packs | Received stickers are shown, none can be sent. matrix-sdk 0.21 adds image packs. | #3266 |
 | P2 | Notifications with the app closed | UnifiedPush needs a decision about the gateway. | #1966, #3175 |
 | P2 | Widget API and permissions | Widgets open, but cannot talk to the room. | #3054, #3056, #3057 |
-| P2 | URL previews | They tell the homeserver about links, so off in encrypted rooms. | — |
-| P3 | Presence, live location, jump to date | | — |
-| P3 | The caller sees that a call was declined | Declines are sent and synced (MSC4310), but not shown to the caller. | — |
+| P2 | URL previews | They tell the homeserver about links, so off in encrypted rooms. | #3267 |
+| P3 | Presence, live location, jump to date | | #3272, #3273, #3271 |
+| P3 | The caller sees that a call was declined | Declines are sent and synced (MSC4310), but not shown to the caller. | #3270 |
 
 ### Desktop and HIG
 
 | Priority | Item | Notes | Tracking |
 |----------|------|-------|----------|
-| P1 | Reply from a notification | Needs the notification portal v2 here, and an inline reply in the TunaOS desktop's notifications. | — |
-| P2 | Spell checking in the composer | libspelling, as GNOME Text Editor does | — |
-| P2 | Media keys for voice messages and audio | MPRIS | — |
+| P1 | Reply from a notification | Needs the notification portal v2 here, and tuna-os/tuna-desktop#1981. | #3264 |
+| P2 | Spell checking in the composer | libspelling, as GNOME Text Editor does | #3268 |
+| P2 | Media keys for voice messages and audio | MPRIS | #3269 |
 | P2 | First-run welcome and toasts shared with the suite | | #2848 |
 
 ### Dependencies
 
 | Priority | Item | Notes | Tracking |
 |----------|------|-------|----------|
-| P1 | matrix-sdk 0.21 | Fixes duplicate messages after a slow sync. It has to move together with `collab/` (`tests/test_matrix_sdk_pin.py`). | — |
-| P3 | LiveKit 0.15 | We are on 0.13. | — |
+| P1 | matrix-sdk 0.21 | Fixes duplicate messages after a slow sync. It has to move together with `collab/` (`tests/test_matrix_sdk_pin.py`). | #3265 |
+| P3 | LiveKit 0.15 | We are on 0.13. | #3274 |
