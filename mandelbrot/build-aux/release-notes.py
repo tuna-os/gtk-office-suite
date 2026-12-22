@@ -29,14 +29,25 @@ NOTES = textwrap.dedent(
 
     ## Install
 
-    Mandelbrot is not on FlatPark yet; its listing there is planned. TunaOS no longer uses its
-    old `tuna-os` Flatpak remote. Build the Flatpak from this tag with flatpak-builder (see the
-    README); it needs the GNOME runtime from Flathub.
+    Mandelbrot is not on FlatPark yet; its listing there is planned. Until then, download the
+    `.flatpak` file for your architecture from this release and install it. It needs the GNOME
+    runtime from [Flathub](https://flathub.org/setup).
+
+    ```sh
+    flatpak install --user ./org.tunaos.mandelbrot-$(uname -m).flatpak
+    ```
+
+    **Installed from the old `tuna-os` Flatpak remote?** That remote no longer gets updates, so
+    `flatpak update` does not bring this release. Remove that install first with
+    `flatpak uninstall org.tunaos.mandelbrot` (your data in `~/.var/app/org.tunaos.mandelbrot`
+    stays), then install the file above.
+
+    An install from the file does not update itself.
 
     ## OCI images
 
-    This release has no downloadable files. The Flatpak is published as OCI images; each digest
-    identifies the exact image built from this tag.
+    The Flatpak is also published as OCI images; each digest identifies the exact image built
+    from this tag.
 
     | Architecture | Tag | Pinned by digest |
     | --- | --- | --- |

@@ -239,6 +239,24 @@ def junit_skips(text: str) -> list:
     return out
 
 
+def test_failures(text: str) -> tuple:
+    """(tests in a JUnit report, one line per test that failed in it).
+
+    Not what this report judges: the test run already failed the job. But
+    this step also runs after a red one, and the check on a pull request
+    shows only the end of the log, long after the runner named the test.
+    """
+    cases = list(ET.fromstring(text).iter("testcase"))
+    lines = []
+    for case in cases:
+        for child in case:
+            if child.tag.lower() in ("failure", "error"):
+                # nextest's `message` stops at the panic's location; its text has the rest.
+                message = " ".join((child.text or child.get("message") or "").split())[:400]
+                lines.append(f"{case.get('classname') or ''} {case.get('name') or ''} - {message}")
+    return len(cases), lines
+
+
 def collect(listing: dict, roots: list, junits: list) -> tuple:
     """Build the skip report and the list of problems with it.
 
@@ -338,7 +356,7 @@ def main(argv=None) -> int:
     parser.add_argument("--nextest-list", required=True, metavar="FILE",
                         help="`cargo nextest list --run-ignored all --message-format json` output")
     parser.add_argument("--junit", action="append", default=[], metavar="FILE",
-                        help="JUnit report contributing runtime skips (repeatable)")
+                        help="JUnit report contributing runtime skips; its failed tests are named (repeatable)")
     parser.add_argument("--root", action="append", default=[], metavar="DIR",
                         help="directory to scan for #[ignore] (default: the repository root)")
     parser.add_argument("--out", help="write the skip report here as JSON")
@@ -365,6 +383,14 @@ def main(argv=None) -> int:
             json.dump(report, handle, indent=2, sort_keys=True)
             handle.write("\n")
         print(f"report written to {args.out}")
+
+    for path in args.junit:
+        with open(path, encoding="utf-8") as handle:
+            total, failures = test_failures(handle.read())
+        for failure in failures:
+            print(f"FAILED TEST: {failure}")
+        if not failures:
+            print(f"no failed test among the {total} in {path}")
 
     if errors:
         print(f"\n{len(errors)} unexplained skip(s):", file=sys.stderr)
