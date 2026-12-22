@@ -696,6 +696,23 @@ fn contextual_styles(path: &str) -> std::collections::HashSet<String> {
 /// (#1206). Real documents nest a few dozen elements deep.
 pub const MAX_XML_DEPTH: usize = 256;
 
+/// The widest grid a table read from a .docx has, in columns: Word's own
+/// limit for a table.
+const MAX_GRID_COLUMNS: u32 = 63;
+
+/// The grid columns the cell at grid column `col` spans, from what its
+/// `w:gridSpan` states: at least one, and no further than the grid's last
+/// column.
+///
+/// The number is the file's, and each column a merged cell covers keeps a
+/// paragraph, so one cell that states a span of a million made a million
+/// paragraphs: a 1,212-byte file took 1 GB to read, and a larger number
+/// ended the process. Every reader of a row's columns takes the span from
+/// here, so they place a cell at the same column.
+fn grid_span(stated: Option<u32>, col: u32) -> u32 {
+    stated.unwrap_or(1).clamp(1, MAX_GRID_COLUMNS.saturating_sub(col).max(1))
+}
+
 /// The stack a docx is read on: room for [`MAX_XML_DEPTH`] levels of the
 /// deepest recursion with a wide margin. Only the pages used are committed.
 const READ_STACK_BYTES: usize = 64 << 20;
@@ -1312,7 +1329,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
             for ci in 0..row.cell_count() {
                 let Some(cell) = row.cell(ci) else { continue };
                 let col = grid_col;
-                let width = cell.grid_span().unwrap_or(1).max(1);
+                let width = grid_span(cell.grid_span(), col);
                 grid_col += width;
                 match cell.v_merge() {
                     Some(rdocx::VMerge::Continue) => {
@@ -1660,7 +1677,7 @@ fn cell_fills(table: &rdocx::TableRef<'_>) -> Option<Vec<crate::model::CellFill>
         for ci in 0..row.cell_count() {
             let Some(cell) = row.cell(ci) else { continue };
             let at = col;
-            col += cell.grid_span().unwrap_or(1).max(1);
+            col += grid_span(cell.grid_span(), at);
             let Some(fill) = cell.shading_fill().map(str::to_string) else { continue };
             let color = fill.trim_start_matches('#').to_uppercase();
             if color.len() == 6 && color.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -1680,7 +1697,7 @@ fn cell_valign(table: &rdocx::TableRef<'_>) -> Option<Vec<crate::model::CellVAli
         for ci in 0..row.cell_count() {
             let Some(cell) = row.cell(ci) else { continue };
             let at = col;
-            col += cell.grid_span().unwrap_or(1).max(1);
+            col += grid_span(cell.grid_span(), at);
             let align = match cell.vertical_alignment() {
                 Some(rdocx::VerticalAlignment::Center) => crate::model::VAlign::Center,
                 Some(rdocx::VerticalAlignment::Bottom) => crate::model::VAlign::Bottom,
@@ -1710,7 +1727,7 @@ fn cell_open_edges(table: &rdocx::TableRef<'_>) -> Option<Vec<crate::model::Cell
         for ci in 0..row.cell_count() {
             let Some(cell) = row.cell(ci) else { continue };
             let at = col;
-            col += cell.grid_span().unwrap_or(1).max(1);
+            col += grid_span(cell.grid_span(), at);
             let own = cell.has_borders();
             let open = |e: C| match cell.border(e) {
                 Some(b) => matches!(b.style(), "none" | "nil"),
@@ -1780,7 +1797,7 @@ fn column_widths(table: &rdocx::TableRef<'_>) -> Option<Vec<f64>> {
     let grid: Vec<f64> = table.grid_widths().iter().map(|w| w.to_pt()).collect();
     let spanned = (0..table.row_count())
         .filter_map(|r| table.row(r))
-        .map(|row| (0..row.cell_count()).filter_map(|c| row.cell(c)).map(|c| c.grid_span().unwrap_or(1).max(1) as usize).sum::<usize>())
+        .map(|row| (0..row.cell_count()).filter_map(|c| row.cell(c)).fold(0u32, |col, c| col + grid_span(c.grid_span(), col)) as usize)
         .max()
         .unwrap_or(0);
     if grid.len() == spanned && grid.iter().all(|x| *x > 0.0) {
@@ -4352,6 +4369,44 @@ mod tests {
         };
         assert_eq!(widths(&[567, 3000, 2500], "grid.docx"), Some(vec![28.35, 150.0, 125.0]));
         assert_eq!(widths(&[6000], "short.docx"), Some(vec![300.0]), "a grid of the wrong count gives way to the first row");
+    }
+
+    /// A span is at least one column and ends at the grid's last column,
+    /// whatever the file states and wherever the cell stands.
+    #[test]
+    fn a_cells_span_ends_at_the_grids_last_column() {
+        use super::{grid_span, MAX_GRID_COLUMNS};
+        assert_eq!(MAX_GRID_COLUMNS, 63, "Word's limit; the numbers below are for it");
+        assert_eq!(grid_span(None, 0), 1);
+        assert_eq!(grid_span(Some(0), 5), 1);
+        assert_eq!(grid_span(Some(3), 2), 3, "a span inside the grid is the file's");
+        assert_eq!(grid_span(Some(63), 0), 63, "one cell across the whole grid");
+        assert_eq!(grid_span(Some(10), 60), 3, "cut at the last column");
+        assert_eq!(grid_span(Some(u32::MAX), 0), 63);
+        assert_eq!(grid_span(Some(10), 63), 1, "a cell past the grid takes one column");
+        assert_eq!(grid_span(Some(u32::MAX), u32::MAX - 1), 1, "and adds to its column without overflow");
+    }
+
+    /// One cell that states a span of 100,000 columns is a cell across the
+    /// grid: it covers 62 columns, not 99,999, and the cell after it stands
+    /// at the next column. Each covered column keeps a paragraph, so the
+    /// file's number was the number of paragraphs read.
+    #[test]
+    fn a_span_wider_than_any_grid_does_not_set_how_much_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"2000\"/></w:tblGrid><w:tr>\
+             <w:tc><w:tcPr><w:gridSpan w:val=\"100000\"/></w:tcPr>{}</w:tc><w:tc>{}</w:tc></w:tr></w:tbl>{}",
+            para("wide"),
+            para("next"),
+            para("after")
+        );
+        let doc = super::read(docx_with_body(dir.path(), &body, "span.docx").to_str().unwrap()).unwrap();
+        let column = |text: &str| doc.paragraphs.iter().find(|p| p.runs.iter().any(|r| r.text == text)).and_then(|p| p.style.table_cell).map(|c| c.col);
+        assert_eq!(doc.paragraphs.iter().filter(|p| p.style.table_cell.is_some()).count(), 64, "the cell, the 62 columns it covers, and the next cell");
+        assert_eq!(column("wide"), Some(0));
+        assert_eq!(column("next"), Some(63));
+        assert_eq!(doc.table_spans.get(&0).map(Vec::as_slice), Some(&[crate::model::CellSpan { row: 0, col: 0, rows: 1, cols: 63 }][..]));
     }
 
     /// A table nested in a cell keeps its text, in its outer cell, in
