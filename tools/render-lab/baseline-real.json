@@ -383,8 +383,8 @@
     "C": "amber"
   },
   "tables/real-menb-young-adults-coverage-data-by-icb-commissio": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-mining-remediation-authority-annual-report-and-a": {
@@ -407,8 +407,8 @@
     "C": "green"
   },
   "tables/real-planning-inspectorate-management-information-app": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-record-of-non-lethal-actions-template": {
@@ -422,7 +422,7 @@
     "C": "green"
   },
   "tables/real-schedule-of-musts-2026": {
-    "A": "amber",
+    "A": "green",
     "B": "amber",
     "C": "amber"
   },
