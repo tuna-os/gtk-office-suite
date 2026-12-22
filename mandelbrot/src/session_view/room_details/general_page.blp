@@ -223,6 +223,19 @@ template $RoomDetailsGeneralPage: Adw.PreferencesPage {
     }
   }
 
+  Adw.PreferencesGroup widgets_group {
+    title: _("Widgets");
+    visible: false;
+
+    Gtk.ListBox widgets_list {
+      selection-mode: none;
+
+      styles [
+        "boxed-list",
+      ]
+    }
+  }
+
   Adw.PreferencesGroup members_row_group {
     $ButtonCountRow members_row {
       icon-name: "users-symbolic";
