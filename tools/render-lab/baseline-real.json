@@ -60,12 +60,12 @@
     "C": "amber"
   },
   "decks/real-2025-01-24-presentation-overview-of-ethical-revi": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
   "decks/real-2025-02-03-dashboard-overpayment-project-2018": {
-    "A": "amber",
+    "A": "red",
     "B": "amber",
     "C": "amber"
   },
@@ -100,12 +100,12 @@
     "C": "green"
   },
   "decks/real-2025-11-13-presentation-hrc-dayforce-hr-to-pay-m": {
-    "A": "green",
+    "A": "amber",
     "B": "green",
     "C": "amber"
   },
   "decks/real-2026-01-15-presentation-pmc-vanguard-organizatio": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -323,8 +323,8 @@
     "B": "amber"
   },
   "tables/real-bics-sectoral-consumption-estimates": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-competition-in-uk-electricity-markets-2025-data": {
@@ -333,8 +333,8 @@
     "C": "amber"
   },
   "tables/real-dpas-return-2025-to-2026-data-template-for-refer": {
-    "A": "green",
-    "B": "green",
+    "A": "amber",
+    "B": "amber",
     "C": "amber"
   },
   "tables/real-draft-schedule-4-complaint-log": {
@@ -378,8 +378,8 @@
     "C": "amber"
   },
   "tables/real-june-2026-forecast-evaluation-report-economic-mo": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-menb-young-adults-coverage-data-by-icb-commissio": {
@@ -412,8 +412,8 @@
     "C": "amber"
   },
   "tables/real-record-of-non-lethal-actions-template": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-safeguarding-children-affected-by-a-parent-s-alc": {
@@ -441,7 +441,7 @@
   },
   "tables/real-ukhsa-government-procurement-card-gpc-transactio": {
     "A": "green",
-    "B": "green",
+    "B": "amber",
     "C": "amber"
   }
 }
