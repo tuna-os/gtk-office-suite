@@ -1,0 +1,1 @@
+CI: a draft pull request no longer builds the three Flatpaks or runs the GUI journeys, as drafts already render nothing in the render labs. Mark the PR ready for review, which now starts those runs, or add the `full-ci` label and push. The required check (clippy and nextest on Pipelines-as-Code) still runs on drafts.

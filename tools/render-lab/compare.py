@@ -814,6 +814,9 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--baseline")
     ap.add_argument("--update-baseline", action="store_true")
+    ap.add_argument("--propose", metavar="PATH",
+                    help="also write the baseline this run would lock in (the committed "
+                         "one with this run's verdicts merged in) to PATH")
     # Repeatable: the combine job in render-parity.yml compares only the apps
     # a pull request reaches (`--app letters --app decks`).
     ap.add_argument("--app", action="append")
