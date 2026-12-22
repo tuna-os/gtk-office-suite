@@ -115,7 +115,8 @@ const DEFAULT_INSET: (f64, f64) = (Insets::DRAWINGML.left, Insets::DRAWINGML.top
 
 /// Lay out a styled text box in the canvas rectangle `(x, y, w, h)` and
 /// return the paragraph layouts with their positions, in canvas pixels.
-/// `scale` is canvas pixels per model unit.
+/// `scale` is canvas pixels per model unit. Turned text (`TextBody::vert`)
+/// comes back level: the caller turns it about the box's centre.
 fn place(
     cr: &cairo::Context,
     text: &str,
@@ -138,6 +139,7 @@ fn place_with(
     desc: &pango::FontDescription,
     pitch: Pitch,
 ) -> Vec<Placed> {
+    let rect = body.vert.layout_rect(rect);
     // A `normAutofit` box is measured, not trusted: the file's
     // `fontScale`/`lnSpcReduction` are the last editor's stale cache (see
     // `shrink_font_to_fit`'s note), so the fit is recomputed from full size and
@@ -177,7 +179,10 @@ fn content_box(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64) 
 
 /// The box's insets in canvas pixels: its own, inside the text rectangle
 /// of the shape it is drawn on, as an oval's text wraps inside the oval.
-fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64, f64, f64) {
+/// `(lw, lh)` is the size the text is laid out in, and the insets are that
+/// layout's: turned text meets the box's other sides.
+fn insets(body: &TextBody, (lw, lh): (f64, f64), scale: f64) -> (f64, f64, f64, f64) {
+    let (bw, bh) = if body.vert.is_horz() { (lw, lh) } else { (lh, lw) };
     let (l, t, r, b) = match body.insets {
         Some(i) => (i.left * scale, i.top * scale, i.right * scale, i.bottom * scale),
         None => {
@@ -186,7 +191,7 @@ fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64, f64, 
         }
     };
     let (fl, ft, fr, fb) = body.frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.kind.text_inset(bw, bh));
-    (l + fl, t + ft, r + fr, b + fb)
+    body.vert.layout_insets((l + fl, t + ft, r + fr, b + fb))
 }
 
 /// A single line's height on a slide, in the type's size (see
@@ -835,6 +840,13 @@ pub fn draw_text_body(
     desc: &pango::FontDescription,
     pitch: Pitch,
 ) {
+    let _ = cr.save();
+    if !body.vert.is_horz() {
+        let (cx, cy) = (rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0);
+        cr.translate(cx, cy);
+        cr.rotate(body.vert.degrees().to_radians());
+        cr.translate(-cx, -cy);
+    }
     for p in place_with(cr, (text, runs), body, rect, scale, desc, pitch) {
         if let Some(m) = &p.marker {
             cr.move_to(m.x, p.y + m.dy);
@@ -843,6 +855,7 @@ pub fn draw_text_body(
         cr.move_to(p.x, p.y);
         pangocairo::functions::show_layout(cr, &p.layout);
     }
+    let _ = cr.restore();
 }
 
 /// One laid-out stretch of a box's text: a layout, where it is drawn, and
@@ -856,7 +869,7 @@ struct Stretch {
 }
 
 /// The box's text as the canvas lays it out (DCK-007): one stretch per
-/// paragraph.
+/// paragraph, turned text still level (`TextDirection::to_box`).
 #[allow(clippy::too_many_arguments)]
 fn stretches(
     cr: &cairo::Context,
@@ -933,7 +946,7 @@ pub fn range_rects(
             }
         }
     }
-    out
+    out.into_iter().map(|r| body.vert.to_box(rect, r)).collect()
 }
 
 /// The byte offset of the box's text nearest the canvas point `(px, py)`
@@ -950,6 +963,7 @@ pub fn offset_at(
     (px, py): (f64, f64),
 ) -> usize {
     let all = stretches(cr, text, runs, body, rect, scale, desc);
+    let (px, py) = body.vert.from_box(rect, (px, py));
     // The paragraph under the point, else the last one above it.
     let Some(s) = all
         .iter()
@@ -973,7 +987,7 @@ pub fn offset_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use decks_core::engine::{Anchor, Bullet, ParaStyle, RunStyle};
+    use decks_core::engine::{Anchor, Bullet, ParaStyle, RunStyle, TextDirection};
 
     fn ctx() -> cairo::Context {
         let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 400, 400).unwrap();
@@ -1500,6 +1514,67 @@ mod tests {
         let r = range_rects(&ctx(), text, &runs, &plain, rect, 1.0, &desc(), (0, 5));
         assert_eq!(r.len(), 1, "{r:?}");
         assert!((r[0].0 - (10.0 + DEFAULT_INSET.0)).abs() < 0.5, "{r:?}");
+    }
+
+    /// The CCRM deck's slide-8 banner (#1383): a box 62 by 359 whose text
+    /// is turned (`vert="vert270"`) is laid out along its long side, one
+    /// line where it broke into several at the box's width.
+    #[test]
+    fn turned_text_wraps_at_the_boxs_height() {
+        let text = "Business Capabilities";
+        let big = [Run { text: text.into(), style: RunStyle { font_size_hp: Some(40), ..Default::default() } }];
+        let rect = (0.0, 0.0, 62.0, 359.0);
+        let lines = |vert| place(&ctx(), text, &big, &TextBody { vert, ..Default::default() }, rect, 1.0, &desc())[0].layout.line_count();
+        assert!(lines(TextDirection::Horz) > 1);
+        assert_eq!(lines(TextDirection::Vert), 1);
+        assert_eq!(lines(TextDirection::Vert270), 1);
+    }
+
+    /// Where the ink of `text` lands: its bounding box on a 200 by 400
+    /// surface.
+    fn ink(text: &str, body: &TextBody, rect: (f64, f64, f64, f64)) -> (usize, usize, usize, usize) {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 200, 400).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        draw_text_body(&cr, text, &runs(text), body, rect, 1.0, &desc(), Pitch::Slide);
+        drop(cr);
+        surface.flush();
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        let hits: Vec<(usize, usize)> = (0..400).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|(x, y)| data[y * stride + x * 4 + 3] > 64).collect();
+        let (xs, ys) = (hits.iter().map(|p| p.0), hits.iter().map(|p| p.1));
+        (xs.clone().min().unwrap(), ys.clone().min().unwrap(), xs.max().unwrap(), ys.max().unwrap())
+    }
+
+    /// `vert` reads down from the box's top right corner, `vert270` up from
+    /// its bottom left, each clear of the insets of the sides it meets.
+    #[test]
+    fn turned_text_is_drawn_from_its_own_corner_of_the_box() {
+        let body = |vert| TextBody { vert, insets: Some(Insets { left: 5.0, top: 20.0, right: 10.0, bottom: 40.0 }), ..Default::default() };
+        let rect = (50.0, 50.0, 100.0, 300.0);
+        let (x0, y0, x1, y1) = ink("MMMMMMMM", &body(TextDirection::Vert), rect);
+        assert!(y1 - y0 > 2 * (x1 - x0), "upright: {:?}", (x0, y0, x1, y1));
+        assert!((70..75).contains(&y0) && (130..=140).contains(&x1), "{:?}", (x0, y0, x1, y1));
+        let (x0, y0, x1, y1) = ink("MMMMMMMM", &body(TextDirection::Vert270), rect);
+        assert!(y1 - y0 > 2 * (x1 - x0), "upright: {:?}", (x0, y0, x1, y1));
+        assert!((306..=310).contains(&y1) && (55..65).contains(&x0), "{:?}", (x0, y0, x1, y1));
+    }
+
+    /// The caret and a click follow the text where it is drawn, turned.
+    #[test]
+    fn a_selection_and_a_click_follow_turned_text() {
+        let text = "Alpha Beta\nGamma";
+        let runs = runs(text);
+        let rect = (10.0, 10.0, 60.0, 300.0);
+        for vert in [TextDirection::Vert, TextDirection::Vert270] {
+            let body = TextBody { vert, ..Default::default() };
+            let sel = range_rects(&ctx(), text, &runs, &body, rect, 1.0, &desc(), (6, 10));
+            assert_eq!(sel.len(), 1, "{vert:?}: {sel:?}");
+            let (x, y, w, h) = sel[0];
+            assert!(h > w, "{vert:?}: the word runs along the box: {sel:?}");
+            assert!(x >= 10.0 && x + w <= 70.0 && y >= 10.0 && y + h <= 310.0, "{vert:?}: {sel:?}");
+            let at = offset_at(&ctx(), text, &runs, &body, rect, 1.0, &desc(), (x + w / 2.0, y + h / 2.0));
+            assert!((6..=10).contains(&at), "{vert:?}: {at}");
+        }
     }
 
     /// #1397's figure tiles: two blank paragraphs written at 14pt lead a

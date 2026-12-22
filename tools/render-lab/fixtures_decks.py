@@ -1139,3 +1139,28 @@ def decks(img):
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(5), Inches(2.5), Inches(3), Inches(2))
     sh.rotation = 30
     save(p, "rotation", "A rectangle rotated 30 degrees clockwise")
+
+    # Text turned in its box (`a:bodyPr vert`): slide 8 of the CCRM deck
+    # (#1383) labels its columns with narrow, tall rectangles turned 90
+    # degrees whose text is turned back (vert270), so the two turns cancel
+    # and the title reads level along the banner. Wrapped at the box's 0.64
+    # inch width instead, it broke into pieces and then turned on its side.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for x, y, w, h, turn, vert, anchor, words in (
+            (3.0, 0.2, 0.642, 3.736, 90, "vert270", "ctr", "Business Capabilities"),
+            (8.0, 1.5, 1.2, 4.5, 0, "vert", "t", "Reads downwards"),
+            (10.5, 1.5, 1.2, 4.5, 0, "vert270", "t", "Reads upwards")):
+        sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
+        sh.rotation = turn
+        sh.fill.solid()
+        sh.fill.fore_color.rgb = RGBColor(0x1F, 0x38, 0x64)
+        sh.line.fill.background()
+        body_pr = sh.text_frame._txBody.bodyPr
+        for key, value in (("vert", vert), ("wrap", "square"), ("anchor", anchor)):
+            body_pr.set(key, value)
+        r = sh.text_frame.paragraphs[0].add_run()
+        r.text = words
+        r.font.size = Pt(20)
+        r.font.bold = True
+    save(p, "vertical-text", "Left: a wide navy banner, its white title level on one line in the middle; centre: a tall box, its line turned 90 degrees clockwise to read down the box's right side; right: a tall box, its line turned 90 degrees anticlockwise to read up the box's left side")

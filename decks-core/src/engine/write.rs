@@ -175,6 +175,9 @@ fn write_body_pr<W: std::io::Write>(writer: &mut Writer<W>, body: &TextBody) -> 
     if body.no_wrap {
         b.push_attribute(("wrap", "none"));
     }
+    if !body.vert.is_horz() {
+        b.push_attribute(("vert", body.vert.to_drawingml()));
+    }
     if let Some(cols) = body.columns {
         b.push_attribute(("numCol", cols.count.to_string().as_str()));
         if cols.gap > 0.0 {

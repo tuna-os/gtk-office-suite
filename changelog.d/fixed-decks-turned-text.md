@@ -1,0 +1,1 @@
+- Decks draws text turned on its side in its box (`vert` and `vert270`), wrapping it along the box's height, as PowerPoint and Impress do, and keeps the setting when a deck is saved as pptx. Narrow banners turned a quarter with their text turned back, as in the CCRM deck, read level on one line where the text broke into pieces and lay on its side.

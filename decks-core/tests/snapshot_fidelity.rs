@@ -1532,6 +1532,7 @@ fn paragraph_styles_survive_a_snapshot() {
         frame: None,
         columns: None,
         no_wrap: true,
+        vert: Default::default(),
         text_factor: Default::default(),
     };
     let deck = deck_of(vec![slide_of(

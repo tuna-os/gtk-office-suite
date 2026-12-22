@@ -1,4 +1,5 @@
-// text_wrap.rs — a box that does not wrap is kept so.
+// text_wrap.rs — a box that does not wrap, or whose text is turned on
+// its side (`a:bodyPr vert`), is kept so.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The children's survey deck labels its chart with text boxes that do not
@@ -6,7 +7,7 @@
 // wrapped them at the box's width, so a label a hair wider than its box
 // broke onto two lines where Impress keeps it on one.
 
-use decks_core::engine::{read_pptx, write_pptx, Deck, SlideObject, TextBody};
+use decks_core::engine::{read_pptx, write_pptx, Deck, SlideObject, TextBody, TextDirection};
 use suite_common_core::document::Run;
 
 fn round_trip(body: TextBody) -> TextBody {
@@ -43,4 +44,11 @@ fn a_box_that_does_not_wrap_survives_a_pptx_save() {
 #[test]
 fn a_box_wraps_unless_it_says_otherwise() {
     assert!(!round_trip(TextBody::default()).no_wrap);
+}
+
+#[test]
+fn a_box_with_turned_text_survives_a_pptx_save() {
+    for vert in [TextDirection::Horz, TextDirection::Vert, TextDirection::Vert270] {
+        assert_eq!(round_trip(TextBody { vert, ..Default::default() }).vert, vert);
+    }
 }

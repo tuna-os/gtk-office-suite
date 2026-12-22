@@ -248,6 +248,106 @@ impl Anchor {
     }
 }
 
+/// Which way the text runs in its box (`a:bodyPr vert`), inside the box's
+/// own rotation.
+///
+/// Turned text is laid out level in a box as wide as this one is tall
+/// (`layout_rect`), and that box is then turned about the shared centre.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum TextDirection {
+    /// Level, left to right.
+    #[default]
+    Horz,
+    /// Turned 90 degrees clockwise: lines read down the box, the first one
+    /// at its right edge.
+    Vert,
+    /// Turned 270 degrees clockwise: lines read up the box, the first one
+    /// at its left edge.
+    Vert270,
+}
+
+impl TextDirection {
+    /// `ST_TextVerticalType`. The East Asian, Mongolian and stacked kinds
+    /// read down the box too, so they are drawn as `vert`, without their
+    /// upright glyphs or left-to-right columns. LibreOffice draws Latin
+    /// text in `eaVert` just so; it stacks `wordArtVert`'s letters and
+    /// draws `mongolianVert` and `wordArtVertRtl` level. The last is `Horz`
+    /// here too.
+    pub fn from_drawingml(v: &str) -> Option<Self> {
+        Some(match v {
+            "horz" | "wordArtVertRtl" => TextDirection::Horz,
+            "vert" | "eaVert" | "mongolianVert" | "wordArtVert" => TextDirection::Vert,
+            "vert270" => TextDirection::Vert270,
+            _ => return None,
+        })
+    }
+
+    pub fn to_drawingml(self) -> &'static str {
+        match self {
+            TextDirection::Horz => "horz",
+            TextDirection::Vert => "vert",
+            TextDirection::Vert270 => "vert270",
+        }
+    }
+
+    pub fn is_horz(&self) -> bool {
+        *self == TextDirection::Horz
+    }
+
+    /// How far the laid-out text is turned about the box's centre, in
+    /// degrees clockwise.
+    pub fn degrees(self) -> f64 {
+        match self {
+            TextDirection::Horz => 0.0,
+            TextDirection::Vert => 90.0,
+            TextDirection::Vert270 => 270.0,
+        }
+    }
+
+    /// The rectangle the text is laid out in, before it is turned: the box
+    /// `(x, y, w, h)` with its sides swapped about its centre.
+    pub fn layout_rect(self, (x, y, w, h): (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+        if self.is_horz() {
+            return (x, y, w, h);
+        }
+        (x + (w - h) / 2.0, y + (h - w) / 2.0, h, w)
+    }
+
+    /// The box's insets `(left, top, right, bottom)` as the laid-out text
+    /// meets them. They stay with the box, not the text: LibreOffice starts
+    /// a `vert` line below the box's top inset.
+    pub fn layout_insets(self, (l, t, r, b): (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+        match self {
+            TextDirection::Horz => (l, t, r, b),
+            TextDirection::Vert => (t, r, b, l),
+            TextDirection::Vert270 => (b, l, t, r),
+        }
+    }
+
+    /// Where a rectangle of the laid-out text is once it is turned about
+    /// the centre of `rect`, the box.
+    pub fn to_box(self, rect: (f64, f64, f64, f64), (x, y, w, h): (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+        let (cx, cy) = (rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0);
+        match self {
+            TextDirection::Horz => (x, y, w, h),
+            TextDirection::Vert => (cx - (y + h - cy), cy + (x - cx), h, w),
+            TextDirection::Vert270 => (cx + (y - cy), cy - (x + w - cx), h, w),
+        }
+    }
+
+    /// The point of the laid-out text drawn at the box's point `(x, y)`:
+    /// the inverse of `to_box`.
+    pub fn from_box(self, rect: (f64, f64, f64, f64), (x, y): (f64, f64)) -> (f64, f64) {
+        let (cx, cy) = (rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0);
+        match self {
+            TextDirection::Horz => (x, y),
+            TextDirection::Vert => (cx + (y - cy), cy - (x - cx)),
+            TextDirection::Vert270 => (cx - (y - cy), cy + (x - cx)),
+        }
+    }
+}
+
 /// Inner margins of a text box, in model units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -477,6 +577,9 @@ pub struct TextBody {
     /// out of it on the side its alignment leaves open.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_wrap: bool,
+    /// `a:bodyPr vert`: the text turned on its side in the box.
+    #[serde(default, skip_serializing_if = "TextDirection::is_horz")]
+    pub vert: TextDirection,
 }
 
 /// A text body's columns.
@@ -506,6 +609,7 @@ impl TextBody {
             && self.autofit.is_none()
             && self.columns.is_none()
             && !self.no_wrap
+            && self.vert.is_horz()
             && self.paras.iter().all(|p| *p == ParaStyle::default())
     }
 
@@ -929,6 +1033,7 @@ mod tests {
         assert_eq!(TextBody::default().para(0), ParaStyle::default());
         assert!(TextBody::default().is_plain());
         assert!(!body.is_plain());
+        assert!(!TextBody { vert: TextDirection::Vert, ..Default::default() }.is_plain());
     }
 
     #[test]
@@ -1033,5 +1138,46 @@ mod tests {
         }
         assert_eq!(Spacing::Lines(0.2).resolve(50.0), 10.0);
         assert_eq!(Spacing::Units(7.0).resolve(50.0), 7.0);
+    }
+
+    /// The CCRM deck's banner (#1383): 0.64 by 3.74 inches, its text along
+    /// the long side.
+    #[test]
+    fn turned_text_is_laid_out_along_the_boxs_other_side() {
+        let rect = (100.0, 50.0, 60.0, 360.0);
+        assert_eq!(TextDirection::Horz.layout_rect(rect), rect);
+        for d in [TextDirection::Vert, TextDirection::Vert270] {
+            assert_eq!(d.layout_rect(rect), (-50.0, 200.0, 360.0, 60.0), "the same centre");
+            assert_eq!(d.to_box(rect, d.layout_rect(rect)), rect, "turned, it covers the box");
+        }
+    }
+
+    #[test]
+    fn a_boxs_insets_stay_with_the_box_when_its_text_turns() {
+        let ins = (1.0, 2.0, 3.0, 4.0);
+        assert_eq!(TextDirection::Horz.layout_insets(ins), ins);
+        // Reading down, a line starts at the box's top and the first line
+        // is at its right.
+        assert_eq!(TextDirection::Vert.layout_insets(ins), (2.0, 3.0, 4.0, 1.0));
+        // Reading up, it starts at the bottom, the first line at the left.
+        assert_eq!(TextDirection::Vert270.layout_insets(ins), (4.0, 1.0, 2.0, 3.0));
+    }
+
+    #[test]
+    fn a_turned_texts_start_is_at_the_top_right_or_the_bottom_left() {
+        let rect = (0.0, 0.0, 60.0, 360.0);
+        // A 5 by 10 letter at the start of the laid-out text.
+        let letter = |d: TextDirection| {
+            let (x, y, ..) = d.layout_rect(rect);
+            d.to_box(rect, (x, y, 5.0, 10.0))
+        };
+        assert_eq!(letter(TextDirection::Horz), (0.0, 0.0, 5.0, 10.0));
+        assert_eq!(letter(TextDirection::Vert), (50.0, 0.0, 10.0, 5.0));
+        assert_eq!(letter(TextDirection::Vert270), (0.0, 355.0, 10.0, 5.0));
+        for d in [TextDirection::Horz, TextDirection::Vert, TextDirection::Vert270] {
+            let (x, y, w, h) = d.to_box(rect, (12.0, 34.0, 0.0, 0.0));
+            assert_eq!((w, h), (0.0, 0.0));
+            assert_eq!(d.from_box(rect, (x, y)), (12.0, 34.0), "{d:?}: a point comes back");
+        }
     }
 }

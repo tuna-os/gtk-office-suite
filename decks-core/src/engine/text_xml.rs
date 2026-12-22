@@ -26,7 +26,7 @@
 
 use super::placeholders::{inherited_indices, PhKey};
 use super::shape_xml::{first_color, parse_tree, Node, Theme};
-use super::text_body::{Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaStyle, Spacing, TextBody};
+use super::text_body::{Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaStyle, Spacing, TextBody, TextDirection};
 use super::SlideScale;
 use suite_common_core::document::{RunStyle, VertAlign};
 
@@ -239,6 +239,8 @@ struct BodyProps {
     spc_col: Option<f64>,
     /// `wrap`: `Some(true)` for "none", `Some(false)` for "square".
     no_wrap: Option<bool>,
+    /// `vert`, when it is a direction we know.
+    vert: Option<TextDirection>,
 }
 
 impl BodyProps {
@@ -262,11 +264,15 @@ impl BodyProps {
             num_col: b.attr("numCol").and_then(|v| v.parse::<u8>().ok()).map(|n| n.clamp(1, 16)),
             spc_col: num("spcCol"),
             no_wrap: b.attr("wrap").map(|w| w == "none"),
+            vert: b.attr("vert").and_then(TextDirection::from_drawingml),
         }
     }
     fn over(&mut self, top: &BodyProps) {
         if top.no_wrap.is_some() {
             self.no_wrap = top.no_wrap;
+        }
+        if top.vert.is_some() {
+            self.vert = top.vert;
         }
         if top.num_col.is_some() {
             self.num_col = top.num_col;
@@ -399,6 +405,7 @@ pub(crate) struct SpText {
     pub columns: Option<super::text_body::Columns>,
     pub autofit: Option<Autofit>,
     pub no_wrap: bool,
+    pub vert: TextDirection,
 }
 
 impl SpText {
@@ -418,6 +425,7 @@ impl SpText {
             // The slide's scale stamps this (SlideScale::text_body).
             text_factor: Default::default(),
             no_wrap: self.no_wrap,
+            vert: self.vert,
         }
     }
 }
@@ -515,6 +523,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
         },
         columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
         no_wrap: body.no_wrap.unwrap_or(false),
+        vert: body.vert.unwrap_or_default(),
         ..SpText::default()
     };
     let Some(tx) = tx else { return out };
@@ -736,6 +745,34 @@ mod tests {
         // The master title's stated insets are DrawingML's defaults, which
         // `None` draws.
         assert_eq!(got[0].insets, None);
+    }
+
+    /// The CCRM deck's slide-8 banners (#1383) state `vert="vert270"`; a
+    /// placeholder that states nothing takes its layout's, else its
+    /// master's, and its own `horz` overrides them.
+    #[test]
+    fn a_boxs_text_direction_is_read_and_inherited() {
+        let own = |v: &str| {
+            resolve(&sp("", "<a:p><a:r><a:t>x</a:t></a:r></a:p>").replace("<a:bodyPr/>", &format!("<a:bodyPr {v}/>")))[0].body_for(&[0]).vert
+        };
+        assert_eq!(own(""), TextDirection::Horz);
+        assert_eq!(own(r#"vert="horz""#), TextDirection::Horz);
+        assert_eq!(own(r#"vert="vert""#), TextDirection::Vert);
+        assert_eq!(own(r#"vert="vert270""#), TextDirection::Vert270);
+        assert_eq!(own(r#"vert="eaVert""#), TextDirection::Vert);
+        assert_eq!(own(r#"vert="sideways""#), TextDirection::Horz, "an unknown value is none");
+
+        let theme = Theme::default();
+        let master = MASTER.replace("<a:bodyPr/>", r#"<a:bodyPr vert="vert"/>"#);
+        let plain = LAYOUT.replace(r#"<p:ph idx="2"/>"#, r#"<p:ph type="body" idx="2"/>"#);
+        let turned = plain.replace("<a:bodyPr/>", r#"<a:bodyPr vert="vert270"/>"#);
+        let ph = |layout: &str, body_pr: &str| {
+            let shape = sp(r#"<p:ph type="body" idx="2"/>"#, "<a:p><a:r><a:t>x</a:t></a:r></a:p>").replace("<a:bodyPr/>", body_pr);
+            sp_texts(&slide(&shape), &theme, &Inherited::read(layout, &master, &theme), SlideScale::default())[0].vert
+        };
+        assert_eq!(ph(&plain, "<a:bodyPr/>"), TextDirection::Vert, "from the master");
+        assert_eq!(ph(&turned, "<a:bodyPr/>"), TextDirection::Vert270, "from the layout");
+        assert_eq!(ph(&turned, r#"<a:bodyPr vert="horz"/>"#), TextDirection::Horz, "its own");
     }
 
     /// `marR` keeps the lines clear of the box's right edge, a slide
