@@ -189,7 +189,11 @@ mod tests {
 
     #[test]
     fn an_image_prints_as_one_page_on_the_paper() {
-        gtk::init().ok();
+        // GTK runs on one thread, which every widget test shares.
+        suite_common::gtk_test::run(check_image_print);
+    }
+
+    fn check_image_print() {
         let dir =
             std::env::temp_dir().join(format!("hylki-print-image-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
