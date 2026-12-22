@@ -119,7 +119,9 @@ src/session/bridges/mod.rs
 src/session/mod.rs
 src/session/notifications/mod.rs
 src/session/room/imp/bridge_content.rs
+src/session/room/imp/latest_event.rs
 src/session/room/join_rule.rs
+src/session/room/latest_message.rs
 src/session/room/mod.rs
 src/session/room/permissions.rs
 src/session/room/timeline/event/mod.rs

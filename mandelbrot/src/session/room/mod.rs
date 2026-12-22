@@ -45,6 +45,7 @@ mod bridge;
 mod category;
 mod highlight_flags;
 mod join_rule;
+mod latest_message;
 mod member;
 mod member_list;
 mod moderation;
@@ -59,6 +60,7 @@ pub(crate) use self::{
     category::{RoomCategory, TargetRoomCategory},
     highlight_flags::HighlightFlags,
     join_rule::{JoinRule, JoinRuleValue},
+    latest_message::LatestMessage,
     member::{Member, Membership},
     member_list::*,
     permissions::*,
@@ -101,6 +103,7 @@ mod imp {
     mod bridge_content;
     mod bridge_sync;
     mod info_sync;
+    mod latest_event;
     mod typing;
     mod upgrade;
 
@@ -209,6 +212,12 @@ mod imp {
         /// If it is not known, it will return `0`.
         #[property(get)]
         latest_activity: Cell<u64>,
+        /// The latest message of this room, to show in the room list.
+        pub(super) latest_message: RefCell<Option<LatestMessage>>,
+        /// Whether the SDK keeps track of the latest event of this room.
+        listens_to_latest_event: Cell<bool>,
+        /// Incremented every time that we start to look at the latest event.
+        latest_event_generation: Cell<u32>,
         /// Whether this room is marked as unread.
         #[property(get)]
         is_marked_unread: Cell<bool>,
@@ -340,8 +349,12 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for Room {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("room-forgotten").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    Signal::builder("room-forgotten").build(),
+                    Signal::builder("latest-message-changed").build(),
+                ]
+            });
             SIGNALS.as_ref()
         }
 
@@ -396,6 +409,8 @@ mod imp {
                         imp.update_with_room_info(imp.matrix_room().clone_info())
                             .await;
                         imp.load_bridge_info().await;
+                        // A message of a bridge can only be read with the bridge info.
+                        imp.update_latest_event().await;
                         imp.load_network_mute().await;
                         imp.watch_room_info();
 
@@ -2353,7 +2368,56 @@ impl Room {
         self.imp().handle_ambiguity_changes(changes);
     }
 
+    /// The text of the latest message, to show in the room list.
+    pub(crate) fn latest_message_text(&self) -> Option<String> {
+        self.imp()
+            .latest_message
+            .borrow()
+            .as_ref()
+            .map(|message| message.text.clone())
+    }
+
+    /// When the latest message was sent, if we know it.
+    pub(crate) fn latest_message_date(&self) -> Option<glib::DateTime> {
+        self.imp()
+            .latest_message
+            .borrow()
+            .as_ref()
+            .map(|message| message.timestamp)
+            .filter(|timestamp| *timestamp > 0)
+            .and_then(|timestamp| i64::try_from(timestamp / 1000).ok())
+            .and_then(|secs| glib::DateTime::from_unix_utc(secs).ok())
+            .and_then(|date| date.to_local().ok())
+    }
+
+    /// Whether the latest message is one of ours that could not be sent.
+    pub(crate) fn has_latest_message_failed(&self) -> bool {
+        self.imp()
+            .latest_message
+            .borrow()
+            .as_ref()
+            .is_some_and(|message| message.has_failed)
+    }
+
+    /// Connect to the signal emitted when the latest message changed.
+    pub(crate) fn connect_latest_message_changed<F: Fn(&Self) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "latest-message-changed",
+            true,
+            closure_local!(move |obj: Self| {
+                f(&obj);
+            }),
+        )
+    }
+
     /// Update the latest activity of the room with the given events.
+    ///
+    /// The SDK's latest event also does this. It can be an event that does not
+    /// count, like a notice, and then it hides the message before it. The
+    /// timeline has both.
     ///
     /// The events must be in reverse chronological order.
     fn update_latest_activity<'a>(&self, events: impl Iterator<Item = &'a Event>) {
@@ -2408,7 +2472,11 @@ impl Room {
     /// from one of them.
     pub(crate) fn refresh_direct(&self) {
         let obj = self.clone();
-        spawn!(async move { obj.imp().update_direct().await });
+        spawn!(async move {
+            obj.imp().update_direct().await;
+            // Only groups show who sent the latest message.
+            obj.imp().update_latest_event().await;
+        });
     }
 
     /// Reload what this room is bridged to from the room state.

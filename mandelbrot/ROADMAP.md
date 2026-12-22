@@ -43,7 +43,6 @@ column.
 |----------|---------|-------|----------|
 | P1 | Pinned messages | They cannot be seen or changed. The SDK has a pinned-events timeline. | #3261 |
 | P1 | Search in messages | Only room names can be searched. | #3262 |
-| P1 | Message previews in the room list | The SDK's `LatestEvents` | #1967 |
 | P1 | Writing captions for images and files | Received ones are shown. Also needed for the caption limits of bridges. | #3263 |
 | P2 | Custom emoji and sticker packs | Received stickers are shown, none can be sent. matrix-sdk 0.21 adds image packs. | #3266 |
 | P2 | Notifications with the app closed | UnifiedPush needs a decision about the gateway. | #1966, #3175 |
@@ -60,6 +59,22 @@ column.
 | P2 | Spell checking in the composer | libspelling, as GNOME Text Editor does | #3268 |
 | P2 | Media keys for voice messages and audio | MPRIS | #3269 |
 | P2 | First-run welcome and toasts shared with the suite | | #2848 |
+| P1 | Keep the session awake during calls | The Inhibit portal | #3282 |
+| P1 | Open received files in the right app | Files can only be saved. | #3281 |
+| P3 | Ringing calls and uploads on the dock icon | | #3291 |
+| P3 | Small call window | Needs research in GNOME and tuna-desktop. | #3292 |
+
+### Working with the other suite apps
+
+| Priority | Item | Notes | Tracking |
+|----------|------|-------|----------|
+| P1 | Share to a chat from Letters, Tables, Decks and Lifafa | The `share-file` action exists, nothing calls it. Needs a room picker and a way through the sandbox. | #3279 |
+| P1 | Join Matrix calls from Lifafa's calendar | | #3283 |
+| P2 | Schedule a meeting from a room, invitations in chats | Lifafa has to accept `text/calendar` first. | #3284, #3285 |
+| P2 | People from the desktop's contacts, moving between mail and chat | Access to contacts is a privacy decision. | #3286, #3287 |
+| P2 | Previews of office documents | Made by the sender, never by rendering received files. | #3288 |
+| P2 | Share from Files | After the room picker. | #3289 |
+| P2 | The suite's notification policy | The setting exists, no app reads it. | #3290 |
 
 ### Dependencies
 

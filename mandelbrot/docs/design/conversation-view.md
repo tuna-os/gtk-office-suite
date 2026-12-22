@@ -22,6 +22,10 @@ Taken from their screenshots on Flathub.
 
 ## What was changed
 
+* **The room list** shows the latest message, its sender in groups, and its
+  time. Without them, every unread room had to be opened to know what was new.
+  The number of unread messages is below the time, so that both are aligned.
+  Notices from bots are shown, but still do not move a room to the top.
 * **Composer.** It had no hint, and five buttons left less than half of a
   narrow window for the text. The emoji button is now in the entry, and
   recording and sending share one place: recording is offered while there is
@@ -37,6 +41,11 @@ Taken from their screenshots on Flathub.
   becomes wide.
 * **The empty view** no longer tells people who have rooms to join one.
 
+* **Calls** show the name of the room before joining, and say when nobody else
+  is there. The window had two close buttons, and two bars with a title.
+* **Login** has the user name and password in one list, buttons that say what
+  they do, and "Log In" everywhere instead of three different terms.
+
 ## What was kept
 
 * **No message bubbles.** Mandelbrot is for large groups, where a flat list
@@ -44,7 +53,11 @@ Taken from their screenshots on Flathub.
 * **One color for sender names.** The HIG asks for color to carry meaning, and
   avatars already tell people apart.
 
+* **The account settings** already follow the patterns of GNOME Settings.
+
 ## Open
 
-* **The last message in the room list** is the largest remaining difference:
-  of the applications above, only Polari does not show it. #1967 tracks it.
+* **A compact room list.** Two lines per room show about a third fewer rooms at
+  once. A setting can follow if people with many rooms ask for it.
+* **A small call window** to keep a call in sight while using other
+  applications (#3292).

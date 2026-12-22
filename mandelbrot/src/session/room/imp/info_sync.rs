@@ -49,5 +49,7 @@ impl Room {
         self.update_history_visibility();
         // The unread counts are part of the room info.
         self.update_highlight();
+        // So is the latest event.
+        self.update_latest_event().await;
     }
 }
