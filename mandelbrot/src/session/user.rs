@@ -72,11 +72,6 @@ mod imp {
         /// anyone can put these fields in their own profile.
         #[property(get)]
         bridge_identifiers: RefCell<String>,
-        /// Whether this user of a room's bridge is a bot, of the bridge or of
-        /// the remote network, as their profile says. Set like
-        /// `bridge_identifiers`.
-        #[property(get)]
-        is_bridge_bot: Cell<bool>,
         /// Whether the bridge fields of the profile were requested.
         pub(super) bridge_profile_requested: Cell<bool>,
     }
@@ -136,10 +131,7 @@ mod imp {
                 self.bridge_identifiers.replace(identifiers);
                 self.obj().notify_bridge_identifiers();
             }
-            if self.is_bridge_bot.get() != ghost.is_bot() {
-                self.is_bridge_bot.set(ghost.is_bot());
-                self.obj().notify_is_bridge_bot();
-            }
+            self.set_is_bridge_bot(ghost.is_bridge_bot);
         }
 
         /// Set the ID of this user.

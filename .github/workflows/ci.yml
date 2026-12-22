@@ -129,6 +129,7 @@ jobs:
             tests/test_roadmap_figures.py \
             tests/test_skip_reasons.py \
             tests/test_actions_pinned.py \
+            tests/test_workflow_gha_cache.py \
             tests/test_advisory_waivers.py \
             tests/test_autosave_defaults.py \
             tests/test_suite_schema.py \
@@ -176,6 +177,7 @@ jobs:
             tests/test_tables_window_split.py \
             tests/test_scheduled_check_report.py \
             tests/test_appearance_journey.py \
+            tests/test_buildx_cache_export.py \
             tests/adaptive_editor_contract.py
 
       # E1-E3: green rows cite evidence, referenced paths exist, journey-gated
@@ -246,6 +248,7 @@ jobs:
             tests/test_roadmap_figures.py \
             tests/test_skip_reasons.py \
             tests/test_actions_pinned.py \
+            tests/test_workflow_gha_cache.py \
             tests/test_advisory_waivers.py \
             tests/test_autosave_defaults.py \
             tests/test_suite_schema.py \
@@ -293,6 +296,7 @@ jobs:
             tests/test_tables_window_split.py \
             tests/test_scheduled_check_report.py \
             tests/test_appearance_journey.py \
+            tests/test_buildx_cache_export.py \
             tests/adaptive_editor_contract.py > python-collected.txt
           # The collection and the run's own report together: a test that
           # was collected and has no outcome did not run, and a lane whose

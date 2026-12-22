@@ -162,7 +162,8 @@ jobs:
           tags: render-lab
           build-args: BASE=ghcr.io/${{ github.repository }}/gui-test:main
           cache-from: type=gha,scope=render-lab
-          cache-to: type=gha,mode=max,scope=render-lab
+          # The GHA cache can hit its budget and become read-only; a failed cache export must not fail the build.
+          cache-to: type=gha,mode=max,scope=render-lab,ignore-error=true
 
       # On the merge queue, restore only: no later run can read a cache saved
       # on the queue's temporary branch, and it would evict one that can be.
@@ -560,7 +561,7 @@ jobs:
           tags: render-lab
           build-args: BASE=ghcr.io/${{ github.repository }}/gui-test:main
           cache-from: type=gha,scope=render-lab
-          cache-to: type=gha,mode=max,scope=render-lab
+          cache-to: type=gha,mode=max,scope=render-lab,ignore-error=true
 
       - name: Cache cargo
         if: github.event_name != 'merge_group'
