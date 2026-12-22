@@ -736,11 +736,15 @@ class MandelbrotHeadlessSession(unittest.TestCase):
         self.assertEqual(os.path.realpath(manifest), os.path.join(os.path.realpath(mandelbrot), "org.tunaos.mandelbrot.json"))
         self.assertTrue(os.path.isfile(manifest), manifest)
 
+
+class MandelbrotGuiScripts(unittest.TestCase):
+    """Runs Mandelbrot's e2e scripts in a copy of the checkout, on stubs."""
+
     # Stubs for the commands the e2e scripts call before they enter the private
     # D-Bus session. Some record their arguments; the session is not entered.
     STUBS = {
         "curl": 'echo "$*" >>"$RECORD/curl"; echo "{}"',
-        "docker": "exit 0",
+        "docker": 'echo "$*" >>"$RECORD/docker"',
         "jq": "cat >/dev/null; echo stub",
         "flatpak": 'echo "$*" >>"$RECORD/flatpak"',
         "dbus-run-session": 'printf "%s\\n" "$@" >"$RECORD/session"',
@@ -780,6 +784,8 @@ class MandelbrotHeadlessSession(unittest.TestCase):
                 calls[name] = handle.read().splitlines()
         return run, workspace, calls
 
+
+class MandelbrotGuiScriptPaths(MandelbrotGuiScripts):
     def _assert_enters_the_session(self, script, command, **env):
         run, workspace, calls = self._run(command, **env)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
@@ -802,14 +808,56 @@ class MandelbrotHeadlessSession(unittest.TestCase):
                 self._assert_enters_the_session(
                     script, f"mandelbrot/tests/e2e/{script} Mandelbrot-CI.flatpak", JOIN_CALL_BIN="./join_call")
 
-    def test_a_missing_bundle_stops_the_script_before_the_stack_starts(self):
-        for script in ("run-gui-background-notification.sh", "run-gui-call.sh", "run-gui-handoff.sh"):
+    def test_a_missing_bundle_stops_the_script_before_anything_starts(self):
+        for script in ("e2e/run-gui-background-notification.sh", "e2e/run-gui-call.sh", "e2e/run-gui-handoff.sh",
+                       "gui/run-flatpak-smoke.sh"):
             for argument in ("", "no-such.flatpak"):
                 with self.subTest(script=script, argument=argument):
                     run, _workspace, calls = self._run(
-                        f"mandelbrot/tests/e2e/{script} {argument}", JOIN_CALL_BIN="./join_call")
+                        f"mandelbrot/tests/{script} {argument}", JOIN_CALL_BIN="./join_call")
                     self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
                     self.assertEqual(calls, {}, "nothing may start without a bundle")
+
+
+class MandelbrotStackImages(MandelbrotGuiScripts):
+    """CI starts these containers, two of them on the host's network, so a tag
+    its owner re-pushes must not change what runs here (#1966)."""
+
+    PINNED = r"^[a-z0-9./-]+:v?[0-9]+(\.[0-9]+)+@sha256:[0-9a-f]{64}$"
+
+    def _compose_images(self):
+        e2e = os.path.join(ROOT, "mandelbrot", "tests", "e2e")
+        found = []
+        for name in sorted(os.listdir(e2e)):
+            if name.startswith("compose") and name.endswith(".yml"):
+                with open(os.path.join(e2e, name), encoding="utf-8") as handle:
+                    found += [(name, image) for image in re.findall(r"^\s*image:\s*(\S+)", handle.read(), re.M)]
+        self.assertEqual({name for name, _ in found}, {"compose.yml", "compose-federated.yml"})
+        return found
+
+    def test_every_compose_image_names_a_version_and_its_digest(self):
+        for name, image in self._compose_images():
+            with self.subTest(file=name, image=image):
+                self.assertRegex(image, self.PINNED)
+
+    def test_both_sites_of_the_federated_stack_run_the_same_images(self):
+        versions = {}
+        for _, image in self._compose_images():
+            versions.setdefault(re.split(r"[:@]", image)[0], set()).add(image)
+        self.assertEqual({name: len(images) for name, images in versions.items() if len(images) > 1}, {})
+
+    def test_the_bridge_stack_runs_the_synapse_that_compose_pins(self):
+        # From another directory, as the workflow calls it, and with its
+        # configuration already there, so that `up` only starts the containers.
+        command = ("mkdir -p data/bridge data/synapse && touch data/bridge/config.yaml data/synapse/homeserver.yaml && "
+                   'DATA="$PWD/data" mandelbrot/tests/e2e/bridges/stack.sh up')
+        synapse = next(image for name, image in self._compose_images() if name == "compose.yml" and "/synapse:" in image)
+        for override, expected in (({}, synapse), ({"SYNAPSE_IMAGE": "localhost/synapse:dev"}, "localhost/synapse:dev")):
+            with self.subTest(override=override):
+                run, _workspace, calls = self._run(command, **override)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                started = [call.split()[-1] for call in calls["docker"] if "--name mb-synapse" in call]
+                self.assertEqual(started, [expected])
 
 
 class _Node:
