@@ -616,11 +616,16 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
             // Indices are clamped to this grid rather than trusted: the
             // sheet is sized from its cell content, so a file can legally
             // name a width for a column past the last one holding data.
+            if let Some(px) = props.default_col_width {
+                sheet.col_widths.fill(px);
+            }
             for (&c, &px) in &props.col_widths {
                 if c < sheet.col_widths.len() {
                     sheet.col_widths[c] = px;
                 }
             }
+            sheet.row_breaks = props.row_breaks.iter().copied().filter(|&r| r > 0 && r < sheet.rows).collect();
+            sheet.col_breaks = props.col_breaks.iter().copied().filter(|&c| c > 0 && c < sheet.cols).collect();
             if let Some(px) = props.default_row_height {
                 sheet.row_heights.fill(px);
                 // A row at the sheet's default has no height of its own:
@@ -634,6 +639,8 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
                     sheet.row_heights[r] = px;
                 }
             }
+            sheet.show_headings = props.show_headings.unwrap_or(true);
+            sheet.show_gridlines = props.show_gridlines;
             if let Some((rows, cols)) = props.frozen {
                 sheet.frozen_rows = rows.min(sheet.rows);
                 sheet.frozen_cols = cols.min(sheet.cols);
@@ -933,6 +940,8 @@ pub fn load_ods_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>), 
         }
         sheet.print_header = p.print_header.clone();
         sheet.print_footer = p.print_footer.clone();
+        sheet.show_headings = p.show_headings.unwrap_or(true);
+        sheet.show_gridlines = p.show_gridlines;
         if let Some((family, size)) = &p.default_font {
             (sheet.default_font_family, sheet.default_font_size) = (family.clone(), *size);
         }
@@ -953,6 +962,8 @@ pub fn load_ods_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>), 
         // autofilter definition here, so every hide is a manual one.
         *sheet.hidden_rows_manual = p.hidden_rows.iter().copied().filter(|&r| r < sheet.rows).collect();
         *sheet.hidden_cols = p.hidden_cols.iter().copied().filter(|&c| c < sheet.cols).collect();
+        sheet.row_breaks = p.row_breaks.iter().copied().filter(|&r| r > 0 && r < sheet.rows).collect();
+        sheet.col_breaks = p.col_breaks.iter().copied().filter(|&c| c > 0 && c < sheet.cols).collect();
         // Number formats, cell styles, borders and cell protection, as the
         // xlsx reader applies them, and the sheet's protection (TBL-005).
         for (r, c, x) in &p.cell_styles {

@@ -208,6 +208,7 @@ build_deb() {
         DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             build-essential pkg-config dpkg-dev gettext git python3 golang-go \
             libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev libpoppler-glib-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libssl-dev libwayland-dev >/dev/null
     fi
 
@@ -285,6 +286,8 @@ build_deb() {
     # install without recommends drew warnings and blank icons (#547). Newer
     # releases load images through glycin instead.
     deps="$deps, librsvg2-common | glycin-loaders"
+    # The GStreamer plugins are what dictation records through (#3040): the
+    # first has autoaudiosrc, the second the PulseAudio source it picks.
     # Renamed from "veem" in 1.6.0 and from "vireo" in 1.35.0; the Debian
     # packages of either (up to 1.7.0) are replaced, and user data carries
     # over on first start.
@@ -297,7 +300,7 @@ Architecture: $arch
 Maintainer: Hyprlab <hyprlab@proton.me>
 Installed-Size: $(du -sk --exclude=DEBIAN "$pkg" | cut -f1)
 Depends: $deps
-Recommends: gnome-keyring, gnupg, python3-nautilus
+Recommends: gnome-keyring, gnupg, python3-nautilus, gstreamer1.0-plugins-good, gstreamer1.0-pulseaudio
 Conflicts: veem, vireo
 Replaces: veem, vireo
 Homepage: https://hylki.hyprlab.co

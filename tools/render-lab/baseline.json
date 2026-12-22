@@ -4,6 +4,10 @@
     "B": "green",
     "C": "green"
   },
+  "decks/autofit-caps-title": {
+    "A": "red",
+    "B": "red"
+  },
   "decks/autofit-deep": {
     "A": "green",
     "B": "green"
@@ -136,6 +140,10 @@
     "A": "green",
     "B": "green",
     "C": "green"
+  },
+  "decks/table-cell-line-pitch-arial": {
+    "A": "red",
+    "B": "red"
   },
   "decks/table-line-spacing": {
     "A": "green",
@@ -536,6 +544,26 @@
     "B": "green",
     "C": "red"
   },
+  "tables/paginated-default-col-width": {
+    "A": "green",
+    "B": "green"
+  },
+  "tables/paginated-letter": {
+    "A": "green",
+    "B": "green"
+  },
+  "tables/paginated-manual-breaks": {
+    "A": "green",
+    "B": "green"
+  },
+  "tables/paginated-margins": {
+    "A": "green",
+    "B": "green"
+  },
+  "tables/paginated-ods-header-margin": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/pivot-crosstab": {
     "A": "green",
     "B": "green",
@@ -618,6 +646,10 @@
     "A": "green",
     "B": "green",
     "C": "amber"
+  },
+  "tables/row-height-without-custom-height": {
+    "A": "green",
+    "B": "green"
   },
   "tables/worksheet-image": {
     "A": "green",
