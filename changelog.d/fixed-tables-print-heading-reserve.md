@@ -1,0 +1,1 @@
+- Tables: a printed page with headings on gives the column letters 12.8 pt, as Calc does, not a whole grid row, and an active ODS header or footer reserves the larger of its minimum height and its gap plus one line, not their sum, so pages break on the same rows as Calc (#3244).

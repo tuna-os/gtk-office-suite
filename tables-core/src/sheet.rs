@@ -462,6 +462,17 @@ pub fn frozen_width(sheet: &SheetModel) -> f64 {
     (0..sheet.frozen_cols.min(sheet.cols)).filter(|&c| !sheet.is_col_hidden(c)).map(|c| sheet.col_width(c)).sum()
 }
 
+/// Width of the row headings as drawn: none on a sheet that turns its
+/// headings off (xlsx `showRowColHeaders="0"`, ods `HasColumnRowHeaders`).
+pub fn row_header_width(sheet: &SheetModel) -> f64 {
+    if sheet.show_headings { ROW_HEADER_WIDTH } else { 0.0 }
+}
+
+/// Height of the column headings as drawn; see [[row_header_width]].
+pub fn col_header_height(sheet: &SheetModel) -> f64 {
+    if sheet.show_headings { COL_HEADER_HEIGHT } else { 0.0 }
+}
+
 /// Height of the frozen rows (hidden ones count as zero).
 pub fn frozen_height(sheet: &SheetModel) -> f64 {
     (0..sheet.frozen_rows.min(sheet.rows)).filter(|&r| !sheet.is_row_hidden(r)).map(|r| sheet.row_height(r)).sum()
@@ -470,12 +481,12 @@ pub fn frozen_height(sheet: &SheetModel) -> f64 {
 /// Screen x where the scrolling columns start: the right edge of the
 /// frozen ones. Scrolled columns left of it are under the frozen band.
 pub fn scrolled_left(sheet: &SheetModel) -> f64 {
-    ROW_HEADER_WIDTH + frozen_width(sheet)
+    row_header_width(sheet) + frozen_width(sheet)
 }
 
 /// Screen y where the scrolling rows start.
 pub fn scrolled_top(sheet: &SheetModel) -> f64 {
-    COL_HEADER_HEIGHT + frozen_height(sheet)
+    col_header_height(sheet) + frozen_height(sheet)
 }
 
 /// The scroll offsets that put `(row, col)` at the top-left of the
@@ -493,7 +504,7 @@ pub fn scroll_to_top_left(row: usize, col: usize, sheet: &SheetModel) -> (f64, f
 /// zero. Frozen columns don't scroll. Shared by the renderer and
 /// hit-testers.
 pub fn col_x(col: usize, scroll_x: f64, sheet: &SheetModel) -> f64 {
-    let x = ROW_HEADER_WIDTH + sheet.col_prefix()[col.min(sheet.cols)];
+    let x = row_header_width(sheet) + sheet.col_prefix()[col.min(sheet.cols)];
     if col >= sheet.frozen_cols { x - scroll_x } else { x }
 }
 
@@ -501,19 +512,19 @@ pub fn col_x(col: usize, scroll_x: f64, sheet: &SheetModel) -> f64 {
 /// last column. Over the frozen band it is a frozen column even where a
 /// scrolled one is underneath.
 pub fn col_at(x: f64, scroll_x: f64, sheet: &SheetModel) -> Option<usize> {
-    if x < ROW_HEADER_WIDTH {
+    if x < row_header_width(sheet) {
         return None;
     }
-    let off = x - ROW_HEADER_WIDTH;
+    let off = x - row_header_width(sheet);
     if off < frozen_width(sheet) { col_at_content_offset(off, sheet) } else { col_at_content_offset(off + scroll_x, sheet) }
 }
 
 /// The row under widget y; see [[col_at]].
 pub fn row_at(y: f64, scroll_y: f64, sheet: &SheetModel) -> Option<usize> {
-    if y < COL_HEADER_HEIGHT {
+    if y < col_header_height(sheet) {
         return None;
     }
-    let off = y - COL_HEADER_HEIGHT;
+    let off = y - col_header_height(sheet);
     if off < frozen_height(sheet) { row_at_content_offset(off, sheet) } else { row_at_content_offset(off + scroll_y, sheet) }
 }
 
@@ -574,7 +585,7 @@ pub fn scroll_into_view(row: usize, col: usize, scroll: (f64, f64), view: (f64, 
 /// bounds, so a screen reader or magnifier follows the scroll and the
 /// freeze, as the drawing does.
 pub fn col_spans(n: usize, scroll_x: f64, sheet: &SheetModel) -> Vec<(f64, f64)> {
-    spans_along(n.min(sheet.cols), sheet.frozen_cols, ROW_HEADER_WIDTH, scroll_x,
+    spans_along(n.min(sheet.cols), sheet.frozen_cols, row_header_width(sheet), scroll_x,
         |c| if sheet.is_col_hidden(c) { 0.0 } else { sheet.col_width(c) })
 }
 
@@ -594,7 +605,7 @@ fn spans_along(n: usize, frozen: usize, start: f64, scroll: f64, size: impl Fn(u
 
 /// Row analog of [[col_spans]]: `(y, height)` for each of the first `n`.
 pub fn row_spans(n: usize, scroll_y: f64, sheet: &SheetModel) -> Vec<(f64, f64)> {
-    spans_along(n.min(sheet.rows), sheet.frozen_rows, COL_HEADER_HEIGHT, scroll_y,
+    spans_along(n.min(sheet.rows), sheet.frozen_rows, col_header_height(sheet), scroll_y,
         |r| if sheet.is_row_hidden(r) { 0.0 } else { sheet.row_height(r) })
 }
 
@@ -605,13 +616,13 @@ pub fn row_spans(n: usize, scroll_y: f64, sheet: &SheetModel) -> Vec<(f64, f64)>
 /// column of every frame, quadratic in the sheet's size; this looks the
 /// first one up and walks only what is on screen.
 pub fn visible_cols(scroll_x: f64, width: f64, sheet: &SheetModel) -> Vec<(usize, f64)> {
-    visible_along(sheet.frozen_cols, ROW_HEADER_WIDTH, scrolled_left(sheet), scroll_x, width,
+    visible_along(sheet.frozen_cols, row_header_width(sheet), scrolled_left(sheet), scroll_x, width,
         |c| sheet.is_col_hidden(c), &sheet.col_prefix())
 }
 
 /// Row analog of [[visible_cols]].
 pub fn visible_rows(scroll_y: f64, height: f64, sheet: &SheetModel) -> Vec<(usize, f64)> {
-    visible_along(sheet.frozen_rows, COL_HEADER_HEIGHT, scrolled_top(sheet), scroll_y, height,
+    visible_along(sheet.frozen_rows, col_header_height(sheet), scrolled_top(sheet), scroll_y, height,
         |r| sheet.is_row_hidden(r), &sheet.row_prefix())
 }
 
@@ -658,7 +669,8 @@ fn col_at_content_offset(offset: f64, sheet: &SheetModel) -> Option<usize> {
 /// The column whose right edge is within 5 px of widget `(x, y)` in the
 /// column header, for resizing.
 pub fn hit_col_divider(x: f64, y: f64, scroll_x: f64, sheet: &SheetModel) -> Option<usize> {
-    if !(0.0..=COL_HEADER_HEIGHT).contains(&y) || x < ROW_HEADER_WIDTH { return None; }
+    if !sheet.show_headings { return None; }
+    if !(0.0..=col_header_height(sheet)).contains(&y) || x < row_header_width(sheet) { return None; }
     visible_cols(scroll_x, x + 5.0, sheet)
         .into_iter()
         .find(|&(c, cx)| (x - (cx + sheet.col_width(c))).abs() < 5.0)
@@ -670,7 +682,8 @@ pub fn hit_col_divider(x: f64, y: f64, scroll_x: f64, sheet: &SheetModel) -> Opt
 /// header strip) the row header scrolls vertically with the content.
 /// Hidden rows contribute no divider (their height collapses to zero).
 pub fn hit_row_divider(x: f64, y: f64, scroll_y: f64, sheet: &SheetModel) -> Option<usize> {
-    if !(0.0..=ROW_HEADER_WIDTH).contains(&x) || y < COL_HEADER_HEIGHT { return None; }
+    if !sheet.show_headings { return None; }
+    if !(0.0..=row_header_width(sheet)).contains(&x) || y < col_header_height(sheet) { return None; }
     visible_rows(scroll_y, y + 5.0, sheet)
         .into_iter()
         .find(|&(r, ry)| (y - (ry + sheet.row_height(r))).abs() < 5.0)
@@ -719,7 +732,7 @@ pub fn hit_fill_handle(
 /// Shared by the renderer and hit-testers so they can never disagree
 /// about where a row actually falls on screen.
 pub fn row_y(row: usize, scroll_y: f64, sheet: &SheetModel) -> f64 {
-    let y = COL_HEADER_HEIGHT + sheet.row_prefix()[row.min(sheet.rows)];
+    let y = col_header_height(sheet) + sheet.row_prefix()[row.min(sheet.rows)];
     if row >= sheet.frozen_rows { y - scroll_y } else { y }
 }
 
@@ -1642,6 +1655,13 @@ pub struct SheetModel {
     /// headings="1">`). Each printed page then gives a row to the column
     /// letters, as Calc and Excel print it.
     pub print_headings: bool,
+    /// Whether the grid shows row and column headings on screen. A sheet
+    /// made to read as a page (a contents sheet, a form) turns them off:
+    /// xlsx `<sheetView showRowColHeaders="0">`, ods `HasColumnRowHeaders`.
+    pub show_headings: bool,
+    /// The sheet's own gridline setting (xlsx `showGridLines`, ods
+    /// `ShowGrid`); `None` follows the app's preference.
+    pub show_gridlines: Option<bool>,
     /// The printed page header and footer, in Excel's `&`-code form
     /// (`&L…&C…&R…` sections, `&P &N &D &T &A &F` fields; see
     /// [`crate::header_footer`]): empty prints none (#2901).
@@ -1741,6 +1761,8 @@ impl SheetModel {
             col_breaks: std::collections::BTreeSet::new(),
             page_setup: suite_common_core::print::PageSetup::default(),
             print_headings: false,
+            show_headings: true,
+            show_gridlines: None,
             print_header: String::new(),
             print_footer: String::new(),
             sheet_id,
@@ -2427,6 +2449,24 @@ mod used_extent_tests {
 
 #[cfg(test)]
 mod selection_tests {
+    /// A sheet that turns its headings off (#3304) starts its cells at the
+    /// widget's edge, and has no heading to hit.
+    #[test]
+    fn a_sheet_without_headings_starts_at_the_edge() {
+        let mut s = SheetModel::new("S", 3, 3, 0);
+        s.show_headings = false;
+        assert_eq!(col_x(0, 0.0, &s), 0.0);
+        assert_eq!(row_y(0, 0.0, &s), 0.0);
+        assert_eq!(col_at(1.0, 0.0, &s), Some(0));
+        assert_eq!(row_at(1.0, 0.0, &s), Some(0));
+        assert_eq!(hit_col_divider(COL_WIDTH, 0.0, 0.0, &s), None);
+        assert_eq!(hit_row_divider(0.0, ROW_HEIGHT, 0.0, &s), None);
+        assert_eq!(visible_cols(0.0, COL_WIDTH * 2.0, &s)[0], (0, 0.0));
+        s.show_headings = true;
+        assert_eq!(col_x(0, 0.0, &s), ROW_HEADER_WIDTH);
+        assert_eq!(row_y(0, 0.0, &s), COL_HEADER_HEIGHT);
+    }
+
     use super::*;
 
     fn sheet() -> SheetModel {
