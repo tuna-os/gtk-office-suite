@@ -559,6 +559,10 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     // remediation's 10 pt Arial rows, under an 11 pt default style, are 17
     // px in Calc, and its empty rows keep their stored 12.75 pt.
     for r in 0..sheet.rows {
+        if sheet.refit_rows.contains(&r) {
+            sheet.row_heights[r] = refit_row_px(&cr, sheet, r);
+            continue;
+        }
         let fit = sheet.fit_rows.contains(&r);
         let grow = sheet.grow_rows.contains(&r);
         let sheet_default_row = grow;
@@ -649,6 +653,46 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     // one (review on #2389).
     sheet.fit_rows.clear();
     sheet.grow_rows.clear();
+    sheet.refit_rows.clear();
+}
+
+/// The height Calc refits an xlsx row sized without `customHeight` to: one
+/// line of the largest font any of its cells is styled in, empty cells and
+/// unstyled ones (the sheet's default font) included, never under the
+/// height the row starts at (the sheet's default), grown for a wrapped
+/// cell's lines. LibreOffice 26.2 converting the real Tables corpus gives
+/// exactly that for 110 of 137 such rows (the rest mostly wrap), and keeps
+/// the sheet default for rows with no `ht` at all. dpas's contents rows
+/// store 15.5 pt, are styled in Arial 12 and come out 15.0 pt; they had
+/// stayed at the sheet's 14.5 pt default (#3232).
+fn refit_row_px(cr: &Context, sheet: &SheetModel, r: usize) -> f64 {
+    let largest = (0..sheet.cols)
+        .map(|c| sheet.styles[r][c].font_size.unwrap_or(sheet.default_font_size))
+        .fold(sheet.default_font_size, f64::max);
+    let mut need = calc_optimal_row_px(largest).max(sheet.row_heights[r]);
+    for c in 0..sheet.cols {
+        let style = &sheet.styles[r][c];
+        if !style.wrap || sheet.cell(r, c).is_empty() {
+            continue;
+        }
+        let width = match sheet.merge_covering(r, c) {
+            Some((mr, mc, 1, cs)) if mr == r && mc == c => (mc..mc + cs.max(1)).map(|col| sheet.col_width(col)).sum(),
+            Some(_) => continue,
+            None => sheet.col_width(c),
+        };
+        let text = sheet.formats[r][c].format(sheet.cell(r, c));
+        let layout = cell_layout(cr, sheet, r, c, &text, width, None);
+        let Some(face) = face_line_px(&layout) else { continue };
+        if calc_fit_needs_second_line(&layout, width) {
+            need = need.max(wrapped_row_need(2, face));
+        } else if layout.line_count() > 1 {
+            need = need.max(wrapped_row_need(layout.line_count(), face));
+        }
+    }
+    // Whole pixels, as Calc draws a row on screen: a fractional height
+    // left every row below a fraction off, and the sheet's last edge
+    // between two pixels (ukhsa's capture took in the border under it).
+    need.round()
 }
 
 /// Size each column that holds text to its widest cell, as Calc's CSV
@@ -1321,6 +1365,28 @@ mod tests {
             .filter_map(|a| a.downcast_ref::<pango::AttrColor>().map(|c| (a.start_index(), a.end_index(), c.color().red())))
             .collect();
         assert_eq!(colours, [(0, 6, 0), (11, 14, 65535)]);
+    }
+
+    /// An xlsx row refitted on open, as Calc does (#3232): one line of the
+    /// largest font any cell is styled in, an empty cell's included, in
+    /// whole pixels, never under the default it starts at.
+    #[test]
+    fn a_refit_row_takes_its_largest_styled_font() {
+        let mut sheet = SheetModel::new("S", 2, 2, 0);
+        sheet.default_font_size = 11.0;
+        sheet.data[0][0] = "x".into();
+        // An empty cell in Arial 12 sets the row: dpas's contents rows.
+        sheet.styles[0][1].font_size = Some(12.0);
+        // An 8 pt row stays at the 19 px default: air-safety's form rows.
+        sheet.styles[1][0].font_size = Some(8.0);
+        for r in 0..2 {
+            sheet.row_heights[r] = 19.0;
+            sheet.refit_rows.insert(r);
+        }
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], 20.0, "15.0 pt, Calc's height for Arial 12");
+        assert_eq!(sheet.row_heights[1], 19.0);
+        assert!(sheet.refit_rows.is_empty(), "fitted once");
     }
 
     /// An optimal-height row is fitted once, on open: a height set by hand

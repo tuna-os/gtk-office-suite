@@ -130,6 +130,27 @@ How the reference lines up with each app:
 | Decks | slide canvas scaled to the slide size | PDF page = slide | Exact: same aspect, resampled |
 | Tables | column/row headers plus the used range, as drawn at 100% zoom with "Show gridlines" off | PDF of the sheet with headings on and gridlines off, cropped to its ink (the same headers + used range) | The size ratio of the two is reported as `scale`. Then both are cut to their cells: Calc prints headings boxed in black and we shade them, so headings are left out. Ours is resampled onto LibreOffice's cells. Gridlines are off on both sides because they are view furniture (Calc prints them black, screens draw them faint) and a printed gridline hides a thin cell border. |
 
+### Second reference: the Craft engines
+
+LibreOffice is a second implementation of the Office formats, with its own
+choices; most visibly it substitutes fonts, so a Calibri deck set in a
+wider face wraps every line differently from PowerPoint. WordCraft,
+GridCraft and DeckCraft ([storytold](https://github.com/storytold);
+MIT/Apache, pure Rust) aim at what Office shows and convert headlessly.
+`tools/render-lab/craft_render.py FIXTURES OUT [--craft-bin DIR]` renders
+the Office Open XML fixtures with them as `craft-N.png` beside `lo-N.png`;
+`pixel_diff.py OUT --ref craft` scores ours against them and
+`--ref craft --tier lo` scores LibreOffice against them. Where both
+references agree, a difference from both is ours; where they disagree,
+check the page before chasing either.
+
+It is a second opinion, not the gate: the ratchet still scores against
+LibreOffice. OpenDocument files have no Craft reference (GridCraft imports
+an .ods as data alone). For spreadsheets, Craft prints like Excel: each
+sheet's own page setup and only the active sheet. So it is comparable with
+the export lab's printouts (`lo_render.py --keep-print-scale`), not with
+the screen tiers' unscaled whole-workbook reference.
+
 ### Capture tiers: what each one proves
 
 | Tier | How | Proves | Cost | Runs |

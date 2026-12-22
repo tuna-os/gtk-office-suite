@@ -232,7 +232,42 @@ pub(crate) fn stage(name: &str, data: &[u8]) -> Option<std::path::PathBuf> {
     } else {
         safe
     };
-    let Some((mut file, path)) = create_private(&dir, &base) else {
+    write_private(&dir, &base, data)
+}
+
+/// As [`stage`], but under exactly the name of a file that is on disk
+/// already, so a copy that takes its place in a message is called the same.
+/// It gets a directory of its own, where no other file has the name.
+pub(crate) fn stage_keeping_name(name: &str, data: &[u8]) -> Option<std::path::PathBuf> {
+    stage_in_own_dir(&attachment_dir()?, name, data)
+}
+
+fn stage_in_own_dir(
+    dir: &std::path::Path,
+    name: &str,
+    data: &[u8],
+) -> Option<std::path::PathBuf> {
+    // One plain name, or it could lead out of the directory.
+    if std::path::Path::new(name).file_name() != Some(name.as_ref()) {
+        return None;
+    }
+    let own = (0..10_000).map(|n| dir.join(format!("copy-{n}"))).find(|own| {
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        // Fails on one that exists: each copy has a new one.
+        builder.create(own).is_ok()
+    })?;
+    write_private(&own, name, data)
+}
+
+/// Write `data` to a new private file for `base` in `dir`, and return where.
+fn write_private(
+    dir: &std::path::Path,
+    base: &str,
+    data: &[u8],
+) -> Option<std::path::PathBuf> {
+    let Some((mut file, path)) = create_private(dir, base) else {
         tracing::warn!("could not open a temporary file for the attachment");
         return None;
     };
@@ -549,6 +584,28 @@ mod tests {
         std::os::unix::fs::symlink(&target, dir.join("b.txt")).unwrap();
         assert_eq!(name("b.txt"), "b-1.txt");
         assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_keeps_its_name_has_a_private_directory_of_its_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = suite_common_core::mail::staging_dir().unwrap();
+        let name = "Contract (final) 2026.pdf";
+        let first = stage_in_own_dir(&dir, name, b"one").unwrap();
+        let second = stage_in_own_dir(&dir, name, b"two").unwrap();
+        assert_ne!(first, second);
+        for (path, data) in [(&first, b"one"), (&second, b"two")] {
+            assert_eq!(path.file_name().unwrap(), name);
+            assert_eq!(std::fs::read(path).unwrap(), data);
+            let own = path.parent().unwrap();
+            let mode = std::fs::metadata(own).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        for bad in ["", ".", "..", "../x.pdf", "a/b.pdf", "/x.pdf"] {
+            assert_eq!(stage_in_own_dir(&dir, bad, b"x"), None, "{bad:?}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

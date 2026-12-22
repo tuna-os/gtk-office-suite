@@ -28,7 +28,9 @@ mod send;
 mod send_menu;
 mod setup;
 mod showcase;
+mod sign_pdf;
 mod signature;
+mod signing;
 mod smime;
 mod subject;
 mod subject_check;
@@ -709,6 +711,7 @@ impl Component for Compose {
             signature_position,
             attachments: prefill_attachments,
             attach_thumbs: Default::default(),
+            signing: Default::default(),
             suggestions: Vec::new(),
             graph_directories: Default::default(),
             own_mail: Default::default(),
@@ -902,8 +905,9 @@ impl Component for Compose {
     ) {
         // Each arm handles its message in full, or hands it to an `on_*`
         // method that returns early where it has to; every message ends at
-        // `update_view` below.
-        {
+        // `update_view` below. One that would send, save or close the message
+        // with a PDF still being signed goes no further (#2537).
+        if !self.held_for_signing(&message, widgets) {
             match message {
                 ComposeInput::Cancel => self.on_cancel(&sender),
 
@@ -1015,6 +1019,14 @@ impl Component for Compose {
 
                 ComposeInput::ReplaceAttachment { from, to } => {
                     self.on_replace_attachment(from, to, widgets, &sender)
+                }
+
+                ComposeInput::SignAttachment(path) => {
+                    self.on_sign_attachment(path, widgets, &sender, root)
+                }
+
+                ComposeInput::SigningDone { path, outcome } => {
+                    self.on_signing_done(path, outcome, widgets, &sender)
                 }
 
                 ComposeInput::Zoom(step) => self.on_zoom(step),

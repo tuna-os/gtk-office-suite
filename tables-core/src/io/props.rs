@@ -37,6 +37,9 @@ pub struct SheetXlsxProps {
     /// Rows the file asks to be fitted to their content on open (an ods
     /// row style with `style:use-optimal-row-height="true"`), 0-based.
     pub fit_rows: std::collections::HashSet<usize>,
+    /// Rows an xlsx gives a height (`ht`) but not as its own (no
+    /// `customHeight`), in pixels, 0-based: Calc refits them on open.
+    pub refit_rows: std::collections::HashMap<usize, f64>,
     /// Worksheet default row height in pixels, including rows absent from
     /// sheetData. Explicit row heights override this value.
     pub default_row_height: Option<f64>,
@@ -720,7 +723,13 @@ pub fn read_sheet_props_from_xlsx(
                 let tag = tag.split('>').next().unwrap_or("").trim_end_matches('/');
                 let hidden = xml_bool_attr(tag, "hidden");
                 let custom_height = xml_bool_attr(tag, "customHeight");
-                if !hidden && !custom_height {
+                let height = || {
+                    xml_attr(tag, "ht")
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|h| h.is_finite() && *h >= 0.0)
+                        .map(height_points_to_pixels)
+                };
+                if !hidden && !custom_height && height().is_none() {
                     continue;
                 }
                 if let Some(r) = xml_attr(tag, "r").and_then(|v| v.parse::<usize>().ok()) {
@@ -730,13 +739,11 @@ pub fn read_sheet_props_from_xlsx(
                         if hidden {
                             props.hidden_rows.insert(r - 1); // 1-based → 0-based
                         }
-                        if custom_height {
-                            if let Some(px) = xml_attr(tag, "ht")
-                                .and_then(|v| v.parse::<f64>().ok())
-                                .filter(|h| h.is_finite() && *h >= 0.0)
-                                .map(height_points_to_pixels)
-                            {
+                        if let Some(px) = height() {
+                            if custom_height {
                                 props.row_heights.insert(r - 1, px);
+                            } else if !hidden {
+                                props.refit_rows.insert(r - 1, px);
                             }
                         }
                     }
@@ -1719,11 +1726,22 @@ fn odf_text_code(xml: &str) -> String {
     out.trim_end_matches('\n').to_string()
 }
 
+/// Height in mm of one line of Calc's default header text (10 pt Liberation
+/// Sans, 11.17 pt from ascent to descent). An active header with an empty
+/// paragraph is at least this plus its gap tall. Measured against Calc 26.2
+/// with `fo:min-height="0"`: the 44th and 43rd 15 pt rows drop between gaps
+/// of 0.80/0.82 in and 0.90/0.92 in, which puts the line between 3.74 and
+/// 4.14 mm.
+const ODF_HEADER_LINE_MM: f64 = 3.94;
+
 /// Page height reserved in mm by `<style:header-style>` or
-/// `<style:footer-style>` inside a `<style:page-layout>`: Calc subtracts
-/// `fo:min-height` plus the inner gap (`fo:margin-bottom` for header,
-/// `fo:margin-top` for footer) from the printable body height whenever
+/// `<style:footer-style>` inside a `<style:page-layout>` whenever
 /// `<style:header>` / `<style:footer>` on the master page is active (#2922).
+/// `fo:min-height` already counts the inner gap (`fo:margin-bottom` for a
+/// header, `fo:margin-top` for a footer), so Calc reserves the larger of it
+/// and the gap plus one line of text, not their sum: with a 0.5 in
+/// min-height and a 0.1 in gap it fits 48 rows of 15 pt on A4 at 0.3 in
+/// margins, where the sum would leave room for 47.
 fn odf_header_footer_reserve_mm(layout_body: &str, style_tag: &str, gap_attr: &str) -> f64 {
     let Some(block) = split_elements(layout_body, style_tag).into_iter().next() else {
         return 0.0;
@@ -1742,7 +1760,7 @@ fn odf_header_footer_reserve_mm(layout_body: &str, style_tag: &str, gap_attr: &s
         .or_else(|| xml_attr(props_tag, "fo:margin"))
         .and_then(odf_length_to_mm)
         .unwrap_or(0.0);
-    (min_h + gap).max(0.0)
+    min_h.max(gap + ODF_HEADER_LINE_MM).max(0.0)
 }
 
 /// Style names of `family` (`"table-row"` or `"table-column"`) that force a
@@ -1971,7 +1989,8 @@ pub(super) fn read_sheet_props_from_ods_within(
     // Data styles live in content.xml's automatic styles, and a named one
     // can be in styles.xml.
     let styles_xml = zip.optional_part_to_string("styles.xml", &mut budget);
-    let default_font = super::ods_styles::document_default_font(&styles_xml);
+    // No default cell font of its own: Calc's (Liberation Sans 10), not Calibri 11.
+    let default_font = super::ods_styles::document_default_font(&styles_xml).or(Some(("Liberation Sans".into(), 10.0)));
     let mut data_styles = super::ods_numfmt::parse_data_styles(&styles_xml);
     data_styles.extend(super::ods_numfmt::parse_data_styles(&xml));
     let cell_styles = super::ods_styles::parse_ods_cell_styles(&xml, &data_styles);
@@ -2681,6 +2700,30 @@ Due &lt;Friday&gt;</t></r></text></comment>
         w.finish().unwrap();
     }
 
+    /// An ODS that sets no default cell font opens in Calc's own, Liberation
+    /// Sans 10, not the xlsx default (paginated-ods-header-margin); one that
+    /// sets it keeps its own.
+    #[test]
+    fn an_ods_without_a_default_font_takes_calcs() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = "<office:body><office:spreadsheet><table:table table:name=\"S\"><table:table-row>\
+                    <table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>\
+                    </office:spreadsheet></office:body>";
+        let bare = dir.path().join("bare.ods");
+        write_ods_fixture(&bare, body);
+        let props = read_sheet_props_from_ods(bare.to_str().unwrap());
+        assert_eq!(props["S"].default_font, Some(("Liberation Sans".into(), 10.0)));
+        let own = dir.path().join("own.ods");
+        write_ods_with_styles(
+            &own,
+            body,
+            "<office:styles><style:default-style style:family=\"table-cell\">\
+             <style:text-properties style:font-name=\"DejaVu Sans\" fo:font-size=\"12pt\"/></style:default-style></office:styles>",
+        );
+        let props = read_sheet_props_from_ods(own.to_str().unwrap());
+        assert_eq!(props["S"].default_font, Some(("DejaVu Sans".into(), 12.0)));
+    }
+
     #[test]
     fn active_ods_header_and_footer_reserve_add_to_page_margins() {
         let styles = "<office:automatic-styles>\
@@ -2702,7 +2745,8 @@ Due &lt;Friday&gt;</t></r></text></comment>
         let props = read_sheet_props_from_ods(path.to_str().unwrap());
         let plain = props["Plain"].page_setup.as_ref().unwrap();
         let scaled = props["Scaled"].page_setup.as_ref().unwrap();
-        assert!((plain.margin_top_mm - 0.85 * 25.4).abs() < 0.05, "{}", plain.margin_top_mm);
+        // The header's 0.45 in min-height covers its 0.1 in gap and a line.
+        assert!((plain.margin_top_mm - 0.75 * 25.4).abs() < 0.05, "{}", plain.margin_top_mm);
         assert!((plain.margin_bottom_mm - 0.75 * 25.4).abs() < 0.05, "{}", plain.margin_bottom_mm);
         assert!((scaled.margin_top_mm - 0.3 * 25.4).abs() < 0.05, "{}", scaled.margin_top_mm);
         assert!((scaled.margin_bottom_mm - 0.3 * 25.4).abs() < 0.05, "{}", scaled.margin_bottom_mm);
