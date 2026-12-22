@@ -116,10 +116,13 @@ src/search_provider.rs
 src/secret/linux.rs
 src/session/bridges/bridge.rs
 src/session/bridges/mod.rs
+src/session/call/inhibit.rs
 src/session/mod.rs
 src/session/notifications/mod.rs
 src/session/room/imp/bridge_content.rs
+src/session/room/imp/latest_event.rs
 src/session/room/join_rule.rs
+src/session/room/latest_message.rs
 src/session/room/mod.rs
 src/session/room/permissions.rs
 src/session/room/timeline/event/mod.rs
@@ -155,6 +158,7 @@ src/session_view/invite_request.blp
 src/session_view/invite_request.rs
 src/session_view/media_viewer.blp
 src/session_view/media_viewer.rs
+src/session_view/mod.rs
 src/session_view/room_details/addresses_subpage/completion_popover.blp
 src/session_view/room_details/addresses_subpage/mod.blp
 src/session_view/room_details/addresses_subpage/mod.rs
@@ -236,6 +240,8 @@ src/session_view/room_history/thread_panel.rs
 src/session_view/room_history/title.blp
 src/session_view/room_history/typing_row.rs
 src/session_view/room_history/verification_info_bar.rs
+src/session_view/room_picker_dialog.blp
+src/session_view/room_picker_dialog.rs
 src/session_view/sidebar/mod.blp
 src/session_view/sidebar/mod.rs
 src/session_view/sidebar/room_row.rs
@@ -252,4 +258,5 @@ src/utils/matrix/mod.rs
 src/utils/matrix/utd.rs
 src/utils/media/image/mod.rs
 src/utils/media/mod.rs
+src/utils/open_file.rs
 src/window.blp

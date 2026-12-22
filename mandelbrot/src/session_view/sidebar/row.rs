@@ -518,7 +518,6 @@ mod imp {
                     | RoomCategory::Normal
                     | RoomCategory::Bridges
                     | RoomCategory::LowPriority
-                    | RoomCategory::Left
             ) {
                 if room.is_direct() {
                     action_group.add_action_entries([gio::ActionEntry::builder(

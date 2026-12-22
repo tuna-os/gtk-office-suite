@@ -12,6 +12,7 @@ pub(crate) mod fractional_edges;
 pub(crate) mod icon_theme;
 pub(crate) mod launcher_badge;
 pub(crate) mod legacy;
+pub(crate) mod mandelbrot;
 pub(crate) mod memory_report;
 pub(crate) mod nautilus_ext;
 pub(crate) mod notify;

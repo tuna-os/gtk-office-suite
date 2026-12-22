@@ -4,25 +4,69 @@ using Adw 1;
 template $ContentMessageFile: Adw.Bin {
   focusable: true;
   valign: center;
+  halign: start;
 
   Gtk.Box {
-    spacing: 6;
+    spacing: 12;
 
     Gtk.Image {
-      visible: bind template.compact;
       icon-name: "document-symbolic";
+      accessible-role: presentation;
     }
 
-    Gtk.Label {
-      ellipsize: end;
-      label: bind template.filename;
+    Gtk.Box {
+      orientation: vertical;
+      valign: center;
+      hexpand: true;
+
+      Gtk.Label {
+        ellipsize: middle;
+        xalign: 0;
+        label: bind template.filename;
+        tooltip-text: bind template.filename;
+      }
+
+      Gtk.Label size_label {
+        visible: false;
+        ellipsize: end;
+        xalign: 0;
+
+        styles [
+          "caption",
+          "dimmed",
+          "numeric",
+        ]
+      }
+    }
+
+    Gtk.Button open {
+      visible: bind template.compact inverted;
+      valign: center;
+      icon-name: "external-link-symbolic";
+      tooltip-text: _("Open File");
+      action-name: "event.file-open";
+
+      styles [
+        "flat",
+        "circular",
+      ]
+
+      accessibility {
+        label: _("Open File");
+      }
     }
 
     Gtk.Button save {
       visible: bind template.compact inverted;
+      valign: center;
       icon-name: "save-symbolic";
       tooltip-text: _("Save File");
       action-name: "event.file-save";
+
+      styles [
+        "flat",
+        "circular",
+      ]
 
       accessibility {
         label: _("Save File");

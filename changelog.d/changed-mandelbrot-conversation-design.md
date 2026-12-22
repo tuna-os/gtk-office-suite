@@ -1,0 +1,1 @@
+- Mandelbrot: files are shown as cards with their size, your own reactions use the accent color, read receipts take less space, and the sidebar is wider.

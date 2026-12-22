@@ -1,0 +1,1 @@
+- Mandelbrot: calls in the timeline no longer say to use another client to answer, About no longer links to Fractal's support room, and two items of the main menu no longer share the same access key.

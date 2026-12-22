@@ -38,11 +38,30 @@ template $CallView: Adw.Bin {
     };
 
     [overlay]
+    Gtk.Label waiting_label {
+      visible: false;
+      can-target: false;
+      halign: center;
+      valign: center;
+      margin-start: 24;
+      margin-end: 24;
+      justify: center;
+      wrap: true;
+      label: _("Waiting for others to join");
+
+      styles [
+        "title-3",
+        "dimmed",
+      ]
+    }
+
+    [overlay]
     Adw.Bin self_view {
       halign: end;
       valign: end;
       margin-end: 20;
-      margin-bottom: 20;
+      // Above the controls, which it would be behind in a narrow window.
+      margin-bottom: 92;
       width-request: 160;
       height-request: 100;
       overflow: hidden;

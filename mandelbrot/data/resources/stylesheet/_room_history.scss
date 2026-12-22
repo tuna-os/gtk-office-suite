@@ -288,6 +288,18 @@ message-location, message-visual-media {
   @include vendor.focus-ring();
 }
 
+.file-card {
+  padding: 6px 6px 6px 12px;
+  border-radius: vendor.$menu_radius;
+  background-color: color-mix(in srgb, var(--view-fg-color) 6%, transparent);
+
+  @include vendor.focus-ring();
+
+  &:dir(rtl) {
+    padding: 6px 12px 6px 6px;
+  }
+}
+
 message-poll {
   padding-top: 3px;
   padding-bottom: 3px;
@@ -397,6 +409,15 @@ message-reactions {
     }
   }
 
+  // The reactions of the user.
+  .toggle:checked {
+    background-color: color-mix(in srgb, var(--accent-bg-color) 25%, transparent);
+
+    &:hover {
+      background-color: color-mix(in srgb, var(--accent-bg-color) 35%, transparent);
+    }
+  }
+
   &:dir(ltr) .toggle {
     padding: 1px 0 1px 6px;
   }
@@ -452,9 +473,9 @@ message-reactions {
 }
 
 read-receipts-list {
-  min-height: 20px;
-  min-width: 20px;
-  padding: 6px;
+  min-height: 16px;
+  min-width: 16px;
+  padding: 4px 6px;
   border-radius: 9999px;
 
   @include vendor.focus-ring();
@@ -512,6 +533,18 @@ typing-row {
     @extend %nested-effect;
     padding-top: 2px;
     padding-bottom: 2px;
+  }
+}
+
+// A button inside the entry of the composer.
+button.entry-button {
+  margin: 3px -4px 3px 6px;
+  min-height: 28px;
+  min-width: 28px;
+  padding: 0;
+
+  &:dir(rtl) {
+    margin: 3px 6px 3px -4px;
   }
 }
 

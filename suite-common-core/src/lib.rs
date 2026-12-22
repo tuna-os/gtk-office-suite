@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod charts;
+pub mod chat;
 pub mod document;
 pub mod color;
 pub mod atomic_save;

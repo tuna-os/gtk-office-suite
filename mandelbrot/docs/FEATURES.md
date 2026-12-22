@@ -29,10 +29,17 @@ requirements, limitations, and troubleshooting, is [CALLING.md](CALLING.md).
   Closing the view keeps the call running; a compact call bar above the room
   timeline returns you to it.
 
+* **Staying awake**: the computer does not suspend during a call, and the
+  screen stays on while there is video or a shared screen to look at.
+
 * **Incoming calls**: urgent system notifications with Accept/Decline, using
   the freedesktop notification portal v2 `call.incoming` category (fully
   supported on Phosh; GNOME Shell support is landing across releases —
-  elsewhere they degrade to normal notifications with action buttons).
+  elsewhere they degrade to normal notifications with action buttons). Ringing
+  stops when the call ends, when its lifetime is over (MSC4075), and when you
+  answer or decline with another device. A call that you missed, or that only
+  asks for a silent notification, is a normal notification. **Decline** also
+  tells the caller (MSC4310).
 
 * **Encryption**: calls are end-to-end encrypted. Per-participant media keys
   are distributed over Olm-encrypted to-device messages and rotated when
@@ -52,7 +59,8 @@ requirements, limitations, and troubleshooting, is [CALLING.md](CALLING.md).
   support MSC4140 delayed events (Synapse ≥ 1.114 with the feature enabled).
 
 * Spec surface: MSC4143 (MatrixRTC), MSC3401 (`m.call.member`), MSC4195
-  (LiveKit focus), MSC4140 (delayed events), MSC4075 (call notifications).
+  (LiveKit focus), MSC4140 (delayed events), MSC4075 (call notifications),
+  MSC4310 (declined calls).
 
 ## Room widgets
 
@@ -83,7 +91,7 @@ sliding sync mid-session). The active mode is logged at startup.
 Both directions, on OAuth 2.0 homeservers (matrix.org and anything running
 matrix-authentication-service):
 
-* **Sign in with QR code** (login screen): scan the code shown by your
+* **Log in with QR code** (login screen): scan the code shown by your
   existing device, compare the two-digit check code, and the new session is
   set up with encryption transferred — no password typing.
 
@@ -155,6 +163,31 @@ matrix-authentication-service):
 * The selected space is remembered per account. Design notes and a comparison
   with other clients:
   [design/spaces-navigation.md](design/spaces-navigation.md).
+
+## Desktop integration
+
+* **Unread count on the dock icon**: the notifications of all your accounts are
+  added up on Mandelbrot's icon, in docks that support it (the TunaOS desktop,
+  Dash to Dock, Ubuntu Dock, KDE Plasma). It counts the same rooms as "Home" in
+  the space switcher.
+
+* **Notifications**: a message notification has a **Mark as Read** button, which
+  works without opening the window. Notifications go away when you read the
+  room, here or with another device.
+
+* **Search from the desktop**: rooms are offered in the search of the shell, the
+  best match and the most recently active first, with their avatar. With
+  several accounts, each result says which one it is from and opens there.
+  "Show all results" opens the same search in the room list.
+
+* **Open received files**: click a file in the conversation to open it in the
+  default app for it, such as Letters for a document. The app gets a read-only
+  copy, which is removed when Mandelbrot quits, so save the file to keep or
+  change it. A file that is a program, or that can contain one, asks first.
+
+* **Share to Chat**: Letters, Tables, Decks and Lifafa can hand a document to
+  Mandelbrot. You choose the room, and nothing is sent before you confirm it.
+  Lifafa's calendar opens the call screen for a meeting in a Matrix room.
 
 ## Under the hood
 

@@ -4,7 +4,7 @@ use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
 use mandelbrot_bridges::gate::FeatureGate;
-use matrix_sdk_ui::timeline::MembershipChange;
+use matrix_sdk_ui::timeline::{MembershipChange, SendTarget};
 use ruma::events::{
     AnyMessageLikeEventContent,
     poll::unstable_end::UnstablePollEndEventContent,
@@ -103,6 +103,36 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                         .build(),
                 ]);
             }
+
+            // Send the message again after the bridge could not deliver it.
+            if event.is_bridge_retriable() {
+                action_group.add_action_entries([gio::ActionEntry::builder("retry-send")
+                    .activate(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_, _, _| {
+                            spawn!(async move {
+                                imp.retry_send().await;
+                            });
+                        }
+                    ))
+                    .build()]);
+            }
+
+            // Discard our edit of the event that could not be sent.
+            if event.has_failed_edit() {
+                action_group.add_action_entries([gio::ActionEntry::builder("cancel-edit")
+                    .activate(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_, _, _| {
+                            spawn!(async move {
+                                imp.cancel_edit().await;
+                            });
+                        }
+                    ))
+                    .build()]);
+            }
         } else {
             let state = event.state();
 
@@ -120,21 +150,6 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                         move |_, _, _| {
                             spawn!(async move {
                                 imp.cancel_send().await;
-                            });
-                        }
-                    ))
-                    .build()]);
-            }
-
-            // Send the message again after the bridge could not deliver it.
-            if event.event_id().is_some() && event.is_bridge_retriable() {
-                action_group.add_action_entries([gio::ActionEntry::builder("retry-send")
-                    .activate(clone!(
-                        #[weak(rename_to = imp)]
-                        self,
-                        move |_, _, _| {
-                            spawn!(async move {
-                                imp.retry_send().await;
                             });
                         }
                     ))
@@ -409,18 +424,39 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
                 }
             }
             MessageType::File(_) => {
-                // Save message's file.
-                action_group.add_action_entries([gio::ActionEntry::builder("file-save")
-                    .activate(clone!(
-                        #[weak(rename_to = imp)]
-                        self,
-                        move |_, _, _| {
-                            spawn!(async move {
-                                imp.save_file().await;
-                            });
-                        }
-                    ))
-                    .build()]);
+                action_group.add_action_entries([
+                    // Open message's file.
+                    gio::ActionEntry::builder("file-open")
+                        .activate(clone!(
+                            #[weak(rename_to = imp)]
+                            self,
+                            move |_, action: &gio::SimpleAction, _| {
+                                // Do not open it twice, e.g. with a double click.
+                                action.set_enabled(false);
+                                spawn!(clone!(
+                                    #[strong]
+                                    action,
+                                    async move {
+                                        imp.open_file().await;
+                                        action.set_enabled(true);
+                                    }
+                                ));
+                            }
+                        ))
+                        .build(),
+                    // Save message's file.
+                    gio::ActionEntry::builder("file-save")
+                        .activate(clone!(
+                            #[weak(rename_to = imp)]
+                            self,
+                            move |_, _, _| {
+                                spawn!(async move {
+                                    imp.save_file().await;
+                                });
+                            }
+                        ))
+                        .build(),
+                ]);
             }
             MessageType::Notice(_) => {
                 // Copy text.
@@ -666,6 +702,30 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         {
             error!("Could not activate `room-history.edit` action");
         }
+    }
+
+    /// Open the media file of this row in another application.
+    async fn open_file(&self)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(event) = self.event() else {
+            error!("Could not open file of timeline item that is not an event");
+            return;
+        };
+        let Some(session) = event.room().session() else {
+            // Should only happen if the process is being closed.
+            return;
+        };
+        let Some(media_message) = event.media_message() else {
+            error!("Could not open file for non-media event");
+            return;
+        };
+
+        let client = session.client();
+        media_message
+            .open_in_app(&event.timestamp(), &client, &*self.obj())
+            .await;
     }
 
     /// Save the media file of this row.
@@ -914,6 +974,30 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         if let Err(error) = handle.await.unwrap() {
             error!("Could not discard local event: {error}");
             toast!(self.obj(), gettext("Could not discard message"));
+        }
+    }
+
+    /// Cancel sending our edit of the current event.
+    async fn cancel_edit(&self)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(event) = self.event() else {
+            error!("Could not discard edit of timeline item that is not an event");
+            return;
+        };
+
+        let matrix_timeline = event.timeline().matrix_timeline();
+        let identifier = event.identifier();
+        let handle = spawn_tokio!(async move {
+            matrix_timeline
+                .abort_send(&identifier, SendTarget::Edit)
+                .await
+        });
+
+        if let Err(error) = handle.await.unwrap() {
+            error!("Could not discard edit: {error}");
+            toast!(self.obj(), gettext("Could not discard edit"));
         }
     }
 

@@ -1,0 +1,1 @@
+- Mandelbrot: declining a call from its notification tells the caller, and stops the ringing on your other devices (MSC4310).

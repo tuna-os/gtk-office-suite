@@ -52,7 +52,7 @@ mod imp {
             self.parent_constructed();
             let obj = self.obj();
             obj.set_tag(Some(super::LoginBeeperPage::TAG));
-            obj.set_title(&gettext("Sign in with Beeper"));
+            obj.set_title(&gettext("Log In With Beeper"));
 
             let stack = gtk::Stack::builder()
                 .transition_type(gtk::StackTransitionType::SlideLeftRight)
@@ -67,7 +67,7 @@ mod imp {
                 .build();
             let email_button = pill(&gettext("_Send Code"));
             let email_page = page(
-                &gettext("Sign in with Beeper"),
+                &gettext("Log In With Beeper"),
                 &gettext(
                     "Enter the email address of your Beeper account. Beeper will email you a \
                      sign-in code.",

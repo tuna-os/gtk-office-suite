@@ -6,7 +6,7 @@
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
-use gtk::{glib, glib::clone};
+use gtk::{gio, glib, glib::clone};
 
 mod call_bar;
 mod dialog;
@@ -69,6 +69,8 @@ mod imp {
         #[template_child]
         participants_grid: TemplateChild<gtk::FlowBox>,
         #[template_child]
+        waiting_label: TemplateChild<gtk::Label>,
+        #[template_child]
         self_view: TemplateChild<adw::Bin>,
         #[template_child]
         self_view_stack: TemplateChild<gtk::Stack>,
@@ -94,6 +96,7 @@ mod imp {
         #[property(get, set = Self::set_state, explicit_notify, nullable)]
         state: RefCell<Option<CallState>>,
         state_handlers: RefCell<Vec<glib::SignalHandlerId>>,
+        participants_handler: RefCell<Option<(gio::ListModel, glib::SignalHandlerId)>>,
         hide_source: RefCell<Option<glib::SourceId>>,
     }
 
@@ -154,6 +157,17 @@ mod imp {
                             .upcast()
                     });
 
+                let participants = state.participants().upcast::<gio::ListModel>();
+                let handler = participants.connect_items_changed(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, _, _, _| {
+                        imp.update_waiting_label();
+                    }
+                ));
+                self.participants_handler
+                    .replace(Some((participants, handler)));
+
                 let mut handlers = Vec::new();
                 handlers.push(state.connect_muted_notify(clone!(
                     #[weak(rename_to = imp)]
@@ -182,6 +196,7 @@ mod imp {
                     self,
                     move |_| {
                         imp.update_labels();
+                        imp.update_waiting_label();
                     }
                 )));
                 handlers.push(state.connect_duration_notify(clone!(
@@ -215,12 +230,13 @@ mod imp {
                 self.state_handlers.replace(handlers);
             } else {
                 self.participants_grid
-                    .bind_model(gtk::gio::ListModel::NONE, |_| adw::Bin::new().upcast());
+                    .bind_model(gio::ListModel::NONE, |_| adw::Bin::new().upcast());
             }
 
             self.state.replace(state);
             self.update_controls();
             self.update_labels();
+            self.update_waiting_label();
             self.update_self_view();
             self.obj().notify_state();
         }
@@ -287,6 +303,15 @@ mod imp {
                 CallConnectionState::Failed => gettext("Connection failed"),
             };
             self.status_label.set_label(&status);
+        }
+
+        /// Update whether we tell that nobody else is in the call.
+        fn update_waiting_label(&self) {
+            let is_alone = self.state.borrow().as_ref().is_some_and(|state| {
+                state.connection_state() == CallConnectionState::Connected
+                    && state.participants().n_items() == 0
+            });
+            self.waiting_label.set_visible(is_alone);
         }
 
         /// Whether the bars should hide automatically.
@@ -383,6 +408,10 @@ mod imp {
 
         /// Disconnect the signal handlers of the current state.
         fn disconnect_signals(&self) {
+            if let Some((participants, handler)) = self.participants_handler.take() {
+                participants.disconnect(handler);
+            }
+
             if let Some(state) = self.state.borrow().as_ref() {
                 for handler in self.state_handlers.take() {
                     state.disconnect(handler);

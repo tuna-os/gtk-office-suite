@@ -1,0 +1,1 @@
+- Mandelbrot: message notifications have a Mark as Read button, which works without opening the window.

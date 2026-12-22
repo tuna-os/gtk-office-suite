@@ -142,6 +142,21 @@ impl AttachmentDrawer {
             .accel("space");
             first.insert(0, preview);
         }
+        if suite_common::chat::is_available() {
+            if let Some(att) = self.item_at(index).cloned() {
+                let window = self.window();
+                first.push(
+                    MenuEntry::new(i18n("Share to Chat…"), move || {
+                        crate::desktop::mandelbrot::share_attachment(
+                            &att.name,
+                            &att.data,
+                            window.as_ref(),
+                        )
+                    })
+                    .icon("mail-send-symbolic"),
+                );
+            }
+        }
         // The drawer gathers the whole conversation's files; this finds the
         // message a file came with (#213).
         let s = sender.clone();

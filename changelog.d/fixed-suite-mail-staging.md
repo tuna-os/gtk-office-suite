@@ -1,0 +1,1 @@
+- Letters, Tables and Decks: Send by Email stages its attachment where the desktop can read it when the app runs as a Flatpak.

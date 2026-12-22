@@ -96,14 +96,6 @@ template $LoginMethodPage: Adw.NavigationPage {
                 changed => $update_next_state() swapped;
                 entry-activated => $login_with_password() swapped;
               }
-            }
-
-            Gtk.ListBox {
-              accessible-role: group;
-
-              styles [
-                "boxed-list",
-              ]
 
               Adw.PasswordEntryRow password_entry {
                 title: _("Password");
@@ -113,28 +105,34 @@ template $LoginMethodPage: Adw.NavigationPage {
               }
             }
 
-            Gtk.Button sso_button {
-              styles [
-                "standalone-button",
-                "pill",
-              ]
+            Gtk.Box {
+              orientation: vertical;
+              spacing: 12;
 
-              label: _("Login via SSO");
-              can-shrink: true;
-              halign: center;
-              action-name: "login.sso";
-            }
+              $LoadingButton next_button {
+                content-label: _("Log In");
+                halign: center;
+                clicked => $login_with_password() swapped;
 
-            $LoadingButton next_button {
-              content-label: _("Next");
-              halign: center;
-              clicked => $login_with_password() swapped;
+                styles [
+                  "suggested-action",
+                  "standalone-button",
+                  "pill",
+                ]
+              }
 
-              styles [
-                "suggested-action",
-                "standalone-button",
-                "pill",
-              ]
+              Gtk.Button sso_button {
+                label: _("Log In With _Browser");
+                use-underline: true;
+                can-shrink: true;
+                halign: center;
+                action-name: "login.sso";
+
+                styles [
+                  "standalone-button",
+                  "pill",
+                ]
+              }
             }
           };
         };

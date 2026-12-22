@@ -1,0 +1,1 @@
+- Mandelbrot: the sidebar shows the number of unread notifications and marks mentions again on servers that do not send these counts, such as Synapse with sliding sync.

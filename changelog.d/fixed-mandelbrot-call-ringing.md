@@ -1,0 +1,1 @@
+- Mandelbrot: an incoming call stops ringing when it ends, when it rang for long enough, or when you answer it with another device. Calls that started before the app was opened, or that ask for a silent notification, no longer ring.

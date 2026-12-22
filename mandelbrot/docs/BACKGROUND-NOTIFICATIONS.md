@@ -43,7 +43,7 @@ Differences to handle when switching the closed-app path over:
 * **Invites and calls.** `show_push` also handles invites and call
   notifications through `AnySyncOrStrippedTimelineEvent`. `NotificationItem`
   carries `NotificationEvent::Invite` and `Timeline`, so the same body builders
-  (`message_notification_body`, `incoming_call_notification_body`,
+  (`message_notification_body`, `call_notification`,
   `own_invite_notification_body`) can take the item's event unchanged.
 * **Window-active suppression** (no notification for the open room) stays in
   the app; the SDK knows nothing about the UI.

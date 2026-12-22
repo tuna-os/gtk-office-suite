@@ -1,0 +1,1 @@
+- Mandelbrot: an edit that could not be sent is marked as failed, and can be discarded from the message's menu (from Fractal).

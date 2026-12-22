@@ -62,14 +62,17 @@ pub(crate) fn context_menu() -> gio::Menu {
 /// export, the print area, and the sheet's frozen rows and protection.
 pub(crate) fn main_menu_section() -> gio::Menu {
     use suite_common::{i18n, menus::section};
-    section(&[
+    let section = section(&[
         (&i18n("Export as _PDF…"), "app.export-pdf"),
         (&i18n("Send by _Email…"), "app.send-by-email"),
         (&i18n("Set Print _Area"), "app.set-print-area"),
         (&i18n("_Freeze Rows"), "app.toggle-freeze-rows"),
         (&i18n("Pro_tect Sheet"), "app.toggle-sheet-protection"),
         (&i18n("Sheet Protection _Settings…"), "app.protection-settings"),
-    ])
+    ]);
+    // After Send by Email.
+    section.insert_item(2, &suite_common::chat::menu_item(&i18n("Share to C_hat…"), "app.share-to-chat"));
+    section
 }
 
 fn toast(toasts: &adw::ToastOverlay, text: &str) {

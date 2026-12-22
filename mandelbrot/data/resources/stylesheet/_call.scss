@@ -38,6 +38,12 @@
   padding: 6px;
 }
 
+// The translucent red of destructive buttons is hard to see on these dark bars.
+.call-control-bar .destructive-action {
+  color: var(--destructive-fg-color);
+  background-color: var(--destructive-bg-color);
+}
+
 .call-top-bar {
   margin: 12px 12px 0;
 }

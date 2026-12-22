@@ -131,7 +131,7 @@ mod imp {
                     gettext_f(
                         // Translators: Do NOT translate the content between '{' and '}', this
                         // is a variable name.
-                        "Incoming video call from {user}. Use another client to answer.",
+                        "Incoming video call from {user}.",
                         &[("user", &sender.disambiguated_name())],
                     )
                 };
@@ -145,7 +145,7 @@ mod imp {
                     gettext_f(
                         // Translators: Do NOT translate the content between '{' and '}', this
                         // is a variable name.
-                        "Incoming call from {user}. Use another client to answer.",
+                        "Incoming call from {user}.",
                         &[("user", &sender.disambiguated_name())],
                     )
                 };

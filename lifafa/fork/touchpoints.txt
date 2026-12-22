@@ -189,6 +189,7 @@ src/ui/accounts/pages/senders.rs
 src/ui/accounts/pages/smart.rs
 src/ui/accounts/pages/tags.rs
 src/ui/attachment_drawer.rs
+src/ui/attachment_drawer/actions.rs
 src/ui/attachment_drawer/cells.rs
 src/ui/attachments_gallery.rs
 src/ui/attachments_gallery/ratio_box.rs
@@ -299,6 +300,7 @@ src/ui/accounts/shared.rs
 src/ui/calendar_page/data.rs
 src/ui/calendar_page/editor.rs
 src/ui/calendar_page/grid_draw.rs
+src/ui/calendar_page/inspect.rs
 src/ui/calendar_page/month.rs
 src/ui/calendar_page/paint.rs
 src/ui/compose/pgp_check.rs

@@ -89,6 +89,9 @@ template $ContentRoomHistory: Adw.Bin {
       child: Adw.OverlaySplitView thread_split_view {
         sidebar-position: end;
         show-sidebar: false;
+        // Otherwise the panel opens by itself, without a thread, when the window
+        // becomes wide.
+        pin-sidebar: true;
         min-sidebar-width: 300;
         max-sidebar-width: 440;
         sidebar-width-fraction: 0.35;

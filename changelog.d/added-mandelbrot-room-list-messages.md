@@ -1,0 +1,1 @@
+- Mandelbrot: the room list shows the latest message of each room, who wrote it, and when.

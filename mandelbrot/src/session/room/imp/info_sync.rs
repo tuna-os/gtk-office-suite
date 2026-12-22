@@ -47,5 +47,9 @@ impl Room {
         self.join_rule.update(room_info.join_rule());
         self.update_guests_allowed();
         self.update_history_visibility();
+        // The unread counts are part of the room info.
+        self.update_highlight();
+        // So is the latest event.
+        self.update_latest_event().await;
     }
 }

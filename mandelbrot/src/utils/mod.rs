@@ -30,6 +30,7 @@ mod macros;
 pub(crate) mod matrix;
 pub(crate) mod media;
 pub(crate) mod notifications;
+pub(crate) mod open_file;
 mod placeholder_object;
 mod single_item_list_model;
 pub(crate) mod sourceview;

@@ -45,6 +45,7 @@ mod bridge;
 mod category;
 mod highlight_flags;
 mod join_rule;
+mod latest_message;
 mod member;
 mod member_list;
 mod moderation;
@@ -59,6 +60,7 @@ pub(crate) use self::{
     category::{RoomCategory, TargetRoomCategory},
     highlight_flags::HighlightFlags,
     join_rule::{JoinRule, JoinRuleValue},
+    latest_message::LatestMessage,
     member::{Member, Membership},
     member_list::*,
     permissions::*,
@@ -101,6 +103,7 @@ mod imp {
     mod bridge_content;
     mod bridge_sync;
     mod info_sync;
+    mod latest_event;
     mod typing;
     mod upgrade;
 
@@ -209,6 +212,12 @@ mod imp {
         /// If it is not known, it will return `0`.
         #[property(get)]
         latest_activity: Cell<u64>,
+        /// The latest message of this room, to show in the room list.
+        pub(super) latest_message: RefCell<Option<LatestMessage>>,
+        /// Whether the SDK keeps track of the latest event of this room.
+        listens_to_latest_event: Cell<bool>,
+        /// Incremented every time that we start to look at the latest event.
+        latest_event_generation: Cell<u32>,
         /// Whether this room is marked as unread.
         #[property(get)]
         is_marked_unread: Cell<bool>,
@@ -340,8 +349,12 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for Room {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("room-forgotten").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    Signal::builder("room-forgotten").build(),
+                    Signal::builder("latest-message-changed").build(),
+                ]
+            });
             SIGNALS.as_ref()
         }
 
@@ -396,6 +409,8 @@ mod imp {
                         imp.update_with_room_info(imp.matrix_room().clone_info())
                             .await;
                         imp.load_bridge_info().await;
+                        // A message of a bridge can only be read with the bridge info.
+                        imp.update_latest_event().await;
                         imp.load_network_mute().await;
                         imp.watch_room_info();
 
@@ -785,6 +800,15 @@ mod imp {
 
             self.category.set(category);
             self.obj().notify_category();
+
+            // The invite might have been accepted or declined with another device.
+            if old_category == RoomCategory::Invited
+                && let Some(session) = self.session.upgrade()
+            {
+                session
+                    .notifications()
+                    .withdraw_read_for_room(self.room_id());
+            }
 
             // Check if the previous state was different.
             let room_state = self.matrix_room().state();
@@ -1472,6 +1496,13 @@ mod imp {
 
             self.is_read.set(is_read);
             self.obj().notify_is_read();
+
+            // The messages might have been read with another device.
+            if is_read && let Some(session) = self.session.upgrade() {
+                session
+                    .notifications()
+                    .withdraw_read_for_room(self.room_id());
+            }
         }
 
         /// Handle the trigger emitted when a read change might have occurred.
@@ -1498,7 +1529,7 @@ mod imp {
         }
 
         /// Update the highlight of the room from the current state.
-        fn update_highlight(&self) {
+        pub(super) fn update_highlight(&self) {
             let mut highlight = HighlightFlags::empty();
 
             if matches!(self.category.get(), RoomCategory::Left) {
@@ -1511,14 +1542,23 @@ mod imp {
             if self.is_read.get() {
                 self.set_notification_count(0);
             } else {
-                let counts = self.matrix_room().unread_notification_counts();
+                let matrix_room = self.matrix_room();
+                let server_counts = matrix_room.unread_notification_counts();
+                let notification_count = unread_count(
+                    server_counts.notification_count,
+                    matrix_room.num_unread_notifications(),
+                );
+                let highlight_count = unread_count(
+                    server_counts.highlight_count,
+                    matrix_room.num_unread_mentions(),
+                );
 
-                if counts.highlight_count > 0 {
+                if highlight_count > 0 {
                     highlight = HighlightFlags::all();
                 } else {
                     highlight = HighlightFlags::BOLD;
                 }
-                self.set_notification_count(counts.notification_count);
+                self.set_notification_count(notification_count);
             }
 
             self.set_highlight(highlight);
@@ -2328,7 +2368,56 @@ impl Room {
         self.imp().handle_ambiguity_changes(changes);
     }
 
+    /// The text of the latest message, to show in the room list.
+    pub(crate) fn latest_message_text(&self) -> Option<String> {
+        self.imp()
+            .latest_message
+            .borrow()
+            .as_ref()
+            .map(|message| message.text.clone())
+    }
+
+    /// When the latest message was sent, if we know it.
+    pub(crate) fn latest_message_date(&self) -> Option<glib::DateTime> {
+        self.imp()
+            .latest_message
+            .borrow()
+            .as_ref()
+            .map(|message| message.timestamp)
+            .filter(|timestamp| *timestamp > 0)
+            .and_then(|timestamp| i64::try_from(timestamp / 1000).ok())
+            .and_then(|secs| glib::DateTime::from_unix_utc(secs).ok())
+            .and_then(|date| date.to_local().ok())
+    }
+
+    /// Whether the latest message is one of ours that could not be sent.
+    pub(crate) fn has_latest_message_failed(&self) -> bool {
+        self.imp()
+            .latest_message
+            .borrow()
+            .as_ref()
+            .is_some_and(|message| message.has_failed)
+    }
+
+    /// Connect to the signal emitted when the latest message changed.
+    pub(crate) fn connect_latest_message_changed<F: Fn(&Self) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "latest-message-changed",
+            true,
+            closure_local!(move |obj: Self| {
+                f(&obj);
+            }),
+        )
+    }
+
     /// Update the latest activity of the room with the given events.
+    ///
+    /// The SDK's latest event also does this. It can be an event that does not
+    /// count, like a notice, and then it hides the message before it. The
+    /// timeline has both.
     ///
     /// The events must be in reverse chronological order.
     fn update_latest_activity<'a>(&self, events: impl Iterator<Item = &'a Event>) {
@@ -2383,7 +2472,11 @@ impl Room {
     /// from one of them.
     pub(crate) fn refresh_direct(&self) {
         let obj = self.clone();
-        spawn!(async move { obj.imp().update_direct().await });
+        spawn!(async move {
+            obj.imp().update_direct().await;
+            // Only groups show who sent the latest message.
+            obj.imp().update_latest_event().await;
+        });
     }
 
     /// Reload what this room is bridged to from the room state.
@@ -2726,6 +2819,32 @@ fn is_bridge_bot_dm(is_management_room: bool, member: Option<DirectMemberBotInfo
         || member.is_some_and(|member| {
             member.is_known_bridge || (member.has_bot_profile_flag && member.is_profile_trusted)
         })
+}
+
+/// The number of unread events to show, from the count of the server and the
+/// count that the SDK computed.
+///
+/// Neither is enough alone. Synapse always sends 0 with sliding sync, and no
+/// server can see the mentions in an encrypted room. The SDK only counts the
+/// events that it loaded.
+fn unread_count(server: u64, client: u64) -> u64 {
+    server.max(client)
+}
+
+#[cfg(test)]
+mod unread_count_tests {
+    use super::unread_count;
+
+    #[test]
+    fn sliding_sync_server_without_counts_uses_the_client_count() {
+        assert_eq!(unread_count(0, 3), 3);
+    }
+
+    #[test]
+    fn events_that_are_not_loaded_use_the_server_count() {
+        assert_eq!(unread_count(12, 3), 12);
+        assert_eq!(unread_count(0, 0), 0);
+    }
 }
 
 #[cfg(test)]

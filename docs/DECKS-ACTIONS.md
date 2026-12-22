@@ -55,6 +55,7 @@ calls them with more than one; they keep their unit tests
 | `app.export-png` | none: writes the current slide as a PNG | `DecksExportSmoke` |
 | `app.send-by-email` | none: writes the deck to a temporary file and hands it to the mail client | `DecksSendByEmailSmoke` |
 | `app.send-as-pdf-by-email` | none: writes the deck's PDF export to a temporary file and hands it to the mail client | `DecksSendAsPdfByEmailSmoke` |
+| `app.share-to-chat` | none: writes the deck to a temporary file and hands it to Mandelbrot, which asks for the room; enabled only where Mandelbrot is installed | `DecksShareToChatSmoke` |
 | `app.preferences` | *UI only* | — |
 | `app.show-shortcuts` | *UI only* | — |
 

@@ -1,4 +1,5 @@
 use adw::{prelude::*, subclass::prelude::*};
+use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
 use ruma::{OwnedEventId, OwnedUserId, RoomId, RoomOrAliasId};
 use tracing::{error, warn};
@@ -18,6 +19,7 @@ mod invite_request;
 mod media_viewer;
 mod room_details;
 mod room_history;
+mod room_picker_dialog;
 mod sidebar;
 mod space_overview;
 
@@ -25,17 +27,20 @@ pub(crate) use self::create_direct_chat_dialog::CreateDirectChatDialog;
 use self::{
     content::Content, create_room_dialog::CreateRoomDialog, explore::Explore, invite::Invite,
     invite_request::InviteRequest, media_viewer::MediaViewer, room_details::RoomDetails,
-    room_history::RoomHistory, sidebar::Sidebar, space_overview::SpaceOverview,
+    room_history::RoomHistory, room_picker_dialog::RoomPickerDialog, sidebar::Sidebar,
+    space_overview::SpaceOverview,
 };
 use crate::{
     Window,
     components::{RoomPreviewDialog, UserProfileDialog},
+    hand_off::ShareRequest,
     intent::SessionIntent,
     prelude::*,
     session::{
         IdentityVerification, Room, RoomCategory, RoomList, Session, SidebarItemList,
         SidebarListModel, VerificationKey,
     },
+    spawn, toast,
     utils::matrix::{MatrixEventIdUri, MatrixIdUri, MatrixRoomIdUri, VisualMediaMessage},
 };
 
@@ -551,6 +556,13 @@ mod imp {
             room_search.set_search_mode(!room_search.is_search_mode());
         }
 
+        /// Search for the given text in the list of rooms.
+        pub(super) fn search_rooms(&self, text: &str) {
+            // On narrow windows, the room might be shown instead of the list.
+            self.split_view.set_show_content(false);
+            self.sidebar.search_rooms(text);
+        }
+
         /// Update the width of the sidebar according to whether the space
         /// switcher is visible.
         fn update_sidebar_width(&self) {
@@ -618,11 +630,6 @@ mod imp {
             self.content.handle_paste_action();
         }
 
-        /// Send the given file in the room being shown, if a room is.
-        pub(super) async fn send_file(&self, file: gio::File) -> bool {
-            self.content.send_file(file).await
-        }
-
         /// Show the given media event in the media viewer.
         pub(super) fn show_media_viewer(
             &self,
@@ -658,6 +665,9 @@ mod imp {
                 SessionIntent::ShowRoomCall(room_uri) => {
                     self.show_room_call(&room_uri);
                 }
+                SessionIntent::ShareFile(request) => {
+                    self.share_file(request);
+                }
                 SessionIntent::CreateRoom => {
                     self.create_room();
                 }
@@ -675,6 +685,8 @@ mod imp {
                 return;
             };
             if !self.select_room_if_exists(&room_uri.id) {
+                // Offer to join the room first.
+                self.show_matrix_uri(uri.clone());
                 return;
             }
             let Some(room) = self.selected_room() else {
@@ -682,6 +694,56 @@ mod imp {
             };
 
             present_call_dialog(&*self.obj(), &session, &room);
+        }
+
+        /// Share a file from another application.
+        ///
+        /// Nothing is sent before the user confirms it in the composer. If the
+        /// request does not name a room, the user chooses one first.
+        fn share_file(&self, request: ShareRequest) {
+            let Some(room_list) = self.room_list() else {
+                return;
+            };
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    let obj = imp.obj();
+
+                    let room = if let Some(identifier) = &request.room {
+                        let room = RoomOrAliasId::parse(identifier.as_str())
+                            .ok()
+                            .and_then(|identifier| room_list.get_by_identifier(&identifier));
+                        if room.is_none() {
+                            warn!(
+                                "Cannot share in `{identifier}`: the room is not in this account"
+                            );
+                            toast!(obj, gettext("Room not found"));
+                        }
+                        room
+                    } else {
+                        let filename = request
+                            .path
+                            .file_name()
+                            .map(|name| name.to_string_lossy())
+                            .unwrap_or_default();
+                        RoomPickerDialog::new(&room_list, &filename)
+                            .choose_room(&*obj)
+                            .await
+                            .and_then(|room_id| room_list.get(&room_id))
+                    };
+                    let Some(room) = room else {
+                        return;
+                    };
+
+                    imp.select_room(room);
+                    let file = gio::File::for_path(&request.path);
+                    if !imp.content.send_file(file).await {
+                        toast!(obj, gettext("Cannot share this file"));
+                    }
+                }
+            ));
         }
 
         /// Show the given `MatrixIdUri`.
@@ -739,13 +801,6 @@ impl SessionView {
         self.imp().handle_paste_action();
     }
 
-    /// Send the given file in the room being shown, if a room is.
-    ///
-    /// Returns `false` if no room is shown.
-    pub(crate) async fn send_file(&self, file: gio::File) -> bool {
-        self.imp().send_file(file).await
-    }
-
     /// Show the given media event in the media viewer.
     pub(crate) fn show_media_viewer(
         &self,
@@ -761,6 +816,11 @@ impl SessionView {
     /// Show the given `MatrixIdUri`.
     pub(crate) fn show_matrix_uri(&self, uri: MatrixIdUri) {
         self.imp().show_matrix_uri(uri);
+    }
+
+    /// Search for the given text in the list of rooms.
+    pub(crate) fn search_rooms(&self, text: &str) {
+        self.imp().search_rooms(text);
     }
 
     /// Process the given intent.

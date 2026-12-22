@@ -10,7 +10,9 @@ use matrix_sdk::{
     attachment::{AttachmentInfo, Thumbnail},
     room::edit::EditedContent,
 };
-use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource};
+use matrix_sdk_ui::timeline::{
+    AttachmentConfig, AttachmentSource, EventSendState, SendTarget, TimelineEventItemId,
+};
 use ruma::events::room::message::RoomMessageEventContentWithoutRelation;
 use tracing::error;
 
@@ -59,6 +61,26 @@ pub(super) async fn send_message(
         Some(RelationInfo::Edit(event_id)) => {
             let matrix_room = timeline.room().matrix_room().clone();
             let handle = spawn_tokio!(async move {
+                // A previous edit that failed blocks the send queue, and this
+                // one replaces it.
+                let has_failed_edit = matrix_timeline
+                    .item_by_event_id(&event_id)
+                    .await
+                    .is_some_and(|item| {
+                        matches!(
+                            item.edit_send_state(),
+                            Some(EventSendState::SendingFailed { .. })
+                        )
+                    });
+                if has_failed_edit {
+                    matrix_timeline
+                        .abort_send(
+                            &TimelineEventItemId::EventId(event_id.clone()),
+                            SendTarget::Edit,
+                        )
+                        .await?;
+                }
+
                 let full_content = matrix_room
                     .make_edit_event(&event_id, EditedContent::RoomMessage(content))
                     .await

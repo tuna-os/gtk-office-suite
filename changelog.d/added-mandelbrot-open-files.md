@@ -1,0 +1,1 @@
+- Mandelbrot: a received file can be opened from the conversation in the default app for it, as a read-only copy. A file that is a program, or that can contain one, asks first (#3281).

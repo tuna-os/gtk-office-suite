@@ -229,7 +229,7 @@ mod imp {
             let item = Arc::new(item);
             let prev_item = self.item.replace(Some(item.clone()));
 
-            self.reactions.update(Some(item.reactions()));
+            self.reactions.update(item.reactions());
             self.update_read_receipts(item.read_receipts());
 
             let prev_source = prev_item.as_ref().and_then(|i| i.original_json());
@@ -352,34 +352,60 @@ mod imp {
             self.item().original_json().is_some()
         }
 
+        /// The state to show for the given send state of this event or of our
+        /// edit of it, if it was not sent yet.
+        fn send_state_to_message_state(
+            &self,
+            send_state: &EventSendState,
+            request: &str,
+        ) -> Option<MessageState> {
+            match send_state {
+                EventSendState::NotSentYet { .. } => Some(MessageState::Sending),
+                EventSendState::SendingFailed {
+                    error,
+                    is_recoverable,
+                } => {
+                    if !matches!(
+                        self.state.get(),
+                        MessageState::PermanentError | MessageState::RecoverableError,
+                    ) {
+                        error!("Could not send {request}: {error}");
+                    }
+
+                    Some(if *is_recoverable {
+                        MessageState::RecoverableError
+                    } else {
+                        MessageState::PermanentError
+                    })
+                }
+                EventSendState::Sent { .. } => None,
+            }
+        }
+
+        /// Whether our own edit of this event could not be sent.
+        pub(super) fn has_failed_edit(&self) -> bool {
+            matches!(
+                self.item().edit_send_state(),
+                Some(EventSendState::SendingFailed { .. })
+            )
+        }
+
         /// Compute the current state of this event.
         fn compute_state(&self) -> MessageState {
             let item = self.item();
 
-            if let Some(send_state) = item.send_state() {
-                match send_state {
-                    EventSendState::NotSentYet { .. } => return MessageState::Sending,
-                    EventSendState::SendingFailed {
-                        error,
-                        is_recoverable,
-                    } => {
-                        if !matches!(
-                            self.state.get(),
-                            MessageState::PermanentError | MessageState::RecoverableError,
-                        ) {
-                            error!("Could not send message: {error}");
-                        }
+            // The state of the event itself, if it is a local echo.
+            if let Some(send_state) = item.send_state()
+                && let Some(state) = self.send_state_to_message_state(send_state, "message")
+            {
+                return state;
+            }
 
-                        let new_state = if *is_recoverable {
-                            MessageState::RecoverableError
-                        } else {
-                            MessageState::PermanentError
-                        };
-
-                        return new_state;
-                    }
-                    EventSendState::Sent { .. } => {}
-                }
+            // The state of our own edit of this event, if it was not sent yet.
+            if let Some(send_state) = item.edit_send_state()
+                && let Some(state) = self.send_state_to_message_state(send_state, "edit")
+            {
+                return state;
             }
 
             // A bridged network that rejected our message (#2582).
@@ -648,13 +674,18 @@ impl Event {
         }
     }
 
-    /// Refresh this event from its bridge delivery status.
+    /// Whether our own edit of this event could not be sent.
+    pub(crate) fn has_failed_edit(&self) -> bool {
+        self.imp().has_failed_edit()
+    }
+
     /// Whether the bridge rejected this event with a failure that can be
     /// retried by sending the message again.
     pub(crate) fn is_bridge_retriable(&self) -> bool {
         self.imp().is_bridge_retriable()
     }
 
+    /// Refresh this event from its bridge delivery status.
     pub(crate) fn update_bridge_status(&self) {
         self.imp().update_bridge_status();
     }

@@ -1,0 +1,1 @@
+- Mandelbrot: notifications go away when you read the room with another device or mark it as read, and when you answer an invite elsewhere.

@@ -202,6 +202,23 @@ mod imp {
             self.room.upgrade().map(|r| r.own_member())
         }
 
+        /// Listen to changes of the encryption state of the room.
+        ///
+        /// It decides which event type our messages are sent as.
+        pub(super) fn init_is_encrypted(&self) {
+            let Some(room) = self.room.upgrade() else {
+                return;
+            };
+
+            room.connect_is_encrypted_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.update_can_send_message();
+                }
+            ));
+        }
+
         /// Initialize the power levels from the store.
         pub(super) async fn init_power_levels(&self) {
             let Some(room) = self.room.upgrade() else {
@@ -462,9 +479,17 @@ mod imp {
 
         /// Update whether our own member can send a message in the room.
         fn update_can_send_message(&self) {
-            let can_send_message = self.is_allowed_to(PowerLevelAction::SendMessage(
-                MessageLikeEventType::RoomMessage,
-            ));
+            let Some(room) = self.room.upgrade() else {
+                return;
+            };
+            // In encrypted rooms, our messages are sent as `m.room.encrypted`
+            // events.
+            let event_type = if room.is_encrypted() {
+                MessageLikeEventType::RoomEncrypted
+            } else {
+                MessageLikeEventType::RoomMessage
+            };
+            let can_send_message = self.is_allowed_to(PowerLevelAction::SendMessage(event_type));
 
             if self.can_send_message.get() == can_send_message {
                 return;
@@ -545,6 +570,7 @@ impl Permissions {
         imp.room.set(Some(room));
         imp.init_own_member(&room.own_member());
         imp.init_power_levels().await;
+        imp.init_is_encrypted();
 
         // What the bridged network supports can change what we may do.
         room.connect_bridge_notify(clone!(

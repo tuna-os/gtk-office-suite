@@ -84,14 +84,6 @@ template $ContentMessageRow: Adw.Bin {
       }
     }
 
-    $ContentMessageReactionList reactions {
-      layout {
-        column: 1;
-        row: 2;
-        column-span: 2;
-      }
-    }
-
     Gtk.Button thread_indicator {
       visible: false;
       halign: start;
@@ -104,7 +96,7 @@ template $ContentMessageRow: Adw.Bin {
 
       layout {
         column: 1;
-        row: 3;
+        row: 2;
         column-span: 2;
       }
 
@@ -122,15 +114,24 @@ template $ContentMessageRow: Adw.Bin {
       };
     }
 
-    $ContentReadReceiptsList read_receipts {
-      visible: bind template.event as <$RoomEvent>.has-read-receipts;
-      members: bind template.event as <$RoomEvent>.timeline as <$Timeline>.room as <$Room>.members;
-      source: bind template.event as <$RoomEvent>.read-receipts;
-
+    // On the same line, so that read receipts do not add a line to messages with
+    // reactions.
+    Gtk.Box {
       layout {
         column: 1;
-        row: 4;
+        row: 3;
         column-span: 2;
+      }
+
+      $ContentMessageReactionList reactions {
+        hexpand: true;
+      }
+
+      $ContentReadReceiptsList read_receipts {
+        valign: end;
+        visible: bind template.event as <$RoomEvent>.has-read-receipts;
+        members: bind template.event as <$RoomEvent>.timeline as <$Timeline>.room as <$Room>.members;
+        source: bind template.event as <$RoomEvent>.read-receipts;
       }
     }
   }

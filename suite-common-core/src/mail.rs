@@ -128,8 +128,21 @@ pub fn staging_dir() -> std::io::Result<PathBuf> {
         clippy::disallowed_methods,
         reason = "only the base of a tempfile directory made with mode 0700, never a name under it"
     )]
-    let base = std::env::temp_dir();
+    let temp = std::env::temp_dir();
+    let var = |name| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let base = staging_base(var("FLATPAK_ID").as_deref(), var("XDG_RUNTIME_DIR").as_deref(), &temp);
     staging_dir_in(&base)
+}
+
+/// Where the staging directories go. A Flatpak's `/tmp` is its own: a portal
+/// asked to hand a file from there to another app looks for it under the same
+/// path outside, and refuses it. `$XDG_RUNTIME_DIR/app/<app id>` is the
+/// app's, and has one path inside and outside.
+fn staging_base(flatpak_id: Option<&str>, runtime_dir: Option<&str>, temp: &Path) -> PathBuf {
+    match (flatpak_id, runtime_dir) {
+        (Some(id), Some(dir)) => Path::new(dir).join("app").join(id),
+        _ => temp.to_path_buf(),
+    }
 }
 
 fn staging_dir_in(base: &Path) -> std::io::Result<PathBuf> {
@@ -163,6 +176,15 @@ mod tests {
                 assert_eq!(mode, 0o700, "staging directory mode {mode:o}");
             }
         }
+    }
+
+    #[test]
+    fn a_flatpak_stages_where_a_portal_finds_the_file() {
+        let tmp = Path::new("/tmp");
+        let run = Some("/run/user/1000");
+        assert_eq!(staging_base(Some("org.tunaos.decks"), run, tmp), Path::new("/run/user/1000/app/org.tunaos.decks"));
+        assert_eq!(staging_base(None, run, tmp), tmp);
+        assert_eq!(staging_base(Some("org.tunaos.decks"), None, tmp), tmp);
     }
 
     #[test]

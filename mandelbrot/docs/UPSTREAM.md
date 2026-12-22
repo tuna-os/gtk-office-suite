@@ -11,8 +11,8 @@ process for synchronizing upstream changes and security fixes.
 * **Initial Fork Baseline Commit**: `a262c7d656cc4c3a87656370e10cd279cf6e081a`
 * **Initial Fork Baseline Tag**: Fractal 14.1 (released July 19, 2026)
 * **First Mandelbrot Tag**: v14.1.1 (released July 24, 2026)
-* **Current Sync Point**: upstream `fractal-14` @ `561b073e` (Fractal 14.3), merged
-  2026-11-07, plus the `main` cherry-picks listed in [Sync History](#sync-history). The
+* **Current Sync Point**: upstream `fractal-14` @ `f7c10498` (Fractal 14.4), merged
+  2026-12-22, plus the `main` cherry-picks listed in [Sync History](#sync-history). The
   commit is recorded in `build-aux/UPSTREAM_BASE`, which the sync script reads and moves.
 
 ## Divergence Boundaries
@@ -144,6 +144,27 @@ When resolving conflicts during an upstream sync:
   maintenance the old file's own text told every agent not to do.
 
 ## Sync History
+
+### 2026-12-22
+
+* **Merged** `upstream/fractal-14` @ `f7c10498` (Fractal 14.4). It is a dependency security
+  release; the versions it moves to (matrix-sdk 0.20.1, ruma 0.18, vodozemac 0.11.2) were already
+  in our lockfile. The only source change taken is the one to `ReactionList::update()`, which
+  borrows the reactions instead of cloning them. Upstream's switch of the Markdown lists to tight
+  spacing (`.rumdl.toml`) was not taken: our own docs use loose lists.
+
+* **Cherry-picked** from `upstream/main` (no git dependencies needed):
+  * `44cc60e6` permissions: Also check encrypted message can be sent in encrypted rooms
+  * `6fcc4c94` replies: ensure formatting matches message
+  * `4ed73639` room list: don't show direct chat options for historical rooms
+  * `69773ba66c9068e30ad52a2fc53f7f4cbbb4cd63` room permissions: breakout message actions
+  * `ac53c077` invite: Add show profile button on invite dialogue
+  * `fb439fb9` timeline: Show the send state of edits and allow to discard failed ones
+
+  `44cc60e6`, `4ed73639` and `fb439fb9` were ported by hand because the code around them differs.
+
+* **Not taken** from `upstream/main`: anything that needs unreleased SDK revisions, dependency
+  bumps, and refactors.
 
 ### 2026-11-07
 

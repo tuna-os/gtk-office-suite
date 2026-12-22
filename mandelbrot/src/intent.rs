@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use gtk::{glib, prelude::*};
 
-use crate::{session::VerificationKey, utils::matrix::MatrixIdUri};
+use crate::{hand_off::ShareRequest, session::VerificationKey, utils::matrix::MatrixIdUri};
 
 /// Intents that can be handled by a session.
 ///
@@ -16,6 +16,8 @@ pub(crate) enum SessionIntent {
     ShowIdentityVerification(VerificationKey),
     /// Show the call view of a room.
     ShowRoomCall(MatrixIdUri),
+    /// Share a file in a room.
+    ShareFile(ShareRequest),
     /// Show the dialog to create a room.
     CreateRoom,
 }
@@ -61,6 +63,14 @@ impl SessionIntent {
     pub(crate) const CREATE_ROOM_ACTION_NAME: &str =
         Self::CREATE_ROOM_APP_ACTION_NAME.split_at(4).1;
 
+    /// The application action name for the [`SessionIntent::ShareFile`]
+    /// variant, which the other apps of the suite call.
+    pub(crate) const SHARE_FILE_APP_ACTION_NAME: &str = "app.share-file";
+
+    /// The action name without the `app.` prefix for the
+    /// [`SessionIntent::ShareFile`] variant.
+    pub(crate) const SHARE_FILE_ACTION_NAME: &str = Self::SHARE_FILE_APP_ACTION_NAME.split_at(4).1;
+
     /// Get the application action name for this session intent type.
     pub(crate) fn app_action_name(&self) -> &'static str {
         match self {
@@ -69,6 +79,7 @@ impl SessionIntent {
                 Self::SHOW_IDENTITY_VERIFICATION_APP_ACTION_NAME
             }
             SessionIntent::ShowRoomCall(_) => Self::SHOW_ROOM_CALL_APP_ACTION_NAME,
+            SessionIntent::ShareFile(_) => Self::SHARE_FILE_APP_ACTION_NAME,
             SessionIntent::CreateRoom => Self::CREATE_ROOM_APP_ACTION_NAME,
         }
     }
@@ -123,6 +134,11 @@ impl SessionIntent {
         let payload = match self {
             Self::ShowMatrixId(uri) | Self::ShowRoomCall(uri) => uri.to_variant(),
             Self::ShowIdentityVerification(key) => key.to_variant(),
+            Self::ShareFile(request) => (
+                request.path.to_string_lossy().as_ref(),
+                request.room.as_deref().unwrap_or_default(),
+            )
+                .to_variant(),
             Self::CreateRoom => ().to_variant(),
         };
 

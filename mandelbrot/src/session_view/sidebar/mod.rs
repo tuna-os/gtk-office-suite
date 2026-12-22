@@ -56,7 +56,7 @@ mod imp {
         #[template_child]
         listview: TemplateChild<gtk::ListView>,
         #[template_child]
-        room_search_entry: TemplateChild<gtk::SearchEntry>,
+        pub(super) room_search_entry: TemplateChild<gtk::SearchEntry>,
         #[template_child]
         room_stack: TemplateChild<gtk::Stack>,
         #[template_child]
@@ -786,6 +786,14 @@ impl Sidebar {
     /// The search bar allowing to filter rooms in the sidebar.
     pub(crate) fn room_search_bar(&self) -> gtk::SearchBar {
         self.imp().room_search.clone()
+    }
+
+    /// Search for the given text in the list of rooms.
+    pub(crate) fn search_rooms(&self, text: &str) {
+        let imp = self.imp();
+        imp.room_search.set_search_mode(true);
+        imp.room_search_entry.set_text(text);
+        imp.room_search_entry.set_position(-1);
     }
 
     /// The category of the source that activated drop mode.

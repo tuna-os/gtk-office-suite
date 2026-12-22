@@ -1,4 +1,4 @@
-use std::{cmp::Ordering, ffi::OsString};
+use std::ffi::OsString;
 
 use gettextrs::gettext;
 use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
@@ -174,18 +174,7 @@ mod imp {
             let session_ids = self.settings.session_ids();
 
             // Keep the order from the settings.
-            sessions.sort_by(|a, b| {
-                let pos_a = session_ids.get_index_of(&a.id);
-                let pos_b = session_ids.get_index_of(&b.id);
-
-                match (pos_a, pos_b) {
-                    (Some(pos_a), Some(pos_b)) => pos_a.cmp(&pos_b),
-                    // Keep unknown sessions at the end.
-                    (Some(_), None) => Ordering::Greater,
-                    (None, Some(_)) => Ordering::Less,
-                    _ => Ordering::Equal,
-                }
-            });
+            sessions.sort_by_key(|session| session_position(session_ids.get_index_of(&session.id)));
 
             // Get the directories present in the data path to only restore sessions with
             // data on the system. This is necessary for users sharing their secrets between
@@ -355,8 +344,28 @@ impl SessionList {
     }
 }
 
+/// The sort key of a session with the given position in the settings.
+///
+/// Sessions that are not in the settings are at the end.
+fn session_position(settings_index: Option<usize>) -> usize {
+    settings_index.unwrap_or(usize::MAX)
+}
+
 impl Default for SessionList {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_sessions_are_restored_last() {
+        let mut sessions = [("new", None), ("second", Some(1)), ("first", Some(0))];
+        sessions.sort_by_key(|(_, index)| session_position(*index));
+
+        assert_eq!(sessions.map(|(id, _)| id), ["first", "second", "new"]);
     }
 }

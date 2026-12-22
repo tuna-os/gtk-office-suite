@@ -114,7 +114,7 @@ mod imp {
             username_length != 0 && password_length != 0
         }
 
-        /// Update the state of the "Next" button.
+        /// Update the state of the "Log In" button.
         #[template_callback]
         pub(super) fn update_next_state(&self) {
             self.next_button

@@ -1,0 +1,1 @@
+- Mandelbrot: other apps can open, call and share files to rooms of the newest Matrix version, whose IDs have no server name.

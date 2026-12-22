@@ -1,6 +1,6 @@
 # Mandelbrot Roadmap
 
-**Last updated**: 2026-08-29 | **Maintainer**: tuna-os (hanthor)
+**Last updated**: 2026-12-22 | **Maintainer**: tuna-os (hanthor)
 
 ---
 
@@ -17,50 +17,64 @@ Matrix get a native desktop experience instead of a web app.
 
 ## Current Status
 
-* **Published**: flatpak `org.tunaos.mandelbrot` on the tuna-os remote
-  (install verified end-to-end, 2026-07-23); landing page at
-  tunaos.org/mandelbrot; docs at tunaos.org/docs/mandelbrot.
-* **Distribution**: OCI flatpak published to GHCR via `publish-flatpak.yml`
-  on `v*` tag push. **No GitHub Releases page** — no binaries, no checksums,
-  no changelog on the Releases surface (see #73).
-* **Latest tag**: v14.1.1 (2026-07-24, OCI publish ran). No tag since,
-  despite active development (commits through 08-14+).
-* **Differentiators**: native MatrixRTC calls (Element Call v0.22.0 interop
-  verified — see tests/e2e/CONFORMANCE.md), sliding sync (MSC4186) with
-  classic fallback, QR login (MSC4108), threads, polls, spaces hierarchy.
-* **CI health**: MatrixRTC e2e failing every nightly for 10 consecutive days
-  (#66). The h2 RUSTSEC-2026-0258 advisory is closed — main is on h2 0.4.18
-  via #70. The yanked `chacha20` that reddened every open PR is fixed in #87.
-
-### Priorities
-
-| Priority | Item | Tracking | Status |
-|----------|------|----------|--------|
-| P0 | Fix MatrixRTC e2e nightly (synapse container never comes up) | #66 | 🔴 10d red |
-| P0 | First GitHub Release with binaries + checksums; decide release cadence | #73 | ⬜ Not started |
-| P1 | Resolve fork identity — crate still `fractal` 14.1.0 upstream authors | #60 | 🟡 Open |
-| P1 | h2 dependency RUSTSEC-2026 bump | #69/#70 | ✅ Done — main on h2 0.4.18 |
-| P2 | ROADMAP-coverage entry in org ROADMAP tally | org `#1295` | ⬜ Not started |
+* **Upstream**: Fractal 14.4, plus the `main` fixes listed in
+  [docs/UPSTREAM.md](docs/UPSTREAM.md).
+* **Differentiators**: native MatrixRTC calls, sliding sync (MSC4186) with
+  classic fallback, QR login (MSC4108), threads, polls, voice messages, the
+  space switcher, bridge management, read-only room widgets. What each one
+  does is in [docs/FEATURES.md](docs/FEATURES.md).
+* **Desktop**: overview search, notifications with actions, background
+  running, the unread count on the dock icon, and hand-offs with the other
+  suite apps.
+* **Releases**: the first `mandelbrot-v*` tag from this repository waits for
+  a maintainer decision (#2836).
 
 ---
 
-## Quarterly Goals
+## Gap Review (2026-12-22)
 
-### Current Quarter (2026 Q3)
+A review of the code against what other Matrix clients offer, the GNOME HIG,
+and what the TunaOS desktop can use. Every item is tracked by the issue in its last
+column.
 
-**Theme**: stabilize and ship the differentiated client
+### Matrix features that are missing
 
-| Goal | Owner | Tracking | Status |
-|------|-------|----------|--------|
-| Green MatrixRTC e2e nightly | hanthor | #66 | ⬜ Not started |
-| First Releases-page artifact (tag + binaries + checksums) | hanthor | #73 | ⬜ Not started |
-| Fork identity decision (rename vs. upstream-following) | hanthor | #60 | ⬜ Not started |
+| Priority | Feature | Notes | Tracking |
+|----------|---------|-------|----------|
+| P1 | Pinned messages | They cannot be seen or changed. The SDK has a pinned-events timeline. | #3261 |
+| P1 | Search in messages | Only room names can be searched. | #3262 |
+| P1 | Writing captions for images and files | Received ones are shown. Also needed for the caption limits of bridges. | #3263 |
+| P2 | Custom emoji and sticker packs | Received stickers are shown, none can be sent. matrix-sdk 0.21 adds image packs. | #3266 |
+| P2 | Notifications with the app closed | UnifiedPush needs a decision about the gateway. | #1966, #3175 |
+| P2 | Widget API and permissions | Widgets open, but cannot talk to the room. | #3054, #3056, #3057 |
+| P2 | URL previews | They tell the homeserver about links, so off in encrypted rooms. | #3267 |
+| P3 | Presence, live location, jump to date | | #3272, #3273, #3271 |
+| P3 | The caller sees that a call was declined | Declines are sent and synced (MSC4310), but not shown to the caller. | #3270 |
 
-### Next Quarter (2026 Q4)
+### Desktop and HIG
 
-**Theme**: adoption and release cadence
+| Priority | Item | Notes | Tracking |
+|----------|------|-------|----------|
+| P1 | Reply from a notification | Needs the notification portal v2 here, and tuna-os/tuna-desktop#1981. | #3264 |
+| P2 | Spell checking in the composer | libspelling, as GNOME Text Editor does | #3268 |
+| P2 | Media keys for voice messages and audio | MPRIS | #3269 |
+| P2 | First-run welcome and toasts shared with the suite | | #2848 |
+| P3 | Ringing calls and uploads on the dock icon | | #3291 |
+| P3 | Small call window | Needs research in GNOME and tuna-desktop. | #3292 |
 
-| Goal | Owner | Tracking | Status |
-|------|-------|----------|--------|
-| Release cadence aligned with org (weekly/monthly tagged builds) | tuna-os | #73 | ⬜ Not started |
-| Surface in ADOPTION-METRICS snapshot | tuna-os | org `#1174` | ⬜ Not started |
+### Working with the other suite apps
+
+| Priority | Item | Notes | Tracking |
+|----------|------|-------|----------|
+| P2 | Schedule a meeting from a room, invitations in chats | Lifafa has to accept `text/calendar` first. | #3284, #3285 |
+| P2 | People from the desktop's contacts, moving between mail and chat | Access to contacts is a privacy decision. | #3286, #3287 |
+| P2 | Previews of office documents | Made by the sender, never by rendering received files. | #3288 |
+| P2 | Share from Files | The room picker is there (`share-file`). | #3289 |
+| P2 | The suite's notification policy | The setting exists, no app reads it. | #3290 |
+
+### Dependencies
+
+| Priority | Item | Notes | Tracking |
+|----------|------|-------|----------|
+| P1 | matrix-sdk 0.21 | Fixes duplicate messages after a slow sync. It has to move together with `collab/` (`tests/test_matrix_sdk_pin.py`). | #3265 |
+| P3 | LiveKit 0.15 | We are on 0.13. | #3274 |

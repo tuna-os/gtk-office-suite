@@ -67,6 +67,13 @@ mod imp {
                 .set_watched_safety_setting(watched_safety_setting);
             self.avatar.set_watched_room(watched_room);
 
+            // The ID of a room that has no alias means nothing to people.
+            self.id.set_visible(
+                source
+                    .as_ref()
+                    .is_none_or(|source| !source.identifier().starts_with('!')),
+            );
+
             self.source.replace(source);
             self.obj().notify_source();
         }

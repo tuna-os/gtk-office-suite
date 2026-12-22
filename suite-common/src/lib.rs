@@ -11,6 +11,7 @@
 //   ToastManager      — toast notification system for save/error feedback
 
 pub mod charts;
+pub mod chat;
 pub mod crash_report;
 pub mod file_dialogs;
 pub mod locations;
