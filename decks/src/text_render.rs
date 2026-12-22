@@ -1246,7 +1246,11 @@ mod tests {
         let plain = RunStyle::default();
         let url = "example.org/report-2018-2019";
         let runs = [run("See ", &plain), run(url, &link), run(" end.", &plain)];
-        for w in [175.0, 185.0, 195.0] {
+        // Boxes the link fits but "See " and the link don't, whatever the
+        // width of the machine's Sans.
+        let (alone, opened) = (one_line_width(&runs[1..2]), one_line_width(&runs[..2]));
+        for part in [0.1, 0.5, 0.9] {
+            let w = alone + (opened - alone) * part;
             let lines = wrapped(&runs, w);
             assert!(lines.iter().any(|l| l.contains(url)), "the link whole on one line at {w}: {lines:?}");
         }
