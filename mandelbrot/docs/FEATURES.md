@@ -54,6 +54,22 @@ requirements, limitations, and troubleshooting, is [CALLING.md](CALLING.md).
 * Spec surface: MSC4143 (MatrixRTC), MSC3401 (`m.call.member`), MSC4195
   (LiveKit focus), MSC4140 (delayed events), MSC4075 (call notifications).
 
+## Room widgets
+
+Room details list the widgets of a room (`im.vector.modular.widgets`, MSC1236
+and MSC2764), and **Open Widget** shows one in its own window. Mandelbrot asks
+first, naming the site, because a widget is a third-party website that may get
+your Matrix ID, display name, avatar, room ID and device ID in its URL.
+
+* **Works**: listing, opening, and live updates. A changed URL on the same site
+  reloads the window; a removed widget, an invalid URL, another site or logging
+  out closes it. Only `https` URLs open. The page runs with no stored data, no
+  downloads, no developer tools and no camera, microphone, location or
+  notification access, and honours `waitForIframeLoad`.
+* **Does not work yet**: the widget `postMessage` API (so widgets cannot talk to
+  the room), capabilities, adding or editing widgets, and remembering your
+  consent (you are asked every time).
+
 ## Simplified sliding sync (MSC4186)
 
 On homeservers that support it (Synapse ≥ 1.114 by default), Mandelbrot uses

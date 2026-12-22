@@ -15,6 +15,7 @@ pub(crate) mod legacy;
 pub(crate) mod memory_report;
 pub(crate) mod nautilus_ext;
 pub(crate) mod notify;
+pub(crate) mod notify_portal;
 mod notify_face;
 pub(crate) mod platform;
 pub(crate) mod portal;

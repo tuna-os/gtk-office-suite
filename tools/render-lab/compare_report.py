@@ -237,11 +237,18 @@ def ratchet(args, manifest, card, agreement, printed=None):
     with open(os.path.join(args.out, "summary.md"), "w") as f:
         f.write("\n".join(md) + "\n")
 
+    # Merge per fixture *and* tier, so a single-app run (--app) keeps the
+    # other apps, and a run of one tier (the nightly Tier C job) keeps each
+    # fixture's verdicts in the tiers it did not run.
+    merged = {k: {**base.get(k, {}), **now.get(k, {})} for k in {*base, *now}}
+    if getattr(args, "propose", None):
+        # The baseline this run would lock in, written while it is judged
+        # against the committed one: CI used to score every fixture twice
+        # (OCR included) to get both.
+        with open(args.propose, "w") as f:
+            json.dump(merged, f, indent=2, sort_keys=True)
+            f.write("\n")
     if args.update_baseline:
-        # Merge per fixture *and* tier, so a single-app run (--app) keeps
-        # the other apps, and a run of one tier (the nightly Tier C job)
-        # keeps each fixture's verdicts in the tiers it did not run.
-        merged = {k: {**base.get(k, {}), **now.get(k, {})} for k in {*base, *now}}
         with open(args.baseline, "w") as f:
             json.dump(merged, f, indent=2, sort_keys=True)
             f.write("\n")

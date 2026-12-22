@@ -42,3 +42,6 @@ render-lab-out/
 
 # Stray LibreOffice profile from running soffice with HOME in the repo
 /.config/libreoffice/
+
+# Python wheels are downloads, never source
+*.whl

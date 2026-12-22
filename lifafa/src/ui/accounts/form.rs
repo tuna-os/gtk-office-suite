@@ -704,6 +704,10 @@ pub(super) fn clear_editor(widgets: &AccountsWindowWidgets) {
     widgets.form.autocrypt_row.set_active(false);
     widgets.form.autocrypt_mutual_row.set_active(false);
     widgets.form.smime_sign_row.set_active(false);
+    widgets
+        .form
+        .smime_certificate_row
+        .set_subtitle(&crate::i18n::i18n("Enter an account address to check."));
     widgets.form.reply_copies_row.set_selected(0);
     widgets.form.graph_directory_row.set_active(false);
     widgets.form.directory_only_row.set_active(false);
