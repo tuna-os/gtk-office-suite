@@ -1,0 +1,1 @@
+- Mandelbrot: the computer no longer suspends during a call, and the screen stays on while there is video or a shared screen to look at (#3282).

@@ -31,6 +31,7 @@ use tracing::{debug, error, warn};
 #[cfg(feature = "calls-media")]
 mod camera;
 mod client_api;
+mod inhibit;
 #[cfg(feature = "calls-media")]
 mod media;
 #[cfg(feature = "calls-media")]
@@ -72,6 +73,8 @@ struct ActiveCall {
     state: CallState,
     pump: glib::JoinHandle<()>,
     handlers: Vec<glib::SignalHandlerId>,
+    /// Keeps the computer awake for as long as this call exists.
+    _inhibitor: inhibit::CallInhibitor,
     /// The media connection of this call.
     #[cfg(feature = "calls-media")]
     media: Option<media::MediaHandle>,
@@ -784,6 +787,7 @@ impl CallManager {
                 state: state.clone(),
                 pump,
                 handlers,
+                _inhibitor: inhibit::CallInhibitor::new(&state),
                 #[cfg(feature = "calls-media")]
                 media: Some(media),
                 #[cfg(feature = "calls-media")]
