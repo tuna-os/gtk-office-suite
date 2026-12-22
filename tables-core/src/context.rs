@@ -147,7 +147,7 @@ mod tests {
 
         // Multi-cell selection narrows scope to "selection".
         {
-            let mut st = ctl.state.borrow_mut();
+            let st = ctl.state.borrow_mut();
             let mut sh = st.sheet_mut();
             sh.select_cell(1, 0);
             sh.extend_selection(2, 1);
