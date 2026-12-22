@@ -59,6 +59,12 @@ Usage (prints key=value lines for $GITHUB_OUTPUT):
       heavy=true|false             the workspace lanes (test, smoke) have work
       flatpak=["letters", ...]     the apps whose Flatpak can change
   python3 scripts/ci_scope.py --all                       # not a pull request
+  python3 scripts/ci_scope.py --draft                     # a draft without `full-ci`
+
+ci.yml's Flatpak builds and gui-tests.yml's journeys pass `--draft` for a draft
+pull request that lacks the `full-ci` label, as the render labs skip drafts
+without `render-ci` (#2903). The required check (.tekton/test.yaml) never
+does: a draft still gets clippy and nextest.
 """
 
 import argparse
@@ -155,9 +161,13 @@ def main() -> int:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--changed", help="file listing the changed paths, one per line")
     source.add_argument("--all", action="store_true", help="not a pull request: everything runs")
+    source.add_argument("--draft", action="store_true",
+                        help="a draft pull request without the `full-ci` label: nothing runs")
     args = parser.parse_args()
     if args.all:
         heavy, flatpak = True, list(APPS)
+    elif args.draft:
+        heavy, flatpak = False, []
     else:
         changed = [line.strip() for line in Path(args.changed).read_text().splitlines() if line.strip()]
         heavy = not all(is_inert(path) for path in changed)

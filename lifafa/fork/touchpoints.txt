@@ -316,3 +316,36 @@ src/ui/sidebar/widgets.rs
 # invite fields. One-line changes each; upstream could take both.
 src/app/invites.rs
 src/app/showcase/messages.rs
+src/app/events_bodies.rs
+
+# Upstream files changed by earlier merged PRs (#3148, #3154, #3138) that the
+# list had not caught up with.
+src/ui/compose/signature.rs
+src/worker/graph/index.rs
+src/worker/imap/handle_read.rs
+src/worker/jmap/index.rs
+src/worker/proton/index.rs
+
+# Upstream files changed by merged quick-reply/voice PRs (#3139 and follow-ups):
+# voice settings in the privacy config and store, is_loopback_host made
+# pub(crate) for the endpoint guard, has_signing_certificate, and the memory
+# report's window peak. The config goldens pin the voice fields' safe
+# defaults, so they change with the fields (#3195).
+src/app/settings_store.rs
+src/config/privacy.rs
+src/config/testdata/bundle.toml
+src/config/testdata/privacy-default.toml
+src/config/testdata/privacy-empty-file.toml
+src/desktop/memory_report.rs
+src/mail/smime.rs
+src/worker/tls.rs
+
+# Dictated quick replies (#3040). BUILDING.md: the GStreamer headers the
+# recorder links against. print_preview/attachment.rs: its one GTK test runs
+# on suite-common's shared GTK thread, because GTK initialised on that test's
+# own thread would fail every other widget test in the process.
+# hylki.gresource.xml: the microphone button's icon, as
+# tools/gen-icon-gresource.sh bundles it.
+docs/BUILDING.md
+resources/hylki.gresource.xml
+src/ui/print_preview/attachment.rs

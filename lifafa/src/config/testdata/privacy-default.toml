@@ -53,6 +53,9 @@ notification_buttons = [
     "archive",
     "delete",
 ]
+voice_reply = false
+voice_endpoint = ""
+voice_allow_remote = false
 show_attachments = true
 show_calendar = true
 settings_open_accounts = false
