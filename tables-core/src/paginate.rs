@@ -6,10 +6,16 @@
 // PDF has, instead of one used-range rectangle standing in for page 1.
 
 use crate::export::{print_scale, printed_range};
-use crate::sheet::{SheetModel, ROW_HEADER_WIDTH, ROW_HEIGHT};
+use crate::sheet::{SheetModel, ROW_HEADER_WIDTH};
 
 /// Grid pixels (1/96 in) per millimetre.
 const PX_PER_MM: f64 = 96.0 / 25.4;
+/// Height of the column letters Calc prints at the top of each page when
+/// headings are on: a fixed 12.8 pt (`PRINT_HEADER_HEIGHT` in Calc's
+/// printfun.cxx), not a grid row. Measured against Calc 26.2 by moving the
+/// top margin in 0.01 in steps: the 63rd 16 px row drops between 0.51 in
+/// and 0.52 in, which puts the heading between 16.6 and 17.6 px.
+const PRINT_HEADING_HEIGHT: f64 = 12.8 * 96.0 / 72.0;
 
 /// One printed page: the inclusive row and column span it shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,12 +69,12 @@ pub fn pages(sheet: &SheetModel) -> Vec<PageTile> {
     // on paper, so `1/scale` as much of it fits.
     let (mut area_w, mut area_h) = (area_w_mm * PX_PER_MM / scale, area_h_mm * PX_PER_MM / scale);
     // Printed headings repeat the column letters at the top of every
-    // page, a standard-height row, so a page holds one row fewer (#2749),
+    // page, a 12.8 pt strip, so a page holds that much less (#2749),
     // and the row numbers down its left, the row-header column the page
     // image draws (grid_render::render_page_png), so it holds that much
     // less width: two columns that just fit without it print apart (#2829).
     if sheet.print_headings {
-        area_h -= ROW_HEIGHT;
+        area_h -= PRINT_HEADING_HEIGHT;
         area_w -= ROW_HEADER_WIDTH;
     }
     if !(area_w > 0.0 && area_h > 0.0) {
@@ -190,6 +196,22 @@ mod tests {
         assert_eq!(rows(&s), vec![(0, 45), (46, 91), (92, 119)]);
         s.print_headings = true;
         assert_eq!(rows(&s), vec![(0, 44), (45, 89), (90, 119)]);
+    }
+
+    #[test]
+    fn printed_headings_take_12_8_pt_not_a_grid_row() {
+        // The paginated-margins fixture: 50 rows of 18 pt (24 px) on A4
+        // with 0.5 in top and bottom margins leave 1026.5 px. Calc prints
+        // the heading strip and 42 rows on the first page; a 20 px heading
+        // row would push row 42 over.
+        let setup = PageSetup { margin_top_mm: 12.7, margin_bottom_mm: 12.7, ..PageSetup::default() };
+        let mut s = sheet(50, 3, setup);
+        for r in 0..50 {
+            s.set_row_height(r, 24.0);
+        }
+        s.print_headings = true;
+        let rows: Vec<_> = pages(&s).iter().map(|t| (t.row_start, t.row_end)).collect();
+        assert_eq!(rows, vec![(0, 41), (42, 49)]);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 """Fail when a merged security fix has waited too long for a release.
 
     check_unreleased_security_fixes.py [--tag-pattern GLOB] [--subject REGEX]
-        [--max-age-days N] [--ref REF] [--path PATH ...]
+        [--max-age-days N] [--ref REF] [--path PATH ...] [--commit SHA ...]
 
 A security fix that is merged and in no release protects nobody who installs
 a published build, and nothing else says that a release is due. This check
@@ -11,9 +11,13 @@ ties the two together:
 1. Find the newest release tag that REF contains. `--tag-pattern` names the
    tag family (`v*` by default; a project in a subdirectory with its own tags
    gives its own, such as `mandelbrot-v*`).
-2. List the commits after that tag whose subject matches `--subject`
-   (`fix(security)` at the start, by default). `--path` keeps only the commits
-   that change those paths. A commit that some other tag of the family
+2. List the commits after that tag that are security fixes. A commit is one
+   when its subject matches `--subject` (`fix(security)` at the start, by
+   default), when its message has a line `Security-Fix: yes`, or when
+   `--commit` names it. The last two are for a fix whose title does not say
+   what it is: the line at commit time, `--commit` afterwards (a workflow can
+   pass the merge commits of the pull requests with a label). `--path` keeps
+   only the commits that change those paths. A commit that some other tag of the family
    contains is released and is not listed.
 3. Exit 1 when the oldest commit in the list was committed more than
    `--max-age-days` ago (7 by default). The list is printed either way.
@@ -39,6 +43,11 @@ class CannotRun(Exception):
     """The check has nothing sound to read; the caller exits 2."""
 
 
+# GitHub's squash merge can put the messages of the branch's commits in a list,
+# so the line counts anywhere in the message and not only among the trailers.
+MARKER = re.compile(r"^\s*Security-Fix:\s*yes\s*$", re.IGNORECASE | re.MULTILINE)
+
+
 def git(*args: str) -> str:
     result = subprocess.run(["git", *args], capture_output=True, text=True)
     if result.returncode != 0:
@@ -59,13 +68,17 @@ def newest_tag(ref: str, pattern: str) -> str:
     return result.stdout.strip()
 
 
-def unreleased(ref: str, tag: str, pattern: str, subject: re.Pattern, paths: list[str]) -> list[tuple[str, int, str]]:
-    """(sha, commit time, subject) of each matching commit in no tag of the family, oldest first."""
-    log = git("log", "--reverse", "--format=%H%x09%ct%x09%s", f"{tag}..{ref}", "--", *paths)
+def unreleased(
+    ref: str, tag: str, pattern: str, subject: re.Pattern, paths: list[str], commits: list[str]
+) -> list[tuple[str, int, str]]:
+    """(sha, commit time, subject) of each security fix in no tag of the family, oldest first."""
+    log = git("log", "--reverse", "-z", "--format=%H%x09%ct%x09%s%n%b", f"{tag}..{ref}", "--", *paths)
+    named = {sha.lower() for sha in commits}
     found = []
-    for line in log.splitlines():
-        sha, committed, title = line.split("\t", 2)
-        if not subject.search(title):
+    for record in filter(None, log.split("\0")):
+        sha, committed, rest = record.split("\t", 2)
+        title, message = rest.split("\n", 1) if "\n" in rest else (rest, "")
+        if not (subject.search(title) or MARKER.search(message) or sha in named):
             continue
         if git("tag", "--list", pattern, "--contains", sha).strip():
             continue
@@ -84,7 +97,18 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--ref", default="HEAD", help="branch to read (default: HEAD)")
     parser.add_argument("--path", action="append", default=[], help="only commits that change this path (repeatable)")
+    parser.add_argument(
+        "--commit",
+        action="append",
+        default=[],
+        metavar="SHA",
+        help="full hash of a commit that is a security fix whatever its subject (repeatable)",
+    )
     args = parser.parse_args(argv[1:])
+    for sha in args.commit:
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+            print(f"check_unreleased_security_fixes: --commit {sha!r} is not a full commit hash", file=sys.stderr)
+            return 2
 
     try:
         subject = re.compile(args.subject, re.IGNORECASE)
@@ -93,7 +117,7 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         tag = newest_tag(args.ref, args.tag_pattern)
-        waiting = unreleased(args.ref, tag, args.tag_pattern, subject, args.path)
+        waiting = unreleased(args.ref, tag, args.tag_pattern, subject, args.path, args.commit)
     except CannotRun as error:
         print(f"check_unreleased_security_fixes: {error}", file=sys.stderr)
         return 2

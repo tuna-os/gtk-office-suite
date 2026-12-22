@@ -206,7 +206,13 @@ pub fn attach(ctl: &Ctl, grid: &gtk::DrawingArea, h: &gtk::Adjustment, refresh: 
     {
         let (ctl, grid, h, refresh) = (ctl.clone(), grid.clone(), h.clone(), refresh.clone());
         right.connect_pressed(move |g, _, x, y| {
-            if y >= COL_HEADER_HEIGHT {
+            let header = {
+                let c = ctl.borrow();
+                let state = c.state.borrow();
+                let header = tables_core::sheet::col_header_height(&state.sheet());
+                header
+            };
+            if y >= header {
                 return;
             }
             let col = {

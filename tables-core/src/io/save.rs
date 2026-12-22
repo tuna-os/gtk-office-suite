@@ -281,6 +281,12 @@ pub fn save_sheets_to_xlsx_bytes(
                 }
             }
         }
+        // A sheet that turned its gridlines off keeps them off (#3304).
+        // Its headings flag is not written: the writer has no
+        // showRowColHeaders, so a saved copy shows headings again.
+        if sh.show_gridlines == Some(false) {
+            sheet.set_screen_gridlines(false);
+        }
         if sh.frozen_rows > 0 || sh.frozen_cols > 0 {
             sheet
                 .set_freeze_panes(sh.frozen_rows as u32, sh.frozen_cols as u16)

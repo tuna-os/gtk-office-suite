@@ -20,17 +20,19 @@ use ruma::{
 };
 use tracing::error;
 
-use super::{MemberRow, RoomDetails, UpgradeDialog, UpgradeInfo};
+use super::{MemberRow, RoomDetails, UpgradeDialog, UpgradeInfo, widget_window};
 use crate::{
     Window,
     components::{
-        Avatar, ButtonCountRow, CheckLoadingRow, CopyableRow, LoadingButton, SwitchLoadingRow,
+        Avatar, AvatarData, AvatarImage, ButtonCountRow, CheckLoadingRow, CopyableRow,
+        LoadingButton, SwitchLoadingRow,
     },
     gettext_f,
     prelude::*,
     session::{
         HistoryVisibilityValue, Member, MemberList, MembershipListKind, NotificationsRoomSetting,
-        Room, RoomBridge, RoomCategory,
+        OpenedWidget, Room, RoomBridge, RoomCategory, SessionState, Widget, WidgetContext,
+        WidgetWindowAction,
     },
     spawn, spawn_tokio, toast,
     utils::{BoundObjectWeakRef, TemplateCallbacks, expression, matrix::MatrixIdUri},
@@ -54,6 +56,10 @@ mod imp {
         avatar: TemplateChild<Avatar>,
         #[template_child]
         room_topic: TemplateChild<gtk::Label>,
+        #[template_child]
+        widgets_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        widgets_list: TemplateChild<gtk::ListBox>,
         #[template_child]
         delete_bridged_chat_row: TemplateChild<adw::ButtonRow>,
         #[template_child]
@@ -143,6 +149,10 @@ mod imp {
         canonical_alias_handler: RefCell<Option<glib::SignalHandlerId>>,
         alt_aliases_handler: RefCell<Option<glib::SignalHandlerId>>,
         join_rule_handler: RefCell<Option<glib::SignalHandlerId>>,
+        widgets_model: RefCell<Option<gio::ListStore>>,
+        widgets_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// Watches of our own member's profile, which the widget URLs contain.
+        widgets_profile_watches: RefCell<Vec<gtk::ExpressionWatch>>,
     }
 
     #[glib::object_subclass]
@@ -383,6 +393,17 @@ mod imp {
             ];
 
             self.room.set(room, room_handler_ids);
+            let widgets_model = room.widgets();
+            let widgets_handler = widgets_model.connect_items_changed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_, _, _, _| {
+                    imp.update_widgets();
+                }
+            ));
+            self.widgets_model.replace(Some(widgets_model));
+            self.widgets_handler.replace(Some(widgets_handler));
+            self.watch_widgets_profile(room);
             self.update_bridge_actions();
             obj.notify_room();
 
@@ -411,6 +432,7 @@ mod imp {
 
             self.init_edit_details();
             self.update_members();
+            self.update_widgets();
             self.update_notifications();
             self.update_edit_addresses_button();
             self.update_addresses();
@@ -606,6 +628,118 @@ mod imp {
                 .set_visible(!is_direct_with_few_members);
         }
 
+        /// Update the widget URLs when the display name or avatar of our own
+        /// member loads or changes.
+        fn watch_widgets_profile(&self, room: &Room) {
+            let own_member = room.own_member();
+            let display_name = own_member.property_expression("display-name");
+            let avatar_url = own_member
+                .property_expression("avatar-data")
+                .chain_property::<AvatarData>("image")
+                .chain_property::<AvatarImage>("uri-string");
+
+            let watches = [display_name, avatar_url]
+                .into_iter()
+                .map(|expr| {
+                    expr.watch(
+                        glib::Object::NONE,
+                        clone!(
+                            #[weak(rename_to = imp)]
+                            self,
+                            move || {
+                                imp.update_widgets();
+                            }
+                        ),
+                    )
+                })
+                .collect();
+            self.widgets_profile_watches.replace(watches);
+        }
+
+        /// Update the room widgets shown in the details page.
+        fn update_widgets(&self) {
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let shown = widget_window::with_widget_context(&room, |context| {
+                self.populate_widgets(&room, context);
+            });
+            if shown.is_none() {
+                self.widgets_group.set_visible(false);
+            }
+        }
+
+        /// Rebuild the widget rows with the current session template values.
+        fn populate_widgets(&self, room: &Room, context: &WidgetContext<'_>) {
+            while let Some(child) = self.widgets_list.first_child() {
+                self.widgets_list.remove(&child);
+            }
+
+            let model = room.widgets();
+            self.widgets_group.set_visible(model.n_items() > 0);
+
+            for position in 0..model.n_items() {
+                let item = model
+                    .item(position)
+                    .expect("widget model item exists")
+                    .downcast::<glib::BoxedAnyObject>()
+                    .expect("widget model contains boxed widgets");
+                let widget = item.borrow::<Widget>().clone();
+                let kind = if widget.kind.is_empty() {
+                    gettext("Unknown")
+                } else {
+                    widget.kind.clone()
+                };
+                let url = widget.resolve_url(context);
+
+                let row = adw::ActionRow::builder().use_markup(false).build();
+                row.set_title(widget.label());
+                row.set_subtitle(&format!("{kind} · {url}"));
+                row.set_subtitle_selectable(true);
+                row.set_activatable(false);
+
+                let copy_button = gtk::Button::from_icon_name("edit-copy-symbolic");
+                copy_button.set_tooltip_text(Some(&gettext("Copy Widget URL")));
+                copy_button.set_valign(gtk::Align::Center);
+                let obj = self.obj();
+                copy_button.connect_clicked(clone!(
+                    #[weak]
+                    obj,
+                    #[strong]
+                    url,
+                    move |_| {
+                        obj.clipboard().set_text(&url);
+                        toast!(obj, gettext("Widget URL copied to clipboard"));
+                    }
+                ));
+                row.add_suffix(&copy_button);
+
+                let open_button = gtk::Button::from_icon_name("external-link-symbolic");
+                open_button.set_tooltip_text(Some(&gettext("Open Widget")));
+                open_button.set_valign(gtk::Align::Center);
+                match widget.open_url(context) {
+                    Ok(url) => {
+                        let opened = OpenedWidget { widget, url };
+                        open_button.connect_clicked(clone!(
+                            #[weak]
+                            obj,
+                            #[weak]
+                            room,
+                            move |_| {
+                                let opened = opened.clone();
+                                spawn!(async move {
+                                    super::confirm_and_open_widget(&obj, &room, opened).await;
+                                });
+                            }
+                        ));
+                    }
+                    Err(_) => open_button.set_sensitive(false),
+                }
+                row.add_suffix(&open_button);
+                self.widgets_list.append(&row);
+            }
+        }
+
         /// Disconnect all the signals.
         fn disconnect_all(&self) {
             if let Some(room) = self.room.obj() {
@@ -634,6 +768,15 @@ mod imp {
                 if let Some(handler) = self.join_rule_handler.take() {
                     room.join_rule().disconnect(handler);
                 }
+            }
+
+            if let (Some(model), Some(handler)) =
+                (self.widgets_model.take(), self.widgets_handler.take())
+            {
+                model.disconnect(handler);
+            }
+            for watch in self.widgets_profile_watches.take() {
+                watch.unwatch();
             }
 
             self.room.disconnect_signals();
@@ -1596,6 +1739,47 @@ mod imp {
             }
         }
     }
+}
+
+/// Ask the user before loading the third-party widget, then open it.
+async fn confirm_and_open_widget(page: &GeneralPage, room: &Room, mut opened: OpenedWidget) {
+    let host = opened.url.host_str().unwrap_or_default();
+    let dialog = adw::AlertDialog::builder()
+        .default_response("cancel")
+        .close_response("cancel")
+        .heading(gettext("Open Widget?"))
+        .body(gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name.
+            "This widget is a third-party website at {host}. It may receive your Matrix ID, display name, avatar, the room ID and your device ID.",
+            &[("host", host)],
+        ))
+        .build();
+    dialog.add_responses(&[("cancel", &gettext("Cancel")), ("open", &gettext("Open"))]);
+    dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+    if dialog.choose_future(Some(page)).await != "open" {
+        return;
+    }
+
+    let Some(parent) = page.root().and_downcast::<gtk::Window>() else {
+        return;
+    };
+    // The session may have been logged out while the dialog was open.
+    let Some(session) = room
+        .session()
+        .filter(|session| session.state() != SessionState::LoggedOut)
+    else {
+        return;
+    };
+    // The widget may have changed, too.
+    let current = widget_window::find_widget(room, &opened.widget.id);
+    let action =
+        widget_window::with_widget_context(room, |context| opened.update(current, context));
+    if matches!(action, None | Some(WidgetWindowAction::Close)) {
+        toast!(page, gettext("The widget was removed or changed"));
+        return;
+    }
+    widget_window::open(&parent, &session, room, opened);
 }
 
 glib::wrapper! {
