@@ -1,0 +1,1 @@
+Tables fits an ODS sheet's optimal-height rows to the height Calc gives them: by the font's size, whatever the face, and never under Calc's 12.8 pt standard row. Sheets set in small type, such as HM Treasury's core tables at 9 pt, no longer print more rows on a page than Calc does.
