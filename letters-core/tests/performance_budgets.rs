@@ -49,9 +49,22 @@ fn budget(size: &Size, small_ms: u64, large_ms: u64) -> Duration {
     Duration::from_millis(small_ms + ((large_ms - small_ms) as f64 * t.clamp(0.0, 1.0)) as u64)
 }
 
+/// A directory in memory for the files the timed saves write. A save ends in
+/// an fsync, so on a CI node's shared disk a busy neighbour would decide the
+/// result; the budget is there to catch extra work in our code, not to time
+/// the runner's disk. Falls back to an ordinary directory without /dev/shm.
+fn in_memory_dir() -> tempfile::TempDir {
+    if std::path::Path::new("/dev/shm").is_dir() {
+        if let Ok(dir) = tempfile::Builder::new().tempdir_in("/dev/shm") {
+            return dir;
+        }
+    }
+    tempfile::tempdir().unwrap()
+}
+
 #[test]
 fn docx_and_odt_save_and_open_stay_within_budget() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = in_memory_dir();
     for size in [&SMALL, &MEDIUM, &LARGE] {
         let doc = document(size);
         type Write = fn(&Document, &std::path::Path) -> Result<(), String>;
@@ -70,6 +83,8 @@ fn docx_and_odt_save_and_open_stay_within_budget() {
                 assert_eq!(back.paragraphs.len(), doc.paragraphs.len(), "{format} lost paragraphs");
                 black_box(back);
             });
+            // A container's /dev/shm is 64 MB by default.
+            std::fs::remove_file(&path).unwrap();
         }
     }
 }

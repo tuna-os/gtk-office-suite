@@ -38,11 +38,25 @@ fn measure<F: FnMut()>(name: &str, budget: Duration, mut operation: F) {
     assert!(p95 <= budget, "{name}: p95 {p95:?} is over its {budget:?} budget; samples={samples:?}");
 }
 
+/// A directory in memory for the files the timed saves write. A save ends in
+/// an fsync, so on a CI node's shared disk a busy neighbour would decide the
+/// result; the budget is there to catch extra work in our code, not to time
+/// the runner's disk. Falls back to an ordinary directory without /dev/shm.
+fn in_memory_dir() -> tempfile::TempDir {
+    if std::path::Path::new("/dev/shm").is_dir() {
+        if let Ok(dir) = tempfile::Builder::new().tempdir_in("/dev/shm") {
+            return dir;
+        }
+    }
+    tempfile::tempdir().unwrap()
+}
+
 #[test]
 fn an_image_heavy_deck_saves_and_opens_within_budget() {
-    let dir = tempfile::tempdir().unwrap();
+    let picture_dir = tempfile::tempdir().unwrap();
+    let dir = in_memory_dir();
     for (slides, save_budget, open_budget) in [(5, 1_000, 1_000), (30, 1_500, 2_000)] {
-        let d = deck(slides, dir.path());
+        let d = deck(slides, picture_dir.path());
         for format in ["pptx", "odp"] {
             let path = dir.path().join(format!("deck-{slides}.{format}"));
             let path = path.to_str().unwrap();
@@ -54,6 +68,8 @@ fn an_image_heavy_deck_saves_and_opens_within_budget() {
                 assert_eq!(pictures(&back), slides, "{format} lost pictures");
                 black_box(back);
             });
+            // A container's /dev/shm is 64 MB by default.
+            std::fs::remove_file(path).unwrap();
         }
     }
 }
