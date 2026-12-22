@@ -179,7 +179,7 @@ def test_a_gap_between_letters_is_not_an_edge(monkeypatch):
     ref = _page_with_ink_edges(477, 508)
     ours = _screen((1100, 522), (41, 25, 509, 517))
     ours.paste((0, 0, 0), (511, 25, 518, 28))  # the heading's last letter
-    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (41, 25, 513.4, 517, 1.0))
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (45, 25, 513.4, 517, 1.0))
     _, cut, _ = compare.window_to_page(ref, ours, 2.3)
     assert cut.size[0] == 518 - 41
 
@@ -191,9 +191,21 @@ def test_a_rule_or_the_heading_band_is_not_an_edge(monkeypatch):
     ref = _page_with_ink_edges(477, 508)
     ours = _screen((1100, 522), (46, 25, 518, 517))
     ours.paste((0, 0, 0), (42, 20, 43, 522))  # a rule down the window
-    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (42.0, 25, 518, 517, 1.0))
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (42.0, 25, 513.4, 517, 1.0))
     _, cut, _ = compare.window_to_page(ref, ours, 2.3)
     assert cut.size[0] == 518 - 46
+
+
+def test_one_edge_off_alone_keeps_the_words_placement(monkeypatch):
+    """Our first ink past one edge need not be what the page's first ink
+    is, and moving that edge alone would stretch the whole window: only
+    both edges of an axis off show a grid sized differently on it."""
+    compare = _compare()
+    ref = _page_with_ink_edges(477, 508)
+    ours = _screen((1100, 522), (41, 25, 518, 517))
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (45.7, 25, 518, 517, 1.0))
+    _, cut, _ = compare.window_to_page(ref, ours, 2.3)
+    assert cut.size == (518 - 46, 517 - 25)
 
 
 def test_a_page_not_starting_at_ink_keeps_the_words_placement(monkeypatch):

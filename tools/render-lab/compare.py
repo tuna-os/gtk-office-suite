@@ -198,29 +198,33 @@ def page_in_capture(ref, ours):
 # How far (our pixels) an edge of a page window placed from word offsets may
 # move to meet the edge of our ink, as the page's own edges meet its ink.
 WINDOW_SNAP_PX = 6
+# Words place the window to within a pixel, more closely than an edge of
+# antialiased ink does: a nearer edge is left where they put it.
+WINDOW_SNAP_MIN_PX = 2
 # Blank pixels beside an edge of ink: fewer is a gap between two letters,
 # which near a column's end only one long heading may reach.
 WINDOW_EDGE_GAP = 3
 
 
 def snap_window_to_ink(ref, ours, found):
-    """`found` (page_in_capture) with each edge moved to where our ink
-    starts or ends, where the page's own edge is ink.
+    """`found` (page_in_capture) with both edges of an axis moved to where
+    our ink starts and ends, where the page's own edges are text.
 
-    The window is placed from the words both read with one scale for both
-    axes, but a screen grid need not match the page in both: ukhsa's rows
-    are 3% shorter on screen than printed while its columns match. The
-    window then cut 5 px into column A, so every word there lost its first
-    glyph ("JKHSA", ")5-08-2026"), and its rows drifted against the page's
-    (words 0.89, SSIM 0.71, where the same render scored whole gets 1.00
-    and 0.96). A page cropped to its ink starts and ends with ink, so each
-    window edge whose page edge is text moves to our nearest ink edge
-    within WINDOW_SNAP_PX: the
-    start of a run of inked columns (rows) for the left (top) edge, its end
-    for the right (bottom), counting ink over the whole window and needing
-    WINDOW_EDGE_GAP blank pixels beside it, so a gap between letters is not
-    an edge. A line unbroken along half the window is a rule, not text.
-    Never into our heading bands (our_cell_origin)."""
+    The words both read place the window with one scale for both axes, but
+    a screen grid need not match the page in both: ukhsa's rows are 3%
+    shorter on screen than printed while its columns match. The window cut
+    5 px into column A, so every word there lost its first glyph ("JKHSA",
+    ")5-08-2026"), and its rows drifted against the page's (words 0.89,
+    SSIM 0.71, where the same render scored whole gets 1.00 and 0.96).
+
+    A page cropped to its ink starts and ends with it. So when both edges
+    of an axis are WINDOW_SNAP_MIN_PX to WINDOW_SNAP_PX off our nearest ink
+    edges, both move there: the start of a run of inked columns (rows) for
+    the left (top), its end for the right (bottom). Ink is counted over the
+    whole window, with WINDOW_EDGE_GAP blank pixels beside an edge, so a
+    gap between letters is not one; a line unbroken along half the window
+    is a rule, not text; and no edge moves into our heading bands
+    (our_cell_origin). One edge off alone is left as the words put it."""
     left, top, right, bottom, k = found
     ref_ink = ink_mask(np.asarray(ref))
     ink = ink_mask(np.asarray(ours))
@@ -245,22 +249,27 @@ def snap_window_to_ink(ref, ours, found):
 
     def nearest(edge, candidates, floor):
         near = [c for c in candidates if c >= floor and abs(c - edge) <= WINDOW_SNAP_PX]
-        return float(min(near, key=lambda c: abs(c - edge))) if near else edge
+        best = min(near, key=lambda c: abs(c - edge)) if near else edge
+        return float(best) if abs(best - edge) >= WINDOW_SNAP_MIN_PX else edge
 
     rows = slice(max(0, int(round(top))), max(0, int(round(bottom))))
     cols = slice(max(0, int(round(left))), max(0, int(round(right))))
     x_starts, x_ends = edges(ink[rows], 0)
     y_starts, y_ends = edges(ink[:, cols], 1)
-    # The page's own edges: text there, not a printed gridline or frame.
-    ref_cols, ref_rows = edges(ref_ink, 0), edges(ref_ink, 1)
-    if 0 in ref_cols[0]:
-        left = nearest(left, x_starts, ox)
-    if ref_ink.shape[1] in ref_cols[1]:
-        right = nearest(right, x_ends, ox)
-    if 0 in ref_rows[0]:
-        top = nearest(top, y_starts, oy)
-    if ref_ink.shape[0] in ref_rows[1]:
-        bottom = nearest(bottom, y_ends, oy)
+
+    def axis(lo, hi, starts, ends, floor, page_starts, page_ends, size):
+        # The page's own edges: text there, not a printed gridline or frame.
+        new_lo = nearest(lo, starts, floor) if 0 in page_starts else lo
+        new_hi = nearest(hi, ends, floor) if size in page_ends else hi
+        # One edge off alone is no evidence the words misplaced the window:
+        # our first ink there need not be what the page's first ink is, and
+        # moving it stretches everything inside (supervising-panel-engineers
+        # lost 0.05 SSIM). Both off, our grid is sized differently on this
+        # axis than the words' scale says.
+        return (new_lo, new_hi) if new_lo != lo and new_hi != hi else (lo, hi)
+
+    left, right = axis(left, right, x_starts, x_ends, ox, *edges(ref_ink, 0), ref_ink.shape[1])
+    top, bottom = axis(top, bottom, y_starts, y_ends, oy, *edges(ref_ink, 1), ref_ink.shape[0])
     return left, top, right, bottom, k
 
 
