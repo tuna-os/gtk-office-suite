@@ -160,10 +160,13 @@ spec:
               image: mirror.gcr.io/library/buildpack-deps:noble
               # A pod reserves the SUM of its steps' requests although the
               # steps run one at a time, so clone and scope ask for little.
-              # Request near the build's typical use; the limit lets cargo
-              # (CARGO_BUILD_JOBS=8) burst on an idle node.
+              # Request what the step uses: measured p95 6.1 CPU / 5.8Gi
+              # (max 8 CPU / 6.9Gi) over 54 samples (#3216). A smaller request
+              # let the scheduler pack other builds beside it, and the tests
+              # then competed for cores they never reserved. The limit lets
+              # cargo (CARGO_BUILD_JOBS=8) burst on an idle node.
               computeResources:
-                requests: {cpu: "1", memory: 2Gi}
+                requests: {cpu: "6", memory: 7Gi}
                 limits: {cpu: "8", memory: 16Gi}
               env:
                 - {name: DEBIAN_FRONTEND, value: noninteractive}
@@ -266,8 +269,10 @@ spec:
                 # `set -e` does not apply inside a subshell whose status is
                 # tested (`( ... ) || rc=$?`), so take the status afterwards.
                 set +e
+                failed_step=$(mktemp)
                 (
                   set -euxo pipefail
+                  trap 'echo "$BASH_COMMAND" > "$failed_step"' ERR
                   cargo clippy --workspace --all-targets -- -D warnings
                   scripts/with-display.sh cargo nextest run --workspace --profile ci
                   scripts/with-display.sh cargo test --doc --workspace
@@ -300,9 +305,17 @@ spec:
                     echo "runtime skips are absent from this report. Ignored"
                     echo "tests below come from the listing and are still checked."
                   fi
+                  if [ -f target/nextest/collab/junit.xml ]; then
+                    args+=(--junit target/nextest/collab/junit.xml)
+                  fi
                   python3 conformance/collect_skip_reasons.py "${args[@]}"
                 )
                 skip_rc=$?
 
                 "$RUSTC_WRAPPER" --show-stats || true
+
+                # Last, because the check on the pull request shows only the
+                # log's tail (#3216). The skip report above names the tests.
+                [ "$rc" -eq 0 ] || echo "FAILED (exit $rc): $(cat "$failed_step")"
+                [ "$skip_rc" -eq 0 ] || echo "FAILED: the skip-reason report"
                 [ "$rc" -eq 0 ] && [ "$skip_rc" -eq 0 ]
