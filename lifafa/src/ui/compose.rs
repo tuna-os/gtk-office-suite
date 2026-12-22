@@ -28,6 +28,7 @@ mod send;
 mod send_menu;
 mod setup;
 mod showcase;
+mod sign_pdf;
 mod signature;
 mod smime;
 mod subject;
@@ -1015,6 +1016,10 @@ impl Component for Compose {
 
                 ComposeInput::ReplaceAttachment { from, to } => {
                     self.on_replace_attachment(from, to, widgets, &sender)
+                }
+
+                ComposeInput::SignAttachment(path) => {
+                    self.on_sign_attachment(path, widgets, &sender, root)
                 }
 
                 ComposeInput::Zoom(step) => self.on_zoom(step),

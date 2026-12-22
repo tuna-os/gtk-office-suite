@@ -471,7 +471,8 @@ fn add_hover_card(
     });
 }
 
-/// Double click opens the file; right click offers Open and Remove.
+/// Double click opens the file; right click offers Open, Sign PDF… for a
+/// PDF, and Remove.
 fn add_open_and_menu(
     chip: &gtk::Box,
     path: &std::path::Path,
@@ -558,6 +559,7 @@ fn add_open_and_menu(
     {
         let s = sender.input_sender().clone();
         let chip_weak = chip.downgrade();
+        let pdf = crate::ui::thumbnails::is_pdf_name(name).then(|| path.to_path_buf());
         right.connect_pressed(move |gesture, _, x, y| {
             gesture.set_state(gtk::EventSequenceState::Claimed);
             let Some(chip) = chip_weak.upgrade() else {
@@ -573,6 +575,17 @@ fn add_open_and_menu(
                 );
             }
             first.push(MenuEntry::new(i18n("Open"), move || open()).icon("document-open-symbolic"));
+            // Always there for a PDF: who can sign is looked up when it is
+            // picked, not while the menu is built (#2537).
+            if let Some(path) = pdf.clone() {
+                let s = s.clone();
+                first.push(
+                    MenuEntry::new(i18n("Sign PDF…"), move || {
+                        let _ = s.send(ComposeInput::SignAttachment(path.clone()));
+                    })
+                    .icon("signature-symbolic"),
+                );
+            }
             show_context_menu(
                 &chip,
                 x,

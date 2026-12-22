@@ -20,6 +20,7 @@ keyboard.
 - [Writing in Markdown or HTML](#writing-in-markdown-or-html)
 - [OpenPGP (encrypted and signed mail)](#openpgp-encrypted-and-signed-mail)
 - [S/MIME (signed mail)](#smime-signed-mail)
+- [Signing a PDF](#signing-a-pdf)
 - [Send with Hylki from GNOME Files](#send-with-hylki-from-gnome-files)
 - [Privacy](#privacy)
 
@@ -2283,7 +2284,8 @@ encrypting with it are not supported yet.
 
 Export the certificate with its private key as a `.p12` file (from
 Thunderbird: *Settings → Privacy & Security → Manage Certificates → Your
-Certificates → Backup*), then import it:
+Certificates → Backup*), then import it: in *Settings → Accounts*, open the
+account and choose *S/MIME → Import Certificate…*, or use the command line:
 
 ```sh
 gpgsm --import certificate.p12
@@ -2335,6 +2337,26 @@ the list says is revoked is refused.
   step 1.
 - *Has expired* or *has been revoked*: the certificate authority issues a
   new certificate, which you import as in step 1.
+
+### Signing a PDF
+
+Hylki can put a digital signature on a PDF you send, with a visible stamp on
+its last page that names the signer and the date. It uses the certificate
+gpgsm holds for your address, the same one as for S/MIME: see step 1 of
+[S/MIME](#smime-signed-mail) to import one. gpg-agent keeps the key and asks
+for its passphrase.
+
+- **In a message you are writing:** right-click the attached PDF, choose
+  *Sign PDF…*, then the address to sign as. The signed copy takes the
+  attachment's place, and Undo brings the unsigned one back. Your own file is
+  not changed.
+- **In a reply:** open a PDF from a message you received, edit it in another
+  app and save it there. Hylki then offers *Sign and Reply*, which attaches the
+  signed copy to the reply.
+- **A document from Letters:** in Letters, choose *Send as PDF by Email…*, then
+  *Sign PDF…* on the attachment in the message that opens.
+
+If the PDF cannot be signed, Hylki says so and the attachment stays as it was.
 
 ### Dragging files into a message
 

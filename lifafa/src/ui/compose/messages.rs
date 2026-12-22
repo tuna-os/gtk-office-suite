@@ -257,6 +257,9 @@ pub(crate) enum ComposeInput {
         from: std::path::PathBuf,
         to: std::path::PathBuf,
     },
+    /// Sign PDF… on this attachment (sign_pdf.rs, #2537). By path: indices
+    /// move as attachments come and go.
+    SignAttachment(std::path::PathBuf),
     OpenContacts,
     /// The given recipient field changed — refresh autocomplete.
     Suggest(Field),
