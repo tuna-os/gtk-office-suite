@@ -175,6 +175,12 @@ spec:
                 - {name: CARGO_TERM_COLOR, value: always}
                 - {name: CARGO_PROFILE_DEV_DEBUG, value: "0"}
                 - {name: CARGO_PROFILE_TEST_DEBUG, value: "0"}
+                # Link test binaries without their symbol tables: linking is
+                # most of what a run writes once sccache hits (#3295). For
+                # tables-core's tests this is 550 MB of binaries, not 856.
+                # Panics still name their file and line.
+                - {name: CARGO_PROFILE_DEV_STRIP, value: symbols}
+                - {name: CARGO_PROFILE_TEST_STRIP, value: symbols}
                 - {name: CARGO_INCREMENTAL, value: "0"}
                 # Shared Rust compile cache (sccache over WebDAV, namespace
                 # build-cache). CARGO_INCREMENTAL stays 0: sccache cannot
