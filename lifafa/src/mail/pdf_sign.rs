@@ -1828,10 +1828,12 @@ mod tests {
              Name-DN: CN=Sender\nName-Email: sender@hylki.invalid\n",
         )
         .unwrap();
-        let cert = home.join("cert.der");
+        // PEM, because `openssl cms -certfile` reads PEM.
+        let cert = home.join("cert.pem");
         let mut gen = gpgsm
             .command()
             .args(["--pinentry-mode", "loopback", "--passphrase-fd", "0"])
+            .arg("--armor")
             .arg("--generate-key")
             .arg("-o")
             .arg(&cert)
@@ -1901,7 +1903,7 @@ mod tests {
             .args(["cms", "-verify", "-binary", "-inform", "DER", "-noverify"])
             // gpgsm leaves a self-signed certificate out of the signature.
             .arg("-certfile")
-            .arg(home.join("cert.der"))
+            .arg(home.join("cert.pem"))
             .arg("-in")
             .arg(dir.join("sig.der"))
             .arg("-content")
