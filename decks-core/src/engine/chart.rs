@@ -1201,7 +1201,8 @@ pub fn odf_chart_content_xml(chart: &ChartData, w_pt: f64, h_pt: f64) -> String 
         .collect();
     let mut styles = String::new();
     if chart.stacked && chart.kind == ChartKind::Bar {
-        styles.push_str("<style:style style:name=\"plot\" style:family=\"chart\"><style:chart-properties chart:stacked=\"true\"/></style:style>");
+        let percentage = if chart.percent_stacked { " chart:percentage=\"true\"" } else { "" };
+        styles.push_str(&format!("<style:style style:name=\"plot\" style:family=\"chart\"><style:chart-properties chart:stacked=\"true\"{percentage}/></style:style>"));
     }
     if chart.labels {
         styles.push_str(
@@ -1375,6 +1376,7 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
             .collect()
     };
     let plot_style = chart.find_q("chart:plot-area").and_then(|p| p.attr("chart:style-name"));
+    let percent_stacked = kind == ChartKind::Bar && style_prop(plot_style, "chart:percentage").as_deref() == Some("true");
     let stacked = kind == ChartKind::Bar
         && (style_prop(plot_style, "chart:stacked").as_deref() == Some("true")
             || style_prop(plot_style, "chart:percentage").as_deref() == Some("true"));
@@ -1425,7 +1427,7 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
         points,
         more,
         stacked,
-        percent_stacked: false,
+        percent_stacked,
         labels,
         hide_value_axis,
         hole,
@@ -1682,6 +1684,18 @@ mod tests {
         assert!(back.stacked && back.percent_stacked, "a save keeps it: {back:?}");
         let plain = parse_chart_space(&STACKED_SEGMENTS.replace("percentStacked", "stacked")).expect("a bar chart");
         assert!(plain.stacked && !plain.percent_stacked, "{plain:?}");
+    }
+
+    /// An ODP save keeps a 100% stack as `chart:percentage`, and reads it back.
+    #[test]
+    fn odf_keeps_percent_stacking() {
+        let c = parse_chart_space(STACKED_SEGMENTS).expect("a bar chart");
+        let xml = odf_chart_content_xml(&c, 400.0, 200.0);
+        assert!(xml.contains("chart:percentage=\"true\""), "{xml}");
+        let back = parse_odf_chart(&xml).expect("its own part");
+        assert!(back.stacked && back.percent_stacked, "{back:?}");
+        let plain = ChartData { percent_stacked: false, ..c };
+        assert!(!odf_chart_content_xml(&plain, 400.0, 200.0).contains("chart:percentage"));
     }
 
     #[test]

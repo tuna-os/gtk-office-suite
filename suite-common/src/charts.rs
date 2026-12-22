@@ -523,17 +523,22 @@ fn draw_legend(cr: &Context, x: f64, mid: f64, entries: &[(&str, (f64, f64, f64)
 struct ValueAxis {
     top: f64,
     step: f64,
+    /// Ticks read as percentages of 1 (a 100% stack's axis).
+    percent: bool,
 }
 
 impl ValueAxis {
     fn new(max: f64) -> Self {
         let (top, step) = nice_axis(max);
-        ValueAxis { top, step }
+        ValueAxis { top, step, percent: false }
     }
     fn ticks(&self) -> usize {
         (self.top / self.step).round() as usize
     }
     fn label(&self, i: usize) -> String {
+        if self.percent {
+            return format!("{}%", (i as f64 * self.step * 100.0).round());
+        }
         format!("{:.*}", if self.step < 1.0 { 1 } else { 0 }, i as f64 * self.step)
     }
     fn widest(&self, cr: &Context) -> f64 {
@@ -711,7 +716,7 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
     let percent_stacked = opts.stacked && opts.percent_stacked;
     let axis = if percent_stacked {
         // The axis ends at 100%, with no headroom past the bars.
-        ValueAxis { top: 1.0, step: 0.2 }
+        ValueAxis { top: 1.0, step: 0.2, percent: true }
     } else if opts.stacked {
         ValueAxis::new((0..categories.len()).map(sum_at).fold(0.0, f64::max))
     } else {
@@ -729,9 +734,12 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
     // Room past the longest bar for its label.
     let label_w = if opts.labels { text_w(cr, &label_for(axis.top, opts)) + 6.0 } else { 0.0 };
     let axis_h = if opts.hide_value_axis { 0.0 } else { CHART_TEXT_PX + 8.0 };
+    // The last tick label is centred on the plot's right edge: keep half
+    // of it inside the chart.
+    let tick_room = if opts.hide_value_axis { 0.0 } else { text_w(cr, &axis.label(axis.ticks())) / 2.0 + 2.0 };
     let (left, right, top_y, bottom) = match rect {
         Some((x, y, pw, ph)) => (x, x + pw, y, y + ph),
-        None => (cat_w + 16.0, w - 10.0 - legend_w - label_w, 10.0, h - 10.0 - axis_h),
+        None => (cat_w + 16.0, w - 10.0f64.max(tick_room) - legend_w - label_w, 10.0, h - 10.0 - axis_h),
     };
     if right <= left || bottom <= top_y || categories.is_empty() {
         return;
@@ -1337,6 +1345,31 @@ mod tests {
         let mut own = draw_with(&categories, &two, ChartKind::Bar, &labelled);
         let mut stated = draw_with(&categories, &two, ChartKind::Bar, &Options { label_texts: &texts, ..labelled });
         assert_eq!(bytes(&mut own), bytes(&mut stated), "the first series reads 49% and 150%");
+    }
+
+    /// A 100% axis reads 0% … 100%, not 0.0 … 1.0.
+    #[test]
+    fn a_percent_axis_is_labelled_in_percent() {
+        let axis = ValueAxis { top: 1.0, step: 0.2, percent: true };
+        let labels: Vec<String> = (0..=axis.ticks()).map(|i| axis.label(i)).collect();
+        assert_eq!(labels, ["0%", "20%", "40%", "60%", "80%", "100%"]);
+        assert_eq!(ValueAxis::new(10.0).label(0), "0", "a plain axis keeps its numbers");
+    }
+
+    /// With the value axis shown, the last tick label (centred on the plot's
+    /// right edge) keeps all its ink inside the chart.
+    #[test]
+    fn the_last_tick_label_of_a_percent_axis_is_not_cut_off() {
+        let categories = ["A".to_string()];
+        let (a, b) = ([1.0], [3.0]);
+        let two = [Series { name: None, values: &a }, Series { name: None, values: &b }];
+        let opts = Options { horizontal: true, stacked: true, percent_stacked: true, no_legend: true, ..Options::default() };
+        let mut s = draw_with(&categories, &two, ChartKind::Bar, &opts);
+        let (w, h, stride) = (s.width() as usize, s.height() as usize, s.stride() as usize);
+        let px = s.data().unwrap();
+        // Dark ink in the last column would mean glyphs run off the edge.
+        let dark = |x: usize| (0..h).any(|y| px[y * stride + x * 4..][..3].iter().all(|c| *c < 0x80) && px[y * stride + x * 4 + 3] > 0x80);
+        assert!(!dark(w - 1), "the last label runs to the chart's edge");
     }
 
     /// A doughnut leaves its centre unpainted, its slices take the file's

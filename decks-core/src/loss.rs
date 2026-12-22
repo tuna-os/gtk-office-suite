@@ -259,10 +259,12 @@ fn pptx_drops<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, names: &BTr
         let first_only = types
             .first()
             .is_some_and(|t| matches!(*t, "scatterChart" | "pieChart" | "pie3DChart" | "doughnutChart" | "ofPieChart" | "bubbleChart"));
-        // Stacking is kept for columns alone, and only as plain stacking.
+        // Stacking is kept for bars alone; a 100% stack is kept only for
+        // horizontal bars, and columns draw it as plain stacking.
         let grouping = tags.iter().find(|t| t.local == "grouping").and_then(|t| attr_value(t.attrs, "val")).unwrap_or("");
         let bars = types.first().is_some_and(|t| matches!(*t, "barChart" | "bar3DChart"));
-        let lost_grouping = grouping == "percentStacked" || (grouping == "stacked" && !bars);
+        let horizontal = tags.iter().find(|t| t.local == "barDir").and_then(|t| attr_value(t.attrs, "val")) == Some("bar");
+        let lost_grouping = (grouping == "percentStacked" && !(bars && horizontal)) || (grouping == "stacked" && !bars);
         if types.len() > 1 {
             record(report, CHARTS, &chart, "only the first chart type is kept");
         } else if lost_grouping {
@@ -1276,19 +1278,21 @@ mod tests {
         // Stacked columns are kept (#2327); a stacked area and a 100%
         // stacked column are not, and say so in both formats.
         let dir = tempfile::tempdir().unwrap();
-        let chart = |group: &str, grouping: &str| {
+        let chart = |group: &str, grouping: &str, dir: &str| {
             format!(
-                "<c:chartSpace><c:chart><c:plotArea><c:{group}><c:grouping val=\"{grouping}\"/>\
+                "<c:chartSpace><c:chart><c:plotArea><c:{group}><c:barDir val=\"{dir}\"/><c:grouping val=\"{grouping}\"/>\
                  <c:ser><c:idx val=\"0\"/></c:ser><c:ser><c:idx val=\"1\"/></c:ser>\
                  </c:{group}></c:plotArea></c:chart></c:chartSpace>"
             )
         };
         let rels = "<Relationships>".to_string()
-            + &(1..=3)
+            + &(1..=4)
                 .map(|i| format!("<Relationship Id=\"rId{i}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"../charts/chart{i}.xml\"/>"))
                 .collect::<String>()
             + "</Relationships>";
-        let (a, b, c) = (chart("barChart", "stacked"), chart("areaChart", "stacked"), chart("barChart", "percentStacked"));
+        let (a, b, c) = (chart("barChart", "stacked", "col"), chart("areaChart", "stacked", "col"), chart("barChart", "percentStacked", "col"));
+        // A horizontal 100% bar is kept (drawn and written back): no warning.
+        let d = chart("barChart", "percentStacked", "bar");
         let p = dir.path().join("stacked.pptx");
         package(&p, &[
             ("ppt/slides/slide1.xml", "<p:sld/>"),
@@ -1296,6 +1300,7 @@ mod tests {
             ("ppt/charts/chart1.xml", a.as_str()),
             ("ppt/charts/chart2.xml", b.as_str()),
             ("ppt/charts/chart3.xml", c.as_str()),
+            ("ppt/charts/chart4.xml", d.as_str()),
         ]);
         let r = content_a_save_drops(p.to_str().unwrap());
         let mut at: Vec<&str> = r.features.iter().filter(|f| f.id == "multi-series-charts").map(|f| f.location.as_str()).collect();
