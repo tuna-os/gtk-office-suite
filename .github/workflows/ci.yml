@@ -172,6 +172,8 @@ jobs:
             tests/test_scheduled_check_report.py \
             tests/test_appearance_journey.py \
             tests/test_buildx_cache_export.py \
+            tests/test_ci_queue_metrics.py \
+            tests/test_render_lab_office_render.py \
             tests/adaptive_editor_contract.py
 
       # E1-E3: green rows cite evidence, referenced paths exist, journey-gated
@@ -288,6 +290,8 @@ jobs:
             tests/test_scheduled_check_report.py \
             tests/test_appearance_journey.py \
             tests/test_buildx_cache_export.py \
+            tests/test_ci_queue_metrics.py \
+            tests/test_render_lab_office_render.py \
             tests/adaptive_editor_contract.py > python-collected.txt
           # The collection and the run's own report together: a test that
           # was collected and has no outcome did not run, and a lane whose
