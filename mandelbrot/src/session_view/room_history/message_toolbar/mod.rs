@@ -124,6 +124,12 @@ mod imp {
         helped_rooms: std::cell::RefCell<std::collections::HashSet<ruma::OwnedRoomId>>,
         #[template_child]
         record_voice_button: TemplateChild<gtk::Button>,
+        /// Shows either the send button or the button to record a voice
+        /// message.
+        #[template_child]
+        send_stack: TemplateChild<gtk::Stack>,
+        #[template_child]
+        placeholder_label: TemplateChild<gtk::Label>,
         #[template_child]
         text_limit_label: TemplateChild<gtk::Label>,
         #[template_child]
@@ -220,6 +226,17 @@ mod imp {
             settings
                 .bind("markdown-enabled", &*obj, "markdown-enabled")
                 .build();
+
+            // The text that an input method is composing is not in the buffer yet.
+            self.message_entry.connect_preedit_changed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_, preedit| {
+                    let is_empty = imp.message_entry.buffer().char_count() == 0;
+                    imp.placeholder_label
+                        .set_visible(is_empty && preedit.is_empty());
+                }
+            ));
 
             // Tab auto-completion.
             self.completion.set_parent(&*self.message_entry);
@@ -521,7 +538,9 @@ mod imp {
             let length = self.text_length();
             self.send_button
                 .set_sensitive(!is_empty && length.can_send());
-            self.record_voice_button.set_visible(is_empty);
+            self.update_send_stack(is_empty);
+            self.placeholder_label
+                .set_visible(self.message_entry.buffer().char_count() == 0);
 
             let label = &self.text_limit_label;
             match length {
@@ -560,6 +579,17 @@ mod imp {
             }
 
             is_empty
+        }
+
+        /// Offer to record a voice message when there is no text to send,
+        /// unless voice messages cannot be sent here.
+        fn update_send_stack(&self, is_empty: bool) {
+            let page = if is_empty && self.record_voice_button.get_sensitive() {
+                "record"
+            } else {
+                "send"
+            };
+            self.send_stack.set_visible_child_name(page);
         }
 
         /// The current composer state.
@@ -849,6 +879,7 @@ mod imp {
             self.attach_button.set_sensitive(enable && can_attach);
             self.record_voice_button
                 .set_sensitive(enable && features.can_send_msgtype("org.matrix.msc3245.voice"));
+            self.update_send_stack(self.is_buffer_empty());
             let obj = self.obj();
             obj.action_set_enabled(
                 "message-toolbar.send-location",

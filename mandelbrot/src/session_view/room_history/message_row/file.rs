@@ -18,6 +18,10 @@ mod imp {
     )]
     #[properties(wrapper_type = super::MessageFile)]
     pub struct MessageFile {
+        #[template_child]
+        size_label: TemplateChild<gtk::Label>,
+        /// The size of the file, in bytes, if it is known.
+        size: Cell<Option<u64>>,
         /// The filename of the file.
         #[property(get, set = Self::set_filename, explicit_notify, nullable)]
         filename: RefCell<Option<String>>,
@@ -44,7 +48,12 @@ mod imp {
     }
 
     #[glib::derived_properties]
-    impl ObjectImpl for MessageFile {}
+    impl ObjectImpl for MessageFile {
+        fn constructed(&self) {
+            self.parent_constructed();
+            self.update_style();
+        }
+    }
 
     impl WidgetImpl for MessageFile {}
     impl BinImpl for MessageFile {}
@@ -77,7 +86,36 @@ mod imp {
             }
 
             self.compact.set(compact);
+            self.update_style();
+            self.update_size_label();
             self.obj().notify_compact();
+        }
+
+        /// Set the size of the file, in bytes.
+        pub(super) fn set_size(&self, size: Option<u64>) {
+            self.size.set(size);
+            self.update_size_label();
+        }
+
+        /// Show the file as a card, except in the compact format.
+        fn update_style(&self) {
+            let obj = self.obj();
+
+            if self.compact.get() {
+                obj.remove_css_class("file-card");
+            } else {
+                obj.add_css_class("file-card");
+            }
+        }
+
+        /// Update the label with the size of the file.
+        fn update_size_label(&self) {
+            let size = self.size.get().filter(|_| !self.compact.get());
+
+            if let Some(size) = size {
+                self.size_label.set_label(&glib::format_size(size));
+            }
+            self.size_label.set_visible(size.is_some());
         }
     }
 }
@@ -92,6 +130,11 @@ glib::wrapper! {
 impl MessageFile {
     pub fn new() -> Self {
         glib::Object::new()
+    }
+
+    /// Set the size of the file, in bytes, if it is known.
+    pub(crate) fn set_size(&self, size: Option<u64>) {
+        self.imp().set_size(size);
     }
 
     /// Set the format of the content to present.

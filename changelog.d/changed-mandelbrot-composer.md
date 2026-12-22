@@ -1,0 +1,1 @@
+- Mandelbrot: the message composer has more room for text and a hint. The emoji button is inside it, and recording a voice message and sending share one button.

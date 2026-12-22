@@ -1,0 +1,1 @@
+- Mandelbrot: an empty thread panel no longer opens by itself when a narrow window becomes wide, and in a narrow window it has a single button to close it.

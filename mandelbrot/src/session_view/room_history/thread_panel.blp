@@ -12,6 +12,8 @@ template $RoomHistoryThreadPanel: Adw.Bin {
     Adw.HeaderBar {
       show-start-title-buttons: false;
       show-end-title-buttons: false;
+      // It would leave the room, not the thread.
+      show-back-button: false;
 
       [title]
       Gtk.Label {

@@ -14,6 +14,9 @@ template $SessionView: Adw.Bin {
 
       Adw.NavigationSplitView split_view {
         collapsed: bind template.root as <$Window>.compact;
+        min-sidebar-width: 220;
+        max-sidebar-width: 340;
+        sidebar-width-fraction: 0.3;
 
         sidebar: $Sidebar sidebar {
           user: bind template.session as <$Session>.user;
