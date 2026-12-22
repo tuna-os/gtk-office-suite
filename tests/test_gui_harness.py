@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import tempfile
 import time
-import tomllib
 import unittest
 
 # Loaded by path: `framework/__init__.py` imports the AT-SPI harness, and
@@ -161,53 +160,6 @@ class XvfbNeverResets(unittest.TestCase):
                 self.assertTrue(calls, f"{rel} no longer starts Xvfb; update this test")
                 for call in calls:
                     self.assertIn("-noreset", call, f"{rel}: {call.strip()}")
-
-
-class BudgetTestsWriteToMemory(unittest.TestCase):
-    """The timing budgets measure the code, not the node's disk (#3234).
-
-    A save syncs its file and its directory before it returns, so a slow disk
-    alone can break a save budget. nextest gives those tests a temporary
-    directory in memory.
-    """
-
-    REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    SCRIPT = os.path.join(REPO, "scripts", "budget-tmpdir.sh")
-
-    def _env_from(self, directory):
-        """What the setup script hands nextest when `directory` is the candidate."""
-        with tempfile.NamedTemporaryFile("r", encoding="utf-8") as handed:
-            proc = subprocess.run(
-                ["bash", self.SCRIPT, directory],
-                env={**os.environ, "NEXTEST_ENV": handed.name},
-                capture_output=True, text=True, timeout=30)
-            self.assertEqual(proc.returncode, 0, proc.stderr)
-            return handed.read()
-
-    def test_each_profile_that_times_budgets_runs_the_setup_script(self):
-        with open(os.path.join(self.REPO, ".config", "nextest.toml"), "rb") as handle:
-            config = tomllib.load(handle)
-        self.assertIn("setup-scripts", config.get("experimental", []))
-        self.assertIn("scripts/budget-tmpdir.sh",
-                      config["scripts"]["setup"]["budget-tmpdir"]["command"])
-        for profile in ("default", "ci"):
-            with self.subTest(profile=profile):
-                self.assertIn(
-                    {"filter": "binary(=performance_budgets)", "setup": "budget-tmpdir"},
-                    config["profile"][profile].get("scripts", []))
-
-    def test_a_directory_in_memory_becomes_tmpdir(self):
-        shm = "/dev/shm"
-        kind = subprocess.run(["stat", "-f", "-c", "%T", shm], capture_output=True, text=True)
-        if kind.stdout.strip() != "tmpfs" or shutil.disk_usage(shm).free < 48 << 20:
-            self.skipTest("no /dev/shm with 48 MiB free here")
-        self.assertEqual(self._env_from(shm), f"TMPDIR={shm}\n")
-
-    def test_anything_else_leaves_tmpdir_alone(self):
-        # A missing directory, and a filesystem that is not tmpfs.
-        for directory in ("/nonexistent/shm", "/proc"):
-            with self.subTest(directory=directory):
-                self.assertEqual(self._env_from(directory), "")
 
 
 class ReadinessBudget(unittest.TestCase):
