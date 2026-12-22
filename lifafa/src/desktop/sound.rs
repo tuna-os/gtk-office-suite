@@ -9,7 +9,10 @@
 //! video branch and never touches GL.
 //!
 //! libgstreamer is opened at run time, not linked: it is the copy GTK's own
-//! media support loads, so the build needs no GStreamer headers.
+//! media support loads. That kept GStreamer's headers out of the build until
+//! dictation (#3040), whose recorder (`app/audio_recorder.rs`) needs an
+//! appsink's samples and links libgstreamer through the `gstreamer` crate.
+//! The player stays as upstream wrote it.
 
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::OnceLock;

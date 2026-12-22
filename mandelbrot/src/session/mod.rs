@@ -498,3 +498,30 @@ impl Session {
         })
     }
 }
+
+#[cfg(test)]
+impl Session {
+    /// Construct a session without a Matrix client, for tests that only need
+    /// its state.
+    pub(crate) fn new_for_tests() -> Self {
+        let info = StoredSession {
+            homeserver: url::Url::parse("https://matrix.example").expect("URL is valid"),
+            user_id: ruma::owned_user_id!("@user:matrix.example"),
+            device_id: ruma::owned_device_id!("DEVICE"),
+            id: "test".to_owned(),
+            client_id: None,
+            passphrase: String::new().into(),
+        };
+
+        glib::Object::builder()
+            .property("info", info)
+            .property("settings", SessionSettings::new("test"))
+            .build()
+    }
+
+    /// Change the state of this session as a logout does, without the cleanup
+    /// of its data.
+    pub(crate) fn set_logged_out_for_tests(&self) {
+        self.imp().set_state(SessionState::LoggedOut);
+    }
+}
