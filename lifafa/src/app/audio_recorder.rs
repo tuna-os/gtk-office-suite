@@ -92,10 +92,67 @@ impl AudioRecorder {
             .lock()
             .map_err(|_| RecorderError::Recording)?
             .clone();
-        if data.is_empty() {
+        let data = finalize_wav(data);
+        if data.len() <= WAV_HEADER_MIN {
             Err(RecorderError::NoData)
         } else {
             Ok(data)
         }
+    }
+}
+
+const WAV_HEADER_MIN: usize = 44;
+
+/// `wavenc` cannot seek back through an appsink, so the RIFF and data sizes
+/// in its header are placeholders. Write the real sizes.
+fn finalize_wav(mut wav: Vec<u8>) -> Vec<u8> {
+    if wav.len() < 12 || &wav[..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return wav;
+    }
+    let total = wav.len();
+    wav[4..8].copy_from_slice(&((total - 8) as u32).to_le_bytes());
+    let mut pos = 12;
+    while pos + 8 <= total {
+        let size = u32::from_le_bytes(wav[pos + 4..pos + 8].try_into().unwrap()) as usize;
+        if &wav[pos..pos + 4] == b"data" {
+            let len = (total - pos - 8) as u32;
+            wav[pos + 4..pos + 8].copy_from_slice(&len.to_le_bytes());
+            break;
+        }
+        pos = pos.saturating_add(8).saturating_add(size + (size & 1));
+    }
+    wav
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wav(riff: u32, data: u32, pcm: usize) -> Vec<u8> {
+        let mut v = b"RIFF".to_vec();
+        v.extend(riff.to_le_bytes());
+        v.extend(b"WAVEfmt ");
+        v.extend(16u32.to_le_bytes());
+        v.extend([1, 0, 1, 0, 0x80, 0x3e, 0, 0, 0, 0x7d, 0, 0, 2, 0, 16, 0]);
+        v.extend(b"data");
+        v.extend(data.to_le_bytes());
+        v.extend(vec![0u8; pcm]);
+        v
+    }
+
+    #[test]
+    fn placeholder_sizes_are_replaced() {
+        let fixed = finalize_wav(wav(u32::MAX, u32::MAX, 100));
+        assert_eq!(fixed, wav(136, 100, 100));
+    }
+
+    #[test]
+    fn non_wav_is_untouched() {
+        assert_eq!(finalize_wav(b"nope".to_vec()), b"nope");
+    }
+
+    #[test]
+    fn header_only_counts_as_empty_length() {
+        assert!(finalize_wav(wav(0, 0, 0)).len() <= WAV_HEADER_MIN);
     }
 }

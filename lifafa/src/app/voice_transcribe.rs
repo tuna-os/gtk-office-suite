@@ -41,8 +41,11 @@ pub(super) fn transcribe(endpoint: &str, wav: &[u8]) -> Result<String, Transcrib
     body.extend_from_slice(wav);
     write!(&mut body, "\r\n--{boundary}--\r\n").map_err(|_| TranscribeError::Request)?;
 
-    let url = format!("{}/audio/transcriptions", endpoint.trim_end_matches('/'));
-    let response = crate::http::post(&url)
+    let url = transcription_url(endpoint);
+    // No redirects: the loopback-only guard checks the configured URL, so a
+    // 307 must not carry the recording to another host.
+    let response = no_redirect_agent()
+        .post(&url)
         .set(
             "Content-Type",
             &format!("multipart/form-data; boundary={boundary}"),
@@ -50,10 +53,27 @@ pub(super) fn transcribe(endpoint: &str, wav: &[u8]) -> Result<String, Transcrib
         .timeout(Duration::from_secs(60))
         .send_bytes(&body)
         .map_err(|_| TranscribeError::Request)?;
+    if !(200..300).contains(&response.status()) {
+        return Err(TranscribeError::Request);
+    }
     let response: TranscriptionResponse = response
         .into_json()
         .map_err(|_| TranscribeError::Response)?;
     Ok(response.text)
+}
+
+fn no_redirect_agent() -> &'static crate::http::Agent {
+    static AGENT: std::sync::OnceLock<crate::http::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| crate::http::AgentBuilder::new().redirects(0).build())
+}
+
+/// `<base>/audio/transcriptions`. A saved full transcription URL (the
+/// earlier setting) is accepted as it is.
+fn transcription_url(endpoint: &str) -> String {
+    const PATH: &str = "/audio/transcriptions";
+    let base = endpoint.trim().trim_end_matches('/');
+    let base = base.strip_suffix(PATH).unwrap_or(base);
+    format!("{base}{PATH}")
 }
 
 #[derive(serde::Deserialize)]
@@ -129,6 +149,52 @@ mod tests {
             .to_ascii_lowercase()
             .contains("content-type: audio/wav"));
         assert!(request.contains("wave bytes\r\n--"));
+    }
+
+    #[test]
+    fn full_saved_url_is_not_doubled() {
+        for e in [
+            "http://h/v1",
+            "http://h/v1/",
+            "http://h/v1/audio/transcriptions",
+            "http://h/v1/audio/transcriptions/",
+        ] {
+            assert_eq!(transcription_url(e), "http://h/v1/audio/transcriptions");
+        }
+    }
+
+    #[test]
+    fn rejects_error_status_even_with_text_field() {
+        let (endpoint, server) = response("500 Internal Server Error", r#"{"text":"oops"}"#);
+        assert!(transcribe(&endpoint, b"wav").is_err());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn does_not_follow_redirects() {
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let t = target.local_addr().unwrap();
+        let (endpoint, server) = {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                read_request(&mut stream);
+                write!(
+                    stream,
+                    "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://{t}/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            });
+            (format!("http://{address}/v1"), server)
+        };
+        assert!(transcribe(&endpoint, b"wav").is_err());
+        server.join().unwrap();
+        assert!(
+            target.accept().is_err(),
+            "the redirect target was contacted"
+        );
     }
 
     #[test]
