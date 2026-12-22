@@ -37,6 +37,10 @@ suite-common-core = { path = "../suite-common-core" }
 # blocking one spins a nested main loop and glib's future executor aborts when
 # re-entered (see MessageViewInput::Print). The GNOME 50 runtime has GTK 4.20.
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+# Recording for dictated quick replies (src/app/audio_recorder.rs, #3040). They
+# link libgstreamer, so every builder needs its headers (docs/BUILDING.md).
+gst = { version = "0.25", package = "gstreamer" }
+gst_app = { version = "0.25", package = "gstreamer-app" }
 # v1_7 for AdwWrapBox: the composer's format bar wraps onto a second row
 # when the composer is narrow (#358). It also carries v1_6's
 # AdwStyleManager:accent-color, which the System theme swatch reads.

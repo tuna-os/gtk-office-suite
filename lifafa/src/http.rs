@@ -460,6 +460,13 @@ impl AgentBuilder {
         self
     }
 
+    /// Connect directly, whatever the proxy variables say. ureq reads them
+    /// by default, for loopback addresses too.
+    pub(crate) fn no_proxy(mut self) -> Self {
+        self.config = self.config.proxy(None);
+        self
+    }
+
     pub fn user_agent(mut self, ua: &str) -> Self {
         self.config = self.config.user_agent(ua);
         self
