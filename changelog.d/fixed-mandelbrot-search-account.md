@@ -1,0 +1,1 @@
+- Mandelbrot: a room found by the desktop's search opens in the account it was found in, instead of asking which account to use.

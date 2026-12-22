@@ -1,0 +1,1 @@
+- Mandelbrot: searching rooms from the desktop ignores accents, puts the best and most recent matches first, shows room avatars, and names the account when you have several. Show all results opens the same search in the room list.

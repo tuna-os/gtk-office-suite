@@ -14,7 +14,8 @@
         "--socket=pulseaudio",
         "--share=network",
         "--share=ipc",
-        "--device=dri"
+        "--device=dri",
+        "--talk-name=com.canonical.Unity"
     ],
     "build-options": {
         "append-path": "/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin",

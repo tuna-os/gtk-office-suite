@@ -551,6 +551,13 @@ mod imp {
             room_search.set_search_mode(!room_search.is_search_mode());
         }
 
+        /// Search for the given text in the list of rooms.
+        pub(super) fn search_rooms(&self, text: &str) {
+            // On narrow windows, the room might be shown instead of the list.
+            self.split_view.set_show_content(false);
+            self.sidebar.search_rooms(text);
+        }
+
         /// Update the width of the sidebar according to whether the space
         /// switcher is visible.
         fn update_sidebar_width(&self) {
@@ -761,6 +768,11 @@ impl SessionView {
     /// Show the given `MatrixIdUri`.
     pub(crate) fn show_matrix_uri(&self, uri: MatrixIdUri) {
         self.imp().show_matrix_uri(uri);
+    }
+
+    /// Search for the given text in the list of rooms.
+    pub(crate) fn search_rooms(&self, text: &str) {
+        self.imp().search_rooms(text);
     }
 
     /// Process the given intent.

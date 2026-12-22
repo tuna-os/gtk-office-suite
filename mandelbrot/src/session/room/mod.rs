@@ -786,6 +786,15 @@ mod imp {
             self.category.set(category);
             self.obj().notify_category();
 
+            // The invite might have been accepted or declined with another device.
+            if old_category == RoomCategory::Invited
+                && let Some(session) = self.session.upgrade()
+            {
+                session
+                    .notifications()
+                    .withdraw_read_for_room(self.room_id());
+            }
+
             // Check if the previous state was different.
             let room_state = self.matrix_room().state();
             if !old_category.is_state(room_state) {
@@ -1472,6 +1481,13 @@ mod imp {
 
             self.is_read.set(is_read);
             self.obj().notify_is_read();
+
+            // The messages might have been read with another device.
+            if is_read && let Some(session) = self.session.upgrade() {
+                session
+                    .notifications()
+                    .withdraw_read_for_room(self.room_id());
+            }
         }
 
         /// Handle the trigger emitted when a read change might have occurred.
@@ -1498,7 +1514,7 @@ mod imp {
         }
 
         /// Update the highlight of the room from the current state.
-        fn update_highlight(&self) {
+        pub(super) fn update_highlight(&self) {
             let mut highlight = HighlightFlags::empty();
 
             if matches!(self.category.get(), RoomCategory::Left) {
@@ -1511,14 +1527,23 @@ mod imp {
             if self.is_read.get() {
                 self.set_notification_count(0);
             } else {
-                let counts = self.matrix_room().unread_notification_counts();
+                let matrix_room = self.matrix_room();
+                let server_counts = matrix_room.unread_notification_counts();
+                let notification_count = unread_count(
+                    server_counts.notification_count,
+                    matrix_room.num_unread_notifications(),
+                );
+                let highlight_count = unread_count(
+                    server_counts.highlight_count,
+                    matrix_room.num_unread_mentions(),
+                );
 
-                if counts.highlight_count > 0 {
+                if highlight_count > 0 {
                     highlight = HighlightFlags::all();
                 } else {
                     highlight = HighlightFlags::BOLD;
                 }
-                self.set_notification_count(counts.notification_count);
+                self.set_notification_count(notification_count);
             }
 
             self.set_highlight(highlight);
@@ -2726,6 +2751,32 @@ fn is_bridge_bot_dm(is_management_room: bool, member: Option<DirectMemberBotInfo
         || member.is_some_and(|member| {
             member.is_known_bridge || (member.has_bot_profile_flag && member.is_profile_trusted)
         })
+}
+
+/// The number of unread events to show, from the count of the server and the
+/// count that the SDK computed.
+///
+/// Neither is enough alone. Synapse always sends 0 with sliding sync, and no
+/// server can see the mentions in an encrypted room. The SDK only counts the
+/// events that it loaded.
+fn unread_count(server: u64, client: u64) -> u64 {
+    server.max(client)
+}
+
+#[cfg(test)]
+mod unread_count_tests {
+    use super::unread_count;
+
+    #[test]
+    fn sliding_sync_server_without_counts_uses_the_client_count() {
+        assert_eq!(unread_count(0, 3), 3);
+    }
+
+    #[test]
+    fn events_that_are_not_loaded_use_the_server_count() {
+        assert_eq!(unread_count(12, 3), 12);
+        assert_eq!(unread_count(0, 0), 0);
+    }
 }
 
 #[cfg(test)]

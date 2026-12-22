@@ -1,0 +1,1 @@
+- Mandelbrot: the app's icon shows the number of unread notifications of all your accounts, in docks that support it (the TunaOS desktop, Dash to Dock, Ubuntu Dock, KDE Plasma).

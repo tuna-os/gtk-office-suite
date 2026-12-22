@@ -20,7 +20,7 @@ use ruma::{
     OwnedRoomId, RoomId, UserId,
     events::{
         StateEventType, call::member::SyncCallMemberEvent, macros::EventContent,
-        room::member::MembershipState,
+        room::member::MembershipState, rtc::decline::SyncRtcDeclineEvent,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,8 @@ enum CallManagerMessage {
     RoomStateChanged(OwnedRoomId),
     /// A call encryption keys to-device event arrived.
     KeysReceived(ToDeviceEvent),
+    /// Our own user declined the call of a room.
+    Declined(OwnedRoomId),
 }
 
 /// An ongoing call with a running engine.
@@ -233,7 +235,7 @@ impl CallManager {
         // Watch for call encryption keys to-device events. The SDK calls this
         // handler for events sent in the clear too; only an Olm-decrypted
         // event comes with encryption info.
-        let keys_tx = tx;
+        let keys_tx = tx.clone();
         let keys_handle = client.add_event_handler(
             move |event: CallEncryptionKeysEvent, encryption_info: Option<EncryptionInfo>| {
                 let content = serde_json::to_value(&event.content).unwrap_or_default();
@@ -247,9 +249,20 @@ impl CallManager {
             },
         );
 
+        // Watch for the calls declined with our other devices (MSC4310).
+        let own_user_id = session.user_id().clone();
+        let decline_handle =
+            client.add_event_handler(move |event: SyncRtcDeclineEvent, room: matrix_sdk::Room| {
+                if event.sender() == own_user_id {
+                    let _ = tx.send(CallManagerMessage::Declined(room.room_id().to_owned()));
+                }
+                async {}
+            });
+
         let mut guards = self.imp().handler_guards.borrow_mut();
         guards.push(client.event_handler_drop_guard(state_handle));
         guards.push(client.event_handler_drop_guard(keys_handle));
+        guards.push(client.event_handler_drop_guard(decline_handle));
         drop(guards);
 
         // Process the messages on the main context.
@@ -266,6 +279,11 @@ impl CallManager {
                         CallManagerMessage::KeysReceived(event) => {
                             obj.handle_keys_received(&event);
                         }
+                        CallManagerMessage::Declined(room_id) => {
+                            if let Some(session) = obj.session() {
+                                session.notifications().withdraw_call(&room_id);
+                            }
+                        }
                     }
                 }
             }
@@ -273,11 +291,6 @@ impl CallManager {
         self.imp().listen_task.replace(Some(listen_task));
 
         self.fetch_preferred_foci(session);
-    }
-
-    /// The Matrix client of our session.
-    fn client(&self) -> Option<Client> {
-        Some(self.session()?.client())
     }
 
     /// Whether the given room has an active call.
@@ -324,9 +337,11 @@ impl CallManager {
 
     /// Handle a change of the call member state of the given room.
     async fn handle_room_state_changed(&self, room_id: OwnedRoomId) {
-        let Some(client) = self.client() else {
+        let Some(session) = self.session() else {
             return;
         };
+        let client = session.client();
+        let own_user_id = session.user_id().to_string();
         let engine = self
             .imp()
             .calls
@@ -339,22 +354,24 @@ impl CallManager {
             let (events, joined) = room_call_member_snapshot(&client, &update_room_id).await?;
             let now = now_ms();
 
-            let member_count = MatrixRtcSession::room_call_memberships(
+            let memberships = MatrixRtcSession::room_call_memberships(
                 &events,
                 |user_id| joined.contains(user_id),
                 now,
-            )
-            .len();
+            );
+            let has_own_member = memberships
+                .iter()
+                .any(|membership| membership.user_id() == own_user_id);
 
             if let Some(engine) = engine {
                 engine.on_room_state_update(&events, |user_id| joined.contains(user_id), now);
             }
 
-            Some(member_count)
+            Some((memberships.len(), has_own_member))
         });
 
-        let member_count = match handle.await {
-            Ok(Some(member_count)) => member_count,
+        let (member_count, has_own_member) = match handle.await {
+            Ok(Some(members)) => members,
             Ok(None) => return,
             Err(error) => {
                 error!("Failed to update call member state: {error}");
@@ -372,6 +389,14 @@ impl CallManager {
         };
 
         let is_active = member_count > 0;
+
+        if has_own_member {
+            // We answered the call, maybe with another device.
+            session.notifications().withdraw_call(&room_id);
+        } else if was_active && !is_active {
+            session.notifications().miss_call(&room_id);
+        }
+
         if was_active != is_active {
             debug!(
                 "Call in {room_id} is now {}",
@@ -1195,6 +1220,10 @@ mod rtc_transport_tests {
         };
 
         use super::discover_foci;
+
+        // As in `main()`: without the `calls-media` feature nothing else picks a
+        // provider.
+        let _ = rustls::crypto::ring::default_provider().install_default();
 
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

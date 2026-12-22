@@ -162,9 +162,13 @@ class MandelbrotRoomProvider(unittest.TestCase):
         for method in EXPECTED_METHODS:
             self.assertIn(f'"{method}"', body, method)
 
-    def test_it_is_started_from_startup_and_opens_results_as_matrix_links(self):
+    def test_it_is_started_from_startup_and_opens_results_in_their_account(self):
         self.assertIn("search_provider::export(", read(os.path.join(ROOT, "mandelbrot", "src", "application.rs")))
-        self.assertIn("matrix:roomid/", read(self.CODE))
+        # A `matrix:` link does not say which account it is for, so with several
+        # accounts opening one asks; a result knows the account it was found in.
+        activate = read(self.CODE).split("fn activate_result(")[1].split("\n}\n")[0]
+        self.assertIn("parse_result_id(id)", activate)
+        self.assertIn("process_session_intent(session_id", activate)
 
 
 if __name__ == "__main__":

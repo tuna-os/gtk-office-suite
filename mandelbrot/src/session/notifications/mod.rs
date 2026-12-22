@@ -1,19 +1,22 @@
 use std::{borrow::Cow, time::Duration};
 
 use gettextrs::gettext;
-use gtk::{gdk, gio, glib, prelude::*, subclass::prelude::*};
+use gtk::{gdk, gio, glib, glib::clone, prelude::*, subclass::prelude::*};
 use matrix_sdk::{Room as MatrixRoom, sync::Notification};
 use matrix_sdk_ui::notification_client::{
     NotificationClient, NotificationEvent, NotificationProcessSetup, NotificationStatus,
 };
 use ruma::{
-    EventId, OwnedRoomId, RoomId, UserId,
+    EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, RoomId, UserId,
     api::client::device::get_device,
     events::{
         AnyMessageLikeEventContent, AnyStrippedStateEvent, AnySyncStateEvent, AnySyncTimelineEvent,
         SyncStateEvent,
         room::{member::MembershipState, message::MessageType},
-        rtc::notification::CallIntent,
+        rtc::{
+            decline::RtcDeclineEventContent,
+            notification::{CallIntent, NotificationType},
+        },
     },
     html::{HtmlSanitizerMode, RemoveReplyFallback},
 };
@@ -46,6 +49,31 @@ const MAX_BODY_LINES: usize = 6;
 /// line, so this is `MAX_BODY_LINES * 100`.
 const MAX_BODY_CHARS: usize = MAX_BODY_LINES * 100;
 
+/// The maximum time during which we ring for an incoming call.
+///
+/// This is the limit that MSC4075 recommends.
+const MAX_RING_DURATION: Duration = Duration::from_secs(120);
+
+/// The name of the application action to mark a room as read.
+///
+/// Its parameter is a `(session_id, room_id)` tuple.
+const MARK_ROOM_AS_READ_APP_ACTION_NAME: &str = "app.mark-room-as-read";
+/// The name of the application action to decline a call.
+///
+/// Its parameter is a `(session_id, room_id, event_id)` tuple.
+const DECLINE_CALL_APP_ACTION_NAME: &str = "app.decline-call";
+
+/// An incoming call that is ringing.
+#[derive(Debug)]
+struct RingingCall {
+    /// The ID of the notification of the call.
+    notification_id: String,
+    /// The notification to show when the call was not answered.
+    missed: ResolvedPushNotification,
+    /// The icon of the notification.
+    icon: Option<gdk::Texture>,
+}
+
 mod imp {
     use std::{
         cell::RefCell,
@@ -64,6 +92,8 @@ mod imp {
         ///
         /// A map of room ID to list of notification IDs.
         pub(super) push: RefCell<HashMap<OwnedRoomId, HashSet<String>>>,
+        /// The incoming calls that are ringing, by room ID.
+        pub(super) ringing_calls: RefCell<HashMap<OwnedRoomId, RingingCall>>,
         /// The identity verification notifications that were presented.
         ///
         /// A map of verification key to notification ID.
@@ -147,30 +177,39 @@ impl Notifications {
         session_id: &str,
         intent: &SessionIntent,
         icon: Option<&gdk::Texture>,
-        accept_call_intent: Option<&SessionIntent>,
+        kind: NotificationKind<'_>,
     ) {
         let notification = gio::Notification::new(title);
 
-        if let Some(accept_call_intent) = accept_call_intent {
+        if let NotificationKind::IncomingCall { room_id, call } = kind {
             // An incoming call. Not all notification servers know the
             // category or the extra actions, this degrades gracefully to a
             // regular notification.
             notification.set_category(Some("call.incoming"));
             notification.set_priority(gio::NotificationPriority::Urgent);
 
-            let accept_target =
-                accept_call_intent.to_variant_with_session_id(session_id.to_owned());
+            let accept_target = call
+                .accept_intent
+                .to_variant_with_session_id(session_id.to_owned());
             notification.add_button_with_target_value(
                 &gettext("Accept"),
-                accept_call_intent.app_action_name(),
+                call.accept_intent.app_action_name(),
                 Some(&accept_target),
             );
             notification.add_button_with_target_value(
                 &gettext("Decline"),
-                "app.withdraw-notification",
-                Some(&id.to_variant()),
+                DECLINE_CALL_APP_ACTION_NAME,
+                Some(&(session_id, room_id.as_str(), call.event_id.as_str()).to_variant()),
             );
         } else {
+            if let NotificationKind::Message { room_id } = kind {
+                notification.add_button_with_target_value(
+                    &gettext("Mark as Read"),
+                    MARK_ROOM_AS_READ_APP_ACTION_NAME,
+                    Some(&(session_id, room_id.as_str()).to_variant()),
+                );
+            }
+
             notification.set_category(Some("im.received"));
             notification.set_priority(gio::NotificationPriority::High);
         }
@@ -221,6 +260,19 @@ impl Notifications {
         resolved: ResolvedPushNotification,
         icon: Option<&gdk::Texture>,
     ) {
+        let kind = if let Some(call) = &resolved.incoming_call {
+            NotificationKind::IncomingCall {
+                room_id: &resolved.room_id,
+                call,
+            }
+        } else if resolved.is_invite {
+            NotificationKind::Other
+        } else {
+            NotificationKind::Message {
+                room_id: &resolved.room_id,
+            }
+        };
+
         Self::send_notification(
             &resolved.id,
             &resolved.title,
@@ -228,8 +280,13 @@ impl Notifications {
             session_id,
             &resolved.intent,
             icon,
-            resolved.accept_call_intent.as_ref(),
+            kind,
         );
+
+        if resolved.incoming_call.is_some() {
+            self.start_ringing(resolved, icon);
+            return;
+        }
 
         self.imp()
             .push
@@ -237,6 +294,110 @@ impl Notifications {
             .entry(resolved.room_id)
             .or_default()
             .insert(resolved.id);
+    }
+
+    /// Track the incoming call with the given notification, until it is
+    /// answered, declined or missed.
+    fn start_ringing(&self, mut resolved: ResolvedPushNotification, icon: Option<&gdk::Texture>) {
+        let Some(call) = resolved.incoming_call.take() else {
+            return;
+        };
+
+        let room_id = resolved.room_id.clone();
+        let notification_id = resolved.id.clone();
+        resolved.body = call.missed_body;
+
+        glib::timeout_add_local_once(
+            call.rings_for,
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                #[strong]
+                room_id,
+                #[strong]
+                notification_id,
+                move || {
+                    // Another call might be ringing by now.
+                    let is_ringing = obj
+                        .imp()
+                        .ringing_calls
+                        .borrow()
+                        .get(&room_id)
+                        .is_some_and(|call| call.notification_id == notification_id);
+                    if is_ringing {
+                        obj.miss_call(&room_id);
+                    }
+                }
+            ),
+        );
+
+        let previous_call = self.imp().ringing_calls.borrow_mut().insert(
+            room_id,
+            RingingCall {
+                notification_id: notification_id.clone(),
+                missed: resolved,
+                icon: icon.cloned(),
+            },
+        );
+
+        // The same event might have been received twice, then the notification was
+        // replaced.
+        if let Some(call) = previous_call
+            && call.notification_id != notification_id
+        {
+            Application::default().withdraw_notification(&call.notification_id);
+        }
+    }
+
+    /// Stop ringing for the call in the room with the given ID, if any,
+    /// because it was answered or declined.
+    pub(crate) fn withdraw_call(&self, room_id: &RoomId) {
+        let call = self.imp().ringing_calls.borrow_mut().remove(room_id);
+
+        if let Some(call) = call {
+            Application::default().withdraw_notification(&call.notification_id);
+        }
+    }
+
+    /// Stop ringing for the call in the room with the given ID, if any,
+    /// because it ended or it rang for long enough.
+    ///
+    /// The notification is replaced with one that says that there was a call.
+    pub(crate) fn miss_call(&self, room_id: &RoomId) {
+        let call = self.imp().ringing_calls.borrow_mut().remove(room_id);
+
+        let Some(call) = call else {
+            return;
+        };
+        let Some(session) = self.session() else {
+            return;
+        };
+
+        self.present_resolved_notification(session.session_id(), call.missed, call.icon.as_ref());
+    }
+
+    /// Decline the call that was announced by the event with the given ID.
+    ///
+    /// This also tells the caller and our other devices (MSC4310).
+    pub(crate) async fn decline_call(&self, room_id: &RoomId, event_id: OwnedEventId) {
+        self.withdraw_call(room_id);
+
+        let Some(matrix_room) = self
+            .session()
+            .and_then(|session| session.client().get_room(room_id))
+        else {
+            return;
+        };
+
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .send(RtcDeclineEventContent::new(event_id))
+                .await
+        });
+
+        if let Err(error) = handle.await.expect("task was not aborted") {
+            warn!("Could not decline call: {error}");
+        }
     }
 
     /// Ask the system to show the given push notification, if applicable.
@@ -332,6 +493,7 @@ impl Notifications {
             is_direct,
             sender_name: &sender_name,
             event: &event,
+            now: MilliSecondsSinceUnixEpoch::now(),
             fallback_id: None,
         }) else {
             return;
@@ -432,6 +594,7 @@ impl Notifications {
             is_direct: item.is_direct_message_room,
             sender_name: &sender_name,
             event: &event,
+            now: MilliSecondsSinceUnixEpoch::now(),
             fallback_id: None,
         }) else {
             return;
@@ -491,7 +654,7 @@ impl Notifications {
             session_id,
             &SessionIntent::ShowIdentityVerification(verification.key()),
             icon.as_ref(),
-            None,
+            NotificationKind::Other,
         );
 
         self.imp()
@@ -553,7 +716,7 @@ impl Notifications {
             session_id,
             &SessionIntent::ShowIdentityVerification(verification.key()),
             None,
-            None,
+            NotificationKind::Other,
         );
 
         self.imp()
@@ -563,11 +726,21 @@ impl Notifications {
     }
 
     /// Ask the system to remove the known notifications for the room with the
-    /// given ID.
+    /// given ID, including the one of a call that is ringing.
     ///
     /// Only the notifications that were shown since the application's startup
     /// are known, older ones might still be present.
     pub(crate) fn withdraw_all_for_room(&self, room_id: &RoomId) {
+        self.withdraw_call(room_id);
+        self.withdraw_read_for_room(room_id);
+    }
+
+    /// Ask the system to remove the known notifications for the room with the
+    /// given ID, because its messages were read.
+    ///
+    /// Reading the messages does not answer a call, so a call that is ringing
+    /// keeps its notification.
+    pub(crate) fn withdraw_read_for_room(&self, room_id: &RoomId) {
         if let Some(notifications) = self.imp().push.borrow_mut().remove(room_id) {
             let app = Application::default();
 
@@ -596,6 +769,9 @@ impl Notifications {
         for id in self.imp().push.take().values().flatten() {
             app.withdraw_notification(id);
         }
+        for call in self.imp().ringing_calls.take().values() {
+            app.withdraw_notification(&call.notification_id);
+        }
         for id in self.imp().identity_verifications.take().values() {
             app.withdraw_notification(id);
         }
@@ -618,6 +794,8 @@ pub(crate) struct PushNotificationInput<'a> {
     pub(crate) is_direct: bool,
     pub(crate) sender_name: &'a str,
     pub(crate) event: &'a AnySyncOrStrippedTimelineEvent,
+    /// The current time, to know whether a call is still ringing.
+    pub(crate) now: MilliSecondsSinceUnixEpoch,
     /// Fallback unique suffix used only when an event has no event ID (such as
     /// a stripped invite event).
     pub(crate) fallback_id: Option<&'a str>,
@@ -633,7 +811,35 @@ pub(crate) struct ResolvedPushNotification {
     pub(crate) body: String,
     pub(crate) is_invite: bool,
     pub(crate) intent: SessionIntent,
-    pub(crate) accept_call_intent: Option<SessionIntent>,
+    /// The data of the incoming call, if this is a call that is ringing.
+    pub(crate) incoming_call: Option<IncomingCall>,
+}
+
+/// The data of an incoming call that is ringing.
+#[derive(Debug)]
+pub(crate) struct IncomingCall {
+    /// The ID of the event that announced the call.
+    pub(crate) event_id: OwnedEventId,
+    /// How long the call should still ring.
+    pub(crate) rings_for: Duration,
+    /// The body of the notification when the call was not answered.
+    pub(crate) missed_body: String,
+    /// The intent to accept the call.
+    pub(crate) accept_intent: SessionIntent,
+}
+
+/// The kinds of notifications, which offer different buttons.
+#[derive(Debug, Clone, Copy)]
+enum NotificationKind<'a> {
+    /// A message in the given room.
+    Message { room_id: &'a RoomId },
+    /// A call that is ringing in the given room.
+    IncomingCall {
+        room_id: &'a RoomId,
+        call: &'a IncomingCall,
+    },
+    /// Anything else.
+    Other,
 }
 
 /// Resolve a Matrix notification event into plain notification fields.
@@ -644,21 +850,42 @@ pub(crate) struct ResolvedPushNotification {
 pub(crate) fn resolve_push_notification(
     input: PushNotificationInput<'_>,
 ) -> Option<ResolvedPushNotification> {
-    let (body, is_invite, is_call) =
+    let mut incoming_call = None;
+    let (body, is_invite) =
         // These are ordered by the likelihood of an event being of the type to reduce checking
         // in the common case.
         if let Some(body) =
             message_notification_body(input.event, input.sender_name, !input.is_direct)
         {
-            (body, false, false)
-        } else if let Some(body) =
-            incoming_call_notification_body(input.event, input.sender_name, input.is_direct)
+            (body, false)
+        } else if let Some(call) =
+            call_notification(input.event, input.sender_name, input.is_direct, input.now)
         {
-            (body, false, true)
+            if let Some((event_id, rings_for)) = input
+                .event
+                .event_id()
+                .map(ToOwned::to_owned)
+                .zip(call.rings_for)
+            {
+                incoming_call = Some(IncomingCall {
+                    event_id,
+                    rings_for,
+                    missed_body: call.missed_body,
+                    accept_intent: SessionIntent::ShowRoomCall(MatrixIdUri::Room(
+                        MatrixRoomIdUri {
+                            id: input.room_id.to_owned().into(),
+                            via: vec![],
+                        },
+                    )),
+                });
+                (call.ringing_body, false)
+            } else {
+                (call.missed_body, false)
+            }
         } else if let Some(body) =
             own_invite_notification_body(input.event, input.sender_name, input.own_user_id)
         {
-            (body, true, false)
+            (body, true)
         } else {
             debug!(
                 "Received notification for event of unexpected type {:?}",
@@ -693,13 +920,6 @@ pub(crate) fn resolve_push_notification(
         format!("{session_id}//{matrix_uri}//{random_id}")
     };
 
-    let accept_call_intent = is_call.then(|| {
-        SessionIntent::ShowRoomCall(MatrixIdUri::Room(MatrixRoomIdUri {
-            id: room_id.clone().into(),
-            via: vec![],
-        }))
-    });
-
     Some(ResolvedPushNotification {
         id,
         room_id,
@@ -707,7 +927,7 @@ pub(crate) fn resolve_push_notification(
         body,
         is_invite,
         intent: SessionIntent::ShowMatrixId(matrix_uri),
-        accept_call_intent,
+        incoming_call,
     })
 }
 
@@ -830,42 +1050,80 @@ pub(crate) fn own_invite_notification_body(
     }
 }
 
-/// Generate the notification body for a call, if it is an invite for
-/// the current user.
+/// The text and state of the notification of a call.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CallNotification {
+    /// The body to show while the call is ringing.
+    pub(crate) ringing_body: String,
+    /// The body to show when the call is not ringing.
+    pub(crate) missed_body: String,
+    /// How long the call should still ring.
+    ///
+    /// This is `None` if the caller did not ask to ring or if the call stopped
+    /// ringing already.
+    pub(crate) rings_for: Option<Duration>,
+}
+
+/// Generate the notification for the given event, if it announces a call
+/// (MSC4075).
 ///
-/// This will return a localized body.
+/// The bodies are localized.
 ///
-/// Returns `None` if it is not an invite for the current user.
-pub(crate) fn incoming_call_notification_body(
+/// Returns `None` if the event does not announce a call.
+pub(crate) fn call_notification(
     event: &AnySyncOrStrippedTimelineEvent,
     sender_name: &str,
     from_dm_room: bool,
-) -> Option<String> {
+    now: MilliSecondsSinceUnixEpoch,
+) -> Option<CallNotification> {
     let AnySyncOrStrippedTimelineEvent::Sync(sync_event) = event else {
         return None;
     };
     let AnySyncTimelineEvent::MessageLike(message_event) = &**sync_event else {
         return None;
     };
+    let AnyMessageLikeEventContent::RtcNotification(content) = message_event.original_content()?
+    else {
+        return None;
+    };
 
-    match message_event.original_content()? {
-        AnyMessageLikeEventContent::RtcNotification(content) => {
-            let body = match (content.call_intent, from_dm_room) {
-                (Some(CallIntent::Video), true) => gettext("Incoming video call"),
-                (Some(CallIntent::Video), false) => {
-                    // Translators: Do NOT translate the content between '{' and '}', this
-                    // is a variable name.
-                    gettext_f("Incoming video call from {user}", &[("user", sender_name)])
-                }
-                (_, true) => gettext("Incoming call"),
-                // Translators: Do NOT translate the content between '{' and '}', this
-                // is a variable name.
-                (_, false) => gettext_f("Incoming call from {user}", &[("user", sender_name)]),
-            };
-            Some(body)
-        }
-        _ => None,
-    }
+    let is_video = matches!(content.call_intent, Some(CallIntent::Video));
+    let user = [("user", sender_name)];
+
+    let ringing_body = match (is_video, from_dm_room) {
+        (true, true) => gettext("Incoming video call"),
+        // Translators: Do NOT translate the content between '{' and '}', this
+        // is a variable name.
+        (true, false) => gettext_f("Incoming video call from {user}", &user),
+        (false, true) => gettext("Incoming call"),
+        // Translators: Do NOT translate the content between '{' and '}', this
+        // is a variable name.
+        (false, false) => gettext_f("Incoming call from {user}", &user),
+    };
+    let missed_body = if is_video {
+        // Translators: Do NOT translate the content between '{' and '}', this
+        // is a variable name.
+        gettext_f("{user} started a video call", &user)
+    } else {
+        // Translators: Do NOT translate the content between '{' and '}', this
+        // is a variable name.
+        gettext_f("{user} started a call", &user)
+    };
+
+    let rings_for = (content.notification_type == NotificationType::Ring)
+        .then(|| {
+            let expires_at = content.expiration_ts(message_event.origin_server_ts(), None);
+            u64::from(expires_at.get().saturating_sub(now.get()))
+        })
+        .filter(|millis| *millis > 0)
+        // The lifetime comes from the caller, do not let it ring forever.
+        .map(|millis| Duration::from_millis(millis).min(MAX_RING_DURATION));
+
+    Some(CallNotification {
+        ringing_body,
+        missed_body,
+        rings_for,
+    })
 }
 
 #[cfg(test)]
@@ -911,6 +1169,7 @@ mod tests {
             is_direct: true,
             sender_name: "Alice",
             event: &event,
+            now: MilliSecondsSinceUnixEpoch::now(),
             fallback_id: Some("unused"),
         })
         .expect("DM message should resolve");
@@ -918,7 +1177,7 @@ mod tests {
         assert_eq!(dm.title, "Alice");
         assert_eq!(dm.body, "Hello there");
         assert!(!dm.is_invite);
-        assert!(dm.accept_call_intent.is_none());
+        assert!(dm.incoming_call.is_none());
         assert!(matches!(dm.intent, SessionIntent::ShowMatrixId(_)));
 
         let group = resolve_push_notification(PushNotificationInput {
@@ -929,6 +1188,7 @@ mod tests {
             is_direct: false,
             sender_name: "Alice",
             event: &event,
+            now: MilliSecondsSinceUnixEpoch::now(),
             fallback_id: Some("other-source"),
         })
         .expect("group message should resolve");
@@ -964,6 +1224,7 @@ mod tests {
             is_direct: false,
             sender_name: "Alice",
             event: &event,
+            now: MilliSecondsSinceUnixEpoch::now(),
             fallback_id: None,
         })
         .expect("undecrypted message should resolve to generic fallback");
@@ -992,6 +1253,7 @@ mod tests {
             is_direct: true,
             sender_name: "Alice",
             event: &event,
+            now: MilliSecondsSinceUnixEpoch::now(),
             fallback_id: Some("fixed-suffix"),
         })
         .expect("invite should resolve");
@@ -999,5 +1261,81 @@ mod tests {
         assert!(resolved.is_invite);
         assert_eq!(resolved.body, "Alice invited you");
         assert!(resolved.id.ends_with("//fixed-suffix"));
+    }
+
+    /// The event announcing a call at the timestamp 100 000, that rings for 30
+    /// seconds.
+    fn call_event(notification_type: &str, intent: &str) -> AnySyncOrStrippedTimelineEvent {
+        sync_event(json!({
+            "event_id": "$call1",
+            "origin_server_ts": 100_000,
+            "sender": "@alice:example.org",
+            "type": "org.matrix.msc4075.rtc.notification",
+            "content": {
+                "sender_ts": 100_000,
+                "lifetime": 30_000,
+                "notification_type": notification_type,
+                "m.call.intent": intent,
+                "m.mentions": { "user_ids": ["@bob:example.org"] },
+            }
+        }))
+    }
+
+    fn at(millis: u32) -> MilliSecondsSinceUnixEpoch {
+        MilliSecondsSinceUnixEpoch(millis.into())
+    }
+
+    fn resolve_call(
+        event: &AnySyncOrStrippedTimelineEvent,
+        now: MilliSecondsSinceUnixEpoch,
+    ) -> ResolvedPushNotification {
+        resolve_push_notification(PushNotificationInput {
+            session_id: "sess1",
+            own_user_id: user_id!("@bob:example.org"),
+            room_id: room_id!("!room:example.org"),
+            room_display_name: "Alice".to_owned(),
+            is_direct: true,
+            sender_name: "Alice",
+            event,
+            now,
+            fallback_id: None,
+        })
+        .expect("call should resolve")
+    }
+
+    #[test]
+    fn a_call_rings_until_the_end_of_its_lifetime() {
+        let resolved = resolve_call(&call_event("ring", "video"), at(110_000));
+        assert_eq!(resolved.body, "Incoming video call");
+
+        let call = resolved.incoming_call.expect("call should be ringing");
+        assert_eq!(call.rings_for, Duration::from_secs(20));
+        assert_eq!(call.event_id, "$call1");
+        assert_eq!(call.missed_body, "Alice started a video call");
+    }
+
+    #[test]
+    fn an_old_call_does_not_ring() {
+        // As when the app starts after someone called.
+        for now in [130_000, 4_000_000] {
+            let resolved = resolve_call(&call_event("ring", "audio"), at(now));
+            assert_eq!(resolved.body, "Alice started a call");
+            assert!(resolved.incoming_call.is_none());
+        }
+    }
+
+    #[test]
+    fn a_silent_call_notification_does_not_ring() {
+        let resolved = resolve_call(&call_event("notification", "audio"), at(110_000));
+        assert_eq!(resolved.body, "Alice started a call");
+        assert!(resolved.incoming_call.is_none());
+    }
+
+    #[test]
+    fn a_call_does_not_ring_forever() {
+        // The clock of this device is late.
+        let call = call_notification(&call_event("ring", "audio"), "Alice", true, at(0))
+            .expect("event should be a call");
+        assert_eq!(call.rings_for, Some(Duration::from_secs(120)));
     }
 }

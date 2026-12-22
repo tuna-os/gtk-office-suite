@@ -1,16 +1,20 @@
-use std::{borrow::Cow, cell::RefCell, fmt, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, fmt, rc::Rc, time::Duration};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gio, glib, glib::clone};
-use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
+use ruma::{
+    EventId, OwnedEventId, OwnedRoomId, RoomId,
+    api::client::receipt::create_receipt::v3::ReceiptType,
+};
 use tracing::{debug, error, info, warn};
 
 use crate::{
     GETTEXT_PACKAGE, Window, config,
     intent::SessionIntent,
+    launcher_badge::LauncherBadge,
     prelude::*,
-    session::{Session, SessionState},
+    session::{ReceiptPosition, Session, SessionState},
     session_list::{FailedSession, SessionInfo, SessionList},
     spawn,
     system_settings::SystemSettings,
@@ -154,6 +158,11 @@ mod imp {
 
             // Rooms in GNOME Shell's overview search (INTEGRATION-PLAN B1).
             crate::search_provider::export(&self.obj(), crate::APP_ID);
+
+            // The number of unread notifications on the icon in the dock.
+            if let Some(connection) = self.obj().dbus_connection() {
+                LauncherBadge::start(connection, crate::APP_ID, &self.session_list);
+            }
         }
 
         fn open(&self, files: &[gio::File], _hint: &str) {
@@ -192,7 +201,7 @@ mod imp {
         /// Get or create the main window and make sure it is visible.
         ///
         /// Returns the main window.
-        fn present_main_window(&self) -> Window {
+        pub(super) fn present_main_window(&self) -> Window {
             let window = self
                 .obj()
                 .active_window()
@@ -281,16 +290,6 @@ mod imp {
                         obj.imp().process_session_intent(session_id, intent);
                     })
                     .build(),
-                // Withdraw a notification. This is the action triggered by the decline button
-                // of a notification about an incoming call.
-                gio::ActionEntry::builder("withdraw-notification")
-                    .parameter_type(Some(glib::VariantTy::STRING))
-                    .activate(|obj: &super::Application, _, variant| {
-                        if let Some(id) = variant.and_then(glib::Variant::str) {
-                            obj.withdraw_notification(id);
-                        }
-                    })
-                    .build(),
                 // Show an identity verification. This is the action triggered when clicking a
                 // notification about a new verification.
                 gio::ActionEntry::builder(SessionIntent::SHOW_IDENTITY_VERIFICATION_ACTION_NAME)
@@ -318,6 +317,102 @@ mod imp {
 
             self.set_up_matrix_account_action();
             self.set_up_push_notification_action();
+            self.set_up_notification_button_actions();
+        }
+
+        /// Set up the actions of the buttons of notifications that work without
+        /// presenting a window.
+        fn set_up_notification_button_actions(&self) {
+            self.obj().add_action_entries([
+                // Mark a room as read, from a `(session_id, room_id)` pair.
+                gio::ActionEntry::builder("mark-room-as-read")
+                    .parameter_type(Some(&<(String, String)>::static_variant_type()))
+                    .activate(|obj: &super::Application, _, variant| {
+                        let Some((session_id, room_id)) =
+                            variant.and_then(glib::Variant::get::<(String, String)>)
+                        else {
+                            error!(
+                                "Activated `app.mark-room-as-read` without a (session_id, room_id) payload"
+                            );
+                            return;
+                        };
+                        let Ok(room_id) = RoomId::parse(&room_id) else {
+                            warn!("Ignored `app.mark-room-as-read` with invalid room ID `{room_id}`");
+                            return;
+                        };
+
+                        spawn!(clone!(
+                            #[weak]
+                            obj,
+                            async move {
+                                obj.imp().mark_room_as_read(&session_id, &room_id).await;
+                            }
+                        ));
+                    })
+                    .build(),
+                // Decline a call, from a `(session_id, room_id, event_id)` triple, where
+                // the event is the one that announced the call.
+                gio::ActionEntry::builder("decline-call")
+                    .parameter_type(Some(&<(String, String, String)>::static_variant_type()))
+                    .activate(|obj: &super::Application, _, variant| {
+                        let Some((session_id, room_id, event_id)) =
+                            variant.and_then(glib::Variant::get::<(String, String, String)>)
+                        else {
+                            error!(
+                                "Activated `app.decline-call` without a (session_id, room_id, event_id) payload"
+                            );
+                            return;
+                        };
+                        let (Ok(room_id), Ok(event_id)) =
+                            (RoomId::parse(&room_id), EventId::parse(&event_id))
+                        else {
+                            warn!(
+                                "Ignored `app.decline-call` with invalid ID `{room_id}` or `{event_id}`"
+                            );
+                            return;
+                        };
+
+                        spawn!(clone!(
+                            #[weak]
+                            obj,
+                            async move {
+                                if let Some(session) =
+                                    obj.imp().resolve_ready_session(&session_id).await
+                                {
+                                    session
+                                        .notifications()
+                                        .decline_call(&room_id, event_id)
+                                        .await;
+                                }
+                            }
+                        ));
+                    })
+                    .build(),
+            ]);
+        }
+
+        /// Mark the room with the given ID as read.
+        async fn mark_room_as_read(&self, session_id: &str, room_id: &RoomId) {
+            let Some(session) = self.resolve_ready_session(session_id).await else {
+                warn!(
+                    session = session_id,
+                    "Could not find ready session to mark room as read"
+                );
+                return;
+            };
+            let Some(room) = session
+                .room_list()
+                .get_wait(room_id, Some(Duration::from_secs(10)))
+                .await
+            else {
+                warn!("Could not find room {room_id} to mark it as read");
+                return;
+            };
+
+            // Do not wait for the server to remove the other notifications of the room.
+            session.notifications().withdraw_read_for_room(room_id);
+            room.send_receipt(ReceiptType::Read, ReceiptPosition::End)
+                .await;
         }
 
         /// Set up the actions that the other suite apps and the desktop file
@@ -517,7 +612,6 @@ mod imp {
         fn show_about_dialog(&self) {
             let dialog = suite_common::about::dialog(config::APP_ID);
             dialog.set_website(APP_HOMEPAGE_URL);
-            dialog.set_support_url("https://matrix.to/#/#fractal:gnome.org");
             dialog.set_copyright(&gettext("© The Fractal Team and Mandelbrot contributors"));
             dialog.set_developers(&[
                 "Alejandro Domínguez",
@@ -549,27 +643,6 @@ mod imp {
                 &gettext("Fractal, the project Mandelbrot is based on"),
                 "https://gitlab.gnome.org/World/fractal",
             );
-
-            // If the user wants our support room, try to open it ourselves.
-            dialog.connect_activate_link(clone!(
-                #[weak(rename_to = imp)]
-                self,
-                #[weak]
-                dialog,
-                #[upgrade_or]
-                false,
-                move |_, uri| {
-                    if uri == "https://matrix.to/#/#fractal:gnome.org"
-                        && imp.session_list.has_session_ready()
-                    {
-                        imp.process_uri(uri);
-                        dialog.close();
-                        return true;
-                    }
-
-                    false
-                }
-            ));
 
             dialog.present(Some(&self.present_main_window()));
         }
@@ -698,9 +771,19 @@ mod imp {
             self.process_session_intent(session_id, intent);
         }
 
+        /// Present the main window and search for the given text in the list of
+        /// rooms of the current session.
+        pub(super) fn search_rooms(&self, text: &str) {
+            let window = self.present_main_window();
+
+            if self.session_list.has_session_ready() {
+                window.session_view().search_rooms(text);
+            }
+        }
+
         /// Process the given intent for the given session, as soon as the
         /// session is ready.
-        fn process_session_intent(&self, session_id: String, intent: SessionIntent) {
+        pub(super) fn process_session_intent(&self, session_id: String, intent: SessionIntent) {
             let Some(session_info) = self.session_list.get(&session_id) else {
                 warn!(
                     session = session_id,
@@ -925,6 +1008,19 @@ impl Application {
     /// The list of logged-in sessions.
     pub(crate) fn session_list(&self) -> &SessionList {
         &self.imp().session_list
+    }
+
+    /// Present the main window and search for the given text in the list of
+    /// rooms.
+    pub(crate) fn search_rooms(&self, text: &str) {
+        self.imp().search_rooms(text);
+    }
+
+    /// Present the main window and process the given intent for the session
+    /// with the given ID, as soon as the session is ready.
+    pub(crate) fn process_session_intent(&self, session_id: String, intent: SessionIntent) {
+        self.imp().present_main_window();
+        self.imp().process_session_intent(session_id, intent);
     }
 
     /// Whether Mandelbrot keeps running in the background when its window is
