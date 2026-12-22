@@ -147,7 +147,8 @@ fn place_with(
     // (1.89 model units at 96 per inch) short.
     let fit = match body.autofit {
         Some(_) => {
-            let inner_h = content_box(body, (rect.2, rect.3), scale).1;
+            // Columns fill to the file's height, so the fit is to that too.
+            let room = column_height(body, content_box(body, (rect.2, rect.3), scale).1);
             // The box's type in the file's own points: Impress shrinks it in
             // whole points of those, not of the model's scaled sizes.
             let base_pt = runs
@@ -160,7 +161,7 @@ fn place_with(
                     // fit's whole points are its own.
                     (pt / k * 100.0).round() / 100.0
                 });
-            Some(fit_like_impress(inner_h, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, base_pt, body.autofit, &mut |trial| {
+            Some(fit_like_impress(room, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, base_pt, body.autofit, &mut |trial| {
                 place_inner(cr, text, runs, body, rect, scale, desc, Some(trial), pitch).1
             }))
         }
@@ -173,6 +174,19 @@ fn place_with(
 fn content_box(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64) {
     let (l, t, r, b) = insets(body, (bw, bh), scale);
     ((bw - l - r).max(8.0), bh - t - b)
+}
+
+/// How far down the text of a box `inner_h` tall inside its insets runs.
+/// In columns that is the box's height for its type in the file, which the
+/// model's 16:9 slide shortens on one of another shape
+/// (`FileTextFactor::stretch`): Impress breaks the columns there, and
+/// shrinks a shrink-to-fit box's text to it. One column keeps the box's own.
+fn column_height(body: &TextBody, inner_h: f64) -> f64 {
+    if body.columns.is_some() {
+        inner_h * body.text_factor.stretch()
+    } else {
+        inner_h
+    }
 }
 
 /// The box's insets in canvas pixels: its own, inside the text rectangle
@@ -587,10 +601,7 @@ fn place_inner(
     // Impress fill them. A paragraph moves whole to the next column.
     let (count, gap) = body.columns.map_or((1usize, 0.0), |c| (c.count.max(1) as usize, c.gap * scale));
     let inner_w = ((box_w - gap * (count - 1) as f64) / count as f64).max(8.0);
-    // How far down a column runs: the box's height for its type in the
-    // file, which the model's 16:9 slide shortens on one of another shape
-    // (`FileTextFactor::stretch`). Impress breaks the columns there.
-    let column_h = inner_h * body.text_factor.stretch();
+    let column_h = column_height(body, inner_h);
     let (mut column, mut tallest) = (0usize, 0.0f64);
     let paras: Vec<Vec<Run>> = if runs.is_empty() {
         text.split('\n').map(|p| vec![Run { text: p.to_string(), style: Default::default() }]).collect()
@@ -1605,6 +1616,47 @@ mod tests {
         for scale in [1.0, 1.3333, 1.7, 2.0] {
             assert_eq!(caption_columns(text, &body, (kx, ky), scale).0, vec![2, 3, 2], "paragraphs per column at {scale}");
         }
+    }
+
+    /// A shrink-to-fit box set in columns is fitted to the height its
+    /// columns run to, not to the shorter one the model's 16:9 slide gives
+    /// it: on a 4:3 slide a list that fits the file's box at full size
+    /// filled its first column past the model's box, and was shrunk until
+    /// it all stood in that column (#1407). At every length it is drawn as
+    /// in the file's own box, down to one that overflows both columns and
+    /// does shrink.
+    #[test]
+    fn a_shrink_to_fit_box_in_columns_is_fitted_to_the_files_height() {
+        use decks_core::engine::{text_body::FileTextFactor, Columns};
+        const LINE: f64 = 14.4; // 12 units of type, 1.2 to the line
+        let mut d = pango::FontDescription::from_string("Liberation Sans");
+        d.set_absolute_size(12.0 * pango::SCALE as f64);
+        // How many items the first column takes, and how far apart.
+        let list = |items: usize, lines_tall: f64, stretch: Option<u16>| {
+            let text = vec!["Item"; items].join("\n");
+            let body = TextBody {
+                insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+                columns: Some(Columns { count: 2, gap: 0.0 }),
+                autofit: Some(Autofit { font_scale: 1.0, line_reduction: 0.0 }),
+                text_factor: FileTextFactor { type_size: None, stretch },
+                ..Default::default()
+            };
+            let placed = place(&ctx(), &text, &runs(&text), &body, (0.0, 0.0, 400.0, lines_tall * LINE), 1.0, &d);
+            (placed.iter().filter(|p| p.x < 200.0).count(), placed[1].y - placed[0].y)
+        };
+        for (items, first) in [(10, 10), (12, 10), (14, 10), (16, 10), (20, 10)] {
+            let (in_first, pitch) = list(items, 7.6, Some(1333));
+            assert_eq!(in_first, first, "of {items} items in the first column");
+            assert!((pitch - LINE).abs() < 0.01, "{items} items at full size: {pitch} apart");
+        }
+        for items in [10, 12, 16, 20, 26] {
+            let (drawn, file) = (list(items, 7.6, Some(1333)), list(items, 7.6 * 4.0 / 3.0, None));
+            assert_eq!(drawn.0, file.0, "{items} items split as in the file's box");
+            // The stretch is kept in thousandths, so a fit that does shrink
+            // can settle a hair apart.
+            assert!((drawn.1 - file.1).abs() < 0.05, "{items} items: {} apart, {} in the file's box", drawn.1, file.1);
+        }
+        assert!(list(26, 7.6, Some(1333)).1 < LINE - 0.5, "text that overflows the file's box still shrinks");
     }
 
     /// A paragraph is as tall as Impress counts it on a surface whose

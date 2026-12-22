@@ -2224,6 +2224,64 @@ mod font_tests {
         (px.collect(), bg)
     }
 
+    /// How many lines of text each half of the slide shows, as `chrome`
+    /// draws it on a `w` by `h` canvas: the runs of pixel rows with ink.
+    fn lines_per_half(slide: &Slide, (w, h): (i32, i32), chrome: Chrome) -> [usize; 2] {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            draw_slide_in(&cr, f64::from(w), f64::from(h), std::slice::from_ref(slide), 0, &[], chrome);
+        }
+        let (fx, fy, fw, fh) = slide_frame(f64::from(w), f64::from(h), chrome);
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        // Clear of the frame's own edge, and of the editor's badge.
+        let half = |from: f64, to: f64| {
+            let xs = (fx + from * fw) as usize..(fx + to * fw) as usize;
+            let inked: Vec<bool> =
+                ((fy + 0.05 * fh) as usize..(fy + 0.98 * fh) as usize).map(|y| xs.clone().any(|x| data[y * stride + x * 4 + 1] < 128)).collect();
+            inked.windows(2).filter(|w| !w[0] && w[1]).count()
+        };
+        [half(0.05, 0.45), half(0.5, 0.85)]
+    }
+
+    /// A box set in columns breaks them at the same line in the editor's
+    /// 16:9 frame and on an export's page of the deck's own shape, where
+    /// the box is already as tall for its type as in the file: stretched
+    /// there too, a 4:3 deck's column ran a third past its box (#1407).
+    #[test]
+    fn columns_break_alike_in_the_editor_and_on_the_decks_own_page() {
+        use decks_core::engine::{text_body::FileTextFactor, Columns, Insets, TextBody};
+        let text = vec!["H"; 14].join("\n");
+        // 18 pt lines stand 28.8 units apart; the 4:3 file's box holds ten,
+        // and the model's, three quarters as tall, seven.
+        let body = |autofit| TextBody {
+            insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+            columns: Some(Columns { count: 2, gap: 0.0 }),
+            text_factor: FileTextFactor { type_size: None, stretch: Some(1333) },
+            autofit,
+            ..Default::default()
+        };
+        for autofit in [None, Some(decks_core::engine::Autofit { font_scale: 1.0, line_reduction: 0.0 })] {
+            let boxed = SlideObject::TextBox {
+                x: 96.0, y: 54.0, w: 768.0, h: 7.6 * 28.8,
+                runs: vec![decks_core::engine::Run::plain(&text)],
+                text: text.clone(),
+                body: body(autofit),
+                rotation: 0.0,
+            };
+            let slide = Slide { objects: vec![boxed], ..slide(None) };
+            for (what, size, chrome) in [
+                ("the editor", (1200, 675), Chrome::Editor),
+                ("a show", (960, 540), Chrome::Show),
+                ("a 16:9 export", (960, 540), Chrome::Export),
+                ("the deck's own page", (960, 720), Chrome::Export),
+            ] {
+                assert_eq!(lines_per_half(&slide, size, chrome), [10, 4], "{what}, autofit {autofit:?}");
+            }
+        }
+    }
+
     fn near(px: [u8; 3], rgb: [u8; 3]) -> bool {
         px.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) < 6)
     }
