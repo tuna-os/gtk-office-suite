@@ -15,6 +15,8 @@ The real tree is also checked, at the end: whatever the collector claims
 about fixtures, it has to hold for this workspace's own ignored tests.
 """
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -356,6 +358,77 @@ class TheScriptRunsAsACommand(unittest.TestCase):
             # even when something was not.
             with open(out, encoding="utf-8") as handle:
                 self.assertEqual(json.load(handle)["count"], 0)
+
+
+class TheLastLineNamesTheFailedTests(unittest.TestCase):
+    """The end of the output is all a failed cluster check shows, so it names the tests.
+
+    The line only reports: a failed test is the test lane's verdict, and the
+    exit status here stays about unexplained skips.
+    """
+
+    PASSED = '<testcase classname="decks" name="opens"/>'
+    FAILED = ('<testcase classname="decks" name="table::pitch">'
+              '<failure message="&#10;panicked at decks/src/a.rs:1&#10;left: 1">trace</failure>'
+              '</testcase>')
+
+    def run_main(self, *junits):
+        with Fixture('''
+            #[test]
+            fn runs_every_time() {}
+        ''') as fixture:
+            spec = os.path.join(fixture.dir.name, "list.json")
+            with open(spec, "w", encoding="utf-8") as handle:
+                json.dump(fixture.listing([("runs_every_time", False)]), handle)
+            out = os.path.join(fixture.dir.name, "skips.json")
+            argv = ["--nextest-list", spec, "--root", fixture.dir.name, "--out", out]
+            for index, cases in enumerate(junits):
+                path = os.path.join(fixture.dir.name, f"junit{index}.xml")
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(f'<testsuites><testsuite name="s">{cases}'
+                                 "</testsuite></testsuites>")
+                argv += ["--junit", path]
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                status = collector.main(argv)
+            with open(out, encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle), {"skips": [], "count": 0})
+        lines = stdout.getvalue().splitlines()
+        self.assertTrue(lines[-2].startswith("report written to "), lines)
+        return status, lines[-1]
+
+    def test_a_failed_test_is_named_last_and_the_exit_status_is_unchanged(self):
+        status, last = self.run_main(self.PASSED + self.FAILED)
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            last, "FAILED TESTS (1): decks::table::pitch - panicked at decks/src/a.rs:1")
+
+    def test_failures_and_errors_from_every_report_are_named(self):
+        """A message can also sit in the element's text, where pytest and nextest put it."""
+        _, last = self.run_main(
+            self.FAILED,
+            '<testcase classname="gui" name="crashed"><error>first line\nrest</error></testcase>')
+        self.assertEqual(
+            last, "FAILED TESTS (2): decks::table::pitch - panicked at decks/src/a.rs:1; "
+                  "gui::crashed - first line")
+
+    def test_a_report_with_no_failure_points_at_the_other_steps(self):
+        status, last = self.run_main(self.PASSED)
+        self.assertEqual(status, 0)
+        self.assertEqual(last, "no failed test in the JUnit report; if the lane failed, "
+                               "look at clippy, doctests, the collab lane or the ledger")
+
+    def test_no_junit_report_says_the_run_stopped_early(self):
+        status, last = self.run_main()
+        self.assertEqual(status, 0)
+        self.assertEqual(last, "no JUnit report: the run stopped before the tests finished")
+
+    def test_the_line_stays_short_and_plain(self):
+        self.assertEqual(collector.first_line("\x1b[31m\n\x1b[1mred\x1b[0m\nmore"), "red")
+        line = collector.failure_line(["junit.xml"], [(f"t{n}", "m" * 500) for n in range(20)])
+        self.assertTrue(line.startswith("FAILED TESTS (20): t0 - " + "m" * 100), line)
+        self.assertNotIn("m" * 161, line)
+        self.assertLessEqual(len(line), 700)
 
 
 if __name__ == "__main__":
