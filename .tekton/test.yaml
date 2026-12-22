@@ -196,6 +196,16 @@ spec:
                 set -euo pipefail
                 export PATH="$CARGO_HOME/bin:$PATH"
 
+                # Bytes this pod's cgroup has read and written, summed over its
+                # devices (cgroup v2 io.stat), so the disk load a run puts on
+                # its node shows in the log (#3295).
+                io_bytes() {
+                  awk '{for (i = 2; i <= NF; i++) {split($i, kv, "="); t[kv[1]] += kv[2]}}
+                       END {printf "rbytes=%d MB wbytes=%d MB", t["rbytes"] / 1048576, t["wbytes"] / 1048576}' \
+                    /sys/fs/cgroup/io.stat 2>/dev/null || echo "io.stat unavailable"
+                }
+                echo "==> disk I/O at start: $(io_bytes)"
+
                 echo "==> GTK4 + libadwaita dev libraries and Xvfb"
                 # The container is thrown away: no flush to disk per unpacked file.
                 echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/ci-unsafe-io
@@ -313,6 +323,10 @@ spec:
                 skip_rc=$?
 
                 "$RUSTC_WRAPPER" --show-stats || true
+
+                # What the run wrote and where it lives (#3295).
+                echo "==> disk I/O at end: $(io_bytes)"
+                du -sm --exclude=target . target/ target/debug/deps target/nextest 2>/dev/null || true
 
                 # Last, because the check on the pull request shows only the
                 # log's tail (#3216). The skip report above names the tests.
