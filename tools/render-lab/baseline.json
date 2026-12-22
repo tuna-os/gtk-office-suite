@@ -507,6 +507,10 @@
     "B": "green",
     "C": "green"
   },
+  "tables/column-strips": {
+    "A": "amber",
+    "B": "amber"
+  },
   "tables/conditional": {
     "A": "green",
     "B": "green",
