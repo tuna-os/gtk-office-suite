@@ -122,3 +122,65 @@ class RealDocumentIssues(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def a_summary(*docs):
+    """A real-corpus summary: (app, feature, verdicts) per document."""
+    return {"fixtures": [
+        {"fixture": f"{app}/{feature}", "app": app, "feature": feature, "file": f"{feature}.x",
+         "expect": feature, "verdicts": verdicts,
+         "metrics": {t: {"verdict": v, "words": 0.8, "ssim": 0.6} for t, v in verdicts.items()}}
+        for app, feature, verdicts in docs
+    ]}
+
+
+class RealDocumentTrackers(unittest.TestCase):
+    """One tracker issue per app for the real documents (#3099)."""
+
+    def run_sync(self, summary, existing):
+        calls = []
+
+        def gh(*args, input=None):
+            calls.append((args, input))
+            return "https://github.com/o/r/issues/900\n" if args[:2] == ("issue", "create") else ""
+
+        original = si.gh
+        si.gh = gh
+        try:
+            si.sync_real(summary, existing, [], "https://example.invalid/run", False)
+        finally:
+            si.gh = original
+        return calls
+
+    def test_one_tracker_per_app_lists_its_documents_worst_first(self):
+        summary = a_summary(("tables", "b-sheet", {"A": "amber", "B": "amber"}),
+                            ("tables", "a-sheet", {"A": "red", "B": "amber"}),
+                            ("tables", "c-sheet", {"A": "green", "B": "green"}),
+                            ("decks", "deck", {"A": "amber"}))
+        calls = self.run_sync(summary, [])
+        created = [(a, body) for a, body in calls if a[:2] == ("issue", "create")]
+        self.assertEqual(len(created), 2)
+        tables = next(body for a, body in created if "tables: 2 real documents" in " ".join(a))
+        self.assertIn(si.MARK_REAL_TRACKER.format("tables"), tables)
+        self.assertLess(tables.index("`a-sheet`"), tables.index("`b-sheet`"))
+        self.assertNotIn("`c-sheet`", tables)
+
+    def test_per_document_issues_close_into_the_trackers(self):
+        summary = a_summary(("tables", "sheet", {"A": "amber"}))
+        existing = [{"number": 7, "body": si.MARK_REAL_TRACKER.format("tables")},
+                    {"number": 12, "body": si.MARK_REAL.format("tables/sheet")}]
+        calls = self.run_sync(summary, existing)
+        self.assertEqual(calls[0][0][:3], ("issue", "edit", "7"))
+        close = [a for a, _ in calls if a[:3] == ("issue", "close", "12")]
+        self.assertEqual(len(close), 1)
+        self.assertIn("#7", close[0][-1])
+
+    def test_a_tracker_closes_when_its_app_is_all_green(self):
+        summary = a_summary(("decks", "deck", {"A": "green", "B": "green"}))
+        calls = self.run_sync(summary, [{"number": 5, "body": si.MARK_REAL_TRACKER.format("decks")}])
+        self.assertEqual([a[:3] for a, _ in calls], [("issue", "close", "5")])
+
+    def test_a_fixture_issue_is_neither_tracker_nor_per_document(self):
+        summary = a_summary(("tables", "sheet", {"A": "green"}))
+        calls = self.run_sync(summary, [{"number": 3, "body": si.MARK.format("tables/sheet")}])
+        self.assertEqual(calls, [])
