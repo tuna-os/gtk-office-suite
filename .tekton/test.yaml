@@ -10,9 +10,10 @@
 # against its merge base whether the heavy lanes have anything to judge.
 #
 # Caches live in /var/lib/tuna-ci-cache/gtk-office-suite on each node: apt archives, rustup and
-# CARGO_HOME, and two cargo target directories. A run takes a free target
+# CARGO_HOME, and two cargo target directories (six where the disk has over
+# 600 GB free). A run takes a free target
 # slot under flock and holds it to the end, so two runs never build into
-# (or run tests out of) the same directory; a third builds in a private
+# (or run tests out of) the same directory; one without a slot builds in a private
 # target directory in its pod. Compiled crates come from the shared sccache
 # (WebDAV in namespace build-cache), so a private target is not a cold one.
 apiVersion: tekton.dev/v1
@@ -230,8 +231,14 @@ spec:
                 # slot on the PVC if one is free, else a private one in the
                 # pod (sccache supplies the compiled dependencies), so a busy
                 # day never queues runs behind each other.
-                slot=""
-                for s in 0 1; do
+                # A node whose cache disk has room (bihar's SSDs) gets four
+                # more slots: a private directory is about 17 GB, written
+                # again by every run, on the node's slower system disk.
+                slot="" slots="0 1"
+                if [ "$(df --output=avail -BG "$CACHE" | tail -1 | tr -dc 0-9)" -gt 600 ]; then
+                  slots="0 1 2 3 4 5"
+                fi
+                for s in $slots; do
                   exec 8>"$CACHE/target-root-$s.lock"
                   if flock -n 8; then slot=$s; break; fi
                   exec 8>&-
@@ -248,7 +255,7 @@ spec:
                   echo "target slot $slot"
                 else
                   mkdir -p target
-                  echo "both target slots busy; building in a private target directory"
+                  echo "all target slots busy; building in a private target directory"
                 fi
 
                 # A previous run's reports must not be read as this run's.
