@@ -40,7 +40,7 @@ jobs:
     # pull request could fix. The image also holds the GTK, AT-SPI, ffmpeg,
     # dogtail and mss the journeys need, so nothing is installed per run.
     container:
-      image: ghcr.io/tuna-os/gtk-office-suite/gui-test:main  # zizmor: ignore[unpinned-images] the gui-test:main image that gui-container.yml publishes from main, as in release-soak.yml and gui-stress.yml; pinning would change which image runs
+      image: ghcr.io/tuna-os/gtk-office-suite/gui-test:main@sha256:daa15f6b8a9ecad950794e4cd3b76ea5f73a2a12a9a67b6e7da81226bd0e43cf  # zizmor: ignore[unpinned-images] the gui-test:main image that gui-container.yml publishes from main, as in release-soak.yml and gui-stress.yml; pinning would change which image runs
       # GTK and Xvfb share memory through /dev/shm; the container default
       # of 64MB makes rendering fail in ways that look like app bugs.
       options: --shm-size=1g
