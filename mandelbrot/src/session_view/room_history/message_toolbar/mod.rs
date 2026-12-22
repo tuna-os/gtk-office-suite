@@ -1113,6 +1113,9 @@ mod imp {
                     SendFailure::Message => gettext("Could not send message"),
                 };
                 toast!(self.obj(), message);
+
+                // Keep the message in the composer, so the user can try again.
+                return;
             }
 
             // Clear the composer state.

@@ -1,0 +1,1 @@
+- Mandelbrot: a message that could not be sent stays in the composer instead of being lost.
