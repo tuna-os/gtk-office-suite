@@ -19,7 +19,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use suite_common_core::perf_budget::scaled;
+use suite_common_core::perf_budget::{gated_sample, scaled};
 
 mod support;
 use support::{deck, pictures};
@@ -34,11 +34,30 @@ fn measure<F: FnMut()>(name: &str, budget: Duration, mut operation: F) {
         operation();
         samples.push(start.elapsed());
     }
-    samples.sort_unstable();
-    let p50 = samples[SAMPLES / 2];
-    let p95 = samples[(SAMPLES * 95).div_ceil(100) - 1];
-    eprintln!("{name}: p50={p50:?} p95={p95:?} budget={budget:?} samples={samples:?}");
-    assert!(p95 <= budget, "{name}: p95 {p95:?} is over its {budget:?} budget; samples={samples:?}");
+    check(name, budget, samples);
+}
+
+/// Fails when the gated sample (`gated_sample`: the second slowest) is over
+/// `budget`, so one stalled sample does not fail the lane but code that is
+/// slow every time does (#3276).
+fn check(name: &str, budget: Duration, mut samples: Vec<Duration>) {
+    let gate = gated_sample(&mut samples);
+    let p50 = samples[samples.len() / 2];
+    eprintln!("{name}: p50={p50:?} gate={gate:?} budget={budget:?} samples={samples:?}");
+    assert!(gate <= budget, "{name}: second slowest sample {gate:?} is over its {budget:?} budget; samples={samples:?}");
+}
+
+#[test]
+fn one_stalled_sample_passes_the_budget() {
+    let mut samples = vec![Duration::from_millis(40); SAMPLES];
+    samples[SAMPLES - 1] = Duration::from_secs(21);
+    check("stalled", Duration::from_secs(1), samples);
+}
+
+#[test]
+#[should_panic(expected = "over its")]
+fn code_slow_every_time_fails_the_budget() {
+    check("slow", Duration::from_secs(1), vec![Duration::from_millis(1_200); SAMPLES]);
 }
 
 /// A directory in memory for the files the timed saves write. A save ends in
