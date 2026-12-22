@@ -168,7 +168,10 @@ class InvertDarkFillTest(unittest.TestCase):
                 return "actions"
             return ""
 
-        with mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr):
+        with (
+            mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr),
+            mock.patch.object(compare_ocr, "ocr_line_text", return_value=""),
+        ):
             res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
         self.assertEqual(res, "actions")
 
@@ -200,9 +203,69 @@ class InvertDarkFillTest(unittest.TestCase):
         ref[8:18, 12:60] = 255
         ours = np.full((30, 80), 255, dtype=np.uint8)
 
-        with mock.patch.object(compare_ocr, "ocr_crop_text", return_value=""):
+        with (
+            mock.patch.object(compare_ocr, "ocr_crop_text", return_value=""),
+            mock.patch.object(compare_ocr, "ocr_line_text", return_value=""),
+        ):
             res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
         self.assertIsNone(res)
+
+    # A dark band of three words, each drawn as one light block. The block's
+    # width stands for the word, so the fake OCR below reads what is drawn.
+    BAND_WORDS = (("reporting", 24), ("actions", 18), ("monthly", 12))
+
+    def band(self, widths):
+        """The band's image, with a light block of each of `widths` in turn."""
+        g = np.full((30, 140), 60, dtype=np.uint8)
+        for i, width in enumerate(widths):
+            g[10:20, 10 + 40 * i : 10 + 40 * i + width] = 255
+        return Image.fromarray(g)
+
+    def match_band(self, ours_widths):
+        """(match_words' result, each word's rescue_unread) for the band
+        against one with `ours_widths` drawn, when the page-wide pass read
+        none of its words on our side."""
+        import functools
+        from unittest import mock
+
+        import compare_ocr
+
+        names = {width: text for text, width in self.BAND_WORDS}
+
+        def fake_ocr(grey):
+            arr = np.asarray(grey)
+            # Only an inverted crop (white background) with black glyphs reads.
+            if arr[1, 1] < 245:
+                return ""
+            return names.get(int((arr <= 10).any(axis=0).sum()), "")
+
+        ref_img = self.band([width for _, width in self.BAND_WORDS])
+        reread = functools.partial(self.compare.rescue_unread, ref_img, self.band(ours_widths))
+        ref = [
+            (text, 10.0 + 40 * i + width / 2, 15.0, (1, 1, 1), (10 + 40 * i, 10, width, 10))
+            for i, (text, width) in enumerate(self.BAND_WORDS)
+        ]
+        ours = [("bcence", 22.0, 15.0, (1, 1, 1), (10, 10, 24, 10))]
+        with (
+            mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr),
+            mock.patch.object(compare_ocr, "ocr_line_text", fake_ocr),
+        ):
+            return self.compare.match_words(ref, ours, reread=reread), [reread(w[4]) for w in ref]
+
+    def test_light_on_dark_line_drawn_on_both_sides_is_not_lost(self):
+        (words, disp, lost), reads = self.match_band([24, 18, 12])
+        self.assertEqual(reads, ["reporting", "actions", "monthly"])
+        self.assertEqual((words, disp, lost), (1.0, 0.0, 0))
+
+    def test_line_missing_from_our_dark_band_is_still_lost(self):
+        (words, _, lost), reads = self.match_band([])
+        self.assertEqual(reads, [None, None, None])
+        self.assertEqual((words, lost), (0.0, 1))
+
+    def test_different_text_on_our_dark_band_is_still_lost(self):
+        (words, _, lost), reads = self.match_band([18, 12, 24])
+        self.assertEqual(reads, [None, None, None])
+        self.assertEqual((words, lost), (0.0, 1))
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
