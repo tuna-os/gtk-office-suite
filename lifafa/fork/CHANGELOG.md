@@ -7,6 +7,14 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Added: dictate a quick reply** (#3040). With **Dictate quick replies**
+  on in Settings → Privacy (it is off by default), the Quick Reply window
+  has a microphone button. The recording goes to an OpenAI-compatible
+  transcription server, on this computer unless you allow a remote one,
+  and the text lands in the reply for you to edit. It is never sent for
+  you. Building Lifafa now needs the GStreamer headers
+  ([BUILDING.md](../docs/BUILDING.md)).
+
 - **Fixed: a Tuta or Proton account could look added when it was not.**
   Sign In only checks the password and opens a session; Save is what adds
   the account. After a sign-in the editor said "signed in" and nothing
