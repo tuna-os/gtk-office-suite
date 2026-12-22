@@ -33,6 +33,8 @@ impl MessageList {
             look_stale: Default::default(),
             pending_select: None,
             late_select: None,
+            regrouping: false,
+            taken_in: None,
             all: Vec::new(),
             search_pool: Vec::new(),
             pool_folders: Default::default(),
@@ -81,7 +83,13 @@ impl MessageList {
             source_threads: std::cell::RefCell::new(None),
             thread_summaries: std::collections::HashMap::new(),
             thread_row_newest: false,
+            thread_sort_replies: false,
+            reply_times: Default::default(),
+            reply_times_gen: 0,
             thread_senders: true,
+            thread_tree: true,
+            folded_branches: Default::default(),
+            folding_branches: Default::default(),
             own_addresses: Default::default(),
             gmail_keys: crate::config::load_privacy().gmail_keys,
             groups: std::collections::HashMap::new(),
@@ -101,14 +109,7 @@ impl MessageList {
             restorable: false,
             snooze_offer: None,
             in_junk: false,
-            hover_actions: {
-                let (on, actions) = crate::config::load_hover_actions();
-                if on {
-                    actions
-                } else {
-                    Vec::new()
-                }
-            },
+            row_actions: crate::config::load_row_actions(),
             in_drafts: false,
             in_templates: false,
             default_expanded: false,

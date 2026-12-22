@@ -7,7 +7,7 @@ use crate::config;
 use crate::ui::message_list::MessageListInput;
 use crate::ui::message_view::MessageViewInput;
 use crate::ui::message_window::MessageWindowInput;
-use crate::ui::preferences::PrefOutput;
+use crate::ui::preferences::{PrefInput, PrefOutput};
 use crate::worker::MailRequest;
 
 use super::model::AppModel;
@@ -168,6 +168,9 @@ impl AppModel {
             PrefOutput::SetThreading(on) => {
                 if pref!(self.threading = on) {
                     self.message_list.emit(MessageListInput::SetThreading(on));
+                    if let Some(p) = &self.prefs {
+                        p.emit(PrefInput::SetThreading(on));
+                    }
                 }
             }
 
@@ -189,6 +192,13 @@ impl AppModel {
                 if pref!(self.thread_senders = on) {
                     self.message_list
                         .emit(MessageListInput::SetThreadSenders(on));
+                }
+            }
+
+            PrefOutput::SetThreadTree(on) => {
+                if pref!(self.thread_tree = on) {
+                    self.message_list
+                        .emit(MessageListInput::SetThreadTree(on));
                 }
             }
 
@@ -239,6 +249,17 @@ impl AppModel {
                         .emit(MessageViewInput::SetCardAttachmentsShown(on));
                     self.popouts_emit(|| MessageWindowInput::SetCardAttachmentsShown(on));
                 }
+            }
+            PrefOutput::SetAttachedMessages(on) => {
+                if pref!(self.attached_messages = on) {
+                    self.message_view
+                        .emit(MessageViewInput::SetAttachedShown(on));
+                    self.popouts_emit(|| MessageWindowInput::SetAttachedShown(on));
+                }
+            }
+            // Messages open already stay where they are.
+            PrefOutput::SetMessageTabs(on) => {
+                let _ = pref!(self.message_tabs_on = on);
             }
             PrefOutput::SetPreviewerPictures(on) => {
                 if pref!(self.previewer_pictures = on) {

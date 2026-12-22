@@ -9,6 +9,8 @@ use crate::ui::message_list::RowAction;
 /// Everything needed to open a popout reader for one message.
 #[derive(Debug)]
 pub(crate) struct MessageWindowInit {
+    /// The window it opens in, its own or a shared one (#835).
+    pub(crate) place: super::Place,
     pub(crate) message: Message,
     /// The whole conversation (oldest first) when the popped-out message heads
     /// one; empty for a plain single message.
@@ -26,6 +28,8 @@ pub(crate) struct MessageWindowInit {
     /// the message's card instead, when that is on.
     pub(crate) drawer_enabled: bool,
     pub(crate) card_attachments: bool,
+    /// Attached messages are shown beneath their carrier (#778).
+    pub(crate) attached_messages: bool,
     /// The reader toolbar's layout, as the main window has it.
     pub(crate) toolbar: ReaderToolbar,
     /// The right group stays in the ⋯ menu at every width.
@@ -127,6 +131,10 @@ pub(crate) enum MessageWindowInput {
     SetToolbarFold(bool),
     SetAttachmentDrawer(bool),
     SetCardAttachmentsShown(bool),
+    SetAttachedShown(bool),
+    /// The sidebar beside the page came or went: the toolbar folds at
+    /// another width.
+    FitFold,
     /// The window crossed the width the whole toolbar needs.
     SetCollapsed(bool),
     /// Hand this to the attachment drawer (a deletion's progress, #289).
@@ -137,11 +145,12 @@ pub(crate) enum MessageWindowInput {
         start: usize,
     },
     /// A card's attachment row: open, save or preview that member's file
-    /// at `index`.
+    /// at `index`, or that attached message's file at `inner` (#778).
     CardAttachment {
         account_id: u32,
         id: u32,
         index: usize,
+        inner: Option<usize>,
         action: crate::ui::message_view::ChipAction,
     },
     /// The drawer's Delete from Server.
@@ -162,6 +171,8 @@ pub(crate) enum MessageWindowInput {
     ForgetPlainText,
     /// Ctrl+Shift+T: the selected card's other version (#747).
     TogglePlainText,
+    /// Ctrl+I: load the blocked remote content (#785).
+    LoadRemoteContent,
     /// The view's card asks for its other version: handed to the app.
     PlainText {
         message: Box<Message>,
@@ -343,6 +354,4 @@ pub(crate) enum MessageWindowOutput {
         message: Box<Message>,
         entry: crate::ui::message_view::PlainTextEntry,
     },
-    /// The window was closed.
-    Closed,
 }

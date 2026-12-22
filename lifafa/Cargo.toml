@@ -1,11 +1,13 @@
 [package]
 name = "hylki"
-version = "2.0.0"
+version = "2.2.0"
 edition = "2021"
 description = "A clean, fast GNOME-native email client"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/hyprlab/hylki"
 homepage = "https://hylki.hyprlab.co"
+# src/bin/ holds a helper only the Flatpak installs.
+default-run = "hylki"
 
 # Its own workspace root: the suite's root Cargo.toml excludes lifafa/ (it came
 # in on gtk4 0.9, which could not share the suite's lockfile; it is on 0.11
@@ -89,10 +91,17 @@ zeroize = "1"
 # Async mail stack (runs on a dedicated worker thread + tokio runtime)
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "io-util", "time", "macros", "io-std"] }
 futures = "0.3"
+<<<<<<< ours
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 async-native-tls = { version = "0.6", default-features = false, features = ["runtime-tokio"] }
 mail-parser = "0.11"
 lettre = { version = "0.11", default-features = false, features = ["tokio1-native-tls", "smtp-transport", "builder"] }
+=======
+async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
+async-native-tls = { version = "0.5", default-features = false, features = ["runtime-tokio"] }
+mail-parser = "0.9"
+lettre = { version = "0.11.26", default-features = false, features = ["tokio1-native-tls", "smtp-transport", "builder"] }
+>>>>>>> theirs
 rfc2047-decoder = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # SQLCipher, built from the copy rusqlite bundles, so the mail cache is
@@ -123,11 +132,26 @@ sha2 = "0.11"
 base64 = "0.23"
 getrandom = "0.4"
 
+# OpenPGP v6 (RFC 9580, #759): GnuPG cannot read v6 keys, so Sequoia checks
+# their signatures, encrypts to them and keeps them in the shared certificate
+# store (pgp.cert.d). The user's own v6 keys are read from Sequoia's key store
+# (the soft keys `sq key import` writes), never copied anywhere else. OpenSSL is
+# Sequoia's production backend and already linked; its bindings need libclang
+# at build time.
+sequoia-openpgp = { version = "2.6", default-features = false, features = ["crypto-openssl", "compression"] }
+openpgp-cert-d = "0.3"
+sequoia-keystore-backend = "0.7"
+sequoia-keystore-softkeys = "0.7"
+# The trust `sq pki link` and `sq pki vouch` record in the certificate store,
+# read the way sq reads it, so a key sq authenticates is trusted here too.
+sequoia-wot = { version = "0.15", default-features = false }
+
 # Gravatar (opt-in): MD5 of the email + a simple blocking HTTPS fetch
 ureq = { version = "3", features = ["json"] }
 serde_json = "1"
 
 # GNOME Contacts integration via Evolution Data Server (D-Bus)
+<<<<<<< ours
 zbus = "6"
 ammonia = "4.1.4"
 # Tray icon (StatusNotifierItem / AppIndicator) for desktops that have a tray
@@ -139,6 +163,17 @@ pulldown-cmark = { version = "0.13.4", default-features = false, features = ["ht
 markup5ever_rcdom = "0.40"
 html5ever = "0.40"
 css-inline = { version = "0.25", default-features = false }
+=======
+zbus = "4"
+ammonia = "4.1.10"
+# Tray icon (StatusNotifierItem / AppIndicator) for desktops that have a tray
+ksni = { version = "0.3.6", default-features = false, features = ["tokio", "blocking"] }
+gettext-rs = { version = "0.8.0", features = ["gettext-system"] }
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+markup5ever_rcdom = "0.39.0"
+html5ever = "0.39"
+css-inline = { version = "0.21.2", default-features = false }
+>>>>>>> theirs
 # A notification button that shows no window has to tell GNOME Shell its
 # launch is over (see src/desktop/startup.rs). On Wayland that takes
 # gtk_shell1, which GTK binds but keeps private, so a second binding is made on
@@ -166,7 +201,7 @@ libc = "0.2"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
-rmcp = { version = "3.8", features = ["server", "client", "transport-io", "macros"] }
+rmcp = { version = "3.9", features = ["server", "client", "transport-io", "macros"] }
 schemars = "1"
 
 [build-dependencies]

@@ -49,6 +49,8 @@ pub(crate) enum Act {
     Show(NaiveDate, Option<crate::calendar::prefs::View>),
     /// List one day's events (the month view's "N more").
     DayList(NaiveDate, Anchor),
+    /// A task's check clicked: completed, or taken up again (#783).
+    Tick(OccKey),
     /// The right-click menu, on an occurrence or on a moment.
     Menu {
         key: Option<OccKey>,
@@ -68,10 +70,29 @@ pub(crate) struct Ctx {
     pub(crate) week_numbers: bool,
     /// The working day, in hours.
     pub(crate) work: (u32, u32),
+    /// Whether events that have ended are drawn faded.
+    pub(crate) dim_past: bool,
     /// The user's own addresses, for their answer to a meeting.
     pub(crate) me: Vec<String>,
+    /// The tasks among the occurrences, by key (#783).
+    pub(crate) tasks: HashMap<OccKey, TaskMark>,
     pub(crate) act: Rc<dyn Fn(Act)>,
 }
+
+/// What a view needs of a task beyond its occurrence.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TaskMark {
+    pub(crate) done: bool,
+    /// Open, and due on a day gone by.
+    pub(crate) late: bool,
+    /// Its list's.
+    pub(crate) color: Rgba,
+    pub(crate) writable: bool,
+}
+
+/// The width a task's check takes at the start of its box, with room
+/// around it: a click there ticks the task rather than selecting it.
+pub(crate) const CHECK_ROOM: f64 = 20.0;
 
 pub(crate) type Shared = Rc<RefCell<Ctx>>;
 
@@ -79,6 +100,9 @@ impl Ctx {
     /// The color an occurrence is drawn in: its own (RFC 7986), else its
     /// calendar's.
     pub(crate) fn color(&self, occ: &Occ) -> Rgba {
+        if let Some(t) = self.task(occ) {
+            return t.color;
+        }
         if let Some(c) = &occ.comp.color {
             if let Ok(rgba) = gdk::RGBA::parse(c) {
                 return Rgba::from(rgba);
@@ -95,13 +119,34 @@ impl Ctx {
     }
 
     pub(crate) fn can_change(&self, occ: &Occ) -> bool {
-        self.writable.contains(&occ.key.calendar)
+        match self.task(occ) {
+            Some(t) => t.writable,
+            None => self.writable.contains(&occ.key.calendar),
+        }
+    }
+
+    /// The occurrence's task, where it is one.
+    pub(crate) fn task(&self, occ: &Occ) -> Option<&TaskMark> {
+        if !occ.comp.task {
+            return None;
+        }
+        self.tasks.get(&occ.key)
+    }
+
+    /// Whether a click at `dx` from the start of an occurrence's box lands
+    /// on its check.
+    pub(crate) fn on_check(&self, occ: &Occ, dx: f64) -> bool {
+        self.task(occ).is_some_and(|t| t.writable) && (0.0..CHECK_ROOM).contains(&dx)
     }
 
     /// How the user stands on a meeting: drawn hatched while unanswered or
-    /// tentative, faded once declined.
+    /// tentative, faded and struck through once declined.
     pub(crate) fn standing(&self, occ: &Occ) -> Standing {
         let c = &occ.comp;
+        // A task done is drawn as a cancelled event is: faded and struck.
+        if let Some(t) = self.task(occ) {
+            return if t.done { Standing::Cancelled } else { Standing::Going };
+        }
         if c.status == Status::Cancelled {
             return Standing::Cancelled;
         }
@@ -112,6 +157,12 @@ impl Ctx {
             _ if c.status == Status::Tentative => Standing::Tentative,
             _ => Standing::Going,
         }
+    }
+
+    /// Whether an occurrence is drawn faded for having ended.
+    pub(crate) fn past(&self, occ: &Occ) -> bool {
+        // A task is faded for being done, not for its day having gone.
+        self.dim_past && !occ.comp.task && occ.end <= crate::datefmt::now()
     }
 
     pub(crate) fn emit(&self, act: Act) {
@@ -135,8 +186,10 @@ impl Standing {
     pub(crate) fn faded(self) -> bool {
         matches!(self, Standing::Declined | Standing::Cancelled)
     }
+    /// Struck through as well as faded: fading alone looks like an event
+    /// that has ended, with past events dimmed (#816).
     pub(crate) fn struck(self) -> bool {
-        self == Standing::Cancelled
+        matches!(self, Standing::Declined | Standing::Cancelled)
     }
 }
 
@@ -176,6 +229,11 @@ pub(crate) fn fmt(day: NaiveDate, pattern: &str) -> String {
 /// "Mon".
 pub(crate) fn weekday_short(day: NaiveDate) -> String {
     fmt(day, "%a")
+}
+
+/// "Monday".
+pub(crate) fn weekday_name(day: NaiveDate) -> String {
+    fmt(day, "%A")
 }
 
 /// "November 2026".

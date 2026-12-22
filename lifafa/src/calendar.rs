@@ -7,6 +7,7 @@
 //! `.ics` file where there is nowhere to write them.
 
 pub(crate) mod accounts;
+pub(crate) mod answer;
 mod demo;
 mod eds;
 mod eds_cal;
@@ -18,12 +19,14 @@ pub(crate) mod model;
 pub(crate) mod prefs;
 pub(crate) mod recur;
 pub(crate) mod store;
+pub(crate) mod tasks;
 pub(crate) mod time;
 pub(crate) mod tree;
 
 pub(crate) use eds::{create, sources};
+pub(crate) use eds_cal::server_invites;
 pub(crate) use extract::{find, title, Found, Words};
-pub(crate) use ical::{calendar_file, new_uid};
+pub(crate) use ical::{calendar_file, is_calendar_file, new_uid};
 
 use std::collections::HashMap;
 

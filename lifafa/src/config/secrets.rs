@@ -257,6 +257,7 @@ pub(crate) fn load_oauth_refresh(email: &str) -> Option<String> {
     load_key(&oauth_key(email))
 }
 
+<<<<<<< ours
 /// Keyring key for the resumable session a provider helper signs in to
 /// (Tuta, Proton). Kept apart from the password key because such an account never
 /// stores its password: the session is all it has.
@@ -368,6 +369,13 @@ pub(crate) fn persist_live_session(email: &str) {
             }
         }
     });
+=======
+/// [`load_oauth_refresh`], with a keyring that could not be read as an
+/// error: at login it can be locked or still starting, which is no reason to
+/// ask for a new sign-in (#790, as #375 for passwords).
+pub(crate) fn read_oauth_refresh(email: &str) -> Result<Option<String>, String> {
+    read_key(&oauth_key(email))
+>>>>>>> theirs
 }
 
 pub(crate) fn store_password(email: &str, password: &str) -> keyring::Result<()> {

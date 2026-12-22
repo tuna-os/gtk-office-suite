@@ -67,6 +67,9 @@ pub(crate) enum AccountsInput {
     /// Open the editor for the account with this address (the sidebar's
     /// "Account Settings…"), leaving another account's editor if one is up.
     EditAccountByEmail(String),
+    /// The same, scrolled to the account's OpenPGP and S/MIME groups
+    /// (Settings → Encryption's account rows, #759).
+    EditAccountEncryption(String),
     /// The email field changed — mirror it into the (auto-filled) label field.
     EmailChanged,
     /// The account address stopped changing; look for its S/MIME certificate.
@@ -110,6 +113,9 @@ pub(crate) enum AccountsInput {
     /// Open GNOME Settings → Online Accounts (the Google path).
     OpenOnlineAccounts,
     SetEmoji(String),
+    /// The emoji chooser's Color / One Color changed (#821): the emoji
+    /// already chosen takes the new look.
+    SetEmojiStyle(bool),
     /// Choose an avatar picture from disk (#162).
     PickAvatar,
     /// A picture was imported under this file name.

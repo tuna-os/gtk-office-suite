@@ -2,6 +2,150 @@
 
 Hylki (formerly Vireo) is a clean, fast, GNOME-native email client built with Rust and libadwaita for Wayland desktops. Privacy-first: no telemetry, remote content blocked by default, and credentials kept in the system keyring.
 
+## What's new in 2.2.0
+
+### New features:
+
+- An emoji or a symbol for a smart folder - (#821)
+- Color or One Color in every emoji chooser - (#821)
+- Task panel with the lists of Google Tasks, Microsoft To Do and CalDAV - (#783)
+- Task lists shown and hidden from the task panel's header - (#783)
+- Tasks with a due date in the calendar's views and the day panel - (#783)
+- Single-key shortcuts changed in Settings → System → Customize Shortcuts - (#803)
+- Conversations moved up the list by your replies in Settings → Conversations - (#809)
+- On This Computer calendars and task lists can be left out - (#800)
+- Coming Up as the day panel's title when the hours are hidden - (#791)
+- Keys authenticated by sq are trusted - (#759)
+- Key details from a click on a key in Settings → Encryption - (#759)
+- Composer key list naming each key's address and fingerprint - (#759)
+- Settings → Encryption page with each account's OpenPGP and S/MIME settings - (#759)
+- An account's folders under its rail circle on a long press
+- Greyed-out sidebar settings say why under the pointer
+- The version in the update dialog's heading
+
+### Fixes:
+
+- web connections trusting a distrusted certificate authority
+- a removed account's message showing on the account in its place
+- security fixes in the mail, JSON, URL and OpenPGP libraries
+- a message with a long body on one line stopping the window
+- a Copy Code notification for mail that only talks about verification codes
+- Up below a folded quote going to the top of the message - (#812)
+- declined meetings looking like ones that had ended - (#816)
+- a deleted occurrence of a Google meeting you were invited to coming back - (#815)
+- meetings organized and sent by the first mail account - (#814)
+- the passphrase prompt asking again for every message after a cancel - (#792)
+- a failed key import saying only "secret keys read: 1" - (#792)
+- a read-only ~/.gnupg failing as a missing key - (#792)
+- empty space around the update dialog's text
+- Save as File on a long conversation giving no sign it was working - (#398)
+- new mail reaching the list seconds after the tray number - (#805)
+- HTML event notes showing their tags - (#223)
+- an invitation's .ics attachment failing with "os error 2" - (#804)
+- Delete Calendar on the Personal calendar failing without a word - (#800)
+- the day and task panels pushing the window's controls past its edge - (#783)
+- task dates moved by the panel's time zone - (#796)
+
+### Translations:
+
+- Czech by @radomilcz - (#807, #808, #811)
+- German by @samuel-edlmeier - (#806, #819, #823)
+- French by @frenchy82 - (#810, #817)
+- Japanese by @yukionr - (#794, #818)
+
+## What's new in 2.1.3
+
+### Fixes:
+
+- Outlook and Microsoft 365 accounts failing to sync after a suspend - (#790)
+
+## What's new in 2.1.2
+
+### Fixes:
+
+- v4 keys in Sequoia's stores not seen - (#759)
+- Microsoft accounts asked to sign in again when nothing had expired - (#790)
+- no passphrase prompt for encrypted mail in the Flatpak - (#792)
+- previews that open with dashes going blank at every start - (#799)
+- the keyboard staying in the sidebar after a folder click - (#797)
+- a click below the messages doing nothing - (#797)
+- a click on an empty day in a short month row opening its events - (#795)
+- Settings going back to an address book's page - (#801)
+- a click on the Settings category already shown doing nothing - (#801)
+- a smart folder's page staying open after a click on another category
+- a failed send's reason going before it could be read - (#802)
+- an Outbox message not saying why it was not sent - (#802)
+
+### Translations:
+
+- Japanese by @yukionr - (#798)
+
+## What's new in 2.1.1
+
+### New features:
+
+- Check for Updates in the Flatpak's main menu
+
+### Fixes:
+
+- calendar text growing faster than the app's text size - (#787)
+- the month view drawing events over the date at larger text sizes - (#787)
+- `{n}` in place of the minute count in the mail check interval - (#789)
+
+### Translations:
+
+- Japanese by @yukionr - (#789)
+
+## What's new in 2.1.0
+
+### New features:
+
+- OpenPGP v6 keys through Sequoia including your own - (#759)
+- Encrypt turning on once every recipient has a key - (#759)
+- The OpenPGP key chosen from Sign and Encrypt - (#759)
+- Fingerprints to compare in the Trust dialogs - (#759)
+- Update alerts with a button above Settings and installs from Hylki
+- Attached messages shown in full below their message - (#778)
+- Quote Selection to reply or forward with only the selected text - (#775)
+- Ctrl+I loads a message's remote content - (#785)
+- A sidebar edge to drag wider - (#769)
+- A setting to put Refresh at the bottom of the account rail - (#780)
+- Trash and Junk without unread counts in the sidebar
+- Empty Trash in Every Account lists the accounts in two columns
+- Hylki as GNOME's default calendar application - (#767)
+- An event's own color in the event editor - (#756)
+- Past events dimmed in the calendar - (#760)
+- Coming Up shows the rest of today and up to 90 days - (#773)
+- A switch to hide the day panel's hours - (#773)
+- A New Event button in the day panel - (#773)
+- Calendar views switch without a crossfade
+
+### Fixes:
+
+- a crash when opening a reply in the Flatpak - (#774)
+- answers to a repeating meeting covering the whole series - (#777)
+- notifications at startup without the sender's face - (#693)
+- no password prompt for a locked key in the Flatpak - (#759)
+- moving, deleting or tagging thousands of messages froze the window
+- blank list previews on iCloud
+- left window buttons pushed off the account rail - (#770)
+- the full sidebar flashing when a window left the phone layout
+- an account rail label staying up after a dialog closed
+- the main menu button missing from a folded sidebar
+- `hylki --calendar` going back to the mail
+- an event's popover selecting its title - (#761)
+- the week view's hours jumping between weeks
+- the month view's day popover squeezing its titles - (#762)
+- the calendar forgetting an open day panel after a view change
+
+### Translations:
+
+- German by @samuel-edlmeier - (#763, #776, #779, #781, #786)
+- French by @frenchy82 - (#782, #784)
+- Simplified Chinese by @lancelee25 and @lanbinleo - (#764, #772)
+- Spanish by @miguelangelnieto - (#766)
+- Brazilian Portuguese by @jepharaujo - (#758, #768)
+
 ## What's new in 2.0.0
 
 ### New features:

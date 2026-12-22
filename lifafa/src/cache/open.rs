@@ -3,6 +3,8 @@
 //! accounts change places.
 
 use rusqlite::{params, Connection, OpenFlags};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use super::at_rest::{self, Protection};
@@ -54,7 +56,12 @@ impl Cache {
     ///
     /// A cache from before this knew no owners: it is taken as it stands.
     pub(crate) fn claim_accounts(&self, accounts: &[(u32, String)]) -> rusqlite::Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
+        // The writer first: a worker still writing is waited for, and none
+        // writes between reading the owners and moving the rows.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let owners: std::collections::HashMap<u32, String> = {
             let mut stmt = tx.prepare("SELECT account_id, email FROM account_owner")?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, u32>(0)?, r.get::<_, String>(1)?)))?;
@@ -178,6 +185,7 @@ impl Cache {
     /// Read the running app's cache without migrations or cleanup writes.
     /// The app initializes it before accepting assistant connections.
     pub(crate) fn open_reader() -> rusqlite::Result<Cache> {
+        Self::matched()?;
         Self::reader_at(&Self::db_path()?, at_rest::unlocked()?)
     }
 
@@ -212,22 +220,49 @@ impl Cache {
     }
 
     /// Open (creating if needed) the cache DB at `~/.local/share/hylki/cache.db`,
-    /// keyed as [`at_rest::prepare`] decided. Fails while the cache is locked.
+    /// keyed as [`at_rest::prepare`] decided. Fails while the cache is locked,
+    /// and while its rows are not matched to the accounts.
     pub(crate) fn open() -> rusqlite::Result<Cache> {
-        let protection = at_rest::unlocked()?;
-        Self::open_at(&Self::db_path()?, protection)
+        Self::matched()?;
+        Self::open_unchecked()
     }
 
-    /// Open (creating if needed) the cache database at `db`, bring it to the
-    /// current schema, and share it in WAL mode.
-    pub(super) fn open_at(db: &std::path::Path, protection: Protection) -> rusqlite::Result<Cache> {
+    /// [`Self::open`], whether or not the rows are matched to the accounts.
+    pub(super) fn open_unchecked() -> rusqlite::Result<Cache> {
+        let protection = at_rest::unlocked()?;
+        static SESSION: Mutex<Option<PathBuf>> = Mutex::new(None);
+        Self::open_in_session(&Self::db_path()?, protection, &SESSION)
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_at(db: &Path, protection: Protection) -> rusqlite::Result<Cache> {
+        Self::open_in_session(db, protection, &Mutex::new(None))
+    }
+
+    /// Every worker needs its own connection, but only the first one should
+    /// migrate and clean the database. Retry a failed startup on the next open.
+    pub(super) fn open_in_session(
+        db: &Path,
+        protection: Protection,
+        session: &Mutex<Option<PathBuf>>,
+    ) -> rusqlite::Result<Cache> {
         let conn = at_rest::connect(db, OpenFlags::default(), &protection)?;
         // The whole mailbox lives here, so it gets at least the care
         // `accounts.toml` gets.
         restrict(db, 0o600);
-        Self::migrate(&conn)?;
+        let mut initialized = session.lock().unwrap_or_else(|e| e.into_inner());
+        // A cache recreated at the same path also needs its schema.
+        if initialized.as_deref() != Some(db)
+            || conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? != SCHEMA_VERSION
+        {
+            Self::migrate(&conn)?;
+            *initialized = Some(db.to_owned());
+        }
+        drop(initialized);
 
-        // Concurrency: multiple account workers share this file.
+        // Concurrency: multiple account workers share this file. Asked at
+        // every open, a no-op once it is on: encrypting the cache swaps in a
+        // file of the same version without it.
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
         let _ = conn.busy_timeout(Duration::from_secs(5));
 
@@ -255,7 +290,7 @@ impl Cache {
         for sql in ADDED_COLUMNS {
             let _ = conn.execute(sql, []);
         }
-        clean_on_every_open(conn);
+        clean_on_startup(conn);
         Self::repair_rows_from(conn, version);
         let _ = conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"));
         Ok(())
@@ -620,16 +655,23 @@ const ADDED_COLUMNS: [&str; 22] = [
     "ALTER TABLE outbox ADD COLUMN delivery TEXT NOT NULL DEFAULT ''",
 ];
 
-/// The cleanups run at every open, whatever the version.
-fn clean_on_every_open(conn: &Connection) {
+/// The cleanups run at every startup, whatever the version.
+fn clean_on_startup(conn: &Connection) {
     delete_downloaded_where_check(conn, "s.pgp != ''");
     // Previews cached by a build that showed MIME machinery or a tracking
     // link instead of the message: a multipart's boundary ("--b2=_cipk…") or
     // the rendered link a marketing mail opens with ("( https://…"). Clearing
     // them shows nothing until the folder syncs again, which beats showing
-    // either.
+    // either. Dashes alone are no boundary, since a separator or a signature
+    // can open a message ("--------お知らせ"): the first word has to hold
+    // "=_", or a MIME header has to follow it.
     let _ = conn.execute(
-        "UPDATE messages SET preview = ''              WHERE preview LIKE '--%' OR preview LIKE '( http%'",
+        "UPDATE messages SET preview = '' \
+         WHERE (preview LIKE '--%' AND ( \
+                    instr(substr(preview, 1, instr(preview || ' ', ' ') - 1), '=_') > 0 \
+                    OR substr(preview, instr(preview, ' ') + 1) LIKE 'Content-Type:%' \
+                    OR substr(preview, instr(preview, ' ') + 1) LIKE 'Content-Transfer-Encoding:%')) \
+            OR preview LIKE '( http%'",
         [],
     );
     // Previews cached as the PGP/MIME version stub (#133) become the

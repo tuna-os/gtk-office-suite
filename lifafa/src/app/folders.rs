@@ -1,7 +1,7 @@
 //! Folder lists: special-folder roles, where sent copies go, unread counts
 //! across a re-listing, and keys that follow a renamed folder.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use relm4::prelude::*;
 
@@ -36,6 +36,23 @@ pub(super) fn apply_folder_roles(
             .cmp(&crate::worker::folder_order(b.kind))
             .then_with(|| a.path.to_lowercase().cmp(&b.path.to_lowercase()))
     });
+}
+
+/// A listing as the sidebar keeps it: without the folders the account hides,
+/// its manual roles laid over, its special folders named in the app's
+/// language. `delimiter` is the server's, where a hidden folder's own
+/// subfolders go with it.
+pub(super) fn fit_to_account(
+    account: &crate::config::AccountConfig,
+    delimiter: Option<&str>,
+    folders: &mut Vec<Folder>,
+) {
+    let hidden = &account.hidden_folders;
+    if !hidden.is_empty() {
+        folders.retain(|f| !crate::models::folder_is_hidden(&f.path, delimiter, hidden));
+    }
+    apply_folder_roles(&account.folder_roles, folders);
+    crate::models::localize_special_folder_names(folders);
 }
 
 /// The folder a sent copy is filed in (#199): the chosen one when the account
@@ -640,6 +657,30 @@ impl AppModel {
             .cloned()
     }
 
+    /// [`find_cached_message`](Self::find_cached_message) for many messages:
+    /// one pass over the caches, where one a message held the window for
+    /// minutes when thousands were dragged.
+    pub(super) fn find_cached_messages(
+        &self,
+        keys: &HashSet<(u32, u32)>,
+    ) -> HashMap<(u32, u32), Message> {
+        let accounts: HashSet<u32> = keys.iter().map(|k| k.0).collect();
+        let mut out = HashMap::with_capacity(keys.len());
+        let cached = self.message_cache.iter().map(|(k, l)| (k, &**l));
+        for ((account_id, _), msgs) in cached.chain(self.unified_slices.iter()) {
+            if !accounts.contains(account_id) {
+                continue;
+            }
+            for m in msgs {
+                let key = (*account_id, m.id);
+                if keys.contains(&key) {
+                    out.entry(key).or_insert_with(|| m.clone());
+                }
+            }
+        }
+        out
+    }
+
     /// The IMAP folder path a message lives in (its account's folder by id).
     pub(super) fn resolve_folder_path(&self, m: &Message) -> Option<String> {
         self.folder_path(m.account_id, m.folder_id)
@@ -699,6 +740,27 @@ mod tests {
             total: 0,
             childless: false,
         }
+    }
+
+    #[test]
+    fn a_listing_leaves_out_hidden_folders_and_takes_the_accounts_roles() {
+        let mut account = crate::config::blank_account();
+        account.hidden_folders = vec!["Old".into()];
+        account.folder_roles = [("archive".to_string(), "Kept".to_string())].into();
+        let listing = || {
+            ["Old", "Old.2020", "Older", "Kept"]
+                .iter()
+                .zip(1..)
+                .map(|(path, id)| folder(id, path, 0))
+                .collect::<Vec<_>>()
+        };
+        let mut folders = listing();
+        fit_to_account(&account, Some("."), &mut folders);
+        let paths: Vec<&str> = folders.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["Kept", "Older"]);
+        assert_eq!(folders[0].kind, FolderKind::Archive);
+        // The ids are the worker's: cached messages name them.
+        assert_eq!(folders[0].id, 4);
     }
 
     #[test]

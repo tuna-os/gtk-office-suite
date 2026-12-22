@@ -7,7 +7,7 @@ msgstr ""
 "Project-Id-Version: hylki\n"
 "Report-Msgid-Bugs-To: https://github.com/hyprlab/hylki/issues\n"
 "POT-Creation-Date: \n"
-"PO-Revision-Date: 2026-12-02 22:16+0100\n"
+"PO-Revision-Date: 2026-12-17 18:17+0100\n"
 "Last-Translator: Samuel Edlmeier <samuel.edlmeier@gmx.net>\n"
 "Language-Team: German\n"
 "Language: de\n"
@@ -333,6 +333,9 @@ msgstr "Lesenbereich"
 
 msgid "Day Panel"
 msgstr "Tagesansicht"
+
+msgid "Task Panel"
+msgstr "Aufgabenansicht"
 
 msgid "Focus Mode"
 msgstr "Fokusmodus"
@@ -811,21 +814,25 @@ msgstr "»{name}« leeren?"
 msgid "Empty"
 msgstr "Leeren"
 
-msgid "{count} message will be erased from the server. This cannot be undone."
+msgid ""
+"{count} message will be erased from the server.\n"
+"This cannot be undone."
 msgid_plural ""
-"{count} messages will be erased from the server. This cannot be undone."
+"{count} messages will be erased from the server.\n"
+"This cannot be undone."
 msgstr[0] ""
-"{count} Nachricht wird vom Server gelöscht. Das kann nicht rückgängig "
-"gemacht werden."
+"{count} Nachricht wird vom Server gelöscht.\n"
+"Das kann nicht rückgängig gemacht werden."
 msgstr[1] ""
-"{count} Nachrichten werden vom Server gelöscht. Das kann nicht rückgängig "
-"gemacht werden."
+"{count} Nachrichten werden vom Server gelöscht.\n"
+"Das kann nicht rückgängig gemacht werden."
 
 msgid ""
-"Every message in it will be erased from the server. This cannot be undone."
+"Every message in it will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
-"Jede Nachricht darin wird vom Server gelöscht. Das kann nicht rückgängig "
-"gemacht werden."
+"Jede Nachricht darin wird vom Server gelöscht.\n"
+"Das kann nicht rückgängig gemacht werden."
 
 msgid "Empty Trash in Every Account?"
 msgstr "Alle Papierkörbe leeren?"
@@ -834,15 +841,16 @@ msgid "Empty Junk in Every Account?"
 msgstr "Alle Spam-Ordner leeren?"
 
 msgid ""
-"Every message in them will be erased from the server. This cannot be undone."
+"Every message in them will be erased from the server.\n"
+"This cannot be undone."
 msgstr ""
-"Alle darin enthaltenen Nachrichten werden vom Server gelöscht. Dieser "
-"Vorgang kann nicht rückgängig gemacht werden."
+"Alle darin enthaltenen Nachrichten werden vom Server gelöscht.\n"
+"Dieser Vorgang kann nicht rückgängig gemacht werden."
 
-msgid "{account}: {count} message"
-msgid_plural "{account}: {count} messages"
-msgstr[0] "{account}: {count} Nachricht"
-msgstr[1] "{account}: {count} Nachrichten"
+msgid "{count} message"
+msgid_plural "{count} messages"
+msgstr[0] "{count} Nachricht"
+msgstr[1] "{count} Nachrichten"
 
 msgid ""
 "The forward of filter {rule} was refused. The message stays where it is and "
@@ -1280,7 +1288,6 @@ msgstr "Öffne {file}…"
 msgid "Could not open {file}: {e}"
 msgstr "Datei {file} konnte nicht geöffnet werden: {e}"
 
-#. Rightmost, beside the window controls, as in the main window.
 msgid "Actions"
 msgstr "Aktionen"
 
@@ -1298,53 +1305,18 @@ msgstr "Nachricht wird gesendet…"
 msgid "Sending “{subject}”…"
 msgstr "»{subject}« wird gesendet…"
 
-msgid "Move around"
-msgstr "Navigation"
-
-msgid "Next message"
-msgstr "Nächste Nachricht"
-
-msgid "Previous message"
-msgstr "Vorherige Nachricht"
-
-msgid "Open the selected message"
-msgstr "Ausgewählte Nachricht öffnen"
-
-msgid "Back to the message list"
-msgstr "Zurück zur Nachrichtenliste"
-
 msgid "Open or fold a conversation in the list"
 msgstr "Unterhaltung in der Liste öffnen oder einklappen"
 
-msgid "Next message in the conversation"
-msgstr "Nächste Nachricht in der Unterhaltung"
+msgid "Back to the message read before, or forward again"
+msgstr ""
 
-msgid "Previous message in the conversation"
-msgstr "Vorherige Nachricht in der Unterhaltung"
+#, fuzzy
+msgid "Switch to the message read before, and back"
+msgstr "Anzeige im Nachrichtenkopf und beim Verfassen."
 
-msgid "Search"
-msgstr "Suchen"
-
-msgid "Act on a message"
-msgstr "Nachrichtenaktionen"
-
-msgid "Reply to all"
-msgstr "Allen antworten"
-
-msgid "Delete permanently, without going to Trash"
-msgstr "Dauerhaft löschen, ohne in den Papierkorb zu verschieben"
-
-msgid "Mark as spam"
-msgstr "Als Spam markieren"
-
-msgid "Star or remove star"
-msgstr "Mit Stern markieren oder Markierung aufheben"
-
-msgid "Mark as read or unread"
-msgstr "Als gelesen oder ungelesen markieren"
-
-msgid "Select this row (for a bulk action)"
-msgstr "Diese Zeile auswählen (für eine Sammelaktion)"
+msgid "Recently Read"
+msgstr ""
 
 msgid "Add or remove a tag (the first nine, in Settings order)"
 msgstr ""
@@ -1357,17 +1329,14 @@ msgstr "Alle Tags entfernen"
 msgid "Show the plain text or the formatted text"
 msgstr "Zwischen Reintext und formatiertem Text wechseln"
 
+msgid "Load remote content"
+msgstr "Externe Inhalte anzeigen"
+
 msgid "Print the message you are reading"
 msgstr "Geöffnete Nachricht drucken"
 
 msgid "Preview before printing"
 msgstr "Druckvorschau anzeigen"
-
-msgid "Writing"
-msgstr "Schreiben"
-
-msgid "Compose"
-msgstr "Verfassen"
 
 msgid "New message from a template"
 msgstr "Neue Nachricht aus Vorlage"
@@ -1398,24 +1367,6 @@ msgstr ""
 msgid "Bold, italic, underline"
 msgstr "Fett, kursiv, unterstrichen"
 
-msgid "Attachments"
-msgstr "Anhänge"
-
-msgid "Preview the highlighted attachment"
-msgstr "Vorschau des hervorgehobenen Anhangs anzeigen"
-
-msgid "Open the highlighted attachment"
-msgstr "Den ausgewählten Anhang öffnen"
-
-msgid "Previous or next in the gallery’s preview"
-msgstr "Vorheriges oder nächstes Element in der Galerie-Vorschau"
-
-msgid "Close the gallery’s preview"
-msgstr "Galerie-Vorschau schließen"
-
-msgid "Everything else"
-msgstr "Weitere Aktionen"
-
 msgid "Undo the last action, or the last edit while you are writing"
 msgstr "Letzte Aktion oder Bearbeitung rückgängig machen"
 
@@ -1428,9 +1379,6 @@ msgstr "Statusleiste anzeigen (auch: »Aktualisieren« gedrückt halten)"
 msgid "Show or hide the accounts in the sidebar"
 msgstr "Konten in der Seitenleiste ein- oder ausblenden"
 
-msgid "Check for new mail"
-msgstr "Auf neue Nachrichten prüfen"
-
 msgid "Collapse or expand the sidebar"
 msgstr "Seitenleiste ein- oder ausklappen"
 
@@ -1439,6 +1387,10 @@ msgstr "Fokusmodus ein- oder ausschalten"
 
 msgid "Turn fullscreen on or off"
 msgstr "Vollbildmodus ein- oder ausschalten"
+
+#, fuzzy
+msgid "Turn conversation grouping on or off"
+msgstr "Fokusmodus ein- oder ausschalten"
 
 msgid "Reading pane right of the list, below it, or off"
 msgstr "Lesebereich rechts neben der Liste, unterhalb oder aus"
@@ -1474,27 +1426,17 @@ msgstr "Befehlspalette: Aktionen, Ordner und Tags suchen"
 msgid "Command palette, actions only"
 msgstr "Befehlspalette: nur Aktionen"
 
-msgid "This list"
-msgstr "Diese Liste"
+msgid "Preview the highlighted attachment"
+msgstr "Vorschau des hervorgehobenen Anhangs anzeigen"
 
-msgid ""
-"Move down or up the list without opening; while reading, open the next or "
-"previous conversation"
-msgstr ""
-"In Liste nach unten/oben wechseln ohne Öffnen; beim Lesen nächste/vorherige "
-"Unterhaltung öffnen"
+msgid "Open the highlighted attachment"
+msgstr "Den ausgewählten Anhang öffnen"
 
-msgid "Open the message the cursor is on"
-msgstr "Die ausgewählte Nachricht öffnen"
+msgid "Previous or next in the gallery’s preview"
+msgstr "Vorheriges oder nächstes Element in der Galerie-Vorschau"
 
-msgid "Close the conversation, back to the list"
-msgstr "Unterhaltung schließen, zurück zur Liste"
-
-msgid "Next or previous message in the conversation"
-msgstr "Nächste oder vorherige Nachricht in der Unterhaltung"
-
-msgid "Expand or collapse every message of the conversation"
-msgstr "Alle Nachrichten der Unterhaltung ausklappen oder einklappen"
+msgid "Close the gallery’s preview"
+msgstr "Galerie-Vorschau schließen"
 
 msgid "Go to Inbox"
 msgstr "Gehe zum Posteingang"
@@ -1514,27 +1456,6 @@ msgstr "Gehe zum Archiv"
 msgid "Go to Contacts"
 msgstr "Gehe zu Kontakten"
 
-msgid "Archive the conversation"
-msgstr "Unterhaltung archivieren"
-
-msgid "Archive the conversation and open the older one"
-msgstr "Unterhaltung archivieren und ältere Unterhaltung öffnen"
-
-msgid "Archive the conversation and open the newer one"
-msgstr "Unterhaltung archivieren und akutelle Unterhaltung öffnen"
-
-msgid "Mark the conversation as read"
-msgstr "Unterhaltung als gelesen markieren"
-
-msgid "Mark the conversation as unread and close it"
-msgstr "Unterhaltung als ungelesen markieren und schließen"
-
-msgid "Mark as unread from this message on and close it"
-msgstr "Ab dieser Nachricht als ungelesen markieren und schließen"
-
-msgid "Select this row without opening it"
-msgstr "Diese Zeile auswählen ohne Öffnen (für eine Sammelaktion)"
-
 msgid "Select every row, or none"
 msgstr "Alle Zeilen oder keine auswählen"
 
@@ -1544,20 +1465,8 @@ msgstr "Gelesene oder ungelesene Unterhaltungen auswählen"
 msgid "Select the starred or the unstarred conversations"
 msgstr "Markierte oder nicht markierte Unterhaltungen auswählen"
 
-msgid "Move to a folder"
-msgstr "In einen Ordner verschieben"
-
-msgid "Undo the last action"
-msgstr "Die letzte Aktion rückgängig machen"
-
-msgid "Reply, or reply to all, in a window"
-msgstr "In einem eigenen Fenster antworten oder allen antworten"
-
-msgid "Forward in a window"
-msgstr "In einem eigenen Fenster weiterleiten"
-
-msgid "Compose in a window"
-msgstr "In einem eigenen Fenster verfassen"
+msgid "Attachments"
+msgstr "Anhänge"
 
 msgid "Action"
 msgstr "Aktion"
@@ -1580,6 +1489,14 @@ msgstr "Als gelesen oder ungelesen markieren"
 msgid "Move to Folder"
 msgstr "In Ordner verschieben"
 
+#, fuzzy
+msgid "Go Back"
+msgstr "Zurück"
+
+#, fuzzy
+msgid "Go Forward"
+msgstr "Weiterleiten"
+
 msgid "Redo"
 msgstr "Wiederholen"
 
@@ -1601,6 +1518,13 @@ msgstr "Lesebereich unterhalb"
 msgid "Hide Reading Pane"
 msgstr "Lesebereich ausblenden"
 
+msgid "Turn Conversation Grouping Off"
+msgstr ""
+
+#, fuzzy
+msgid "Turn Conversation Grouping On"
+msgstr "Unterhaltung mit Stern markieren"
+
 msgid "Mail Accounts"
 msgstr "E-Mail-Konten"
 
@@ -1608,7 +1532,7 @@ msgid "New Smart Folder…"
 msgstr "Neuer Smart Folder…"
 
 msgid "Keyboard Shortcuts"
-msgstr "Tastenkombinationen"
+msgstr "Tastenkürzel"
 
 msgid "About Hylki"
 msgstr "Über Hylki"
@@ -1638,8 +1562,8 @@ msgid ""
 "Single-key shortcuts are switched off, and Gmail keys with them. Turn them "
 "on in Settings → System."
 msgstr ""
-"Einzeltasten-Kürzel und Gmail-Tastenkombinationen deaktiviert. Aktivierung "
-"unter »Einstellungen → System«."
+"Einzeltasten-Kürzel und Gmail-Tastenkürzel deaktiviert. Aktivierung unter "
+"»Einstellungen → System«."
 
 msgid ""
 "Single-key shortcuts are switched off. Turn them on in Settings → System."
@@ -1648,6 +1572,12 @@ msgstr ""
 
 msgid "Your tags"
 msgstr "Eigene Tags"
+
+msgid "Customize…"
+msgstr "Anpassen…"
+
+msgid "Customize Shortcuts"
+msgstr "Tastenkürzel anpassen"
 
 msgid "Hide Status Bar"
 msgstr "Statusleiste ausblenden"
@@ -1776,6 +1706,9 @@ msgid "The new language applies after app restarts."
 msgstr ""
 "Die Auswahl der Sprache wird nach einem Neustart der Anwendung übernommen."
 
+msgid "Quote Selection"
+msgstr "Auswahl zitieren"
+
 msgid "Edit this message"
 msgstr "Diese Nachricht bearbeiten"
 
@@ -1881,6 +1814,19 @@ msgstr "Kein Posteingangsordner für dieses Konto verfügbar"
 msgid "No {v1} folder available for some messages"
 msgstr "Für einige Nachrichten ist kein Ordner für {v1} verfügbar"
 
+msgid "Fetching the message to save…"
+msgstr "Nachricht zum Speichern wird abgerufen…"
+
+msgid "Fetching {n} message to save…"
+msgid_plural "Fetching {n} messages to save…"
+msgstr[0] "{n} Nachricht zum Speichern wird abgerufen…"
+msgstr[1] "{n} Nachrichten zum Speichern werden abgerufen…"
+
+msgid "Fetched {n} of {total} message…"
+msgid_plural "Fetched {n} of {total} messages…"
+msgstr[0] "{n} von {total} Nachricht abgerufen…"
+msgstr[1] "{n} von {total} Nachrichten abgerufen…"
+
 msgid "Remove Account?"
 msgstr "Konto entfernen?"
 
@@ -1899,6 +1845,7 @@ msgstr "Zuerst eine Nachricht öffnen, dann drucken."
 msgid "Message Source"
 msgstr "Nachrichtenquelle"
 
+<<<<<<< ours
 #. In-message find (#103): WebKit's FindController does the matching and
 #. highlighting; this bar just drives it.
 msgid "Find in message"
@@ -1913,6 +1860,8 @@ msgstr "Nächster Treffer"
 msgid "Close find"
 msgstr "Suche schließen"
 
+=======
+>>>>>>> theirs
 msgid "Expand Sidebar"
 msgstr "Seitenleiste ausklappen"
 
@@ -1935,41 +1884,69 @@ msgstr ""
 msgid "Snooze until"
 msgstr "Zurückstellen bis"
 
-#, fuzzy
-msgid "One message could not be changed on the server."
-msgid_plural "{n} messages could not be changed on the server."
-msgstr[0] "Eine Nachricht konnte nicht in {account} kopiert werden: {error}"
-msgstr[1] "{n} Nachrichten konnten nicht in {account} kopiert werden: {error}"
-
-#, fuzzy
 msgid "Marking one message as read…"
 msgid_plural "Marking messages as read: {done} of {n}…"
-msgstr[0] "{n} Nachricht als gelesen markiert"
-msgstr[1] "{n} Nachrichten als gelesen markiert"
+msgstr[0] "Nachricht wird als gelesen markiert…"
+msgstr[1] "Nachrichten werden als gelesen markiert: {done} von {n}…"
 
-#, fuzzy
 msgid "Marking one message as unread…"
 msgid_plural "Marking messages as unread: {done} of {n}…"
-msgstr[0] "{n} Nachricht als gelesen markiert"
-msgstr[1] "{n} Nachrichten als gelesen markiert"
+msgstr[0] "Nachricht wird als ungelesen markiert…"
+msgstr[1] "Nachrichten werden als ungelesen markiert: {done} von {n}…"
 
-#, fuzzy
 msgid "Starring one message…"
 msgid_plural "Starring messages: {done} of {n}…"
-msgstr[0] "Sende {n} Nachricht…"
-msgstr[1] "Sende {n} Nachrichten…"
+msgstr[0] "Nachricht wird mit Stern markiert…"
+msgstr[1] "Nachrichten werden mit Stern markiert: {done} von {n}…"
 
-#, fuzzy
 msgid "Removing the star from one message…"
 msgid_plural "Removing the star from messages: {done} of {n}…"
-msgstr[0] "Filterregel aus Nachricht erstellen…"
-msgstr[1] "Filterregel aus Nachricht erstellen…"
+msgstr[0] "Stern-Markierung wird von Nachricht entfernt…"
+msgstr[1] "Stern-Markierung wird von Nachrichten entfernt: {done} von {n}…"
+
+msgid "Moving one message to {folder}…"
+msgid_plural "Moving messages to {folder}: {done} of {n}…"
+msgstr[0] "Nachricht wird nach »{folder}« verschoben…"
+msgstr[1] "Nachrichten werden nach »{folder}« verschoben: {done} von {n}…"
+
+msgid "Erasing one message…"
+msgid_plural "Erasing messages: {done} of {n}…"
+msgstr[0] "Lösche Nachricht…"
+msgstr[1] "Lösche Nachrichten: {done} von {n}…"
+
+msgid "Adding the tag {tag} to one message…"
+msgid_plural "Adding the tag {tag} to messages: {done} of {n}…"
+msgstr[0] "Tag »{tag}« wird einer Nachricht hinzugefügt…"
+msgstr[1] "Tag »{tag}« wird Nachrichten hinzugefügt: {done} von {n}…"
+
+msgid "Removing the tag {tag} from one message…"
+msgid_plural "Removing the tag {tag} from messages: {done} of {n}…"
+msgstr[0] "Der Tag »{tag}« wird von Nachricht entfernt…"
+msgstr[1] "Der Tag »{tag}« wird von Nachrichten entfernt: {done} von {n}…"
+
+msgid "One message could not be changed on the server."
+msgid_plural "{n} messages could not be changed on the server."
+msgstr[0] "Nachricht konnte auf dem Server nicht geändert werden."
+msgstr[1] "{n} Nachrichten konnten auf dem Server nicht geändert werden."
+
+msgid "One message could not be moved on the server."
+msgid_plural "{n} messages could not be moved on the server."
+msgstr[0] "Nachricht konnte auf dem Server nicht verschoben werden."
+msgstr[1] "{n} Nachrichten konnten auf dem Server nicht verschoben werden."
+
+msgid "One message could not be erased on the server."
+msgid_plural "{n} messages could not be erased on the server."
+msgstr[0] "Nachricht konnte auf dem Server nicht gelöscht werden."
+msgstr[1] "{n} Nachrichten konnten auf dem Server nicht gelöscht werden."
 
 msgid "Could not add the event: {e}"
 msgstr "Termin konnte nicht erstellt werden: {e}"
 
 msgid "Could not add the task: {e}"
 msgstr "Aufgabe konnte nicht erstellt werden: {e}"
+
+msgid "the connection to the server was restarted"
+msgstr "Die Serververbindung wurde neu aufgebaut."
 
 msgid "One message could not be copied to {account}: {error}"
 msgid_plural "{n} messages could not be copied to {account}: {error}"
@@ -2106,6 +2083,94 @@ msgstr "Von {name} abgemeldet."
 msgid "The list’s unsubscribe page is open in your browser."
 msgstr "Die Abmeldeseite der Liste wird im Browser geöffnet."
 
+msgid "Hylki {version} is available"
+msgstr "Hylki {version} ist verfügbar"
+
+msgid "You have {old}."
+msgstr "Es läuft Version {old}."
+
+msgid "Update Available"
+msgstr "Update verfügbar"
+
+msgid "A newer version of Hylki is available."
+msgstr "Eine neuere Version von Hylki ist verfügbar."
+
+msgid "Install it with Software, or in a terminal:"
+msgstr "Mit »Software« oder über ein Terminal installieren:"
+
+msgid "Skip This Version"
+msgstr "Diese Version überspringen"
+
+msgid "Copy Command"
+msgstr "Kommando kopieren"
+
+msgid "Update"
+msgstr "Aktualisieren"
+
+msgid "Updating to {version}"
+msgstr "Aktualisiere auf {version}"
+
+msgid "Updating Hylki"
+msgstr "Aktualisiere Hylki"
+
+msgid "Hide"
+msgstr "Ausblenden"
+
+msgid "Updated to {version}"
+msgstr "Auf {version} aktualisiert"
+
+msgid "Restart to use it."
+msgstr "Zum Verwenden neu starten."
+
+msgid "Restart to Update"
+msgstr "Zum Aktualisieren neu starten"
+
+msgid "A newer version of Hylki is installed. Restart to use it."
+msgstr ""
+"Eine neuere Version von Hylki wurde installiert. Zum Verwenden neu starten."
+
+msgid "Close the messages you are writing first."
+msgstr "Zuerst offene Nachrichtenentwürfe schließen."
+
+msgid "Hylki Is Up to Date"
+msgstr "Hylki ist auf dem neuesten Stand"
+
+msgid "Version {version} is the newest."
+msgstr "Aktuellste Version: {version}"
+
+msgid "OK"
+msgstr "OK"
+
+msgid ""
+"Could not restart automatically. Quit and open Hylki again to use the new "
+"version."
+msgstr ""
+"Automatischer Neustart fehlgeschlagen. Zum Verwenden der neuen Version Hylki "
+"beenden und erneut öffnen."
+
+msgid "Update Available…"
+msgstr "Update verfügbar…"
+
+msgid "Updating…"
+msgstr "Wird aktualisiert…"
+
+msgid "Restart to Update…"
+msgstr "Zum Aktualisieren neu starten…"
+
+msgid "Check for Updates…"
+msgstr "Nach Updates suchen…"
+
+msgid "Could Not Check for Updates"
+msgstr "Suche nach Updates fehlgeschlagen"
+
+msgid "Software, or flatpak update in a terminal, can install it instead."
+msgstr ""
+"»Software« oder »flatpak update« in einem Terminal kann die Installation "
+"stattdessen durchführen."
+
+msgid "Could Not Update"
+msgstr "Update fehlgeschlagen"
+
 msgid "No message with the ID {id} was found"
 msgstr "Keine Nachricht mit der ID {id} wurde gefunden"
 
@@ -2140,6 +2205,17 @@ msgstr ""
 "Die Verbindung zu {account} wird nach einem internen Fehler wiederholt "
 "unterbrochen. Hylki neu starten, um die Verbindung wiederherzustellen."
 
+<<<<<<< ours
+=======
+msgid "Cached mail is not shown: it could not be matched to the accounts"
+msgstr ""
+"Zwischengespeicherte Nachrichten werden nicht angezeigt: Sie konnten keinem "
+"Konto zugeordnet werden"
+
+msgid "Main Menu"
+msgstr "Hauptmenü"
+
+>>>>>>> theirs
 msgid "Collapse sidebar"
 msgstr "Seitenleiste einklappen"
 
@@ -2151,6 +2227,9 @@ msgstr "Nachrichten durchsuchen (»Strg+F«)"
 
 msgid "Search, filters and sort"
 msgstr "Suchen, Filtern und Sortieren"
+
+msgid "Task Panel (Ctrl+Shift+O)"
+msgstr "Aufgabenansicht (»Strg+Umschalt+O«)"
 
 msgid "Day Panel (Ctrl+Shift+D)"
 msgstr "Tagesansicht (»Strg+Umschalt+D«)"
@@ -2325,6 +2404,59 @@ msgid "The file has no rows below its first."
 msgstr "Keine Datenzeilen unterhalb der Kopfzeile vorhanden."
 
 msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot start its agent and your secret keys cannot be used. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+"Diese Hylki-Installation stammt aus einer Neupaketierung von »FlatPark«, die "
+"»~/.gnupg« schreibgeschützt macht, sodass GnuPG seinen Agenten nicht starten "
+"kann und geheime Schlüssel nicht verwendbar sind. Zum Freigeben folgenden "
+"Befehl im Terminal ausführen und Hylki neu starten:"
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot start its agent "
+"and your secret keys cannot be used. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+"»~/.gnupg« ist in der Sandbox von Hylki schreibgeschützt, sodass GnuPG "
+"seinen Agenten nicht starten kann und geheime Schlüssel nicht verwendbar "
+"sind. Zum Freigeben folgenden Befehl im Terminal ausführen und Hylki neu "
+"starten:"
+
+msgid ""
+"This copy of Hylki is FlatPark’s repackage, which makes ~/.gnupg read-only, "
+"so GnuPG cannot save the key. To allow it, run this in a terminal and "
+"restart Hylki:"
+msgstr ""
+"Diese Hylki-Installation stammt aus einer Neupaketierung von »FlatPark«, die "
+"»~/.gnupg« schreibgeschützt macht, sodass GnuPG den Schlüssel nicht "
+"speichern kann. Zum Freigeben folgenden Befehl im Terminal ausführen und "
+"Hylki neu starten:"
+
+msgid ""
+"~/.gnupg is read-only in Hylki’s sandbox, so GnuPG cannot save the key. To "
+"allow it, run this in a terminal and restart Hylki:"
+msgstr ""
+"»~/.gnupg« ist in der Sandbox von Hylki schreibgeschützt, sodass GnuPG den "
+"Schlüssel nicht speichern kann. Zum Freigeben folgenden Befehl im Terminal "
+"ausführen und Hylki neu starten:"
+
+msgid "certifies"
+msgstr "zertifiziert"
+
+msgid "signs"
+msgstr "signiert"
+
+msgid "encrypts"
+msgstr "verschlüsselt"
+
+msgid "authenticates"
+msgstr "authentifiziert"
+
+msgid "No usage set"
+msgstr "Kein Verwendungszweck festgelegt"
+
+msgid ""
 "The signing key is not for {addr}, the address this message is from, so the "
 "signature does not show who sent it."
 msgstr ""
@@ -2338,6 +2470,12 @@ msgstr ""
 
 msgid "Decrypted with your key."
 msgstr "Mit eigenem Schlüssel entschlüsselt."
+
+msgid ""
+"The passphrase prompt was cancelled. Open the message again to decrypt it."
+msgstr ""
+"Die Passphrase-Abfrage wurde abgebrochen. Die Nachricht erneut öffnen, um "
+"sie zu entschlüsseln."
 
 msgid "Encrypted to key {id}, which is not in your keyring."
 msgstr ""
@@ -2374,6 +2512,12 @@ msgstr "Vertrauenswürdig"
 
 msgid "Your own key"
 msgstr "Ihr eigener Schlüssel"
+
+msgid "OpenPGP v{version}"
+msgstr "OpenPGP v{version}"
+
+msgid "{uid} ({id}, Sequoia)"
+msgstr "{uid} ({id}, Sequoia)"
 
 msgid "No key was found in that file."
 msgstr "In dieser Datei wurde kein Schlüssel gefunden."
@@ -2425,6 +2569,53 @@ msgstr "Signiert mit dem Schlüssel {id}."
 
 msgid "Import the sender’s public key to verify it."
 msgstr "Öffentlichen Schlüssel des Absenders zur Überprüfung importieren."
+
+msgid "No key of yours in Sequoia’s key store opened the message."
+msgstr ""
+"Kein vorhandener Schlüssel im Sequoia-Schlüsselspeicher konnte die Nachricht "
+"entschlüsseln."
+
+msgid "no OpenPGP key for {addr}"
+msgstr "kein OpenPGP-Schlüssel für {addr}"
+
+msgid "Key {id} cannot encrypt."
+msgstr "Der Schlüssel »{id}« kann nicht zum Verschlüsseln verwendet werden."
+
+msgid "There is no home directory."
+msgstr "Kein Heimatverzeichnis vorhanden."
+
+msgid "Sequoia’s key store has no signing key for this key."
+msgstr ""
+"Der Sequoia-Schlüsselspeicher enthält keinen Signaturschlüssel für diesen "
+"Schlüssel."
+
+msgid ""
+"Enter the password of your OpenPGP key in Sequoia’s key store:\n"
+"{uid}\n"
+"{fingerprint}"
+msgstr ""
+"Passwort des eigenen OpenPGP-Schlüssels im Sequoia-Schlüsselspeicher "
+"eingeben:\n"
+"{uid}\n"
+"{fingerprint}"
+
+msgid "Wrong password. Try again."
+msgstr "Passwort ist falsch. Erneut versuchen."
+
+msgid "The key could not be unlocked: the password was wrong."
+msgstr "Entsperren des Schlüssels fehlgeschlagen: Falsches Passwort."
+
+msgid "Password:"
+msgstr "Passwort:"
+
+msgid "Cancelled."
+msgstr "Abgebrochen."
+
+msgid "gpg-agent did not answer."
+msgstr "gpg-agent hat nicht geantwortet."
+
+msgid "That key is not in your keyring."
+msgstr "Dieser Schlüssel befindet sich nicht im Schlüsselring."
 
 msgid "Labeled"
 msgstr "Labeled"
@@ -2932,6 +3123,7 @@ msgstr "Aktion entfernen"
 msgid "Addresses, separated by commas"
 msgstr "E-Mail-Adressen, kommagetrennt"
 
+#. Mail and folders.
 msgid "Folder"
 msgstr "Ordner"
 
@@ -3055,10 +3247,6 @@ msgstr "Und wo"
 msgid "Automatic"
 msgstr "Automatisch"
 
-#. "Disabled", not "Automatic": the rows around it auto-detect a folder
-#. from the server's markings, and this one detects nothing. It is an
-#. override that is either set or not, and unset means the Sent folder
-#. above keeps taking the copies as it always has.
 msgid "Disabled"
 msgstr "Deaktiviert"
 
@@ -3388,8 +3576,8 @@ msgid ""
 "Each lists the messages that match its conditions, in the sidebar under the "
 "unified rows."
 msgstr ""
-"Jeder listet die Nachrichten, die seinen Bedingungen entsprechen, in der "
-"Seitenleiste unter den zusammengefassten Ordnern auf."
+"Diese listen in der Seitenleiste unter den zusammengeführten Ordnern alle "
+"Nachrichten auf, die den jeweiligen Kriterien entsprechen."
 
 msgid "Add Smart Folder…"
 msgstr "Smart Folder hinzufügen…"
@@ -3407,9 +3595,6 @@ msgid "Every tag in your mailboxes is already set up here."
 msgstr ""
 "In den Postfächern wurden keine Tags gefunden, die hier nicht bereits "
 "eingerichtet sind."
-
-msgid "OK"
-msgstr "OK"
 
 msgid "Tags Found"
 msgstr "Tags gefunden"
@@ -3707,11 +3892,12 @@ msgid "Key imported"
 msgstr "Schlüssel importiert"
 
 msgid ""
-"The key is in your keyring now. Trust it under Settings → OpenPGP, once you "
-"have checked its fingerprint with its owner."
+"The key is in your keyring now. Trust it under Settings → Encryption, once "
+"you have checked its fingerprint with its owner."
 msgstr ""
 "Schlüssel im Schlüsselbund gespeichert. Nach Prüfung des Fingerabdrucks mit "
-"der Person unter »Einstellungen → OpenPGP« als vertrauenswürdig einstufen."
+"der Person unter »Einstellungen → Verschlüsselung« als vertrauenswürdig "
+"einstufen."
 
 msgid "Already in your keyring"
 msgstr "Bereits im Schlüsselbund"
@@ -4055,6 +4241,9 @@ msgstr "Nachrichten unverschlüsselt speichern?"
 msgid "Store Unencrypted"
 msgstr "Unverschlüsselte Speicherung"
 
+msgid "Edit Task"
+msgstr "Aufgabe bearbeiten"
+
 msgid "New Event"
 msgstr "Neuer Termin"
 
@@ -4067,6 +4256,7 @@ msgstr "Im Kalender öffnen"
 msgid "Title"
 msgstr "Titel"
 
+#. Time.
 msgid "Calendar"
 msgstr "Kalender"
 
@@ -4155,6 +4345,16 @@ msgstr ""
 "Nur diesen Termin, diesen und alle folgenden oder alle Termine der Serie "
 "löschen."
 
+msgid "Answer a Repeating Event?"
+msgstr "Auf Serientermin antworten?"
+
+msgid ""
+"Answer for only this event, this and the ones after it, or every event in "
+"the series."
+msgstr ""
+"Nur für diesen Termin, für diesen und alle folgenden Termine oder für jeden "
+"Termin der Serie antworten."
+
 msgid "Only This Event"
 msgstr "Nur diesen Termin"
 
@@ -4206,6 +4406,15 @@ msgstr "Morgen"
 msgid "Repeats"
 msgstr "Wiederholung"
 
+msgid "Mark as Not Completed"
+msgstr "Als nicht erledigt markieren"
+
+msgid "Mark as Completed"
+msgstr "Als erledigt markieren"
+
+msgid "Overdue"
+msgstr "Überfällig"
+
 msgid "Loading the calendar list"
 msgstr "Kalenderliste wird geladen"
 
@@ -4220,6 +4429,10 @@ msgstr[1] "Kalender werden geladen: {names}"
 msgid "Could not save the change to {calendar}: {e}"
 msgstr ""
 "Die Änderung im Kalender »{calendar}« konnte nicht gespeichert werden: {e}"
+
+msgid "Could not delete “{title}”: {calendar} kept it"
+msgstr ""
+"»{title}« konnte nicht gelöscht werden: {calendar} hat den Eintrag behalten"
 
 msgid "{n} minutes after"
 msgstr "{n} Minuten danach"
@@ -4350,6 +4563,12 @@ msgstr "vierte"
 msgid "fifth"
 msgstr "fünfte"
 
+msgid "Calendar color"
+msgstr "Kalenderfarbe"
+
+msgid "Not supported by {provider}"
+msgstr "Nicht unterstützt von {provider}"
+
 msgid "all-day"
 msgstr "ganztägig"
 
@@ -4416,23 +4635,10 @@ msgstr "Abonnieren fehlgeschlagen: {e}"
 msgid "Calendar files"
 msgstr "Kalenderdateien"
 
-#. Which calendar the events go to.
+#. The file's name says which one is being imported: a file opened
+#. from Files or a browser arrives with no chooser before it.
 msgid "Import Events"
 msgstr "Termine importieren"
-
-msgid "Could not read the file: {e}"
-msgstr "Datei konnte nicht gelesen werden: {e}"
-
-msgid "Import"
-msgstr "Importieren"
-
-msgid "Imported {n} event into {calendar}"
-msgid_plural "Imported {n} events into {calendar}"
-msgstr[0] "{n} Termin in »{calendar}« importiert"
-msgstr[1] "{n} Termine in »{calendar}« importiert"
-
-msgid "Could not import: {e}"
-msgstr "Konnte nicht importieren: {e}"
 
 msgid "Unsubscribe from {name}?"
 msgstr "Abonnement von »{name}« beenden?"
@@ -4448,6 +4654,33 @@ msgstr "»{name}« löschen?"
 msgid "The calendar and every event in it are deleted from this computer."
 msgstr "Der Kalender und alle Termine darin werden von diesem Gerät gelöscht."
 
+msgid "{name} Cannot Be Deleted"
+msgstr "{name} kann nicht gelöscht werden"
+
+msgid ""
+"Evolution Data Server will not allow this to be deleted. You can instead "
+"switch it off in Settings."
+msgstr ""
+"Der Evolution Data Server lässt das Löschen nicht zu. Stattdessen lässt sich "
+"der Kalender in den Einstellungen deaktivieren."
+
+msgid "Open Settings"
+msgstr "Zu den Einstellungen"
+
+msgid "Could not read the file: {e}"
+msgstr "Datei konnte nicht gelesen werden: {e}"
+
+msgid "Import"
+msgstr "Importieren"
+
+msgid "Imported {n} event into {calendar}"
+msgid_plural "Imported {n} events into {calendar}"
+msgstr[0] "{n} Termin in »{calendar}« importiert"
+msgstr[1] "{n} Termine in »{calendar}« importiert"
+
+msgid "Could not import: {e}"
+msgstr "Konnte nicht importieren: {e}"
+
 msgid "Previous Day"
 msgstr "Vorheriger Tag"
 
@@ -4460,11 +4693,16 @@ msgstr "Anstehende Termine"
 msgid "Yesterday"
 msgstr "Gestern"
 
-msgid "Nothing Coming Up"
-msgstr "Keine anstehenden Termine"
-
 msgid "No events in the week ahead."
 msgstr "Keine Termine in der kommenden Woche."
+
+msgid "No events in the next {n} day."
+msgid_plural "No events in the next {n} days."
+msgstr[0] "Keine Termine am nächsten {n} Tag."
+msgstr[1] "Keine Termine in den nächsten {n} Tagen."
+
+msgid "Nothing Coming Up"
+msgstr "Keine anstehenden Termine"
 
 msgid "More Details…"
 msgstr "Weitere Details…"
@@ -4620,6 +4858,27 @@ msgstr "Aktualisieren"
 msgid "Delete Calendar…"
 msgstr "Kalender löschen…"
 
+msgid "Overdue since {date}"
+msgstr "Überfällig seit {date}"
+
+msgid "Due {date}"
+msgstr "Fällig am {date}"
+
+msgid "Due Today"
+msgstr "Heute fällig"
+
+msgid "Due Tomorrow"
+msgstr "Morgen fällig"
+
+msgid "Due in a Week"
+msgstr "In einer Woche fällig"
+
+msgid "No Due Date"
+msgstr "Kein Fälligkeitsdatum"
+
+msgid "New Task Here"
+msgstr "Neue Aufgabe"
+
 msgid "Go to today (T)"
 msgstr "Zu Heute wechseln (T)"
 
@@ -4679,10 +4938,51 @@ msgid_plural "{n} minutes"
 msgstr[0] "{n} Minute"
 msgstr[1] "{n} Minuten"
 
+msgid "Tasks"
+msgstr "Aufgaben"
+
+msgid "Show tasks in the calendar"
+msgstr "Aufgaben im Kalender anzeigen"
+
+msgid "Each task with a due date, on its day beside the events."
+msgstr ""
+"Jede Aufgabe mit Fälligkeitsdatum am jeweiligen Tag neben den Terminen."
+
+msgid "Show completed tasks"
+msgstr "Erledigte Aufgaben anzeigen"
+
+msgid "Show overdue tasks on today"
+msgstr "Überfällige Aufgaben bei »Heute« anzeigen"
+
+msgid "Disabled when tasks are not shown in the calendar"
+msgstr "Nicht verfügbar, wenn Aufgaben nicht im Kalender angezeigt werden"
+
 msgid "Off removes it from the sidebar and stops its reminders."
 msgstr ""
 "Durch Deaktivieren wird der Kalender aus der Seitenleiste entfernt und "
 "Erinnerungen werden gestoppt."
+
+msgid "Appearance"
+msgstr "Aussehen"
+
+msgid "Dim past events"
+msgstr "Vergangene Termine schattiert darstellen"
+
+msgid "Show the day's hours"
+msgstr "Stunden des Tages anzeigen"
+
+msgid "{n} week"
+msgid_plural "{n} weeks"
+msgstr[0] "{n} Woche"
+msgstr[1] "{n} Wochen"
+
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "{n} Tag"
+msgstr[1] "{n} Tage"
+
+msgid "Coming Up shows"
+msgstr "»Anstehende Termine« zeigt an"
 
 msgid "First day of the week"
 msgstr "Erster Tag der Woche"
@@ -5344,18 +5644,18 @@ msgstr "CSV-Datei auswählen…"
 
 msgid ""
 "There is no OpenPGP key of your own for {addr}. Generate one under Settings "
-"→ OpenPGP, or choose a key in the account’s settings."
+"→ Encryption, or choose a key in the account’s settings."
 msgstr ""
 "Es ist kein OpenPGP-Schlüssel für {addr} vorhanden. Einen Schlüssel unter "
-"»Einstellungen → OpenPGP« generieren oder in den Kontoeinstellungen "
+"»Einstellungen → Verschlüsselung« generieren oder in den Kontoeinstellungen "
 "auswählen."
 
 msgid ""
 "There is no OpenPGP key for {addr}. Ask them for their public key, or fetch "
-"it under Settings → OpenPGP."
+"it under Settings → Encryption."
 msgstr ""
 "Es ist kein OpenPGP-Schlüssel für {addr} vorhanden. Den öffentlichen "
-"Schlüssel anfragen oder unter »Einstellungen → OpenPGP« abrufen."
+"Schlüssel anfragen oder unter »Einstellungen → Verschlüsselung« abrufen."
 
 msgid "Encrypt to Keys You Have Not Checked?"
 msgstr "An nicht verifizierte Schlüssel verschlüsseln?"
@@ -5364,14 +5664,20 @@ msgid ""
 "Nothing confirms that the keys for {addresses} belong to them. If one is "
 "someone else’s, that person can read this message and the recipient cannot. "
 "To check a key, compare its fingerprint with its owner and trust it under "
-"Settings → OpenPGP. Send Anyway does not ask about these keys again."
+"Settings → Encryption. Send Anyway does not ask about these keys again."
 msgstr ""
 "Die Schlüssel für »{addresses}« sind nicht als zugehörig bestätigt. Bei "
 "einem fremden Schlüssel kann die Nachricht von einer anderen Person anstelle "
 "des Empfängers gelesen werden. Zur Überprüfung eines Schlüssels den "
 "Fingerabdruck mit dem des Eigentümers vergleichen und in den Einstellungen "
-"unter »OpenPGP« das Vertrauen bestätigen. »Trotzdem senden« fragt für diese "
-"Schlüssel nicht erneut nach."
+"unter »Verschlüsselung« das Vertrauen bestätigen. »Trotzdem senden« fragt "
+"für diese Schlüssel nicht erneut nach."
+
+msgid "OpenPGP Key"
+msgstr "OpenPGP-Schlüssel"
+
+msgid "In Sequoia’s key store"
+msgstr "im Sequoia-Schlüsselspeicher"
 
 msgid "Send later"
 msgstr "Später senden"
@@ -5799,6 +6105,9 @@ msgstr "Port"
 
 msgid "Search base, such as dc=example,dc=com"
 msgstr "Suchbasis, z. B. dc=example,dc=com"
+
+msgid "Search"
+msgstr "Suchen"
 
 msgid "Whole tree"
 msgstr "Gesamter Verzeichnisbaum"
@@ -6454,6 +6763,9 @@ msgid_plural "Start a message with download links"
 msgstr[0] "Neue Nachricht mit einem Download-Link beginnen"
 msgstr[1] "Neue Nachricht mit Download-Links beginnen"
 
+msgid "One Color"
+msgstr ""
+
 msgid "One message"
 msgid_plural "{n} messages"
 msgstr[0] "Eine Nachricht"
@@ -6471,11 +6783,178 @@ msgstr "Keine Ergebnisse"
 msgid "{sender}, {subject}, {date}"
 msgstr "{sender}, {subject}, {date}"
 
+msgid "Find in message"
+msgstr "In Nachricht suchen"
+
+msgid "Previous match"
+msgstr "Vorheriger Treffer"
+
+msgid "Next match"
+msgstr "Nächster Treffer"
+
+msgid "Close find"
+msgstr "Suche schließen"
+
+msgid "Icon"
+msgstr "Symbol"
+
+msgid "In place of the folder icon."
+msgstr "Wird anstelle des Ordnersymbols angezeigt."
+
+msgid "Emoji…"
+msgstr "Emoji…"
+
+msgid "Symbol…"
+msgstr "Symbol…"
+
 msgid "Search folders"
 msgstr "Ordner durchsuchen"
 
 msgid "Whole conversation"
 msgstr "Gesamte Unterhaltung"
+
+msgid "Move around"
+msgstr "Navigation"
+
+msgid "Act on a message"
+msgstr "Nachrichtenaktionen"
+
+msgid "Writing"
+msgstr "Schreiben"
+
+msgid "Everything else"
+msgstr "Weitere Aktionen"
+
+msgid "Next message"
+msgstr "Nächste Nachricht"
+
+msgid "Previous message"
+msgstr "Vorherige Nachricht"
+
+msgid "Move down the list without opening"
+msgstr "In der Liste nach unten navigieren, ohne zu öffnen"
+
+msgid "Move up the list without opening"
+msgstr "In der Liste nach oben navigieren, ohne zu öffnen"
+
+msgid "Open the message the cursor is on"
+msgstr "Die ausgewählte Nachricht öffnen"
+
+msgid "Open the selected message"
+msgstr "Ausgewählte Nachricht öffnen"
+
+msgid "Close the conversation, back to the list"
+msgstr "Unterhaltung schließen, zurück zur Liste"
+
+msgid "Back to the message list"
+msgstr "Zurück zur Nachrichtenliste"
+
+msgid "Next message in the conversation"
+msgstr "Nächste Nachricht in der Unterhaltung"
+
+msgid "Previous message in the conversation"
+msgstr "Vorherige Nachricht in der Unterhaltung"
+
+msgid "Expand every message of the conversation"
+msgstr "Alle Nachrichten der Unterhaltung ausklappen"
+
+msgid "Collapse every message of the conversation"
+msgstr "Alle Nachrichten der Unterhaltung einklappen"
+
+#, fuzzy
+msgid "Open every conversation in the list"
+msgstr "Unterhaltung in der Liste öffnen oder einklappen"
+
+#, fuzzy
+msgid "Fold every conversation in the list"
+msgstr "Unterhaltung in der Liste öffnen oder einklappen"
+
+msgid "Reply to all"
+msgstr "Allen antworten"
+
+msgid "Reply in a window"
+msgstr "In einem eigenen Fenster antworten"
+
+msgid "Reply to all in a window"
+msgstr "In einem eigenen Fenster allen antworten"
+
+msgid "Forward in a window"
+msgstr "In einem eigenen Fenster weiterleiten"
+
+msgid "Archive the conversation"
+msgstr "Unterhaltung archivieren"
+
+msgid "Archive the conversation and open the older one"
+msgstr "Unterhaltung archivieren und ältere Unterhaltung öffnen"
+
+msgid "Archive the conversation and open the newer one"
+msgstr "Unterhaltung archivieren und akutelle Unterhaltung öffnen"
+
+msgid "Delete permanently, without going to Trash"
+msgstr "Dauerhaft löschen, ohne in den Papierkorb zu verschieben"
+
+msgid "Mark as spam"
+msgstr "Als Spam markieren"
+
+msgid "Star or remove star"
+msgstr "Mit Stern markieren oder Markierung aufheben"
+
+msgid "Mark as read or unread"
+msgstr "Als gelesen oder ungelesen markieren"
+
+msgid "Mark the conversation as read"
+msgstr "Unterhaltung als gelesen markieren"
+
+msgid "Mark as read"
+msgstr "Als gelesen markieren"
+
+msgid "Mark the conversation as unread and close it"
+msgstr "Unterhaltung als ungelesen markieren und schließen"
+
+msgid "Mark as unread"
+msgstr "Als ungelesen markieren"
+
+msgid "Mark as unread from this message on and close it"
+msgstr "Ab dieser Nachricht als ungelesen markieren und schließen"
+
+msgid "Mark as unread from this message on"
+msgstr "Ab dieser Nachricht als ungelesen markieren"
+
+msgid "Select this row without opening it"
+msgstr "Diese Zeile auswählen ohne Öffnen (für eine Sammelaktion)"
+
+msgid "Select this row (for a bulk action)"
+msgstr "Diese Zeile auswählen (für eine Sammelaktion)"
+
+msgid "Move to a folder"
+msgstr "In einen Ordner verschieben"
+
+msgid "Undo the last action"
+msgstr "Die letzte Aktion rückgängig machen"
+
+msgid "Compose"
+msgstr "Verfassen"
+
+msgid "Compose in a window"
+msgstr "In einem eigenen Fenster verfassen"
+
+msgid "Check for new mail"
+msgstr "Auf neue Nachrichten prüfen"
+
+msgid "Show the keyboard shortcuts"
+msgstr "Tastenkürzel anzeigen"
+
+msgid "The number keys add and remove tags."
+msgstr "Mit den Zahlentasten lassen sich Tags hinzufügen und entfernen."
+
+msgid "With Gmail keys, g and * start a two-key shortcut."
+msgstr ""
+"Bei Gmail-Tastenkürzeln starten »g« und »*« eine Kombination aus zwei Tasten."
+
+msgid "Only a letter or a symbol can be a single-key shortcut."
+msgstr ""
+"Als Tastenkürzel mit nur einer Taste sind ausschließlich Buchstaben oder "
+"Symbole möglich."
 
 msgid "Later today ({time})"
 msgstr "Heute später ({time})"
@@ -6721,6 +7200,14 @@ msgstr "Weitergeleitet"
 msgid "Snoozed until {when}"
 msgstr "Zurückgestellt bis {when}"
 
+#, fuzzy
+msgid "Fold replies"
+msgstr "Ordner"
+
+#, fuzzy
+msgid "Show replies"
+msgstr "Empfänger anzeigen"
+
 msgid "In {folder}"
 msgstr "In {folder}"
 
@@ -6732,6 +7219,9 @@ msgstr "Letzte 14 Tage"
 
 msgid "Older"
 msgstr "Älter"
+
+msgid "Double-click to open in a new window"
+msgstr "Doppelklicken, um in einem neuen Fenster zu öffnen"
 
 msgid "{n} conversation selected"
 msgid_plural "{n} conversations selected"
@@ -6757,6 +7247,9 @@ msgstr "Kopiert"
 
 msgid "Puts the code on the clipboard"
 msgstr "Kopiert den Code in die Zwischenablage"
+
+msgid "Not sent:"
+msgstr "Nicht gesendet:"
 
 msgid "The actions above the list apply to all of them."
 msgstr "Die Aktionen oberhalb der Liste gelten für alle Einträge."
@@ -6817,9 +7310,6 @@ msgstr "Zitierten Text nicht anzeigen"
 
 msgid "Copy Address"
 msgstr "Adresse kopieren"
-
-msgid "Double-click to open in a new window"
-msgstr "Doppelklicken, um in einem neuen Fenster zu öffnen"
 
 msgid "{n} recipient"
 msgid_plural "{n} recipients"
@@ -6969,11 +7459,11 @@ msgid "Key trusted."
 msgstr "Schlüssel als vertrauenswürdig markiert"
 
 msgid ""
-"Generate a key of your own first (Settings → OpenPGP): trusting a key means "
-"signing it with yours."
+"Generate a key of your own first (Settings → Encryption): trusting a key "
+"means signing it with yours."
 msgstr ""
-"Zuerst einen eigenen Schlüssel erzeugen (»Einstellungen → OpenPGP«): Einem "
-"Schlüssel zu vertrauen bedeutet, ihn mit dem eigenen zu signieren."
+"Zuerst einen eigenen Schlüssel erzeugen (»Einstellungen → Verschlüsselung«): "
+"Einem Schlüssel zu vertrauen bedeutet, ihn mit dem eigenen zu signieren."
 
 msgid "From:"
 msgstr "Von:"
@@ -7115,7 +7605,15 @@ msgstr "Abmelden…"
 msgid "Opens the list’s unsubscribe page in your browser"
 msgstr "Öffnet die Abmeldeseite der Liste im Browser"
 
+<<<<<<< ours
 msgid "Dismiss"
+=======
+#, fuzzy
+msgid "Open Messages"
+msgstr "Nachrichtdatei öffnen"
+
+msgid "Close Others"
+>>>>>>> theirs
 msgstr ""
 
 msgid "Clear All"
@@ -7141,46 +7639,84 @@ msgstr ""
 msgid "Status bar ({n})"
 msgstr "Statusleiste ({n})"
 
-msgid "Ask Again"
-msgstr "Erneut nachfragen"
+msgid "Paste the fingerprint they gave you"
+msgstr "Erhaltenen Fingerabdruck einfügen"
 
-msgid "All keys"
-msgstr "Alle Schlüssel"
+msgid "The fingerprints match."
+msgstr "Die Fingerabdrücke stimmen überein."
 
-msgid "Not trusted"
-msgstr "Nicht vertrauenswürdig"
+msgid "The fingerprints do not match. Do not trust this key."
+msgstr ""
+"Die Fingerabdrücke stimmen nicht überein. Dem Schlüssel sollte nicht "
+"vertraut werden."
 
-msgid "Expired or revoked"
-msgstr "Abgelaufen oder widerrufen"
+msgid "Primary key"
+msgstr "Primärschlüssel"
+
+msgid "Subkey"
+msgstr "Unterschlüssel"
+
+msgid "created {date}"
+msgstr "erstellt am {date}"
 
 msgid "expires {date}"
-msgstr "läuft ab {date}"
+msgstr "läuft ab am {date}"
 
 msgid "expired {date}"
-msgstr "abgelaufen {date}"
+msgstr "abgelaufen am {date}"
 
-msgid "signs and encrypts"
-msgstr "signiert und verschlüsselt"
+msgid "Not valid"
+msgstr "Nicht gültig"
 
-msgid "signs only: no encryption subkey"
-msgstr "signiert nur: kein Unterschlüssel zum Verschlüsseln"
+msgid "secret key available"
+msgstr "geheimer Schlüssel verfügbar"
 
-msgid "{n} more address"
-msgid_plural "{n} more addresses"
-msgstr[0] "{n} weitere Adresse"
-msgstr[1] "{n} weitere Adressen"
+msgid "Fingerprint"
+msgstr "Fingerabdruck"
 
-msgid "Export public key…"
-msgstr "Öffentlichen Schlüssel exportieren…"
+msgid "Copy Fingerprint"
+msgstr "Fingerabdruck kopieren"
 
-msgid "Delete this key"
-msgstr "Diesen Schlüssel löschen"
+msgid "Version"
+msgstr "Version"
 
-msgid "Trust…"
-msgstr "Vertrauen…"
+msgid "Sequoia’s key store"
+msgstr "Sequoia-Schlüsselspeicher"
 
-msgid "Remove this key"
-msgstr "Diesen Schlüssel entfernen"
+msgid "Sequoia’s certificate store"
+msgstr "Sequoia-Zertifikatsspeicher"
+
+msgid "GnuPG"
+msgstr "GnuPG"
+
+msgid "Kept by"
+msgstr "Aufbewahrt von"
+
+msgid "User IDs"
+msgstr "Benutzer-IDs"
+
+msgid "Keys"
+msgstr "Schlüssel"
+
+msgid "Key Details"
+msgstr "Schlüsseldetails"
+
+msgid "issued by {issuer}"
+msgstr "ausgestellt von {issuer}"
+
+msgid "gpgsm {version} found."
+msgstr "»gpgsm« {version} gefunden."
+
+msgid "gpgsm was not found. Install it to sign mail with S/MIME."
+msgstr ""
+"»gpgsm« wurde nicht gefunden. Zum Signieren von E-Mails mit S/MIME »gpgsm« "
+"installieren."
+
+msgid "No certificate of your own"
+msgstr "Kein eigenes Zertifikat"
+
+msgid "Import one with gpgsm --import."
+msgstr "Mit »gpgsm --import« importieren."
 
 msgid "2 years"
 msgstr "2 Jahre"
@@ -7190,97 +7726,6 @@ msgstr "1 Jahr"
 
 msgid "5 years"
 msgstr "5 Jahre"
-
-msgid "GnuPG"
-msgstr "GnuPG"
-
-msgid "Look up recipients’ keys"
-msgstr "Schlüssel empfangender Personen abrufen"
-
-msgid "Each recipient’s domain (WKD) learns that you write to them."
-msgstr ""
-"Die jeweilige Empfänger-Domain (WKD) erfährt, dass eine Nachricht an die "
-"Adresse gesendet wird."
-
-msgid "Also ask a keyserver"
-msgstr "Zusätzlich einen Schlüsselserver abfragen"
-
-msgid "keys.openpgp.org learns who you write to."
-msgstr "keys.openpgp.org erfährt, an wen geschrieben wird."
-
-msgid "Finding keys"
-msgstr "Schlüsselsuche"
-
-msgid "Keys found here are kept apart from your keyring."
-msgstr ""
-"Hier gefundene Schlüssel werden getrennt vom eigenen Schlüsselbund "
-"aufbewahrt."
-
-msgid "Your keys"
-msgstr "Eigene Schlüssel"
-
-msgid ""
-"Your key signs what you send and opens what is encrypted to you. Share its "
-"public half with people who write to you."
-msgstr ""
-"Mit dem eigenen Schlüssel werden gesendete Daten signiert und empfangene "
-"Nachrichten entschlüsselt. Der öffentliche Schlüsselteil kann an Kontakte "
-"weitergegeben werden."
-
-msgid "Import…"
-msgstr "Importieren…"
-
-msgid "Generate…"
-msgstr "Erzeugen…"
-
-msgid "Search by name, address or key ID"
-msgstr "Nach Name, Adresse oder ID suchen"
-
-msgid "Other people’s keys"
-msgstr "Schlüssel anderer Personen"
-
-msgid ""
-"Keys you encrypt to and check signatures with. Check a fingerprint with its "
-"owner before trusting it."
-msgstr ""
-"Die Schlüssel zum Verschlüsseln und Verifizieren von Signaturen. Der "
-"Fingerabdruck ist zuvor mit der Person abzugleichen."
-
-msgid "Fetch by address…"
-msgstr "Nach Adresse abrufen…"
-
-msgid "Unchecked keys you encrypt to"
-msgstr "Ungeprüfte Schlüssel bei der Verschlüsselung"
-
-msgid "Send Anyway stopped the warning for these keys."
-msgstr "Warnungen für diese Schlüssel durch »Trotzdem senden« deaktiviert"
-
-msgid "No keys from other people yet."
-msgstr "Noch keine Schlüssel von anderen Personen."
-
-msgid "GnuPG {version} found."
-msgstr "GnuPG {version} gefunden."
-
-msgid ""
-"GnuPG was not found. Install the gnupg package to read encrypted mail and "
-"check signatures."
-msgstr ""
-"GnuPG wurde nicht gefunden. Das Paket »gnupg« installieren, um "
-"verschlüsselte Nachrichten zu lesen und Signaturen zu überprüfen."
-
-msgid "No key of your own yet. Generate one for your address."
-msgstr ""
-"Noch kein eigener Schlüssel vorhanden. Einen Schlüssel für die eigene "
-"Adresse generieren."
-
-msgid "Your key is ready."
-msgstr "Ihr Schlüssel ist bereit."
-
-msgid "Could not generate the key: {e}"
-msgstr "Konnte den Schlüssel nicht generieren: {e}"
-
-msgid "No key found: {e}"
-msgstr "Kein Schlüssel gefunden: {e}"
 
 msgid "Generate a Key"
 msgstr "Schlüssel erzeugen"
@@ -7313,6 +7758,133 @@ msgstr "Dasselbe Passphrase zweimal eingeben"
 msgid "Generating the key…"
 msgstr "Schlüssel wird erzeugt…"
 
+msgid "Ask Again"
+msgstr "Erneut nachfragen"
+
+msgid "All keys"
+msgstr "Alle Schlüssel"
+
+msgid "Not trusted"
+msgstr "Nicht vertrauenswürdig"
+
+msgid "Expired or revoked"
+msgstr "Abgelaufen oder widerrufen"
+
+msgid "signs and encrypts"
+msgstr "signiert und verschlüsselt"
+
+msgid "signs only: no encryption subkey"
+msgstr "signiert nur: kein Unterschlüssel zum Verschlüsseln"
+
+msgid "in Sequoia’s key store"
+msgstr "im Sequoia-Schlüsselspeicher"
+
+msgid "{n} more address"
+msgid_plural "{n} more addresses"
+msgstr[0] "{n} weitere Adresse"
+msgstr[1] "{n} weitere Adressen"
+
+msgid "Export public key…"
+msgstr "Öffentlichen Schlüssel exportieren…"
+
+msgid "Delete this key"
+msgstr "Diesen Schlüssel löschen"
+
+msgid "Trust…"
+msgstr "Vertrauen…"
+
+msgid "Remove this key"
+msgstr "Diesen Schlüssel entfernen"
+
+msgid ""
+"Each account chooses its key and whether it signs and encrypts by default."
+msgstr ""
+"Jedes Konto wählt seinen Schlüssel sowie aus, ob standardmäßig signiert und "
+"verschlüsselt wird."
+
+msgid "Look up recipients’ keys"
+msgstr "Schlüssel empfangender Personen abrufen"
+
+msgid "Each recipient’s domain (WKD) learns that you write to them."
+msgstr ""
+"Die jeweilige Empfänger-Domain (WKD) erfährt, dass eine Nachricht an die "
+"Adresse gesendet wird."
+
+msgid "Also ask a keyserver"
+msgstr "Zusätzlich einen Schlüsselserver abfragen"
+
+msgid "keys.openpgp.org learns who you write to."
+msgstr "keys.openpgp.org erfährt, an wen geschrieben wird."
+
+msgid "Finding keys"
+msgstr "Schlüsselsuche"
+
+msgid "Keys found here are kept apart from your keyring."
+msgstr ""
+"Hier gefundene Schlüssel werden getrennt vom eigenen Schlüsselbund "
+"aufbewahrt."
+
+msgid "Your keys"
+msgstr "Eigene Schlüssel"
+
+msgid "Import…"
+msgstr "Importieren…"
+
+msgid "Generate…"
+msgstr "Erzeugen…"
+
+msgid "Search by name, address or key ID"
+msgstr "Nach Name, Adresse oder ID suchen"
+
+msgid "Other people’s keys"
+msgstr "Schlüssel anderer Personen"
+
+msgid "Fetch by address…"
+msgstr "Nach Adresse abrufen…"
+
+msgid "Unchecked keys you encrypt to"
+msgstr "Ungeprüfte Schlüssel bei der Verschlüsselung"
+
+msgid "Send Anyway stopped the warning for these keys."
+msgstr "Warnungen für diese Schlüssel durch »Trotzdem senden« deaktiviert"
+
+msgid "S/MIME"
+msgstr "S/MIME"
+
+msgid ""
+"Your certificates, kept by gpgsm. Each account turns on S/MIME signing in "
+"its settings."
+msgstr ""
+"Eigene Zertifikate, aufbewahrt von »gpgsm«. Jedes Konto aktiviert die S/MIME-"
+"Signierung in seinen Einstellungen."
+
+msgid "No keys from other people yet."
+msgstr "Noch keine Schlüssel von anderen Personen."
+
+msgid "GnuPG {version} found."
+msgstr "GnuPG {version} gefunden."
+
+msgid ""
+"GnuPG was not found. Install the gnupg package to read encrypted mail and "
+"check signatures."
+msgstr ""
+"GnuPG wurde nicht gefunden. Das Paket »gnupg« installieren, um "
+"verschlüsselte Nachrichten zu lesen und Signaturen zu überprüfen."
+
+msgid "No key of your own yet. Generate one for your address."
+msgstr ""
+"Noch kein eigener Schlüssel vorhanden. Einen Schlüssel für die eigene "
+"Adresse generieren."
+
+msgid "Your key is ready."
+msgstr "Ihr Schlüssel ist bereit."
+
+msgid "Could not generate the key: {e}"
+msgstr "Konnte den Schlüssel nicht generieren: {e}"
+
+msgid "No key found: {e}"
+msgstr "Kein Schlüssel gefunden: {e}"
+
 msgid "Import Key"
 msgstr "Schlüssel importieren"
 
@@ -7324,6 +7896,16 @@ msgstr "Öffentlichen Schlüssel exportieren"
 
 msgid "Delete Your Key?"
 msgstr "Eigenen Schlüssel löschen?"
+
+msgid ""
+"{uid} will be removed from Sequoia’s key store, secret half included, so sq "
+"loses it too. Mail encrypted to it can never be read again, unless you have "
+"a backup of the key."
+msgstr ""
+"{uid} wird einschließlich des privaten Schlüsselteils aus dem Sequoia-"
+"Schlüsselspeicher gelöscht, sodass er auch in »sq« nicht mehr verfügbar ist. "
+"Ohne eine Sicherung des Schlüssels sind damit verschlüsselte E-Mails "
+"dauerhaft unlesbar."
 
 msgid ""
 "{uid} will be removed, secret half included. Mail encrypted to it can never "
@@ -7652,6 +8234,12 @@ msgstr ""
 msgid "Add a word"
 msgstr "Wort hinzufügen"
 
+msgid "Top of the sidebar"
+msgstr "Oben in der Seitenleiste"
+
+msgid "Bottom of the sidebar"
+msgstr "Unten in der Seitenleiste"
+
 msgid "All Inboxes"
 msgstr "Alle Posteingänge"
 
@@ -7684,6 +8272,10 @@ msgstr "Oberstes Element der Liste"
 
 msgid "Bottom of the list"
 msgstr "Unterstes Element der Liste"
+
+#, fuzzy
+msgid "Under the text"
+msgstr "Zitierten Text nicht anzeigen"
 
 msgid "Theme"
 msgstr "Erscheinungsbild"
@@ -7735,6 +8327,56 @@ msgstr "In Cloud-Speicher hochladen und verlinken"
 msgid "System default"
 msgstr "Systemstandard"
 
+msgid "Restore Defaults"
+msgstr "Standardeinstellungen wiederherstellen"
+
+#. Above every group, as it is about them all.
+msgid ""
+"Click an action to give it another key. The arrow keys, the number keys for "
+"tags and the keys held with Ctrl are not editable."
+msgstr ""
+"Aktion auswählen, um ihr eine andere Taste zuzuweisen. Pfeiltasten, "
+"Zahlentasten für Tags sowie mit »Strg« gedrückte Tasten sind nicht "
+"bearbeitbar."
+
+msgid "Restore Default"
+msgstr "Standardeinstellungen wiederherstellen"
+
+msgid "Press a key for “{action}”. Backspace removes its key."
+msgstr ""
+"Taste für »{action}« drücken. Die Rücktaste entfernt die zugewiesene Taste."
+
+msgid "Set Shortcut"
+msgstr "Tastenkürzel zuweisen"
+
+msgid "Remove Key"
+msgstr "Tastenkürzel entfernen"
+
+msgid "Replace"
+msgstr "Ersetzen"
+
+msgid "Keys held with Ctrl or Alt are not editable. Press a key on its own."
+msgstr ""
+"Mit »Strg« oder »Alt« gedrückte Tasten sind nicht bearbeitbar. Eine einzelne "
+"Taste drücken."
+
+msgid ""
+"{key} is already the key for “{action}”. Press Return to replace it, or "
+"press another key."
+msgstr ""
+"»{key}« ist bereits das Kürzel für »{action}«. Zum Ersetzen »Eingabe« "
+"drücken oder eine andere Taste drücken."
+
+msgid "Restore the Default Shortcuts?"
+msgstr "Voreingestellte Tastenkürzel wiederherstellen?"
+
+msgid "Every key changed here goes back to its default."
+msgstr ""
+"Jedes hier geänderte Tastenkürzel kehrt zu seiner Voreinstellung zurück."
+
+msgid "Restore"
+msgstr "Wiederherstellen"
+
 msgid "Filters"
 msgstr "Filter"
 
@@ -7747,10 +8389,13 @@ msgstr "Übersetzung"
 msgid "General"
 msgstr "Allgemein"
 
+<<<<<<< ours
 #. Rendered as Pango markup — a bare "&" breaks it.
 msgid "Appearance"
 msgstr "Aussehen"
 
+=======
+>>>>>>> theirs
 #. The sidebar keeps the user's layout and settings; the mode only
 #. folds it, to the account rail's strip or the icon rail.
 msgid "Sidebar"
@@ -7897,9 +8542,6 @@ msgstr "Alle Ordner außer Papierkorb und Spam"
 msgid "Trash and Junk are hidden until you allow them."
 msgstr "»Papierkorb« und »Spam« bleiben bis zur Freigabe ausgeblendet."
 
-msgid "Restore Defaults"
-msgstr "Standardeinstellungen wiederherstellen"
-
 msgid "Reset Permissions?"
 msgstr "Berechtigungen zurücksetzen?"
 
@@ -7944,11 +8586,24 @@ msgstr ""
 msgid "Expand conversations by default"
 msgstr "Unterhaltungen standardmäßig ausklappen"
 
+#, fuzzy
+msgid "Show replies as a tree"
+msgstr "Als Liste anzeigen"
+
+msgid "In the one-line list, under the message each one answers."
+msgstr ""
+
 msgid "Show your own replies in the message list"
 msgstr "Eigene Antworten in der Nachrichtenliste anzeigen"
 
 msgid "Off shows the last message that arrived."
 msgstr "Wenn deaktiviert, wird die zuletzt eingegangene Nachricht angezeigt."
+
+msgid "Move conversations up when you reply"
+msgstr "Unterhaltungen nach oben verschieben, wenn geantwortet wird"
+
+msgid "Only when sorted newest first."
+msgstr "Nur bei Sortierung mit neuesten Einträgen zuerst."
 
 msgid "Show all senders"
 msgstr "Alle Absender anzeigen"
@@ -7981,6 +8636,12 @@ msgstr ""
 
 msgid "Attachments on each message"
 msgstr "Anhänge jeder Nachricht"
+
+msgid "Show attached messages in full"
+msgstr "Angehängte Nachrichten vollständig anzeigen"
+
+msgid "Below the message they came with."
+msgstr "Unterhalb der empfangenen Nachricht."
 
 msgid "Attachment drawer"
 msgstr "Anhangbereich"
@@ -8067,8 +8728,8 @@ msgstr "Daten bei getakteten Verbindungen sparen"
 
 msgid "New mail still arrives. Nothing else is fetched ahead."
 msgstr ""
-"Der Empfang neuer Nachrichten bleibt aktiv. Ein Vorab-Abruf weiterer Daten "
-"findet nicht statt."
+"Der Empfang neuer Nachrichten bleibt aktiv. Eine Vorab-Übertragung weiterer "
+"Daten findet nicht statt."
 
 msgid "Notifications"
 msgstr "Benachrichtigungen"
@@ -8134,9 +8795,6 @@ msgstr "Nach dem Kopieren aus einer Benachrichtigung"
 
 msgid "Leave as is"
 msgstr "Unverändert lassen"
-
-msgid "Mark as read"
-msgstr "Als gelesen markieren"
 
 msgid "Ignore senders (addresses or domains)"
 msgstr "Absender (Adressen oder Domains) ignorieren"
@@ -8215,12 +8873,16 @@ msgstr ""
 "Den Wert erhöhen, falls Wischgesten vorzeitig abbrechen. Mauszug-Aktionen "
 "bleiben unbeeinflusst."
 
-# Kontext prüfen
-msgid "Hover Actions"
-msgstr "Aktionen"
+#, fuzzy
+msgid "Show actions in the message list"
+msgstr "Aktionspalette in der Nachrichtenliste"
 
-msgid "Show actions on hover"
-msgstr "Aktionen beim Darüberfahren anzeigen"
+msgid "Only on hover"
+msgstr ""
+
+#, fuzzy
+msgid "Position"
+msgstr "Ziel"
 
 msgid "Columns"
 msgstr "Spalten"
@@ -8312,6 +8974,15 @@ msgstr ""
 msgid "Show New Message button"
 msgstr "Schaltfläche »Neue Nachricht« anzeigen"
 
+msgid "Refresh button position"
+msgstr "Position der Schaltfläche »Aktualisieren«"
+
+msgid "Show folders on long press in rail"
+msgstr "Ordner durch langes Drücken in der Leiste anzeigen"
+
+msgid "Disabled when sidebar is expanded"
+msgstr "Nicht verfügbar, wenn die Seitenleiste ausgeklappt ist"
+
 msgid "Open at startup"
 msgstr "Beim Start öffnen"
 
@@ -8350,6 +9021,9 @@ msgstr "Gesamtzahl der Nachrichten anzeigen"
 
 msgid "Beside each folder's unread count."
 msgstr "Neben der Anzahl ungelesener Nachrichten jedes Ordners."
+
+msgid "Show unread counts on Trash and Junk"
+msgstr "Ungelesen-Zähler für Papierkorb und Spam anzeigen"
 
 msgid "Highlight only new unread mail"
 msgstr "Nur neue, ungelesene Nachrichten hervorheben"
@@ -8407,6 +9081,12 @@ msgid "The items below start folded up in the rail. Long-press to open one."
 msgstr ""
 "Die folgenden Einträge sind in der Leiste zu Beginn eingeklappt. Langes "
 "Drücken zum Öffnen."
+
+msgid "Disabled when classic layout is enabled"
+msgstr "Nicht verfügbar, wenn das klassische Layout aktiviert ist"
+
+msgid "Disabled when standard layout is enabled"
+msgstr "Nicht verfügbar, wenn das Standard-Layout aktiviert ist"
 
 msgid ""
 "Inside the Flatpak sandbox, links open through the desktop’s chooser. With "
@@ -8539,6 +9219,10 @@ msgstr "Grammatikprüfung fehlgeschlagen: {error}"
 msgid "No suggestions"
 msgstr "Keine Vorschläge"
 
+#, fuzzy
+msgid "Remove Link"
+msgstr "Aktion entfernen"
+
 msgid "Spelling Language"
 msgstr "Sprache für Rechtschreibprüfung"
 
@@ -8628,6 +9312,75 @@ msgstr "Link einfügen"
 
 msgid "Insert"
 msgstr "Einfügen"
+
+msgid "Could not read the task lists: {e}"
+msgstr "Aufgabenlisten konnten nicht gelesen werden: {e}"
+
+#. Never narrower than All Tasks: the panel is held wide enough for it
+#. and every button beside it, and a longer name shortens instead.
+msgid "All Tasks"
+msgstr "Alle Aufgaben"
+
+msgid "Next due {date}"
+msgstr "Nächste fällige Aufgabe: {date}"
+
+msgid "Task completed"
+msgstr "Aufgabe erledigt"
+
+msgid "Task moved"
+msgstr "Aufgabe verschoben"
+
+msgid "Task deleted"
+msgstr "Aufgabe gelöscht"
+
+msgid "Task Lists"
+msgstr "Aufgabenlisten"
+
+msgid "Show Only This List"
+msgstr "Nur diese Liste anzeigen"
+
+msgid "Task Lists: {n} hidden"
+msgid_plural "Task Lists: {n} hidden"
+msgstr[0] "Aufgabenlisten: {n} ausgeblendet"
+msgstr[1] "Aufgabenlisten: {n} ausgeblendet"
+
+msgid "This Week"
+msgstr "Diese Woche"
+
+msgid "Completed ({n})"
+msgstr "Erledigt ({n})"
+
+msgid "Add to {list}"
+msgstr "Zu {list} hinzufügen"
+
+msgid "A day in the text sets the due date: “Pay rent on Friday”."
+msgstr ""
+"Ein Wochentag im Text legt das Fälligkeitsdatum fest: »Miete am Freitag "
+"bezahlen«."
+
+msgid "No Task Lists"
+msgstr "Keine Aufgabenlisten"
+
+msgid ""
+"Sign in to Google, Microsoft 365 or Nextcloud in GNOME Online Accounts, with "
+"Calendar switched on."
+msgstr ""
+"In GNOME-Online-Konten bei Google, Microsoft 365 oder Nextcloud anmelden und "
+"»Kalender« aktivieren."
+
+msgid "Every Task List Hidden"
+msgstr "Alle Aufgabenlisten sind ausgeblendet"
+
+msgid "No Tasks"
+msgstr "Keine Aufgaben"
+
+msgid "Delete “{task}”?"
+msgstr "»{task}« löschen?"
+
+msgid "Its subtask is deleted too."
+msgid_plural "Its {n} subtasks are deleted too."
+msgstr[0] "Die Unteraufgabe wird ebenfalls gelöscht."
+msgstr[1] "Die {n} Unteraufgaben werden ebenfalls gelöscht."
 
 msgid "Show or hide favorites"
 msgstr "Favoriten ein- oder ausblenden"
@@ -8743,6 +9496,168 @@ msgstr "Bearbeite Smart Folder…"
 msgid "Delete Smart Folder…"
 msgstr "Lösche Smart Folder…"
 
+msgid "Downloads"
+msgstr "Downloads"
+
+msgid "Music"
+msgstr "Musik"
+
+msgid "Videos"
+msgstr "Videos"
+
+msgid "Projects"
+msgstr "Projekte"
+
+msgid "Envelope"
+msgstr "Umschlag"
+
+msgid "Paper plane"
+msgstr "Papierflieger"
+
+msgid "Paperclip"
+msgstr "Büroklammer"
+
+msgid "Important"
+msgstr "Wichtig"
+
+msgid "Bookmark"
+msgstr "Lesezeichen"
+
+msgid "Conversation"
+msgstr "Unterhaltung"
+
+#. People and places.
+msgid "Person"
+msgstr "Person"
+
+msgid "People"
+msgstr "Menschen"
+
+msgid "Heart"
+msgstr "Herz"
+
+msgid "Smile"
+msgstr "Lächeln"
+
+msgid "Network"
+msgstr "Netzwerk"
+
+msgid "Globe"
+msgstr "Globus"
+
+msgid "Airplane"
+msgstr "Flugzeug"
+
+msgid "Travel"
+msgstr "Reisen"
+
+msgid "Food"
+msgstr "Essen"
+
+msgid "Nature"
+msgstr "Natur"
+
+msgid "Activities"
+msgstr "Aktivitäten"
+
+msgid "Games"
+msgstr "Spiele"
+
+msgid "Bell"
+msgstr "Glocke"
+
+#. Work and things.
+msgid "Document"
+msgstr "Dokument"
+
+msgid "Spreadsheet"
+msgstr "Tabellenkalkulation"
+
+msgid "Presentation"
+msgstr "Präsentation"
+
+msgid "Pencil"
+msgstr "Bleistift"
+
+msgid "Book"
+msgstr "Buch"
+
+msgid "Certificate"
+msgstr "Zertifikat"
+
+msgid "Package"
+msgstr "Paket"
+
+msgid "Printer"
+msgstr "Drucker"
+
+msgid "Code"
+msgstr "Code"
+
+msgid "Terminal"
+msgstr "Terminal"
+
+msgid "Engineering"
+msgstr "Technik"
+
+msgid "Science"
+msgstr "Wissenschaft"
+
+msgid "Puzzle"
+msgstr "Puzzle"
+
+msgid "Light bulb"
+msgstr "Glühbirne"
+
+msgid "Computer"
+msgstr "Computer"
+
+msgid "Camera"
+msgstr "Kamera"
+
+msgid "Picture"
+msgstr "Bild"
+
+msgid "Music note"
+msgstr "Musiknote"
+
+msgid "Cloud"
+msgstr "Wolke"
+
+msgid "Sun"
+msgstr "Sonne"
+
+msgid "Moon"
+msgstr "Mond"
+
+#. Signs.
+msgid "Shield"
+msgstr "Schild"
+
+msgid "Lock"
+msgstr "Schloss"
+
+msgid "Key"
+msgstr "Schlüssel"
+
+msgid "Verified"
+msgstr "Verifiziert"
+
+msgid "Check mark"
+msgstr "Häkchen"
+
+msgid "Information"
+msgstr "Information"
+
+msgid "Warning"
+msgstr "Warnung"
+
+msgid "Question"
+msgstr "Frage"
+
+msgid "Symbols"
+msgstr "Symbole"
+
 msgid ""
 "Uses a translation service under your own key. A message’s text is sent only "
 "when you translate it."
@@ -8750,9 +9665,6 @@ msgstr ""
 "Nutzt einen externen Übersetzungsdienst mit benutzerdefiniertem Schlüssel. "
 "Eine Übertragung von Nachrichtentexten erfolgt nur zum Zeitpunkt der "
 "Übersetzung."
-
-msgid "Key"
-msgstr "Schlüssel"
 
 msgid "Region (empty for a global resource)"
 msgstr "Region (leer für eine globale Ressource)"
@@ -9001,14 +9913,11 @@ msgstr "Bei dem Entwurf handelt es sich nicht um eine OpenPGP-Nachricht."
 msgid "The draft could not be decrypted."
 msgstr "Der Entwurf konnte nicht entschlüsselt werden."
 
-msgid "no OpenPGP key for {addr}"
-msgstr "kein OpenPGP-Schlüssel für {addr}"
-
 msgid ""
-"no OpenPGP key of your own for {addr}; generate one in Settings → OpenPGP"
+"no OpenPGP key of your own for {addr}; generate one in Settings → Encryption"
 msgstr ""
 "kein eigener OpenPGP-Schlüssel für {addr} vorhanden; unter »Einstellungen → "
-"OpenPGP« einen Schlüssel erzeugen"
+"Verschlüsselung« einen Schlüssel erzeugen"
 
 msgid ""
 "No S/MIME certificate for {address}. Import one with gpgsm, or turn off Sign "
@@ -9109,12 +10018,24 @@ msgstr "Anhang wird entfernt…"
 msgid "Could not remove the attachment: {e}"
 msgstr "Anhang konnte nicht entfernt werden: {e}"
 
+#. Signed in through Hylki's own Microsoft app (#329) rather
+#. than GNOME Online Accounts: it is Hylki's sign-in to renew.
 msgid ""
-"Microsoft did not accept the saved sign-in for {email}. Open Hylki’s "
-"Settings → Mail Accounts and sign in to it again."
+"Microsoft did not accept the saved sign-in for {email} ({reason}). Open "
+"Hylki’s Settings → Mail Accounts and sign in to it again."
 msgstr ""
-"Microsoft hat die gespeicherte Anmeldung für {email} nicht akzeptiert. Unter "
-"Hylkis »Einstellungen → E-Mail-Konten« erneut anmelden."
+"Microsoft hat die gespeicherte Anmeldung für {email} ({reason}) nicht "
+"akzeptiert. Unter Hylkis »Einstellungen → E-Mail-Konten« erneut anmelden."
+
+#. Nothing wrong with the sign-in: the network or the keyring
+#. was not ready, at login most often (#790). The bar clears
+#. at the next sync that gets through.
+msgid ""
+"Could not renew the sign-in for {email} ({reason}). Hylki tries again at the "
+"next sync."
+msgstr ""
+"Die Anmeldung für {email} konnte nicht erneuert werden ({reason}). Erneuter "
+"Versuch bei der nächsten Synchronisierung."
 
 msgid "The attachment is no longer in the message on the server"
 msgstr "Der Anhang ist nicht mehr in der Nachricht auf dem Server vorhanden"
@@ -9422,19 +10343,21 @@ msgid "Message sent, but saving to Sent failed: {e}"
 msgstr ""
 "Nachricht gesendet, aber Speichern im Ordner »Gesendet« fehlgeschlagen: {e}"
 
-msgid "Could not update message: {e}"
-msgstr "Nachricht konnte nicht aktualisiert werden: {e}"
-
-#, fuzzy
-msgid "Could not update messages: {e}"
-msgstr "Nachricht konnte nicht aktualisiert werden: {e}"
-
-msgid "Could not change the star: {e}"
-msgstr "Markierung konnte nicht geändert werden: {e}"
-
 msgid ""
 "This server does not store tags, so they are kept on this computer only."
 msgstr "Dieser Server speichert keine Tags, weshalb sie lokal abgelegt werden."
+
+msgid "Could not tag messages: {e}"
+msgstr "Nachrichten konnten nicht mit Tag versehen werden: {e}"
+
+msgid "Could not update message: {e}"
+msgstr "Nachricht konnte nicht aktualisiert werden: {e}"
+
+msgid "Could not update messages: {e}"
+msgstr "Nachrichten konnten nicht aktualisiert werden: {e}"
+
+msgid "Could not change the star: {e}"
+msgstr "Markierung konnte nicht geändert werden: {e}"
 
 msgid "Could not tag message: {e}"
 msgstr "Nachricht konnte nicht mit Tag versehen werden: {e}"
@@ -9750,14 +10673,18 @@ msgstr "Filter hinzufügen…"
 msgid "Run every filter over the mail already in your inboxes"
 msgstr "Alle Regeln auf vorhandene Nachrichten in den Posteingängen anwenden"
 
-msgid "Keys are managed under OpenPGP in the sidebar."
-msgstr "Schlüssel werden unter »OpenPGP« in der Seitenleiste verwaltet."
+msgid "Keys are managed under Encryption in the sidebar."
+msgstr ""
+"Schlüssel werden unter »Verschlüsselung« in der Seitenleiste verwaltet."
 
 msgid "Automatic uses the key whose address matches."
 msgstr "»Automatisch« verwendet den Schlüssel mit der passenden Adresse."
 
 msgid "Sign messages by default"
 msgstr "Nachrichten standardmäßig unterschreiben"
+
+msgid "Encrypt when every recipient has a key"
+msgstr "Verschlüsseln, sofern alle Empfänger einen Schlüssel haben"
 
 msgid "Hide the subject of encrypted mail"
 msgstr "Betreff verschlüsselter Nachrichten ausblenden"
@@ -9781,11 +10708,9 @@ msgstr ""
 "E-Mails werden verschlüsselt, sofern die empfangende Person dies ebenfalls "
 "wünscht."
 
-msgid "S/MIME"
-msgstr "S/MIME"
-
-msgid "Certificates are managed with gpgsm."
-msgstr "Zertifikate werden mit »gpgsm« verwaltet."
+msgid "Certificates are listed under Encryption in the sidebar."
+msgstr ""
+"Zertifikate werden unter »Verschlüsselung« in der Seitenleiste aufgeführt."
 
 msgid "The Send menu turns it off for one message."
 msgstr "Das Menü »Senden« deaktiviert dies für eine einzelne Nachricht."
@@ -9907,9 +10832,6 @@ msgstr "Im Kreis anzeigen"
 msgid "Initials or emoji"
 msgstr "Initialen oder Emoji"
 
-msgid "Picture"
-msgstr "Bild"
-
 msgid "Emoji"
 msgstr "Emoji"
 
@@ -9973,7 +10895,7 @@ msgid "Keep mail cached"
 msgstr "Offline-Speicherung für Nachrichten"
 
 msgid "Leaves out Trash, Junk and Drafts."
-msgstr "Ohne Papierkorb, Spam und Entwürfe"
+msgstr "Ohne »Papierkorb«, »Spam« und »Entwürfe«"
 
 msgid "Include attachments"
 msgstr "Anhänge einschließen"
@@ -10099,7 +11021,7 @@ msgid ""
 "blocks every address in it."
 msgstr ""
 "Eingehende E-Mails werden direkt in den Papierkorb verschoben. Eine Domain "
-"wie »example.com« blockiert jede Adresse darin."
+"wie »example.com« blockiert sämtliche E-Mail-Adressen dieser Domain."
 
 msgid "Address or domain"
 msgstr "Adresse oder Domäne"
@@ -10113,8 +11035,8 @@ msgid ""
 "\n"
 "Drag to reorder. The first nine are mapped to the 1–9 keys."
 msgstr ""
-"Tags werden als IMAP-Schlüsselwörter auf dem Mailserver gespeichert, sodass "
-"Thunderbird und andere Clients dieselben Tags anzeigen.\n"
+"Tags werden als IMAP-Schlüsselwörter auf dem Mailserver gespeichert, wodurch "
+"sie auch von Thunderbird und anderen Clients angezeigt werden.\n"
 "\n"
 "Tag zum Sortieren ziehen: Die ersten neun reagieren auf die Tasten 1–9."
 
@@ -10146,6 +11068,14 @@ msgid "Evolution Data Server keeps it; its sign-in is changed in Evolution."
 msgstr ""
 "Verwaltet durch den Evolution Data Server; die Anmeldung wird in »Evolution« "
 "geändert."
+
+msgid "Kept on this computer"
+msgstr "Gespeichert auf diesem Gerät"
+
+msgid "Switched off, a calendar is gone from the calendar's list too."
+msgstr ""
+"Bei deaktiviertem »Kalender« werden Kalender auch nicht mehr in der "
+"Kalenderliste angezeigt."
 
 msgid "Add Account"
 msgstr "Konto hinzufügen"
@@ -10194,6 +11124,9 @@ msgstr "Zugehörige Kalender wurden noch nicht hinzugefügt."
 
 msgid "Show its calendars"
 msgstr "Zugehörige Kalender anzeigen"
+
+msgid "Show its calendars and task lists"
+msgstr "Zugehörige Kalender und Aufgabenlisten anzeigen"
 
 msgid "A CardDAV account in Settings → Contacts"
 msgstr "Ein CardDAV-Konto in »Einstellungen → Kontakte«"
@@ -10301,7 +11234,7 @@ msgid "Ask before switching to plain text"
 msgstr "Vor Wechsel zu reinem Text nachfragen"
 
 msgid "Only when formatting, images or links would be removed."
-msgstr "Nur bei Verlust von Formatierungen, Bildern oder Links."
+msgstr "Nur wenn Formatierungen, Bilder oder Links verloren gehen."
 
 msgid "Paste as plain text"
 msgstr "Als reinen Text einfügen"
@@ -10349,9 +11282,6 @@ msgstr ""
 
 msgid "Line above the quoted message"
 msgstr "Trennlinie über der zitierten Nachricht"
-
-msgid "Restore Default"
-msgstr "Standardeinstellungen wiederherstellen"
 
 msgid "Send new messages from"
 msgstr "Neue Nachrichten senden von"
@@ -10443,6 +11373,13 @@ msgstr "Einzelne Nachrichten als Karten"
 msgid "Off fills the pane edge to edge."
 msgstr ""
 "Bei Deaktivierung erfolgt die Darstellung randlos über die gesamte Fläche."
+
+#, fuzzy
+msgid "Open messages in one window"
+msgstr "Nachrichten in der Leseansicht öffnen."
+
+msgid "A sidebar switches between them. Off opens a window for each."
+msgstr ""
 
 msgid "Find bar position"
 msgstr "Position der Suchleiste"
@@ -10606,15 +11543,17 @@ msgid "Single-key shortcuts"
 msgstr "Einzeltasten-Kürzel"
 
 msgid "Press Ctrl+? to list all shortcuts."
-msgstr "»Strg+?« drücken, um alle Tastenkombinationen aufzulisten."
+msgstr "»Strg+?« drücken, um alle Tastenkürzel aufzulisten."
 
 msgid "Gmail keys"
 msgstr "Gmail-Tastenkürzel"
 
 msgid "Swaps the single-key shortcuts for Gmail equivalents."
 msgstr ""
-"Wechsel der Einzeltastenkürzel zu den entsprechenden Gmail-"
-"Tastenkombinationen."
+"Wechsel der Einzeltastenkürzel zu den entsprechenden Gmail-Tastenkürzeln."
+
+msgid "Give an action another single key."
+msgstr "Einer Aktion eine andere einzelne Taste zuweisen."
 
 msgid "Status bar"
 msgstr "Statusleiste"
@@ -10624,6 +11563,13 @@ msgstr "Konsolenmodus"
 
 msgid "Shows a console in the status bar."
 msgstr "Konsole in der Statusleiste anzeigen."
+
+msgid "Check for updates"
+msgstr "Auf Aktualisierungen prüfen"
+
+msgid "Asks the server this copy was installed from, once a day."
+msgstr ""
+"Fragt einmal täglich beim Server nach, von dem diese Kopie installiert wurde."
 
 msgid "For bug reports. Addresses are cut to their domain for privacy."
 msgstr ""
@@ -10688,9 +11634,6 @@ msgstr "Links"
 
 msgid "Open links in"
 msgstr "Links öffnen mit"
-
-msgid "Update"
-msgstr "Aktualisieren"
 
 msgid "Install"
 msgstr "Installieren"
@@ -10841,8 +11784,8 @@ msgid ""
 "Gmail-style single-key shortcuts, notifications with actions, an optional "
 "tray icon and background running"
 msgstr ""
-"Ein-Tasten-Tastenkombinationen im Gmail-Stil, interaktive "
-"Benachrichtigungen, optionales Statusleisten-Symbol und Hintergrundmodus"
+"Ein-Tasten-Kürzel im Gmail-Stil, interaktive Benachrichtigungen, optionales "
+"Statusleisten-Symbol und Hintergrundmodus"
 
 msgid ""
 "GNOME Contacts integration, your choice of language and clock, and passwords "
@@ -10856,6 +11799,72 @@ msgstr "Der gemeinsame Posteingang im hellen Modus."
 
 msgid "Hyprlab"
 msgstr "Hyprlab"
+
+# Kontext prüfen
+#~ msgid "Hover Actions"
+#~ msgstr "Aktionen"
+
+#~ msgid "Show actions on hover"
+#~ msgstr "Aktionen beim Darüberfahren anzeigen"
+
+#~ msgid "Plain Emoji"
+#~ msgstr "Einfarbiges Emoji"
+
+#~ msgid "In one color, like the other icons."
+#~ msgstr "Einfarbig, wie die anderen Symbole."
+
+#~ msgid "This emoji has no plain version."
+#~ msgstr "Dieses Emoji hat keine einfarbige Variante."
+
+#~ msgid "This list"
+#~ msgstr "Diese Liste"
+
+#~ msgid ""
+#~ "Move down or up the list without opening; while reading, open the next or "
+#~ "previous conversation"
+#~ msgstr ""
+#~ "In Liste nach unten/oben wechseln ohne Öffnen; beim Lesen nächste/"
+#~ "vorherige Unterhaltung öffnen"
+
+#~ msgid "Next or previous message in the conversation"
+#~ msgstr "Nächste oder vorherige Nachricht in der Unterhaltung"
+
+#~ msgid "Hylki {new} is available. You have {old}."
+#~ msgstr "Hylki {new} ist verfügbar. Installiert ist {old}."
+
+#~ msgid "Hylki {new} is installed. Restart to use it."
+#~ msgstr "Hylki {new} wurde installiert. Zum Verwenden neu starten."
+
+#, fuzzy
+#~ msgid ""
+#~ "Evolution Data Server keeps it. Its switch under On This Computer in "
+#~ "Settings leaves it out here instead."
+#~ msgstr ""
+#~ "Verwaltet durch den Evolution Data Server; die Anmeldung wird in "
+#~ "»Evolution« geändert."
+
+#~ msgid ""
+#~ "Your key signs what you send and opens what is encrypted to you. Share "
+#~ "its public half with people who write to you."
+#~ msgstr ""
+#~ "Mit dem eigenen Schlüssel werden gesendete Daten signiert und empfangene "
+#~ "Nachrichten entschlüsselt. Der öffentliche Schlüsselteil kann an Kontakte "
+#~ "weitergegeben werden."
+
+#~ msgid ""
+#~ "Keys you encrypt to and check signatures with. Check a fingerprint with "
+#~ "its owner before trusting it."
+#~ msgstr ""
+#~ "Die Schlüssel zum Verschlüsseln und Verifizieren von Signaturen. Der "
+#~ "Fingerabdruck ist zuvor mit der Person abzugleichen."
+
+#~ msgid "Certificates are managed with gpgsm."
+#~ msgstr "Zertifikate werden mit »gpgsm« verwaltet."
+
+#~ msgid "{account}: {count} message"
+#~ msgid_plural "{account}: {count} messages"
+#~ msgstr[0] "{account}: {count} Nachricht"
+#~ msgstr[1] "{account}: {count} Nachrichten"
 
 #, fuzzy
 #~ msgid ""
@@ -10873,10 +11882,6 @@ msgstr "Hyprlab"
 #~ msgstr ""
 #~ "Der Code konnte nicht kopiert werden. Den Code auswählen, um ihn manuell "
 #~ "zu kopieren."
-
-#, fuzzy
-#~ msgid "Prefer plain text"
-#~ msgstr "Nur Text"
 
 #, fuzzy
 #~ msgid "Copy every message to a folder"
@@ -11032,9 +12037,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Preview it as a PDF first"
 #~ msgstr "Vorschau als PDF"
-
-#~ msgid "Print"
-#~ msgstr "Drucken"
 
 #~ msgid "Show or Hide the Sidebar"
 #~ msgstr "Seitenleiste ein- oder ausblenden"
@@ -11395,9 +12397,6 @@ msgstr "Hyprlab"
 #~ msgid "Add sender to Contacts"
 #~ msgstr "Absender zu Kontakten hinzufügen"
 
-#~ msgid "Mark as unread"
-#~ msgstr "Als ungelesen markieren"
-
 #~ msgid "Remove star"
 #~ msgstr "Stern entfernen"
 
@@ -11422,9 +12421,6 @@ msgstr "Hyprlab"
 #~ msgid "Archive this message"
 #~ msgstr "Nachricht archivieren"
 
-#~ msgid "Show remote content"
-#~ msgstr "Externe Inhalte anzeigen"
-
 #~ msgid "Block remote content"
 #~ msgstr "Externe Inhalte blockieren"
 
@@ -11436,9 +12432,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Always visible"
 #~ msgstr "Immer sichtbar"
-
-#~ msgid "Actions palette in the message list"
-#~ msgstr "Aktionspalette in der Nachrichtenliste"
 
 #~ msgid "The ⋯ row under each message."
 #~ msgstr "Die »⋯« Zeile unter jeder Nachricht"
@@ -12948,9 +13941,6 @@ msgstr "Hyprlab"
 
 #~ msgid "Hylki icon"
 #~ msgstr "Hylki-Symbol"
-
-#~ msgid "Envelope, white"
-#~ msgstr "Umschlag, weiß"
 
 #~ msgid "Envelope, black"
 #~ msgstr "Umschlag, schwarz"

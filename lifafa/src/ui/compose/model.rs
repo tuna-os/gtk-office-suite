@@ -127,6 +127,10 @@ pub(crate) struct Compose {
     /// The state the composer itself last put the Encrypt toggle in, until
     /// its `toggled` arrives (as `sign_expected`).
     pub(super) encrypt_expected: Option<bool>,
+    /// Encrypt was turned on by the recipients' keys, not by the user:
+    /// `Some(whether Sign was on before)`. It goes off again when a
+    /// recipient without a key is added.
+    pub(super) auto_encrypt: Option<bool>,
     /// It answers an encrypted message, which Autocrypt's recommendation
     /// counts.
     pub(super) reply_to_encrypted: bool,
@@ -142,6 +146,12 @@ pub(crate) struct Compose {
     /// The keys Hylki found for recipients outside the user's keyring, as
     /// the last passing send check resolved them: (address, fingerprint).
     pub(super) peer_keys: Vec<(String, String)>,
+    /// The OpenPGP key this message is signed with (#759), over the
+    /// account's; the From identity's keys when there are two or more to
+    /// choose from; and the generation that list's answer has to match.
+    pub(super) pgp_key_choice: Option<String>,
+    pub(super) own_keys: Vec<crate::mail::pgp::KeyInfo>,
+    pub(super) pgp_keys_generation: u64,
     /// What this message is written in. Plain text hides the
     /// formatting toolbar and sends no HTML part (#180); Markdown and HTML
     /// are written as source and converted on the way out.

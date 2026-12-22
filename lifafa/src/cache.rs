@@ -22,8 +22,10 @@ mod local_copies;
 mod messages;
 mod offline;
 mod open;
+mod owners;
 mod outbox;
 mod pgp_peers;
+mod reply_times;
 mod schema;
 mod sent_copies;
 mod shell_search;
@@ -52,6 +54,8 @@ use schema::*;
 mod at_rest_tests;
 #[cfg(test)]
 mod gallery_tests;
+#[cfg(test)]
+mod owners_tests;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]

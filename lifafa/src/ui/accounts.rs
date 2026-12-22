@@ -413,6 +413,15 @@ impl Component for AccountsWindow {
             AccountsInput::EditAccountByEmail(email) => {
                 self.on_edit_account_by_email(email, widgets, sender)
             }
+            AccountsInput::EditAccountEncryption(email) => {
+                self.on_edit_account_by_email(email, widgets, sender);
+                // Once the editor is pushed and laid out.
+                let group = widgets.form.openpgp_group.clone();
+                gtk::glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(400),
+                    move || crate::ui::preferences::scroll_to(group.upcast_ref()),
+                );
+            }
             AccountsInput::EditAccount(i) => self.on_edit_account(i, widgets, sender),
             AccountsInput::EmailChanged => self.on_email_changed(widgets),
             AccountsInput::RefreshSmimeStatus => self.refresh_smime_certificate(widgets, &sender),
@@ -429,6 +438,7 @@ impl Component for AccountsWindow {
             }
             AccountsInput::ImportGoa(index) => self.on_import_goa(index, widgets, sender),
             AccountsInput::SetEmoji(text) => self.on_set_emoji(text, widgets),
+            AccountsInput::SetEmojiStyle(one) => self.on_set_emoji_style(one, widgets),
             AccountsInput::ClearGlyph => self.on_clear_glyph(widgets),
             AccountsInput::SetServerSavesSent(on) => self.on_set_server_saves_sent(on, widgets),
             AccountsInput::SetFolderSort { email, sort } => {

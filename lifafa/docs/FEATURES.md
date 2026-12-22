@@ -40,7 +40,9 @@ The full list. The [README](../README.md) carries a shorter one.
   another client sync back automatically (IMAP IDLE plus reconciliation).
 - **Conversation threading** across folders: the count covers the whole
   conversation, and an expanded conversation shows your replies from Sent
-  and its archived messages alongside the folder's own.
+  and its archived messages alongside the folder's own. On one line, its
+  replies form a tree, each under the message it answers, with branches
+  that fold.
 - **Moving mail between accounts:** Move To lists every account's folders,
   and mail dragged onto another account's folder goes there too. Copy To
   stores a copy anywhere and leaves the original.
@@ -153,6 +155,10 @@ The full list. The [README](../README.md) carries a shorter one.
   write it to a calendar or task list of GNOME Online Accounts or
   Evolution. Made from selected text, they take the date and times
   written in it.
+- **Back to where you were:** Alt+← and Alt+→ step through the messages
+  read, each in the list it was read in, Ctrl+Tab switches to the one read
+  before and back, and Recently Read lists the last twelve. See
+  [Going back to a message](DOCUMENTATION.md#going-back-to-a-message).
 - **Folding conversations:** a click on a message's header folds it to its
   sender and first lines, and earlier messages can start folded, so
   a long conversation opens on what is new.
@@ -207,7 +213,11 @@ The full list. The [README](../README.md) carries a shorter one.
   dragged wide.
 - **Swipe actions** on message rows, with an adjustable sensitivity.
 - **Single-key shortcuts:** Gmail-style `j`/`k`, `r`, `a`, `d` and friends,
-  without a modifier. See [Keyboard shortcuts](KEYBOARD_SHORTCUTS.md).
+  without a modifier, each one changeable in Settings. See
+  [Keyboard shortcuts](KEYBOARD_SHORTCUTS.md).
+- **Updates from the app:** the Flatpak, AppImage and RPM and DEB packages
+  say when a newer version is out. The Flatpak and the AppImage install it
+  and restart. See [Updates](DOCUMENTATION.md#updates).
 - **Runs in the background** (optional): closing the window keeps mail
   arriving; Hylki appears under *Background Apps* in the GNOME system menu,
   and can start at login without opening a window.
@@ -229,6 +239,12 @@ The full list. The [README](../README.md) carries a shorter one.
   sentence, moved and stretched by dragging, and repeat by any rule; an
   invitation is answered, and sent, by mail from your own account. See
   [Calendar](DOCUMENTATION.md#calendar).
+- **Tasks:** Google Tasks, Microsoft To Do and CalDAV task lists in a panel
+  beside the mail, grouped by when they are due. Tasks are added in a line,
+  completed with a click, and changed or moved to another list. With a
+  setting on, the calendar's views show them on their days too, where they
+  are completed and dragged to another day like events. See
+  [Tasks](DOCUMENTATION.md#tasks).
 - **CalDAV and CardDAV accounts:** the calendars and address books of
   Nextcloud, iCloud, Fastmail or any CalDAV and CardDAV server, set up in
   Hylki, through Evolution Data Server, listed with the mail accounts in

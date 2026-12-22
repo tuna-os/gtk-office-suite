@@ -528,6 +528,8 @@ impl Component for MessageView {
             } => self.on_folded(account_id, id, folded),
             MessageViewInput::Mapped => self.on_mapped(),
             MessageViewInput::Backgrounded => self.on_backgrounded(),
+            MessageViewInput::SetAside(aside) => self.on_set_aside(aside, &sender),
+            MessageViewInput::ReleaseAside(stay) => self.on_release_aside(stay),
             MessageViewInput::SetChecked {
                 count,
                 conversations,
@@ -538,7 +540,15 @@ impl Component for MessageView {
             }
             MessageViewInput::SetPgpLabels(on) => self.on_set_pgp_labels(on),
             MessageViewInput::SetFitWide(on) => self.on_set_fit_wide(on),
-            MessageViewInput::SetCardAttachments(map) => self.on_set_card_attachments(map),
+            MessageViewInput::SetCardAttachments(map) => self.on_set_card_attachments(map, &sender),
+            MessageViewInput::SetAttachedShown(on) => self.on_set_attached_shown(on, &sender),
+            MessageViewInput::AttachedRead(done) => self.on_attached_read(done),
+            MessageViewInput::AttachedFolded {
+                account_id,
+                id,
+                index,
+                closed,
+            } => self.on_attached_folded((account_id, id), index, closed),
             MessageViewInput::SetCardAttachmentsShown(on) => self.on_set_card_attachments_shown(on),
             MessageViewInput::SetAttachmentDrawer(on) => self.on_set_attachment_drawer(on),
             MessageViewInput::ScrollToAttachments { account_id, id } => {
@@ -549,8 +559,9 @@ impl Component for MessageView {
                 account_id,
                 id,
                 index,
+                inner,
                 action,
-            } => self.on_attachment_action(account_id, id, index, action, &sender),
+            } => self.on_attachment_action(account_id, id, index, inner, action, &sender),
             MessageViewInput::SetBannerShown(show) => {
                 self.show_banner = show;
             }
@@ -584,7 +595,10 @@ impl Component for MessageView {
                 self.on_toggle_sender_style(account_id, id)
             }
             MessageViewInput::ShowPlainText { key, body } => self.on_show_plain_text(key, body),
-            MessageViewInput::ForgetPlainText => self.plain_text.clear(),
+            MessageViewInput::ForgetPlainText => {
+                self.plain_text.clear();
+                self.reread_attached(&sender);
+            }
             MessageViewInput::TogglePlainText(key) => self.on_toggle_plain_text(key, &sender),
             MessageViewInput::SetSenderCheck(check) => {
                 self.sender_check = Some(*check);
@@ -729,6 +743,7 @@ impl Component for MessageView {
                 self.drafts_view = on;
             }
             MessageViewInput::SetTemplateFolders(folders) => self.on_set_template_folders(folders),
+            MessageViewInput::SetOutboxReason(reason) => self.outbox_reason = reason,
             MessageViewInput::TemplateAction {
                 account_id,
                 id,

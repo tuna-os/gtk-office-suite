@@ -44,8 +44,28 @@ impl AppModel {
                 }
             }
 
+            PrefOutput::SetTrashJunkUnread(on) => {
+                if pref!(self.trash_junk_unread = on) {
+                    self.rebuild_sidebar();
+                }
+            }
+
             PrefOutput::SetRailDots(on) => {
                 if pref!(self.rail_dots = on) {
+                    self.rebuild_sidebar();
+                }
+            }
+
+            PrefOutput::SetRefreshBottom(bottom) => {
+                if pref!(self.refresh_bottom = bottom) {
+                    self.compact_sidebar_header(self.docked_rail());
+                    self.show_header_refresh();
+                    self.rebuild_sidebar();
+                }
+            }
+
+            PrefOutput::SetRailHoldLists(on) => {
+                if pref!(self.rail_hold_lists = on) {
                     self.rebuild_sidebar();
                 }
             }

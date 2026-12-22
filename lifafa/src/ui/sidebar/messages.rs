@@ -31,8 +31,14 @@ pub(crate) enum SidebarInput {
         /// How many messages each folder holds, beside its unread chip
         /// (#720).
         message_totals: bool,
+        /// Unread chips on Trash and Junk (Settings → Sidebar).
+        trash_junk_unread: bool,
         /// The New Message button (#750, Settings → Sidebar).
         compose_button: bool,
+        /// Refresh in the account rail's strip, above Settings (#780).
+        refresh_bottom: bool,
+        /// A long press on a strip item lists its folders under it.
+        rail_hold_lists: bool,
         rail_fold: crate::config::RailFold,
         unified_unread: u32,
         /// Filter-rule folders to list inside All Inboxes (already
@@ -48,8 +54,8 @@ pub(crate) enum SidebarInput {
         tags_placement: crate::config::SectionPlacement,
         favorites_placement: crate::config::SectionPlacement,
         contacts_placement: crate::config::SectionPlacement,
-        /// The smart folders (#417) as (id, name).
-        smart_folders: Vec<(String, String)>,
+        /// The smart folders (#417).
+        smart_folders: Vec<super::SmartRow>,
     },
     /// A tag row in a Tags section was chosen.
     TagRowSelected {
@@ -87,6 +93,13 @@ pub(crate) enum SidebarInput {
     CalendarRowSelected,
     /// An item of the account rail was clicked.
     RailPick(RailScope),
+    /// An item of the collapsed account rail was held: open or fold the
+    /// list under it (see `rail_lists`).
+    ToggleRailList(RailScope),
+    /// A folder or an inbox in such a list was picked.
+    RailListPick(Sel),
+    /// An account's Folders row in such a list was picked.
+    ToggleRailCustom(u32),
     /// The Contacts row over the address books was clicked: every contact.
     ContactsRowClicked,
     /// The footer's (or the account rail's) Contacts button was clicked.
@@ -191,10 +204,14 @@ pub(crate) enum SidebarInput {
     SetBusy(bool),
     /// Whether the network is down: the refresh button turns orange (#442).
     SetOffline(bool),
+    /// The header over the sidebar changed height (see `place_strip`).
+    HeaderResized,
     /// How many messages are waiting to be sent; 0 hides the Outbox row.
     SetOutboxCount(u32),
     /// The "Outbox" row was chosen.
     OutboxRowSelected,
+    /// An update is pending: the indicator's tooltip, or None to hide it.
+    SetUpdate(Option<String>),
     /// Update unread badges in place without rebuilding the sidebar.
     SetUnread {
         folders: HashMap<(u32, u32), u32>,
@@ -335,6 +352,9 @@ pub(crate) enum SidebarOutput {
         name: String,
         path: String,
     },
+    /// The pick just reported came from a click or a touch, which put the
+    /// keyboard on the sidebar.
+    PointerPicked,
     /// An account's section was opened or folded, by the user or to show a
     /// folder picked inside it: the state it is now in, not a toggle, since
     /// both sidebars (the pane and the peek) report the same reveal and two

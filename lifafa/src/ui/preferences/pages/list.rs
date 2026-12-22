@@ -1,5 +1,5 @@
 //! Settings → Message List: layout, avatars and tags, search and the
-//! selection bar, swipes, hover actions and the single-line columns.
+//! selection bar, swipes, actions and the single-line columns.
 
 use adw::prelude::*;
 
@@ -25,8 +25,11 @@ pub(in crate::ui::preferences) struct ListPage {
     pub(in crate::ui::preferences) swipe_enabled_row: adw::SwitchRow,
     pub(in crate::ui::preferences) swipe_reversed_row: adw::SwitchRow,
     pub(in crate::ui::preferences) swipe_sensitivity_row: adw::SpinRow,
-    pub(in crate::ui::preferences) hover_actions_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) row_actions_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) actions_on_hover_row: adw::SwitchRow,
+    pub(in crate::ui::preferences) actions_place_row: adw::ComboRow,
     pub(in crate::ui::preferences) hover_editor_box: gtk::Box,
+    pub(in crate::ui::preferences) actions_group: adw::PreferencesGroup,
     pub(in crate::ui::preferences) columns_group: adw::PreferencesGroup,
     pub(in crate::ui::preferences) list_headings_row: adw::SwitchRow,
     pub(in crate::ui::preferences) list_fit_row: adw::SwitchRow,
@@ -35,6 +38,7 @@ pub(in crate::ui::preferences) struct ListPage {
 
 impl ListPage {
     pub(in crate::ui::preferences) fn build(model: &Preferences, sender: &ViewSender) -> Self {
+<<<<<<< ours
         let page = adw::PreferencesPage::default();
         let preferences_group_1 = adw::PreferencesGroup::default();
         preferences_group_1.set_title(&i18n("Message List"));
@@ -242,6 +246,223 @@ impl ListPage {
         let columns_group = adw::PreferencesGroup::default();
         columns_group.set_title(&i18n("Columns"));
         columns_group.set_description(Some(
+=======
+        relm4::view! {
+            page = adw::PreferencesPage {
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("Message List"),
+
+                    #[name = "list_layout_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Layout"),
+                        set_subtitle: &i18n("Automatic uses single lines in wide windows."),
+                        connect_selected_notify[sender] => move |row| {
+                            sender.input(PrefInput::ChangeListLayout(row.selected()));
+                        },
+                    },
+
+                    // The list's width, or its share of the window,
+                    // as the window resizes (#648).
+                    #[name = "list_follows_window_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Resize the list with the window"),
+                        set_subtitle: &i18n("Off, it keeps its width and the reader resizes."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetListFollowsWindow(row.is_active()));
+                        },
+                    },
+
+                    #[name = "preview_lines_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Preview lines"),
+                        set_subtitle: &i18n("Off also stops downloading previews."),
+                        connect_selected_notify[sender] => move |row| {
+                            sender.input(PrefInput::ChangePreviewLines(row.selected()));
+                        },
+                    },
+
+                    #[name = "group_by_date_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Group by date"),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetGroupByDate(row.is_active()));
+                        },
+                    },
+                },
+
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("Avatars and Tags"),
+
+                    #[name = "avatars_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Show sender avatars"),
+                        connect_active_notify[sender] => move |row| {
+                            sender.input(PrefInput::ToggleAvatars(row.is_active()));
+                        },
+                    },
+
+                    // Your own mail (#189): its mailbox's
+                    // face, or the circle any sender gets.
+                    #[name = "own_mailbox_face_row"]
+                    adw::SwitchRow {
+                        // Kept current by update_view.
+                        set_sensitive: model.avatars,
+                        set_title: &i18n("Sent mail uses your account circle"),
+                        set_subtitle: &i18n("The account’s picture or emoji, as in the sidebar."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetOwnMailboxFace(row.is_active()));
+                        },
+                    },
+
+                    #[name = "pills_below_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Tags and labels under the text"),
+                        set_subtitle: &i18n("Gives the subject its full width."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetPillsBelow(row.is_active()));
+                        },
+                    },
+
+                    #[name = "tag_row_tint_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Tint tagged messages"),
+                        set_subtitle: &i18n("In the color of its first tag."),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetTagRowTint(row.is_active()));
+                        },
+                    },
+                },
+
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("Search and Selection"),
+
+                    #[name = "list_search_open_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Keep the search field open"),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetListSearchOpen(row.is_active()));
+                        },
+                    },
+
+                    #[name = "list_search_place_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Search field position"),
+                        connect_selected_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetListSearchBottom(row.selected() == 1));
+                        },
+                    },
+
+                    #[name = "list_search_start_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Search starts in"),
+                        connect_selected_notify[sender] => move |row| {
+                            sender.input(PrefInput::ChangeSearchStart(row.selected()));
+                        },
+                    },
+
+                    #[name = "list_bulk_place_row"]
+                    adw::ComboRow {
+                        set_title: &i18n("Selection bar position"),
+                        connect_selected_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetListBulkBarBottom(row.selected() == 1));
+                        },
+                    },
+                },
+
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("Swipe Actions"),
+
+                    #[name = "swipe_enabled_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Swipe actions"),
+                        set_subtitle: &i18n("Left deletes, right archives. Drag with the mouse or swipe with two fingers."),
+                        connect_active_notify[sender] => move |row| {
+                            sender.input(PrefInput::ToggleSwipeEnabled(row.is_active()));
+                        },
+                    },
+
+                    #[name = "swipe_reversed_row"]
+                    adw::SwitchRow {
+                        // Kept current by update_view.
+                        set_sensitive: model.swipe_enabled,
+                        set_title: &i18n("Reverse swipe directions"),
+                        connect_active_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetSwipeReversed(row.is_active()));
+                        },
+                    },
+
+                    #[name = "swipe_sensitivity_row"]
+                    adw::SpinRow {
+                        // Kept current by update_view.
+                        set_sensitive: model.swipe_enabled,
+                        set_title: &i18n("Trackpad swipe sensitivity"),
+                        set_subtitle: &i18n("Raise it if swipes stop short. Mouse drags are unaffected."),
+                        connect_value_notify[sender] => move |row| {
+                            let _ = sender.output(PrefOutput::SetSwipeSensitivity(row.value()));
+                        },
+                    },
+
+                },
+
+                // The buttons a row shows: a preview row to drop chips on
+                // and a pool, rows of this card added in init.
+                #[name = "actions_group"]
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("Actions"),
+
+                    #[name = "row_actions_row"]
+                    adw::SwitchRow {
+                        set_title: &i18n("Show actions in the message list"),
+                        connect_active_notify[sender] => move |row| {
+                            sender.input(PrefInput::ToggleRowActions(row.is_active()));
+                        },
+                    },
+
+                    #[name = "actions_on_hover_row"]
+                    adw::SwitchRow {
+                        // Kept current by update_view.
+                        set_sensitive: model.row_actions.on,
+                        set_title: &i18n("Only on hover"),
+                        connect_active_notify[sender] => move |row| {
+                            sender.input(PrefInput::ToggleActionsOnHover(row.is_active()));
+                        },
+                    },
+
+                    #[name = "actions_place_row"]
+                    adw::ComboRow {
+                        // Kept current by update_view.
+                        set_sensitive: model.row_actions.on,
+                        set_title: &i18n("Position"),
+                        connect_selected_notify[sender] => move |row| {
+                            sender.input(PrefInput::ChangeActionsPlace(row.selected()));
+                        },
+                    },
+
+                    #[name = "hover_editor_box"]
+                    gtk::Box {
+                        set_orientation: gtk::Orientation::Vertical,
+                        set_spacing: 12,
+                        // Clear of the card above.
+                        set_margin_top: 12,
+                        // Kept current by update_view.
+                        set_sensitive: model.row_actions.on,
+
+                        gtk::Button {
+                            set_label: &i18n("Restore Defaults"),
+                            set_halign: gtk::Align::End,
+                            set_valign: gtk::Align::Center,
+                            connect_clicked => PrefInput::HoverRestore,
+                        },
+                    },
+                },
+
+                // The single-line list's columns (#334): two
+                // drop zones of draggable chips, filled in init.
+                #[name = "columns_group"]
+                add = &adw::PreferencesGroup {
+                    set_title: &i18n("Columns"),
+                    set_description: Some(
+>>>>>>> theirs
                         &i18n("For the single-line layout. Drag columns to reorder them or out to remove them. Due Date shows only for Microsoft 365 mail."),
                     ));
         // Kept current by update_view.
@@ -298,8 +519,11 @@ impl ListPage {
             swipe_enabled_row,
             swipe_reversed_row,
             swipe_sensitivity_row,
-            hover_actions_row,
+            row_actions_row,
+            actions_on_hover_row,
+            actions_place_row,
             hover_editor_box,
+            actions_group,
             columns_group,
             list_headings_row,
             list_fit_row,
@@ -314,7 +538,10 @@ impl ListPage {
         self.swipe_reversed_row.set_sensitive(model.swipe_enabled);
         self.swipe_sensitivity_row
             .set_sensitive(model.swipe_enabled);
-        self.hover_editor_box.set_sensitive(model.hover_actions);
+        self.actions_on_hover_row
+            .set_sensitive(model.row_actions.on);
+        self.actions_place_row.set_sensitive(model.row_actions.on);
+        self.hover_editor_box.set_sensitive(model.row_actions.on);
         self.columns_group.set_sensitive(model.list_single_possible);
     }
 }
