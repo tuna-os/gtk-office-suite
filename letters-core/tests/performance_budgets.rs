@@ -28,47 +28,19 @@ mod support;
 use support::{document, Size, LARGE, MEDIUM, SMALL};
 
 const SAMPLES: usize = 7;
-const ATTEMPTS: usize = 3;
 
-/// Runs up to [`ATTEMPTS`] batches and passes on the first within budget.
-/// Slow code is slow in every batch; a host stall is not, and p95 of so
-/// few samples is the slowest one, so a single stall would fail one batch.
 fn measure<F: FnMut()>(name: &str, budget: Duration, mut operation: F) {
-    for attempt in 1..=ATTEMPTS {
-        let mut samples = Vec::with_capacity(SAMPLES);
-        for _ in 0..SAMPLES {
-            let start = Instant::now();
-            operation();
-            samples.push(start.elapsed());
-        }
-        samples.sort_unstable();
-        let p50 = samples[SAMPLES / 2];
-        let p95 = samples[(SAMPLES * 95).div_ceil(100) - 1];
-        eprintln!("{name}: p50={p50:?} p95={p95:?} budget={budget:?} samples={samples:?}");
-        if p95 <= budget {
-            return;
-        }
-        assert!(attempt < ATTEMPTS, "{name}: p95 {p95:?} is over its {budget:?} budget; samples={samples:?}");
+    let mut samples = Vec::with_capacity(SAMPLES);
+    for _ in 0..SAMPLES {
+        let start = Instant::now();
+        operation();
+        samples.push(start.elapsed());
     }
-}
-
-/// One stall lands in one batch, so the next batch clears the budget.
-#[test]
-fn a_single_stall_does_not_fail_the_budget() {
-    let mut calls = 0;
-    measure("one stall", Duration::from_secs(1), || {
-        calls += 1;
-        if calls == 1 {
-            std::thread::sleep(Duration::from_millis(1_100));
-        }
-    });
-    assert_eq!(calls, 2 * SAMPLES, "the first batch is over budget, the second is within it");
-}
-
-#[test]
-#[should_panic(expected = "is over its 1ms budget")]
-fn an_operation_slow_in_every_batch_fails_the_budget() {
-    measure("always slow", Duration::from_millis(1), || std::thread::sleep(Duration::from_millis(3)));
+    samples.sort_unstable();
+    let p50 = samples[SAMPLES / 2];
+    let p95 = samples[(SAMPLES * 95).div_ceil(100) - 1];
+    eprintln!("{name}: p50={p50:?} p95={p95:?} budget={budget:?} samples={samples:?}");
+    assert!(p95 <= budget, "{name}: p95 {p95:?} is over its {budget:?} budget; samples={samples:?}");
 }
 
 fn budget(size: &Size, small_ms: u64, large_ms: u64) -> Duration {

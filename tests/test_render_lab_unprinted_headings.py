@@ -27,8 +27,8 @@ class UnprintedHeadingsTest(unittest.TestCase):
             cells[20:70, 5] = 0
         if clipped:
             cells[79, 10:35] = 0
-        ref = Image.new("RGB", (220, 300), "white")
-        ref.paste(Image.fromarray(cells), (30, 100))
+        ref = Image.new("RGB", (220, 180), "white")
+        ref.paste(Image.fromarray(cells), (30, 40))
         if moved:
             cells[40:48, 50:85] = 255
             cells[55:63, 50:85] = 0
