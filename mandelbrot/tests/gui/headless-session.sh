@@ -80,12 +80,13 @@ stop_compositor() {
 }
 
 # Re-execute the calling script inside a private D-Bus session bus, once.
-# The path is made absolute because the scripts cd before calling this.
-in_dbus_session() { # "$0" "$@"
+# A script that has changed directory since it started must pass the path it
+# resolved before that: a relative $0 no longer names it.
+in_dbus_session() { # script_path "$@"
     if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
         export MANDELBROT_TEST_IN_DBUS=1
         local script
-        script=$(realpath "$1")
+        script=$(realpath -e "$1") || gui_die "cannot find $1 from $PWD"
         shift
         exec dbus-run-session -- bash "$script" "$@"
     fi

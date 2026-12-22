@@ -24,7 +24,12 @@
 # Host:  as for run-gui-handoff.sh.
 
 set -uo pipefail
-cd "$(dirname "$0")" || exit 2
+# Resolved before the cd: these paths may be relative to the caller's directory.
+SELF=$(realpath -e "$0") || exit 2
+if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
+    BUNDLE=$(realpath -e "${1:?usage: $0 bundle.flatpak}") || exit 2
+fi
+cd "$(dirname "$SELF")" || exit 2
 
 HARNESS_NAME=gui-background-notification
 # shellcheck source=harness-lib.sh
@@ -36,7 +41,6 @@ GROUP_NAME="background group room"
 NOTIFY_TIMEOUT=${NOTIFY_TIMEOUT:-60}
 
 if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
-    BUNDLE=$(realpath "${1:?usage: $0 bundle.flatpak}")
     LOG_DIR=$PWD/logs/gui-background-notification-$(date +%Y%m%d-%H%M%S)
     mkdir -p "$LOG_DIR"
 
@@ -72,7 +76,7 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     export LOG_DIR GUI_USER GUI_MXID BOT_USER BOT_TOKEN GROUP_ROOM DM_ROOM COMPOSE
     trap - EXIT
 fi
-in_dbus_session "$0" "$@"
+in_dbus_session "$SELF" "$@"
 
 # --- inside the private D-Bus session --------------------------------------
 MONITOR_PID=""
@@ -118,6 +122,7 @@ python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 close-window \
     {
         cat "$LOG_DIR/drive-close.log"
         result FAIL close-window "could not close the main window; see drive-close.log"
+        summary
         exit 1
     }
 # settling: give the window time to hide before checking the app survived
@@ -216,11 +221,13 @@ action() {
 }
 open_and_check() { # name room_id room_name message_text
     # The sidebar already lists the room by name, so also wait for the
-    # message text, which only the opened room's timeline shows.
+    # message text, which only the opened room's timeline shows. By substring:
+    # the group message starts with a mention, which the timeline may draw as a
+    # pill, so its label is not exactly the text.
     if action open-room "'$2'" >"$LOG_DIR/open-$1.log" 2>&1 &&
         python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 wait-name "$3" \
             >"$LOG_DIR/drive-open-$1.log" 2>&1 &&
-        python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 wait-name "$4" \
+        python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 wait-name --contains "$4" \
             >>"$LOG_DIR/drive-open-$1.log" 2>&1; then
         result PASS "$1-opens-room" "the window now shows '$3'"
     else

@@ -5,14 +5,19 @@ ownership module directly rather than `framework.base`, which pulls in GTK,
 AT-SPI and imaging dependencies.
 """
 
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
+import types
 import unittest
+from unittest import mock
 
 # Loaded by path: `framework/__init__.py` imports the AT-SPI harness, and
 # the point of keeping ownership in its own module is that this lane needs
@@ -413,7 +418,8 @@ class InjectedSetupFailures(unittest.TestCase):
         self.assertEqual(self._leftovers(), [])
 
 
-GUI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GUI_DIR = os.path.join(ROOT, "tests", "gui")
 
 
 class InstanceEnvironment(unittest.TestCase):
@@ -729,6 +735,209 @@ class MandelbrotHeadlessSession(unittest.TestCase):
         ).stdout
         self.assertEqual(os.path.realpath(manifest), os.path.join(os.path.realpath(mandelbrot), "org.tunaos.mandelbrot.json"))
         self.assertTrue(os.path.isfile(manifest), manifest)
+
+    # Stubs for the commands the e2e scripts call before they enter the private
+    # D-Bus session. Some record their arguments; the session is not entered.
+    STUBS = {
+        "curl": 'echo "$*" >>"$RECORD/curl"; echo "{}"',
+        "docker": "exit 0",
+        "jq": "cat >/dev/null; echo stub",
+        "flatpak": 'echo "$*" >>"$RECORD/flatpak"',
+        "dbus-run-session": 'printf "%s\\n" "$@" >"$RECORD/session"',
+    }
+
+    def _run(self, command, **env):
+        """Run `command` from the top of a copy of the checkout, as a workflow
+        step does; return (the finished process, that directory, the recorded
+        calls by stub)."""
+        temp = os.path.realpath(tempfile.mkdtemp(prefix="gui-e2e-"))
+        self.addCleanup(shutil.rmtree, temp, ignore_errors=True)
+        workspace, stubs, record = (os.path.join(temp, d) for d in ("workspace", "bin", "record"))
+        shutil.copytree(os.path.join(ROOT, "mandelbrot", "tests"), os.path.join(workspace, "mandelbrot", "tests"),
+                        ignore=shutil.ignore_patterns("logs", "synapse_tmp"))
+        shutil.copy(os.path.join(ROOT, "mandelbrot", "org.tunaos.mandelbrot.json"),
+                    os.path.join(workspace, "mandelbrot"))
+        os.mkdir(stubs)
+        os.mkdir(record)
+        for name, body in self.STUBS.items():
+            path = os.path.join(stubs, name)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(f"#!/bin/sh\n{body}\n")
+            os.chmod(path, 0o755)
+        for name in ("Mandelbrot-CI.flatpak", "join_call"):
+            path = os.path.join(workspace, name)
+            open(path, "w", encoding="utf-8").close()
+            os.chmod(path, 0o755)
+        base = {k: v for k, v in os.environ.items() if k not in ("MANIFEST", "MANDELBROT_TEST_IN_DBUS")}
+        run = subprocess.run(
+            ["bash", "-e", "-c", command], cwd=workspace, stdin=subprocess.DEVNULL,
+            env={**base, "PATH": f"{stubs}:{base['PATH']}", "RECORD": record, "TMPDIR": temp, "HOME": temp,
+                 "GITHUB_WORKSPACE": workspace, "COMPOSE": "docker compose", "ENGINE": "docker", **env},
+            capture_output=True, text=True, timeout=60)
+        calls = {}
+        for name in os.listdir(record):
+            with open(os.path.join(record, name), encoding="utf-8") as handle:
+                calls[name] = handle.read().splitlines()
+        return run, workspace, calls
+
+    def _assert_enters_the_session(self, script, command, **env):
+        run, workspace, calls = self._run(command, **env)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(calls["session"][:3], ["--", "bash", os.path.join(workspace, "mandelbrot/tests/e2e", script)])
+        installs = [call for call in calls["flatpak"] if "--bundle" in call]
+        self.assertEqual([call.split()[-1] for call in installs], [os.path.join(workspace, "Mandelbrot-CI.flatpak")])
+
+    def test_the_workflow_command_reaches_the_private_session(self):
+        # The scripts cd to their own directory, so a relative $0 has to be
+        # resolved first (#1966).
+        script = "run-gui-background-notification.sh"
+        with open(os.path.join(ROOT, ".github", "workflows", "mandelbrot.yml"), encoding="utf-8") as handle:
+            commands = re.findall(rf"^\s+run: (.*{re.escape(script)}.*)$", handle.read(), re.M)
+        self.assertEqual(len(commands), 1, commands)
+        self._assert_enters_the_session(script, commands[0])
+
+    def test_every_gui_e2e_script_takes_paths_relative_to_the_caller(self):
+        for script in ("run-gui-background-notification.sh", "run-gui-call.sh", "run-gui-handoff.sh"):
+            with self.subTest(script=script):
+                self._assert_enters_the_session(
+                    script, f"mandelbrot/tests/e2e/{script} Mandelbrot-CI.flatpak", JOIN_CALL_BIN="./join_call")
+
+    def test_a_missing_bundle_stops_the_script_before_the_stack_starts(self):
+        for script in ("run-gui-background-notification.sh", "run-gui-call.sh", "run-gui-handoff.sh"):
+            for argument in ("", "no-such.flatpak"):
+                with self.subTest(script=script, argument=argument):
+                    run, _workspace, calls = self._run(
+                        f"mandelbrot/tests/e2e/{script} {argument}", JOIN_CALL_BIN="./join_call")
+                    self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+                    self.assertEqual(calls, {}, "nothing may start without a bundle")
+
+
+class _Node:
+    """An AT-SPI accessible, as far as mandelbrot/tests/gui/drive_app.py looks."""
+
+    def __init__(self, role, name="", children=(), on_press=None):
+        self.role, self.name, self.children, self.on_press = role, name, list(children), on_press
+        self.showing = True
+
+    def get_name(self):
+        return self.name
+
+    def get_description(self):
+        return ""
+
+    def get_role_name(self):
+        return self.role
+
+    def get_child_count(self):
+        return len(self.children)
+
+    def get_child_at_index(self, index):
+        return self.children[index]
+
+    def get_state_set(self):
+        return types.SimpleNamespace(contains=lambda state: self.showing and state in ("showing", "visible"))
+
+    def get_action_iface(self):
+        if self.on_press is None:
+            return None
+        return types.SimpleNamespace(
+            get_n_actions=lambda: 1, get_name=lambda index: "click", do_action=lambda index: self.on_press())
+
+    def get_component_iface(self):
+        return types.SimpleNamespace(grab_focus=lambda: True)
+
+    @staticmethod
+    def nested(depth, node):
+        for _ in range(depth):
+            node = _Node("panel", children=[node])
+        return node
+
+
+class MandelbrotDriver(unittest.TestCase):
+    """drive_app.py's own decisions, on a made-up accessible tree: this lane
+    has no AT-SPI, so `gi` is a stub."""
+
+    def setUp(self):
+        self.keys = []
+        atspi = types.SimpleNamespace(
+            StateType=types.SimpleNamespace(SHOWING="showing", VISIBLE="visible", CHECKED="checked"),
+            KeySynthType=types.SimpleNamespace(PRESS="press", RELEASE="release"),
+            generate_keyboard_event=lambda *event: self.keys.append(event), init=lambda: None)
+        repository = types.ModuleType("gi.repository")
+        repository.Atspi, repository.GLib = atspi, types.SimpleNamespace(Error=RuntimeError)
+        gi = types.ModuleType("gi")
+        gi.require_version, gi.repository = lambda *_: None, repository
+        spec = importlib.util.spec_from_file_location(
+            "mandelbrot_drive_app", os.path.join(ROOT, "mandelbrot", "tests", "gui", "drive_app.py"))
+        self.drive_app = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": repository}):
+            spec.loader.exec_module(self.drive_app)
+        # No real waiting: the clock advances only when the driver sleeps.
+        self.now = 0.0
+        self.drive_app.time = types.SimpleNamespace(monotonic=lambda: self.now, sleep=self._sleep)
+        self.dumps = tempfile.mkdtemp(prefix="gui-dumps-")
+        self.addCleanup(shutil.rmtree, self.dumps, ignore_errors=True)
+
+    def _sleep(self, seconds):
+        self.now += seconds
+
+    def _drive(self, app, *step):
+        argv = ["drive_app.py", "--dump-dir", self.dumps, "--timeout", "5", *step]
+        with mock.patch.object(self.drive_app, "find_app", lambda timeout: app), \
+                mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+            return self.drive_app.main()
+
+    def test_wait_name_contains_finds_a_message_that_starts_with_a_mention(self):
+        # The timeline shows the whole body, or U+FFFC where a pill replaced the
+        # mention, so the text after the mention is never the whole name (#1966).
+        text = "mention in group 1766"
+        for body in (f"@gui-1:synapse.m.localhost {text}", f"\ufffc {text}"):
+            with self.subTest(body=body):
+                app = _Node("application", "fractal", [_Node("frame", children=[_Node("label", body)])])
+                self.assertEqual(self._drive(app, "wait-name", "--contains", text), 0)
+                with self.assertRaises(SystemExit):
+                    self._drive(app, "wait-name", text)
+
+    def test_wait_name_contains_still_fails_when_the_text_is_not_showing(self):
+        label = _Node("label", "@gui-1:s mention in group 1766")
+        app = _Node("application", "fractal", [_Node("frame", children=[label])])
+        with self.assertRaises(SystemExit):
+            self._drive(app, "wait-name", "--contains", "mention in group 1767")
+        label.showing = False
+        with self.assertRaises(SystemExit):
+            self._drive(app, "wait-name", "--contains", "mention in group 1766")
+
+    def test_the_background_script_looks_for_message_text_by_substring(self):
+        path = os.path.join(ROOT, "mandelbrot", "tests", "e2e", "run-gui-background-notification.sh")
+        with open(path, encoding="utf-8") as handle:
+            waits = re.findall(r'wait-name .*"\$4"', handle.read())
+        self.assertEqual(waits, ['wait-name --contains "$4"'])
+
+    def _window(self, *buttons):
+        frame = _Node("frame", "Mandelbrot", buttons)
+        return _Node("application", "fractal", [frame]), frame
+
+    def test_close_window_finds_the_close_button_of_the_content_header_bar(self):
+        # Its depth in a GTK window built like Mandelbrot's (toast overlay, stacks,
+        # split view, toolbar view, header bar, window controls) is 23.
+        app, frame = self._window(_Node.nested(22, _Node(
+            "button", "Close", on_press=lambda: setattr(frame, "showing", False))))
+        self.assertEqual(self._drive(app, "close-window"), 0)
+        self.assertFalse(frame.showing)
+        self.assertEqual(self.keys, [], "the button hid the window, so no key is needed")
+
+    def test_close_window_goes_on_past_a_close_button_that_is_not_the_windows(self):
+        banner = _Node("button", "Close", on_press=lambda: setattr(banner, "showing", False))
+        app, frame = self._window(banner, _Node.nested(22, _Node(
+            "button", "Close", on_press=lambda: setattr(frame, "showing", False))))
+        self.assertEqual(self._drive(app, "close-window"), 0)
+        self.assertFalse(frame.showing)
+
+    def test_close_window_fails_when_the_window_stays(self):
+        app, _frame = self._window(_Node("button", "Close", on_press=lambda: None))
+        with self.assertRaises(SystemExit):
+            self._drive(app, "close-window")
+        self.assertTrue(self.keys, "Ctrl+W is the fallback")
 
 
 if __name__ == "__main__":

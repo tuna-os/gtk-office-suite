@@ -14,7 +14,8 @@ Steps:
   login       homeserver page -> password login -> session setup
   join-call   press "Join Call" in the room header, then in the prescreen
   wait-name   wait until an accessible with the given name is showing
-  close-window  press the window's own Close button (a dialog's is skipped)
+              (--contains: with the given text anywhere in its name)
+  close-window  press Close buttons until the main window is hidden
 """
 
 import argparse
@@ -196,6 +197,18 @@ def named(*names, roles=None):
     return predicate
 
 
+def name_contains(text):
+    wanted = text.lower()
+
+    def predicate(node):
+        try:
+            return wanted in (node.get_name() or "").lower()
+        except GLib.Error:
+            return False
+
+    return predicate
+
+
 BUTTON = ("push button", "toggle button", "button")
 
 
@@ -319,52 +332,58 @@ def step_leave_call(driver, args):
 
 
 def step_wait_name(driver, args):
-    node = driver.wait_for(args.name, named(args.name), args.timeout)
+    predicate = name_contains(args.name) if args.contains else named(args.name)
+    node = driver.wait_for(args.name, predicate, args.timeout)
     log(f"found {describe(node)}")
+
+
+def window_hidden(driver, timeout=3):
+    """Whether no top-level window is showing, giving it `timeout` to react."""
+    deadline = time.monotonic() + timeout
+    while any(is_showing(frame) for frame in children(driver.app)):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)  # pacing: poll interval
+    return True
 
 
 def step_close_window(driver, args):
     """Close the main window; with run-in-background on it only hides.
 
-    The "Close" button name is unverified against a real accessibility
-    tree, so Ctrl+W (bound to window.close in application.rs) is the
-    dependable path. It is tried when no showing Close button is found.
+    The window's own Close button sits more than 20 levels deep, in the header
+    bar of the content pane, and a banner or a dialog can have one too. So each
+    showing Close button is pressed in turn until the window is gone.
+
+    The button's name is unverified against a real accessibility tree, so
+    Ctrl+W (bound to window.close in application.rs) is tried last. AT-SPI
+    synthesizes keys through X11, so a compositor without X11 may ignore it.
     """
-    # Only the first showing top-level frame is searched, shallowly, so a
-    # dialog's Close button deep in the tree is not preferred.
-    close = named("Close", roles=BUTTON)
-    for frame in children(driver.app):
-        if not is_showing(frame):
-            continue
-        for node, depth in walk(frame):
-            if depth <= 16 and close(node) and is_showing(node) and action_names(node):
-                log("close-window: pressing the Close button")
-                driver.press(node, "window Close")
-                time.sleep(1)  # settling: let the window react before checking it hid
-                if not any(is_showing(f) for f in children(driver.app)):
-                    log("close-window: window hidden via the Close button")
-                    return
-                log("close-window: Close button did not hide the window, trying Ctrl+W")
-                break
-    for frame in children(driver.app):
-        if not is_showing(frame):
-            continue
+    is_close = named("Close", roles=BUTTON)
+    for node in driver.find_all(lambda node: is_close(node) and bool(action_names(node))):
+        if not is_showing(node):
+            continue  # it went away with whatever the previous one closed
+        driver.press(node, "Close")
+        if window_hidden(driver):
+            log("close-window: window hidden via the Close button")
+            return
+        log("close-window: that Close button did not hide the window")
+
+    frame = next((frame for frame in children(driver.app) if is_showing(frame)), None)
+    if frame is not None:
         try:
             frame.get_component_iface().grab_focus()
         except Exception as err:  # focus is best effort; the key may still land
             log(f"close-window: grab_focus failed: {err}")
-        log("close-window: no Close button, sending Ctrl+W")
+        log("close-window: no Close button worked, sending Ctrl+W")
         # Keycodes: 37 = Control_L, 25 = w (X11 layout).
         for code, pressed in ((37, True), (25, True), (25, False), (37, False)):
             kind = Atspi.KeySynthType.PRESS if pressed else Atspi.KeySynthType.RELEASE
             Atspi.generate_keyboard_event(code, None, kind)
-        time.sleep(1)  # settling: let the window react before the caller checks
-        if not any(is_showing(f) for f in children(driver.app)):
+        if window_hidden(driver):
             log("close-window: window hidden via Ctrl+W")
             return
-        break
     driver.dump("missing-window-close")
-    raise SystemExit("could not close the main window (no Close button, Ctrl+W had no effect)")
+    raise SystemExit("could not close the main window (no Close button or Ctrl+W hid it)")
 
 
 def main():
@@ -388,6 +407,11 @@ def main():
     sub.add_parser("leave-call")
     wait_name = sub.add_parser("wait-name")
     wait_name.add_argument("name")
+    wait_name.add_argument(
+        "--contains",
+        action="store_true",
+        help="match the text anywhere in the accessible name, not the whole name",
+    )
     sub.add_parser("close-window")
     sub.add_parser("dump")
     args = parser.parse_args()
