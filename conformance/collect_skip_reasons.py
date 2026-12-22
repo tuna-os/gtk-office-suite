@@ -40,6 +40,10 @@ Runtime skips (pytest's `skipTest`, nextest's `<skipped>`) *are* in JUnit
 with their message, so `--junit` folds those into the same report rather
 than leaving two half-reports to reconcile.
 
+The last line of stdout names the tests that failed in those same JUnit
+files. The cluster check shows only the end of the log, and this script runs
+near it. That line reports; it never changes the exit status.
+
 Usage:
   cargo nextest list --workspace --run-ignored all --message-format json > list.json
   python3 conformance/collect_skip_reasons.py --nextest-list list.json \\
@@ -66,6 +70,12 @@ IGNORE_ATTR = re.compile(
 # visibility modifiers appear in test functions elsewhere in the tree, so
 # they are accepted rather than silently skipped over.
 FN_DECL = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(?P<name>\w+)")
+
+# A terminal colour or cursor sequence, which is noise in a one-line summary.
+ANSI_CODE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+# Limits for the failure line: one message, and the whole line.
+MESSAGE_LIMIT = 160
+LINE_LIMIT = 700
 
 
 class ScanError(Exception):
@@ -239,6 +249,41 @@ def junit_skips(text: str) -> list:
     return out
 
 
+def first_line(text: str) -> str:
+    """The first line of `text` with something on it, without ANSI codes."""
+    for line in ANSI_CODE.sub("", text).splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def junit_failures(text: str) -> list:
+    """Every failed test in a JUnit report, as (id, first line of its message)."""
+    out = []
+    for case in ET.fromstring(text).iter("testcase"):
+        for child in case:
+            if child.tag.lower() not in ("failure", "error"):
+                continue
+            binary = case.get("classname") or ""
+            name = case.get("name") or "?"
+            out.append((f"{binary}::{name}" if binary else name,
+                        first_line(child.get("message") or "") or first_line(child.text or "")))
+            break
+    return out
+
+
+def failure_line(junits: list, failures: list) -> str:
+    """One short line that says which tests failed, or where to look instead."""
+    if not junits:
+        return "no JUnit report: the run stopped before the tests finished"
+    if not failures:
+        return ("no failed test in the JUnit report; if the lane failed, "
+                "look at clippy, doctests, the collab lane or the ledger")
+    named = "; ".join(f"{test} - {message[:MESSAGE_LIMIT]}" if message else test
+                      for test, message in failures)
+    return f"FAILED TESTS ({len(failures)}): {named}"[:LINE_LIMIT]
+
+
 def collect(listing: dict, roots: list, junits: list) -> tuple:
     """Build the skip report and the list of problems with it.
 
@@ -365,6 +410,12 @@ def main(argv=None) -> int:
             json.dump(report, handle, indent=2, sort_keys=True)
             handle.write("\n")
         print(f"report written to {args.out}")
+
+    failures = []
+    for path in args.junit:
+        with open(path, encoding="utf-8") as handle:
+            failures += junit_failures(handle.read())
+    print(failure_line(args.junit, failures))
 
     if errors:
         print(f"\n{len(errors)} unexplained skip(s):", file=sys.stderr)

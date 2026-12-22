@@ -256,8 +256,6 @@ spec:
 
                 # `set -e` does not apply inside a subshell whose status is
                 # tested (`( ... ) || rc=$?`), so take the status afterwards.
-                # tee keeps the output for the failure summary at the end, and
-                # PIPESTATUS is the subshell's own status, not tee's.
                 set +e
                 (
                   set -euxo pipefail
@@ -277,8 +275,8 @@ spec:
                     --lanes conformance/lanes.json --lane test \
                     --collected rust-inventory.json --results rust-results.json \
                     --candidate "$GITHUB_SHA" --release-critical
-                ) 2>&1 | tee /tmp/lanes.log
-                rc=${PIPESTATUS[0]}
+                )
+                rc=$?
 
                 # Collect skip reasons: runs whether or not the above passed.
                 (
@@ -294,37 +292,8 @@ spec:
                     echo "tests below come from the listing and are still checked."
                   fi
                   python3 conformance/collect_skip_reasons.py "${args[@]}"
-                ) 2>&1 | tee /tmp/skips.log
-                skip_rc=${PIPESTATUS[0]}
+                )
+                skip_rc=$?
 
                 "$RUSTC_WRAPPER" --show-stats || true
-
-                # The forge shows only the end of this log, so name the failure
-                # there. This only reports: the last line below decides the result.
-                if [ "$rc" -ne 0 ] || [ "$skip_rc" -ne 0 ]; then
-                  echo "==> FAILED: test lanes exited $rc, skip report exited $skip_rc"
-                  strip='s/\x1b\[[0-9;]*[A-Za-z]//g'
-                  if [ "$rc" -ne 0 ]; then
-                    sed "$strip" /tmp/lanes.log > /tmp/lanes.txt || true
-                    # The command that failed: the last one xtrace printed.
-                    { grep -E '^\++ ' /tmp/lanes.txt || true; } | tail -n 1 | cut -c1-300 || true
-                    # Failing tests, error lines with the line after them (where),
-                    # panics with the two after them (why), and the ledger's
-                    # errors, each once.
-                    awk '
-                      /panicked at/ { n = 3 }
-                      /^error/ && n < 2 { n = 2 }
-                      /^ *(TRY [0-9]+ )?(LEAK-)?(FAIL|TIMEOUT|ABORT|SIG[A-Z0-9 ]+)[^a-z]*\[/ && !n { n = 1 }
-                      /^test .* FAILED$/ && !n { n = 1 }
-                      /LEDGER VALIDATION FAILED/ { ledger = 1; n = 1 }
-                      ledger && /^  - / && !n { n = 1 }
-                      n > 0 { n--; if (NF && !seen[$0]++) print }
-                    ' /tmp/lanes.txt > /tmp/failures.txt || true
-                    [ -s /tmp/failures.txt ] || tail -n 15 /tmp/lanes.txt > /tmp/failures.txt || true
-                    head -n 18 /tmp/failures.txt | cut -c1-300 || true
-                  fi
-                  if [ "$skip_rc" -ne 0 ]; then
-                    tail -n 5 /tmp/skips.log | sed "$strip" | cut -c1-300 || true
-                  fi
-                fi
                 [ "$rc" -eq 0 ] && [ "$skip_rc" -eq 0 ]
