@@ -1,0 +1,1 @@
+- Lifafa: an event with a link to a Matrix room has a Join Meeting button that shows the room's call screen in Mandelbrot. It joins nothing before you press Join there (#3283).

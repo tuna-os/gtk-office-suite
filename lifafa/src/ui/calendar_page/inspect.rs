@@ -7,6 +7,7 @@ use adw::prelude::*;
 use super::ctx::{long_day, Anchor, Shared};
 use crate::calendar::model::{Comp, Occ};
 use crate::calendar::store::CalInfo;
+use crate::desktop::mandelbrot;
 use crate::i18n::{i18n, i18n_f};
 
 /// What the popover's buttons ask for.
@@ -97,6 +98,13 @@ pub(crate) fn show(
         join.connect_clicked(move |b| {
             let launcher = gtk::UriLauncher::new(&link);
             let window = b.root().and_downcast::<gtk::Window>();
+            if mandelbrot::is_room_link(&link) {
+                let parent = window.clone();
+                mandelbrot::start_call(&link, window.as_ref(), move || {
+                    launcher.launch(parent.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
+                });
+                return;
+            }
             launcher.launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
         });
         bx.append(&join);
@@ -337,7 +345,8 @@ fn people(c: &Comp, me: &[String]) -> gtk::Box {
 }
 
 /// The address of an online meeting: the event's URL, or the first link
-/// to a meeting service in its location or notes.
+/// to a meeting service in its location or notes. A Matrix room counts when
+/// there is no other, since a room is also linked just to chat in.
 pub(crate) fn meeting_link(c: &Comp) -> Option<String> {
     const HOSTS: [&str; 10] = [
         "zoom.us/",
@@ -353,7 +362,8 @@ pub(crate) fn meeting_link(c: &Comp) -> Option<String> {
     ];
     let links = |text: &str| -> Vec<String> {
         text.split(|ch: char| ch.is_whitespace() || ch == '<' || ch == '>' || ch == '"')
-            .filter(|w| w.starts_with("https://"))
+            .map(|w| w.trim_start_matches('('))
+            .filter(|w| w.starts_with("https://") || w.starts_with("matrix:"))
             .map(|w| w.trim_end_matches(['.', ',', ')', ';']).to_string())
             .collect()
     };
@@ -368,10 +378,15 @@ pub(crate) fn meeting_link(c: &Comp) -> Option<String> {
             return Some(v);
         }
     }
-    [c.location.as_str(), c.description.as_str()]
+    let written: Vec<String> = [c.url.as_str(), c.location.as_str(), c.description.as_str()]
         .iter()
         .flat_map(|t| links(t))
+        .collect();
+    written
+        .iter()
         .find(|l| is_meeting(l))
+        .or_else(|| written.iter().find(|l| mandelbrot::is_room_link(l)))
+        .cloned()
 }
 
 #[cfg(test)]
@@ -397,5 +412,21 @@ mod tests {
             Some("https://meet.google.com/abc-defg-hij")
         );
         assert_eq!(meeting_link(&comp("DESCRIPTION:see https://example.org\n")), None);
+        for (extra, link) in [
+            ("URL:matrix:r/standup:example.org\n", "matrix:r/standup:example.org"),
+            ("LOCATION:https://matrix.to/#/#standup:example.org\n", "https://matrix.to/#/#standup:example.org"),
+            (
+                "DESCRIPTION:Join (https://matrix.to/#/!abc:example.org?via=example.org).\n",
+                "https://matrix.to/#/!abc:example.org?via=example.org",
+            ),
+            // A meeting service comes first, the room may only be for the chat.
+            (
+                "LOCATION:https://matrix.to/#/#standup:example.org\nDESCRIPTION:https://meet.jit.si/standup\n",
+                "https://meet.jit.si/standup",
+            ),
+        ] {
+            assert_eq!(meeting_link(&comp(extra)).as_deref(), Some(link), "{extra}");
+        }
+        assert_eq!(meeting_link(&comp("DESCRIPTION:ask https://matrix.to/#/@ana:example.org\n")), None);
     }
 }
