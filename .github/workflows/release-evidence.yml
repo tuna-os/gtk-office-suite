@@ -36,10 +36,11 @@ jobs:
 
   # Every app in four states, light/dark/high contrast, scales 1 and 2.
   visual:
-    uses: $/.github/workflows/visual-matrix.yml
+    # the nested image job pulls the GHCR image read-only
     permissions:
       contents: read
-      packages: write   # the matrix's container image, as when it runs nightly
+      packages: read
+    uses: $/.github/workflows/visual-matrix.yml
 
   # The independent readers, the scorecard drawn from them and the
   # performance budgets, at the revision.

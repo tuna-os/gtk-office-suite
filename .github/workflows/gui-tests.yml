@@ -6,8 +6,11 @@ on:
     - cron: '0 6 * * 1'   # weekly, Monday 6am UTC (also runs vlm-audit)
   push:
     branches: [main]
+  # ready_for_review on top of the default types: a draft runs no journey
+  # (the scope step below), so marking it ready has to start the run that does.
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 # Only pull requests cancel a superseded run; main, the schedule and a
@@ -66,11 +69,19 @@ jobs:
       # one) passes here in seconds instead of building three apps and
       # installing the GUI stack (scripts/ci_scope.py). Decided per step,
       # never by a job-level `if:`, so `smoke` reports on every pull request.
+      # A draft runs no journey unless it carries the `full-ci` label, as
+      # ci.yml's Flatpak builds and the render labs (#2903) do.
       - name: Does the change reach the apps?
         id: scope
+        env:
+          DRAFT: ${{ github.event.pull_request.draft }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             python3 scripts/ci_scope.py --all | tee -a "$GITHUB_OUTPUT"
+          elif [ "$DRAFT" = true ] && [ "$FULL_CI" != true ]; then
+            python3 scripts/ci_scope.py --draft | tee -a "$GITHUB_OUTPUT"
+            echo "A draft pull request runs no journey; mark it ready for review, or add the \`full-ci\` label and push, to run them (scripts/ci_scope.py)." >> "$GITHUB_STEP_SUMMARY"
           else
             git rev-parse --verify -q HEAD^2 >/dev/null || {
               echo "::error::expected the pull request's merge commit at HEAD; cannot tell what it changes"

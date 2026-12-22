@@ -67,6 +67,16 @@ mod imp {
             self.parent_constructed();
             self.caret_on.set(true);
             self.zoom.set(100.0);
+            let sm = libadwaita::StyleManager::default();
+            let weak = self.obj().downgrade();
+            for prop in ["dark", "accent-color", "high-contrast"] {
+                let weak = weak.clone();
+                sm.connect_notify_local(Some(prop), move |_, _| {
+                    if let Some(o) = weak.upgrade() {
+                        o.queue_draw();
+                    }
+                });
+            }
         }
 
         /// `laid-out`: the pages changed (a new or updated layout).
@@ -221,7 +231,8 @@ mod imp {
                 let marks = if chrome { typeset.comment_marks() } else { Vec::new() };
                 draw_comment_tints(&cr, &marks, index);
                 if chrome {
-                    cr.set_source_rgba(0.21, 0.52, 0.89, 0.30);
+                    let (ar, ag, ab) = suite_common::accent_rgb(&*obj);
+                    cr.set_source_rgba(ar, ag, ab, 0.30);
                     for (page, x, top, w, h) in &selection {
                         if *page == index {
                             cr.rectangle(*x, *top, *w, *h);

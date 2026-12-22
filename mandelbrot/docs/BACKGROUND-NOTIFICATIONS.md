@@ -3,7 +3,8 @@
 Design note for #1966 (part of #1962; feeds B4/B5 in
 `docs/INTEGRATION-PLAN.md`). It records the "check first" comparison, what
 `NotificationClient` gives us, the E2EE limits, and what a UnifiedPush wake-up
-path needs. Nothing here is built yet.
+path needs. Steps 1–3 below are implemented; UnifiedPush registration (step 4)
+remains behind its own issue.
 
 ## Today
 
@@ -123,14 +124,35 @@ decisions below are made.
    gateway (it learns that a push happened and when, not content), and
    whether the app ships a default or asks. This changes `PRIVACY.md`.
 
-## Done-when for the build, in order
+## Status and manual verification
 
-1. Refactor `show_push` into resolve + draw (unit-test the draw input).
-2. Add the Background portal switch (B5).
-3. Resolve through `NotificationClient` for an event id handed in by the
-   push path, with the dedup rule above.
-4. UnifiedPush registration, behind its own issue.
+1. Done: `show_push` is split into `resolve_push_notification` (unit-tested) and
+   `present_resolved_notification`.
+2. Done: **Account Settings → Notifications → Run in Background** calls the
+   Background portal (`ashpd::desktop::background::Background::request()` with
+   `--gapplication-service`), stores the result in `run-in-background`, hides
+   on window close, and holds the `Application`.
+3. Done: `Notifications::show_push_for_event` (wired via `app.push-notification`)
+   resolves `(room_id, event_id)` through `NotificationClient` with
+   `NotificationProcessSetup::SingleProcess { sync_service }` and the
+   event-ID deduplication rule above. E2EE limits are documented in `PRIVACY.md`.
+4. Future issue: UnifiedPush registration and gateway privacy defaults.
 
-Steps 2 to 4 need a live homeserver and desktop session to verify; "a message
-sent to a closed Mandelbrot raises one notification and opens the right room"
-is a manual check until a harness exists.
+Step 2 and the sync-driven notification path (which shares the
+resolve/dedup rule with step 3, but does not call `app.push-notification`) are checked end to end by
+`tests/e2e/run-gui-background-notification.sh`. It runs the Flatpak bundle
+headlessly against the local synapse stack, sets `run-in-background` directly
+(there is no portal UI to answer), closes the window, then has a bot send a DM
+message and a group @mention. It asserts that each raises exactly one
+notification containing the text (watched with `dbus-monitor` on the portal's
+`AddNotification` and `org.freedesktop.Notifications.Notify`), and that opening
+the room shows it:
+
+```sh
+cd tests/e2e
+./run-gui-background-notification.sh path/to/Mandelbrot.flatpak
+```
+
+It needs the host packages listed in `tests/gui/headless-session.sh` and is not
+a required CI job. An encrypted room is not covered (the bot has no crypto
+stack); see the E2EE limits in `PRIVACY.md`.
