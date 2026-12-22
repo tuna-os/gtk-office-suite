@@ -168,7 +168,7 @@ class InvertDarkFillTest(unittest.TestCase):
                 return "actions"
             return ""
 
-        with mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr):
+        with mock.patch.multiple(compare_ocr, ocr_crop_text=fake_ocr, ocr_line_text=fake_ocr):
             res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
         self.assertEqual(res, "actions")
 
@@ -200,7 +200,10 @@ class InvertDarkFillTest(unittest.TestCase):
         ref[8:18, 12:60] = 255
         ours = np.full((30, 80), 255, dtype=np.uint8)
 
-        with mock.patch.object(compare_ocr, "ocr_crop_text", return_value=""):
+        def no_text(_grey):
+            return ""
+
+        with mock.patch.multiple(compare_ocr, ocr_crop_text=no_text, ocr_line_text=no_text):
             res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
         self.assertIsNone(res)
 
