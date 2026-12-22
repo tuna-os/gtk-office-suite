@@ -507,6 +507,10 @@
     "B": "green",
     "C": "green"
   },
+  "tables/column-strips": {
+    "A": "amber",
+    "B": "amber"
+  },
   "tables/conditional": {
     "A": "green",
     "B": "green",
@@ -561,6 +565,10 @@
     "B": "green",
     "C": "green"
   },
+  "tables/narrow-text-columns": {
+    "A": "green",
+    "B": "green"
+  },
   "tables/number-formats": {
     "A": "green",
     "B": "green",
@@ -614,6 +622,10 @@
     "A": "green",
     "B": "green",
     "C": "red"
+  },
+  "tables/row-height-without-custom-height": {
+    "A": "green",
+    "B": "green"
   },
   "tables/row-pitch-optimal": {
     "A": "green",
@@ -683,18 +695,14 @@
     "B": "green",
     "C": "amber"
   },
-  "tables/row-height-without-custom-height": {
-    "A": "green",
-    "B": "green"
-  },
   "tables/worksheet-image": {
     "A": "green",
     "B": "green",
     "C": "green"
   },
   "tables/wrap-merged": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/wrap-text": {
