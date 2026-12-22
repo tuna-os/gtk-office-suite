@@ -6,12 +6,15 @@ These tests drive the ratchet directly with synthetic verdict cards, so
 they run anywhere (no images, no OCR, no LibreOffice).
 """
 
+import contextlib
+import io
 import json
 import os
 import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools", "render-lab"))
 
@@ -178,6 +181,58 @@ class ScreenRatchetTest(unittest.TestCase):
             {"letters/toc": {"A": "green"}, "decks/autofit": {"A": "green"}},
         )
         self.assertEqual(summary["regressed"], [])
+
+
+class RatchetAnnotationTest(unittest.TestCase):
+    """Under Actions the screenshot ratchet also reports as annotations.
+
+    Its verdicts were only in the middle of the job log, which not every
+    reader of a failed check can open (#1401). GitHub caps annotations per
+    step, so each kind is one annotation listing all its entries."""
+
+    def run_ratchet(self, actions, feature="autofit"):
+        import compare_report  # the standard library is all it needs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            baseline = os.path.join(tmp, "baseline.json")
+            write_json(baseline, {"letters/toc": {"A": "green", "B": "green"}})
+            manifest = [fx("letters", "toc"), fx("decks", feature)]
+            measured = {
+                "letters/toc": {"A": {"verdict": "amber"}, "B": {"verdict": "red"}},
+                f"decks/{feature}": {"A": {"verdict": "green"}},
+            }
+            args = types.SimpleNamespace(baseline=baseline, update_baseline=False, out=tmp)
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": actions}):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as cm:
+                        compare_report.ratchet(args, manifest, measured, {})
+        self.assertEqual(cm.exception.code, 1)
+        return out.getvalue(), err.getvalue()
+
+    def test_each_kind_is_one_escaped_annotation(self):
+        out, _ = self.run_ratchet("true", feature="50%\r\nwide")
+        self.assertEqual(
+            out.splitlines(),
+            [
+                "::error title=RATCHET FAILED (baseline.json)::"
+                "letters/toc A: green -> amber%0Aletters/toc B: green -> red",
+                "::warning title=RATCHET STALE (baseline.json)::decks/50%25%0D%0Awide A: missing -> green",
+            ],
+        )
+
+    def test_a_very_long_list_is_cut_with_a_note(self):
+        out, _ = self.run_ratchet("true", feature="x" * 70000)
+        stale = out.splitlines()[1]
+        self.assertLess(len(stale), 61000)
+        self.assertTrue(stale.endswith("%0A(cut; the job log has the full list)"), stale[-80:])
+
+    def test_outside_actions_only_stderr_reports(self):
+        out, err = self.run_ratchet("")
+        self.assertEqual(out, "")
+        self.assertEqual(err, self.run_ratchet("true")[1])
+        self.assertIn("RATCHET FAILED: rendering got worse:\n  letters/toc A: green -> amber", err)
+        self.assertIn("RATCHET STALE: improved or new fixtures", err)
 
 
 try:

@@ -8,6 +8,7 @@ import sys
 TIERS = ("A", "B", "X", "C")
 VERDICT_RANK = {"missing": 0, "red": 1, "amber": 2, "green": 3}
 TIER_AGREE = 3.0  # grey levels; measured 0.0-0.3 when the tiers agree
+ANNOTATION_MAX = 60000  # characters of a ratchet annotation, before escaping
 
 
 # ── report ────────────────────────────────────────────────────────────────
@@ -139,6 +140,19 @@ document.querySelectorAll('.fx').forEach(s=>{{s.style.display=(f==='all'||s.data
     return totals
 
 
+def annotate(level, title, rows):
+    """Under Actions, report ratchet rows as one check-run annotation, which
+    can be read without the job log. One for all rows: GitHub caps
+    annotations per step."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    text = "\n".join(f"{r['fixture']} {r['tier']}: {r['from']} -> {r['to']}" for r in rows)
+    if len(text) > ANNOTATION_MAX:
+        text = text[:ANNOTATION_MAX] + "\n(cut; the job log has the full list)"
+    text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::{level} title={title}::{text}", flush=True)
+
+
 def ratchet(args, manifest, card, agreement, printed=None):
     printed = printed or {}
     """Compare verdicts with the committed baseline, write the machine-
@@ -265,11 +279,13 @@ def ratchet(args, manifest, card, agreement, printed=None):
             + "\n  ".join(f"{r['fixture']} {r['tier']}: {r['from']} -> {r['to']}" for r in regressed),
             file=sys.stderr,
         )
+        annotate("error", f"RATCHET FAILED ({os.path.basename(args.baseline)})", regressed)
     if improved:
         print(
             f"RATCHET STALE: improved or new fixtures are not in the baseline; lock them in with\n  tools/render-lab/run.sh --update-baseline\nand commit tools/render-lab/{os.path.basename(args.baseline)}:\n  "
             + "\n  ".join(f"{r['fixture']} {r['tier']}: {r['from']} -> {r['to']}" for r in improved),
             file=sys.stderr,
         )
+        annotate("warning", f"RATCHET STALE ({os.path.basename(args.baseline)})", improved)
     if regressed or improved:
         sys.exit(1)
