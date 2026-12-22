@@ -1,3 +1,6 @@
+# `scripts.setup` below is still behind this switch in nextest.
+experimental = ["setup-scripts"]
+
 # One X connection at a time from the Letters binary's tests.
 #
 # Every GTK widget test in this workspace lives in the `letters` binary,
@@ -60,6 +63,22 @@ threads-required = "num-cpus"
 [[profile.ci.overrides]]
 filter = 'binary(=performance_budgets) | test(=sidebar::tests::a_300_slide_strip_renders_thumbnails_only_in_view_and_the_canvas_one_slide) | test(=live::tests::a_keystroke_on_200_paragraphs_relays_out_within_budget)'
 threads-required = "num-cpus"
+
+# Having the CPUs to itself does not give a test the disk to itself. A save
+# syncs its file and directory before it returns, which is the likeliest
+# reason a 5-slide ODP save, 12 ms on a quiet machine, took up to 1.8 s on a
+# cluster node against a 1 s budget (#3234). So the budget binaries get a
+# TMPDIR in memory where there is one.
+[scripts.setup.budget-tmpdir]
+command = ["bash", "scripts/budget-tmpdir.sh"]
+
+[[profile.default.scripts]]
+filter = 'binary(=performance_budgets)'
+setup = 'budget-tmpdir'
+
+[[profile.ci.scripts]]
+filter = 'binary(=performance_budgets)'
+setup = 'budget-tmpdir'
 
 # The tests of the `collab` feature (RFC-0005 PR 1). The workspace run above
 # never compiles that feature, which is off in every product build, so these
