@@ -189,11 +189,6 @@ spec:
                 # what its limit gives it.
                 - {name: CARGO_BUILD_JOBS, value: "8"}
                 - {name: NEXTEST_TEST_THREADS, value: "8"}
-                # Headroom for the elapsed-time budgets on a shared node: the
-                # tests .config/nextest.toml runs alone (threads-required)
-                # still share the node's cores and disk with other pods.
-                # Local runs stay strict.
-                - {name: PERF_BUDGET_SCALE, value: "3"}
                 - {name: GITHUB_SHA, value: $(params.revision)}
               script: |
                 #!/usr/bin/env bash
@@ -301,6 +296,9 @@ spec:
                     echo "runtime skips are absent from this report. Ignored"
                     echo "tests below come from the listing and are still checked."
                   fi
+                  if [ -f target/nextest/collab/junit.xml ]; then
+                    args+=(--junit target/nextest/collab/junit.xml)
+                  fi
                   python3 conformance/collect_skip_reasons.py "${args[@]}"
                 )
                 skip_rc=$?
@@ -308,16 +306,7 @@ spec:
                 "$RUSTC_WRAPPER" --show-stats || true
 
                 # Last, because the check on the pull request shows only the
-                # log's tail: which command failed, and which tests (#3216).
-                if [ "$rc" -ne 0 ]; then
-                  echo "FAILED (exit $rc): $(cat "$failed_step")"
-                  python3 - target/nextest/{ci,collab}/junit.xml <<'PY'
-                import os, sys, xml.etree.ElementTree as ET
-                for path in filter(os.path.exists, sys.argv[1:]):
-                    for case in ET.parse(path).iter("testcase"):
-                        for bad in case.findall("failure") + case.findall("error"):
-                            print("FAILED TEST:", case.get("classname"), case.get("name"), "-", (bad.get("message") or "")[:300])
-                PY
-                fi
+                # log's tail (#3216). The skip report above names the tests.
+                [ "$rc" -eq 0 ] || echo "FAILED (exit $rc): $(cat "$failed_step")"
                 [ "$skip_rc" -eq 0 ] || echo "FAILED: the skip-reason report"
                 [ "$rc" -eq 0 ] && [ "$skip_rc" -eq 0 ]

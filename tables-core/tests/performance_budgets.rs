@@ -8,8 +8,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-mod support;
-
+use suite_common_core::perf_budget::scaled;
 use tables_core::engine::TablesEngine;
 use tables_core::io::{load_workbook, save_sheets_to_xlsx_bytes};
 use tables_core::sheet::{FilterColumn, FilterDef, col_x, hit_row_divider, row_y, visible_cols, visible_rows, SheetModel, ROW_HEADER_WIDTH};
@@ -22,7 +21,7 @@ fn p95<F>(name: &str, mut operation: F) -> Duration
 where
     F: FnMut(),
 {
-    let budget = support::scaled(P95_BUDGET);
+    let budget = scaled(P95_BUDGET);
     let mut samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let start = Instant::now();
@@ -200,7 +199,7 @@ fn a_frame_at_the_bottom_of_a_tall_sheet_stays_within_budget() {
         assert_eq!(divider, Some(r));
         black_box((rows, cols));
     });
-    assert!(frame <= support::scaled(Duration::from_millis(300)), "a frame's geometry took {frame:?}");
+    assert!(frame <= scaled(Duration::from_millis(300)), "a frame's geometry took {frame:?}");
 }
 
 /// Prefix sums (#1282): placing the visible rows costs the same at the
@@ -239,10 +238,10 @@ fn a_frame_costs_the_same_at_the_top_and_the_bottom_of_a_million_rows() {
     eprintln!("million-row frame: top p50={top_p50:?} p95={top_p95:?}, bottom p50={bottom_p50:?} p95={bottom_p95:?}");
     // Within noise: the bottom may not cost more than a small multiple of
     // the top plus a fixed allowance. A walk over the rows is ~1000x.
-    let allowance = support::scaled(Duration::from_micros(500));
+    let allowance = scaled(Duration::from_micros(500));
     assert!(bottom_p50 <= top_p50 * 4 + allowance, "bottom p50 {bottom_p50:?} vs top {top_p50:?}");
     assert!(bottom_p95 <= top_p95 * 4 + allowance, "bottom p95 {bottom_p95:?} vs top {top_p95:?}");
-    assert!(bottom_p95 <= support::scaled(Duration::from_millis(5)), "a frame's geometry took {bottom_p95:?}");
+    assert!(bottom_p95 <= scaled(Duration::from_millis(5)), "a frame's geometry took {bottom_p95:?}");
 }
 
 /// #1994: a filtered 50 000-row sheet. Every committed edit re-derives the
@@ -272,17 +271,6 @@ fn a_filter_over_fifty_thousand_rows_stays_within_budget() {
     let distinct = p95("list a 50k-row column's distinct values", || {
         black_box(def.distinct_values(&sheet, 22));
     });
-    assert!(distinct <= support::scaled(Duration::from_millis(500)), "distinct values took {distinct:?}");
+    assert!(distinct <= scaled(Duration::from_millis(500)), "distinct values took {distinct:?}");
     assert_eq!(def.distinct_values(&sheet, 22).len(), 40_000);
-}
-
-#[test]
-fn the_budget_scale_only_ever_loosens_budgets() {
-    assert_eq!(support::parse_scale(None), 1.0);
-    assert_eq!(support::parse_scale(Some("")), 1.0);
-    assert_eq!(support::parse_scale(Some("fast")), 1.0);
-    assert_eq!(support::parse_scale(Some("0.1")), 1.0);
-    assert_eq!(support::parse_scale(Some("NaN")), 1.0);
-    assert_eq!(support::parse_scale(Some("inf")), 1.0);
-    assert_eq!(support::parse_scale(Some(" 3 ")), 3.0);
 }

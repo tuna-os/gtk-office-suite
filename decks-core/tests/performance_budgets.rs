@@ -19,13 +19,15 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
+use suite_common_core::perf_budget::scaled;
+
 mod support;
 use support::{deck, pictures};
 
 const SAMPLES: usize = 5;
 
 fn measure<F: FnMut()>(name: &str, budget: Duration, mut operation: F) {
-    let budget = support::scaled(budget);
+    let budget = scaled(budget);
     let mut samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let start = Instant::now();
@@ -57,15 +59,4 @@ fn an_image_heavy_deck_saves_and_opens_within_budget() {
             });
         }
     }
-}
-
-#[test]
-fn the_budget_scale_only_ever_loosens_budgets() {
-    assert_eq!(support::parse_scale(None), 1.0);
-    assert_eq!(support::parse_scale(Some("")), 1.0);
-    assert_eq!(support::parse_scale(Some("fast")), 1.0);
-    assert_eq!(support::parse_scale(Some("0.1")), 1.0);
-    assert_eq!(support::parse_scale(Some("NaN")), 1.0);
-    assert_eq!(support::parse_scale(Some("inf")), 1.0);
-    assert_eq!(support::parse_scale(Some(" 3 ")), 3.0);
 }

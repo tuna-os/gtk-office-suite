@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use letters_core::edit::{self, apply_all};
 use letters_core::Document;
+use suite_common_core::perf_budget::scaled;
 
 mod support;
 use support::{document, Size, LARGE, MEDIUM, SMALL};
@@ -30,7 +31,7 @@ use support::{document, Size, LARGE, MEDIUM, SMALL};
 const SAMPLES: usize = 7;
 
 fn measure<F: FnMut()>(name: &str, budget: Duration, mut operation: F) {
-    let budget = support::scaled(budget);
+    let budget = scaled(budget);
     let mut samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let start = Instant::now();
@@ -163,15 +164,4 @@ fn a_frame_of_a_500_page_document_draws_only_the_visible_pages() {
     let (at_top, at_bottom) = (find(0.0), find(bottom));
     eprintln!("1000 lookups: top {at_top:?}, bottom {at_bottom:?}");
     assert!(at_bottom <= at_top * 4 + Duration::from_millis(1), "lookup at the bottom {at_bottom:?} vs top {at_top:?}");
-}
-
-#[test]
-fn the_budget_scale_only_ever_loosens_budgets() {
-    assert_eq!(support::parse_scale(None), 1.0);
-    assert_eq!(support::parse_scale(Some("")), 1.0);
-    assert_eq!(support::parse_scale(Some("fast")), 1.0);
-    assert_eq!(support::parse_scale(Some("0.1")), 1.0);
-    assert_eq!(support::parse_scale(Some("NaN")), 1.0);
-    assert_eq!(support::parse_scale(Some("inf")), 1.0);
-    assert_eq!(support::parse_scale(Some(" 3 ")), 3.0);
 }
