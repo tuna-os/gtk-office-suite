@@ -32,7 +32,7 @@ use crate::{
     prelude::*,
     session::{
         HistoryVisibilityValue, Member, MemberList, MembershipListKind, NotificationsRoomSetting,
-        Room, RoomBridge, RoomCategory, Widget, WidgetContext,
+        Room, RoomBridge, RoomCategory, Widget, WidgetContext, WidgetWindowAction, window_action,
     },
     spawn, spawn_tokio, toast,
     utils::{BoundObjectWeakRef, TemplateCallbacks, expression, matrix::MatrixIdUri},
@@ -1792,7 +1792,21 @@ async fn confirm_and_open_widget(page: &GeneralPage, room: &Room, widget: &Widge
         return;
     }
     if let Some(parent) = page.root().and_downcast::<gtk::Window>() {
-        widget_window::open(&parent, room, widget, url);
+        // The widget may have changed while the dialog was open.
+        let current = widget_window::find_widget(room, &widget.id);
+        let action = widget_window::with_widget_context(room, |context| {
+            window_action(&url, current.as_ref(), context)
+        })
+        .unwrap_or(WidgetWindowAction::Close);
+        match (action, current) {
+            (WidgetWindowAction::Keep, Some(current)) => {
+                widget_window::open(&parent, room, &current, &url);
+            }
+            (WidgetWindowAction::Reload(new_url), Some(current)) => {
+                widget_window::open(&parent, room, &current, &new_url);
+            }
+            _ => toast!(page, gettext("The widget was removed or changed")),
+        }
     }
 }
 

@@ -44,10 +44,9 @@ pub fn window_action(
         return WidgetWindowAction::Close;
     };
     match widget.open_url(ctx) {
-        Err(_) => WidgetWindowAction::Close,
         Ok(url) if url == *opened => WidgetWindowAction::Keep,
         Ok(url) if url.origin() == opened.origin() => WidgetWindowAction::Reload(url),
-        Ok(_) => WidgetWindowAction::Close,
+        _ => WidgetWindowAction::Close,
     }
 }
 

@@ -22,12 +22,13 @@ use webkit6::{LoadEvent, NetworkSession, WebView, prelude::*};
 
 use crate::{
     config::APP_ID,
+    prelude::*,
     session::{Room, Widget, WidgetContext, WidgetWindowAction, window_action},
     toast,
 };
 
 /// Find the widget with the given ID in the room's widget model.
-fn find_widget(room: &Room, id: &str) -> Option<Widget> {
+pub(super) fn find_widget(room: &Room, id: &str) -> Option<Widget> {
     let model = room.widgets();
     (0..model.n_items())
         .filter_map(|position| model.item(position).and_downcast::<glib::BoxedAnyObject>())
@@ -62,7 +63,7 @@ pub(super) fn with_widget_context<R>(
 }
 
 /// Open `widget` at `url` in a new window on top of `parent`.
-pub(super) fn open(parent: &gtk::Window, room: &Room, widget: &Widget, url: Url) {
+pub(super) fn open(parent: &gtk::Window, room: &Room, widget: &Widget, url: &Url) {
     let session = NetworkSession::new_ephemeral();
     let web_view = WebView::builder().network_session(&session).build();
     if let Some(settings) = WebViewExt::settings(&web_view) {
@@ -119,6 +120,8 @@ pub(super) fn open(parent: &gtk::Window, room: &Room, widget: &Widget, url: Url)
         .build();
 
     let opened = Rc::new(RefCell::new(url.clone()));
+    // Nothing is written to disk: a widget page may not download files.
+    session.connect_download_started(|_, download| download.cancel());
 
     // Loading state.
     let wait_for_load = widget.wait_for_iframe_load;
@@ -177,21 +180,22 @@ pub(super) fn open(parent: &gtk::Window, room: &Room, widget: &Widget, url: Url)
 
     // Live updates.
     let widget_id = widget.id.clone();
-    let parent = parent.clone();
-    let room = room.clone();
+    let parent = parent.downgrade();
     let model = room.widgets();
+    let room = room.downgrade();
     let handler = model.connect_items_changed(clone!(
         #[weak]
         window,
         #[weak]
         web_view,
-        #[weak]
-        parent,
-        #[weak(rename_to = room)]
-        room,
         #[strong]
         opened,
         move |_, _, _, _| {
+            // The room is gone (e.g. on logout): close the widget.
+            let Some(room) = room.upgrade() else {
+                window.close();
+                return;
+            };
             let updated = find_widget(&room, &widget_id);
             let action = with_widget_context(&room, |context| {
                 window_action(&opened.borrow(), updated.as_ref(), context)
@@ -204,7 +208,8 @@ pub(super) fn open(parent: &gtk::Window, room: &Room, widget: &Widget, url: Url)
                     opened.replace(url);
                 }
                 WidgetWindowAction::Close => {
-                    if parent.is_visible() {
+                    // Room Details may be closed already; then there is no toast.
+                    if let Some(parent) = parent.upgrade().filter(|parent| parent.is_visible()) {
                         toast!(parent, gettext("The widget was removed or changed"));
                     }
                     window.close();
