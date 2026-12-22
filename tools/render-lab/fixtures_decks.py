@@ -617,8 +617,9 @@ def decks(img):
     # Reduced from Chart 6 on slide 4 of
     # decks/real-infographic-for-the-adults-people-and-nature-sur: a
     # 100%-stacked response bar with small, separately positioned labels.
-    # Decks ignores the inner plot rectangle for horizontal bars, so the bar
-    # is too tall and its percentages land on the captions below them.
+    # The bar must fill the inner plot rectangle the file sets: laid out by
+    # Decks' own margins it was too tall and stopped short of the right
+    # edge, and its percentages landed on the captions below them.
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     data = CategoryChartData()

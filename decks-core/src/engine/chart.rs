@@ -36,6 +36,11 @@ pub struct ChartData {
     /// side (`c:grouping val="stacked"`, `chart:stacked`).
     #[serde(default)]
     pub stacked: bool,
+    /// The stack is scaled to 100% in each category
+    /// (`c:grouping val="percentStacked"`); `stacked` is set too. Drawn for
+    /// horizontal bars; a column chart still stacks plainly.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub percent_stacked: bool,
     /// Each value written on its bar or point (`c:dLbls/c:showVal`,
     /// `chart:data-label-number="value"`).
     #[serde(default)]
@@ -108,7 +113,7 @@ pub struct ChartData {
     pub plot: Option<[f64; 4]>,
     /// The hand-placed plot rectangle holds the axes' labels too
     /// (`c:layoutTarget val="outer"`, the default); else it is the plot's
-    /// inner area, where a column chart's columns stand.
+    /// inner area, where a bar or column chart's bars stand.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plot_outer: bool,
     /// By series, the first included, whether the series deletes its own
@@ -157,6 +162,7 @@ impl ChartData {
             points,
             more: Vec::new(),
             stacked: false,
+            percent_stacked: false,
             labels: false,
             hide_value_axis: false,
             hole: 0,
@@ -550,7 +556,11 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
         }
         ax
     };
-    let grouping = if chart.stacked { "stacked" } else { "clustered" };
+    let grouping = match (chart.stacked, chart.percent_stacked) {
+        (true, true) => "percentStacked",
+        (true, false) => "stacked",
+        (false, _) => "clustered",
+    };
     let overlap = if chart.stacked { "<c:overlap val=\"100\"/>" } else { "" };
     let value_axis = |id: &str, pos: &str, cross: &str, grid: bool, between: &str| {
         let ax = val_ax(id, pos, cross, grid, between);
@@ -919,6 +929,7 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
     let transparent = root.child("spPr").or_else(|| root.find("chartSpace").and_then(|c| c.child("spPr"))).is_some_and(|sp| sp.child("noFill").is_some());
     let grouping = group.child("grouping").and_then(|g| g.attr("val")).unwrap_or("");
     let stacked = kind == ChartKind::Bar && matches!(grouping, "stacked" | "percentStacked");
+    let percent_stacked = stacked && grouping == "percentStacked";
     // Labels shown for the chart group, or for every series of it.
     // A DrawingML boolean (`CT_Boolean`) with no `val` is true.
     let on = |e: &El| e.attr("val").is_none_or(|v| v == "1" || v == "true");
@@ -976,6 +987,7 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
         points,
         more,
         stacked,
+        percent_stacked,
         labels,
         hide_value_axis,
         hole,
@@ -1413,6 +1425,7 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
         points,
         more,
         stacked,
+        percent_stacked: false,
         labels,
         hide_value_axis,
         hole,
@@ -1655,6 +1668,20 @@ mod tests {
         assert_eq!(c.gap, Some(0));
         let back = parse_chart_space(&chart_space_xml(&c)).expect("its own part");
         assert_eq!((back.series_colors, back.gap, back.hide_category_axis), (c.series_colors.clone(), Some(0), true), "a save keeps them");
+    }
+
+    /// 100% stacking is read apart from plain stacking and a save keeps
+    /// it; a plainly stacked chart doesn't take it on (#1381).
+    #[test]
+    fn percent_stacking_is_kept_apart_from_plain_stacking() {
+        let c = parse_chart_space(STACKED_SEGMENTS).expect("a bar chart");
+        assert!(c.stacked && c.percent_stacked, "{c:?}");
+        let xml = chart_space_xml(&c);
+        assert!(xml.contains("<c:grouping val=\"percentStacked\"/>") && xml.contains("<c:overlap val=\"100\"/>"), "{xml}");
+        let back = parse_chart_space(&xml).expect("its own part");
+        assert!(back.stacked && back.percent_stacked, "a save keeps it: {back:?}");
+        let plain = parse_chart_space(&STACKED_SEGMENTS.replace("percentStacked", "stacked")).expect("a bar chart");
+        assert!(plain.stacked && !plain.percent_stacked, "{plain:?}");
     }
 
     #[test]
