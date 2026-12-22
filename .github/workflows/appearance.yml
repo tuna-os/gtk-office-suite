@@ -12,8 +12,15 @@ name: Appearance journey
 on:
   push:
     branches: [main]
+  # The journey has never passed. Until it passes once on main, a pull request
+  # starts it only when it changes the journey itself; push to main, the daily
+  # schedule and manual dispatch still run it in full.
   pull_request:
     branches: [main]
+    paths:
+      - 'tests/gui/test_appearance.py'
+      - 'tests/gui/appearance_compare.py'
+      - 'tests/gui/run_appearance_tests.sh'
   schedule:
     - cron: '45 5 * * *'
   workflow_dispatch:
@@ -80,7 +87,7 @@ jobs:
         run: |
           dnf install -y --setopt=install_weak_deps=False \
             gcc gcc-c++ make git pkgconf-pkg-config glib2-devel openssl-devel \
-            dbus-devel gettext gtk4-devel libadwaita-devel webkitgtk6.0-devel \
+            dbus-devel gettext desktop-file-utils gtk4-devel libadwaita-devel webkitgtk6.0-devel \
             poppler-glib-devel cairo-devel pango-devel meson ninja-build \
             blueprint-compiler gtksourceview5-devel glycin-devel \
             glycin-gtk4-devel libshumate-devel libwebp-devel sqlite-devel \

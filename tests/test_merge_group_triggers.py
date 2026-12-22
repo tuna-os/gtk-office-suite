@@ -206,11 +206,15 @@ def test_queue_runs_save_no_cache():
                                       "github.event_name != 'merge_group' }}"), (name, job)
     for name, job, s in rust:
         assert s["with"]["save-if"] == "${{ github.ref == 'refs/heads/main' }}", (name, job)
+    # `saving` is empty until the render workflows get their trigger (ADR 0019
+    # step 3): no workflow on the queue uses actions/cache yet.
     for name, job, s in saving:
         assert "github.event_name != 'merge_group'" in str(s.get("if")), (name, job, s["name"])
 
 
 def test_queue_runs_still_restore_what_other_runs_saved():
+    # Both sides are empty, so this checks nothing yet: it starts to matter
+    # when the render workflows get their trigger (ADR 0019 step 3).
     def keyed(action):
         return {(name, job, json.dumps(s["with"], sort_keys=True))
                 for name, job, s in queue_steps(action)}

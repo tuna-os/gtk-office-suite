@@ -20,6 +20,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -125,6 +126,33 @@ class AppearanceJourneyWiring(unittest.TestCase):
         ships in plugins-bad-free-devel, not plugins-base-devel."""
         wf = (ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8")
         self.assertIn("gstreamer1-plugins-bad-free-devel", wf)
+
+    def test_ci_workflow_installs_desktop_file_utils(self):
+        """Mandelbrot's meson.build sets update_desktop_database, so
+        `meson install` fails without update-desktop-database."""
+        wf = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        run = next(s["run"] for s in wf["jobs"]["appearance"]["steps"]
+                   if s.get("name", "").startswith("Install build, portal"))
+        packages = run.partition("python3 -m pip")[0].split()
+        self.assertIn("desktop-file-utils", packages)
+
+    def test_pull_requests_start_the_journey_only_for_its_own_files(self):
+        """Until the journey has passed once on main (#2931). The other
+        triggers still run it in full."""
+        wf = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        triggers = wf[True]  # YAML 1.1 reads the key `on` as true
+        self.assertEqual(triggers["pull_request"]["branches"], ["main"])
+        paths = triggers["pull_request"].get("paths")
+        self.assertEqual(paths, [
+            "tests/gui/test_appearance.py",
+            "tests/gui/appearance_compare.py",
+            "tests/gui/run_appearance_tests.sh",
+        ])
+        for path in paths:
+            self.assertTrue((ROOT / path).is_file(), path)
+        self.assertEqual(triggers["push"], {"branches": ["main"]})
+        self.assertTrue(triggers["schedule"])
+        self.assertIn("workflow_dispatch", triggers)
 
 
 if __name__ == "__main__":

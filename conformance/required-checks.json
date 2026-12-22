@@ -175,6 +175,6 @@
     {"workflow": ".github/workflows/ratchet.yml", "job": "ratchet", "policy": "optional",
      "reason": "New: count ratchet over .ratchet.toml (#[ignore] tests, #[allow] attributes, undated deny.toml ignores). It reports on every pull request; whether to require it is for the administrator."},
     {"workflow": ".github/workflows/appearance.yml", "job": "appearance", "policy": "optional",
-     "reason": "New five-app appearance journey (#2840): builds all five apps in Fedora 45 and runs under nested Wayland with xdg-desktop-portal-gtk. It reports on every pull request; whether to require it is for the administrator."}
+     "reason": "New five-app appearance journey (#2840): builds all five apps in Fedora 45 and runs under nested Wayland with xdg-desktop-portal-gtk. Path-filtered on pull requests to the journey's own files until it has passed once on main, so it cannot be required as it stands."}
   ]
 }

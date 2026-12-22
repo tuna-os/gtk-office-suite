@@ -54,8 +54,9 @@ request runs the fast checks.
    replace the figures above. If the week does not meet the rule, take the
    decision back to the maintainer before going on.
 2. Add the `merge_group` trigger and the `merge_group` base/head diff to
-   `mandelbrot.yml` in its own pull request, once main's Mandelbrot build and
-   Matrix SDK advisories are fixed (#3226).
+   `mandelbrot.yml` in its own pull request. The fix for main's Mandelbrot
+   build and Matrix SDK advisories (#3226) has landed, so this can start once
+   main's Mandelbrot checks are confirmed green.
 3. Add the `merge_group` trigger, the base diff, the restore-only caches and
    the `RENDER_MERGE_GROUP_ONLY` switch to `render-parity.yml` and
    `render-real.yml` in their own pull request, once #3208 is fixed. Start
