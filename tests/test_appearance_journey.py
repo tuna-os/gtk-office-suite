@@ -120,6 +120,12 @@ class AppearanceJourneyWiring(unittest.TestCase):
         self.assertTrue(checkout)
         self.assertRegex(before, r"(?m)^ +run: dnf install -y .*\bgit$")
 
+    def test_ci_workflow_installs_the_package_with_gstreamer_play(self):
+        """Mandelbrot's meson.build needs gstreamer-play-1.0, which Fedora
+        ships in plugins-bad-free-devel, not plugins-base-devel."""
+        wf = (ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8")
+        self.assertIn("gstreamer1-plugins-bad-free-devel", wf)
+
 
 if __name__ == "__main__":
     unittest.main()
