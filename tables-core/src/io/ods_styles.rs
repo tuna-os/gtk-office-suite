@@ -98,8 +98,9 @@ fn edge(v: &str) -> (BorderStyle, Option<Rgb>) {
 /// `font-face-decls` resolves a `style:font-name` to its family.
 /// The document's default cell font, `(family, points)`: the text
 /// properties of styles.xml's `Default` table-cell style, else of the
-/// table-cell default style.
-pub fn document_default_font(styles_xml: &str) -> Option<(String, f64)> {
+/// table-cell default style. A value neither sets is Calc's own (Liberation
+/// Sans, 10 pt), each by itself: a file that names only a family keeps it.
+pub fn document_default_font(styles_xml: &str) -> (String, f64) {
     let faces = font_faces(styles_xml);
     let text_of = |block: &str| first_tag(block.split("</style:").next().unwrap_or(""), "style:text-properties").map(str::to_string);
     let named = styles_xml.split("<style:style").skip(1).find(|b| {
@@ -110,12 +111,19 @@ pub fn document_default_font(styles_xml: &str) -> Option<(String, f64)> {
         let head = format!(" {}", b.split('>').next().unwrap_or(""));
         attr(&head, "style:family") == Some("table-cell")
     });
-    let family_of = |t: &str| attr(t, "style:font-name").map(|n| faces.get(n).cloned().unwrap_or_else(|| n.to_string()));
     let size_of = |t: &str| attr(t, "fo:font-size").and_then(points);
     let texts: Vec<String> = [named, fallback].into_iter().flatten().filter_map(text_of).collect();
-    let family = texts.iter().find_map(|t| family_of(t))?;
-    let size = texts.iter().find_map(|t| size_of(t))?;
-    Some((family, size))
+    let family = texts.iter().find_map(|t| font_family(t, &faces)).unwrap_or_else(|| "Liberation Sans".into());
+    let size = texts.iter().find_map(|t| size_of(t)).unwrap_or(10.0);
+    (family, size)
+}
+
+/// The family a `style:text-properties` tag names: its `style:font-name`,
+/// resolved through `faces`, else its `fo:font-family`.
+fn font_family(text: &str, faces: &HashMap<String, String>) -> Option<String> {
+    attr(text, "style:font-name")
+        .map(|n| faces.get(n).cloned().unwrap_or_else(|| n.to_string()))
+        .or_else(|| attr(text, "fo:font-family").map(|f| f.replace("&apos;", "").replace('\'', "")))
 }
 
 /// Font face name → family, from `office:font-face-decls`.
@@ -157,9 +165,7 @@ pub fn parse_ods_cell_styles(content_xml: &str, data_styles: &HashMap<String, Nu
         let text = first_tag(body, "style:text-properties").unwrap_or("");
 
         let mut style = CellStyle {
-            font_family: attr(text, "style:font-name")
-                .map(|n| faces.get(n).cloned().unwrap_or_else(|| n.to_string()))
-                .or_else(|| attr(text, "fo:font-family").map(|f| f.replace("&apos;", "").replace('\'', ""))),
+            font_family: font_family(text, &faces),
             font_size: attr(text, "fo:font-size").and_then(points),
             bold: matches!(attr(text, "fo:font-weight"), Some("bold" | "600" | "700" | "800" | "900")),
             italic: matches!(attr(text, "fo:font-style"), Some("italic" | "oblique")),
@@ -308,8 +314,8 @@ mod tests {
             <style:default-style style:family="table-cell"><style:text-properties style:font-name="Liberation Sans" fo:font-size="12pt"/></style:default-style>
             <style:style style:name="Default" style:family="table-cell"><style:text-properties fo:font-size="10pt"/></style:style>
           </office:styles></office:document-styles>"#;
-        assert_eq!(document_default_font(styles), Some(("Liberation Sans".into(), 10.0)), "Default's size, the default style's family");
-        assert_eq!(document_default_font("<office:document-styles/>"), None);
+        assert_eq!(document_default_font(styles), ("Liberation Sans".into(), 10.0), "Default's size, the default style's family");
+        assert_eq!(document_default_font("<office:document-styles/>"), ("Liberation Sans".into(), 10.0), "Calc's own");
     }
 
     #[test]

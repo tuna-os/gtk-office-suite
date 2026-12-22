@@ -401,9 +401,14 @@ def align(app, lo_path, ours_path, page_window=False):
         # that edge, not ink cut by the viewport. Counted, it made a whole
         # page incomplete, and its headings were squeezed into the page
         # (paginated-ods-header-margin, scale 1.30).
-        if ink.size and ink[:, -1].all():
+        # Both are read before either is cleared, as they share the corner
+        # pixel. A line is one pixel: when the column (row) before it is all
+        # ink too, that is a fill the viewport cut short.
+        right = cells.width > 1 and ink[:, -1].all() and not ink[:, -2].all()
+        bottom = cells.height > 1 and ink[-1, :].all() and not ink[-2, :].all()
+        if right:
             ink[:, -1] = False
-        if ink.size and ink[-1, :].all():
+        if bottom:
             ink[-1, :] = False
         ys, xs = np.nonzero(ink)
         dark = np.asarray(ref.convert("L")) < 128

@@ -1982,8 +1982,7 @@ pub(super) fn read_sheet_props_from_ods_within(
     // Data styles live in content.xml's automatic styles, and a named one
     // can be in styles.xml.
     let styles_xml = zip.optional_part_to_string("styles.xml", &mut budget);
-    // No default cell font of its own: Calc's (Liberation Sans 10), not Calibri 11.
-    let default_font = super::ods_styles::document_default_font(&styles_xml).or(Some(("Liberation Sans".into(), 10.0)));
+    let default_font = Some(super::ods_styles::document_default_font(&styles_xml));
     let mut data_styles = super::ods_numfmt::parse_data_styles(&styles_xml);
     data_styles.extend(super::ods_numfmt::parse_data_styles(&xml));
     let cell_styles = super::ods_styles::parse_ods_cell_styles(&xml, &data_styles);
@@ -2695,7 +2694,7 @@ Due &lt;Friday&gt;</t></r></text></comment>
 
     /// An ODS that sets no default cell font opens in Calc's own, Liberation
     /// Sans 10, not the xlsx default (paginated-ods-header-margin); one that
-    /// sets it keeps its own.
+    /// sets a family or a size keeps what it sets.
     #[test]
     fn an_ods_without_a_default_font_takes_calcs() {
         let dir = tempfile::tempdir().unwrap();
@@ -2706,15 +2705,22 @@ Due &lt;Friday&gt;</t></r></text></comment>
         write_ods_fixture(&bare, body);
         let props = read_sheet_props_from_ods(bare.to_str().unwrap());
         assert_eq!(props["S"].default_font, Some(("Liberation Sans".into(), 10.0)));
-        let own = dir.path().join("own.ods");
-        write_ods_with_styles(
-            &own,
-            body,
-            "<office:styles><style:default-style style:family=\"table-cell\">\
-             <style:text-properties style:font-name=\"DejaVu Sans\" fo:font-size=\"12pt\"/></style:default-style></office:styles>",
-        );
-        let props = read_sheet_props_from_ods(own.to_str().unwrap());
-        assert_eq!(props["S"].default_font, Some(("DejaVu Sans".into(), 12.0)));
+        // Each value falls back by itself: a file that names only one keeps it.
+        for (text, family, size) in [
+            ("style:font-name=\"DejaVu Sans\" fo:font-size=\"12pt\"", "DejaVu Sans", 12.0),
+            ("style:font-name=\"DejaVu Sans\"", "DejaVu Sans", 10.0),
+            ("fo:font-family=\"&apos;DejaVu Sans&apos;\"", "DejaVu Sans", 10.0),
+            ("fo:font-size=\"12pt\"", "Liberation Sans", 12.0),
+        ] {
+            let own = dir.path().join("own.ods");
+            let styles = format!(
+                "<office:styles><style:default-style style:family=\"table-cell\">\
+                 <style:text-properties {text}/></style:default-style></office:styles>"
+            );
+            write_ods_with_styles(&own, body, &styles);
+            let props = read_sheet_props_from_ods(own.to_str().unwrap());
+            assert_eq!(props["S"].default_font, Some((family.into(), size)), "{text}");
+        }
     }
 
     #[test]
