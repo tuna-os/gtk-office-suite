@@ -14,8 +14,9 @@
 # unprivileged user namespaces, so they stay on GitHub (mandelbrot.yml), as do
 # the advisory gate and the bridges e2e stack (Docker).
 #
-# Caches live on the PVC gtk-office-suite-cache (rustup, CARGO_HOME and two
-# target slots taken under flock), shared with gtk-office-suite-test.
+# Caches live in /var/lib/tuna-ci-cache/gtk-office-suite on each node (rustup, CARGO_HOME and two
+# target slots taken under flock, else a private target in the pod), shared
+# with gtk-office-suite-test, and in the shared sccache (WebDAV).
 apiVersion: tekton.dev/v1
 kind: PipelineRun
 metadata:
@@ -38,8 +39,6 @@ spec:
   workspaces:
     - name: source
       emptyDir: {}
-    - name: cache
-      persistentVolumeClaim: {claimName: gtk-office-suite-cache}
   pipelineSpec:
     params:
       - {name: repo_url}
@@ -48,7 +47,6 @@ spec:
       - {name: target_branch}
     workspaces:
       - {name: source}
-      - {name: cache}
     tasks:
       # `Mandelbrot changes`: on a pull request, the work runs only when the
       # diff from the merge base touches mandelbrot/ or its workflow. A small
@@ -73,7 +71,7 @@ spec:
               image: mirror.gcr.io/library/buildpack-deps:noble-scm
               workingDir: /workspace/src
               computeResources:
-                requests: {cpu: 100m, memory: 256Mi}
+                requests: {cpu: 50m, memory: 128Mi}
                 limits: {cpu: "1", memory: 1Gi}
               env:
                 - {name: REPO, value: $(params.repo_url)}
@@ -109,7 +107,6 @@ spec:
           - {input: $(tasks.changes.results.mandelbrot), operator: in, values: ["true"]}
         workspaces:
           - {name: source, workspace: source}
-          - {name: cache, workspace: cache}
         params:
           - {name: repo_url, value: $(params.repo_url)}
           - {name: revision, value: $(params.revision)}
@@ -119,16 +116,24 @@ spec:
             - {name: revision}
           workspaces:
             - {name: source}
-            - {name: cache}
+          # The cache is a directory at the same path on every node, so Kueue
+          # can admit a run to whichever node has room (one ResourceFlavor
+          # per node, karnataka first; tuna-os/cluster) and the run uses that
+          # node's copy. The gtk-office-suite-cache PVC pinned it to one node.
+          volumes:
+            - name: cache
+              hostPath: {path: /var/lib/tuna-ci-cache/gtk-office-suite, type: DirectoryOrCreate}
           stepTemplate:
             workingDir: $(workspaces.source.path)
+            volumeMounts:
+              - {name: cache, mountPath: /workspace/cache}
             computeResources:
-              requests: {cpu: 100m, memory: 256Mi}
+              requests: {cpu: 50m, memory: 128Mi}
               limits: {cpu: "1", memory: 1Gi}
             env:
               - {name: REPO, value: $(params.repo_url)}
               - {name: REV, value: $(params.revision)}
-              - {name: CACHE, value: $(workspaces.cache.path)}
+              - {name: CACHE, value: /workspace/cache}
           steps:
             - name: clone
               image: mirror.gcr.io/library/buildpack-deps:noble-scm
@@ -141,13 +146,28 @@ spec:
                 git log -1 --oneline
             - name: mandelbrot
               image: mirror.gcr.io/library/buildpack-deps:noble
+              # A pod reserves the SUM of its steps' requests although the
+              # steps run one at a time, so the clone asks for little.
+              # Request near the build's typical use; the limit lets cargo
+              # (CARGO_BUILD_JOBS=6) burst on an idle node.
               computeResources:
-                requests: {cpu: "2", memory: 4Gi}
+                requests: {cpu: "1", memory: 2Gi}
                 limits: {cpu: "6", memory: 12Gi}
               env:
-                - {name: RUSTUP_HOME, value: $(workspaces.cache.path)/rustup}
-                - {name: CARGO_HOME, value: $(workspaces.cache.path)/cargo}
+                - {name: RUSTUP_HOME, value: /workspace/cache/rustup}
+                - {name: CARGO_HOME, value: /workspace/cache/cargo}
                 - {name: CARGO_TERM_COLOR, value: always}
+                - {name: CARGO_INCREMENTAL, value: "0"}
+                # Shared Rust compile cache (sccache over WebDAV, namespace
+                # build-cache). CARGO_INCREMENTAL is 0: sccache cannot
+                # cache incremental builds. The binary is pinned below.
+                - {name: SCCACHE_VERSION, value: v0.21.0}
+                - {name: SCCACHE_SHA256, value: 178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80}
+                # Named exactly `sccache`: renamed, it does not recognise itself
+                # when cargo stacks it with clippy-driver, and recurses forever.
+                - {name: RUSTC_WRAPPER, value: /workspace/cache/sccache/v0.21.0/sccache}
+                - {name: SCCACHE_WEBDAV_ENDPOINT, value: "http://sccache.build-cache.svc.cluster.local:8080/"}
+                - {name: SCCACHE_WEBDAV_KEY_PREFIX, value: gtk-office-suite}
                 - {name: CARGO_BUILD_JOBS, value: "6"}
                 - {name: RUST_TEST_THREADS, value: "6"}
                 # Pinned by mandelbrot.yml's `checks` job: bump them together
@@ -177,28 +197,42 @@ spec:
                   if [ ! -x "$CARGO_HOME/bin/cargo-binstall" ]; then
                     curl -LsSf https://github.com/cargo-bins/cargo-binstall/releases/latest/download/cargo-binstall-x86_64-unknown-linux-musl.tgz | tar zxf - -C "$CARGO_HOME/bin"
                   fi
+                  if [ ! -x "$RUSTC_WRAPPER" ]; then
+                    mkdir -p "$(dirname "$RUSTC_WRAPPER")"
+                    t=$(mktemp -d)
+                    curl -LsSf -o "$t/sccache.tgz" "https://github.com/mozilla/sccache/releases/download/$SCCACHE_VERSION/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl.tar.gz"
+                    echo "$SCCACHE_SHA256  $t/sccache.tgz" | sha256sum -c -
+                    tar xzf "$t/sccache.tgz" -C "$t"
+                    install -m 0755 "$t/sccache-$SCCACHE_VERSION-x86_64-unknown-linux-musl/sccache" "$RUSTC_WRAPPER.tmp"
+                    mv "$RUSTC_WRAPPER.tmp" "$RUSTC_WRAPPER"
+                    rm -rf "$t"
+                  fi
                 ) 9>"$CACHE/rustup.lock"
 
-                # A target directory of our own for the whole run.
+                # A target directory of our own for the whole run: a warm
+                # slot on the PVC if one is free, else a private one in the
+                # pod (sccache supplies the compiled dependencies).
                 slot=""
                 for s in 0 1; do
                   exec 8>"$CACHE/target-mandelbrot-$s.lock"
                   if flock -n 8; then slot=$s; break; fi
                   exec 8>&-
                 done
-                if [ -z "$slot" ]; then
-                  echo "both target slots busy; waiting for slot 0"
-                  exec 8>"$CACHE/target-mandelbrot-0.lock"; flock 8; slot=0
+                if [ -n "$slot" ]; then
+                  export CARGO_TARGET_DIR="$CACHE/target-mandelbrot-$slot"
+                  mkdir -p "$CARGO_TARGET_DIR"
+                  # Stale artifacts pile up as dependencies move; start the
+                  # slot over rather than let it fill the volume.
+                  if [ "$(du -sm "$CARGO_TARGET_DIR" | cut -f1)" -gt 40000 ]; then
+                    echo "target slot $slot is over 40 GB; emptying it"
+                    rm -rf "$CARGO_TARGET_DIR"; mkdir -p "$CARGO_TARGET_DIR"
+                  fi
+                  echo "target slot $slot"
+                else
+                  export CARGO_TARGET_DIR=/tmp/pac-target
+                  mkdir -p "$CARGO_TARGET_DIR"
+                  echo "both target slots busy; building in a private target directory"
                 fi
-                mkdir -p "$CACHE/target-mandelbrot-$slot"
-                export CARGO_TARGET_DIR="$CACHE/target-mandelbrot-$slot"
-                # Stale artifacts pile up as dependencies move; start the slot
-                # over rather than let it fill the volume.
-                if [ "$(du -sm "$CACHE/target-mandelbrot-$slot" 2>/dev/null | cut -f1)" -gt 40000 ]; then
-                  echo "target slot $slot is over 40 GB; emptying it"
-                  rm -rf "$CACHE/target-mandelbrot-$slot"; mkdir -p "$CACHE/target-mandelbrot-$slot"
-                fi
-                echo "target slot $slot"
 
                 failed=()
                 job() {
@@ -235,6 +269,8 @@ spec:
                 job "Mandelbrot MatrixRTC engine (clippy, tests)" matrixrtc
                 job "Mandelbrot code checks (fmt, typos, i18n)" checks
                 job "Mandelbrot MatrixRTC coverage floor" coverage
+
+                "$RUSTC_WRAPPER" --show-stats || true
 
                 if [ "${#failed[@]}" -gt 0 ]; then
                   printf 'a Mandelbrot job failed: %s\n' "${failed[@]}"

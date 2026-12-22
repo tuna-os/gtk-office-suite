@@ -19,12 +19,15 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
+use suite_common_core::perf_budget::scaled;
+
 mod support;
 use support::{deck, pictures};
 
 const SAMPLES: usize = 5;
 
 fn measure<F: FnMut()>(name: &str, budget: Duration, mut operation: F) {
+    let budget = scaled(budget);
     let mut samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let start = Instant::now();

@@ -51,10 +51,11 @@ jobs:
 
   soak:
     if: github.event_name == 'push' || inputs.publish
-    uses: $/.github/workflows/release-soak.yml
+    # the nested image job pulls the GHCR image read-only
     permissions:
       contents: read
-      packages: write
+      packages: read
+    uses: $/.github/workflows/release-soak.yml
 
   # Each app, per architecture, built once from the tag in the GNOME SDK:
   # the OCI image the remote serves, the .flatpak bundle and the /app
