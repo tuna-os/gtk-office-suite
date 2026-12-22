@@ -1684,6 +1684,11 @@ mod tests {
         assert!(back.stacked && back.percent_stacked, "a save keeps it: {back:?}");
         let plain = parse_chart_space(&STACKED_SEGMENTS.replace("percentStacked", "stacked")).expect("a bar chart");
         assert!(plain.stacked && !plain.percent_stacked, "{plain:?}");
+        // Columns too, though they are drawn plainly stacked: a save drops
+        // nothing, so `loss.rs` doesn't warn about them.
+        let columns = parse_chart_space(&STACKED_SEGMENTS.replace("barDir val=\"bar\"", "barDir val=\"col\"")).expect("a column chart");
+        let back = parse_chart_space(&chart_space_xml(&columns)).expect("its own part");
+        assert!(!back.horizontal && back.stacked && back.percent_stacked, "{back:?}");
     }
 
     /// An ODP save keeps a 100% stack as `chart:percentage`, and reads it back.

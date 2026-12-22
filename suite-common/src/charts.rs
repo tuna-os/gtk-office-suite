@@ -754,7 +754,10 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
             cr.line_to(x, bottom);
             cr.stroke().unwrap();
             let t = axis.label(i);
-            show(cr, x - text_w(cr, &t) / 2.0, bottom + 4.0 + CHART_TEXT_PX, &t);
+            // Centred on its tick, but whole where a plot placed by hand
+            // reaches the chart's edge.
+            let tw = text_w(cr, &t);
+            show(cr, (x - tw / 2.0).min(w - tw - 1.0).max(1.0), bottom + 4.0 + CHART_TEXT_PX, &t);
         }
     }
     // The category axis line, where the bars start.
@@ -1370,6 +1373,45 @@ mod tests {
         // Dark ink in the last column would mean glyphs run off the edge.
         let dark = |x: usize| (0..h).any(|y| px[y * stride + x * 4..][..3].iter().all(|c| *c < 0x80) && px[y * stride + x * 4 + 3] > 0x80);
         assert!(!dark(w - 1), "the last label runs to the chart's edge");
+    }
+
+    /// A plot placed by hand can reach both edges of the chart: its first
+    /// and last tick labels move in to stay whole, and one with room around
+    /// it keeps them centred on their ticks.
+    #[test]
+    fn tick_labels_of_a_plot_reaching_the_charts_edges_are_not_cut_off() {
+        let categories = ["A".to_string()];
+        let (a, b) = ([1.0], [3.0]);
+        let two = [Series { name: None, values: &a }, Series { name: None, values: &b }];
+        // The columns of dark ink under the plot, which ends at y 130 of 260.
+        let ink = |plot: [f64; 4]| -> Vec<usize> {
+            let opts = Options {
+                horizontal: true,
+                stacked: true,
+                percent_stacked: true,
+                no_legend: true,
+                hide_category_axis: true,
+                plot: Some(plot),
+                ..Options::default()
+            };
+            let mut s = draw_with(&categories, &two, ChartKind::Bar, &opts);
+            let (w, h, stride) = (s.width() as usize, s.height() as usize, s.stride() as usize);
+            let px = s.data().unwrap();
+            (0..w).filter(|x| (132..h).any(|y| px[y * stride + x * 4..][..3].iter().all(|c| *c < 0x80))).collect()
+        };
+        // How wide the first and the last label's ink is.
+        let ends = |ink: &[usize]| {
+            let (first, last) = (ink[0], ink[ink.len() - 1]);
+            let width = |near: &dyn Fn(usize) -> bool| {
+                let xs: Vec<usize> = ink.iter().copied().filter(|x| near(*x)).collect();
+                xs[xs.len() - 1] - xs[0]
+            };
+            (width(&|x| x < first + 40), width(&|x| x + 40 > last))
+        };
+        let (edge, room) = (ink([0.0, 0.0, 1.0, 0.5]), ink([0.1, 0.0, 0.8, 0.5]));
+        let (edge_ends, room_ends) = (ends(&edge), ends(&room));
+        assert!(edge_ends.0.abs_diff(room_ends.0) <= 1 && edge_ends.1.abs_diff(room_ends.1) <= 1, "whole labels: {edge_ends:?}, {room_ends:?}");
+        assert!(room[0] < 40 && room[room.len() - 1] > 360, "centred on x 40 and 360: {}..{}", room[0], room[room.len() - 1]);
     }
 
     /// A doughnut leaves its centre unpainted, its slices take the file's
