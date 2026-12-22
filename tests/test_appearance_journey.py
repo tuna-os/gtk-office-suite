@@ -128,6 +128,16 @@ class AppearanceJourneyWiring(unittest.TestCase):
             "appearance.yml must install git, with this exact command, before actions/checkout",
         )
 
+    def test_ci_workflow_installs_the_package_with_gstreamer_play(self):
+        """Mandelbrot's meson.build needs gstreamer-play-1.0, which Fedora
+        ships in plugins-bad-free-devel, not plugins-base-devel."""
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        install = next(
+            s for s in steps if s.get("name") == "Install build, portal, and nested Wayland dependencies"
+        )
+        self.assertIn("gstreamer1-plugins-bad-free-devel", install["run"].split())
+
     def _scope_of_pull_request(self, changed: str) -> str:
         """What the workflow's own 'Trust the checkout' and scope scripts write
         to GITHUB_OUTPUT on the merge commit of a pull request changing `changed`."""
