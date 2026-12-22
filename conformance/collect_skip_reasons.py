@@ -40,6 +40,10 @@ Runtime skips (pytest's `skipTest`, nextest's `<skipped>`) *are* in JUnit
 with their message, so `--junit` folds those into the same report rather
 than leaving two half-reports to reconcile.
 
+The last line printed names the tests that failed, because a failed check
+shows only the end of its log and this script is among the last things the
+test lane runs; the line never affects the exit status or the report.
+
 Usage:
   cargo nextest list --workspace --run-ignored all --message-format json > list.json
   python3 conformance/collect_skip_reasons.py --nextest-list list.json \\
@@ -66,6 +70,10 @@ IGNORE_ATTR = re.compile(
 # visibility modifiers appear in test functions elsewhere in the tree, so
 # they are accepted rather than silently skipped over.
 FN_DECL = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(?P<name>\w+)")
+
+# Bounds on the closing failure line, which has to fit in a log snippet.
+FAILURES_SHOWN = 10
+MESSAGE_LIMIT = 300
 
 
 class ScanError(Exception):
@@ -239,22 +247,50 @@ def junit_skips(text: str) -> list:
     return out
 
 
-def test_failures(text: str) -> tuple:
-    """(tests in a JUnit report, one line per test that failed in it).
 
-    Not what this report judges: the test run already failed the job. But
-    this step also runs after a red one, and the check on a pull request
-    shows only the end of the log, long after the runner named the test.
+def junit_failures(text: str) -> list:
+    """Failed tests from a JUnit report, as (id, one-line message) pairs.
+
+    Only the final verdict counts: nextest records an attempt that a retry
+    made good as `flakyFailure`, and repeat attempts as `rerunFailure`.
     """
-    cases = list(ET.fromstring(text).iter("testcase"))
-    lines = []
-    for case in cases:
-        for child in case:
-            if child.tag.lower() in ("failure", "error"):
-                # nextest's `message` stops at the panic's location; its text has the rest.
-                message = " ".join((child.text or child.get("message") or "").split())[:400]
-                lines.append(f"{case.get('classname') or ''} {case.get('name') or ''} - {message}")
-    return len(cases), lines
+    out = []
+    root = ET.fromstring(text)
+    suites = root.iter("testsuite") if root.tag != "testsuite" else [root]
+    for suite in suites:
+        for case in suite.iter("testcase"):
+            name = case.get("name")
+            if not name:
+                continue
+            for child in case:
+                if child.tag.lower() not in ("failure", "error"):
+                    continue
+                binary = case.get("classname") or suite.get("name") or ""
+                # nextest's `message` stops at a panic's location and its
+                # text has the assertion too (#3247), so the text comes first.
+                candidates = (child.text, child.get("message"), child.get("type"))
+                # A panic puts its location and its assertion on separate lines.
+                messages = (" ".join((value or "").split()) for value in candidates)
+                message = next(filter(None, messages), "(no message)")
+                out.append((f"{binary}::{name}" if binary else name, message[:MESSAGE_LIMIT]))
+                break
+    return out
+
+
+def failure_line(junits: list) -> str:
+    """One line saying what failed, for the end of the log."""
+    if not junits:
+        return "No JUnit report: the run stopped before the tests finished (clippy, build or display)"
+    failures = []
+    for path in junits:
+        with open(path, encoding="utf-8") as handle:
+            failures += junit_failures(handle.read())
+    if not failures:
+        return "JUnit report: no failed tests; if this check is red, another step failed"
+    shown = [f"{test}: {message}" for test, message in failures[:FAILURES_SHOWN]]
+    if len(failures) > FAILURES_SHOWN:
+        shown.append(f"... and {len(failures) - FAILURES_SHOWN} more")
+    return f"FAILED TESTS ({len(failures)}): " + " | ".join(shown)
 
 
 def collect(listing: dict, roots: list, junits: list) -> tuple:
@@ -384,20 +420,16 @@ def main(argv=None) -> int:
             handle.write("\n")
         print(f"report written to {args.out}")
 
-    for path in args.junit:
-        with open(path, encoding="utf-8") as handle:
-            total, failures = test_failures(handle.read())
-        for failure in failures:
-            print(f"FAILED TEST: {failure}")
-        if not failures:
-            print(f"no failed test among the {total} in {path}")
-
+    # The two streams share one log in CI, so flush each before the other
+    # writes: the failure line has to come out last.
+    sys.stdout.flush()
     if errors:
         print(f"\n{len(errors)} unexplained skip(s):", file=sys.stderr)
         for error in errors:
             print(f"  - {error}", file=sys.stderr)
-        return 1
-    return 0
+        sys.stderr.flush()
+    print(failure_line(args.junit), flush=True)
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
