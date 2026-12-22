@@ -9,17 +9,20 @@ Verifies that:
 - Mandelbrot takes its scheme persistence from `suite-common` (#2972);
 - Letters' page selection reads `suite_common::accent_rgb` instead of a
   hardcoded blue;
-- `.github/workflows/appearance.yml` runs the journey in CI.
+- `.github/workflows/appearance.yml` runs the journey in CI, and skips it for a
+  pull request that touches no app path.
 """
 
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -124,6 +127,58 @@ class AppearanceJourneyWiring(unittest.TestCase):
             r"(?m)^ +run: dnf install -y --setopt=install_weak_deps=False git$",
             "appearance.yml must install git, with this exact command, before actions/checkout",
         )
+
+    def _scope_of_pull_request(self, changed: str) -> str:
+        """What the workflow's own 'Trust the checkout' and scope scripts write
+        to GITHUB_OUTPUT on the merge commit of a pull request changing `changed`."""
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        trust = next(s for s in steps if s.get("name") == "Trust the checkout")
+        scope = next(s for s in steps if s.get("id") == "scope")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, home, output = Path(tmp, "repo"), Path(tmp, "home"), Path(tmp, "output")
+            repo.mkdir()
+            home.mkdir()
+            env = {
+                "PATH": os.environ["PATH"],
+                "HOME": str(home),
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GITHUB_WORKSPACE": str(repo),
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_STEP_SUMMARY": str(Path(tmp, "summary")),
+                "EVENT_NAME": "pull_request",
+            }
+
+            def run(*cmd):
+                subprocess.run(cmd, cwd=repo, env=env, check=True, capture_output=True)
+
+            def git(*args):
+                run("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", *args)
+
+            git("init", "-q", "-b", "main")
+            git("commit", "-q", "--allow-empty", "-m", "base")
+            git("checkout", "-q", "-b", "pr")
+            path = repo / changed
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("changed\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "change")
+            git("checkout", "-q", "main")
+            git("merge", "-q", "--no-ff", "-m", "merge", "pr")
+            for step in (trust, scope):
+                run("bash", "-e", "-c", step["run"])
+            return output.read_text(encoding="utf-8").strip()
+
+    def test_ci_scope_skips_a_pull_request_that_touches_no_app_path(self):
+        for changed in ("docs/TESTING.md", ".github/workflows/ci.yml", "tests/test_ci_scope.py"):
+            with self.subTest(changed=changed):
+                self.assertEqual(self._scope_of_pull_request(changed), "run=false")
+
+    def test_ci_scope_runs_for_a_pull_request_that_touches_an_app_path(self):
+        for changed in ("letters/src/main.rs", "tests/gui/test_appearance.py", "Cargo.lock",
+                        ".github/workflows/appearance.yml"):
+            with self.subTest(changed=changed):
+                self.assertEqual(self._scope_of_pull_request(changed), "run=true")
 
 
 if __name__ == "__main__":

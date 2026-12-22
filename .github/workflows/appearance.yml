@@ -43,7 +43,8 @@ jobs:
         shell: bash -e {0}
     steps:
       # The bare Fedora image has no git. Without it, checkout downloads an
-      # archive with no .git and the two steps after it cannot run.
+      # archive with no .git, `git config` below exits 127, and the scope
+      # step has no merge commit to diff.
       - name: Install git
         run: dnf install -y --setopt=install_weak_deps=False git
 
