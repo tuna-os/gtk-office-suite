@@ -69,6 +69,12 @@ pub(crate) enum AccountsInput {
     EditAccountByEmail(String),
     /// The email field changed — mirror it into the (auto-filled) label field.
     EmailChanged,
+    /// The account address stopped changing; look for its S/MIME certificate.
+    RefreshSmimeStatus,
+    /// Pick a certificate file to import into gpgsm.
+    ImportSmimeCertificate,
+    /// A certificate file was chosen.
+    SmimeCertificateFile(std::path::PathBuf),
     MoveRow {
         from: usize,
         to: usize,
@@ -342,6 +348,18 @@ pub(crate) enum AccountsCmd {
     OwnGravatar {
         email: String,
         outcome: crate::services::avatar::FetchOutcome,
+    },
+    /// Whether gpgsm has a signing certificate for the editor's current address.
+    SmimeCertificateStatus {
+        email: String,
+        result: Result<bool, String>,
+    },
+    /// A certificate import ended, and whether a signing certificate is now
+    /// available for the address that was open when it started.
+    SmimeCertificateImported {
+        email: String,
+        result: Result<crate::mail::smime::ImportSummary, crate::mail::smime::ImportError>,
+        available: bool,
     },
 }
 
