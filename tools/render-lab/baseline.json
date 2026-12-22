@@ -5,8 +5,8 @@
     "C": "green"
   },
   "decks/autofit-caps-title": {
-    "A": "red",
-    "B": "red"
+    "A": "green",
+    "B": "green"
   },
   "decks/autofit-deep": {
     "A": "green",
@@ -20,6 +20,10 @@
     "A": "green",
     "B": "green",
     "C": "green"
+  },
+  "decks/break-sizes": {
+    "A": "green",
+    "B": "green"
   },
   "decks/bullets": {
     "A": "green",

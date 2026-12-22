@@ -338,10 +338,10 @@ fn write_paragraphs<W: std::io::Write>(
     let mut wrote = false;
     writer.write_event(Event::Start(BytesStart::new("a:p")))?;
     write_para_pr(writer, &body.para(0), body.placeholder.is_some())?;
-    for (run, piece, starts_paragraph) in effective.iter().flat_map(|run| {
+    for (at, run, piece, starts_paragraph) in effective.iter().enumerate().flat_map(|(at, run)| {
         let mut parts = run.text.split('\n').enumerate().peekable();
         std::iter::from_fn(move || {
-            parts.next().map(|(i, piece)| (run, piece.to_string(), i > 0))
+            parts.next().map(|(i, piece)| (at, run, piece.to_string(), i > 0))
         })
     }) {
         if starts_paragraph {
@@ -357,9 +357,10 @@ fn write_paragraphs<W: std::io::Write>(
         }
         // A line break inside the paragraph (`LINE_BREAK`) is an `a:br`
         // between runs of the same look, not a character in `a:t`.
+        let break_size = break_size(effective, at);
         for (k, line) in piece.split(crate::engine::LINE_BREAK).enumerate() {
             if k > 0 {
-                writer.write_event(Event::Empty(BytesStart::new("a:br")))?;
+                write_break(writer, break_size)?;
             }
             if !line.is_empty() {
                 write_run(writer, &run.style, line, links)?;
@@ -369,6 +370,29 @@ fn write_paragraphs<W: std::io::Write>(
     }
     write_end_para(writer, &body.para(para), wrote)?;
     writer.write_event(Event::End(BytesEnd::new("a:p")))?;
+    Ok(())
+}
+
+/// The size, in half points, a run of breaks alone (`runs[at]`) states:
+/// where it differs from a run beside it, whose size an unsized `a:br` is
+/// read at.
+fn break_size(runs: &[Run], at: usize) -> Option<f64> {
+    let run = &runs[at];
+    let size = run.style.size_pt()?;
+    let alone = run.text.chars().all(|c| c == crate::engine::LINE_BREAK || c == '\n');
+    let mut beside = [at.checked_sub(1), Some(at + 1)].into_iter().flatten().filter_map(|i| runs.get(i));
+    (alone && beside.any(|r| r.style.size_pt() != Some(size))).then_some(size * 2.0)
+}
+
+/// An `a:br`, with the size it states, if any.
+fn write_break<W: std::io::Write>(writer: &mut Writer<W>, size_hp: Option<f64>) -> Result<(), quick_xml::Error> {
+    let Some(hp) = size_hp else { return writer.write_event(Event::Empty(BytesStart::new("a:br"))).map_err(Into::into) };
+    writer.write_event(Event::Start(BytesStart::new("a:br")))?;
+    let mut r_pr = BytesStart::new("a:rPr");
+    r_pr.push_attribute(("lang", "en-US"));
+    r_pr.push_attribute(("sz", ((file_size(hp) * 50.0).round() as u32).to_string().as_str()));
+    writer.write_event(Event::Empty(r_pr))?;
+    writer.write_event(Event::End(BytesEnd::new("a:br")))?;
     Ok(())
 }
 

@@ -1,0 +1,1 @@
+- Decks: an empty line made with a line break now takes the size the file gives that break, or its paragraph's end mark. Before, the gap was as tall as the text above it, which pushed the text below too low (#1399).

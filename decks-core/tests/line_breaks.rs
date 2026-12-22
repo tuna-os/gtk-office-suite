@@ -160,3 +160,65 @@ fn a_break_that_opens_a_paragraph_keeps_its_own_size() {
     assert_eq!(looks[1].1, Some(108), "the text's 54pt: {looks:?}");
     assert!(looks[0].2, "the break otherwise looks like its text: {looks:?}");
 }
+
+/// The runs of a text box holding `paras` (raw `a:p` markup), with their
+/// sizes in points; read from a pptx, and again after a save of it.
+fn sized_runs(paras: &str) -> Vec<(String, Option<f64>)> {
+    let dir = tempfile::tempdir().unwrap();
+    let ours = dir.path().join("ours.pptx");
+    write_pptx(ours.to_str().unwrap(), &Deck::new()).unwrap();
+    let slide = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="7" name="Text 1"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="549328" y="2534443"/><a:ext cx="9259690" cy="1789113"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>{paras}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#
+    );
+    let path = replace(&ours, "ppt/slides/slide1.xml", &slide);
+    let sizes = |d: &Deck| -> Vec<(String, Option<f64>)> {
+        let SlideObject::TextBox { runs, text, .. } = &d.slides[0].objects[0] else { unreachable!() };
+        assert_eq!(&runs.iter().map(|r| r.text.as_str()).collect::<String>(), text, "the runs are the text");
+        runs.iter().map(|r| (r.text.clone(), r.style.size_pt())).collect()
+    };
+    let d = read_pptx(path.to_str().unwrap()).unwrap();
+    let out = dir.path().join("back.pptx");
+    write_pptx(out.to_str().unwrap(), &d).unwrap();
+    assert_eq!(sizes(&read_pptx(out.to_str().unwrap()).unwrap()), sizes(&d), "a save keeps the breaks' sizes");
+    sizes(&d)
+}
+
+/// A break that opens an empty line inside a paragraph makes it as tall as
+/// the break's own size: the staffing questionnaire's cover sets an 11 pt
+/// break between its 53 pt title and 31 pt subtitle, and Impress draws the
+/// gap 11 pt tall where ours was another title line (#1399). A break of its
+/// text's size, or one that ends a line of text, changes nothing.
+#[test]
+fn a_break_on_an_empty_line_keeps_its_own_size() {
+    let para = |breaks: &str| format!(r#"<a:p><a:r><a:rPr sz="5300"/><a:t>Title</a:t></a:r>{breaks}<a:r><a:rPr sz="3100"/><a:t>Subtitle</a:t></a:r></a:p>"#);
+    let br = |sz: u32| format!(r#"<a:br><a:rPr sz="{sz}"/></a:br>"#);
+    let (title, lb) = (Some(53.0), LINE_BREAK.to_string());
+    assert_eq!(
+        sized_runs(&para(&(br(5300) + &br(1100)))),
+        [(format!("Title{lb}"), title), (lb.clone(), Some(11.0)), ("Subtitle".into(), Some(31.0))]
+    );
+    assert_eq!(sized_runs(&para(&(br(5300) + &br(5300))))[0], (format!("Title{lb}{lb}"), title));
+    assert_eq!(sized_runs(&para(&br(1100)))[0], (format!("Title{lb}"), title), "the line has text to size it");
+}
+
+/// A break that ends its paragraph opens an empty last line, as tall as
+/// the paragraph's end mark where that states a size, else as the break:
+/// measured in LibreOffice 24.2. The staffing questionnaire spaces its
+/// 20 pt bullets with 14 pt ones (#1399).
+#[test]
+fn a_break_that_ends_a_paragraph_is_sized_by_the_end_mark() {
+    let paras = |tail: &str| {
+        format!(r#"<a:p><a:r><a:rPr sz="2000"/><a:t>One</a:t></a:r>{tail}</a:p><a:p><a:r><a:rPr sz="2000"/><a:t>Two</a:t></a:r></a:p>"#)
+    };
+    let last = |tail: &str| {
+        let runs = sized_runs(&paras(tail));
+        let at = runs.iter().rposition(|(t, _)| t.contains(LINE_BREAK)).unwrap();
+        runs[at].1
+    };
+    let end = r#"<a:endParaRPr sz="1400"/>"#;
+    assert_eq!(last(&format!(r#"<a:br><a:rPr sz="2000"/></a:br>{end}"#)), Some(14.0));
+    assert_eq!(last(&format!(r#"<a:br/>{end}"#)), Some(14.0));
+    assert_eq!(last(r#"<a:br><a:rPr sz="1000"/></a:br>"#), Some(10.0), "no end mark: the break's own");
+    assert_eq!(last(r#"<a:br><a:rPr sz="2000"/></a:br><a:endParaRPr lang="en-CA"/>"#), Some(20.0));
+}

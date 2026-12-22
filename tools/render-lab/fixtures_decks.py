@@ -129,6 +129,39 @@ def decks(img):
         "A 53pt bold all-caps title with a stored 90% normAutofit is measured against LibreOffice for wrapping and position, including the y of the 31pt subtitle line below it (target: same wrap and y)",
     )
 
+    # Reduced from #1399: the sizes a line break states. An 11pt break
+    # between a 40pt title and its subtitle is an 11pt gap, and a break that
+    # ends a 20pt bullet opens a line as tall as the end mark (8pt here).
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tb = s.shapes.add_textbox(Inches(1), Inches(0.6), Inches(11), Inches(6)).text_frame
+    fixed_box(tb)
+
+    def sized_break(para, pt):
+        br = etree.SubElement(para._p, qn("a:br"))
+        etree.SubElement(br, qn("a:rPr"), lang="en-US", sz=str(pt * 100))
+
+    def sized_run(para, text, pt):
+        r = para.add_run()
+        r.text = text
+        r.font.size, r.font.name = Pt(pt), "Liberation Sans"
+
+    para = tb.paragraphs[0]
+    sized_run(para, "Questionnaire results", 40)
+    sized_break(para, 40)
+    sized_break(para, 11)
+    sized_run(para, "Eleven points under the title", 28)
+    for text in ("First finding", "Second finding", "Third finding", "Fourth finding"):
+        para = tb.add_paragraph()
+        sized_run(para, text, 20)
+        sized_break(para, 20)
+        etree.SubElement(para._p, qn("a:endParaRPr"), lang="en-US", sz="800")
+    save(
+        p,
+        "break-sizes",
+        "A 40pt title, an 11pt gap, a 28pt subtitle, then four 20pt lines each followed by an 8pt gap: each empty line is as tall as its break or end mark says",
+    )
+
     # Reduces #1393's hyperlink diff: a run with an external link must be
     # drawn in the theme hyperlink colour and underlined, not plain black.
     p = deck()

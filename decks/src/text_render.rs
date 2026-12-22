@@ -245,8 +245,8 @@ fn exact_line(layout: &pango::Layout, units: Option<f64>, line: (f64, f64, f64),
 
 /// The largest type a paragraph's first line sets, in pixels at the
 /// drawing's scale: the sizes of the runs in `line` (byte offsets into the
-/// paragraph's text), the run its break was written in when it is empty,
-/// and the box's own size where a run has none. A title whose small first
+/// paragraph's text), the run its break was written in when it is empty
+/// (the paragraph's last, for the line its last break opens), and the box's own size where a run has none. A title whose small first
 /// line breaks to a large second one is spaced from the small line, as
 /// Pango scales the lines after it by their own heights.
 fn first_line_size_px(
@@ -263,16 +263,21 @@ fn first_line_size_px(
     };
     let px = |s: &decks_core::engine::RunStyle| s.size_pt().map_or(base, |pt| pt * text_scale * 96.0 / 72.0);
     let mut at = 0;
-    let mut sizes = Vec::new();
+    // A line's own break sizes it only when it is empty (#1399).
+    let (mut sizes, mut breaks) = (Vec::new(), Vec::new());
     for r in para {
         let span = at..at + r.text.len();
         at = span.end;
         if !r.text.is_empty() && span.start < line.end.max(line.start + 1) && span.end > line.start {
-            sizes.push(px(&r.style));
+            let only_breaks = r.text.chars().all(|c| c == decks_core::engine::LINE_BREAK);
+            if only_breaks { &mut breaks } else { &mut sizes }.push(px(&r.style));
         }
     }
     if sizes.is_empty() {
-        end_run.or(para.first().map(|r| &r.style)).or(lead).map_or(base, px)
+        sizes = breaks;
+    }
+    if sizes.is_empty() {
+        end_run.or(para.last().map(|r| &r.style)).or(lead).map_or(base, px)
     } else {
         sizes.into_iter().fold(0.0, f64::max)
     }
@@ -1020,6 +1025,27 @@ mod tests {
         let w = f64::from(spaced[0].layout.line_readonly(0).unwrap().extents().1.width()) / f64::from(pango::SCALE);
         let p = place_inner(&ctx(), text, &tight_run(text), &body, (0.0, 0.0, w + 1.0, 400.0), 1.0, &desc(), None, Pitch::Slide).0;
         assert_eq!(lines_of(&p[0]).len(), 3, "spaced, an empty line opens: {:?}", lines_of(&p[0]));
+    }
+
+    /// The empty line a paragraph's last break opens is as tall as that
+    /// break's run, not the paragraph's first: the staffing questionnaire
+    /// ends a 20 pt bullet with a 14 pt break, and Impress draws the gap
+    /// 14 pt tall (#1399).
+    #[test]
+    fn a_trailing_breaks_line_is_sized_by_the_break() {
+        let run = |text: &str, hp: u16| Run { text: text.into(), style: RunStyle { font_size_hp: Some(hp), ..Default::default() } };
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let height = |runs: &[Run]| {
+            let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+            place_inner(&ctx(), &text, runs, &body, (0.0, 0.0, 400.0, 400.0), 1.0, &desc(), None, Pitch::Slide).1
+        };
+        let line = |pt: f64| SINGLE_LINE * pt * 96.0 / 72.0;
+        let one = height(&[run("One", 40)]);
+        assert!((one - line(20.0)).abs() < 0.01, "a 20 pt line: {one}");
+        for (hp, pt) in [(28, 14.0), (40, 20.0), (60, 30.0)] {
+            let got = height(&[run("One", 40), run("\u{2028}", hp)]);
+            assert!((got - one - line(pt)).abs() < 0.01, "a {pt} pt break opens a {pt} pt line: {got}");
+        }
     }
 
     fn lines_of(p: &Placed) -> Vec<String> {
