@@ -91,7 +91,8 @@ jobs:
             dbus-daemon dbus-x11 xdg-desktop-portal xdg-desktop-portal-gtk \
             gnome-keyring libsecret gsettings-desktop-schemas glib2 \
             adwaita-icon-theme adwaita-fonts-all dejavu-sans-fonts librsvg2 \
-            at-spi2-core python3-pytest python3-pillow python3-gobject python3-pip
+            at-spi2-core util-linux-core \
+            python3-dogtail python3-pytest python3-pillow python3-gobject python3-pip
           python3 -m pip install --break-system-packages --require-hashes \
             -r tests/gui/requirements-capture.txt
 
@@ -132,15 +133,20 @@ jobs:
           meson compile -C _build-mandelbrot
           meson install -C _build-mandelbrot --no-rebuild
 
+      # $PWD, not the github.workspace expression: in a container job that is
+      # the host's path, which does not exist in here.
+      # setpriv: as root in the container gnome-keyring-daemon holds some
+      # capabilities but not ipc_lock, and Fedora 45's aborts when it cannot
+      # keep that one. With none it only warns, as in lifafa.yml.
       - name: Run five-app appearance journey
         if: steps.scope.outputs.run == 'true'
-        env:
-          MANDELBROT_BIN: ${{ github.workspace }}/_mandelbrot-install/bin/fractal
-          MANDELBROT_SCHEMA_DIR: ${{ github.workspace }}/_mandelbrot-install/share/glib-2.0/schemas
-          GUI_APPEARANCE_OUT: ${{ github.workspace }}/tests/gui/appearance/out
         run: |
+          export MANDELBROT_BIN="$PWD/_mandelbrot-install/bin/fractal"
+          export MANDELBROT_SCHEMA_DIR="$PWD/_mandelbrot-install/share/glib-2.0/schemas"
+          export GUI_APPEARANCE_OUT="$PWD/tests/gui/appearance/out"
           export XDG_DATA_DIRS="$PWD/_mandelbrot-install/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-          tests/gui/run_appearance_tests.sh
+          setpriv --bounding-set=-all --inh-caps=-all -- \
+            tests/gui/run_appearance_tests.sh
 
       - name: Summary
         if: always() && steps.scope.outputs.run == 'true'

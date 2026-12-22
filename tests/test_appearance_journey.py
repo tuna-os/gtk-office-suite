@@ -138,6 +138,48 @@ class AppearanceJourneyWiring(unittest.TestCase):
         )
         self.assertIn("gstreamer1-plugins-bad-free-devel", install["run"].split())
 
+    def test_ci_workflow_runs_the_journey_without_capabilities(self):
+        """As root in the container gnome-keyring-daemon holds some capabilities
+        but not ipc_lock, and Fedora 45's aborts when it cannot keep that one.
+        With an empty bounding set it holds none and only warns."""
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        journey = next(s for s in steps if s.get("name") == "Run five-app appearance journey")
+        self.assertRegex(
+            journey["run"].replace("\\\n", " "),
+            r"(?m)^setpriv --bounding-set=-all --inh-caps=-all --\s+tests/gui/run_appearance_tests\.sh$",
+        )
+        install = next(
+            s for s in steps if s.get("name") == "Install build, portal, and nested Wayland dependencies"
+        )
+        self.assertIn("util-linux-core", install["run"].split(), "util-linux-core ships setpriv")
+
+    def test_ci_workflow_installs_the_dogtail_that_conftest_imports(self):
+        """pytest loads tests/gui/conftest.py for the journey, and that imports
+        dogtail: without it no journey is collected."""
+        self.assertIn("from dogtail import", (GUI / "conftest.py").read_text(encoding="utf-8"))
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        install = next(
+            s for s in steps if s.get("name") == "Install build, portal, and nested Wayland dependencies"
+        )
+        self.assertIn("python3-dogtail", install["run"].split())
+
+    def test_ci_workflow_gives_the_journey_paths_inside_the_container(self):
+        """In a container job `github.workspace` is the host's path, which does
+        not exist in the container: Mandelbrot would not be found there, and
+        the report would land outside the directory that is uploaded."""
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        journey = next(s for s in steps if s.get("name") == "Run five-app appearance journey")
+        self.assertNotIn("github.workspace", str(journey))
+        for line in (
+            'export MANDELBROT_BIN="$PWD/_mandelbrot-install/bin/fractal"',
+            'export MANDELBROT_SCHEMA_DIR="$PWD/_mandelbrot-install/share/glib-2.0/schemas"',
+            'export GUI_APPEARANCE_OUT="$PWD/tests/gui/appearance/out"',
+        ):
+            self.assertIn(line, journey["run"].splitlines())
+
     def _scope_of_pull_request(self, changed: str) -> str:
         """What the workflow's own 'Trust the checkout' and scope scripts write
         to GITHUB_OUTPUT on the merge commit of a pull request changing `changed`."""
