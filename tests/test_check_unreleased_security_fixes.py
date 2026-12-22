@@ -5,6 +5,7 @@ A fix on the default branch that no published build carries protects nobody,
 and nothing else says that a release is due. Each case here is a small git
 repository made for the test, with commit dates set in the past."""
 
+import json
 import os
 import subprocess
 import sys
@@ -49,8 +50,87 @@ def released_repo(tmp_path, tag="v1.0.0"):
     return repo
 
 
-def check(repo, *args):
-    return subprocess.run([sys.executable, TOOL, *args], cwd=repo, capture_output=True, text=True)
+# A subprocess running the tool imports this first: it stands in for the GitHub
+# API, so the tests read a recorded answer instead of the network.
+GITHUB_STUB = """\
+import io
+import json
+import os
+import urllib.request
+
+
+class Recorded(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def urlopen(request, timeout=None):
+    with open(os.environ["RECORDED_GITHUB_ANSWER"], encoding="utf-8") as handle:
+        return Recorded(json.dumps(json.load(handle)).encode())
+
+
+urllib.request.urlopen = urlopen
+"""
+
+
+def head(repo):
+    return subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def merged_pull_request(repo, subject, days_ago, path="app/file.txt"):
+    """A pull request branch merged with --no-ff; returns the merge commit."""
+    branch = f"pull-{head(repo)[:8]}"
+    git(repo, "checkout", "-b", branch)
+    commit(repo, subject, days_ago, path=path)
+    git(repo, "checkout", "main")
+    git(repo, "merge", "--no-ff", "-m", f"Merge pull request {branch}: {subject}", branch, days_ago=days_ago)
+    return head(repo)
+
+
+def github_answer(*pulls):
+    """The GraphQL answer for pull requests of (merge commit, labels, closed issue labels)."""
+    nodes = []
+    for merge, labels, issue_labels in pulls:
+        nodes.append(
+            {
+                "mergeCommit": {"oid": merge},
+                "labels": {"nodes": [{"name": name} for name in labels]},
+                "closingIssuesReferences": {
+                    "nodes": [{"labels": {"nodes": [{"name": name} for name in issue_labels]}}]
+                },
+            }
+        )
+    return {
+        "data": {
+            "search": {
+                "pageInfo": {"hasNextPage": False, "endCursor": None},
+                "nodes": nodes,
+            }
+        }
+    }
+
+
+def check(repo, *args, answer=None):
+    env = dict(os.environ)
+    if answer is not None:
+        stub = repo.parent / "github-stub"
+        stub.mkdir(exist_ok=True)
+        (stub / "sitecustomize.py").write_text(GITHUB_STUB, encoding="utf-8")
+        recorded = repo.parent / "recorded-github.json"
+        recorded.write_text(json.dumps(answer), encoding="utf-8")
+        env["PYTHONPATH"] = str(stub)
+        env["RECORDED_GITHUB_ANSWER"] = str(recorded)
+        env["GH_TOKEN"] = "test-token"
+    return subprocess.run([sys.executable, TOOL, *args], cwd=repo, capture_output=True, text=True, env=env)
+
+
+def with_label(repo, answer, *args):
+    return check(repo, "--github-label", "security", "--github-repo", "tuna-os/gtk-office-suite", *args, answer=answer)
 
 
 def test_nothing_after_the_release_passes(tmp_path):
@@ -155,3 +235,48 @@ def test_a_shallow_clone_cannot_run(tmp_path):
     result = check(shallow)
     assert result.returncode == 2
     assert "shallow" in result.stderr
+
+
+def test_a_plain_titled_fix_that_closed_a_labelled_issue_is_listed(tmp_path):
+    repo = released_repo(tmp_path)
+    merge = merged_pull_request(repo, "fix: keep the header guard when a proxy rewrites it", 9)
+    answer = github_answer((merge, [], ["security"]))
+    result = with_label(repo, answer, "--path", "app")
+    assert result.returncode == 1, result.stderr
+    assert "Merge pull request" in result.stdout
+
+
+def test_a_labelled_pull_request_with_no_issue_is_listed(tmp_path):
+    repo = released_repo(tmp_path)
+    merge = merged_pull_request(repo, "harden: check the peer before trusting its frames", 9)
+    answer = github_answer((merge, ["security"], []))
+    result = with_label(repo, answer)
+    assert result.returncode == 1, result.stderr
+    assert "harden: check the peer" in result.stdout
+
+
+def test_a_labelled_docs_only_change_outside_the_paths_is_not(tmp_path):
+    repo = released_repo(tmp_path)
+    merge = merged_pull_request(repo, "docs: describe the guard", 9, path="docs/guard.md")
+    answer = github_answer((merge, ["security"], []))
+    assert with_label(repo, answer, "--path", "app").returncode == 0
+    assert with_label(repo, answer).returncode == 1
+
+
+def test_a_failed_query_exits_2(tmp_path):
+    repo = released_repo(tmp_path)
+    merged_pull_request(repo, "harden: check the peer before trusting its frames", 9)
+    result = with_label(repo, {"errors": [{"message": "the token may not read pull requests"}]})
+    assert result.returncode == 2
+    assert "could not answer" in result.stderr
+
+
+def test_the_run_without_the_option_is_unchanged(tmp_path):
+    repo = released_repo(tmp_path)
+    merge = merged_pull_request(repo, "harden: check the peer before trusting its frames", 9)
+    answer = github_answer((merge, ["security"], ["security"]))
+    assert with_label(repo, answer).returncode == 1
+    result = check(repo)
+    assert result.returncode == 0, result.stderr
+    assert "no security fix is waiting" in result.stdout
+    assert "Merge pull request" not in result.stdout
