@@ -112,6 +112,12 @@ menu event-actions-menu {
       action: "event.cancel-send";
       hidden-when: "action-missing";
     }
+
+    item {
+      label: _("_Discard Edit");
+      action: "event.cancel-edit";
+      hidden-when: "action-missing";
+    }
   }
 
   section {

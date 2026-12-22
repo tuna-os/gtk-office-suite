@@ -1,0 +1,1 @@
+- Mandelbrot: Retry is offered again for a message that a bridge could not deliver.

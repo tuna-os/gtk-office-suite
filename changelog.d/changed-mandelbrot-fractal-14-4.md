@@ -1,0 +1,1 @@
+- Mandelbrot: updated to Fractal 14.4, with fixes from its development branch: a Show Profile button on invites, clearer room permissions, no direct chat actions for rooms you left, and the right check for whether you can write in an encrypted room.
