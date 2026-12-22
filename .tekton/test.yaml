@@ -173,8 +173,8 @@ spec:
                 - {name: RUSTUP_HOME, value: /workspace/cache/rustup}
                 - {name: CARGO_HOME, value: /workspace/cache/cargo}
                 - {name: CARGO_TERM_COLOR, value: always}
-                - {name: CARGO_PROFILE_DEV_DEBUG, value: line-tables-only}
-                - {name: CARGO_PROFILE_TEST_DEBUG, value: line-tables-only}
+                - {name: CARGO_PROFILE_DEV_DEBUG, value: "0"}
+                - {name: CARGO_PROFILE_TEST_DEBUG, value: "0"}
                 - {name: CARGO_INCREMENTAL, value: "0"}
                 # Shared Rust compile cache (sccache over WebDAV, namespace
                 # build-cache). CARGO_INCREMENTAL stays 0: sccache cannot
