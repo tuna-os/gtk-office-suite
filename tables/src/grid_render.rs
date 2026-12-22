@@ -502,14 +502,16 @@ fn calc_wrap_row_px(layout: &pango::Layout) -> Option<f64> {
     let family = desc.family()?.to_string();
     let bold = desc.weight() >= pango::Weight::Semibold;
     let italic = desc.style() != pango::Style::Normal;
-    Some(wrap_row_px(font_box_em(&family, bold, italic)?, size_pt, dpi))
+    Some(wrap_row_px(font_box_em(&family, bold, italic)?, size_pt, dpi, layout.line_count()))
 }
 
-/// A glyph box of `em` ems at `size_pt` as a row: in whole twips first, as
-/// Calc keeps row heights, then whole pixels. Inter 11's 314.6 twips are
-/// 315, 21 px, not the 20.98 px floored to 20.
-fn wrap_row_px(em: f64, size_pt: f64, dpi: f64) -> f64 {
-    let twips = (em * size_pt * 20.0).round();
+/// `lines` lines of a glyph box of `em` ems at `size_pt` as a row: each
+/// line in whole twips, as Calc keeps heights, then whole pixels. Inter
+/// 11's 314.6 twips are 315, 21 px, not the 20.98 px floored to 20; two
+/// lines of Inter 8 (229 twips each) are 30 px, as Calc refits
+/// hmt-annual-report's wrapped label.
+fn wrap_row_px(em: f64, size_pt: f64, dpi: f64, lines: i32) -> f64 {
+    let twips = f64::from(lines.max(1)) * (em * size_pt * 20.0).round();
     (twips * dpi / 1440.0).floor()
 }
 
@@ -711,7 +713,21 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                     continue;
                 }
             }
-            let pad = if fit { FIT_ROW_PAD } else { GROW_ROW_PAD };
+            // Calc refits wrapped lines to the lines alone: supervising-panel's
+            // two- and three-line Arial 12 rows are 35.75 and 53.6 px there
+            // (lines of 17.9 px), where the single-line pad made every one
+            // 1.5 px taller and the page ended a row early. A CFF font's
+            // lines are its glyph box (`calc_wrap_row_px`).
+            let pad = match (fit, layout.line_count() > 1) {
+                (true, true) => 0.0,
+                (true, false) => FIT_ROW_PAD,
+                (false, _) => GROW_ROW_PAD,
+            };
+            if fit && layout.line_count() > 1 {
+                if let Some(px) = calc_wrap_row_px(&layout) {
+                    need = need.max(px);
+                }
+            }
             // A fitted row measures the line unrounded: Pango's 16.9 px
             // line is 17 once rounded, and Calc's 18.4 px row then came
             // out 19 (#2724), half a pixel a row, three rows over a page.
@@ -1538,8 +1554,31 @@ mod tests {
     #[test]
     fn a_wrapped_line_is_as_tall_as_calc_measures_its_glyph_box() {
         let inter = (2269.0 + 660.0) / 2048.0;
-        assert_eq!(wrap_row_px(inter, 11.0, 96.0), 21.0);
-        assert_eq!(wrap_row_px(inter, 12.0, 96.0), 22.0);
+        assert_eq!(wrap_row_px(inter, 11.0, 96.0, 1), 21.0);
+        assert_eq!(wrap_row_px(inter, 12.0, 96.0, 1), 22.0);
+        assert_eq!(wrap_row_px(inter, 8.0, 96.0, 2), 30.0);
+    }
+
+    /// A row Calc refits holding wrapped lines in a TrueType font is the
+    /// lines alone, with no pad: supervising-panel's two-line Arial 12
+    /// rows are 35.75 px in Calc.
+    #[test]
+    fn a_refitted_row_of_wrapped_lines_has_no_pad() {
+        let mut sheet = SheetModel::new("S", 1, 1, 0);
+        sheet.set_col_width(0, 60.0);
+        sheet.data[0][0] = "Caversham Bridge House".into();
+        sheet.styles[0][0].font_family = Some("Liberation Sans".into());
+        sheet.styles[0][0].font_size = Some(12.0);
+        sheet.styles[0][0].wrap = true;
+        sheet.fit_rows.insert(0);
+        let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        suite_common::use_ui_font_rendering(&cr);
+        let layout = cell_layout(&cr, &sheet, 0, 0, "Caversham Bridge House", sheet.col_width(0), None);
+        assert!(layout.line_count() > 1, "the text wraps");
+        let lines = layout.size().1 as f64 / pango::SCALE as f64;
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], lines.max(CALC_STD_ROW_PX));
     }
 
     /// A TrueType font is not measured by its box, however tall: Calc
