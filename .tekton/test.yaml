@@ -257,8 +257,10 @@ spec:
                 # `set -e` does not apply inside a subshell whose status is
                 # tested (`( ... ) || rc=$?`), so take the status afterwards.
                 set +e
+                failed_step=$(mktemp)
                 (
                   set -euxo pipefail
+                  trap 'echo "$BASH_COMMAND" > "$failed_step"' ERR
                   cargo clippy --workspace --all-targets -- -D warnings
                   scripts/with-display.sh cargo nextest run --workspace --profile ci
                   scripts/with-display.sh cargo test --doc --workspace
@@ -296,4 +298,36 @@ spec:
                 skip_rc=$?
 
                 "$RUSTC_WRAPPER" --show-stats || true
+
+                # End the log with the cause: a failed check shows only its tail.
+                # Reporting only; the last line alone decides the exit status.
+                if [ "$rc" -ne 0 ]; then
+                  echo "FAILED STEP (exit $rc): $(cat "$failed_step")"
+                  python3 - target/nextest/ci/junit.xml target/nextest/collab/junit.xml <<'PY'
+                import os, sys
+                import xml.etree.ElementTree as ET
+
+                failed = []
+                for path in filter(os.path.exists, sys.argv[1:]):
+                    try:
+                        cases = list(ET.parse(path).iter("testcase"))
+                    except ET.ParseError as err:
+                        print(f"cannot read {path}: {err}")
+                        continue
+                    for case in cases:
+                        for child in case:
+                            if child.tag in ("failure", "error"):
+                                text = (child.get("message") or child.text or "").strip()
+                                first = text.splitlines()[0] if text else "(no message)"
+                                failed.append(f"{case.get('classname')} {case.get('name')}: {first}")
+                                break
+                for entry in failed[:20]:
+                    print("FAILED TEST", entry)
+                if len(failed) > 20:
+                    print(f"... and {len(failed) - 20} more failed tests")
+                PY
+                fi
+                if [ "$skip_rc" -ne 0 ]; then
+                  echo "FAILED: the skip-reason report (exit $skip_rc)"
+                fi
                 [ "$rc" -eq 0 ] && [ "$skip_rc" -eq 0 ]
