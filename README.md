@@ -189,7 +189,7 @@ on screen while you work, are catching up, and are now measured:
 | App | Single-feature fixtures, Tiers A and B | Real documents | Shipped Flatpak (Tier C) | Status |
 |---|---|---|---|---|
 | **Letters** | 49 / 49 green | 30 / 30 green | 73 / 79 green | Not yet usable for everyday documents |
-| **Tables** | 46 / 54 green; not green: `tables/column-strips`, `tables/fit-to-width`, `tables/hyperlink-overflow-unheaded`, `tables/paginated-manual-breaks`, `tables/paginated-margins`, `tables/paginated-ods-header-margin`, `tables/unheaded-bordered-musts`, `tables/wrap-wide-default-font` | 18 / 30 green | 34 / 84 green | Not yet usable for everyday documents |
+| **Tables** | 47 / 54 green; not green: `tables/column-strips`, `tables/fit-to-width`, `tables/hyperlink-overflow-unheaded`, `tables/paginated-manual-breaks`, `tables/paginated-ods-header-margin`, `tables/unheaded-bordered-musts`, `tables/wrap-wide-default-font` | 19 / 30 green | 34 / 84 green | Not yet usable for everyday documents |
 | **Decks** | 41 / 46 green; not green: `decks/autofit-over-columns`, `decks/autofit-stakeholders`, `decks/small-caption-text`, `decks/table-cell-line-pitch-arial`, `decks/table-numeric-cells` | 14 / 30 green | 28 / 76 green | Not yet usable for everyday documents |
 <!-- render-status:end -->
 

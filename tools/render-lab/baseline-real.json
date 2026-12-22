@@ -441,7 +441,7 @@
   },
   "tables/real-ukhsa-government-procurement-card-gpc-transactio": {
     "A": "green",
-    "B": "amber",
+    "B": "green",
     "C": "amber"
   }
 }
