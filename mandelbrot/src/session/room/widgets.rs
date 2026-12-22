@@ -76,16 +76,27 @@ pub fn widgets_from_state<'a>(
 ) -> BTreeMap<String, Widget> {
     let mut map = BTreeMap::new();
     for (key, content) in events {
-        match parse_widget(key, content) {
-            Some(w) => {
-                map.insert(w.id.clone(), w);
-            }
-            None => {
-                map.remove(key);
-            }
-        }
+        apply_widget_state_event(&mut map, key, content);
     }
     map
+}
+
+/// Apply one widget state event, returning whether it changed the live map.
+pub(super) fn apply_widget_state_event(
+    widgets: &mut BTreeMap<String, Widget>,
+    state_key: &str,
+    content: &Value,
+) -> bool {
+    match parse_widget(state_key, content) {
+        Some(widget) => {
+            if widgets.get(state_key) == Some(&widget) {
+                return false;
+            }
+            widgets.insert(widget.id.clone(), widget);
+            true
+        }
+        None => widgets.remove(state_key).is_some(),
+    }
 }
 
 fn percent_encode(s: &str) -> String {
@@ -216,6 +227,26 @@ mod tests {
         assert_eq!(m.len(), 2);
         let m = widgets_from_state([("a", &a), ("b", &b), ("a", &gone)]);
         assert_eq!(m.keys().collect::<Vec<_>>(), ["b"]);
+    }
+
+    #[test]
+    fn state_update_adds_replaces_and_removes_widget() {
+        let mut widgets = BTreeMap::new();
+        let initial = json!({"url":"https://one"});
+        let updated = json!({"url":"https://two"});
+        let tombstone = json!({});
+
+        assert!(apply_widget_state_event(&mut widgets, "widget", &initial));
+        assert_eq!(widgets["widget"].url, "https://one");
+        assert!(apply_widget_state_event(&mut widgets, "widget", &updated));
+        assert_eq!(widgets["widget"].url, "https://two");
+        assert!(apply_widget_state_event(&mut widgets, "widget", &tombstone));
+        assert!(widgets.is_empty());
+        assert!(!apply_widget_state_event(
+            &mut widgets,
+            "widget",
+            &tombstone
+        ));
     }
 
     #[test]
