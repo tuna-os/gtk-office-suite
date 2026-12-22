@@ -155,6 +155,7 @@ session_view/room_history/thread_panel.blp
 session_view/room_history/title.blp
 session_view/room_history/typing_row.blp
 session_view/room_history/verification_info_bar.blp
+session_view/room_picker_dialog.blp
 session_view/sidebar/icon_item_row.blp
 session_view/sidebar/mod.blp
 session_view/sidebar/room_row.blp

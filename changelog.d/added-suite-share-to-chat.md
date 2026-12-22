@@ -1,0 +1,1 @@
+- Letters, Tables, Decks and Lifafa: *Share to Chat…* hands the document, or an attachment, to Mandelbrot, which asks for the room and for a confirmation before sending. Shown where Mandelbrot is installed (#3279).

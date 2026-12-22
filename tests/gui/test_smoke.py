@@ -12030,6 +12030,66 @@ class DecksSendAsPdfByEmailSmoke(DecksSendByEmailSmoke):
     magic = b"%PDF-"
 
 
+class ShareToChatMixin:
+    """Share to Chat (INTEGRATION-PLAN A3): the app writes its document in its
+    own format to a temporary file and hands it to Mandelbrot. SUITE_CHAT_SPOOL
+    points the hand-over at a directory and has Mandelbrot count as installed,
+    so the test reads the file that would have been shared."""
+
+    aid = ""
+    extension = ""
+
+    def setUp(self):
+        self._chat_spool = os.path.join(self.temp_dir(prefix=f"{self.app_name}-chat-"), "spool")
+        self.launch_env = {**getattr(self, "launch_env", {}), "SUITE_CHAT_SPOOL": self._chat_spool}
+        super().setUp()
+
+    def test_share_to_chat_hands_over_the_document(self):
+        self.gapplication_action(self.aid, "share-to-chat")
+
+        def shared():
+            if not os.path.isdir(self._chat_spool):
+                return []
+            return [n for n in os.listdir(self._chat_spool)
+                    if n.endswith("." + self.extension) and os.path.getsize(os.path.join(self._chat_spool, n)) > 0]
+
+        names = self.wait_until(shared, bool, description="the document to be handed to the chat app")
+        self.assertEqual(len(names), 1, f"one {self.extension} file, got {os.listdir(self._chat_spool)}")
+        with open(os.path.join(self._chat_spool, names[0]), "rb") as f:
+            self.assertTrue(f.read().startswith(b"PK"), "the shared file is a real document")
+        self.assertIsNone(self.process.poll(), f"{self.app_name} crashed sharing to a chat")
+
+
+class LettersShareToChatSmoke(ShareToChatMixin, BaseGUITestCase):
+    app_name = "letters"
+    aid = "org.tunaos.letters"
+    extension = "docx"
+
+    def setUp(self):
+        path = os.path.join(self.temp_dir(prefix="letters-chat-doc-"), "Quarterly note.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("Quarterly numbers are attached.\n")
+        self.launch_args = [path]
+        self.isolate_snapshot(prefix="letters-chat-snap-")
+        super().setUp()
+
+    def test_share_to_chat_hands_over_the_document(self):
+        self.wait_until(lambda: self.trigger_snapshot(self.aid)["paragraphs"], bool, description="the note to open")
+        super().test_share_to_chat_hands_over_the_document()
+
+
+class TablesShareToChatSmoke(ShareToChatMixin, BaseGUITestCase):
+    app_name = "tables"
+    aid = "org.tunaos.tables"
+    extension = "xlsx"
+
+
+class DecksShareToChatSmoke(ShareToChatMixin, BaseGUITestCase):
+    app_name = "decks"
+    aid = "org.tunaos.decks"
+    extension = "pptx"
+
+
 class PrintSpoolMixin:
     """Print in Tables and Decks (#2839): the document as Export as PDF lays
     it out, handed to GtkPrintDialog. SUITE_PRINT_SPOOL points the hand-over

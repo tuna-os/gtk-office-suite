@@ -35,6 +35,23 @@ the attachment into `<dir>` instead of sending. The GUI journeys
 (`LettersSendByEmailSmoke`, `TablesSendByEmailSmoke`, `DecksSendByEmailSmoke`)
 use it.
 
+The attachment is staged in a private directory: in `/tmp`, or inside Flatpak
+in `$XDG_RUNTIME_DIR/app/<app id>`, because a portal cannot hand over a file
+from the sandbox's own `/tmp`.
+
+## Share to Chat and Matrix meetings
+
+An attachment's menu has **Share to Chat…** when Mandelbrot is installed. It
+uses the same `suite_common::chat` as Letters, Tables and Decks: the file goes
+to Mandelbrot read-only through the Documents portal, and Mandelbrot asks for
+the room and for a confirmation. For a test, `SUITE_CHAT_SPOOL=<dir>` copies
+the file into `<dir>` instead.
+
+An event whose URL, location or notes link to a Matrix room (`matrix:` or
+matrix.to) has a **Join Meeting** button. It opens the room's call screen in
+Mandelbrot (`start-call`), which joins nothing by itself. Without Mandelbrot
+the link opens in the default application.
+
 ## What Lifafa already does, and what is left
 
 Lifafa's desktop file already registers it for `x-scheme-handler/mailto`,

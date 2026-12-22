@@ -27,6 +27,7 @@ fn menu_section() -> gio::Menu {
     section.append(Some("Export Slide as P_NG…"), Some("app.export-png"));
     section.append(Some("Send by _Email…"), Some("app.send-by-email"));
     section.append(Some("Send as _PDF by Email…"), Some("app.send-as-pdf-by-email"));
+    section.append_item(&suite_common::chat::menu_item("Share to C_hat…", "app.share-to-chat"));
     section
 }
 
@@ -112,6 +113,17 @@ pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, 
         act.connect_activate(send_by_email(ctl, window, "pdf", true));
         app.add_action(&act);
     }
+    // Share to Chat: the same file, handed to Mandelbrot, which asks for the
+    // room (INTEGRATION-PLAN A3).
+    {
+        let (ctl, win) = (ctl.clone(), window.clone());
+        let act = gio::SimpleAction::new("share-to-chat", None);
+        act.connect_activate(move |_, _| {
+            suite_common::chat::share_document(&win, stage(&ctl, "pptx", false).map(|(_, path)| path));
+        });
+        suite_common::chat::enable_while_available(&act);
+        app.add_action(&act);
+    }
     {
         let (ctl, win) = (ctl.clone(), window.clone());
         let act = gio::SimpleAction::new("export-png", None);
@@ -127,6 +139,19 @@ pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, 
     }
 }
 
+/// Write the deck to a temporary file to hand to another app: as `extension`,
+/// its own format, or the PDF export when `pdf`. Returns its name and path.
+fn stage(ctl: &DecksController, extension: &str, pdf: bool) -> Result<(String, std::path::PathBuf), String> {
+    let name = suite_common::mail::attachment_name(&stem(ctl), extension);
+    let path = suite_common::mail::staging_dir().map_err(|e| e.to_string())?.join(&name);
+    if pdf {
+        crate::export::export_pdf(&ctl.deck(), &path, None)?;
+    } else {
+        decks_core::write_deck_with_context(&path.to_string_lossy(), &ctl.deck(), &ctl.carried_for_save())?;
+    }
+    Ok((name, path))
+}
+
 /// The handler for a Send by Email action: write the deck as `extension` (its
 /// own format, or the PDF export when `pdf`) to a temporary file and hand the
 /// mail client a draft with it attached.
@@ -138,18 +163,8 @@ fn send_by_email(
 ) -> impl Fn(&gio::SimpleAction, Option<&glib::Variant>) + 'static {
     let (ctl, win) = (ctl.clone(), window.clone());
     move |_, _| {
-        let name = suite_common::mail::attachment_name(&stem(&ctl), extension);
-        let written = suite_common::mail::staging_dir().map_err(|e| e.to_string()).and_then(|dir| {
-            let path = dir.join(&name);
-            let result = if pdf {
-                crate::export::export_pdf(&ctl.deck(), &path, None)
-            } else {
-                decks_core::write_deck_with_context(&path.to_string_lossy(), &ctl.deck(), &ctl.carried_for_save())
-            };
-            result.map(|()| path)
-        });
-        match written {
-            Ok(path) => {
+        match stage(&ctl, extension, pdf) {
+            Ok((name, path)) => {
                 let draft = suite_common::mail::MailDraft::for_document("Decks", &name, path);
                 let parent = win.clone();
                 suite_common::mail::compose(&win, draft, move |result| {
@@ -174,14 +189,15 @@ mod tests {
     }
 
     #[test]
-    fn the_export_section_offers_pdf_handouts_png_and_email() {
+    fn the_export_section_offers_pdf_handouts_png_email_and_chat() {
         let section = menu_section();
         let m: &gio::MenuModel = section.upcast_ref();
-        assert_eq!(m.n_items(), 5);
+        assert_eq!(m.n_items(), 6);
         assert_eq!(action_of(m, 0), Some(("app.export-pdf".into(), None)));
         assert_eq!(action_of(m, 2), Some(("app.export-png".into(), None)));
         assert_eq!(action_of(m, 3), Some(("app.send-by-email".into(), None)));
         assert_eq!(action_of(m, 4), Some(("app.send-as-pdf-by-email".into(), None)));
+        assert_eq!(action_of(m, 5), Some(("app.share-to-chat".into(), None)));
         let handouts = m.item_link(1, "submenu").expect("a handouts submenu");
         let targets: Vec<Option<(String, Option<u32>)>> = (0..handouts.n_items()).map(|i| action_of(&handouts, i)).collect();
         assert_eq!(

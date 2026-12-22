@@ -9,6 +9,7 @@
 #   - `open-room` with a room ID shows that room,
 #   - `share-file` with a file and that room shows the file in the composer's
 #     confirmation (nothing is sent until a person confirms),
+#   - `share-file` with a file and no room asks for the room,
 #   - `open-room` with something that is not a room shows the "Not a Matrix
 #     room" toast instead of doing nothing.
 #
@@ -101,6 +102,14 @@ if action share-file "('$SHARE_FILE', '$ROOM')" >"$LOG_DIR/share-file.log" 2>&1 
     result PASS share-file "share-file shows the file in the room's composer"
 else
     result FAIL share-file "see share-file.log and drive-share-file.log"
+fi
+
+if action share-file "('$SHARE_FILE', '')" >"$LOG_DIR/share-file-ask.log" 2>&1 &&
+    python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 wait-name "Share to Chat" \
+        >"$LOG_DIR/drive-share-file-ask.log" 2>&1; then
+    result PASS share-file-ask "share-file without a room shows the room picker"
+else
+    result FAIL share-file-ask "see share-file-ask.log and drive-share-file-ask.log"
 fi
 
 if action open-room "'not a room'" >"$LOG_DIR/bad-target.log" 2>&1 &&

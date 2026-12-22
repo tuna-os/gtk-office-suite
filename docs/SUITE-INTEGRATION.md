@@ -41,10 +41,12 @@ that builds it in the Flatpak SDK it needs.
    once and the apps share it (secret storage via the Secret portal), instead
    of each asking for credentials.
 3. **Hand-offs between apps.** Send by Email (shipped: Letters, Tables and
-   Decks open a Lifafa compose with the document attached). Next:
-   share a document into a Matrix room from any app, start a call from a
-   document's collaborator list, attach from the file chooser's recent
-   documents in Lifafa's composer.
+   Decks open a Lifafa compose with the document attached), Share to Chat
+   (Letters, Tables, Decks and Lifafa hand a document to Mandelbrot, which
+   asks for the room), opening a received file from Mandelbrot in the app for
+   it, and joining a Matrix meeting from Lifafa's calendar. Next: start a
+   call from a document's collaborator list, attach from the file chooser's
+   recent documents in Lifafa's composer.
 4. **One release.** One Flatpak remote, one release cadence, one set of
    evidence (the capability ledger and the GUI journeys) covering all five
    apps.

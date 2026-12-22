@@ -29,6 +29,9 @@ requirements, limitations, and troubleshooting, is [CALLING.md](CALLING.md).
   Closing the view keeps the call running; a compact call bar above the room
   timeline returns you to it.
 
+* **Staying awake**: the computer does not suspend during a call, and the
+  screen stays on while there is video or a shared screen to look at.
+
 * **Incoming calls**: urgent system notifications with Accept/Decline, using
   the freedesktop notification portal v2 `call.incoming` category (fully
   supported on Phosh; GNOME Shell support is landing across releases —
@@ -176,6 +179,15 @@ matrix-authentication-service):
   best match and the most recently active first, with their avatar. With
   several accounts, each result says which one it is from and opens there.
   "Show all results" opens the same search in the room list.
+
+* **Open received files**: click a file in the conversation to open it in the
+  default app for it, such as Letters for a document. The app gets a read-only
+  copy, which is removed when Mandelbrot quits, so save the file to keep or
+  change it. A file that is a program, or that can contain one, asks first.
+
+* **Share to Chat**: Letters, Tables, Decks and Lifafa can hand a document to
+  Mandelbrot. You choose the room, and nothing is sent before you confirm it.
+  Lifafa's calendar opens the call screen for a meeting in a Matrix room.
 
 ## Under the hood
 

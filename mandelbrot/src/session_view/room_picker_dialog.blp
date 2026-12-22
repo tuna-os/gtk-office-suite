@@ -1,0 +1,96 @@
+using Gtk 4.0;
+using Adw 1;
+
+template $RoomPickerDialog: Adw.Dialog {
+  title: _("Share to Chat");
+  content-width: 380;
+  content-height: 560;
+  focus-widget: search_entry;
+
+  child: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {}
+
+    [top]
+    Adw.Clamp {
+      child: Gtk.Box {
+        orientation: vertical;
+        spacing: 12;
+        margin-start: 12;
+        margin-end: 12;
+        margin-bottom: 6;
+
+        Gtk.Label file_label {
+          wrap: true;
+          wrap-mode: word_char;
+          justify: center;
+
+          styles [
+            "dimmed",
+          ]
+        }
+
+        Gtk.SearchEntry search_entry {
+          placeholder-text: _("Search rooms and people");
+          search-changed => $search_changed() swapped;
+          activate => $select_first() swapped;
+          stop-search => $cancel() swapped;
+
+          accessibility {
+            label: _("Search rooms and people");
+          }
+        }
+      };
+    }
+
+    content: Gtk.Stack stack {
+      Gtk.StackPage {
+        name: "rooms";
+
+        child: Gtk.ScrolledWindow {
+          hscrollbar-policy: never;
+
+          styles [
+            "avatar-row-list",
+          ]
+
+          child: Adw.Clamp {
+            child: Gtk.ListBox list_box {
+              selection-mode: none;
+              activate-on-single-click: true;
+              row-activated => $select_row() swapped;
+
+              styles [
+                "navigation-sidebar",
+              ]
+
+              accessibility {
+                label: _("Rooms");
+              }
+            };
+          };
+        };
+      }
+
+      Gtk.StackPage {
+        name: "no-results";
+
+        child: Adw.StatusPage {
+          icon-name: "system-search-symbolic";
+          title: _("No Results Found");
+          description: _("Try a different search");
+        };
+      }
+
+      Gtk.StackPage {
+        name: "no-rooms";
+
+        child: Adw.StatusPage {
+          icon-name: "chat-bubbles-empty-symbolic";
+          title: _("No Rooms");
+          description: _("Join a room or start a chat to share files in it");
+        };
+      }
+    };
+  };
+}

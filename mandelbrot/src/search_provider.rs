@@ -82,7 +82,7 @@ const AVATARS_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// How well a name matches search terms, the best first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum MatchRank {
+pub(crate) enum MatchRank {
     /// The name starts with the first term.
     Start,
     /// Every term is at the start of a word of the name.
@@ -93,7 +93,7 @@ enum MatchRank {
 
 /// How well `name` matches `terms`, ignoring case and diacritics, like the
 /// search of the sidebar. No terms, or only blank ones, match nothing.
-fn match_rank(name: &str, terms: &[String]) -> Option<MatchRank> {
+pub(crate) fn match_rank(name: &str, terms: &[String]) -> Option<MatchRank> {
     let name = normalized_lower_lay_string(name);
     let terms: Vec<String> = terms
         .iter()

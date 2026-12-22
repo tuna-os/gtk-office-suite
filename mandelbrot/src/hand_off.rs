@@ -9,7 +9,7 @@
 //! * `open-room(target)` shows a room, user or event.
 //! * `start-call(target)` shows the call view of a room.
 //! * `share-file(path, room)` shows the confirmation for sending a file in a
-//!   room (the current one when `room` is empty), see [`ShareRequest`].
+//!   room (chosen by the person when `room` is empty), see [`ShareRequest`].
 //!
 //! `target` is anything a person might paste: a room ID (`!abc:example.org`),
 //! a room alias (`#room:example.org`), a user ID (`@alice:example.org`), a
@@ -92,8 +92,8 @@ impl fmt::Display for ShareError {
 }
 
 /// A `share-file(path, room)` request, checked. `room` is a room ID
-/// (`!id:server`) or alias (`#alias:server`), or `None` for the room that is
-/// open.
+/// (`!id:server`) or alias (`#alias:server`), or `None` to let the
+/// person choose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShareRequest {
     pub(crate) path: std::path::PathBuf,

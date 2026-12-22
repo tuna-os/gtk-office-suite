@@ -50,11 +50,11 @@ Building the trace found one path writing around the boundary: **the Decks close
 | decks | Print: the deck's PDF export, handed to the print dialog | `decks/src/export_ui.rs` | `export_pdf` | 2 | export | `tests/gui/test_smoke.py::DecksPrintSmoke` |
 | decks | Export Handouts | `decks/src/export_ui.rs` | `export_pdf` | 3 | export | `tests/gui/test_smoke.py::DecksExportSmoke` |
 | decks | Export Slide as PNG | `decks/src/export_ui.rs` | `export_png` | 1 | export | `tests/gui/test_smoke.py::DecksExportSmoke` |
-| decks | Send by Email: the deck, as a temporary attachment | `decks/src/export_ui.rs` | `write_deck` | 1 | export | `tests/gui/test_smoke.py::DecksSendByEmailSmoke` |
+| decks | Send by Email and Share to Chat: the deck, as a temporary attachment | `decks/src/export_ui.rs` | `write_deck` | 1 | export | `tests/gui/test_smoke.py::DecksSendByEmailSmoke` |
 | decks | Send as PDF by Email: the deck's PDF export, as a temporary attachment | `decks/src/export_ui.rs` | `export_pdf` | 4 | export | `tests/gui/test_smoke.py::DecksSendAsPdfByEmailSmoke` |
-| letters | Send by Email: the tab as a temporary .docx attachment | `letters/src/mail_ui.rs` | `save_buffer_to_file` | 1 | export | `tests/gui/test_smoke.py::LettersSendByEmailSmoke` |
+| letters | Send by Email and Share to Chat: the tab as a temporary .docx attachment | `letters/src/mail_ui.rs` | `save_buffer_to_file` | 1 | export | `tests/gui/test_smoke.py::LettersSendByEmailSmoke` |
 | letters | Send as PDF by Email: the tab's PDF export, as a temporary attachment | `letters/src/mail_ui.rs` | `engine::export_pdf` | 1 | export | `tests/gui/test_smoke.py::LettersSendAsPdfByEmailSmoke` |
-| tables | Send by Email: the workbook as a temporary .xlsx attachment | `tables/src/mail_ui.rs` | `save_engine_to_xlsx` | 1 | export | `tests/gui/test_smoke.py::TablesSendByEmailSmoke` |
+| tables | Send by Email and Share to Chat: the workbook as a temporary .xlsx attachment | `tables/src/mail_ui.rs` | `save_engine_to_xlsx` | 1 | export | `tests/gui/test_smoke.py::TablesSendByEmailSmoke` |
 | decks | Headless `--export-pdf` | `decks/src/main.rs` | `export_pdf` | 1 | export | `tools/render-lab/export_render.py::export_one` |
 | decks | Close guard's Save, file already has a path | `decks/src/window.rs` | `save_deck` | 1 | asks | `tests/gui/test_smoke.py::test_the_close_guards_save_asks_too` |
 | decks | Close guard's Save, never saved (asks for a name) | `decks/src/window.rs` | `save_deck` | 2 | asks | `tests/gui/test_smoke.py::DecksCloseGuardSmoke` |

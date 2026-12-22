@@ -7,6 +7,15 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Added: join meetings in a Matrix room.** An event with a link to a
+  Matrix room (`matrix:` or matrix.to) has a Join Meeting button, which
+  shows the room's call screen in Mandelbrot. Nothing is joined before you
+  press Join there. Without Mandelbrot the link opens in the default app
+  for it.
+- **Added: Share to Chat.** The menu of a file in the attachment drawer
+  hands it to Mandelbrot, which asks for the room and for a confirmation
+  before it sends anything. Shown when Mandelbrot is installed.
+
 - **Added: dictate a quick reply** (#3040). With **Dictate quick replies**
   on in Settings → Privacy (it is off by default), the Quick Reply window
   has a microphone button. The recording goes to an OpenAI-compatible

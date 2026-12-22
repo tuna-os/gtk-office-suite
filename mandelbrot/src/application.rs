@@ -4,7 +4,7 @@ use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gio, glib, glib::clone};
 use ruma::{
-    EventId, OwnedEventId, OwnedRoomId, RoomId,
+    EventId, OwnedEventId, OwnedRoomId, RoomId, RoomOrAliasId,
     api::client::receipt::create_receipt::v3::ReceiptType,
 };
 use tracing::{debug, error, info, warn};
@@ -454,9 +454,9 @@ mod imp {
                     })
                     .build(),
                 // `share-file(path, room)`: show the composer's confirmation for
-                // sending a file in a room, for "Share to Room…" in the other suite
-                // apps. An empty `room` means the room that is open.
-                gio::ActionEntry::builder("share-file")
+                // sending a file in a room, for "Share to Chat…" in the other suite
+                // apps. The user chooses the room if `room` is empty.
+                gio::ActionEntry::builder(SessionIntent::SHARE_FILE_ACTION_NAME)
                     .parameter_type(Some(&<(String, String)>::static_variant_type()))
                     .activate(|obj: &super::Application, _, variant| {
                         let Some((path, room)) =
@@ -656,9 +656,9 @@ mod imp {
             dialog.present(Some(&self.present_main_window()));
         }
 
-        /// Share the file at `path` in `room` (the open room when empty): the
-        /// room is shown and the composer asks the person to confirm sending
-        /// it.
+        /// Share the file at `path` in `room`, or in the room that the person
+        /// chooses when it is empty. Then the composer asks the person to
+        /// confirm sending it.
         fn share_file(&self, path: &str, room: &str) {
             let window = self.present_main_window();
 
@@ -677,28 +677,7 @@ mod imp {
                 return;
             }
 
-            let session_view = window.session_view().clone();
-
-            if let Some(room) = &request.room {
-                let Ok(identifier) = ruma::RoomOrAliasId::parse(room.as_str()) else {
-                    warn!("Cannot share in `{room}`: not a room ID or alias");
-                    toast!(window, gettext("Not a Matrix room"));
-                    return;
-                };
-
-                if !session_view.select_room_if_exists(&identifier) {
-                    warn!("Cannot share in `{room}`: the room is not in this account");
-                    toast!(window, gettext("Room not found"));
-                    return;
-                }
-            }
-
-            let file = gio::File::for_path(&request.path);
-            spawn!(async move {
-                if !session_view.send_file(file).await {
-                    toast!(window, gettext("Open a room to share the file in"));
-                }
-            });
+            self.select_session_for_intent(SessionIntent::ShareFile(request));
         }
 
         /// Process the given URI.
@@ -732,6 +711,11 @@ mod imp {
                         self.process_session_intent(session.session_id(), intent);
                     }
                     _ => {
+                        if let Some(session_id) = self.only_session_for_intent(&intent) {
+                            self.process_session_intent(session_id, intent);
+                            return;
+                        }
+
                         spawn!(clone!(
                             #[weak(rename_to = imp)]
                             self,
@@ -763,6 +747,40 @@ mod imp {
                 self.intent_handler
                     .set(self.session_list.upcast_ref(), vec![handler]);
             }
+        }
+
+        /// The ID of the only session that is in the room of the given intent,
+        /// if the intent is about a call or a file to share in a room.
+        ///
+        /// Returns `None` if several accounts are in the room, or if some
+        /// sessions are not ready, because we cannot know which rooms
+        /// they are in.
+        fn only_session_for_intent(&self, intent: &SessionIntent) -> Option<String> {
+            let identifier = match intent {
+                SessionIntent::ShowRoomCall(MatrixIdUri::Room(room_uri)) => room_uri.id.clone(),
+                SessionIntent::ShareFile(request) => {
+                    RoomOrAliasId::parse(request.room.as_deref()?).ok()?
+                }
+                _ => return None,
+            };
+
+            let mut found = None;
+            for session_info in self.session_list.iter::<SessionInfo>() {
+                let session = session_info.ok()?.downcast::<Session>().ok()?;
+                if session.state() != SessionState::Ready {
+                    return None;
+                }
+
+                let is_joined = session
+                    .room_list()
+                    .get_by_identifier(&identifier)
+                    .is_some_and(|room| room.is_joined());
+                if is_joined && found.replace(session).is_some() {
+                    return None;
+                }
+            }
+
+            found.map(|session| session.session_id().to_owned())
         }
 
         /// Ask the user to choose a session to process the given Matrix ID URI.
