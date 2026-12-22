@@ -1062,6 +1062,8 @@ fn draw_chart_object(
         // Hand-placed labels' offsets, fractions of the chart, in the
         // drawing's units.
         let label_offsets: Vec<Option<(f64, f64)>> = chart.label_offsets.iter().map(|o| o.map(|[x, y]| (x * w, y * h))).collect();
+        let label_colors: Vec<Option<(f64, f64, f64)>> =
+            chart.label_colors.iter().map(|c| c.map(|[r, g, b]| (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0))).collect();
         let opts = suite_common::charts::Options {
             stacked: chart.stacked,
             labels: chart.labels,
@@ -1092,6 +1094,8 @@ fn draw_chart_object(
             plot_outer: chart.plot_outer,
             unlabelled: &chart.unlabelled,
             label_offsets: &label_offsets,
+            label_colors: &label_colors,
+            label_bold: chart.label_bold,
         };
         suite_common::charts::draw_chart_with(cr, &categories, &series, chart.kind, w, h, &opts);
     } else {

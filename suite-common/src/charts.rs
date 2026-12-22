@@ -155,6 +155,35 @@ pub struct Options<'a> {
     /// from the usual place, in the drawing's units. A moved label is
     /// drawn in the chart's text colour, off its column.
     pub label_offsets: &'a [Option<(f64, f64)>],
+    /// The first series' labels' own colours, by category, where the file
+    /// sets one; else the label's usual colour.
+    pub label_colors: &'a [Option<(f64, f64, f64)>],
+    /// Data labels in bold.
+    pub label_bold: bool,
+}
+
+/// A label moved by hand, drawn after every bar: where, its text, colour,
+/// series and category.
+type MovedLabel = (f64, f64, String, (f64, f64, f64), usize, usize);
+
+/// Series `k`'s label colour in category `i`: the point's own, else
+/// `usual`.
+fn label_color(opts: &Options, k: usize, i: usize, usual: (f64, f64, f64)) -> (f64, f64, f64) {
+    opts.label_colors.get(i).copied().flatten().filter(|_| k == 0).unwrap_or(usual)
+}
+
+/// Saves `cr` and sets series `k`'s label weight in category `i`; the
+/// caller restores. A label with its own text is set in its runs' weight,
+/// which the file does not make bold: LibreOffice draws the staffing
+/// deck's range labels regular under a bold `c:txPr`.
+fn label_font(cr: &Context, opts: &Options, k: usize, i: usize) {
+    let _ = cr.save();
+    let own_text = k == 0 && opts.label_texts.get(i).is_some_and(Option::is_some);
+    if opts.label_bold && !own_text {
+        let size = cr.font_matrix().xx();
+        cr.select_font_face("Calibri", gtk4::cairo::FontSlant::Normal, gtk4::cairo::FontWeight::Bold);
+        cr.set_font_size(size);
+    }
 }
 
 /// Series `k`'s label in category `i` moved by hand, where the file moves
@@ -631,7 +660,7 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
     let n = if opts.stacked { 1.0 } else { series.len() as f64 };
     let bar_w = slot / (n + opts.gap.unwrap_or(150.0) / 100.0);
     // Labels moved off their columns, drawn over every column.
-    let mut moved: Vec<(f64, f64, String)> = Vec::new();
+    let mut moved: Vec<MovedLabel> = Vec::new();
     for (i, cat) in categories.iter().enumerate() {
         let at = if opts.reversed { categories.len() - 1 - i } else { i };
         let start = left + at as f64 * slot + (slot - n * bar_w) / 2.0;
@@ -649,20 +678,24 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
             cr.rectangle(x, y_of(to), bar_w, y_of(from) - y_of(to));
             cr.fill().unwrap();
             if labelled(opts, k) {
+                label_font(cr, opts, k, i);
                 let t = point_label(k, i, val, opts);
                 let tw = text_w(cr, &t);
+                let text = TEXT.with(|c| c.get());
                 if let Some((dx, dy)) = label_offset(opts, k, i) {
                     // Its usual place, the segment's middle or over the
                     // column, moved as the file says.
                     let y = if opts.stacked { (y_of(from) + y_of(to)) / 2.0 + CHART_TEXT_PX * 0.35 } else { y_of(to) - 3.0 };
-                    moved.push((x + (bar_w - tw) / 2.0 + dx, y + dy, t));
+                    moved.push((x + (bar_w - tw) / 2.0 + dx, y + dy, t, label_color(opts, k, i, text), k, i));
                 } else if opts.stacked {
                     // In the segment, white on the accent, as PowerPoint's
                     // default centred label reads.
-                    show_in(cr, (1.0, 1.0, 1.0), x + (bar_w - tw) / 2.0, (y_of(from) + y_of(to)) / 2.0 + CHART_TEXT_PX * 0.35, &t);
+                    let color = label_color(opts, k, i, (1.0, 1.0, 1.0));
+                    show_in(cr, color, x + (bar_w - tw) / 2.0, (y_of(from) + y_of(to)) / 2.0 + CHART_TEXT_PX * 0.35, &t);
                 } else {
-                    show(cr, x + (bar_w - tw) / 2.0, y_of(to) - 3.0, &t);
+                    show_in(cr, label_color(opts, k, i, text), x + (bar_w - tw) / 2.0, y_of(to) - 3.0, &t);
                 }
+                let _ = cr.restore();
             }
         }
         if !opts.hide_category_axis {
@@ -670,8 +703,10 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
         }
     }
 
-    for (x, y, t) in &moved {
-        show(cr, *x, *y, t);
+    for (x, y, t, color, k, i) in &moved {
+        label_font(cr, opts, *k, *i);
+        show_in(cr, *color, *x, *y, t);
+        let _ = cr.restore();
     }
     draw_legend(cr, right + 12.0, (top_y + bottom) / 2.0, &legend, Key::Square);
 }
@@ -748,7 +783,7 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
     let n = if opts.stacked { 1.0 } else { series.len() as f64 };
     let bar_h = slot / (n + opts.gap.unwrap_or(150.0) / 100.0);
     // Labels moved off their bars, drawn over every bar.
-    let mut moved: Vec<(f64, f64, String)> = Vec::new();
+    let mut moved: Vec<MovedLabel> = Vec::new();
     for (i, lines) in wrapped.iter().enumerate() {
         let row = if opts.reversed { i } else { count - 1 - i };
         let start = top_y + row as f64 * slot + (slot - n * bar_h) / 2.0;
@@ -766,17 +801,20 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
             cr.rectangle(x_of(from), y, x_of(to) - x_of(from), bar_h);
             cr.fill().unwrap();
             if labelled(opts, k) {
+                label_font(cr, opts, k, i);
                 let t = point_label(k, i, val, opts);
                 let ty = y + bar_h / 2.0 + CHART_TEXT_PX * 0.35;
+                let text = TEXT.with(|c| c.get());
                 if let Some((dx, dy)) = label_offset(opts, k, i) {
                     let x = if opts.stacked { (x_of(from) + x_of(to) - text_w(cr, &t)) / 2.0 } else { x_of(to) + 4.0 };
-                    moved.push((x + dx, ty + dy, t));
+                    moved.push((x + dx, ty + dy, t, label_color(opts, k, i, text), k, i));
                 } else if opts.stacked {
                     let tw = text_w(cr, &t);
-                    show_in(cr, (1.0, 1.0, 1.0), (x_of(from) + x_of(to) - tw) / 2.0, ty, &t);
+                    show_in(cr, label_color(opts, k, i, (1.0, 1.0, 1.0)), (x_of(from) + x_of(to) - tw) / 2.0, ty, &t);
                 } else {
-                    show(cr, x_of(to) + 4.0, ty, &t);
+                    show_in(cr, label_color(opts, k, i, text), x_of(to) + 4.0, ty, &t);
                 }
+                let _ = cr.restore();
             }
         }
         let first = top_y + row as f64 * slot + slot / 2.0 - (lines.len() as f64 - 1.0) * line_h / 2.0 + line_h * 0.3;
@@ -785,8 +823,10 @@ fn draw_horizontal_bars(cr: &Context, categories: &[String], series: &[Series], 
         }
     }
 
-    for (x, y, t) in &moved {
-        show(cr, *x, *y, t);
+    for (x, y, t, color, k, i) in &moved {
+        label_font(cr, opts, *k, *i);
+        show_in(cr, *color, *x, *y, t);
+        let _ = cr.restore();
     }
     draw_legend(cr, w - legend_w + 2.0, (top_y + bottom) / 2.0, &legend, Key::Square);
 }
@@ -928,9 +968,12 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
             // On the segment, halfway across the ring (or the slice).
             let mid = angle + sweep / 2.0;
             let rad = (r + inner) / 2.0 + if inner > 0.0 { 0.0 } else { r * 0.15 };
+            label_font(cr, opts, 0, i);
             let t = point_label(0, i, *val, opts);
             let (dx, dy) = label_offset(opts, 0, i).unwrap_or((0.0, 0.0));
-            show(cr, cx + rad * mid.cos() - text_w(cr, &t) / 2.0 + dx, cy + rad * mid.sin() + CHART_TEXT_PX * 0.35 + dy, &t);
+            let color = label_color(opts, 0, i, TEXT.with(|c| c.get()));
+            show_in(cr, color, cx + rad * mid.cos() - text_w(cr, &t) / 2.0 + dx, cy + rad * mid.sin() + CHART_TEXT_PX * 0.35 + dy, &t);
+            let _ = cr.restore();
         }
         angle += sweep;
     }

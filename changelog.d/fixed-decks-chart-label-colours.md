@@ -1,0 +1,1 @@
+- Decks: chart data labels keep their own colours, point by point, and their bold weight, as PowerPoint and Impress draw them; a label with its own text keeps its runs' regular weight.
