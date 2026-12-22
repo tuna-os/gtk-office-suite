@@ -483,6 +483,69 @@ fn face_line_px(layout: &pango::Layout) -> Option<f64> {
     (units > 0).then(|| units as f64 / pango::SCALE as f64)
 }
 
+/// The row Calc gives one wrapped line in a row with no height of its own:
+/// the line's font's glyph box (`head` yMax - yMin) at its size, in whole
+/// twips, floored to whole pixels. Calc sizes wrapped text with its edit engine, which measures
+/// the box, not the line: Inter (where Aptos Narrow falls back) has a
+/// 1.43 em box, so its wrapped 11 pt rows are 21 px where its plain ones
+/// are 19 (fruit-and-vegetable's table). LibreOffice 26.2, one line under
+/// a 14.5 pt default: Inter 11 and 12 pt wrap to 21 and 22, Liberation
+/// Sans 12 and 14 to 20 and 23 (boxes 1.283 em), Carlito 11 to 18.7, under
+/// the default.
+fn calc_wrap_row_px(layout: &pango::Layout) -> Option<f64> {
+    use gtk4::pango::prelude::FontExt;
+    let (_, size_pt, dpi) = layout_line_metrics(layout)?;
+    let run = layout.line_readonly(0)?.runs().into_iter().next()?;
+    let desc = run.item().analysis().font().describe();
+    let family = desc.family()?.to_string();
+    let bold = desc.weight() >= pango::Weight::Semibold;
+    let italic = desc.style() != pango::Style::Normal;
+    Some(wrap_row_px(font_box_em(&family, bold, italic)?, size_pt, dpi))
+}
+
+/// A glyph box of `em` ems at `size_pt` as a row: in whole twips first, as
+/// Calc keeps row heights, then whole pixels. Inter 11's 314.6 twips are
+/// 315, 21 px, not the 20.98 px floored to 20.
+fn wrap_row_px(em: f64, size_pt: f64, dpi: f64) -> f64 {
+    let twips = (em * size_pt * 20.0).round();
+    (twips * dpi / 1440.0).floor()
+}
+
+/// A system font's glyph box height in ems, read once per face.
+fn font_box_em(family: &str, bold: bool, italic: bool) -> Option<f64> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static DB: OnceLock<fontdb::Database> = OnceLock::new();
+    type Boxes = HashMap<(String, bool, bool), Option<f64>>;
+    static BOXES: OnceLock<Mutex<Boxes>> = OnceLock::new();
+    let key = (family.to_string(), bold, italic);
+    let boxes = BOXES.get_or_init(Default::default);
+    if let Some(em) = boxes.lock().ok()?.get(&key) {
+        return *em;
+    }
+    let db = DB.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db
+    });
+    let query = fontdb::Query {
+        families: &[fontdb::Family::Name(family)],
+        weight: if bold { fontdb::Weight::BOLD } else { fontdb::Weight::NORMAL },
+        style: if italic { fontdb::Style::Italic } else { fontdb::Style::Normal },
+        ..fontdb::Query::default()
+    };
+    let em = db.query(&query).and_then(|id| {
+        db.with_face_data(id, |data, index| {
+            let face = ttf_parser::Face::parse(data, index).ok()?;
+            let bbox = face.global_bounding_box();
+            let upem = f64::from(face.units_per_em());
+            (upem > 0.0).then(|| f64::from(bbox.y_max - bbox.y_min) / upem)
+        })?
+    });
+    boxes.lock().ok()?.insert(key, em);
+    em
+}
+
 /// The height a grown wrapped row needs when its face's line matches
 /// Calc's: lines x the face's line height, with no pad.
 fn wrapped_row_need(lines: i32, face_line_px: f64) -> f64 {
@@ -595,6 +658,14 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             // as it is: Arial 11 rows under openpyxl's Calibri 11 default
             // are 20 px in Calc, where the grown row's padding made them 23
             // (tables/unheaded-bordered-musts, #1939).
+            // One wrapped line in a row with no height of its own is as tall
+            // as Calc's edit engine measures it (`calc_wrap_row_px`), never
+            // shorter than the row already is.
+            if sheet_default_row && !fit && style.wrap && layout.line_count() <= 1 && !calc_fit_needs_second_line(&layout, width) {
+                if let Some(px) = calc_wrap_row_px(&layout) {
+                    need = need.max(px);
+                }
+            }
             if !fit && layout.line_count() <= 1 && !style.font_size.is_some_and(|s| s > sheet.default_font_size) {
                 continue;
             }
@@ -1453,6 +1524,35 @@ mod tests {
             assert!((h - want).abs() <= 0.1, "{face} {size} pt: {h} px, Calc {want}");
         }
         assert!((calc_optimal_row_px(36.0) - 57.75).abs() <= 0.1);
+    }
+
+    /// LibreOffice 26.2's rows for one wrapped line, from the glyph boxes
+    /// of Inter (1.4302 em) and Liberation Sans (1.2832 em).
+    #[test]
+    fn a_wrapped_line_is_as_tall_as_calc_measures_its_glyph_box() {
+        let (inter, liberation) = ((2269.0 + 660.0) / 2048.0, (2007.0 + 621.0) / 2048.0);
+        assert_eq!(wrap_row_px(inter, 11.0, 96.0), 21.0);
+        assert_eq!(wrap_row_px(inter, 12.0, 96.0), 22.0);
+        assert_eq!(wrap_row_px(liberation, 12.0, 96.0), 20.0);
+        assert_eq!(wrap_row_px(liberation, 14.0, 96.0), 23.0);
+    }
+
+    /// A row at the sheet's default with one wrapped line grows to the
+    /// line's box where that is taller, and never shrinks.
+    #[test]
+    fn a_default_row_grows_to_its_wrapped_line() {
+        let mut sheet = SheetModel::new("S", 1, 1, 0);
+        sheet.data[0][0] = "31".into();
+        sheet.styles[0][0].wrap = true;
+        sheet.row_heights[0] = 19.0;
+        sheet.grow_rows.insert(0);
+        let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        suite_common::use_ui_font_rendering(&cr);
+        let layout = cell_layout(&cr, &sheet, 0, 0, "31", sheet.col_width(0), None);
+        let want = calc_wrap_row_px(&layout).unwrap_or(0.0).max(19.0);
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], want);
     }
 
     /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a
