@@ -550,7 +550,10 @@ mod tests {
         assert_eq!(time(date(2026, 2, 24, 12)), "Tue");
         // One week ago would be ambiguous with today.
         assert_eq!(time(date(2026, 2, 23, 12)), "Feb 23");
-        assert_eq!(time(date(2025, 12, 31, 12)), "12/31/25");
+        // The date format of the locale, whose year has two or four digits
+        // depending on the version of GLib.
+        let last_year = date(2025, 12, 31, 12);
+        assert_eq!(time(last_year.clone()), last_year.format("%x").unwrap());
         // The clock of the server is ahead.
         assert_eq!(time(date(2026, 3, 3, 0)), "00:05");
     }
