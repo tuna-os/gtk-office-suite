@@ -11,7 +11,8 @@ derived here instead:
 
   - the app's crate plus every workspace crate it depends on, transitively,
     read from the Cargo manifests (`tables` and `decks` reach `letters-core`
-    through their core crates, which no one would list by hand);
+    through their core crates, which no one would list by hand), less each
+    crate's `tests/`, `benches/` and `examples/`, which the app does not link;
   - the inputs every app's render shares: the lockfile, the workspace
     manifest (its `[patch]` section changes layout code), the render lab,
     and the calling workflow (`--workflow`).
@@ -45,6 +46,10 @@ APPS = ("letters", "tables", "decks")
 # What every app's rendering depends on besides its own workspace crates and
 # the workflow that renders it.
 SHARED = ("Cargo.lock", "Cargo.toml", "tools/render-lab/")
+# A crate's integration tests, benches and examples are not in the app
+# binary: #3251 changed only decks-core/tests/soffice_oracle.rs and rendered
+# every Decks document three ways.
+CRATE_TEST_DIRS = ("tests/", "benches/", "examples/")
 # Dependency tables that end up in the app binary. dev-dependencies do not.
 LINKED = ("dependencies", "build-dependencies")
 
@@ -82,9 +87,17 @@ def scope(app: str, root: Path = REPO_ROOT, workflow: str | None = None) -> list
 
 def reaching(app: str, changed: list, root: Path = REPO_ROOT, workflow: str | None = None) -> list:
     """The changed paths that reach `app`'s rendering."""
+    crates = {f"{crate}/" for crate in workspace_crates(app, root)}
     prefixes = scope(app, root, workflow)
-    return [path for path in changed
-            if any(path == p or (p.endswith("/") and path.startswith(p)) for p in prefixes)]
+
+    def reaches(path, p):
+        if path == p:
+            return True
+        if not (p.endswith("/") and path.startswith(p)):
+            return False
+        return p not in crates or not path[len(p):].startswith(CRATE_TEST_DIRS)
+
+    return [path for path in changed if any(reaches(path, p) for p in prefixes)]
 
 
 def main(argv=None) -> int:
