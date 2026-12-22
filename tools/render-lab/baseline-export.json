@@ -26,6 +26,9 @@
   "decks/title-layout": {
     "export": "green"
   },
+  "decks/vertical-text": {
+    "export": "green"
+  },
   "letters/alignment": {
     "export": "green"
   },
