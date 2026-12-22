@@ -339,3 +339,13 @@ src/config/testdata/privacy-empty-file.toml
 src/desktop/memory_report.rs
 src/mail/smime.rs
 src/worker/tls.rs
+
+# Dictated quick replies (#3040). BUILDING.md: the GStreamer headers the
+# recorder links against. print_preview/attachment.rs: its one GTK test runs
+# on suite-common's shared GTK thread, because GTK initialised on that test's
+# own thread would fail every other widget test in the process.
+# hylki.gresource.xml: the microphone button's icon, as
+# tools/gen-icon-gresource.sh bundles it.
+docs/BUILDING.md
+resources/hylki.gresource.xml
+src/ui/print_preview/attachment.rs
