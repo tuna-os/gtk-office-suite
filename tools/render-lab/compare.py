@@ -356,6 +356,25 @@ def align(app, lo_path, ours_path, page_window=False):
             if cut < ours_ink.width:
                 ours = ours_ink.crop((0, 0, cut, ours_ink.height))
                 scale = k
+        elif v_complete and not ruled and len(xs):
+            # None of the cases above fits: our ink is cut at the viewport's
+            # right edge (a title wider than the window) while LibreOffice's
+            # page is not cut. Still leave out our screen
+            # headings and the empty rows and columns before the first ink,
+            # as the reference's ink box does, or they are compared with
+            # LibreOffice's text (#3232: dpas, every row shifted by eight
+            # empty rows and the heading strip).
+            # Rows are whole on both sides, so their height gives the scale;
+            # the printed page may end before our viewport does, so ours is
+            # cut where that scale puts the page's right edge.
+            ours = cells.crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))
+            k = ours.height / ref.height
+            cut = int(round(ref.width * k))
+            if cut < ours.width:
+                ours = ours.crop((0, 0, cut, ours.height))
+                scale = k
+            else:
+                scale = (ours.width / ref.width + ours.height / ref.height) / 2
     if page_window:
         before = ours.size
         ref, ours, scale = window_to_page(ref, ours, scale)

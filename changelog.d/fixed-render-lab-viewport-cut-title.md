@@ -1,0 +1,1 @@
+- The render lab compares an unheaded sheet whose title runs past the window without our screen headings and the empty rows above the first text, so the score reflects the cells and not the alignment.
