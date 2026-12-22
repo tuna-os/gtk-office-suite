@@ -392,7 +392,7 @@ class ADraftRendersNothingUnlessAskedTo(unittest.TestCase):
         for step, empty in self.cases():
             code, out, summary = self.run_step(step, "true", "false")
             self.assertEqual(code, 0, step["name"])
-            self.assertEqual(out.strip(), empty)
+            self.assertIn(empty, out.splitlines())
             self.assertIn("render-ci", summary)
 
     def test_a_labelled_draft_or_a_ready_pull_request_goes_on_to_the_diff(self):

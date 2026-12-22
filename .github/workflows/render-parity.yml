@@ -27,10 +27,11 @@ on:
   # the next push, or dispatch the workflow on the branch.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  # The merge queue (#2931, docs/adr/0019-merge-queue.md): the queue's
-  # temporary branch gets the heavy lanes once the repository variable
-  # RENDER_MERGE_GROUP_ONLY is true. Its concurrency group is the queue
-  # branch's own ref and it is never cancelled.
+  # The merge queue (#2931, docs/adr/0019-merge-queue.md): a run on the
+  # queue's temporary branch renders what the queued change reaches. Once the
+  # repository variable RENDER_MERGE_GROUP_ONLY is true, pull requests stop
+  # rendering unless they carry `render-ci`. The concurrency group is the
+  # queue branch's own ref and the run is never cancelled.
   merge_group:
     types: [checks_requested]
   push:
@@ -70,6 +71,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       apps: ${{ steps.scope.outputs.apps }}
+      # Why `apps` is empty (draft, merge-queue or unreached), for the reports.
+      reason: ${{ steps.scope.outputs.reason }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -83,7 +86,9 @@ jobs:
       # and every push to one used to take a full render out of the
       # runner queue. Render-fix work iterates on drafts, so the label
       # opts one back in. The scope comes out empty, as for a change that
-      # reaches no app, so every required check still reports.
+      # reaches no app, so every required check still reports. Under
+      # RENDER_MERGE_GROUP_ONLY the same goes for every pull request
+      # without the label: the merge queue renders it instead.
       - name: Which apps does the change reach?
         id: scope
         env:
@@ -93,14 +98,14 @@ jobs:
           MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$DRAFT" = true ] && [ "$RENDER_CI" != true ]; then
-            echo "apps=[]" | tee -a "$GITHUB_OUTPUT"
-            echo "A draft pull request renders nothing; mark it ready for review, or add the \`render-ci\` label and push, to render it (#2903)." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MERGE_GROUP_ONLY" = true ] && [ "$RENDER_CI" != true ]; then
+            printf 'apps=[]\nreason=merge-queue\n' | tee -a "$GITHUB_OUTPUT"
+            echo "The render runs in the merge queue, not on the pull request. To render this pull request before it is queued (and get the proposed baseline a rendering change has to commit), add the \`render-ci\` label and push (#2931)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$MERGE_GROUP_ONLY" = true ]; then
-            echo "apps=[]" | tee -a "$GITHUB_OUTPUT"
-            echo "The render runs in the merge queue, not on the pull request (#2931)." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$DRAFT" = true ] && [ "$RENDER_CI" != true ]; then
+            printf 'apps=[]\nreason=draft\n' | tee -a "$GITHUB_OUTPUT"
+            echo "A draft pull request renders nothing; mark it ready for review, or add the \`render-ci\` label and push, to render it (#2903)." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
@@ -118,7 +123,9 @@ jobs:
             source=(--changed "$RUNNER_TEMP/changed.txt")
           fi
           apps=$(python3 tools/render-lab/real_scope.py --workflow .github/workflows/render-parity.yml "${source[@]}")
-          echo "apps=$apps" | tee -a "$GITHUB_OUTPUT"
+          reason=
+          if [ "$apps" = '[]' ]; then reason=unreached; fi
+          printf 'apps=%s\nreason=%s\n' "$apps" "$reason" | tee -a "$GITHUB_OUTPUT"
           echo "Apps rendered in this run: \`$apps\` (tools/render-lab/real_scope.py)." >> "$GITHUB_STEP_SUMMARY"
 
   # One job per app in scope, in parallel: each builds only its own app,
@@ -157,8 +164,23 @@ jobs:
           cache-from: type=gha,scope=render-lab
           cache-to: type=gha,mode=max,scope=render-lab
 
+      # On the merge queue, restore only: no later run can read a cache saved
+      # on the queue's temporary branch, and it would evict one that can be.
       - name: Cache cargo
+        if: github.event_name != 'merge_group'
         uses: actions/cache@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
+        with:
+          path: |
+            ~/.cache/render-lab-cargo
+            target
+          key: render-lab-cargo-${{ matrix.app }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            render-lab-cargo-${{ matrix.app }}-
+            render-lab-cargo-
+
+      - name: Restore the cargo cache (merge queue)
+        if: github.event_name == 'merge_group'
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ~/.cache/render-lab-cargo
@@ -208,13 +230,15 @@ jobs:
       any: ${{ steps.inscope.outputs.any }}
       skipped: ${{ steps.inscope.outputs.skipped }}
     steps:
-      # Which apps this run rendered. None: a pull request that reaches no
-      # app's rendering passes here in seconds, with nothing compared.
+      # Which apps this run rendered. None: this job passes in seconds with
+      # nothing compared, and says why. Only `unreached` means the change
+      # cannot alter a rendering.
       - name: Apps in scope
         id: inscope
         env:
           SCOPE: ${{ needs.scope.result }}
           APPS: ${{ needs.scope.outputs.apps }}
+          REASON: ${{ needs.scope.outputs.reason }}
         run: |
           if [ "$SCOPE" != success ]; then
             echo "::error::the scope job ended '$SCOPE', so no app's rendering was judged"
@@ -229,9 +253,15 @@ jobs:
             echo "skipped=$(jq -r '["letters", "tables", "decks"] - . | join(", ")' <<<"$APPS")"
           } | tee -a "$GITHUB_OUTPUT"
           if [ "$(jq length <<<"$APPS")" -eq 0 ]; then
+            case "$REASON" in
+              draft) why="This pull request is a draft, so no fixture was rendered and nothing here judges the change. Mark it ready for review, or add the \`render-ci\` label and push (#2903)." ;;
+              merge-queue) why="No fixture was rendered, so nothing here judges the change: the merge queue does that before it merges. To render this pull request before it is queued (and get the proposed baseline a rendering change has to commit), add the \`render-ci\` label and push (#2931)." ;;
+              unreached) why="Nothing this change touches reaches an app's rendering (tools/render-lab/real_scope.py), so no fixture was rendered: every app would render as on main." ;;
+              *) echo "::error::no app in scope, for no known reason ('$REASON')"; exit 1 ;;
+            esac
             mkdir -p render-lab-out
             { echo "## Render parity vs LibreOffice"; echo
-              echo "Nothing this pull request changes reaches an app's rendering (tools/render-lab/real_scope.py), so no fixture was rendered: every app would render as on main."
+              echo "$why"
             } > render-lab-out/summary.md
           fi
 
@@ -350,7 +380,7 @@ jobs:
           # runner's user cannot append to it until it owns it.
           sudo chown -R "$(id -u):$(id -g)" render-lab-out 2>/dev/null || true
           if [ "$ANY" = true ] && [ -n "$SKIPPED" ] && [ -f render-lab-out/summary.md ]; then
-            { echo; echo "Not rendered: $SKIPPED. Nothing this pull request changes reaches them (tools/render-lab/real_scope.py)."; } >> render-lab-out/summary.md
+            { echo; echo "Not rendered: $SKIPPED. Nothing this change touches reaches them (tools/render-lab/real_scope.py)."; } >> render-lab-out/summary.md
           fi
           # The pixel scoreboard, folded under the verdicts.
           if [ -s render-lab-out/pixel-scoreboard.md ] && [ -f render-lab-out/summary.md ]; then
@@ -533,7 +563,21 @@ jobs:
           cache-to: type=gha,mode=max,scope=render-lab
 
       - name: Cache cargo
+        if: github.event_name != 'merge_group'
         uses: actions/cache@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
+        with:
+          path: |
+            ~/.cache/render-lab-cargo
+            target
+          key: render-lab-export-cargo-${{ matrix.app }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            render-lab-export-cargo-${{ matrix.app }}-
+            render-lab-cargo-${{ matrix.app }}-
+            render-lab-cargo-
+
+      - name: Restore the cargo cache (merge queue)
+        if: github.event_name == 'merge_group'
+        uses: actions/cache/restore@v6.1.0
         with:
           path: |
             ~/.cache/render-lab-cargo
@@ -585,6 +629,7 @@ jobs:
         env:
           SCOPE: ${{ needs.scope.result }}
           APPS: ${{ needs.scope.outputs.apps }}
+          REASON: ${{ needs.scope.outputs.reason }}
         run: |
           if [ "$SCOPE" != success ]; then
             echo "::error::the scope job ended '$SCOPE', so no app's export was judged"
@@ -599,9 +644,15 @@ jobs:
             echo "skipped=$(jq -r '["letters", "tables", "decks"] - . | join(", ")' <<<"$APPS")"
           } | tee -a "$GITHUB_OUTPUT"
           if [ "$(jq length <<<"$APPS")" -eq 0 ]; then
+            case "$REASON" in
+              draft) why="This pull request is a draft, so no fixture was exported and nothing here judges the change. Mark it ready for review, or add the \`render-ci\` label and push (#2903)." ;;
+              merge-queue) why="No fixture was exported, so nothing here judges the change: the merge queue does that before it merges. To render this pull request before it is queued (and get the proposed baseline a rendering change has to commit), add the \`render-ci\` label and push (#2931)." ;;
+              unreached) why="Nothing this change touches reaches an app's rendering (tools/render-lab/real_scope.py), so no fixture was exported: every app would export as on main." ;;
+              *) echo "::error::no app in scope, for no known reason ('$REASON')"; exit 1 ;;
+            esac
             mkdir -p render-lab-out
             { echo "## Export parity: our PDF vs LibreOffice PDF"; echo
-              echo "Nothing this pull request changes reaches an app's rendering (tools/render-lab/real_scope.py), so no fixture was exported: every app would export as on main."
+              echo "$why"
             } > render-lab-out/summary-export.md
           fi
 
@@ -689,7 +740,7 @@ jobs:
           # runner's user cannot append to it until it owns it.
           sudo chown -R "$(id -u):$(id -g)" render-lab-out 2>/dev/null || true
           if [ "$ANY" = true ] && [ -n "$SKIPPED" ] && [ -f render-lab-out/summary-export.md ]; then
-            { echo; echo "Not exported: $SKIPPED. Nothing this pull request changes reaches them (tools/render-lab/real_scope.py)."; } >> render-lab-out/summary-export.md
+            { echo; echo "Not exported: $SKIPPED. Nothing this change touches reaches them (tools/render-lab/real_scope.py)."; } >> render-lab-out/summary-export.md
           fi
           cat render-lab-out/summary-export.md >> "$GITHUB_STEP_SUMMARY" || true
 

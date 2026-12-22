@@ -98,7 +98,11 @@ render-lab fixture and check it against LibreOffice with
 fine to push a pull request and let CI run the heavy jobs: CI renders
 every app your change reaches and uploads the report. A draft renders
 nothing unless it carries the `render-ci` label (the label takes effect on
-the next push); marking it ready for review also starts the render.
+the next push); marking it ready for review also starts the render. Once
+the merge queue does the rendering
+([ADR 0019](docs/adr/0019-merge-queue.md)), a pull request renders only
+with that label, so add it to any change that alters a rendering: its new
+baseline has to be committed before the queue will take it.
 
 ### Add or update a render-lab fixture
 

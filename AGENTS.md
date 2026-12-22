@@ -79,7 +79,8 @@ What each crate holds: `docs/ARCHITECTURE.md` (Workspace Structure).
   cluster, check `gtk-office-suite-test`) runs clippy (`-D warnings`) and
   the tests on it. A draft renders nothing unless it carries the `render-ci` label
   (#2921; the label takes effect on the next push), so add the label, or
-  mark the PR ready for review, and `render-parity.yml` renders each app
+  mark the PR ready for review (once the merge queue does the rendering,
+  only the label works: ADR 0019), and `render-parity.yml` renders each app
   your change can reach in its own parallel job. Then
   `gh run download <run> -n render-parity-report` gives you every image,
   `report.html` and `baseline.proposed.json` (the baseline that run would

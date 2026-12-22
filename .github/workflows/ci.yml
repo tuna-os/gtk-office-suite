@@ -608,8 +608,9 @@ jobs:
           # run, and the module does `cargo clean` and rebuilds from its
           # source directory regardless; every pull request push only
           # uploaded three more entries that evicted the caches other jobs
-          # do reuse. Off on pull requests.
-          cache: ${{ github.event_name != 'pull_request' }}
+          # do reuse. Off on pull requests, and on the merge queue, whose
+          # temporary branch no later run can restore a cache from.
+          cache: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
           cache-key: flatpak-${{ matrix.app }}-${{ github.sha }}
 
       # The page Letters shows, from the Flatpak just built: the GUI smoke
