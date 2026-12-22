@@ -34,8 +34,16 @@ A path is *inert* — it cannot change anything the heavy lanes judge — when i
     the reverse). Counted as heavy, a baseline-only change built clippy,
     nextest and three Flatpaks and ran the GUI journeys, all giving main's
     result;
+  - under `tools/release/`: the release workflows' scripts, which no heavy
+    lane runs or reads;
   - prose (`docs/`, `skills/`, `runbooks/`, `changelog.d/`, a top-level `*.md`)
-    that no source the heavy lanes build or run mentions. A changelog fragment
+    or a top-level `tests/test_*.py` (ci.yml's python lane runs those, and it
+    always runs) that no source the heavy lanes build or run mentions. A
+    mention in a comment does not count, and neither does a bare file name
+    that the mentioning file's own directory also holds: decks-core's
+    `// (docs/RENDER-PARITY-ROADMAP.md)` and a vendored crate's
+    `readme = "README.md"` made every roadmap or README edit build clippy,
+    nextest, three Flatpaks and the GUI journeys, all giving main's result. A changelog fragment
     is checked by the python lane and read at release time; as an unknown
     top-level directory it made nearly every pull request build all three
     Flatpaks, whichever app its code touched. Derived, not listed: `include_str!`
@@ -48,7 +56,9 @@ Everything else, and anything this cannot classify, is not inert: "unsure"
 means run it, never skip it (the rule tests/gui/select_journeys.sh follows).
 
 Flatpak builds `cargo build -p <app>` from the whole repository, so a change
-confined to another app's own crates cannot change this app's Flatpak. Which
+confined to another app's own crates cannot change this app's Flatpak, and a
+crate's `tests/`, `benches/` and `examples/` cannot change any (they are not
+linked into an app; nextest still runs them). Which
 crates an app links comes from the Cargo manifests (real_scope.workspace_crates),
 as render-real.yml does. Cargo.lock, Cargo.toml, flatpak/, third_party/, po/,
 data/ and anything outside a workspace crate are shared, so they reach every app.
@@ -62,6 +72,7 @@ Usage (prints key=value lines for $GITHUB_OUTPUT):
 """
 
 import argparse
+import functools
 import json
 import subprocess
 import sys
@@ -77,10 +88,15 @@ OTHER_WORKSPACES = ("lifafa/", "mandelbrot/", "collab/", "tools/collab-spike/", 
 HEAVY_WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/gui-tests.yml")
 INERT_FILES = ("renovate.json", "codecov.yml")
 # Read only by lanes that scope themselves or always run (see the docstring).
-INERT_DIRS = ("tools/render-lab/",)
+INERT_DIRS = ("tools/render-lab/", "tools/release/")
 PROSE_DIRS = ("docs/", "skills/", "runbooks/", "changelog.d/")
 # Never inert even when nothing quotes them.
 PROSE_COMPILED = ("docs/collab-spec/",)
+# A line that starts with one of these is a comment: a source that only
+# talks about a file does not read it.
+COMMENT_MARKERS = ("//", "#", "/*", "*", "<!--", "--", ";")
+# What a crate builds besides its library and binaries: never linked into an app.
+CRATE_TEST_DIRS = ("tests", "benches", "examples")
 # Where a prose file's path would be written if a heavy lane read it.
 SOURCES = (
     "letters", "letters-core", "tables", "tables-core", "decks", "decks-core",
@@ -95,25 +111,59 @@ def is_prose(path: str) -> bool:
     return "/" not in path and path.endswith(".md")
 
 
+def is_python_test(path: str) -> bool:
+    """A top-level `tests/test_*.py`: run by ci.yml's python lane, which
+    always runs (tests/gui/ is the GUI harness and stays heavy)."""
+    name = path[len("tests/"):] if path.startswith("tests/") else ""
+    return bool(name) and "/" not in name and name.startswith("test_") and name.endswith(".py")
+
+
+@functools.lru_cache(maxsize=None)
+def tracked(root: Path) -> frozenset:
+    listed = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True)
+    return frozenset(p for p in listed.stdout.decode().split("\0") if p)
+
+
+def names_its_own(hit: str, name: str, path: str, root: Path) -> bool:
+    """Does the source `hit`, naming a bare `name` that more than one file
+    carries, mean the one beside it? `readme = "README.md"` in a vendored
+    crate's manifest is that crate's README, not the repository's."""
+    sibling = str(PurePosixPath(hit).parent / name)
+    return sibling != path and sibling in tracked(root)
+
+
 def mentioned(path: str, root: Path = REPO_ROOT) -> bool:
     """Does a source the heavy lanes build or run name this file, a directory
-    above it (depth 2 and up: `docs/features`, not `docs`) or its file name?"""
+    above it (depth 2 and up: `docs/features`, not `docs`) or its file name,
+    other than in a comment? A Python module also counts by its import name."""
     parts = PurePosixPath(path).parts
-    needles = {path, parts[-1]}
+    name = parts[-1]
+    needles = {path, name}
     needles.update("/".join(parts[:n]) for n in range(2, len(parts)))
+    if name.endswith(".py"):
+        needles.add(name[:-3])
     existing = [s for s in SOURCES if (root / s).exists()]
     # What the inert directories name is not read by the heavy lanes either:
     # the render lab quotes README.md and docs/ files it checks itself.
-    excluded = [f":(exclude){d.rstrip('/')}" for d in INERT_DIRS if (root / d).exists()]
+    # Nor what the other workspaces name (the heavy lanes do not build them),
+    # nor this script, which names the files it classifies.
+    skip = [d for d in INERT_DIRS + OTHER_WORKSPACES if (root / d).exists()]
+    excluded = [f":(exclude){d.rstrip('/')}" for d in skip] + [":(exclude)scripts/ci_scope.py"]
     for needle in needles:
         found = subprocess.run(
-            ["git", "grep", "-q", "-F", "-e", needle, "--", *existing, *excluded],
+            ["git", "grep", "-n", "-F", "-e", needle, "--", *existing, *excluded],
             cwd=root, capture_output=True,
         )
-        if found.returncode == 0:
-            return True
-        if found.returncode != 1:
+        if found.returncode not in (0, 1):
             raise RuntimeError(f"git grep failed for {needle!r}: {found.stderr.decode()}")
+        for line in found.stdout.decode(errors="replace").splitlines():
+            hit, _, rest = line.partition(":")
+            text = rest.partition(":")[2]
+            if text.lstrip().startswith(COMMENT_MARKERS):
+                continue
+            if needle == name and names_its_own(hit, name, path, root):
+                continue
+            return True
     return False
 
 
@@ -126,7 +176,7 @@ def is_inert(path: str, root: Path = REPO_ROOT) -> bool:
         return True
     if path.startswith(PROSE_COMPILED):
         return False
-    if is_prose(path):
+    if is_prose(path) or is_python_test(path):
         return not mentioned(path, root)
     return False
 
@@ -142,7 +192,9 @@ def apps_reached(changed: list, root: Path = REPO_ROOT) -> list:
     for path in changed:
         if is_inert(path, root):
             continue
-        owner = path.split("/", 1)[0] if "/" in path else None
+        owner, _, rest = path.partition("/") if "/" in path else (None, "", "")
+        if owner in members and rest.startswith(tuple(f"{d}/" for d in CRATE_TEST_DIRS)):
+            continue  # tests, benches and examples are not in the app's binary
         if owner in members:
             reached.update(app for app in APPS if owner in crates[app])
         else:
