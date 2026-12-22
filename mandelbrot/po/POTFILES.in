@@ -187,6 +187,7 @@ src/session_view/room_details/permissions/permissions_subpage.blp
 src/session_view/room_details/permissions/permissions_subpage.rs
 src/session_view/room_details/upgrade_dialog/mod.blp
 src/session_view/room_details/upgrade_dialog/mod.rs
+src/session_view/room_details/widget_window.rs
 src/session_view/room_history/call_row.rs
 src/session_view/room_history/divider_row.rs
 src/session_view/room_history/event_actions/context_menu.blp

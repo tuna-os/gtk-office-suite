@@ -8,6 +8,10 @@ use gtk::{
     prelude::{ListModelExt, ListModelExtManual},
     subclass::prelude::*,
 };
+use mandelbrot_bridges::room::{
+    BRIDGE_EVENT_TYPE, DISAPPEARING_TIMER_EVENT_TYPE, HALF_SHOT_BRIDGE_EVENT_TYPE,
+    ROOM_FEATURES_EVENT_TYPE,
+};
 use matrix_sdk::{config::SyncSettings, sync::SyncResponse};
 use matrix_sdk_ui::{
     eyeball_im::VectorDiff,
@@ -21,6 +25,7 @@ use ruma::{
         client::filter::{FilterDefinition, RoomFilter},
     },
     assign,
+    events::StateEventType,
 };
 use tokio::time::sleep;
 use tokio_stream::wrappers::BroadcastStream;
@@ -28,7 +33,7 @@ use tracing::{debug, error, info, warn};
 
 use super::{
     MISSED_SYNC_DELAYS, MISSED_SYNC_OFFLINE_COUNT, SessionState, SyncMode, SyncServiceWrapper,
-    imp::Session, is_sliding_sync_unsupported_error,
+    WIDGET_EVENT_TYPE, imp::Session, is_sliding_sync_unsupported_error,
 };
 use crate::{session_list::SessionInfoExt, spawn, spawn_tokio, utils::TokioDrop};
 
@@ -283,6 +288,7 @@ impl Session {
                 for room_id in room_ids {
                     if let Some(room) = room_list.get(&room_id) {
                         room.reload_bridge_info();
+                        room.reload_widgets();
                     }
                 }
             }
@@ -320,6 +326,7 @@ impl Session {
                 if handle.await.expect("task was not aborted") {
                     for room in obj.room_list().iter::<crate::session::Room>().flatten() {
                         room.reload_bridge_info();
+                        room.reload_widgets();
                     }
                     obj.imp().follow_bridge_state(client);
                 }
@@ -623,7 +630,7 @@ async fn follow_bridge_state(
 }
 
 /// A sliding sync connection with one list over all rooms that only asks for
-/// bridge state. `poll_timeout` `None` keeps the default long poll.
+/// [`extra_required_state`]. `poll_timeout` `None` keeps the default long poll.
 ///
 /// `id` must be shorter than 16 characters.
 async fn bridge_state_sync(
@@ -631,27 +638,12 @@ async fn bridge_state_sync(
     id: &str,
     poll_timeout: Option<Duration>,
 ) -> Option<matrix_sdk::sliding_sync::SlidingSync> {
-    use mandelbrot_bridges::room::{
-        BRIDGE_EVENT_TYPE, DISAPPEARING_TIMER_EVENT_TYPE, HALF_SHOT_BRIDGE_EVENT_TYPE,
-        ROOM_FEATURES_EVENT_TYPE,
-    };
     use matrix_sdk::sliding_sync::{SlidingSyncList, SlidingSyncMode};
-    use ruma::events::StateEventType;
 
     let list = SlidingSyncList::builder(BRIDGE_STATE_LIST)
         .sync_mode(SlidingSyncMode::new_growing(200))
         .timeline_limit(0)
-        .required_state(
-            [
-                BRIDGE_EVENT_TYPE,
-                HALF_SHOT_BRIDGE_EVENT_TYPE,
-                ROOM_FEATURES_EVENT_TYPE,
-                DISAPPEARING_TIMER_EVENT_TYPE,
-            ]
-            .into_iter()
-            .map(|event_type| (StateEventType::from(event_type), "*".to_owned()))
-            .collect(),
-        );
+        .required_state(extra_required_state());
     let builder = match client.sliding_sync(id) {
         Ok(builder) => builder.add_list(list),
         Err(error) => {
@@ -670,10 +662,26 @@ async fn bridge_state_sync(
         .ok()
 }
 
+/// The state that the bridge state connections ask for, as event types and
+/// state keys: what the app reads that the SDK's room list doesn't request.
+/// Besides the bridge state, that is the rooms' widgets.
+fn extra_required_state() -> Vec<(StateEventType, String)> {
+    [
+        BRIDGE_EVENT_TYPE,
+        HALF_SHOT_BRIDGE_EVENT_TYPE,
+        ROOM_FEATURES_EVENT_TYPE,
+        DISAPPEARING_TIMER_EVENT_TYPE,
+        WIDGET_EVENT_TYPE,
+    ]
+    .into_iter()
+    .map(|event_type| (StateEventType::from(event_type), "*".to_owned()))
+    .collect()
+}
+
 /// The list of the bridge state connections.
 const BRIDGE_STATE_LIST: &str = "bridge-state";
 
-/// Run a sliding sync connection that only fetches bridge state, until every
+/// Run a sliding sync connection that only fetches that state, until every
 /// room is loaded. Returns whether it got that far.
 async fn fetch_bridge_state(client: matrix_sdk::Client) -> bool {
     use matrix_sdk::sliding_sync::SlidingSyncListLoadingState;
@@ -709,5 +717,33 @@ async fn fetch_bridge_state(client: matrix_sdk::Client) -> bool {
             }
             Ok(None) | Err(_) => return false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The SDK's room list doesn't request these, so with sliding sync a type
+    /// missing here never reaches the store.
+    #[test]
+    fn extra_state_covers_bridges_and_widgets() {
+        let mut requested = extra_required_state()
+            .into_iter()
+            .map(|(event_type, state_key)| (event_type.to_string(), state_key))
+            .collect::<Vec<_>>();
+        requested.sort();
+
+        assert_eq!(
+            requested,
+            [
+                "com.beeper.disappearing_timer",
+                "com.beeper.room_features",
+                "im.vector.modular.widgets",
+                "m.bridge",
+                "uk.half-shot.bridge",
+            ]
+            .map(|event_type| (event_type.to_owned(), "*".to_owned()))
+        );
     }
 }
