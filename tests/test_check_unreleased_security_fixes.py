@@ -103,6 +103,44 @@ def test_other_subjects_do_not_count(tmp_path):
     assert check(repo).returncode == 0
 
 
+def test_a_marked_commit_counts_whatever_its_subject(tmp_path):
+    repo = released_repo(tmp_path)
+    commit(repo, "contacts: keep a value on its own list (#93)", 9)
+    assert check(repo).returncode == 0
+    message = "mail: check the sender (#94)\n\n* mail: check the sender\n\nSecurity-Fix: yes\n\n* add a test"
+    commit(repo, message, 8)
+    result = check(repo)
+    assert result.returncode == 1
+    assert "check the sender" in result.stdout
+    assert "contacts:" not in result.stdout
+
+
+def test_a_message_that_only_mentions_the_marker_does_not_count(tmp_path):
+    repo = released_repo(tmp_path)
+    commit(repo, "docs: release check\n\nWrite Security-Fix: yes in the message.\nSecurity-Fix: no", 9)
+    assert check(repo).returncode == 0
+
+
+def test_a_named_commit_counts_whatever_its_subject(tmp_path):
+    repo = released_repo(tmp_path)
+    commit(repo, "contacts: keep a value on its own list (#93)", 9)
+    sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    commit(repo, "feat: later", 1)
+    result = check(repo, "--commit", sha)
+    assert result.returncode == 1
+    assert "contacts:" in result.stdout
+    # A commit that is released, or that this history does not have, is not listed.
+    git(repo, "tag", "v1.0.1")
+    assert check(repo, "--commit", sha, "--commit", "0" * 40).returncode == 0
+
+
+def test_a_named_commit_must_be_a_full_hash(tmp_path):
+    repo = released_repo(tmp_path)
+    result = check(repo, "--commit", "abc123")
+    assert result.returncode == 2
+    assert "full commit hash" in result.stderr
+
+
 def test_the_subject_pattern_is_an_argument(tmp_path):
     repo = released_repo(tmp_path)
     commit(repo, "fix: a crash on an empty table", 9)

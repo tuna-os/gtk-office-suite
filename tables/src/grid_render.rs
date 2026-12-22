@@ -447,6 +447,20 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
 /// Liberation Sans, Serif and Carlito alike): Pango's lines for those sizes
 /// are 16.9 and 30.6 px.
 const FIT_ROW_PAD: f64 = 1.5;
+/// Calc's standard row height, 0.178 in (12.8 pt): the least it fits an
+/// optimal-height row with text to, however small the font. HMT's core
+/// tables set 9 pt text in such rows and Calc prints them 12.8 pt apart,
+/// where the line and pad came to about 16 px (#3232).
+const CALC_STD_ROW_PX: f64 = 0.178 * 96.0;
+
+/// The height Calc fits an optimal-height row of one line of `size_pt`
+/// text to, in px. LibreOffice 26.2 converting the file headless gives
+/// 1.18 x the size + 0.84 pt whatever the face (Liberation Sans, Inter,
+/// Carlito, DejaVu Sans, IPAGothic and Loma alike, from 10.5 to 36 pt,
+/// within 0.05 pt), never under the standard row.
+fn calc_optimal_row_px(size_pt: f64) -> f64 {
+    ((1.18 * size_pt + 0.84) * 96.0 / 72.0).max(CALC_STD_ROW_PX)
+}
 /// What any other grown row adds (an xlsx row with no height of its own
 /// holding wrapped or resized text). Taking Calc's 2 here too turned
 /// july-2026-fiscal-risks' Tier A red in CI.
@@ -604,12 +618,21 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                     }
                 }
             }
+            if fit && layout.line_count() <= 1 {
+                if let Some((_, size_pt, _)) = layout_line_metrics(&layout) {
+                    need = need.max(calc_optimal_row_px(size_pt));
+                    continue;
+                }
+            }
             let pad = if fit { FIT_ROW_PAD } else { GROW_ROW_PAD };
             // A fitted row measures the line unrounded: Pango's 16.9 px
             // line is 17 once rounded, and Calc's 18.4 px row then came
             // out 19 (#2724), half a pixel a row, three rows over a page.
             let line = if fit { layout.size().1 as f64 / pango::SCALE as f64 } else { layout.pixel_size().1 as f64 };
             need = need.max(line + pad);
+            if fit {
+                need = need.max(CALC_STD_ROW_PX);
+            }
         }
         if need > 0.0 {
             sheet.row_heights[r] = need;
@@ -1327,6 +1350,33 @@ mod tests {
             let h = sheet.row_heights[r];
             assert!((17.5..18.7).contains(&h), "row {r}: {h}");
         }
+    }
+
+    /// #3232: Calc fits a one-line optimal-height row by the font's size,
+    /// whatever the face, and never under its 12.8 pt standard row. HMT's
+    /// core tables put 9 pt Montserrat (drawn in Inter) in such rows and
+    /// Calc prints them 17.07 px apart, where Inter's line and the pad came
+    /// to about 16 px and a page held rows Calc's didn't.
+    #[test]
+    fn an_optimal_row_fits_calcs_height_for_its_size_not_the_face() {
+        for (face, size, want) in [
+            ("Inter", 9.0, 17.09),
+            ("Arial", 8.0, 17.09),
+            ("Inter", 11.0, 18.40),
+            ("DejaVu Sans", 14.0, 23.13),
+            ("Liberation Sans", 20.0, 32.62),
+        ] {
+            let mut sheet = SheetModel::new("S", 1, 1, 0);
+            sheet.default_font_family = face.into();
+            sheet.default_font_size = size;
+            sheet.data[0][0] = "Core Treasury 321".into();
+            sheet.row_heights[0] = 19.3;
+            sheet.fit_rows.insert(0);
+            fit_rows_to_content(&mut sheet);
+            let h = sheet.row_heights[0];
+            assert!((h - want).abs() <= 0.1, "{face} {size} pt: {h} px, Calc {want}");
+        }
+        assert!((calc_optimal_row_px(36.0) - 57.75).abs() <= 0.1);
     }
 
     /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a

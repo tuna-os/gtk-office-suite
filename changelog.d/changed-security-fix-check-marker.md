@@ -1,0 +1,1 @@
+- Release: `tools/release/check_unreleased_security_fixes.py` also counts a commit whose message has a line `Security-Fix: yes`, and a commit that `--commit` names.

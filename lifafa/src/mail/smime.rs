@@ -475,7 +475,7 @@ mod tests {
         std::fs::write(home.join("trustlist.txt"), format!("{fingerprint} S\n")).unwrap();
 
         let pdf = crate::mail::pdf_sign::fixture_for_tests("", "", "");
-        crate::mail::pdf_sign::sign_pdf_with_gpgsm(&gpgsm, &pdf, email).unwrap();
+        crate::mail::pdf_sign::sign_pdf_with_gpgsm(&gpgsm, &pdf, email, None).unwrap();
     }
 
     #[test]
