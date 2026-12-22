@@ -88,6 +88,9 @@ jobs:
           python3 -m pip install --break-system-packages --require-hashes \
             -r tests/gui/requirements-capture.txt
 
+      # These refs are pinned to commits by .github/workflows/actions.lock, which
+      # already lists them for this workflow. tests/test_actions_pinned.py fails
+      # on a ref the lockfile does not list, which includes a bare SHA here.
       - name: Install Rust stable
         if: steps.scope.outputs.run == 'true'
         uses: dtolnay/rust-toolchain@master

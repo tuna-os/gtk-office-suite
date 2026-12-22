@@ -8,7 +8,9 @@ import sys
 TIERS = ("A", "B", "X", "C")
 VERDICT_RANK = {"missing": 0, "red": 1, "amber": 2, "green": 3}
 TIER_AGREE = 3.0  # grey levels; measured 0.0-0.3 when the tiers agree
-ANNOTATION_MAX = 60000  # characters of a ratchet annotation, before escaping
+# The Actions runner cuts an annotation message at 4096 characters; this leaves
+# room for our own cut note.
+ANNOTATION_MAX = 4000
 
 
 # ── report ────────────────────────────────────────────────────────────────

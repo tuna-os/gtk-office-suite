@@ -27,6 +27,7 @@ class UnprintedHeadingsTest(unittest.TestCase):
             cells[20:70, 5] = 0
         if clipped:
             cells[79, 10:35] = 0
+        # The cells must sit below the 60 px band that strip_page_furniture clears.
         ref = Image.new("RGB", (220, 300), "white")
         ref.paste(Image.fromarray(cells), (30, 100))
         if moved:

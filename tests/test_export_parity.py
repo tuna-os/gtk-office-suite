@@ -224,7 +224,8 @@ class RatchetAnnotationTest(unittest.TestCase):
     def test_a_very_long_list_is_cut_with_a_note(self):
         out, _ = self.run_ratchet("true", feature="x" * 70000)
         stale = out.splitlines()[1]
-        self.assertLess(len(stale), 61000)
+        message = stale.split("::", 2)[2].replace("%0A", "\n")
+        self.assertLessEqual(len(message), 4096)
         self.assertTrue(stale.endswith("%0A(cut; the job log has the full list)"), stale[-80:])
 
     def test_outside_actions_only_stderr_reports(self):

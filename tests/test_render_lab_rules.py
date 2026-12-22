@@ -168,6 +168,7 @@ class InvertDarkFillTest(unittest.TestCase):
                 return "actions"
             return ""
 
+        # rescue_unread also calls ocr_line_text, which would start the real tesseract; the fast lane does not install it.
         with (
             mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr),
             mock.patch.object(compare_ocr, "ocr_line_text", return_value=""),
