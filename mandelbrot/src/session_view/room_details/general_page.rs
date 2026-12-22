@@ -24,7 +24,8 @@ use super::{MemberRow, RoomDetails, UpgradeDialog, UpgradeInfo};
 use crate::{
     Window,
     components::{
-        Avatar, ButtonCountRow, CheckLoadingRow, CopyableRow, LoadingButton, SwitchLoadingRow,
+        Avatar, AvatarData, AvatarImage, ButtonCountRow, CheckLoadingRow, CopyableRow,
+        LoadingButton, SwitchLoadingRow,
     },
     config::APP_ID,
     gettext_f,
@@ -150,6 +151,8 @@ mod imp {
         join_rule_handler: RefCell<Option<glib::SignalHandlerId>>,
         widgets_model: RefCell<Option<gio::ListStore>>,
         widgets_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// Watches of our own member's profile, which the widget URLs contain.
+        widgets_profile_watches: RefCell<Vec<gtk::ExpressionWatch>>,
     }
 
     #[glib::object_subclass]
@@ -400,6 +403,7 @@ mod imp {
             ));
             self.widgets_model.replace(Some(widgets_model));
             self.widgets_handler.replace(Some(widgets_handler));
+            self.watch_widgets_profile(room);
             self.update_bridge_actions();
             obj.notify_room();
 
@@ -624,6 +628,34 @@ mod imp {
                 .set_visible(!is_direct_with_few_members);
         }
 
+        /// Update the widget URLs when the display name or avatar of our own
+        /// member loads or changes.
+        fn watch_widgets_profile(&self, room: &Room) {
+            let own_member = room.own_member();
+            let display_name = own_member.property_expression("display-name");
+            let avatar_url = own_member
+                .property_expression("avatar-data")
+                .chain_property::<AvatarData>("image")
+                .chain_property::<AvatarImage>("uri-string");
+
+            let watches = [display_name, avatar_url]
+                .into_iter()
+                .map(|expr| {
+                    expr.watch(
+                        glib::Object::NONE,
+                        clone!(
+                            #[weak(rename_to = imp)]
+                            self,
+                            move || {
+                                imp.update_widgets();
+                            }
+                        ),
+                    )
+                })
+                .collect();
+            self.widgets_profile_watches.replace(watches);
+        }
+
         /// Update the room widgets shown in the details page.
         fn update_widgets(&self) {
             let Some(room) = self.room.obj() else {
@@ -747,6 +779,9 @@ mod imp {
                 (self.widgets_model.take(), self.widgets_handler.take())
             {
                 model.disconnect(handler);
+            }
+            for watch in self.widgets_profile_watches.take() {
+                watch.unwatch();
             }
 
             self.room.disconnect_signals();

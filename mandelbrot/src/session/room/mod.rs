@@ -64,7 +64,7 @@ pub(crate) use self::{
     permissions::*,
     timeline::*,
     typing_list::TypingList,
-    widgets::{Widget, WidgetContext},
+    widgets::{WIDGET_EVENT_TYPE, Widget, WidgetContext},
 };
 use super::{
     IdentityVerification, Session, User, notifications::NotificationsRoomSetting,
@@ -172,6 +172,9 @@ mod imp {
         #[property(get)]
         widgets: OnceCell<gio::ListStore>,
         widget_values: RefCell<BTreeMap<String, widgets::Widget>>,
+        /// The number of widget state events applied, so that a load from the
+        /// store can tell that what it read is outdated.
+        widgets_revision: Cell<u64>,
         widgets_drop_guard: OnceCell<EventHandlerDropGuard>,
         /// The number of joined members in the room, according to the
         /// homeserver.
@@ -493,18 +496,26 @@ mod imp {
         }
 
         /// Load the current widget state from the store.
-        async fn load_widgets(&self) {
-            let matrix_room = self.matrix_room().clone();
-            let handle = spawn_tokio!(async move {
-                matrix_room
-                    .get_state_events(StateEventType::from(widgets::WIDGET_EVENT_TYPE))
-                    .await
-            });
-            let events = match handle.await.expect("task was not aborted") {
-                Ok(events) => events,
-                Err(error) => {
-                    error!(room_id = %self.room_id(), "Could not load room widgets: {error}");
-                    return;
+        pub(super) async fn load_widgets(&self) {
+            let events = loop {
+                let revision = self.widgets_revision.get();
+                let matrix_room = self.matrix_room().clone();
+                let handle = spawn_tokio!(async move {
+                    matrix_room
+                        .get_state_events(StateEventType::from(widgets::WIDGET_EVENT_TYPE))
+                        .await
+                });
+                let events = match handle.await.expect("task was not aborted") {
+                    Ok(events) => events,
+                    Err(error) => {
+                        error!(room_id = %self.room_id(), "Could not load room widgets: {error}");
+                        return;
+                    }
+                };
+                // An event that arrived in the meantime may be newer than
+                // what was read, so read again rather than undo it.
+                if self.widgets_revision.get() == revision {
+                    break events;
                 }
             };
             let events = events
@@ -529,6 +540,8 @@ mod imp {
 
         /// Apply a state event to the live widget model.
         fn update_widget_state(&self, state_key: &str, content: &serde_json::Value) {
+            self.widgets_revision
+                .set(self.widgets_revision.get().wrapping_add(1));
             let changed = widgets::apply_widget_state_event(
                 &mut self.widget_values.borrow_mut(),
                 state_key,
@@ -2378,6 +2391,14 @@ impl Room {
         let obj = self.clone();
         spawn!(async move {
             obj.imp().load_bridge_info().await;
+        });
+    }
+
+    /// Reload the widgets of this room from the room state.
+    pub(crate) fn reload_widgets(&self) {
+        let obj = self.clone();
+        spawn!(async move {
+            obj.imp().load_widgets().await;
         });
     }
 
