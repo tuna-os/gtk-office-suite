@@ -17,11 +17,6 @@ use tracing::{debug, error};
 pub(crate) mod bridges;
 #[allow(dead_code)]
 mod call;
-// TODO: Compile this outside tests once the sidebar and room actions use the
-// Beeper inbox state (#2626). Until then nothing calls it, and the allow
-// budget does not take new `dead_code` allows.
-#[cfg(test)]
-mod beeper_inbox;
 mod global_account_data;
 mod ignored_users;
 mod lifecycle;
@@ -430,6 +425,15 @@ impl Session {
         self.imp().client().clone()
     }
 
+    /// The sliding sync service, if active.
+    pub(crate) fn sync_service(&self) -> Option<Arc<SyncService>> {
+        self.imp()
+            .sync_service
+            .borrow()
+            .as_ref()
+            .map(|wrapper| wrapper.0.clone())
+    }
+
     /// The bridges of this session.
     pub(crate) fn bridges(&self) -> BridgeManager {
         self.imp()
@@ -492,5 +496,32 @@ impl Session {
                 f(obj);
             }
         })
+    }
+}
+
+#[cfg(test)]
+impl Session {
+    /// Construct a session without a Matrix client, for tests that only need
+    /// its state.
+    pub(crate) fn new_for_tests() -> Self {
+        let info = StoredSession {
+            homeserver: url::Url::parse("https://matrix.example").expect("URL is valid"),
+            user_id: ruma::owned_user_id!("@user:matrix.example"),
+            device_id: ruma::owned_device_id!("DEVICE"),
+            id: "test".to_owned(),
+            client_id: None,
+            passphrase: String::new().into(),
+        };
+
+        glib::Object::builder()
+            .property("info", info)
+            .property("settings", SessionSettings::new("test"))
+            .build()
+    }
+
+    /// Change the state of this session as a logout does, without the cleanup
+    /// of its data.
+    pub(crate) fn set_logged_out_for_tests(&self) {
+        self.imp().set_state(SessionState::LoggedOut);
     }
 }

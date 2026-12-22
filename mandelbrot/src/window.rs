@@ -227,6 +227,11 @@ mod imp {
                 warn!("Could not save current session: {error}");
             }
 
+            if Application::default().run_in_background() {
+                self.obj().set_visible(false);
+                return glib::Propagation::Stop;
+            }
+
             glib::Propagation::Proceed
         }
     }
