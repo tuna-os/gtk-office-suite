@@ -2348,8 +2348,10 @@ for its passphrase.
 
 - **In a message you are writing:** right-click the attached PDF, choose
   *Sign PDF…*, then the address to sign as. The signed copy takes the
-  attachment's place, and Undo brings the unsigned one back. Your own file is
-  not changed.
+  attachment's place under the same name, and Undo brings the unsigned one
+  back. Your own file is not changed. While it is being signed the attachment
+  says *Signing…*, and the message cannot be sent, saved or closed: wait, or
+  remove the PDF first.
 - **In a reply:** open a PDF from a message you received, edit it in another
   app and save it there. Hylki then offers *Sign and Reply*, which attaches the
   signed copy to the reply.
@@ -2357,6 +2359,8 @@ for its passphrase.
   *Sign PDF…* on the attachment in the message that opens.
 
 If the PDF cannot be signed, Hylki says so and the attachment stays as it was.
+In a message you are writing it also says why; [S/MIME](#smime-signed-mail)
+has what to do about a certificate that is not trusted.
 
 ### Dragging files into a message
 

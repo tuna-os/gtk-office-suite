@@ -121,7 +121,7 @@ impl AppModel {
             gtk::glib::spawn_future_local(async move {
                 // A snapshot, so the reply holds this version even if the
                 // other app saves again.
-                let snapshot: Result<PathBuf, SignStageError> = gtk::gio::spawn_blocking(move || {
+                let snapshot: Result<PathBuf, SignStageError<_>> = gtk::gio::spawn_blocking(move || {
                     sign_and_stage(
                         data,
                         signer.as_deref(),
@@ -141,7 +141,7 @@ impl AppModel {
                             message: Some(message),
                         });
                     }
-                    Err(SignStageError::Sign) => {
+                    Err(SignStageError::Sign(_)) => {
                         s.input(AppMsg::Notice(i18n(
                             "Could not sign the PDF (is a certificate for your address available in gpgsm?); no reply was started.",
                         )));

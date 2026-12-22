@@ -8,19 +8,56 @@
 
 use std::path::PathBuf;
 
-use super::pdf_sign::VisibleStamp;
+use super::pdf_sign::{PdfSignError, VisibleStamp};
+use super::smime::SignError;
+use crate::i18n::{i18n, i18n_f};
 
 /// `pdf` signed by `signer` through the user's gpgsm, with a visible stamp on
-/// its last page. A failure is logged and gives `None`: a file the person
-/// asked to sign never goes out unsigned.
-pub(crate) fn sign_with_stamp(pdf: &[u8], signer: &str) -> Option<Vec<u8>> {
+/// its last page. A failure is logged and handed back (see
+/// [`why_not_signed`]): a file the person asked to sign never goes out
+/// unsigned.
+pub(crate) fn sign_with_stamp(
+    pdf: &[u8],
+    signer: &str,
+) -> Result<Vec<u8>, PdfSignError<SignError>> {
     let gpgsm = crate::mail::smime::Gpgsm::system();
     let stamp = stamp_for(signer, chrono::Local::now().date_naive());
-    match crate::mail::pdf_sign::sign_pdf_with_gpgsm(&gpgsm, pdf, signer, Some(&stamp)) {
-        Ok(signed) => Some(signed),
-        Err(e) => {
-            tracing::warn!("could not sign the PDF: {e:?}");
-            None
+    crate::mail::pdf_sign::sign_pdf_with_gpgsm(&gpgsm, pdf, signer, Some(&stamp))
+        .inspect_err(|e| tracing::warn!("could not sign the PDF: {e:?}"))
+}
+
+/// What the person reads about a PDF `signer` could not sign: what is wrong
+/// with the certificate, or with the PDF.
+pub(crate) fn why_not_signed(error: &PdfSignError<SignError>, signer: &str) -> String {
+    let args = [("address", signer)];
+    match error {
+        PdfSignError::Sign(SignError::NoCertificate) => {
+            i18n_f("There is no S/MIME certificate for {address}.", &args)
+        }
+        // These three as sending signed mail words them (`smime_mime`).
+        PdfSignError::Sign(SignError::Revoked) => i18n_f(
+            "The S/MIME certificate for {address} has been revoked.",
+            &args,
+        ),
+        PdfSignError::Sign(SignError::Expired) => {
+            i18n_f("The S/MIME certificate for {address} has expired.", &args)
+        }
+        PdfSignError::Sign(SignError::NotTrusted) => i18n_f(
+            "The S/MIME certificate for {address} is not trusted. Add its root certificate to gpgsm’s trustlist.txt.",
+            &args,
+        ),
+        PdfSignError::Sign(SignError::Other(said)) => said.clone(),
+        PdfSignError::Encrypted => {
+            i18n("The PDF is encrypted, and an encrypted PDF cannot be signed here.")
+        }
+        PdfSignError::AcroFormExists => {
+            i18n("The PDF has a form that a signature cannot be added to.")
+        }
+        PdfSignError::XrefStream | PdfSignError::Unparseable(_) => {
+            i18n("The PDF is damaged, or is built in a way that cannot be signed here.")
+        }
+        PdfSignError::SignatureTooLarge { .. } => {
+            i18n("The certificate makes a signature too large for the PDF.")
         }
     }
 }
@@ -62,23 +99,23 @@ pub(crate) fn signers_with_certificate(
 
 /// Why no file could be made ready.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum SignStageError {
+pub(crate) enum SignStageError<E> {
     /// The person asked to sign and signing failed.
-    Sign,
+    Sign(E),
     /// The file could not be staged.
     Stage,
 }
 
 /// Sign `data` when `signer` is set, then stage it. A signing failure never
 /// falls back to staging the unsigned file.
-pub(crate) fn sign_and_stage(
+pub(crate) fn sign_and_stage<E>(
     data: Vec<u8>,
     signer: Option<&str>,
-    sign: impl FnOnce(&[u8], &str) -> Option<Vec<u8>>,
+    sign: impl FnOnce(&[u8], &str) -> Result<Vec<u8>, E>,
     stage: impl FnOnce(&[u8]) -> Option<PathBuf>,
-) -> Result<PathBuf, SignStageError> {
+) -> Result<PathBuf, SignStageError<E>> {
     let data = match signer {
-        Some(signer) => sign(&data, signer).ok_or(SignStageError::Sign)?,
+        Some(signer) => sign(&data, signer).map_err(SignStageError::Sign)?,
         None => data,
     };
     stage(&data).ok_or(SignStageError::Stage)
@@ -93,19 +130,38 @@ mod tests {
         let r = sign_and_stage(
             b"pdf".to_vec(),
             Some("a@b"),
-            |_, _| None,
+            |_, _| Err("expired"),
             |_| panic!("must not stage"),
         );
-        assert_eq!(r, Err(SignStageError::Sign));
-        let r = sign_and_stage(b"x".to_vec(), None, |_, _| None, |_| None);
+        assert_eq!(r, Err(SignStageError::Sign("expired")));
+        let r = sign_and_stage(b"x".to_vec(), None, |_, _| Err("unasked"), |_| None);
         assert_eq!(r, Err(SignStageError::Stage));
         let r = sign_and_stage(
             b"x".to_vec(),
             Some("a@b"),
-            |d, _| Some([d, b"S"].concat()),
+            |d, _| Ok::<_, &str>([d, b"S"].concat()),
             |d| (d == b"xS").then(|| PathBuf::from("/t")),
         );
         assert_eq!(r, Ok(PathBuf::from("/t")));
+    }
+
+    #[test]
+    fn the_reason_names_the_certificate_or_the_pdf() {
+        let why = |e| why_not_signed(&e, "me@x.example");
+        for error in [
+            SignError::NoCertificate,
+            SignError::Revoked,
+            SignError::Expired,
+            SignError::NotTrusted,
+        ] {
+            assert!(why(PdfSignError::Sign(error)).contains("me@x.example"));
+        }
+        assert!(why(PdfSignError::Sign(SignError::NotTrusted)).contains("trustlist.txt"));
+        assert_eq!(
+            why(PdfSignError::Sign(SignError::Other("cancelled".into()))),
+            "cancelled"
+        );
+        assert!(why(PdfSignError::Encrypted).contains("encrypted"));
     }
 
     #[test]
