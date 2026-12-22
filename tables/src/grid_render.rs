@@ -348,7 +348,12 @@ fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str,
         run_attributes(&attrs, runs, &font, auto);
     }
     layout.set_attributes(Some(&attrs));
-    layout.set_text(text);
+    // A cell that does not wrap shows one line, and single-paragraph mode
+    // draws each line break in it as a visible ↵. A trailing break, as in
+    // "Tables 2a & 2b\n" (#3232, dpas), shows nothing in Calc or Excel, so
+    // it is left out; the rich runs above still match the stored text.
+    let shown = if style.wrap { text } else { text.trim_end_matches(['\r', '\n']) };
+    layout.set_text(shown);
     layout.set_width(
         ((width - CELL_PAD_LEFT - CELL_PAD_RIGHT - style.indent as f64 * INDENT_PX).max(1.0) * pango::SCALE as f64) as i32,
     );
@@ -1671,6 +1676,25 @@ mod tests {
         assert!(line_matches_calc(18.0, 11.0, -1.0));
         assert!(line_matches_calc(18.0, 11.0, 0.0));
         assert!(!line_matches_calc(16.9, 11.0, -1.0));
+    }
+
+    #[test]
+    fn a_trailing_line_break_in_an_unwrapped_cell_draws_nothing() {
+        suite_common::gtk_test::run(|| {
+            let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            suite_common::use_ui_font_rendering(&cr);
+            let mut sheet = SheetModel::new("S", 1, 1, 0);
+            *sheet.cell_mut(0, 0) = "Tables 2a & 2b\n".into();
+            let broken = cell_layout(&cr, &sheet, 0, 0, "Tables 2a & 2b\n", 400.0, None);
+            let plain = cell_layout(&cr, &sheet, 0, 0, "Tables 2a & 2b", 400.0, None);
+            assert_eq!(broken.text(), "Tables 2a & 2b");
+            assert_eq!(broken.pixel_size(), plain.pixel_size(), "no ↵ glyph after the text");
+            // A wrapped cell keeps its line break: it starts a second line.
+            sheet.styles[0][0].wrap = true;
+            let wrapped = cell_layout(&cr, &sheet, 0, 0, "Tables 2a & 2b\nmore", 400.0, None);
+            assert_eq!(wrapped.line_count(), 2);
+        });
     }
 
     #[test]
