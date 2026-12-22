@@ -244,6 +244,7 @@ mod tests {
             // slowest canvas frame was 167 ms against a ~1 ms median). One
             // unmeasured call first: the budget is for the frames after it.
             let measure = |name: &str, budget: Duration, f: &mut dyn FnMut()| {
+                let budget = suite_common::gtk_test::scaled_budget(budget);
                 f();
                 let mut samples: Vec<Duration> = (0..7).map(|_| { let t = Instant::now(); f(); t.elapsed() }).collect();
                 samples.sort_unstable();

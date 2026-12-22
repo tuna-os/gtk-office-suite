@@ -100,6 +100,7 @@
 use std::panic;
 use std::sync::mpsc;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 /// Shared worker, or why there isn't one. `Err` once GTK has been found
 /// uninitialisable (headless with no usable display), so every later call
@@ -287,6 +288,29 @@ where
     }
 }
 
+/// Multiplier CI sets for elapsed-time budgets (see [`scaled_budget`]).
+pub const BUDGET_SCALE_VARIABLE: &str = "PERF_BUDGET_SCALE";
+
+/// Split out from the environment read so the policy can be asserted
+/// without writing a process-global variable.
+fn scale_budget(budget: Duration, value: Option<&str>) -> Duration {
+    match value.and_then(|v| v.trim().parse::<f64>().ok()) {
+        Some(scale) if scale.is_finite() && scale >= 1.0 => budget.mul_f64(scale),
+        _ => budget,
+    }
+}
+
+/// An elapsed-time budget, loosened by the headroom the run declares.
+///
+/// A widget test that times itself on a shared CI node also times the node's
+/// other pods, so `.tekton/test.yaml` sets `PERF_BUDGET_SCALE`. Unset,
+/// unparsable or below 1 leaves the budget alone: local runs stay strict,
+/// and the scale can only loosen. The core crates' `performance_budgets`
+/// binaries read the same variable through their `tests/support`.
+pub fn scaled_budget(budget: Duration) -> Duration {
+    scale_budget(budget, std::env::var(BUDGET_SCALE_VARIABLE).ok().as_deref())
+}
+
 /// Whether GTK is usable in this process, for tests that need to assert
 /// something about the skip path itself.
 pub fn is_available() -> bool {
@@ -329,6 +353,15 @@ mod tests {
         for value in ["1", "true", "yes", "", "skipping"] {
             assert!(!super::value_opts_out(value), "value {value:?}");
         }
+    }
+
+    #[test]
+    fn a_budget_scale_only_ever_loosens_a_budget() {
+        let budget = std::time::Duration::from_millis(100);
+        for value in [None, Some(""), Some("fast"), Some("0.1"), Some("-3"), Some("NaN"), Some("inf")] {
+            assert_eq!(super::scale_budget(budget, value), budget, "{value:?}");
+        }
+        assert_eq!(super::scale_budget(budget, Some(" 3 ")), budget * 3);
     }
 
     /// The three display states fail identically inside GTK and need
