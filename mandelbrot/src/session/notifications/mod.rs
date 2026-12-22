@@ -384,7 +384,7 @@ impl Notifications {
         };
 
         let item = match status {
-            NotificationStatus::Event(item) => item,
+            NotificationStatus::Event(item) => *item,
             NotificationStatus::EventFilteredOut => {
                 debug!("Push notification for {event_id} in {room_id} was filtered out");
                 return;

@@ -573,7 +573,7 @@ mod imp {
                         .entry(name.clone())
                         .and_modify(|existing| {
                             if existing.is_none() {
-                                *existing = icon.clone();
+                                existing.clone_from(&icon);
                             }
                         })
                         .or_insert(icon);
