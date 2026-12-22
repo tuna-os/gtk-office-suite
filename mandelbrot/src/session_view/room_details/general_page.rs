@@ -20,7 +20,7 @@ use ruma::{
 };
 use tracing::error;
 
-use super::{MemberRow, RoomDetails, UpgradeDialog, UpgradeInfo};
+use super::{MemberRow, RoomDetails, UpgradeDialog, UpgradeInfo, widget_window};
 use crate::{
     Window,
     components::{
@@ -741,6 +741,32 @@ mod imp {
                     }
                 ));
                 row.add_suffix(&copy_button);
+
+                let open_button = gtk::Button::from_icon_name("external-link-symbolic");
+                open_button.set_tooltip_text(Some(&gettext("Open Widget")));
+                open_button.set_valign(gtk::Align::Center);
+                match widget.open_url(&context) {
+                    Ok(open_url) => {
+                        let room = room.clone();
+                        open_button.connect_clicked(clone!(
+                            #[weak]
+                            obj,
+                            #[weak]
+                            room,
+                            #[strong]
+                            widget,
+                            move |_| {
+                                let (widget, open_url) = (widget.clone(), open_url.clone());
+                                spawn!(async move {
+                                    super::confirm_and_open_widget(&obj, &room, &widget, open_url)
+                                        .await;
+                                });
+                            }
+                        ));
+                    }
+                    Err(_) => open_button.set_sensitive(false),
+                }
+                row.add_suffix(&open_button);
                 self.widgets_list.append(&row);
             }
         }
@@ -1743,6 +1769,30 @@ mod imp {
                 }
             }
         }
+    }
+}
+
+/// Ask the user before loading the third-party widget `widget`, then open it.
+async fn confirm_and_open_widget(page: &GeneralPage, room: &Room, widget: &Widget, url: url::Url) {
+    let host = url.host_str().unwrap_or_default();
+    let dialog = adw::AlertDialog::builder()
+        .default_response("cancel")
+        .close_response("cancel")
+        .heading(gettext("Open Widget?"))
+        .body(gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name.
+            "This widget is a third-party website at {host}. It may receive your Matrix ID, display name, avatar, the room ID and your device ID.",
+            &[("host", host)],
+        ))
+        .build();
+    dialog.add_responses(&[("cancel", &gettext("Cancel")), ("open", &gettext("Open"))]);
+    dialog.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+    if dialog.choose_future(Some(page)).await != "open" {
+        return;
+    }
+    if let Some(parent) = page.root().and_downcast::<gtk::Window>() {
+        widget_window::open(&parent, room, widget, url);
     }
 }
 

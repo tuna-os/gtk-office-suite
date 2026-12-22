@@ -64,7 +64,7 @@ pub(crate) use self::{
     permissions::*,
     timeline::*,
     typing_list::TypingList,
-    widgets::{WIDGET_EVENT_TYPE, Widget, WidgetContext},
+    widgets::{WIDGET_EVENT_TYPE, Widget, WidgetContext, WidgetWindowAction, window_action},
 };
 use super::{
     IdentityVerification, Session, User, notifications::NotificationsRoomSetting,

@@ -5,9 +5,51 @@
 use std::{collections::BTreeMap, fmt::Write as _};
 
 use serde_json::Value;
+use url::Url;
 
 /// State event type for room widgets.
 pub const WIDGET_EVENT_TYPE: &str = "im.vector.modular.widgets";
+
+/// Why a widget URL cannot be opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetUrlError {
+    /// The URL does not parse.
+    Invalid,
+    /// The URL is not `https`.
+    NotHttps,
+    /// The URL has no host.
+    NoHost,
+}
+
+/// What an open widget window does after the room's widget state changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WidgetWindowAction {
+    /// Nothing relevant changed.
+    Keep,
+    /// Load the new URL, which has the same origin.
+    Reload(Url),
+    /// The widget is gone, invalid, or moved to another origin.
+    Close,
+}
+
+/// Decides what the window showing `opened` does, given the widget's new
+/// state (`None` when it was removed).
+#[must_use]
+pub fn window_action(
+    opened: &Url,
+    updated: Option<&Widget>,
+    ctx: &WidgetContext<'_>,
+) -> WidgetWindowAction {
+    let Some(widget) = updated else {
+        return WidgetWindowAction::Close;
+    };
+    match widget.open_url(ctx) {
+        Err(_) => WidgetWindowAction::Close,
+        Ok(url) if url == *opened => WidgetWindowAction::Keep,
+        Ok(url) if url.origin() == opened.origin() => WidgetWindowAction::Reload(url),
+        Ok(_) => WidgetWindowAction::Close,
+    }
+}
 
 /// A widget declared in a room.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,7 +101,7 @@ pub fn parse_widget(state_key: &str, content: &Value) -> Option<Widget> {
         wait_for_iframe_load: obj
             .get("waitForIframeLoad")
             .and_then(Value::as_bool)
-            .unwrap_or(false),
+            .unwrap_or(true),
         data: obj
             .get("data")
             .and_then(Value::as_object)
@@ -121,6 +163,23 @@ fn data_value_to_string(v: &Value) -> Option<String> {
 }
 
 impl Widget {
+    /// The resolved URL, only if it is `https` with a host. The check is made
+    /// after substitution.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the URL must not be opened.
+    pub fn open_url(&self, ctx: &WidgetContext<'_>) -> Result<Url, WidgetUrlError> {
+        let url = Url::parse(&self.resolve_url(ctx)).map_err(|_| WidgetUrlError::Invalid)?;
+        if url.scheme() != "https" {
+            return Err(WidgetUrlError::NotHttps);
+        }
+        if url.host_str().is_none_or(str::is_empty) {
+            return Err(WidgetUrlError::NoHost);
+        }
+        Ok(url)
+    }
+
     /// Returns the widget URL with template variables substituted and
     /// values percent-encoded. `data` keys are available as `$key`.
     /// Unknown variables are left untouched.
@@ -205,8 +264,10 @@ mod tests {
     #[test]
     fn defaults_and_invalid() {
         let w = parse_widget("w", &json!({"url":"https://x"})).unwrap();
-        assert!(!w.wait_for_iframe_load);
+        assert!(w.wait_for_iframe_load);
         assert!(w.data.is_empty());
+        let w = parse_widget("w", &json!({"url":"https://x","waitForIframeLoad":false})).unwrap();
+        assert!(!w.wait_for_iframe_load);
         assert!(parse_widget("w", &json!({"type":"m.custom"})).is_none());
         assert!(parse_widget("w", &json!("str")).is_none());
     }
@@ -284,5 +345,66 @@ mod tests {
         )
         .unwrap();
         assert_eq!(w.resolve_url(&ctx()), "https://w/?d=DEV");
+    }
+
+    fn widget(url: &str) -> Widget {
+        parse_widget("w", &json!({ "url": url })).unwrap()
+    }
+
+    #[test]
+    fn open_url_accepts_only_https_with_host() {
+        let c = ctx();
+        assert_eq!(
+            widget("https://w.example/p?u=$matrix_user_id")
+                .open_url(&c)
+                .unwrap()
+                .as_str(),
+            "https://w.example/p?u=%40a%3Ab.org"
+        );
+        assert_eq!(
+            widget("http://w.example/").open_url(&c),
+            Err(WidgetUrlError::NotHttps)
+        );
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,hi",
+        ] {
+            assert_eq!(widget(bad).open_url(&c), Err(WidgetUrlError::NotHttps));
+        }
+        assert_eq!(
+            widget("not a url").open_url(&c),
+            Err(WidgetUrlError::Invalid)
+        );
+        // Substitution can change the scheme: it is checked afterwards.
+        let mut c2 = ctx();
+        c2.display_name = "x";
+        assert_eq!(
+            widget("$matrix_display_name://w.example/").open_url(&c2),
+            Err(WidgetUrlError::NotHttps)
+        );
+    }
+
+    #[test]
+    fn window_action_cases() {
+        let c = ctx();
+        let opened = Url::parse("https://w.example/a").unwrap();
+        assert_eq!(
+            window_action(&opened, Some(&widget("https://w.example/a")), &c),
+            WidgetWindowAction::Keep
+        );
+        assert_eq!(
+            window_action(&opened, Some(&widget("https://w.example/b")), &c),
+            WidgetWindowAction::Reload(Url::parse("https://w.example/b").unwrap())
+        );
+        assert_eq!(
+            window_action(&opened, Some(&widget("https://other.example/a")), &c),
+            WidgetWindowAction::Close
+        );
+        assert_eq!(
+            window_action(&opened, Some(&widget("http://w.example/a")), &c),
+            WidgetWindowAction::Close
+        );
+        assert_eq!(window_action(&opened, None, &c), WidgetWindowAction::Close);
     }
 }
