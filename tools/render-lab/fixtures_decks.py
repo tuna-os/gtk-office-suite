@@ -793,6 +793,23 @@ def decks(img):
             run.font.color.rgb = RGBColor(0, 0, 0)
     save(p, "table-numeric-cells", "A 5-row table: a label column and five number columns in black regular 18pt, every number visible in its cell")
 
+    # The delegated-authorities report's timeliness table (#1398): 24pt
+    # column headers "2018-2019" wider than their 1.5in columns. Impress
+    # breaks each after its hyphen ("2018-" over "2019"), where a line rule
+    # that keeps a hyphen with the digit after it broke the year mid-digit.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    grid = s.shapes.add_table(3, 4, Inches(1), Inches(1.5), Inches(6), Inches(1.5)).table
+    for c, w in enumerate((2.4, 1.2, 1.2, 1.2)):
+        grid.columns[c].width = Inches(w)
+    for r_, row in enumerate((("Yearly requests", "2018-2019", "2019-2020", "2020-2021"),
+                              ("Received", "1", "2", "5"), ("Eligible", "0", "2", "4"))):
+        for c, text in enumerate(row):
+            run = grid.cell(r_, c).text_frame.paragraphs[0].add_run()
+            run.text = text
+            run.font.size = Pt(24)
+    save(p, "table-range-hyphen-wrap", "A 3x4 table whose header years (2018-2019) are too wide for their columns: each wraps after its hyphen")
+
     # The HR-to-Pay deck's annex tables (#1398): Arial 14pt cells that wrap
     # to two or more lines, with no a:lnSpc of their own. LibreOffice 26.2
     # draws their lines 16.81pt apart, 1.2 sizes, as it does for Carlito.

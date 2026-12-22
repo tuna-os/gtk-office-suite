@@ -107,6 +107,51 @@ struct Placed {
     marker: Option<Marker>,
     x: f64,
     y: f64,
+    /// Byte offsets in the layout's text of the zero-width spaces
+    /// `break_after_range_hyphens` added; the box's own text has none.
+    gaps: Vec<usize>,
+}
+
+impl Placed {
+    /// The layout's byte offset for `at` bytes into the paragraph's own text.
+    fn to_layout(&self, at: usize) -> usize {
+        let n = ZWSP.len_utf8();
+        at + self.gaps.iter().enumerate().take_while(|&(k, &g)| g - k * n <= at).count() * n
+    }
+
+    /// The paragraph's own byte offset for the layout's `at`.
+    fn own_offset(&self, at: usize) -> usize {
+        at - self.gaps.iter().take_while(|&&g| g < at).count() * ZWSP.len_utf8()
+    }
+}
+
+const ZWSP: char = '\u{200B}';
+
+/// `para`'s runs with a zero-width space between a hyphen and the digit it
+/// joins to a digit before it ("2018-2019"), and the byte offsets of those
+/// spaces. Impress breaks such a range after its hyphen; Pango keeps a
+/// hyphen with a digit after it (UAX #14, LB25) and broke the number
+/// mid-digit instead (the delegated-authorities report's column headers).
+fn break_after_range_hyphens(para: &[Run]) -> (Vec<Run>, Vec<usize>) {
+    let (mut gaps, mut offset) = (Vec::new(), 0);
+    let (mut a, mut b) = (None::<char>, None::<char>);
+    let runs = para
+        .iter()
+        .map(|r| {
+            let mut text = String::with_capacity(r.text.len());
+            for c in r.text.chars() {
+                if c.is_ascii_digit() && b == Some('-') && a.is_some_and(|d| d.is_ascii_digit()) {
+                    gaps.push(offset + text.len());
+                    text.push(ZWSP);
+                }
+                text.push(c);
+                (a, b) = (b, Some(c));
+            }
+            offset += text.len();
+            Run { text, style: r.style.clone() }
+        })
+        .collect();
+    (runs, gaps)
 }
 
 /// A box's insets where it states none, across and down, in model units
@@ -621,6 +666,8 @@ fn place_inner(
     let mut placed = Vec::new();
     let mut y = 0.0;
     for (i, (para, st)) in paras.iter().zip(&styles).enumerate() {
+        let (widened, gaps) = break_after_range_hyphens(para);
+        let para = &widened;
         let para_text: String = para.iter().map(|r| r.text.as_str()).collect();
         let g = st.geometry(inner_w, scale, marks[i].is_some());
         let layout = text_layout(cr);
@@ -791,7 +838,7 @@ fn place_inner(
         // `CalcHeight`), so a box's text ends at its last line, where it
         // fits a shrunk box and anchors a centred or bottom one.
         let after = if i + 1 < paras.len() { st.space_after.resolve(size_px / font_k / scale) * scale * spacing_k } else { 0.0 };
-        placed.push(Placed { layout, marker, x: g.text_x + col_x - overhang, y: y + top });
+        placed.push(Placed { layout, marker, x: g.text_x + col_x - overhang, y: y + top, gaps });
         y += h + after;
     }
     let content_h = y.max(tallest);
@@ -853,6 +900,14 @@ struct Stretch {
     y: f64,
     start: usize,
     len: usize,
+    /// As `Placed::gaps`.
+    gaps: Vec<usize>,
+}
+
+impl Stretch {
+    fn placed(&self) -> Placed {
+        Placed { layout: self.layout.clone(), marker: None, x: self.x, y: self.y, gaps: self.gaps.clone() }
+    }
 }
 
 /// The box's text as the canvas lays it out (DCK-007): one stretch per
@@ -872,7 +927,7 @@ fn stretches(
         .into_iter()
         .zip(text.split('\n'))
         .map(|(p, para)| {
-            let s = Stretch { layout: p.layout, x: p.x, y: p.y, start, len: para.len() };
+            let s = Stretch { layout: p.layout, x: p.x, y: p.y, start, len: para.len(), gaps: p.gaps };
             start += para.len() + 1;
             s
         })
@@ -899,7 +954,7 @@ pub fn range_rects(
         let (ps, pe) = (s.start, s.start + s.len);
         if start == end {
             if (ps..=pe).contains(&start) {
-                let (strong, _) = s.layout.cursor_pos((start - ps) as i32);
+                let (strong, _) = s.layout.cursor_pos(s.placed().to_layout(start - ps) as i32);
                 out.push((s.x + strong.x() as f64 / k, s.y + strong.y() as f64 / k, 1.5, (strong.height() as f64 / k).max(1.0)));
                 break;
             }
@@ -908,7 +963,8 @@ pub fn range_rects(
         if end <= ps || start > pe {
             continue;
         }
-        let (a, b) = ((start.max(ps) - ps) as i32, (end.min(pe) - ps) as i32);
+        let at = s.placed();
+        let (a, b) = (at.to_layout(start.max(ps) - ps) as i32, at.to_layout(end.min(pe) - ps) as i32);
         let mut iter = s.layout.iter();
         loop {
             if let Some(line) = iter.line_readonly() {
@@ -962,7 +1018,7 @@ pub fn offset_at(
     let k = pango::SCALE as f64;
     let (_, index, trailing) = s.layout.xy_to_index(((px - s.x) * k) as i32, ((py - s.y) * k) as i32);
     let para = &text[s.start..s.start + s.len];
-    let mut at = (index.max(0) as usize).min(para.len());
+    let mut at = s.placed().own_offset(index.max(0) as usize).min(para.len());
     while !para.is_char_boundary(at) {
         at -= 1;
     }
@@ -1028,6 +1084,26 @@ mod tests {
             .filter_map(|i| p.layout.line_readonly(i))
             .map(|l| t[l.start_index() as usize..(l.start_index() + l.length()) as usize].to_string())
             .collect()
+    }
+
+    /// A hyphen between two digits is a break opportunity, as Impress
+    /// breaks the delegated-authorities report's "2018-2019" column
+    /// header ("2018-" over "2019"): Pango's line rule keeps a hyphen
+    /// with the digit after it and broke the number mid-digit instead.
+    #[test]
+    fn a_range_of_years_breaks_after_its_hyphen() {
+        let text = "2018-2019";
+        let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), ..Default::default() };
+        let wide = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, 1000.0, 200.0), 1.0, &desc());
+        let w = f64::from(wide[0].layout.line_readonly(0).unwrap().extents().1.width()) / f64::from(pango::SCALE);
+        let placed = place(&ctx(), text, &runs(text), &body, (0.0, 0.0, w * 0.8, 200.0), 1.0, &desc());
+        let lines: Vec<String> = lines_of(&placed[0]).iter().map(|l| l.replace(ZWSP, "")).collect();
+        assert_eq!(lines, vec!["2018-".to_string(), "2019".to_string()], "{lines:?}");
+        // The caret and a click count the box's own bytes, not the space.
+        let rects = |at: usize| range_rects(&ctx(), text, &runs(text), &body, (0.0, 0.0, w * 0.8, 200.0), 1.0, &desc(), (at, at));
+        assert!(rects(4)[0].1 < rects(5)[0].1, "the caret before the 2 is on the second line");
+        let click = (0.5, rects(5)[0].1 + 10.0);
+        assert_eq!(offset_at(&ctx(), text, &runs(text), &body, (0.0, 0.0, w * 0.8, 200.0), 1.0, &desc(), click), 5, "{:?} {:?}", rects(4), rects(5));
     }
 
     /// A linked run breaks nowhere inside, as Impress lays out its link

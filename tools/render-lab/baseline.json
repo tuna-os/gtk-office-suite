@@ -153,6 +153,10 @@
     "A": "red",
     "B": "red"
   },
+  "decks/table-range-hyphen-wrap": {
+    "A": "red",
+    "B": "red"
+  },
   "decks/table-text-panel": {
     "A": "green",
     "B": "green",
