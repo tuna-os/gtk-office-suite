@@ -337,7 +337,6 @@ mod imp {
             {
                 member.upcast_ref::<User>().disconnect(handler);
             }
-            self.parent_dispose();
         }
     }
 
@@ -1683,7 +1682,7 @@ mod imp {
             let had_inbox_done = self.inbox_done_at.get() > 0;
             let unarchive_inbox = previous_category == RoomCategory::LowPriority || had_inbox_done;
             let was_marked_unread = self.is_marked_unread.get();
-            let now_ms = i64::try_from(glib::real_time() / 1000).unwrap_or(i64::MAX);
+            let now_ms = glib::real_time() / 1000;
             let handle = spawn_tokio!(async move {
                 apply_room_category(
                     &matrix_room,
@@ -2558,6 +2557,7 @@ async fn set_beeper_inbox_state(
 /// What is known about the other member of a direct chat, to tell whether
 /// they are a bridge bot.
 #[derive(Debug, Clone, Copy)]
+#[allow(clippy::struct_excessive_bools)]
 struct DirectMemberBotInfo {
     /// The member is a configured bridge's bot.
     is_known_bridge: bool,
@@ -2583,6 +2583,7 @@ fn is_bridge_bot_dm(is_management_room: bool, member: Option<DirectMemberBotInfo
 mod bridge_bot_tests {
     use super::*;
 
+    #[allow(clippy::unnecessary_wraps, clippy::fn_params_excessive_bools)]
     fn member(known: bool, sender: bool, flag: bool, own: bool) -> Option<DirectMemberBotInfo> {
         Some(DirectMemberBotInfo {
             is_known_bridge: known,

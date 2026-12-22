@@ -581,23 +581,19 @@ pub(crate) fn uncovered_networks(graph: &SpaceGraph, rooms: &[RoomNetworkInfo]) 
             if !contains_room(&descendants, &room.room_id, room.predecessor_id.as_deref()) {
                 continue;
             }
-            match room.network_name.as_deref().filter(|n| !n.is_empty()) {
-                Some(network) => {
-                    if let Some(existing) = space_network {
-                        if existing != network {
-                            has_multiple = true;
-                            break;
-                        }
-                    } else {
-                        space_network = Some(network);
-                    }
-                    space_rooms.push(&room.room_id);
-                }
-                None => {
-                    has_unbridged = true;
+            let Some(network) = room.network_name.as_deref().filter(|n| !n.is_empty()) else {
+                has_unbridged = true;
+                break;
+            };
+            if let Some(existing) = space_network {
+                if existing != network {
+                    has_multiple = true;
                     break;
                 }
+            } else {
+                space_network = Some(network);
             }
+            space_rooms.push(&room.room_id);
         }
 
         if !has_unbridged
@@ -1207,8 +1203,11 @@ mod tests {
             room_info("!r1:x", RoomCategory::Normal, None),
             room_info("!r2:x", RoomCategory::Favorite, None),
         ];
-        assert!(uncovered_networks(&graph, &rooms).is_empty());
-        assert!(uncovered_networks(&SpaceGraph::new(vec![]), &rooms).is_empty());
+        assert_eq!(uncovered_networks(&graph, &rooms), Vec::<String>::new());
+        assert_eq!(
+            uncovered_networks(&SpaceGraph::new(vec![]), &rooms),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
