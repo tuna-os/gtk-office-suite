@@ -34,6 +34,7 @@ account  session/room/imp/bridge_content.rs  do_bridge_media_request  .bridge.bo
 # server whose users pass, so none of these may take anything from the user.
 
 bridge-user  session/room/timeline/event/mod.rs  is_from_bridge  is_bridge_sender(  # per-message profile, transcript, call notice and "hide this event" count from the sender's own events only
+bridge-user  session/room/imp/latest_event.rs  handle_latest_event  is_bridge_sender(  # the room list: the name a relayed message is shown with, and "hide this event", count from the sender's own events only
 bridge-user  session/room/imp/bridge_sync.rs  set_bridge_status  .is_bridged()  # before the bridge info loads, a delivery status is kept and checked when read
 bridge-user  session/room/imp/bridge_sync.rs  set_bridge_status  is_bridge_sender(  # a delivery status of our message is kept only from the bridge's users
 bridge-user  session/room/imp/bridge_sync.rs  bridge_status  is_bridge_sender(  # the delivery status shown on our own message

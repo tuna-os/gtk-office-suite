@@ -40,7 +40,6 @@ Taken from their screenshots on Flathub.
 * **The thread panel** no longer opens by itself, empty, when a narrow window
   becomes wide.
 * **The empty view** no longer tells people who have rooms to join one.
-
 * **Calls** show the name of the room before joining, and say when nobody else
   is there. The window had two close buttons, and two bars with a title.
 * **Login** has the user name and password in one list, buttons that say what
@@ -52,7 +51,6 @@ Taken from their screenshots on Flathub.
   shows more messages. Dino, Polari and Nheko do the same.
 * **One color for sender names.** The HIG asks for color to carry meaning, and
   avatars already tell people apart.
-
 * **The account settings** already follow the patterns of GNOME Settings.
 
 ## Open
