@@ -1504,7 +1504,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         header_pictures: Vec::new(),
         footer_pictures: Vec::new(),
         header_alignment: Alignment::Left,
-        footer_alignment: Alignment::Left, header_lines: Vec::new(), footer_lines: Vec::new(), first_header: None, first_footer: None, space_adds: false, justify_shrinks: modern,
+        footer_alignment: Alignment::Left, header_lines: Vec::new(), footer_lines: Vec::new(), first_header: None, first_footer: None, space_adds: false, justify_shrinks: modern, table_edges_rounded: true,
         page: read_page_geometry(&doc),
         base_font: read_base_font(&doc),
         heading_styles: read_heading_styles(&doc),
@@ -4352,6 +4352,27 @@ mod tests {
         };
         assert_eq!(widths(&[567, 3000, 2500], "grid.docx"), Some(vec![28.35, 150.0, 125.0]));
         assert_eq!(widths(&[6000], "short.docx"), Some(vec![300.0]), "a grid of the wrong count gives way to the first row");
+    }
+
+    /// The reader asks for Writer's rounding of the column edges at layout
+    /// and keeps the file's own widths, so saving does not narrow a column
+    /// a little more each time (#1616).
+    #[test]
+    fn a_tables_exact_widths_survive_a_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let cell = |text: &str| format!("<w:tc>{}</w:tc>", para(text));
+        let body = format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"4220\"/><w:gridCol w:w=\"4816\"/></w:tblGrid><w:tr>{}{}</w:tr></w:tbl>{}",
+            cell("a"), cell("b"), para("after")
+        );
+        let first = super::read(docx_with_body(dir.path(), &body, "edges.docx").to_str().unwrap()).unwrap();
+        let saved = dir.path().join("saved.docx");
+        super::write(&first, saved.to_str().unwrap()).unwrap();
+        let second = super::read(saved.to_str().unwrap()).unwrap();
+        for doc in [&first, &second] {
+            assert!(doc.table_edges_rounded);
+            assert_eq!(doc.table_columns.get(&0), Some(&vec![211.0, 240.8]));
+        }
     }
 
     /// A table nested in a cell keeps its text, in its outer cell, in

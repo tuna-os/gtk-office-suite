@@ -811,6 +811,12 @@ pub struct Document {
     /// words may give up a quarter of its width (#2526).
     #[serde(default, skip_serializing_if = "is_false")]
     pub justify_shrinks: bool,
+    /// Whether tables are laid out with Writer's rounding of a Word file's
+    /// column edges (see `layout::rounded_edges`). Set by the .docx reader
+    /// only and saved to no file format: `table_columns` keeps the file's
+    /// exact widths, since rounding them again on each save would shrink them.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub table_edges_rounded: bool,
     /// The first page's own header, when it has one (Word's "different
     /// first page", ODF's `style:header-first`): a title page's letterhead
     /// over a running header. `None` is the first page with the header the
@@ -1143,6 +1149,7 @@ impl Document {
             space_adds: false,
             // A new document is a Word 2013 one, as its .docx says.
             justify_shrinks: true,
+            table_edges_rounded: false,
             first_header: None,
             first_footer: None,
             page: None,

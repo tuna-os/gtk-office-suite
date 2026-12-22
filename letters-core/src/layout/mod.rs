@@ -1518,7 +1518,8 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
     // and between columns a table keeps to its column.
     let fits = flow.geometry.columns > 1 || doc.table_relative.contains(&first.table);
     let room = if fits { table_w } else { table_w + flow.geometry.margin_right_pt.max(0.0) };
-    let widths = column_widths(doc.table_columns.get(&first.table), cols as usize, table_w, room);
+    let round_edges = doc.table_edges_rounded && !doc.table_relative.contains(&first.table);
+    let widths = column_widths(doc.table_columns.get(&first.table), cols as usize, table_w, room, round_edges);
     let indent = doc.table_indent.get(&first.table).copied().unwrap_or(0.0);
     let col_x: Vec<f64> = widths.iter().scan(indent, |x, w| { let at = *x; *x += w; Some(at) }).collect();
     let spans: &[crate::model::CellSpan] = doc.table_spans.get(&first.table).map_or(&[], Vec::as_slice);
@@ -2201,16 +2202,49 @@ fn slice_notes(doc: &Document, paras: &[CellParagraph], slices: &[Slice]) -> Vec
 
 /// A table's `cols` column widths: the file's, scaled down to `room` if
 /// they add up to more, or equal columns across `table_w` without them (or
-/// when the table has gained or lost a column since).
-fn column_widths(file: Option<&Vec<f64>>, cols: usize, table_w: f64, room: f64) -> Vec<f64> {
+/// when the table has gained or lost a column since). With `round_edges`,
+/// the file's widths used unscaled are rounded as Writer rounds a Word
+/// file's ([`rounded_edges`]).
+fn column_widths(file: Option<&Vec<f64>>, cols: usize, table_w: f64, room: f64, round_edges: bool) -> Vec<f64> {
     match file.filter(|w| w.len() == cols && w.iter().all(|x| x.is_finite() && *x > 0.0)) {
         Some(w) => {
             let total: f64 = w.iter().sum();
+            if round_edges && total <= room {
+                let twips: Vec<u64> = w.iter().map(|x| (x * 20.0).round() as u64).collect();
+                if let Some(rounded) = rounded_edges(&twips) {
+                    return rounded.into_iter().map(|x| x as f64 / 20.0).collect();
+                }
+            }
             let scale = if total > room { room / total } else { 1.0 };
             w.iter().map(|x| x * scale).collect()
         }
         None => vec![table_w / cols as f64; cols],
     }
+}
+
+/// Column widths in twips as Writer has them after importing a .docx: each
+/// column's right edge is rounded to 1/10000 of the table's width, then cut
+/// to a whole twip, so 4220 and 4816 become 4219 and 4817. The table's own
+/// width is unchanged. `None` when the table, or a column so rounded, would
+/// have no width.
+fn rounded_edges(widths: &[u64]) -> Option<Vec<u64>> {
+    const PARTS: u128 = 10_000;
+    let total: u128 = widths.iter().map(|w| u128::from(*w)).sum();
+    if total == 0 {
+        return None;
+    }
+    let (mut sum, mut left) = (0, 0);
+    widths
+        .iter()
+        .map(|w| {
+            sum += u128::from(*w);
+            let part = (2 * sum * PARTS + total) / (2 * total);
+            let edge = part * total / PARTS;
+            let width = edge - left;
+            left = edge;
+            u64::try_from(width).ok().filter(|w| *w > 0)
+        })
+        .collect()
 }
 
 /// The cursor that fills columns and pages.

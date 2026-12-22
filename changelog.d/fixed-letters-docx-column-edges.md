@@ -1,0 +1,1 @@
+- Letters: the columns of a table in a Word file are rounded to the same width as LibreOffice's, so a line that only just fits its cell breaks at the same word. The file's own widths are kept on save. (#1616)

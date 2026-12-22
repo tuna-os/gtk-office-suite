@@ -481,6 +481,46 @@ fn a_table_takes_the_files_column_widths() {
     assert!(got.iter().all(|(_, w)| (w - box_w / 2.0).abs() < 1e-9), "three widths for two columns: equal columns, {got:?}");
 }
 
+/// A Word file's column edges are rounded as Writer rounds them on import,
+/// to 1/10000 of the table's width and then down to a whole twip (#1616);
+/// other tables, and widths that are not used as the file has them, are not.
+#[test]
+fn a_word_tables_column_edges_are_rounded_as_writer_does() {
+    let twips = |d: &Document| -> Vec<f64> {
+        lay(d).pages[0]
+            .items
+            .iter()
+            .filter_map(|i| match i { Item::Cell { row: 0, width_pt, .. } => Some(width_pt * 20.0), _ => None })
+            .collect()
+    };
+    let near = |got: &[f64], want: &[f64]| got.len() == want.len() && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6);
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 1, 2);
+    d.table_columns.insert(table, vec![211.0, 240.8]);
+    assert!(near(&twips(&d), &[4220.0, 4816.0]), "exact without the flag: {:?}", twips(&d));
+    d.table_edges_rounded = true;
+    assert!(near(&twips(&d), &[4219.0, 4817.0]), "rounded with it: {:?}", twips(&d));
+
+    assert_eq!(rounded_edges(&[4220, 4816]), Some(vec![4219, 4817]));
+    assert_eq!(rounded_edges(&[0, 0]), None, "no width to share");
+    assert_eq!(rounded_edges(&[1, 100_000]), None, "a column is never rounded away");
+
+    // A share of the text, widths scaled to the page, and equal columns.
+    let same_either_way = |d: &mut Document, what: &str| {
+        d.table_edges_rounded = false;
+        let exact = twips(d);
+        d.table_edges_rounded = true;
+        assert_eq!(twips(d), exact, "{what}");
+    };
+    d.table_relative.insert(table);
+    same_either_way(&mut d, "relative");
+    d.table_relative.clear();
+    d.table_columns.insert(table, vec![422.0, 481.6]);
+    same_either_way(&mut d, "scaled");
+    d.table_columns.clear();
+    same_either_way(&mut d, "equal columns");
+}
+
 /// A row with a height from the file is at least that tall (Word's
 /// `atLeast`), or exactly that tall (`exact`) whatever it holds; rows
 /// without one size to their content.
