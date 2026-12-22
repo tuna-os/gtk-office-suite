@@ -637,7 +637,7 @@ regressions; no behavior change bundled with a move.
 **Goal:** large-document editing, layout and save/open stay within published budgets.
 
 **Evidence:** `letters-core/tests/performance_budgets.rs` (20/500/5000-para
-docs, DOCX/ODT save+open, Markdown, 200-char typing, 7 samples p50/p95, PR
+docs, DOCX/ODT save+open, Markdown, 200-char typing, 7 samples p50/second-slowest, PR
 lane) + `peak_memory.rs`; prior find: large DOCX save 30 s via rdocx clones
 (127 MB vs 7 MB model); `layout::PageStack` prefix-sum fix for 500-page frames.
 

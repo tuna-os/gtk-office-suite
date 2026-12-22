@@ -13,13 +13,14 @@ Architecture: benchmark core open/edit/recalculate/save separately from GTK inpu
       picture again (2.8 s for 30 slides, now 0.08 s).
 - [x] Record baseline hardware/runtime, sample count, p50/p95 latency, peak memory and output semantics; gate measured regressions with explicit budgets.
       For Letters, DOCX and ODT save and open, Markdown serialize and parse, and typing 200 characters through the model
-      each run 7 samples per size and print them with p50 and p95. Each fails when p95 exceeds a budget that scales from
+      each run 7 samples per size and print them with p50 and the second-slowest. Each fails when the second-slowest
+      sample exceeds a budget (one stalled sample is the host's, #3276) that scales from
       small to large, with the runtime and measurements it was set against recorded in the file. It runs in the PR lane.
       **It found a real defect on its first run:** saving the large document as DOCX took **30 s**, because rdocx's
       `add_bullet_list_item` clones the whole document on every call, making a save quadratic in list items.
       `docx::write` now allocates each list definition once and writes later items as paragraphs on its numId, which
       is the same XML. The save now takes 3.8 s in a debug build, and its 15 s budget fails the old behaviour. Decks
-      has the same p50/p95 budgets for its image-heavy fixture.
+      has the same kind of budgets for its image-heavy fixture.
       **Peak memory** (#1208): `peak_memory.rs` in each core crate installs `suite_common_core::peak_heap::CountingAlloc`
       and holds each operation's peak heap above its starting point to a budget, printed beside it. It counts what the
       program allocates rather than RSS, which an allocator's retained pages and the harness's threads would blur.
@@ -48,7 +49,7 @@ Architecture: benchmark core open/edit/recalculate/save separately from GTK inpu
         pages above it, as did the click and drag hit-test: quadratic in the pages. `layout::PageStack` keeps the page
         tops as prefix sums and finds the visible pages and the nearest page by binary search
         (`page_stack_lookups_match_testing_every_page`). `a_frame_of_a_500_page_document_draws_only_the_visible_pages`
-        draws a 515-page document's frame at its first and last page in ~2 ms p50 each, 250 ms p95 budget.
+        draws a 515-page document's frame at its first and last page in ~2 ms p50 each, 250 ms budget.
       - **Decks**: the slide strip rendered every slide's thumbnail on each rebuild. Rows now start as placeholders,
         and a row's thumbnail is drawn from the live deck when it comes within a screen of the viewport.
         `a_300_slide_strip_renders_thumbnails_only_in_view_and_the_canvas_one_slide` requires a 300-slide rebuild to

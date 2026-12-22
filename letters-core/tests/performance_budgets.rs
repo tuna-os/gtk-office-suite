@@ -3,7 +3,8 @@
 //! performance-accessibility.md asks for representative small, medium and
 //! large documents, p50/p95 latency with explicit budgets, and the sample
 //! count and runtime recorded. Each measurement here prints its samples,
-//! p50 and p95, and fails when p95 exceeds its budget. These are ordinary
+//! p50 and second-slowest sample, and fails when the latter exceeds its
+//! budget (see `check`). These are ordinary
 //! integration tests in the PR lane, like tables-core's, so a change that
 //! makes saving or typing in a long document slower can't merge unnoticed.
 //!
@@ -38,11 +39,40 @@ fn measure<F: FnMut()>(name: &str, budget: Duration, mut operation: F) {
         operation();
         samples.push(start.elapsed());
     }
+    check(name, budget, samples);
+}
+
+/// The gate itself, apart from the timing so it can be tested on given samples.
+///
+/// It holds the second-slowest sample to the budget. With this few samples
+/// the p95 is the slowest one, so a single disk or host stall failed the lane
+/// (#3276). A regression in the code slows every sample, so it still fails;
+/// so do two slow samples, which is why this is not the median.
+fn check(name: &str, budget: Duration, mut samples: Vec<Duration>) {
     samples.sort_unstable();
-    let p50 = samples[SAMPLES / 2];
-    let p95 = samples[(SAMPLES * 95).div_ceil(100) - 1];
-    eprintln!("{name}: p50={p50:?} p95={p95:?} budget={budget:?} samples={samples:?}");
-    assert!(p95 <= budget, "{name}: p95 {p95:?} is over its {budget:?} budget; samples={samples:?}");
+    let p50 = samples[samples.len() / 2];
+    let gate = samples[samples.len() - 2];
+    eprintln!("{name}: p50={p50:?} gate={gate:?} budget={budget:?} samples={samples:?}");
+    assert!(gate <= budget, "{name}: second-slowest sample {gate:?} is over its {budget:?} budget; samples={samples:?}");
+}
+
+#[test]
+fn a_single_stalled_sample_passes() {
+    let samples = [40, 40, 40, 40, 40, 40, 21_000].map(Duration::from_millis);
+    check("one stall", Duration::from_secs(1), samples.to_vec());
+}
+
+#[test]
+#[should_panic(expected = "over its 1s budget")]
+fn consistently_slow_code_still_fails() {
+    check("slow code", Duration::from_secs(1), vec![Duration::from_millis(1_100); SAMPLES]);
+}
+
+#[test]
+#[should_panic(expected = "over its 1s budget")]
+fn two_slow_samples_still_fail() {
+    let samples = [40, 40, 40, 40, 40, 1_100, 1_100].map(Duration::from_millis);
+    check("two slow samples", Duration::from_secs(1), samples.to_vec());
 }
 
 fn budget(size: &Size, small_ms: u64, large_ms: u64) -> Duration {
