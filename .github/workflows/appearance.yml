@@ -138,8 +138,16 @@ jobs:
       # setpriv: as root in the container gnome-keyring-daemon holds some
       # capabilities but not ipc_lock, and Fedora 45's aborts when it cannot
       # keep that one. With none it only warns, as in lifafa.yml.
+      # ADW_DISABLE_PORTAL: xdg-desktop-portal-gtk has no accent-color, and
+      # libadwaita reads that key from GSettings only with the portal disabled.
+      # WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: this container allows no user
+      # namespaces, so WebKitGTK's bubblewrap sandbox cannot start and Lifafa
+      # aborts. The journey shows only Lifafa's built-in demo mail.
       - name: Run five-app appearance journey
         if: steps.scope.outputs.run == 'true'
+        env:
+          ADW_DISABLE_PORTAL: "1"
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
         run: |
           export MANDELBROT_BIN="$PWD/_mandelbrot-install/bin/fractal"
           export MANDELBROT_SCHEMA_DIR="$PWD/_mandelbrot-install/share/glib-2.0/schemas"

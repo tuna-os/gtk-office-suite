@@ -180,6 +180,23 @@ class AppearanceJourneyWiring(unittest.TestCase):
         ):
             self.assertIn(line, journey["run"].splitlines())
 
+    def _journey_env(self) -> dict:
+        workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "appearance.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["appearance"]["steps"]
+        journey = next(s for s in steps if s.get("name") == "Run five-app appearance journey")
+        return journey.get("env", {})
+
+    def test_ci_workflow_lets_apps_read_the_accent_colour_from_gsettings(self):
+        """xdg-desktop-portal-gtk offers no accent-color, and libadwaita reads
+        it from GSettings only with the portal disabled: without this every app
+        stays blue and the accent check times out."""
+        self.assertEqual(self._journey_env().get("ADW_DISABLE_PORTAL"), "1")
+
+    def test_ci_workflow_starts_webkit_without_its_sandbox(self):
+        """The job's container allows no user namespaces, so WebKitGTK cannot
+        start its bubblewrap sandbox and aborts Lifafa before its window shows."""
+        self.assertEqual(self._journey_env().get("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"), "1")
+
     def _scope_of_pull_request(self, changed: str) -> str:
         """What the workflow's own 'Trust the checkout' and scope scripts write
         to GITHUB_OUTPUT on the merge commit of a pull request changing `changed`."""
