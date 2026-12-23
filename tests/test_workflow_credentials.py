@@ -126,11 +126,11 @@ DISPATCH_WRITE_KNOWN = {
     ("render-parity.yml", "export-report-post"),
     ("render-real.yml", "publish"),
 }
-# Write jobs in a dispatchable workflow whose `if:` admits only tags of a
-# prefix whose push starts the same workflow (`tag_pinned`). A tag can name
-# any commit, so this is not the default-branch boundary #1690 asks for; the
-# split stays with #1677. The set may only shrink too: a new job does not
-# pass the gate by being tag-pinned.
+# The rest of that debt. These jobs also have an `if:` that admits only tags of
+# a prefix whose push starts the same workflow (`tag_pinned`), and must keep it.
+# Being tag-pinned does not pass the gate: a tag can name any commit, so this is
+# not the default-branch boundary #1690 asks for, and the split stays with #1677.
+# This set may only shrink too.
 TAG_PINNED_KNOWN = {
     ("lifafa-flatpak.yml", "publish"),
     ("publish-flatpak.yml", "publish"),
@@ -240,16 +240,22 @@ def tag_pinned(wf, job):
     return any(match.group(1) + "*" in pushed_tags(wf) for match in pinned)
 
 
-def dispatch_write_jobs(workflows, pinned=False):
-    """The write jobs a manual run can reach: those not tag-pinned, or with
-    `pinned`, those that are."""
-    reach = dispatchable(workflows)
+def dispatch_write_jobs(workflows):
+    """Every write job a manual run can reach, whatever its `if:` says."""
     return {
         (name, jname)
-        for name in reach
+        for name in dispatchable(workflows)
         for jname, job in (workflows[name].get("jobs") or {}).items()
         if job_writes(workflows[name], job)
-        and tag_pinned(workflows[name], job) == pinned
+    }
+
+
+def tag_pinned_jobs(workflows):
+    return {
+        (name, jname)
+        for name, wf in workflows.items()
+        for jname, job in (wf.get("jobs") or {}).items()
+        if tag_pinned(wf, job)
     }
 
 
@@ -258,52 +264,38 @@ class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
     must not run with repository write authority (#1690). Write authority
     belongs in a default-branch publisher that consumes artifacts.
 
-    A job whose `if:` admits only tags of a prefix whose push starts the same
-    workflow (`tag_pinned`) is listed apart, in TAG_PINNED_KNOWN: the dispatch
-    adds no authority over that push, but a tag can name any commit, so this
-    is weaker than the default-branch boundary and no new job may rely on
-    it."""
+    No `if:` exempts a job, not even one that admits only tags: a tag can
+    name any commit."""
 
     @classmethod
     def setUpClass(cls):
         cls.workflows = load_all()
         cls.found = dispatch_write_jobs(cls.workflows)
-        cls.pinned = dispatch_write_jobs(cls.workflows, pinned=True)
 
     def test_no_new_write_job_in_a_dispatchable_workflow(self):
-        new = sorted(self.found - DISPATCH_WRITE_KNOWN)
+        new = sorted(self.found - DISPATCH_WRITE_KNOWN - TAG_PINNED_KNOWN)
         self.assertEqual(
             new, [],
             "these jobs hold a write scope in a workflow that can be run "
-            "manually on any branch; move the write steps into a "
+            "manually on any branch or tag; move the write steps into a "
             "default-branch workflow_run publisher that only downloads "
-            "artifacts (do not add them to DISPATCH_WRITE_KNOWN)",
+            "artifacts (do not add them to a known list)",
         )
 
     def test_known_list_has_no_stale_entries(self):
-        stale = sorted(DISPATCH_WRITE_KNOWN - self.found)
+        stale = sorted((DISPATCH_WRITE_KNOWN | TAG_PINNED_KNOWN) - self.found)
         self.assertEqual(
             stale, [],
             "these jobs no longer hold writes in a dispatchable workflow; "
-            "delete them from DISPATCH_WRITE_KNOWN so the gate tightens",
+            "delete them from the known lists so the gate tightens",
         )
 
-    def test_no_new_tag_pinned_write_job(self):
-        new = sorted(self.pinned - TAG_PINNED_KNOWN)
+    def test_tag_pinned_jobs_stay_tag_pinned(self):
+        loose = sorted(TAG_PINNED_KNOWN - tag_pinned_jobs(self.workflows))
         self.assertEqual(
-            new, [],
-            "these jobs hold a write scope in a workflow that can be run "
-            "manually on a tag, and a tag can name any commit; move the write "
-            "steps into a default-branch workflow_run publisher that only "
-            "downloads artifacts (do not add them to TAG_PINNED_KNOWN)",
-        )
-
-    def test_known_tag_pinned_list_has_no_stale_entries(self):
-        stale = sorted(TAG_PINNED_KNOWN - self.pinned)
-        self.assertEqual(
-            stale, [],
-            "these jobs are no longer tag-pinned write jobs in a dispatchable "
-            "workflow; delete them from TAG_PINNED_KNOWN so the gate tightens",
+            loose, [],
+            "these jobs must run only on a v* tag of their app; a manual run "
+            "on a branch can now reach their write steps",
         )
 
 
@@ -327,24 +319,29 @@ class ReusableWorkflowsOfADispatchableCaller(unittest.TestCase):
 
 
 class TagPinnedDispatchJobs(unittest.TestCase):
-    def findings(self, condition=None, tags=("x-v*",), pinned=False):
+    def workflows(self, condition=None, tags=("x-v*",)):
         job = {"permissions": {"contents": "write"}}
         if condition is not None:
             job["if"] = condition
-        workflows = {
+        return {
             "manual.yml": {
                 "on": {"workflow_dispatch": {}, "push": {"tags": list(tags)}},
                 "jobs": {"publish": job},
             },
         }
-        return dispatch_write_jobs(workflows, pinned)
 
-    def test_a_tag_pinned_write_job_is_still_reported_as_pinned(self):
+    def findings(self, condition=None, tags=("x-v*",)):
+        """The write jobs that are not tag-pinned."""
+        workflows = self.workflows(condition, tags)
+        return dispatch_write_jobs(workflows) - tag_pinned_jobs(workflows)
+
+    def test_the_gate_reports_a_tag_pinned_write_job(self):
         self.assertEqual(
-            self.findings("startsWith(github.ref, 'refs/tags/x-v')", pinned=True),
+            dispatch_write_jobs(
+                self.workflows("startsWith(github.ref, 'refs/tags/x-v')")
+            ),
             {("manual.yml", "publish")},
         )
-        self.assertEqual(self.findings(pinned=True), set())
 
     def test_tag_prefix_guards_a_write_job(self):
         self.assertEqual(
