@@ -126,7 +126,20 @@ mod imp {
         /// This is not reached when the call ended or moved back to the main
         /// window: the window is destroyed then.
         fn close_request(&self) -> glib::Propagation {
-            self.obj().emit_by_name::<()>("dismissed", &[]);
+            // Without a call bar, the room would not show the call, so go back to the
+            // call view instead.
+            let has_call_bar = self
+                .state
+                .borrow()
+                .as_ref()
+                .is_some_and(|state| state.connection_state().has_call_bar());
+            let signal = if has_call_bar {
+                "dismissed"
+            } else {
+                "return-requested"
+            };
+
+            self.obj().emit_by_name::<()>(signal, &[]);
             self.parent_close_request()
         }
     }
@@ -235,8 +248,11 @@ impl CallCompactWindow {
             .find(|window| window.state().as_ref() == Some(state))
     }
 
-    /// Connect to the signal emitted when the user wants to move the call back
-    /// to the main window.
+    /// Connect to the signal emitted when the call must move back to the main
+    /// window.
+    ///
+    /// The user asked for it, or closed this window while the call bar does not
+    /// show the call.
     pub fn connect_return_requested<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {
         self.connect_closure(
             "return-requested",
@@ -248,7 +264,7 @@ impl CallCompactWindow {
     }
 
     /// Connect to the signal emitted when the user closed this window while
-    /// the call goes on.
+    /// the call goes on and the call bar shows it.
     pub fn connect_dismissed<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {
         self.connect_closure(
             "dismissed",
@@ -265,7 +281,7 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use super::*;
-    use crate::config::tests::BUILD_DIR;
+    use crate::{config::tests::BUILD_DIR, session_view::call::CallBar};
 
     /// A connected call with Alice, who speaks, Bob and Carol, and its small
     /// window.
@@ -343,6 +359,48 @@ mod tests {
         assert_eq!(state.participant_count(), 3);
         assert_eq!(CallCompactWindow::find(&state), None);
         state.hang_up();
+    }
+
+    #[gtk::test]
+    fn closing_never_leaves_the_call_without_a_view() {
+        for (connection_state, has_call_bar) in [
+            (CallConnectionState::Disconnected, false),
+            (CallConnectionState::Connecting, false),
+            (CallConnectionState::Connected, true),
+            (CallConnectionState::Reconnecting, true),
+            (CallConnectionState::Failed, false),
+        ] {
+            let (state, window) = call_in_small_window();
+            state.set_connection_state(connection_state);
+            let dismissed = count_dismissed(&window);
+            let returned = Rc::new(Cell::new(0));
+            // The call view destroys the window when it takes the call over.
+            window.connect_return_requested(clone!(
+                #[strong]
+                returned,
+                move |window| {
+                    returned.set(returned.get() + 1);
+                    window.destroy();
+                }
+            ));
+
+            window.close();
+
+            // The room is only a way back to the call if it shows the call bar.
+            assert_eq!(
+                CallBar::new(&state).is_visible(),
+                has_call_bar,
+                "{connection_state:?}"
+            );
+            assert_eq!(
+                (dismissed.get(), returned.get()),
+                if has_call_bar { (1, 0) } else { (0, 1) },
+                "{connection_state:?}"
+            );
+            assert_eq!(state.connection_state(), connection_state);
+            assert_eq!(CallCompactWindow::find(&state), None);
+            state.hang_up();
+        }
     }
 
     #[gtk::test]

@@ -28,6 +28,15 @@ pub enum CallConnectionState {
     Failed,
 }
 
+impl CallConnectionState {
+    /// Whether the call bar above the room history shows a call in this state.
+    ///
+    /// In the other states, only the call view offers a way back to the call.
+    pub(crate) fn has_call_bar(self) -> bool {
+        matches!(self, Self::Connected | Self::Reconnecting)
+    }
+}
+
 mod imp_participant {
     use std::cell::{Cell, RefCell};
 

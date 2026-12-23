@@ -58,7 +58,8 @@ microphone and to leave the call. **Back to Main Window** moves the call back. Y
 the call is not touched either way.
 
 Closing the small window does **not** leave the call: Mandelbrot shows the room, with the call bar
-above the timeline, and says that you are still in the call.
+above the timeline, and says that you are still in the call. The call bar is only there while you are
+connected or reconnecting; otherwise, Mandelbrot opens the call view instead.
 
 An app cannot keep its own window above the others on Wayland, but you can: right-click the header
 bar of the small window and choose **Always on Top**. **Always on Visible Workspace**, in the same

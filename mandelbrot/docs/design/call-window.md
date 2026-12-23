@@ -46,7 +46,9 @@ floating layout.
 * It is not transient for the main window. A transient window is stacked with its parent and
   minimized with it, which is what the window is there to avoid.
 * Closing it does not end the call. The microphone may still be on, so the main window comes up
-  with the room and its call bar, and says that the call goes on.
+  with the room and its call bar, and says that the call goes on. In the connection states that the
+  call bar does not show (connecting, disconnected and failed), the call view opens instead, so the
+  call always has a view.
 
 ## What tuna-desktop would need to add
 

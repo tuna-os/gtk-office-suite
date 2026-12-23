@@ -110,18 +110,9 @@ fn present_compact_window(state: &CallState, session: &Session, room: &Room) {
     });
 
     // The microphone may still be on, so make sure that the user sees that the
-    // call goes on: show its room, where the call bar is. The call bar does not
-    // show a call that failed, so go back to the call view then.
+    // call goes on: show its room, where the call bar is.
     let room_intent = SessionIntent::ShowMatrixId(room_uri).to_variant_with_session_id(session_id);
-    window.connect_dismissed(move |window| {
-        if window
-            .state()
-            .is_some_and(|state| state.connection_state() == CallConnectionState::Failed)
-        {
-            window.emit_by_name::<()>("return-requested", &[]);
-            return;
-        }
-
+    window.connect_dismissed(move |_| {
         let app = Application::default();
         app.activate_action(
             SessionIntent::SHOW_MATRIX_ID_ACTION_NAME,
