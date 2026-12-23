@@ -60,12 +60,33 @@ def scan(root: Path) -> dict[str, str]:
     return found
 
 
-def load(record: Path) -> dict[str, list]:
-    """The previous record; empty when there is none or it is unreadable."""
+def is_entry(entry: object, now: int) -> bool:
+    """Whether entry is a [content digest, modification time] pair."""
+    # type() and not isinstance(): a JSON true is an int to Python.
+    return (
+        isinstance(entry, list)
+        and [type(field) for field in entry] == [str, int]
+        and 0 <= entry[1] <= now
+    )
+
+
+def load(record: Path, now: int) -> dict[str, list]:
+    """The previous record; empty when there is none or it cannot be used.
+
+    Without a record every path is new, which only costs a rebuild, so no
+    fault in the record may fail the run.
+    """
     try:
-        return json.loads(record.read_text())
-    except (FileNotFoundError, ValueError):
+        previous = json.loads(record.read_text())
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError, RecursionError) as error:
+        print(f"ignoring the previous record: {error}", file=sys.stderr)
+        return {}
+    if not isinstance(previous, dict) or not all(is_entry(e, now) for e in previous.values()):
+        print("ignoring the previous record: not a record of this script", file=sys.stderr)
+        return {}
+    return previous
 
 
 def restore(root: Path, previous: dict[str, list], now: int) -> dict[str, list]:
@@ -87,7 +108,7 @@ def main() -> int:
     args = parser.parse_args()
 
     now = time.time_ns()
-    record = restore(args.root, load(args.previous), now)
+    record = restore(args.root, load(args.previous, now), now)
     # Written whole or not at all: half a record must not pass for one.
     args.record.parent.mkdir(parents=True, exist_ok=True)
     partial = args.record.with_suffix(".partial")

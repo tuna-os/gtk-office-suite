@@ -5,6 +5,7 @@ scripts/restore_checkout_mtimes.py decides which workspace crates the cluster's
 cases here are mostly about the times it must not keep.
 """
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -79,6 +81,51 @@ class RestoreCheckoutMtimes(unittest.TestCase):
         for previous in (self.tmp / "missing.json", broken):
             again = self.run_on({"lib.rs": "x"}, previous=previous)
             self.assertGreater(again["lib.rs"], first["lib.rs"], previous.name)
+
+    def test_a_record_that_cannot_be_read_counts_as_none(self):
+        spec = importlib.util.spec_from_file_location("restore_checkout_mtimes", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        root = self.tmp / "tree"
+        root.mkdir()
+        (root / "lib.rs").write_text("x")
+        os.utime(root / "lib.rs", ns=(1, 1))
+        argv = [str(SCRIPT), "--root", str(root), "--previous", str(self.record), "--record", str(self.record)]
+        # Raised by hand: file modes do not stop root, which CI may run as.
+        denied = mock.patch.object(Path, "read_text", side_effect=PermissionError("denied"))
+        with denied, mock.patch.object(sys, "argv", argv):
+            self.assertEqual(module.main(), 0)
+        self.assertGreater((root / "lib.rs").stat().st_mtime_ns, 1)
+
+        first = self.run_on({"lib.rs": "x"})
+        directory = self.tmp / "directory.json"
+        directory.mkdir()
+        again = self.run_on({"lib.rs": "x"}, previous=directory)
+        self.assertGreater(again["lib.rs"], first["lib.rs"])
+
+    def test_json_that_is_not_a_record_counts_as_none(self):
+        first = self.run_on({"lib.rs": "x"})
+        content, mtime = json.loads(self.record.read_text())["lib.rs"]
+        entries = {
+            "null": None,
+            "a number": 1,
+            "too short": [content],
+            "too long": [content, mtime, 0],
+            "no time": [content, None],
+            "text time": [content, str(mtime)],
+            "fractional time": [content, 1.5],
+            "boolean time": [content, True],
+            "negative time": [content, -1],
+            "future time": [content, 10**30],
+        }
+        cases = {name: {"lib.rs": entry} for name, entry in entries.items()}
+        cases |= {"top-level null": None, "top-level list": [], "top-level text": "x"}
+        previous = self.tmp / "previous.json"
+        for name, value in cases.items():
+            with self.subTest(name):
+                previous.write_text(json.dumps(value))
+                again = self.run_on({"lib.rs": "x"}, previous=previous)
+                self.assertGreater(again["lib.rs"], first["lib.rs"])
 
     def test_the_target_directory_is_neither_recorded_nor_touched(self):
         root = self.tmp / "tree"
