@@ -29,6 +29,7 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib
 
 APP_NAMES = ("mandelbrot", "fractal")
+PRESS_ACTIONS = ("click", "activate", "press", "toggle")
 
 
 def log(message):
@@ -90,9 +91,21 @@ def action_names(node):
         action = node.get_action_iface()
         if action is None:
             return []
-        return [action.get_name(i) for i in range(action.get_n_actions())]
+        # Not get_name(): the interface is the same Accessible object, whose
+        # get_name() is the name of the widget and takes no index.
+        return [action.get_action_name(i) for i in range(action.get_n_actions())]
     except GLib.Error:
         return []
+
+
+def ancestors(node):
+    try:
+        node = node.get_parent()
+        while node is not None:
+            yield node
+            node = node.get_parent()
+    except GLib.Error:
+        return
 
 
 def is_checked(node):
@@ -167,15 +180,27 @@ class Driver:
             f"{[label for label, _ in labelled_predicates]}"
         )
 
+    def wait_gone(self, label, predicate, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if not self.find_all(predicate):
+                return
+            time.sleep(0.2)  # pacing: poll interval
+        self.dump(f"still-showing-{label}")
+        raise SystemExit(f"{label} is still showing after {timeout}s")
+
     def press(self, node, label):
         names = action_names(node)
         if not names:
             self.dump(f"no-action-{label}")
             raise SystemExit(f"{label}: {describe(node)} has no action")
-        index = next(
-            (i for i, name in enumerate(names) if name in ("click", "activate", "press")), 0
-        )
-        log(f"pressing {label}: {describe(node)} via {names[index] if names else index!r}")
+        # GTK's names for buttons, entries and switches. A generic widget lists
+        # the actions it inherits, so pressing just any could close the window.
+        index = next((i for i, name in enumerate(names) if name in PRESS_ACTIONS), None)
+        if index is None:
+            self.dump(f"no-press-action-{label}")
+            raise SystemExit(f"{label}: {describe(node)} has none of the actions {PRESS_ACTIONS}")
+        log(f"pressing {label}: {describe(node)} via {names[index]}")
         node.get_action_iface().do_action(index)
 
     def fill(self, node, text, label, secret=False):
@@ -238,28 +263,40 @@ def wait_editable(driver, label_names, timeout):
     raise SystemExit(f"timed out waiting for the {label_names[0]!r} entry")
 
 
+def turn_off_auto_discovery(driver):
+    """Turn the switch in the open Advanced dialog off, and close the dialog."""
+
+    # Both the row and the switch inside it can carry the name; only the
+    # switch has the "toggle" action.
+    def is_switch(node):
+        return named("Auto-Discovery")(node) and "toggle" in action_names(node)
+
+    switch = driver.wait_for("auto-discovery", is_switch, 10)
+    if is_checked(switch):
+        driver.press(switch, "Auto-Discovery")
+        driver.wait_for(
+            "auto-discovery-off", lambda node: is_switch(node) and not is_checked(node), 10
+        )
+
+    # The main window has a Close button too: press the one in the dialog.
+    is_dialog = named("Homeserver Discovery", roles=("dialog",))
+
+    def is_dialog_close(node):
+        return named("Close", roles=BUTTON)(node) and any(map(is_dialog, ancestors(node)))
+
+    driver.press(
+        driver.wait_for("Close-in-Homeserver-Discovery", is_dialog_close, 10), "Close (dialog)"
+    )
+    driver.wait_gone("Homeserver-Discovery-dialog", is_dialog, 10)
+
+
 def step_login(driver, args):
     driver.press(driver.wait_for("log-in", named("Log In", roles=BUTTON), 60), "Log In")
 
     # A homeserver URL (rather than a server name) is only accepted with
     # auto-discovery off: Advanced… -> Auto-Discovery.
     driver.press(driver.wait_for("advanced", named("Advanced…", roles=BUTTON), 30), "Advanced…")
-    # Both the row and the switch inside it carry the name; only one of them
-    # is actionable.
-    switch = driver.wait_for(
-        "auto-discovery",
-        lambda node: named("Auto-Discovery")(node) and bool(action_names(node)),
-        10,
-    )
-    if is_checked(switch):
-        driver.press(switch, "Auto-Discovery")
-        time.sleep(1)
-    if is_checked(switch):
-        driver.dump("auto-discovery-still-on")
-        raise SystemExit("could not turn auto-discovery off")
-    close = driver.find_all(named("Close", roles=BUTTON))
-    if close:
-        driver.press(close[0], "Close")
+    turn_off_auto_discovery(driver)
 
     entry = wait_editable(driver, ("Homeserver", "Homeserver URL"), 30)
     driver.fill(entry, args.homeserver, "homeserver")
@@ -343,14 +380,8 @@ def step_send_attachment(driver, args):
         "Send",
     )
     # The action returns before the click: wait for the dialog to close.
-    deadline = time.monotonic() + args.timeout
-    while time.monotonic() < deadline:
-        if not driver.find_all(send):
-            log("the attachment dialog is closed")
-            return
-        time.sleep(0.2)  # pacing: poll interval
-    driver.dump("send-still-showing")
-    raise SystemExit("the attachment dialog did not close after pressing Send")
+    driver.wait_gone("send", send, args.timeout)
+    log("the attachment dialog is closed")
 
 
 def step_close_window(driver, args):

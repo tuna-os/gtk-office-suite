@@ -35,6 +35,14 @@ MANIFEST=$PWD/../../org.tunaos.mandelbrot.json
 . ./harness-lib.sh
 # shellcheck source=../gui/headless-session.sh
 . ../gui/headless-session.sh
+
+# Record what ended the run, so that the last summary says it too.
+die() {
+    result FAIL fatal "$*"
+    exit 2
+}
+gui_die() { die "$@"; }
+
 DRIVE=$PWD/../gui/drive_app.py
 LISTENER=$PWD/../gui/launcher_entry_listener.py
 PROXY_ADDRESS=${PROXY_ADDRESS:-127.0.0.1:8018}
@@ -76,13 +84,42 @@ in_dbus_session "$SCRIPT" "$@"
 # --- inside the private D-Bus session --------------------------------------
 LISTENER_PID=""
 PROXY_PID=""
+FAILED_LOGS=() # of the UI driver, for steps that failed
+
+show_log() { # title command…
+    printf '\n===== %s =====\n' "$1"
+    shift
+    "$@" 2>&1
+}
+
+# Why the run failed, for a reader who has only the job log.
+report_failure() { # exit_code
+    local file newest_dump
+    for file in "${FAILED_LOGS[@]}"; do
+        show_log "$(basename "$file"), last 40 lines" tail -n 40 "$file"
+    done
+    show_log "app.log, last 40 lines" tail -n 40 "$LOG_DIR/app.log"
+    show_log "launcher-entry.jsonl, last 100 lines" tail -n 100 "$SIGNALS"
+    newest_dump=$(find "$LOG_DIR/a11y" -name '*.txt' -printf '%T@ %p\n' 2>/dev/null |
+        sort -n | tail -n 1 | cut -d' ' -f2-)
+    if [ -n "$newest_dump" ]; then
+        show_log "a11y/$(basename "$newest_dump"), first 150 lines" head -n 150 "$newest_dump"
+    fi
+    printf '\n'
+    log "failed with exit code $1"
+    summary
+}
+
 cleanup() {
+    local status=$?
     python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 5 dump >/dev/null 2>&1
     stop_app
     [ -n "$LISTENER_PID" ] && kill "$LISTENER_PID" 2>/dev/null
     [ -n "$PROXY_PID" ] && kill "$PROXY_PID" 2>/dev/null
     stop_compositor
     stack_down
+    [ "$status" -eq 0 ] || report_failure "$status"
+    exit "$status"
 }
 trap cleanup EXIT
 
@@ -164,7 +201,7 @@ if python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 180 login \
     --done-names "$RING_ROOM_NAME" >"$LOG_DIR/drive-login.log" 2>&1; then
     result PASS gui-login "logged in and finished session setup through the UI"
 else
-    cat "$LOG_DIR/drive-login.log"
+    FAILED_LOGS+=("$LOG_DIR/drive-login.log")
     result FAIL gui-login "see drive-login.log and the a11y/ tree dumps"
     summary
     exit 1
@@ -254,7 +291,7 @@ check_progress() { # case_name file_name
     make_file "$2"
     seq=$(last_signal)
     if ! share_file "$2"; then
-        cat "$LOG_DIR/share-$2.log"
+        FAILED_LOGS+=("$LOG_DIR/share-$2.log")
         result FAIL "$1-progress-shows" "the file was not sent; see share-$2.log"
         return 1
     fi
