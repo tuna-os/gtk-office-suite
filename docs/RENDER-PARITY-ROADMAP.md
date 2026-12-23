@@ -220,7 +220,7 @@ The same rule applies to the existing oracle corpora.
 
 #### Known metric artifacts (left amber on purpose)
 
-Two scoring rules keep tesseract's misreads out of the word score without
+Three scoring rules keep tesseract's misreads out of the word score without
 loosening any budget (`compare.match_words`, `compare.reference_words`):
 
 - Same-text words pair nearest first over the whole page. Pairing in
@@ -234,6 +234,11 @@ loosening any budget (`compare.match_words`, `compare.reference_words`):
   text inside a picture (a deck's "Government of Canada" logo) is in no
   text layer but is on both pages. A misread of ours still counts against
   us.
+- A printed word also counts as found when ours matched an *alternate read*
+  of it: an unprinted reference read of the same length over the same box
+  (the 4x and 6x passes can read one cell as both "r9c2" and "ric2"), paired
+  within 6 px. Both renderings then read as the same wrong text at the same
+  place, so the glyphs agree (`tables/fit-to-width`, #1937).
 
 That turned `letters/font-sizes` and `tables/number-formats` (render), and
 `letters/nested-list`, `letters/super-subscript` and `tables/chart-pie`

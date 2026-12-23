@@ -319,6 +319,51 @@ def join_matches(ref, ours, dist, taken):
             taken.update(run)
 
 
+# Two reads of the reference are of the same glyphs when their boxes overlap
+# this much (intersection over union), and ours is at the same place within
+# the distance union_words calls the same word (1x px).
+ALTERNATE_MIN_IOU = 0.7
+
+ALTERNATE_TOL = 6.0
+
+
+def box_iou(a, b):
+    """Intersection over union of two (left, top, width, height) boxes."""
+    w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    return w * h / (a[2] * a[3] + b[2] * b[3] - w * h)
+
+
+def alternate_read(i, ref, dist):
+    """The distance at which ours matched a misread of the printed reference
+    word `ref[i]`, or None. The union of two OCR scales can hold one cell
+    twice, as the printed "r9c2" and the misread "ric2" (tables/fit-to-width,
+    #1937). Ours matching the misread there means both renderings read as the
+    same wrong text at the same place: the agreement rescue_unread asks for.
+
+    The misread must be marked unprinted (`mark_printed`), as long as the
+    word, over the same box, and paired (`dist`) within ALTERNATE_TOL."""
+    word = ref[i]
+    if len(word) <= 5 or not word[5]:
+        return None
+    return min(
+        (
+            dist[j]
+            for j, other in enumerate(ref)
+            if j in dist
+            and dist[j] <= ALTERNATE_TOL
+            and len(other) > 5
+            and not other[5]
+            and other[0] != word[0]
+            and len(other[0]) == len(word[0])
+            and box_iou(word[4], other[4]) >= ALTERNATE_MIN_IOU
+        ),
+        default=None,
+    )
+
+
 def match_words(ref, ours, reread=None, detail=None):
     """(fraction of `ref`'s words found in `ours`, median displacement in
     points, lost lines: `ref` lines of LOST_LINE_MIN_WORDS or more words
@@ -335,7 +380,11 @@ def match_words(ref, ours, reread=None, detail=None):
     side matches is left out altogether: a misread of the reference is
     never held against us. Matched, it counts like any other.
 
-    `reread`, when given, is called with an unmatched reference word's box
+    A printed reference word nothing matches is still found when ours matched
+    another, unprinted read of the same glyphs (`alternate_read`), at that
+    read's distance.
+
+    `reread`, when given, is called with a still unmatched reference word's box
     and returns the word both sides read there on a closer look, or None;
     a rescued word counts as found where it stands (displacement 0).
 
@@ -363,7 +412,8 @@ def match_words(ref, ours, reread=None, detail=None):
     missed = []
     for i, w in enumerate(ref):
         line, box = w[3], w[4]
-        hit = i in dist
+        at = dist[i] if i in dist else alternate_read(i, ref, dist)
+        hit = at is not None
         rescued = not hit and reread is not None and reread(box) is not None
         if not (hit or rescued) and len(w) > 5 and not w[5]:
             continue
@@ -375,7 +425,7 @@ def match_words(ref, ours, reread=None, detail=None):
             missed.append(w[0])
         if hit:
             found += 1
-            disp.append(dist[i])
+            disp.append(at)
         elif rescued:
             found += 1
             disp.append(0.0)

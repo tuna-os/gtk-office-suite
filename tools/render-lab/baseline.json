@@ -537,8 +537,8 @@
     "C": "green"
   },
   "tables/fit-to-width": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/frozen": {

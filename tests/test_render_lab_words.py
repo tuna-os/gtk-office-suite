@@ -164,6 +164,68 @@ class MarkPrintedTest(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
+class AlternateReadTest(unittest.TestCase):
+    """The reference's 4x and 6x reads can give one cell two texts, the
+    printed "r9c2" and the misread "ric2". Ours matching the misread at the
+    same place finds the cell (tables/fit-to-width, #1937)."""
+
+    def setUp(self):
+        import compare
+
+        self.compare = compare
+
+    def row9(self, alternate_x=60, alternate_printed=False):
+        ref = [(*word(f"r9c{c}", 20 + 40 * (c - 1), 100), True) for c in (1, 2, 4, 5, 6, 7)]
+        ref.insert(2, (*word("ric3", 100, 100), False))
+        ref.append((*word("ric2", alternate_x, 100), alternate_printed))
+        return ref
+
+    def score(self, ref, ours):
+        detail = {}
+        found, disp, lost = self.compare.match_words(ref, ours, detail=detail)
+        return found, disp, lost, detail["missed_words"]
+
+    def ours(self, *extra):
+        return [word("r9c1", 20, 100), word("ric3", 100, 100), word("r9c6", 220, 100), *extra]
+
+    def test_a_cell_matched_by_its_misread_is_found(self):
+        found, disp, lost, missed = self.score(self.row9(), self.ours(word("ric2", 60, 100)))
+        self.assertEqual((found, disp, lost), (5 / 8, 0.0, 0))
+        self.assertEqual(missed, ["r9c4", "r9c5", "r9c7"])
+
+    def test_the_found_word_takes_the_alternates_distance(self):
+        ref = [(*word("r9c2", 60, 100), True), (*word("ric2", 60, 100), False)]
+        found, disp, _, _ = self.score(ref, [word("ric2", 64, 100)])
+        self.assertEqual(found, 1.0)
+        self.assertEqual(disp, 4 * self.compare.PX_TO_PT)
+
+    def test_a_misread_in_another_box_is_not_an_alternate(self):
+        # 4px along a 10px box: an overlap of 6/14, under the limit.
+        for x in (64, 300):
+            _, _, lost, missed = self.score(self.row9(alternate_x=x), self.ours(word("ric2", x, 100)))
+            self.assertEqual((lost, missed), (1, ["r9c2", "r9c4", "r9c5", "r9c7"]))
+
+    def test_an_alternate_we_do_not_match_there_is_no_evidence(self):
+        for extra in ((), (word("ric2", 67, 100),)):
+            _, _, _, missed = self.score(self.row9(), self.ours(*extra))
+            self.assertIn("r9c2", missed)
+
+    def test_a_printed_word_is_not_an_alternate(self):
+        _, _, _, missed = self.score(self.row9(alternate_printed=True), self.ours(word("ric2", 60, 100)))
+        self.assertIn("r9c2", missed)
+
+    def test_an_alternate_has_the_same_length(self):
+        ref = [(*word("r9c2", 60, 100), True), (*word("rc2", 60, 100), False)]
+        _, _, _, missed = self.score(ref, [word("rc2", 60, 100)])
+        self.assertEqual(missed, ["r9c2"])
+
+    def test_words_without_a_printed_mark_have_no_alternates(self):
+        ref = [w[:5] for w in self.row9()]
+        _, _, _, missed = self.score(ref, self.ours(word("ric2", 60, 100)))
+        self.assertIn("r9c2", missed)
+
+
+@unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class LettersTableOcrRegressionTest(unittest.TestCase):
     """letters/table is the tracked amber fixture
     (docs/RENDER-PARITY-ROADMAP.md, "Known metric artifacts"): its pixels and
