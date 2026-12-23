@@ -7,51 +7,73 @@ name: Release evidence
 # one archive with a manifest (tools/release/evidence.py) naming the
 # revision and every file's SHA-256.
 #
-# It runs when a release is published, like the overview videos, and on
-# demand for a tag, which builds the bundle as an artifact and attaches it
-# to that tag's release only when asked.
+# publish-flatpak.yml asks for it once it has published a release, and
+# docs/RELEASE.md has the command to gather it again by hand. Both send a
+# `repository_dispatch` with the tag in its payload, which always runs the
+# default branch's copy of this file. A `release` event or a
+# `workflow_dispatch` would run the tag's or the selected branch's copy, with
+# `contents: write` (#1690).
+run-name: Release evidence ${{ github.event.client_payload.tag }}
 
 on:
-  release:
-    types: [published]
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release tag to gather evidence for'
-        required: true
-      attach:
-        description: 'Attach the bundle to that tag''s release (otherwise an artifact only)'
-        type: boolean
-        default: false
+  repository_dispatch:
+    types: [release-evidence]
 
 permissions:
   contents: read
 
 jobs:
+  # Which commit. Every later job takes it from here: `github.ref` and
+  # `github.sha` are main's.
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # main's history and the tags
+      - name: Resolve the tag
+        id: resolve
+        env:
+          REQUESTED: ${{ github.event.client_payload.tag }}
+          EXPECTED: ${{ github.event.client_payload.sha }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/release_ref.py "$REQUESTED" --main "$GITHUB_SHA" --expect "$EXPECTED" | tee -a "$GITHUB_OUTPUT"
+
   # The capability ledger checked against the revision, and its JUnit.
   tests:
+    needs: tag
     uses: $/.github/workflows/release-revision.yml
     with:
-      revision: ${{ github.event.release.tag_name || inputs.tag }}
+      revision: ${{ needs.tag.outputs.sha }}
 
   # Every app in four states, light/dark/high contrast, scales 1 and 2.
   visual:
+    needs: tag
     # the nested image job pulls the GHCR image read-only
     permissions:
       contents: read
       packages: read
     uses: $/.github/workflows/visual-matrix.yml
+    with:
+      revision: ${{ needs.tag.outputs.sha }}
 
   # The independent readers, the scorecard drawn from them and the
   # performance budgets, at the revision.
   readers:
+    needs: tag
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          ref: ${{ needs.tag.outputs.sha }}
       - name: Install GTK4 + libadwaita, LibreOffice and poppler
         run: |
           sudo apt-get update -qq
@@ -95,15 +117,19 @@ jobs:
           path: evidence
           retention-days: 90
 
+  # Runs evidence.py from the workflow's own commit, main's, and nothing from
+  # the release: the other jobs' artifacts and the tag's files are only read.
   publish:
-    needs: [tests, visual, readers]
-    if: always()
+    needs: [tag, tests, visual, readers]
+    # Also with a kind of evidence missing, but never past a refused tag.
+    if: always() && needs.tag.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write   # attach the bundle to the release
     env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      TAG: ${{ needs.tag.outputs.tag }}
+      SHA: ${{ needs.tag.outputs.sha }}
     steps:
       # This workflow's own commit, for evidence.py, with the tags, for the
       # revision the bundle names.
@@ -126,13 +152,12 @@ jobs:
           cp -r artifacts/visual-matrix/. gathered/visual/ 2>/dev/null || true
           # The lock and manifests the packaged apps were built from, read
           # from the tag's commit itself, not this workflow's checkout.
-          rev="$(git rev-list -n 1 "$TAG")"
           mkdir -p locks
-          git show "$rev:Cargo.lock" > locks/Cargo.lock
+          git show "$SHA:Cargo.lock" > locks/Cargo.lock
           for app in letters tables decks; do
-            git show "$rev:flatpak/org.tunaos.$app.json" > "locks/org.tunaos.$app.json"
+            git show "$SHA:flatpak/org.tunaos.$app.json" > "locks/org.tunaos.$app.json"
           done
-          python3 tools/release/evidence.py "$rev" "$TAG" gathered "evidence-$TAG" locks/* \
+          python3 tools/release/evidence.py "$SHA" "$TAG" gathered "evidence-$TAG" locks/* \
             | tee -a "$GITHUB_STEP_SUMMARY"
           tar czf "evidence-$TAG.tar.gz" "evidence-$TAG"
       - uses: actions/upload-artifact@v7.0.2
@@ -141,10 +166,12 @@ jobs:
           path: evidence-${{ env.TAG }}.tar.gz
           retention-days: 90
       - name: Attach it to the release
-        if: github.event_name == 'release' || inputs.attach
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)" = "$SHA" ] ||
+            { echo "::error::$TAG moved after it was checked"; exit 1; }
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "evidence-$TAG.tar.gz" --clobber
           else

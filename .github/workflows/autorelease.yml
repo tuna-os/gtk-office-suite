@@ -157,6 +157,7 @@ jobs:
           # Not `gh workflow run`: a repository_dispatch runs main's copy of
           # publish-flatpak.yml, never a branch's or the tag's (#1690).
           gh api "repos/$GITHUB_REPOSITORY/dispatches" \
-            -f event_type=publish-flatpaks -f "client_payload[tag]=v$VERSION"
+            -f event_type=publish-flatpaks -f "client_payload[tag]=v$VERSION" \
+            -f "client_payload[sha]=$(git rev-parse HEAD)"
           gh workflow run release-gate.yml --ref "v$VERSION"
           echo "Requested publish-flatpak.yml for v$VERSION and dispatched release-gate.yml on it." >> "$GITHUB_STEP_SUMMARY"

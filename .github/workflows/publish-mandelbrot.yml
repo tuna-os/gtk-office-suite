@@ -3,96 +3,229 @@ name: Publish Mandelbrot
 # Mandelbrot, the suite's Matrix client, published from this repository
 # (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 2). It ships the way it did from
 # tuna-os/mandelbrot (mandelbrot/RELEASING.md): an OCI Flatpak per
-# architecture on ghcr.io/tuna-os/mandelbrot and a /app tarball per
-# architecture on the tag's release for FlatPark, through the same reusable workflow
-# publish-flatpak.yml used for Letters, Tables and Decks (one app per run, so
-# its per-architecture artifact names cannot collide here).
+# architecture on ghcr.io/tuna-os/mandelbrot, and a bundle and a /app tarball
+# per architecture on the tag's release, the tarball for FlatPark.
 #
 # Its own tags, `mandelbrot-v<version>`, because it keeps its own version;
 # the suite's `v*` tags publish the three office apps and do not start this.
 # Its release waits on its CI (mandelbrot.yml) rather than the suite's soak,
 # which has no Mandelbrot journeys yet (the cutover's step 0).
 #
-# A tag push publishes, and so does a dispatch on that tag with `publish` on,
-# which is how app-autorelease starts it. Any other dispatch, on a branch or
-# without `publish`, skips every job; mandelbrot.yml is the read-only manual
-# build workflow (#1690).
+# Only a `repository_dispatch` with the tag in its payload starts it:
+# app-autorelease.yml sends one, and mandelbrot/RELEASING.md has the command
+# for a tag pushed by hand. That event always runs the default branch's copy
+# of this file. A tag push would run the tagged commit's copy and a
+# `workflow_dispatch` the selected ref's, with write credentials (#1690). To
+# build without publishing, run mandelbrot.yml.
+#
+# It used to call tuna-os/.github's reusable publish-flatpak.yml, which reads
+# the tag from the ref it runs on. Here that ref is main, so the jobs are
+# written out, as publish-flatpak.yml does for the office apps.
+run-name: Publish Mandelbrot ${{ github.event.client_payload.tag }}
 
 on:
-  push:
-    tags: ['mandelbrot-v*']
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: Publish, from a mandelbrot-v* tag ref only (anything else skips every job)
-        type: boolean
-        default: false
+  repository_dispatch:
+    types: [publish-mandelbrot]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.client_payload.tag }}
   cancel-in-progress: false
 
 jobs:
-  publish:
-    # The reusable workflow attaches the downloads to a tag's release even
-    # with `publish: false`, so the choice is made here, for the whole job.
-    if: startsWith(github.ref, 'refs/tags/mandelbrot-v') && (github.event_name != 'workflow_dispatch' || inputs.publish)
-    permissions:
-      contents: write
-      packages: write
-    # Pinned to the same reviewed commit as publish-flatpak.yml (#286, #1007).
-    uses: tuna-os/.github/.github/workflows/publish-flatpak.yml@daff24a06ffa233d22b1882cc3bf0ecf8ce73b4b # main  # zizmor: ignore[ref-version-mismatch] pinned to a reviewed main commit; Renovate bumps the digest, so main may be ahead
-    with:
-      app-id: org.tunaos.mandelbrot
-      manifest-path: mandelbrot/org.tunaos.mandelbrot.json
-      repo-name: tuna-os/mandelbrot
-      # mandelbrot.yml builds it against GNOME 51.
-      flatpak-builder-image: gnome-51
-      attach-bundles: true
-      # `mandelbrot-<arch>.tar.gz`, the built /app tree (its command is
-      # fractal), on the tag's release: FlatPark packages Mandelbrot from it
-      # (extra-data), as it does Letters, Tables and Decks.
-      app-tarball: mandelbrot
-      app-tarball-command: fractal
-      publish: true
+  # Which commit. The tag is a name in a payload, so main's release_ref.py
+  # accepts it only when its commit is on main. Every later job takes the
+  # commit from here: `github.ref` and `github.sha` are main's.
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # main's history and the tags
+      - name: Resolve the tag
+        id: resolve
+        env:
+          REQUESTED: ${{ github.event.client_payload.tag }}
+          EXPECTED: ${{ github.event.client_payload.sha }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/release_ref.py "$REQUESTED" --prefix mandelbrot-v --main "$GITHUB_SHA" --expect "$EXPECTED" | tee -a "$GITHUB_OUTPUT"
 
-  # The GitHub Release for a tag, as tuna-os/mandelbrot's publish workflow
-  # wrote it (mandelbrot/RELEASING.md): "Mandelbrot <version>", the notes of
-  # the matching <release> in the metainfo, the install instructions, and
-  # each architecture's image digest read back from GHCR. A pre-release when
-  # the metainfo says the release is not stable.
+  # Built once per architecture from the tag: the OCI image, the bundle and the
+  # /app tarball all come from this one build. It runs the release's code, so
+  # it holds no writes.
+  build:
+    name: Build Mandelbrot (${{ matrix.arch }})
+    needs: tag
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    # mandelbrot.yml's x86_64 build takes up to an hour; aarch64 has no
+    # measured run: provisional (#3199).
+    timeout-minutes: 120
+    container:
+      # The image mandelbrot.yml builds it in (GNOME 51).
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:78d969b18225ae107ca29497bf09c4a3f791e5f1838a9a912a529d0024fb6210
+      options: --privileged
+    env:
+      APP_ID: org.tunaos.mandelbrot
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.tag.outputs.sha }}
+      # See publish-flatpak.yml: updating the image's own layers in place
+      # fails with "Invalid cross-device link" on some runners.
+      - name: Make the image's Flatpak installation writable
+        run: |
+          set -euo pipefail
+          cp -a /var/lib/flatpak /var/lib/flatpak.rw
+          rm -rf /var/lib/flatpak
+          mv /var/lib/flatpak.rw /var/lib/flatpak
+
+      - name: Install the Flatpak's SDK and extensions (retried)
+        run: tools/ci/flatpak-deps.sh mandelbrot/org.tunaos.mandelbrot.json
+
+      - name: Build org.tunaos.mandelbrot
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6.8
+        with:
+          manifest-path: mandelbrot/org.tunaos.mandelbrot.json
+          bundle: org.tunaos.mandelbrot-${{ matrix.arch }}.flatpak
+          arch: ${{ matrix.arch }}
+          cache: false
+          upload-artifact: false
+
+      - name: Export the OCI image
+        run: |
+          set -euo pipefail
+          flatpak build-bundle --oci --arch="$ARCH" repo "oci-$ARCH" "$APP_ID"
+          test -s "oci-$ARCH/index.json"
+
+      # `mandelbrot-<arch>.tar.gz`, the built /app tree (its command is
+      # fractal): FlatPark packages Mandelbrot from it (extra-data), as it does
+      # Letters, Tables and Decks. Owner 0: FlatPark's apply_extra unpacks as
+      # root with every capability dropped, where restoring another uid fails.
+      # Sorted names and a fixed mtime keep the bytes stable for a given tree.
+      - name: Pack the /app tree
+        run: |
+          set -euo pipefail
+          flatpak install --user -y --noninteractive --no-deps --bundle "$APP_ID-$ARCH.flatpak"
+          files="$(flatpak info --user --arch="$ARCH" --show-location "$APP_ID")/files"
+          [ -e "$files/bin/fractal" ] || { echo "::error::bin/fractal missing from the built app"; exit 1; }
+          tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+            -C "$files" -cf - . | gzip -n > "mandelbrot-$ARCH.tar.gz"
+          sha256sum "mandelbrot-$ARCH.tar.gz" | tee "mandelbrot-$ARCH.tar.gz.sha256"
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: oci-${{ matrix.arch }}
+          path: oci-${{ matrix.arch }}/
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: downloads-${{ matrix.arch }}
+          path: |
+            org.tunaos.mandelbrot-${{ matrix.arch }}.flatpak
+            mandelbrot-${{ matrix.arch }}.tar.gz
+            mandelbrot-${{ matrix.arch }}.tar.gz.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  # Push each image as `latest-<arch>` and `<tag>-<arch>`. It takes the build's
+  # artifacts and runs nothing from the release: its checkout is the workflow's
+  # own commit, which is main's.
+  publish:
+    name: Publish Mandelbrot (${{ matrix.arch }})
+    needs: [tag, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write  # GHCR push (skopeo login + copy)
+    env:
+      IMAGE: ghcr.io/tuna-os/mandelbrot
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/release
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: oci-${{ matrix.arch }}
+          path: oci-${{ matrix.arch }}
+      - name: Check the image is Mandelbrot's
+        run: python3 tools/release/check_oci_ref.py "oci-$ARCH" "app/org.tunaos.mandelbrot/$ARCH/"
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          # Some runners' default container auth path is not writable.
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/auth.json
+        run: echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$ACTOR" --password-stdin
+
+      - name: Push OCI to the registry
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/auth.json
+        run: |
+          set -euo pipefail
+          skopeo copy "oci:oci-$ARCH" "docker://$IMAGE:latest-$ARCH"
+          skopeo copy "oci:oci-$ARCH" "docker://$IMAGE:$TAG-$ARCH"
+
+  # The GitHub Release for a tag (mandelbrot/RELEASING.md): "Mandelbrot
+  # <version>", the notes of the matching <release> in the metainfo, the
+  # install instructions, each architecture's image digest read back from GHCR,
+  # and the downloads. A pre-release when the metainfo says the release is not
+  # stable. release-notes.py and the metainfo are main's, which keeps the
+  # entries of past releases.
   #
-  # Never `releases/latest`, which FlatPark's resolvers for Letters, Tables
-  # and Decks read their tarballs from. The reusable workflow creates the
-  # release as latest when it attaches the downloads, so the last step moves
-  # `latest` back to the suite's newest `v*` release, also when the publish
-  # failed after that (tools/release/keep_suite_latest.sh, #2836).
+  # A draft until the downloads are on it, and never `releases/latest`, which
+  # FlatPark's resolvers for Letters, Tables and Decks read their tarballs from
+  # (tools/release/keep_suite_latest.sh, #2836).
   github-release:
     name: GitHub Release
-    needs: publish
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/mandelbrot-v') && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
+    needs: [tag, publish]
     runs-on: ubuntu-24.04
     # no completed run in 30 days: provisional (#3199).
     timeout-minutes: 60
     permissions:
-      contents: write  # gh release create/edit
+      contents: write  # gh release create/upload/edit
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ github.ref_name }}
-      # The architectures the reusable workflow builds by default (its `archs`
-      # input, not overridden above). Keep in sync if that changes.
+      TAG: ${{ needs.tag.outputs.tag }}
+      SHA: ${{ needs.tag.outputs.sha }}
+      # The architectures `build` builds.
       ARCHS: x86_64 aarch64
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: downloads-*
+          merge-multiple: true
+          path: downloads
+
       - name: Write release notes
-        if: needs.publish.result == 'success'
         run: |
           set -euo pipefail
           version="${TAG#mandelbrot-v}"
@@ -107,19 +240,21 @@ jobs:
           echo "RELEASE_TYPE=$(python3 mandelbrot/build-aux/release-notes.py type "$version")" >> "$GITHUB_ENV"
 
       - name: Create or update the release
-        if: needs.publish.result == 'success'
         run: |
           set -euo pipefail
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)" = "$SHA" ] ||
+            { echo "::error::$TAG moved after it was checked"; exit 1; }
+          test "$(ls downloads/*.flatpak | wc -l)" -eq 2
+          test "$(ls downloads/*.tar.gz | wc -l)" -eq 2
           prerelease=false
           [ "$RELEASE_TYPE" = stable ] || prerelease=true
           title="Mandelbrot ${TAG#mandelbrot-v}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$title" --notes-file notes.md \
-              --prerelease="$prerelease" --latest=false
-          else
-            gh release create "$TAG" --verify-tag --title "$title" --notes-file notes.md \
-              --prerelease="$prerelease" --latest=false
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag --title "$title" --notes-file notes.md
           fi
+          gh release upload "$TAG" --clobber -- downloads/*
+          gh release edit "$TAG" --title "$title" --notes-file notes.md \
+            --prerelease="$prerelease" --draft=false --latest=false
 
       - name: Keep releases/latest on the suite's release
         if: ${{ !cancelled() }}

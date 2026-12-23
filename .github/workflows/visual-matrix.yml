@@ -20,6 +20,12 @@ on:
     - cron: '30 4 * * *'   # nightly, after the stress campaign
   # A release's evidence bundle runs it at the release (release-evidence.yml).
   workflow_call:
+    inputs:
+      revision:
+        description: 'Revision to render (default: this ref)'
+        required: false
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       update:
@@ -32,7 +38,7 @@ on:
         default: ''
 
 concurrency:
-  group: visual-matrix-${{ github.ref }}
+  group: visual-matrix-${{ inputs.revision || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -85,6 +91,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.revision || github.sha }}
 
       - uses: Swatinem/rust-cache@v2.9.3
 

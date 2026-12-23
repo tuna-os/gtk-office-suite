@@ -3,33 +3,64 @@ name: Overview videos
 # The GNOME-styled overview videos of Letters, Tables and Decks, and the
 # suite trailer (tests/gui/overview_video.py). They are recorded from the
 # running apps, driven by the feature tour, so rebuilding them is how they
-# stay current: weekly, on demand, and for every release, whose page gets
+# stay current: weekly, on request, and for every release, whose page gets
 # them as assets.
+#
+# A request is a `repository_dispatch`: publish-flatpak.yml sends one with the
+# release's tag, and docs/OVERVIEW-VIDEOS.md has the command. That event always
+# runs the default branch's copy of this file. A `release` event or a
+# `workflow_dispatch` would run the tag's or the selected branch's copy, with
+# `contents: write` (#1690).
+run-name: Overview videos ${{ github.event.client_payload.tag }}
 
 on:
   schedule:
     - cron: '23 6 * * 1'   # Mondays, after the week's changes
-  release:
-    types: [published]
-  workflow_dispatch:
+  repository_dispatch:
+    types: [overview-videos]
 
 concurrency:
-  group: overview-videos-${{ github.ref }}
+  group: overview-videos-${{ github.event.client_payload.tag || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  record:
+  # Which commit to record, when it is for a release.
+  tag:
+    if: github.event.client_payload.tag
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    permissions:
-      contents: write   # upload to the release that triggered the run
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0   # main's history and the tags
+      - name: Resolve the tag
+        id: resolve
+        env:
+          REQUESTED: ${{ github.event.client_payload.tag }}
+          EXPECTED: ${{ github.event.client_payload.sha }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/release_ref.py "$REQUESTED" --main "$GITHUB_SHA" --expect "$EXPECTED" | tee -a "$GITHUB_OUTPUT"
+
+  # Runs the recorded commit's code, so it holds no writes.
+  record:
+    needs: tag
+    # Without a tag (`tag` is skipped) it records main. Never past a refused one.
+    if: ${{ !cancelled() && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.tag.outputs.sha || github.sha }}
 
       - name: Install GTK4 + libadwaita and the recording tools
         run: |
@@ -56,13 +87,27 @@ jobs:
           name: overview-videos
           path: videos/*.mp4
           retention-days: 90
+          if-no-files-found: error
 
-      # A run for a tag is a release's: publish-flatpak.yml dispatches this on
-      # the tag, because the release it publishes with GITHUB_TOKEN raises no
-      # `release` event of its own.
+  # Only for a release: without a tag, `tag` is skipped and so is this.
+  attach:
+    needs: [tag, record]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write   # upload to the tag's release
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: overview-videos
+          path: videos
       - name: Attach them to the release
-        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/')
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.release.tag_name || github.ref_name }}
-        run: gh release upload "$TAG" videos/*.mp4 --clobber
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.tag.outputs.tag }}
+          SHA: ${{ needs.tag.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)" = "$SHA" ] ||
+            { echo "::error::$TAG moved after it was checked"; exit 1; }
+          gh release upload "$TAG" videos/*.mp4 --clobber -R "$GITHUB_REPOSITORY"

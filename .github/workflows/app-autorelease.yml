@@ -14,10 +14,15 @@ name: App autorelease
 #
 # Either only after its own CI passed: the push run of lifafa.yml or
 # mandelbrot.yml at the newest commit touching what that run tests. The tag
-# goes on main's head, which has the same files there, and the job dispatches
-# the app's publish workflow on it (a tag pushed with GITHUB_TOKEN starts no
-# workflow). That workflow's own gates still apply: Lifafa's Pages job waits
-# for a maintainer in the lifafa-release environment.
+# goes on main's head, which has the same files there, and the job starts the
+# app's publish itself (a tag pushed with GITHUB_TOKEN starts no workflow):
+#
+#   lifafa      dispatches lifafa-flatpak.yml on the tag. That run only builds;
+#               lifafa-release.yml, which runs main's copy, publishes it.
+#   mandelbrot  sends publish-mandelbrot.yml a `repository_dispatch`, which runs
+#               main's copy and takes the tag and its commit as data.
+#
+# Neither runs a tag's copy of a workflow with write scopes (#1690).
 #
 # An app is left alone until its first release has been tagged by hand: that
 # release proves its GHCR package takes pushes from this repository
@@ -48,17 +53,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - app: lifafa
-            publish: lifafa-flatpak.yml
-          - app: mandelbrot
-            publish: publish-mandelbrot.yml
+        app: [lifafa, mandelbrot]
     permissions:
-      contents: write   # create the tag
-      actions: write    # dispatch the publish on it
+      contents: write   # create the tag, send Mandelbrot's repository_dispatch
+      actions: write    # dispatch lifafa-flatpak.yml
     env:
       APP: ${{ matrix.app }}
-      PUBLISH: ${{ matrix.publish }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -79,5 +79,13 @@ jobs:
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$COMMIT" >/dev/null
-          gh workflow run "$PUBLISH" --ref "$TAG" -f publish=true
-          echo "Tagged $TAG at ${COMMIT::12} and dispatched $PUBLISH on it." | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$APP" in
+            lifafa)
+              gh workflow run lifafa-flatpak.yml --ref "$TAG"
+              ;;
+            mandelbrot)
+              gh api "repos/$GITHUB_REPOSITORY/dispatches" \
+                -f event_type=publish-mandelbrot -f "client_payload[tag]=$TAG" -f "client_payload[sha]=$COMMIT"
+              ;;
+          esac
+          echo "Tagged $TAG at ${COMMIT::12} and started its publish." | tee -a "$GITHUB_STEP_SUMMARY"

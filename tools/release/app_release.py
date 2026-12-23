@@ -5,14 +5,14 @@ Lifafa and Mandelbrot are released from this repository with their own tags
 (`lifafa-v*`, `mandelbrot-v*`), apart from the suite's `v*` tags that
 autorelease.yml cuts for Letters, Tables and Decks. app-autorelease.yml runs
 this once a day for each of them and, when it prints a tag, pushes that tag
-on main's head and dispatches the app's publish workflow on it.
+on main's head and starts the app's publish.
 
 When an app is released:
 
   lifafa      lifafa/ changed, outside its Markdown, since the last `lifafa-v*` tag. The tag is
               `lifafa-v<version>-tuna<n>`, where <version> is lifafa/Cargo.toml's
               and <n> counts this fork's releases of that version
-              (lifafa-flatpak.yml refuses any other shape).
+              (lifafa-release.yml refuses any other shape).
   mandelbrot  mandelbrot/Cargo.toml names a version that has no tag yet and is
               newer than the last one. The tag is `mandelbrot-v<version>`. Its
               version bump stays a pull request (mandelbrot/RELEASING.md), since
@@ -23,7 +23,7 @@ Neither app is released before it has a tag of its own: the first release of
 each is tagged by hand, once the GHCR package it publishes to accepts pushes
 from this repository (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 3).
 
-The tag goes on main's head, so the release runs the newest publish workflow.
+The tag goes on main's head: the publish workflows refuse a commit not on main.
 The evidence is the app's own CI: its push run on main at the newest commit
 that touched any path that run watches must have passed. Every file that run
 tested is the same at the head, by the choice of that commit.
@@ -55,7 +55,6 @@ APPS = {
             "deny.toml",
             ".github/workflows/lifafa.yml",
         ],
-        "publish": "lifafa-flatpak.yml",
     },
     "mandelbrot": {
         "prefix": "mandelbrot-v",
@@ -63,7 +62,6 @@ APPS = {
         "metainfo": "mandelbrot/data/org.tunaos.mandelbrot.metainfo.xml.in.in",
         "ci": "mandelbrot.yml",
         "ci_paths": ["mandelbrot/", ".github/workflows/mandelbrot.yml"],
-        "publish": "publish-mandelbrot.yml",
     },
 }
 

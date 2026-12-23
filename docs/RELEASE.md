@@ -100,7 +100,11 @@ gh api repos/tuna-os/gtk-office-suite/dispatches \
   -f event_type=publish-flatpaks -f 'client_payload[tag]=v<version>'
 ```
 
-It is refused unless the tag's commit is on `main`, or is one commit on top
+The release's evidence bundle (`release-evidence.yml`) and overview videos
+are asked for the same way once it is published. To gather a release's
+evidence again, send `event_type=release-evidence` with the tag.
+
+A request is refused unless the tag's commit is on `main`, or is one commit on top
 of `main` that changes only release metadata
 (`tools/release/release_ref.py`). For a build that publishes nothing, run
 `release-gate.yml`. A lane the rule watches that no

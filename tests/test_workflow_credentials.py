@@ -89,11 +89,14 @@ class PublishFlatpakCredentials(unittest.TestCase):
         with open(PUBLISH, encoding="utf-8") as handle:
             uses = [
                 line for line in handle
-                if "client_payload" in line and not line.startswith("run-name:")
+                if "github.event.client_payload" in line and not line.startswith("run-name:")
             ]
         self.assertEqual(
             [line.strip() for line in uses],
-            ["REQUESTED: ${{ github.event.client_payload.tag }}"],
+            [
+                "REQUESTED: ${{ github.event.client_payload.tag }}",
+                "EXPECTED: ${{ github.event.client_payload.sha }}",
+            ],
         )
         # On a dispatch the ref is main, not the release.
         text = yaml.safe_dump({n: j for n, j in jobs.items() if n != "tag"})
@@ -127,8 +130,7 @@ class PublishFlatpakCredentials(unittest.TestCase):
                     self.assertNotIn("ref", step["with"], name)
 
     def test_the_release_job_refuses_a_tag_that_moved_since_the_check(self):
-        """It names the tag hours after `tag` checked it, and dispatches
-        workflows on it that hold writes."""
+        """It names the tag hours after `tag` checked it."""
         steps = self.wf["jobs"]["release"]["steps"]
         scripts = [str(step.get("run", "")) for step in steps]
         uses_tag = [i for i, script in enumerate(scripts) if '"$TAG"' in script]
@@ -142,6 +144,14 @@ class PublishFlatpakCredentials(unittest.TestCase):
         self.assertEqual(
             self.wf["jobs"]["release"]["env"]["SHA"], "${{ needs.tag.outputs.sha }}"
         )
+
+    def test_the_release_job_starts_no_workflow_on_the_tag(self):
+        """`gh workflow run --ref "$TAG"` runs whatever the tag names when
+        GitHub resolves it, which no check before it can pin."""
+        release = self.wf["jobs"]["release"]
+        scripts = "\n".join(str(step.get("run", "")) for step in release["steps"])
+        self.assertNotIn("gh workflow run", scripts)
+        self.assertEqual(writes(release["permissions"]), {"contents"})
 
     def test_publish_does_not_update_the_retired_tuna_os_index(self):
         """The tuna-os Flatpak remote (tunaos.org/flatpak) is retired: no
@@ -201,12 +211,7 @@ DISPATCH_WRITE_KNOWN = {
     ("autorelease.yml", "release"),
     ("feature-verification.yml", "publish"),
     ("gui-container.yml", "publish"),
-    ("lifafa-flatpak.yml", "publish"),
     ("lifafa-upstream-sync.yml", "sync"),
-    ("overview-videos.yml", "record"),
-    ("publish-mandelbrot.yml", "github-release"),
-    ("publish-mandelbrot.yml", "publish"),
-    ("release-evidence.yml", "publish"),
     ("render-parity.yml", "report-post"),
     ("render-parity.yml", "export-report-post"),
     ("render-real.yml", "publish"),
@@ -220,13 +225,6 @@ def triggers(wf):
     if isinstance(on, dict):
         return set(on)
     return set(on) if isinstance(on, list) else {on}
-
-
-def pushed_tags(wf):
-    """The tag patterns whose push starts the workflow."""
-    on = wf.get(True, wf.get("on"))
-    push = on.get("push") if isinstance(on, dict) else None
-    return (push or {}).get("tags") or []
 
 
 def load_all():
@@ -282,55 +280,6 @@ def job_writes(wf, job):
     return {scope for scope, level in perms.items() if level == "write"} & ISSUES_WRITE
 
 
-TAG_PREFIX = re.compile(r"startsWith\(\s*github\.ref\s*,\s*'refs/tags/([^']+)'\s*\)")
-
-
-def conjuncts(condition):
-    """The operands of the `&&`s that join a whole `if:` condition, or none
-    when it is not such a conjunction: a `||` outside every bracket, an
-    unbalanced bracket, or a `${{ }}` that is not around all of it. GitHub
-    reads text outside `${{ }}`, even a final newline, as a string, and a
-    non-empty string is true on every ref."""
-    if "${{" in condition or "}}" in condition:
-        whole = re.fullmatch(r"\$\{\{(.*)\}\}", condition, re.DOTALL)
-        condition = whole.group(1) if whole else ""
-        if "${{" in condition or "}}" in condition:
-            return []
-    parts = []
-    start = depth = 0
-    quoted = False
-    for index, char in enumerate(condition):
-        if char == "'":
-            quoted = not quoted  # `''` inside a string toggles twice
-        elif quoted:
-            continue
-        elif char in "([":
-            depth += 1
-        elif char in ")]":
-            depth -= 1
-            if depth < 0:
-                return []
-        elif depth == 0 and condition.startswith("||", index):
-            return []
-        elif depth == 0 and condition.startswith("&&", index):
-            parts.append(condition[start:index].strip())
-            start = index + 2
-    if depth or quoted:
-        return []
-    return [*parts, condition[start:].strip()]
-
-
-def tag_pinned(wf, job):
-    """Whether the job's `if:` lets it run only on tags of a prefix whose
-    push starts the workflow anyway. Anything this cannot read as that
-    counts as not pinned."""
-    condition = job.get("if")
-    if not isinstance(condition, str):
-        return False
-    pinned = filter(None, map(TAG_PREFIX.fullmatch, conjuncts(condition)))
-    return any(match.group(1) + "*" in pushed_tags(wf) for match in pinned)
-
-
 def dispatch_write_jobs(workflows):
     """Every write job a run on a chosen ref can reach, whatever its `if:`
     says."""
@@ -339,15 +288,6 @@ def dispatch_write_jobs(workflows):
         for name in dispatchable(workflows)
         for jname, job in (workflows[name].get("jobs") or {}).items()
         if job_writes(workflows[name], job)
-    }
-
-
-def tag_pinned_jobs(workflows):
-    return {
-        (name, jname)
-        for name, wf in workflows.items()
-        for jname, job in (wf.get("jobs") or {}).items()
-        if tag_pinned(wf, job)
     }
 
 
@@ -384,19 +324,173 @@ class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
             "delete them from DISPATCH_WRITE_KNOWN so the gate tightens",
         )
 
-    def test_app_publishers_stay_tag_pinned(self):
-        """Not an exemption: these are in DISPATCH_WRITE_KNOWN like any other.
-        Until they are split (#1677), an honest branch run must not publish."""
-        publishers = {
-            entry for entry in DISPATCH_WRITE_KNOWN
-            if entry[0] in ("lifafa-flatpak.yml", "publish-mandelbrot.yml")
+
+# Workflows that write for a tag they are asked to by name. The tag is data:
+# main's copy of the workflow runs, and main's release_ref.py decides.
+REQUESTED = {
+    "overview-videos.yml": "v",
+    "publish-flatpak.yml": "v",
+    "publish-mandelbrot.yml": "mandelbrot-v",
+    "release-evidence.yml": "v",
+}
+DISPATCH_EVENT = re.compile(r"event_type=(\S+)")
+WORKFLOW_RUN = re.compile(r"gh workflow run (\S+)")
+
+
+def run_scripts(wf):
+    for jname, job in (wf.get("jobs") or {}).items():
+        for step in job.get("steps") or []:
+            for line in str(step.get("run", "")).splitlines():
+                if not line.lstrip().startswith("#"):
+                    yield jname, line
+
+
+class DefaultBranchPublishers(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.workflows = load_all()
+
+    def test_every_workflow_a_request_starts_is_covered(self):
+        requested = {
+            name for name, wf in self.workflows.items()
+            if "repository_dispatch" in triggers(wf)
         }
-        loose = sorted(publishers - tag_pinned_jobs(self.workflows))
-        self.assertEqual(
-            loose, [],
-            "these jobs must run only on a tag of their app; a manual run "
-            "on a branch can now reach their write steps",
+        self.assertEqual(requested, set(REQUESTED))
+
+    def test_only_main_s_copy_ever_runs(self):
+        for name in [*REQUESTED, "lifafa-release.yml"]:
+            with self.subTest(workflow=name):
+                self.assertLessEqual(
+                    triggers(self.workflows[name]),
+                    {"repository_dispatch", "workflow_run", "schedule"},
+                )
+
+    def test_the_tag_is_resolved_by_main_s_checker(self):
+        for name, prefix in REQUESTED.items():
+            tag = self.workflows[name]["jobs"]["tag"]
+            with self.subTest(workflow=name):
+                self.assertEqual(writes(tag.get("permissions")), set())
+                self.assertNotIn("ref", tag["steps"][0]["with"])
+                step = tag["steps"][-1]
+                self.assertIn("release_ref.py", step["run"])
+                self.assertIn('--main "$GITHUB_SHA"', step["run"])
+                self.assertEqual(
+                    re.findall(r"--prefix (\S+)", step["run"]) or ["v"], [prefix]
+                )
+                self.assertEqual(step["run"].count("GITHUB_OUTPUT"), 1)
+                self.assertEqual(
+                    step["env"]["REQUESTED"], "${{ github.event.client_payload.tag }}"
+                )
+
+    def test_nothing_else_reads_the_payload(self):
+        """The jobs take the checked `tag` outputs. The payload may only say
+        whether there is a tag, and name the run."""
+        for name in REQUESTED:
+            jobs = {
+                jname: job for jname, job in self.workflows[name]["jobs"].items()
+                if jname != "tag"
+            }
+            with self.subTest(workflow=name):
+                self.assertNotIn("event.client_payload", yaml.safe_dump(jobs))
+
+    def test_a_job_that_writes_runs_nothing_from_the_tag(self):
+        seen = 0
+        for name in [*REQUESTED, "lifafa-release.yml"]:
+            wf = self.workflows[name]
+            for jname, job in wf["jobs"].items():
+                if not job_writes(wf, job):
+                    continue
+                seen += 1
+                with self.subTest(workflow=name, job=jname):
+                    self.assertNotIn("uses", job)
+                    self.assertNotIn("container", job)
+                    for step in job["steps"]:
+                        if str(step.get("uses", "")).startswith("actions/checkout@"):
+                            self.assertNotIn("ref", step["with"])
+                            self.assertIs(step["with"]["persist-credentials"], False)
+        self.assertGreaterEqual(seen, 7)
+
+    def test_a_job_that_builds_takes_the_checked_commit(self):
+        sha = "${{ needs.tag.outputs.sha }}"
+        for name, job in (
+            ("overview-videos.yml", "record"),
+            ("publish-mandelbrot.yml", "build"),
+            ("release-evidence.yml", "readers"),
+        ):
+            wf = self.workflows[name]
+            with self.subTest(workflow=name):
+                self.assertEqual(job_writes(wf, wf["jobs"][job]), set())
+                ref = wf["jobs"][job]["steps"][0]["with"]["ref"]
+                # A scheduled recording has no tag, and records main.
+                self.assertIn(ref, (sha, sha.replace(" }}", " || github.sha }}")))
+        evidence = self.workflows["release-evidence.yml"]["jobs"]
+        for job in ("tests", "visual"):
+            self.assertEqual(evidence[job]["with"], {"revision": sha}, job)
+
+    def test_no_workflow_starts_a_write_job_on_a_ref_it_names(self):
+        """`gh workflow run --ref` runs that ref's copy of the workflow."""
+        started = 0
+        for name, wf in self.workflows.items():
+            for jname, line in run_scripts(wf):
+                for target in WORKFLOW_RUN.findall(line):
+                    started += 1
+                    with self.subTest(workflow=name, job=jname, starts=target):
+                        # Named literally, so this can look it up.
+                        self.assertIn(target, self.workflows)
+                        reached = dispatch_write_jobs(
+                            {**self.workflows, target: {
+                                **self.workflows[target], "on": {"workflow_dispatch": None},
+                                True: {"workflow_dispatch": None},
+                            }}
+                        )
+                        self.assertEqual(
+                            [job for job in reached if job[0] == target], []
+                        )
+        self.assertTrue(started)
+
+    def test_every_request_a_workflow_sends_is_received(self):
+        received = {}
+        for name, wf in self.workflows.items():
+            if "repository_dispatch" in triggers(wf):
+                on = wf.get(True, wf.get("on"))
+                for kind in on["repository_dispatch"]["types"]:
+                    self.assertNotIn(kind, received)
+                    received[kind] = name
+        sent = {
+            kind for wf in self.workflows.values()
+            for _, line in run_scripts(wf) for kind in DISPATCH_EVENT.findall(line)
+        }
+        self.assertEqual(sent, set(received))
+
+
+class LifafaRelease(unittest.TestCase):
+    """lifafa-flatpak.yml runs the tag's copy, so it only builds. This one
+    runs main's, and publishes a build only of a commit that is on main."""
+
+    def setUp(self):
+        self.wf = workflow(os.path.join(WORKFLOWS, "lifafa-release.yml"))
+
+    def test_the_build_workflow_holds_no_writes(self):
+        build = workflow(os.path.join(WORKFLOWS, "lifafa-flatpak.yml"))
+        for name, job in build["jobs"].items():
+            self.assertEqual(job_writes(build, job), set(), name)
+
+    def test_the_run_s_commit_is_checked_before_anything_writes(self):
+        check = self.wf["jobs"]["check"]
+        self.assertEqual(writes(check["permissions"]), set())
+        script = "\n".join(str(step.get("run", "")) for step in check["steps"])
+        self.assertIn(
+            'release_ref.py "$TAG" --prefix lifafa-v --main "$GITHUB_SHA" --expect "$HEAD_SHA"',
+            script,
         )
+        for name, job in self.wf["jobs"].items():
+            if name != "check":
+                self.assertIn("check", job["needs"], name)
+                self.assertNotIn("if", job, name)
+
+    def test_each_job_holds_one_write(self):
+        self.assertEqual(writes(self.wf["jobs"]["publish"]["permissions"]), {"packages"})
+        self.assertEqual(writes(self.wf["jobs"]["release"]["permissions"]), {"contents"})
 
 
 class ReusableWorkflowsOfADispatchableCaller(unittest.TestCase):
@@ -457,117 +551,17 @@ class RunsAChosenRef(unittest.TestCase):
             with self.subTest(on=on):
                 self.assertEqual(self.found(on), set())
 
-
-class TagPinnedDispatchJobs(unittest.TestCase):
-    def workflows(self, condition=None, tags=("x-v*",)):
-        job = {"permissions": {"contents": "write"}}
-        if condition is not None:
-            job["if"] = condition
-        return {
-            "manual.yml": {
-                "on": {"workflow_dispatch": {}, "push": {"tags": list(tags)}},
-                "jobs": {"publish": job},
+    def test_a_condition_on_the_tag_s_name_does_not_exempt_a_write_job(self):
+        workflows = {
+            "w.yml": {
+                "on": {"workflow_dispatch": None, "push": {"tags": ["x-v*"]}},
+                "jobs": {"publish": {
+                    "if": "startsWith(github.ref, 'refs/tags/x-v')",
+                    "permissions": {"contents": "write"},
+                }},
             },
         }
-
-    def findings(self, condition=None, tags=("x-v*",)):
-        """The write jobs that are not tag-pinned."""
-        workflows = self.workflows(condition, tags)
-        return dispatch_write_jobs(workflows) - tag_pinned_jobs(workflows)
-
-    def test_the_gate_reports_a_tag_pinned_write_job(self):
-        self.assertEqual(
-            dispatch_write_jobs(
-                self.workflows("startsWith(github.ref, 'refs/tags/x-v')")
-            ),
-            {("manual.yml", "publish")},
-        )
-
-    def test_tag_prefix_guards_a_write_job(self):
-        self.assertEqual(
-            self.findings("startsWith(github.ref, 'refs/tags/x-v')"), set()
-        )
-
-    def test_tag_prefix_in_an_and_conjunction_guards_a_write_job(self):
-        self.assertEqual(
-            self.findings(
-                "${{ !cancelled() && startsWith(github.ref, 'refs/tags/x-v') }}"
-            ),
-            set(),
-        )
-
-    def test_tag_prefix_guards_a_nested_manual_publish_choice(self):
-        self.assertEqual(
-            self.findings(
-                "${{ startsWith(github.ref, 'refs/tags/x-v') && "
-                "(github.event_name != 'workflow_dispatch' || inputs.publish) }}"
-            ),
-            set(),
-        )
-
-    def test_tag_prefix_or_another_condition_does_not_guard_a_write_job(self):
-        self.assertEqual(
-            self.findings(
-                "startsWith(github.ref, 'refs/tags/x-v') || inputs.publish"
-            ),
-            {("manual.yml", "publish")},
-        )
-
-    def test_missing_condition_does_not_guard_a_write_job(self):
-        self.assertEqual(
-            self.findings(), {("manual.yml", "publish")}
-        )
-
-    def test_branch_prefix_does_not_guard_a_write_job(self):
-        self.assertEqual(
-            self.findings("startsWith(github.ref, 'refs/heads/main')"),
-            {("manual.yml", "publish")},
-        )
-
-    def test_conditions_that_do_not_restrict_the_run_to_a_tag_are_refused(self):
-        tag = "startsWith(github.ref, 'refs/tags/x-v')"
-        for condition in (
-            # The tag test is an operand of a group, not of the condition.
-            f"!(inputs.x && {tag} && inputs.y)",
-            f"(inputs.publish || github.actor == 'a' && {tag} && true)",
-            f"always() && (inputs.publish || inputs.a && {tag} && inputs.b)",
-            f"github.event.inputs[inputs.a && {tag} && inputs.b]",
-            # Quoted text is a string, not an operator or a bracket.
-            f"inputs.x != ' && {tag.replace(chr(39), chr(39) * 2)} && '",
-            f"inputs.x != ')' || (true && {tag} && true)",
-            # Negated or compared, the test accepts other refs.
-            f"!{tag}",
-            f"{tag} == false && inputs.publish",
-            # GitHub reads text around `${{ }}` as a string, which is truthy.
-            f"${{{{ {tag} }}}} && foo",
-            f"foo && ${{{{ {tag} }}}}",
-            f"${{{{ {tag} }}}} && ${{{{ inputs.publish }}}}",
-            f"${{{{ inputs.publish }}}} && {tag} && ${{{{ inputs.a }}}}",
-            f"${{{{ {tag} }}}}\n",
-            # Not a valid expression.
-            f"true) && {tag} && (true",
-            f"{tag} && (true",
-        ):
-            with self.subTest(condition=condition):
-                self.assertEqual(
-                    self.findings(condition), {("manual.yml", "publish")}
-                )
-
-    def test_a_tag_whose_push_does_not_start_the_workflow_guards_nothing(self):
-        for tags in ((), ("y-v*",)):
-            with self.subTest(tags=tags):
-                self.assertEqual(
-                    self.findings("startsWith(github.ref, 'refs/tags/x-v')", tags),
-                    {("manual.yml", "publish")},
-                )
-
-    def test_a_block_scalar_without_delimiters_guards_a_write_job(self):
-        self.assertEqual(
-            self.findings(
-                "inputs.publish &&\nstartsWith(github.ref, 'refs/tags/x-v')\n"
-            ),
-            set(),
-        )
+        self.assertEqual(dispatch_write_jobs(workflows), {("w.yml", "publish")})
 
 
 if __name__ == "__main__":

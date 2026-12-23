@@ -95,10 +95,9 @@ The questions those answer:
 ## 2. Publishing from this repository
 
 - [x] Mandelbrot: published from here by its own workflow,
-  `.github/workflows/publish-mandelbrot.yml`, through the same reusable
-  workflow as `publish-flatpak.yml` (manifest
+  `.github/workflows/publish-mandelbrot.yml` (manifest
   `mandelbrot/org.tunaos.mandelbrot.json`, image path
-  `ghcr.io/tuna-os/mandelbrot`), on its own `mandelbrot-v*` tags, with the
+  `ghcr.io/tuna-os/mandelbrot`), for its own `mandelbrot-v*` tags, with the
   GitHub Release notes it made in tuna-os/mandelbrot
   (`build-aux/release-notes.py`, image digests).
 - [ ] Lifafa: a publish job that runs `fork/rebrand.sh`, builds the manifest,
@@ -106,22 +105,19 @@ The questions those answer:
   transition). `.github/workflows/lifafa-flatpak.yml` builds both
   architectures (`lifafa/fork/with-suite-common.py` brings `../suite-common`
   and `../suite-common-core` into the tree first, since flatpak-builder
-  copies only `lifafa/` into the sandbox). Only a `lifafa-v*` tag can publish
-  OCI images; a manual dispatch must target that tag prefix and have
-  `publish` on. Images go to `ghcr.io/tuna-os/lifafa` (no index: the TunaOS remote is retired), and
-  `lifafa-release.yml` then attaches the bundles and `lifafa-<arch>.tar.gz`
+  copies only `lifafa/` into the sandbox). It holds no write scope. For a run on a
+  `lifafa-v*` tag whose commit is on `main`, `lifafa-release.yml` then pushes
+  the images to `ghcr.io/tuna-os/lifafa` (no index: the TunaOS remote is
+  retired) and attaches the bundles and `lifafa-<arch>.tar.gz`
   for FlatPark to the tag's release. None of it needs a signing key, only the
   GHCR grant in step 3. Decided 2026-12-17: there is no Pages OSTree
   repository any more, so nothing waits on the `lifafa-release` environment's
   approval.
 - [x] Neither app's release becomes this repository's `releases/latest`,
   which FlatPark's Letters, Tables and Decks resolvers read their tarballs
-  from (#2836). Lifafa's release is a draft until its downloads are on it and
-  is then published with `--latest=false`; the reusable workflow creates
-  Mandelbrot's as latest, so `publish-mandelbrot.yml` moves `latest` back.
-  Both run `tools/release/keep_suite_latest.sh`. Between the reusable
-  workflow attaching Mandelbrot's downloads and that step (a few minutes),
-  `latest` is Mandelbrot's release. It follows that neither FlatPark entry
+  from (#2836). Each release is a draft until its downloads are on it and
+  is then published with `--latest=false`.
+  Both run `tools/release/keep_suite_latest.sh` after that. It follows that neither FlatPark entry
   can resolve updates from `releases/latest` as Letters' `resolve-update.sh`
   does: each lists `/releases` and takes the newest published release that
   is not a pre-release, whose tag starts with `lifafa-v` (or

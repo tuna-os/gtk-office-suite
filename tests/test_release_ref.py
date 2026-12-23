@@ -1,6 +1,6 @@
-"""tools/release/release_ref.py decides which commit publish-flatpak.yml may
-publish when it was asked to by name (#1690): a tag can name any commit, so a
-requested tag must hold only main's code, plus release metadata."""
+"""tools/release/release_ref.py decides which commit a workflow that was asked
+to by name may release (#1690): a tag can name any commit, so a requested tag
+must hold only main's code, plus release metadata for a suite release."""
 
 import os
 import subprocess
@@ -37,8 +37,8 @@ def repo(tmp_path):
     return tmp_path
 
 
-def run(repo, tag, main="main"):
-    return subprocess.run([sys.executable, TOOL, tag, "--main", main],
+def run(repo, tag, *options, main="main"):
+    return subprocess.run([sys.executable, TOOL, tag, "--main", main, *options],
                           cwd=repo, capture_output=True, text=True)
 
 
@@ -124,4 +124,39 @@ def test_anything_but_an_existing_v_tag_is_refused(repo, tag):
     git(repo, "branch", "v9.9.9")  # a branch is not a tag
     result = run(repo, tag)
     assert result.returncode != 0
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("prefix", ["lifafa-v", "mandelbrot-v"])
+def test_an_app_s_own_tag_is_accepted_on_main(repo, prefix):
+    git(repo, "tag", f"{prefix}1.2.3-tuna1")
+    result = run(repo, f"{prefix}1.2.3-tuna1", "--prefix", prefix)
+    assert result.returncode == 0, result.stderr
+    assert f"tag={prefix}1.2.3-tuna1\n" in result.stdout
+
+
+def test_a_tag_of_another_prefix_is_refused(repo):
+    git(repo, "tag", "v1.2.3")
+    git(repo, "tag", "lifafa-v1.2.3")
+    assert run(repo, "v1.2.3", "--prefix", "mandelbrot-v").returncode == 1
+    assert run(repo, "lifafa-v1.2.3", "--prefix", "mandelbrot-v").returncode == 1
+
+
+def test_only_a_suite_release_may_hold_an_unmerged_metadata_commit(repo):
+    release_commit(repo, "mandelbrot-v1.2.3")
+    result = run(repo, "mandelbrot-v1.2.3", "--prefix", "mandelbrot-v")
+    assert result.returncode == 1
+    assert "not on main" in result.stderr
+
+
+def test_a_tag_that_moved_off_the_expected_commit_is_refused(repo):
+    old = git(repo, "rev-parse", "main~1")
+    git(repo, "tag", "v1.2.3")
+    sha = git(repo, "rev-parse", "main")
+    assert run(repo, "v1.2.3", "--expect", sha).returncode == 0
+    # A request made by hand names no commit.
+    assert run(repo, "v1.2.3", "--expect", "").returncode == 0
+    result = run(repo, "v1.2.3", "--expect", old)
+    assert result.returncode == 1
+    assert old in result.stderr
     assert result.stdout == ""

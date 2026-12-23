@@ -6,8 +6,7 @@ name: Publish Flatpaks
 # in the retired tuna-os Flatpak remote (tunaos.org/flatpak). It used to call
 # tuna-os/.github's reusable publish-flatpak.yml once per app; that workflow
 # is made for one app per run, and three in one run mixed their images up
-# (see the `build` job). Mandelbrot, alone in its run, still uses it
-# (publish-mandelbrot.yml).
+# (see the `build` job).
 
 # Only a `repository_dispatch` with the tag in its payload starts it:
 # autorelease.yml sends one, and docs/RELEASE.md has the command for a tag
@@ -55,9 +54,10 @@ jobs:
         id: resolve
         env:
           REQUESTED: ${{ github.event.client_payload.tag }}
+          EXPECTED: ${{ github.event.client_payload.sha }}
         run: |
           set -euo pipefail
-          python3 tools/release/release_ref.py "$REQUESTED" --main "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+          python3 tools/release/release_ref.py "$REQUESTED" --main "$GITHUB_SHA" --expect "$EXPECTED" | tee -a "$GITHUB_OUTPUT"
 
   # A tag used to publish Flatpaks regardless of what the evidence workflows
   # said: release-revision.yml and the stress campaign ran *beside* this one,
@@ -252,21 +252,22 @@ jobs:
   # Flatpaks were published and every app was built.
   #
   # Publishing it with GITHUB_TOKEN raises no `release: published` event
-  # (GitHub starts no workflow from that token's events), so
-  # release-evidence.yml and overview-videos.yml, which wait for that event,
-  # never ran for a release made this way, and v2.1.62 and v2.1.63 went out
-  # without their evidence (#1209). The token may raise a workflow_dispatch,
-  # so this dispatches both on the tag.
+  # (GitHub starts no workflow from that token's events), so v2.1.62 and
+  # v2.1.63 went out without their evidence and videos (#1209). The token may
+  # raise a repository_dispatch, so this asks for both that way. It never
+  # starts a workflow *on* the tag: both write to the release, and a tag can
+  # be moved between any check here and GitHub resolving it. The request runs
+  # main's copy, which gets the tag and the checked commit as data and refuses
+  # a tag that names anything else (#1690).
   #
-  # The gates take hours, and a tag can be moved meanwhile, so each step first
+  # The gates take hours, and a tag can be moved meanwhile, so the upload first
   # checks that the tag still names the commit that was checked and built.
   release:
     needs: [tag, publish, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
-      actions: write   # dispatch the release's evidence and overview videos
+      contents: write   # the release, and the repository_dispatch requests
     env:
       TAG: ${{ needs.tag.outputs.tag }}
       SHA: ${{ needs.tag.outputs.sha }}
@@ -294,13 +295,12 @@ jobs:
             org.tunaos.*.flatpak *.tar.gz *.tar.gz.sha256
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' >> "$GITHUB_STEP_SUMMARY"
-      - name: Gather the release's evidence and overview videos
+      - name: Ask for the release's evidence and overview videos
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)" = "$SHA" ] ||
-            { echo "::error::$TAG moved after it was checked"; exit 1; }
-          gh workflow run release-evidence.yml -R "$GITHUB_REPOSITORY" --ref "$TAG" \
-            -f tag="$TAG" -f attach=true
-          gh workflow run overview-videos.yml -R "$GITHUB_REPOSITORY" --ref "$TAG"
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=release-evidence \
+            -f "client_payload[tag]=$TAG" -f "client_payload[sha]=$SHA"
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=overview-videos \
+            -f "client_payload[tag]=$TAG" -f "client_payload[sha]=$SHA"
