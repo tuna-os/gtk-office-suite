@@ -25,8 +25,9 @@ Matrix get a native desktop experience instead of a web app.
   no changelog on the Releases surface (see #73).
 * **Latest tag**: v14.1.1 (2026-07-24, OCI publish ran). No tag since,
   despite active development (commits through 08-14+).
-* **Differentiators**: native MatrixRTC calls (Element Call v0.22.0 interop
-  verified — see tests/e2e/CONFORMANCE.md), sliding sync (MSC4186) with
+* **Differentiators**: native MatrixRTC calls (Element Call v0.22.0
+  signalling interop verified, media not yet decryptable — see
+  tests/e2e/CONFORMANCE.md), sliding sync (MSC4186) with
   classic fallback, QR login (MSC4108), threads, polls, spaces hierarchy.
 * **CI health**: MatrixRTC e2e failing every nightly for 10 consecutive days
   (#66). The h2 RUSTSEC-2026-0258 advisory is closed — main is on h2 0.4.18
