@@ -61,9 +61,9 @@ an unchanged `main`):
    metainfo;
 3. it commits that on top of X, checks it with `--release-revision`, tags
    the commit `vN` and pushes only the tag. `main` is not pushed to;
-4. it creates the tag's GitHub release as a draft and dispatches
-   `publish-flatpak.yml` with `publish` on the tag, which runs the evidence
-   and soak gates before publishing anything, and `release-gate.yml`. The
+4. it creates the tag's GitHub release as a draft, asks `publish-flatpak.yml`
+   to publish the tag, which runs the evidence and soak gates before
+   publishing anything, and dispatches `release-gate.yml`. The
    soak is 20 consecutive runs of every journey, which takes about eight
    hours, and a hosted job is cut off at six, so `release-soak.yml` shards
    them (two attempts a job, in parallel) and runs the display matrix as a
@@ -90,9 +90,19 @@ starts. The evidence and soak gates still decide whether a tag publishes.
 A manual release follows the same steps: run the lanes at the commit, run
 `cut_release.py --version <v> --revision <sha>`, commit, tag and push the
 tag. A tag pushed with `GITHUB_TOKEN` starts no workflow, so the automatic
-run dispatches the publish itself. A manual `publish` dispatch must be
-started on the `v*` tag (a dispatch on a branch never publishes); it runs
-both gates and needs them to pass. A lane the rule watches that no
+run requests the publish itself. `publish-flatpak.yml` cannot be run by hand
+from a branch or a tag (#1690): re-run the tag's own run, or send the request
+the automatic run sends, which runs `main`'s copy of the workflow:
+
+```bash
+gh api repos/tuna-os/gtk-office-suite/dispatches \
+  -f event_type=publish-flatpaks -f 'client_payload[tag]=v<version>'
+```
+
+It is refused unless the tag's commit is on `main`, or is one commit on top
+of `main` that changes only release metadata
+(`tools/release/release_ref.py`). For a build that publishes nothing, run
+`release-gate.yml`. A lane the rule watches that no
 claim cites is also refused, so the check cannot pass by having nothing to
 check.
 

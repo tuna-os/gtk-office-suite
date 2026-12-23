@@ -61,26 +61,66 @@ class PublishFlatpakCredentials(unittest.TestCase):
     def test_build_job_holds_no_writes(self):
         self.assertEqual(writes(self.wf["jobs"]["build"].get("permissions")), set())
 
-    def test_only_a_run_that_can_publish_joins_the_release_queue(self):
-        """The `release` group keeps one waiting run, so a run that joins it
-        replaces a waiting release. A dispatch on a branch never publishes."""
-        group = self.wf["concurrency"]["group"]
-        expression = re.findall(r"\$\{\{(.*?)\}\}", group)[-1]
-        for old, new in (("&&", " and "), ("||", " or "), ("github.event_name", "event"),
-                         ("github.ref", "ref"), ("inputs.publish", "publish")):
-            expression = expression.replace(old, new)
-        for event, ref, publish, queue in (
-            ("push", "refs/tags/v1.2.3", None, "release"),
-            ("workflow_dispatch", "refs/tags/v1.2.3", True, "release"),
-            ("workflow_dispatch", "refs/tags/v1.2.3", False, "refs/tags/v1.2.3"),
-            ("workflow_dispatch", "refs/heads/main", True, "refs/heads/main"),
-            ("workflow_dispatch", "refs/heads/v1", True, "refs/heads/v1"),
-            ("workflow_dispatch", "refs/tags/lifafa-v1", True, "refs/tags/lifafa-v1"),
-        ):
-            with self.subTest(event=event, ref=ref, publish=publish):
-                names = {"startsWith": str.startswith, "event": event,
-                         "ref": ref, "publish": publish}
-                self.assertEqual(eval(expression.strip(), names), queue)
+    def test_nobody_can_run_it_from_a_branch_or_tag_of_their_choosing(self):
+        """`workflow_dispatch` runs the selected ref's copy of the workflow,
+        so no condition in it can be trusted. `repository_dispatch` always
+        runs the default branch's (#1690)."""
+        self.assertEqual(triggers(self.wf), {"push", "repository_dispatch"})
+        self.assertEqual(pushed_tags(self.wf), ["v*"])
+
+    def test_a_requested_tag_is_checked_before_anything_uses_it(self):
+        jobs = self.wf["jobs"]
+        tag = jobs["tag"]
+        self.assertEqual(writes(tag.get("permissions")), set())
+        # No `ref:`: the checker comes from the workflow's own commit.
+        self.assertNotIn("ref", tag["steps"][0]["with"])
+        self.assertIn("release_ref.py", yaml.safe_dump(tag["steps"]))
+        for name, job in jobs.items():
+            if name != "tag":
+                with self.subTest(job=name):
+                    self.assertIn("tag", job["needs"])
+                    # A condition could run the job past a refused tag.
+                    self.assertNotIn("if", job)
+        # The payload is read once, there; the rest take its checked outputs.
+        with open(PUBLISH, encoding="utf-8") as handle:
+            uses = [
+                line for line in handle
+                if "client_payload" in line and not line.startswith("run-name:")
+            ]
+        self.assertEqual(
+            [line.strip() for line in uses],
+            ["REQUESTED: ${{ github.event.client_payload.tag }}"],
+        )
+        # On a dispatch the ref is main, not the release.
+        text = yaml.safe_dump({n: j for n, j in jobs.items() if n != "tag"})
+        self.assertNotRegex(text, r"(?i)github[._]ref|github[._]sha")
+
+    def test_the_gates_and_the_build_take_the_checked_commit(self):
+        sha = "${{ needs.tag.outputs.sha }}"
+        jobs = self.wf["jobs"]
+        for gate in ("evidence", "soak"):
+            self.assertEqual(jobs[gate]["with"], {"revision": sha}, gate)
+        self.assertEqual(jobs["build"]["steps"][0]["with"]["ref"], sha)
+
+    def test_called_gates_check_out_the_revision_they_are_given(self):
+        for name in ("release-revision.yml", "release-soak.yml"):
+            wf = workflow(os.path.join(WORKFLOWS, name))
+            on = wf.get(True, wf.get("on"))
+            self.assertIn("revision", on["workflow_call"]["inputs"], name)
+            for jname, job in wf["jobs"].items():
+                for step in job["steps"]:
+                    if str(step.get("uses", "")).startswith("actions/checkout@"):
+                        with self.subTest(workflow=name, job=jname):
+                            self.assertEqual(
+                                step["with"].get("ref"),
+                                "${{ inputs.revision || github.sha }}",
+                            )
+
+    def test_jobs_that_write_run_nothing_from_the_release(self):
+        for name in ("publish", "release"):
+            for step in self.wf["jobs"][name]["steps"]:
+                if str(step.get("uses", "")).startswith("actions/checkout@"):
+                    self.assertNotIn("ref", step["with"], name)
 
     def test_publish_does_not_update_the_retired_tuna_os_index(self):
         """The tuna-os Flatpak remote (tunaos.org/flatpak) is retired: no
@@ -140,25 +180,15 @@ DISPATCH_WRITE_KNOWN = {
     ("autorelease.yml", "release"),
     ("feature-verification.yml", "publish"),
     ("gui-container.yml", "publish"),
+    ("lifafa-flatpak.yml", "publish"),
     ("lifafa-upstream-sync.yml", "sync"),
     ("overview-videos.yml", "record"),
+    ("publish-mandelbrot.yml", "github-release"),
+    ("publish-mandelbrot.yml", "publish"),
     ("release-evidence.yml", "publish"),
     ("render-parity.yml", "report-post"),
     ("render-parity.yml", "export-report-post"),
     ("render-real.yml", "publish"),
-}
-# The rest of that debt. These jobs also have an `if:` that admits only tags of
-# a prefix whose push starts the same workflow (`tag_pinned`), and must keep it.
-# Being tag-pinned does not pass the gate: a tag can name any commit, so this is
-# not the default-branch boundary #1690 asks for, and the split stays with #1677.
-# An entry records a job that predates the gate; it does not call the job safe.
-# This set may only shrink too.
-TAG_PINNED_KNOWN = {
-    ("lifafa-flatpak.yml", "publish"),
-    ("publish-flatpak.yml", "publish"),
-    ("publish-flatpak.yml", "release"),
-    ("publish-mandelbrot.yml", "github-release"),
-    ("publish-mandelbrot.yml", "publish"),
 }
 ISSUES_WRITE = WRITE_SCOPES | {"issues"}
 
@@ -295,28 +325,34 @@ class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
         cls.found = dispatch_write_jobs(cls.workflows)
 
     def test_no_new_write_job_in_a_dispatchable_workflow(self):
-        new = sorted(self.found - DISPATCH_WRITE_KNOWN - TAG_PINNED_KNOWN)
+        new = sorted(self.found - DISPATCH_WRITE_KNOWN)
         self.assertEqual(
             new, [],
             "these jobs hold a write scope in a workflow that can be run "
             "manually on any branch or tag; move the write steps into a "
             "default-branch workflow_run publisher that only downloads "
-            "artifacts (do not add them to a known list)",
+            "artifacts (do not add them to DISPATCH_WRITE_KNOWN)",
         )
 
     def test_known_list_has_no_stale_entries(self):
-        stale = sorted((DISPATCH_WRITE_KNOWN | TAG_PINNED_KNOWN) - self.found)
+        stale = sorted(DISPATCH_WRITE_KNOWN - self.found)
         self.assertEqual(
             stale, [],
             "these jobs no longer hold writes in a dispatchable workflow; "
-            "delete them from the known lists so the gate tightens",
+            "delete them from DISPATCH_WRITE_KNOWN so the gate tightens",
         )
 
-    def test_tag_pinned_jobs_stay_tag_pinned(self):
-        loose = sorted(TAG_PINNED_KNOWN - tag_pinned_jobs(self.workflows))
+    def test_app_publishers_stay_tag_pinned(self):
+        """Not an exemption: these are in DISPATCH_WRITE_KNOWN like any other.
+        Until they are split (#1677), an honest branch run must not publish."""
+        publishers = {
+            entry for entry in DISPATCH_WRITE_KNOWN
+            if entry[0] in ("lifafa-flatpak.yml", "publish-mandelbrot.yml")
+        }
+        loose = sorted(publishers - tag_pinned_jobs(self.workflows))
         self.assertEqual(
             loose, [],
-            "these jobs must run only on a v* tag of their app; a manual run "
+            "these jobs must run only on a tag of their app; a manual run "
             "on a branch can now reach their write steps",
         )
 

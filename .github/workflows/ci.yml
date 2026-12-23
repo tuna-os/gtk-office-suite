@@ -93,6 +93,7 @@ jobs:
           python3 -m pytest -q --junitxml=python-junit.xml \
             tests/test_release_gate.py \
             tests/test_release_soak.py \
+            tests/test_release_ref.py \
             tests/test_workflow_credentials.py \
             tests/test_workspace_test_lanes.py \
             tests/test_validate_parity.py \
@@ -213,6 +214,7 @@ jobs:
           python3 -m pytest --collect-only -q \
             tests/test_release_gate.py \
             tests/test_release_soak.py \
+            tests/test_release_ref.py \
             tests/test_workflow_credentials.py \
             tests/test_workspace_test_lanes.py \
             tests/test_validate_parity.py \

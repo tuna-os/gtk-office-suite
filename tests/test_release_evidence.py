@@ -100,8 +100,8 @@ def test_a_published_release_gathers_its_evidence():
     script = "\n".join(step.get("run", "") for step in release["steps"])
     dispatch = script[script.index("gh workflow run release-evidence.yml"):]
     dispatch = dispatch[: dispatch.index("\n", dispatch.index("attach"))]
-    assert '--ref "$GITHUB_REF_NAME"' in dispatch
-    assert '-f tag="$GITHUB_REF_NAME"' in dispatch
+    assert '--ref "$TAG"' in dispatch
+    assert '-f tag="$TAG"' in dispatch
     assert "-f attach=true" in dispatch
     # Only after the release is public: release-evidence attaches to it.
     assert script.index("--draft=false") < script.index("gh workflow run release-evidence.yml")
