@@ -1,0 +1,1 @@
+CI: the render-lab and export-lab report jobs score each fixture once instead of twice. `compare.py` and `export_compare.py` take `--propose PATH`, which writes the baseline a run would lock in while judging it against the committed baseline.

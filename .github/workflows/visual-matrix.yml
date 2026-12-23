@@ -41,6 +41,7 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: read
@@ -132,6 +133,7 @@ jobs:
     needs: matrix
     if: always() && github.workflow == 'Visual matrix'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Fail when the matrix did not match
         env:

@@ -1,0 +1,1 @@
+- Lifafa: right-click a PDF attached to a message you are writing and choose “Sign PDF…” to replace it with a copy signed by your gpgsm certificate, with a visible stamp on its last page. A PDF sent from Letters with “Send as PDF by Email…” can be signed the same way (#2537).

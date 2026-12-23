@@ -348,7 +348,12 @@ fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str,
         run_attributes(&attrs, runs, &font, auto);
     }
     layout.set_attributes(Some(&attrs));
-    layout.set_text(text);
+    // A cell that does not wrap shows one line, and single-paragraph mode
+    // draws each line break in it as a visible ↵. A trailing break, as in
+    // "Tables 2a & 2b\n" (#3232, dpas), shows nothing in Calc or Excel, so
+    // it is left out; the rich runs above still match the stored text.
+    let shown = if style.wrap { text } else { text.trim_end_matches(['\r', '\n']) };
+    layout.set_text(shown);
     layout.set_width(
         ((width - CELL_PAD_LEFT - CELL_PAD_RIGHT - style.indent as f64 * INDENT_PX).max(1.0) * pango::SCALE as f64) as i32,
     );
@@ -461,6 +466,12 @@ const CALC_STD_ROW_PX: f64 = 0.178 * 96.0;
 fn calc_optimal_row_px(size_pt: f64) -> f64 {
     ((1.18 * size_pt + 0.84) * 96.0 / 72.0).max(CALC_STD_ROW_PX)
 }
+
+/// Whether one line in a cell's own font size fits a row of `row_px` as
+/// Calc fits it (`calc_optimal_row_px`), so the row needn't grow for it.
+fn one_line_fits_row(font_size: Option<f64>, row_px: f64) -> bool {
+    font_size.is_some_and(|size| calc_optimal_row_px(size) <= row_px + 0.5)
+}
 /// What any other grown row adds (an xlsx row with no height of its own
 /// holding wrapped or resized text). Taking Calc's 2 here too turned
 /// july-2026-fiscal-risks' Tier A red in CI.
@@ -554,6 +565,10 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     // remediation's 10 pt Arial rows, under an 11 pt default style, are 17
     // px in Calc, and its empty rows keep their stored 12.75 pt.
     for r in 0..sheet.rows {
+        if sheet.refit_rows.contains(&r) {
+            sheet.row_heights[r] = refit_row_px(&cr, sheet, r);
+            continue;
+        }
         let fit = sheet.fit_rows.contains(&r);
         let grow = sheet.grow_rows.contains(&r);
         let sheet_default_row = grow;
@@ -587,6 +602,14 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             // are 20 px in Calc, where the grown row's padding made them 23
             // (tables/unheaded-bordered-musts, #1939).
             if !fit && layout.line_count() <= 1 && !style.font_size.is_some_and(|s| s > sheet.default_font_size) {
+                continue;
+            }
+            // Nor does one line in a larger font that Calc's optimal height
+            // still fits in the row as it is: 12 pt needs 20 px, so the 12 pt
+            // Arial rows of avian-influenza and exceptional-learning, under
+            // an 11 pt default and a 15.5 or 15 pt row, are 20 px in Calc,
+            // where growing them for the font made them 24.
+            if !fit && layout.line_count() <= 1 && one_line_fits_row(style.font_size, sheet.row_heights[r]) {
                 continue;
             }
             // A row at the sheet's own default grows by the grown row's
@@ -644,6 +667,46 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     // one (review on #2389).
     sheet.fit_rows.clear();
     sheet.grow_rows.clear();
+    sheet.refit_rows.clear();
+}
+
+/// The height Calc refits an xlsx row sized without `customHeight` to: one
+/// line of the largest font any of its cells is styled in, empty cells and
+/// unstyled ones (the sheet's default font) included, never under the
+/// height the row starts at (the sheet's default), grown for a wrapped
+/// cell's lines. LibreOffice 26.2 converting the real Tables corpus gives
+/// exactly that for 110 of 137 such rows (the rest mostly wrap), and keeps
+/// the sheet default for rows with no `ht` at all. dpas's contents rows
+/// store 15.5 pt, are styled in Arial 12 and come out 15.0 pt; they had
+/// stayed at the sheet's 14.5 pt default (#3232).
+fn refit_row_px(cr: &Context, sheet: &SheetModel, r: usize) -> f64 {
+    let largest = (0..sheet.cols)
+        .map(|c| sheet.styles[r][c].font_size.unwrap_or(sheet.default_font_size))
+        .fold(sheet.default_font_size, f64::max);
+    let mut need = calc_optimal_row_px(largest).max(sheet.row_heights[r]);
+    for c in 0..sheet.cols {
+        let style = &sheet.styles[r][c];
+        if !style.wrap || sheet.cell(r, c).is_empty() {
+            continue;
+        }
+        let width = match sheet.merge_covering(r, c) {
+            Some((mr, mc, 1, cs)) if mr == r && mc == c => (mc..mc + cs.max(1)).map(|col| sheet.col_width(col)).sum(),
+            Some(_) => continue,
+            None => sheet.col_width(c),
+        };
+        let text = sheet.formats[r][c].format(sheet.cell(r, c));
+        let layout = cell_layout(cr, sheet, r, c, &text, width, None);
+        let Some(face) = face_line_px(&layout) else { continue };
+        if calc_fit_needs_second_line(&layout, width) {
+            need = need.max(wrapped_row_need(2, face));
+        } else if layout.line_count() > 1 {
+            need = need.max(wrapped_row_need(layout.line_count(), face));
+        }
+    }
+    // Whole pixels, as Calc draws a row on screen: a fractional height
+    // left every row below a fraction off, and the sheet's last edge
+    // between two pixels (ukhsa's capture took in the border under it).
+    need.round()
 }
 
 /// Size each column that holds text to its widest cell, as Calc's CSV
@@ -694,13 +757,36 @@ pub fn follow_selection(ga: &crate::grid_area::GridArea, sheet: &SheetModel, h: 
     ga.set_geometry(sheet, (h.value(), v.value()));
 }
 
+/// The top-left cell to scroll a frozen sheet's saved view to. In the
+/// render lab's dump that is where Calc's printed page 1 starts instead:
+/// the print area's first cell, or no scroll at all without one
+/// (`restore_saved_view`).
+fn view_to_restore(
+    saved: Option<(usize, usize)>, dumping: bool, print_area: Option<(usize, usize, usize, usize)>,
+) -> Option<(usize, usize)> {
+    if !dumping {
+        return saved;
+    }
+    saved.and(print_area.map(|(top, left, _, _)| (top, left)))
+}
+
 /// Scroll to where the file's saved view left the active sheet
 /// (`SheetModel::view_top_left`), once, the first time it is shown.
+///
+/// The render lab's dump is scored against LibreOffice's printed page 1,
+/// which starts at the print area whatever view the file was saved with,
+/// and at the sheet's first row without one. So the dump scrolls to the
+/// print area's first cell, which the frozen fixture saves as its view too,
+/// and otherwise not at all: avian-influenza-in-wild-birds is saved
+/// scrolled to row 1058 with no print area, and its dump showed week 9
+/// against the page's week 1 (words 0.55).
 pub fn restore_saved_view(state: &Rc<RefCell<crate::window::AppState>>, h: &gtk4::Adjustment, v: &gtk4::Adjustment) {
     let (x, y) = {
         let st = state.borrow();
         let mut sheet = st.sheet_mut();
-        let Some((r, c)) = sheet.view_top_left.take() else { return };
+        let saved = sheet.view_top_left.take();
+        let dumping = suite_common::render_dump::active();
+        let Some((r, c)) = view_to_restore(saved, dumping, sheet.print_area) else { return };
         tables_core::sheet::scroll_to_top_left(r, c, &sheet)
     };
     use gtk4::prelude::AdjustmentExt;
@@ -718,6 +804,10 @@ pub fn draw_grid(
     suite_common::use_ui_font_rendering(cr);
     let st = state.borrow();
     let sheet = &st.sheets[st.active_sheet].borrow();
+    // A sheet that turns its headings off draws none and starts its cells
+    // at the widget's edge (#3304).
+    let (row_hw, col_hh) = (tables_core::sheet::row_header_width(sheet), tables_core::sheet::col_header_height(sheet));
+    let show_gridlines = sheet.show_gridlines.unwrap_or(show_gridlines);
     let is_dark = adw::StyleManager::default().is_dark();
     let hdr_bg = if is_dark { HEADER_BG_DARK } else { HEADER_BG };
     let hdr_text = if is_dark { HEADER_TEXT_DARK } else { HEADER_TEXT };
@@ -741,15 +831,15 @@ pub fn draw_grid(
 
     // Corner cell — same shade as the headers, not the canvas grey.
     cr.set_source_rgb(hdr_bg.0, hdr_bg.1, hdr_bg.2);
-    cr.rectangle(0.0, 0.0, ROW_HEADER_WIDTH, COL_HEADER_HEIGHT);
+    cr.rectangle(0.0, 0.0, row_hw, col_hh);
     cr.fill().unwrap();
 
     // Column headers
     cr.save().unwrap();
-    cr.rectangle(ROW_HEADER_WIDTH, 0.0, width - ROW_HEADER_WIDTH, COL_HEADER_HEIGHT);
+    cr.rectangle(row_hw, 0.0, width - row_hw, col_hh);
     cr.clip();
     cr.set_source_rgb(hdr_bg.0, hdr_bg.1, hdr_bg.2);
-    cr.rectangle(ROW_HEADER_WIDTH, 0.0, width, COL_HEADER_HEIGHT);
+    cr.rectangle(row_hw, 0.0, width, col_hh);
     cr.fill().unwrap();
     // Hidden columns (#113) collapse to zero width, which visible_cols
     // accounts for. Frozen columns' labels stay put; scrolled ones are
@@ -759,29 +849,29 @@ pub fn draw_grid(
     // column re-summed every column to its left, quadratic in the sheet.
     let vis_cols = tables_core::sheet::visible_cols(scroll_x, width, sheet);
     let vis_rows = tables_core::sheet::visible_rows(scroll_y, height, sheet);
-    for &(c, cx) in &vis_cols {
+    for &(c, cx) in vis_cols.iter().filter(|_| sheet.show_headings) {
         let cw = sheet.col_width(c);
         let frozen = c < sheet.frozen_cols;
         cr.save().unwrap();
         if !frozen {
-            cr.rectangle(left, 0.0, width - left, COL_HEADER_HEIGHT);
+            cr.rectangle(left, 0.0, width - left, col_hh);
             cr.clip();
         }
         let label = col_label(c);
         cr.set_source_rgb(hdr_text.0, hdr_text.1, hdr_text.2);
         let text_width = pango_text_width(cr, &label);
-        draw_pango_text(cr, &label, cx + (cw - text_width) / 2.0, COL_HEADER_HEIGHT / 2.0);
+        draw_pango_text(cr, &label, cx + (cw - text_width) / 2.0, col_hh / 2.0);
         // Sort indicator (#113: "visible criteria" — a small triangle
         // pointing the sort direction, standard spreadsheet convention).
         if let Some((sc, dir)) = sheet.sorted_col {
             if sc == c {
-                draw_sort_arrow(cr, cx + cw - 12.0, COL_HEADER_HEIGHT / 2.0, dir, hdr_text);
+                draw_sort_arrow(cr, cx + cw - 12.0, col_hh / 2.0, dir, hdr_text);
             }
         }
         cr.set_source_rgb(grid_line.0, grid_line.1, grid_line.2);
         cr.set_line_width(0.5);
         cr.move_to(cx + cw, 0.0);
-        cr.line_to(cx + cw, COL_HEADER_HEIGHT);
+        cr.line_to(cx + cw, col_hh);
         cr.stroke().unwrap();
         cr.restore().unwrap();
     }
@@ -789,23 +879,23 @@ pub fn draw_grid(
 
     // Row headers
     cr.save().unwrap();
-    cr.rectangle(0.0, COL_HEADER_HEIGHT, ROW_HEADER_WIDTH, height - COL_HEADER_HEIGHT);
+    cr.rectangle(0.0, col_hh, row_hw, height - col_hh);
     cr.clip();
     cr.set_source_rgb(hdr_bg.0, hdr_bg.1, hdr_bg.2);
-    cr.rectangle(0.0, COL_HEADER_HEIGHT, ROW_HEADER_WIDTH, height);
+    cr.rectangle(0.0, col_hh, row_hw, height);
     cr.fill().unwrap();
     // Hidden rows (#113 filtering) collapse to zero height; visible_rows
     // walks the rows once to place each one that shows.
-    for &(r, ry) in &vis_rows {
+    for &(r, ry) in vis_rows.iter().filter(|_| sheet.show_headings) {
         cr.save().unwrap();
         if r >= sheet.frozen_rows {
-            cr.rectangle(0.0, top, ROW_HEADER_WIDTH, height - top);
+            cr.rectangle(0.0, top, row_hw, height - top);
             cr.clip();
         }
         cr.set_source_rgb(hdr_text.0, hdr_text.1, hdr_text.2);
         let label = (r + 1).to_string();
         let text_width = pango_text_width(cr, &label);
-        draw_pango_text(cr, &label, ROW_HEADER_WIDTH - 6.0 - text_width, ry + sheet.row_height(r) / 2.0);
+        draw_pango_text(cr, &label, row_hw - 6.0 - text_width, ry + sheet.row_height(r) / 2.0);
         cr.restore().unwrap();
     }
     cr.restore().unwrap();
@@ -816,9 +906,9 @@ pub fn draw_grid(
     // through a frozen one. Without frozen panes the last three are empty.
     let panes = [
         (false, false, (left, top, width - left, height - top)),
-        (true, false, (left, COL_HEADER_HEIGHT, width - left, top - COL_HEADER_HEIGHT)),
-        (false, true, (ROW_HEADER_WIDTH, top, left - ROW_HEADER_WIDTH, height - top)),
-        (true, true, (ROW_HEADER_WIDTH, COL_HEADER_HEIGHT, left - ROW_HEADER_WIDTH, top - COL_HEADER_HEIGHT)),
+        (true, false, (left, col_hh, width - left, top - col_hh)),
+        (false, true, (row_hw, top, left - row_hw, height - top)),
+        (true, true, (row_hw, col_hh, left - row_hw, top - col_hh)),
     ];
     let span = |from: usize, n: usize, size: &dyn Fn(usize) -> f64| (from..from + n.max(1)).map(size).sum::<f64>();
     for (frozen_r, frozen_c, (px, py, pw, ph)) in panes {
@@ -958,7 +1048,7 @@ pub fn draw_grid(
         let y = tables_core::sheet::row_y(mr, scroll_y, sheet);
         let w = span(mc, cs, &|c| if sheet.is_col_hidden(c) { 0.0 } else { sheet.col_width(c) });
         let h = span(mr, rs, &|r| if sheet.is_row_hidden(r) { 0.0 } else { sheet.row_height(r) });
-        if x > width || y > height || x + w < ROW_HEADER_WIDTH || y + h < COL_HEADER_HEIGHT {
+        if x > width || y > height || x + w < row_hw || y + h < col_hh {
             continue;
         }
         draw_cell_text(cr, sheet, mr, mc, (x, y, w, h), cell_text);
@@ -969,7 +1059,7 @@ pub fn draw_grid(
         let x = tables_core::sheet::col_x(picture.anchor.1, scroll_x, sheet) + picture.offset_px.0;
         let y = tables_core::sheet::row_y(picture.anchor.0, scroll_y, sheet) + picture.offset_px.1;
         let (w, h) = (picture.width_px, picture.height_px);
-        if x > width || y > height || x + w < ROW_HEADER_WIDTH || y + h < COL_HEADER_HEIGHT {
+        if x > width || y > height || x + w < row_hw || y + h < col_hh {
             continue;
         }
         let Some(surface) = picture_surface(&picture.data) else {
@@ -995,7 +1085,7 @@ pub fn draw_grid(
         let x = tables_core::sheet::col_x(text_box.anchor.1, scroll_x, sheet) + text_box.offset_px.0;
         let y = tables_core::sheet::row_y(text_box.anchor.0, scroll_y, sheet) + text_box.offset_px.1;
         let (w, h) = (text_box.width_px, text_box.height_px);
-        if w < 1.0 || h < 1.0 || x > width || y > height || x + w < ROW_HEADER_WIDTH || y + h < COL_HEADER_HEIGHT {
+        if w < 1.0 || h < 1.0 || x > width || y > height || x + w < row_hw || y + h < col_hh {
             continue;
         }
         draw_text_box(cr, sheet, text_box, (x, y, w, h), cell_text);
@@ -1007,7 +1097,7 @@ pub fn draw_grid(
         let x = tables_core::sheet::col_x(chart.anchor.1, scroll_x, sheet);
         let y = tables_core::sheet::row_y(chart.anchor.0, scroll_y, sheet);
         let (w, h) = (chart.width_px.round() as i32, chart.height_px.round() as i32);
-        if w < 1 || h < 1 || x > width || y > height || x + chart.width_px < ROW_HEADER_WIDTH || y + chart.height_px < COL_HEADER_HEIGHT {
+        if w < 1 || h < 1 || x > width || y > height || x + chart.width_px < row_hw || y + chart.height_px < col_hh {
             continue;
         }
         // Every series, as the file names them: a chart of two series used to
@@ -1062,7 +1152,7 @@ pub fn draw_grid(
     let y0 = tables_core::sheet::row_y(sr0, scroll_y, sheet);
     let y1 = tables_core::sheet::row_y(sr1, scroll_y, sheet) + sheet.row_height(sr1);
     cr.save().unwrap();
-    cr.rectangle(ROW_HEADER_WIDTH, COL_HEADER_HEIGHT, width - ROW_HEADER_WIDTH, height - COL_HEADER_HEIGHT);
+    cr.rectangle(row_hw, col_hh, width - row_hw, height - col_hh);
     cr.clip();
     if show_selection {
         cr.set_source_rgb(accent.0, accent.1, accent.2);
@@ -1192,7 +1282,7 @@ pub fn render_page_png(
         let titles = tables_core::paginate::title_rows(&sheet, tile.row_start)
             .map(|(t0, t1)| (at(&rows, t0), at(&rows, t1 + 1) - at(&rows, t0)))
             .filter(|&(_, th)| th > 0.0);
-        (ROW_HEADER_WIDTH + (x1 - x0), y1 - y0, x0, y0, titles, tables_core::export::print_scale(&sheet))
+        (tables_core::sheet::row_header_width(&sheet) + (x1 - x0), y1 - y0, x0, y0, titles, tables_core::export::print_scale(&sheet))
     };
     // A printed page has no frozen panes: draw_grid would otherwise put
     // the frozen rows and columns at the top and left of every page.
@@ -1233,7 +1323,8 @@ fn draw_page_png(
 ) -> Result<(), String> {
     let PageDraw { w, body_h, scroll_x, scroll_y, titles, scale } = page;
     let title_h = titles.map_or(0.0, |(_, th)| th);
-    let h = COL_HEADER_HEIGHT + title_h + body_h;
+    let col_hh = tables_core::sheet::col_header_height(&state.borrow().sheet());
+    let h = col_hh + title_h + body_h;
     let (iw, ih) = ((w * scale).ceil() as i32, (h * scale).ceil() as i32);
     if iw <= 0 || ih <= 0 {
         return Err("empty page".to_string());
@@ -1248,15 +1339,15 @@ fn draw_page_png(
             // below them, each clipped to its band so neither draws its
             // edge into the other.
             cr.save().map_err(|e| e.to_string())?;
-            cr.rectangle(0.0, 0.0, w, COL_HEADER_HEIGHT + title_h);
+            cr.rectangle(0.0, 0.0, w, col_hh + title_h);
             cr.clip();
-            draw_grid(&cr, state, w, COL_HEADER_HEIGHT + title_h, scroll_x, title_y, false, &[], accent);
+            draw_grid(&cr, state, w, col_hh + title_h, scroll_x, title_y, false, &[], accent);
             cr.restore().map_err(|e| e.to_string())?;
             cr.save().map_err(|e| e.to_string())?;
-            cr.rectangle(0.0, COL_HEADER_HEIGHT + title_h, w, body_h);
+            cr.rectangle(0.0, col_hh + title_h, w, body_h);
             cr.clip();
             cr.translate(0.0, title_h);
-            draw_grid(&cr, state, w, COL_HEADER_HEIGHT + body_h, scroll_x, scroll_y, false, &[], accent);
+            draw_grid(&cr, state, w, col_hh + body_h, scroll_x, scroll_y, false, &[], accent);
             cr.restore().map_err(|e| e.to_string())?;
         }
     }
@@ -1267,6 +1358,20 @@ fn draw_page_png(
 
 #[cfg(test)]
 mod tests {
+    /// The app scrolls to the saved view (avian-influenza is saved at row
+    /// 1058). The render lab's dump starts where Calc's page 1 does: at the
+    /// print area (the frozen fixture's E20), or at the top without one.
+    #[test]
+    fn the_dump_starts_where_the_printed_page_does() {
+        let area = Some((19, 4, 38, 8));
+        assert_eq!(super::view_to_restore(Some((1057, 0)), false, None), Some((1057, 0)));
+        assert_eq!(super::view_to_restore(Some((1057, 0)), true, None), None);
+        assert_eq!(super::view_to_restore(Some((19, 4)), true, area), Some((19, 4)));
+        assert_eq!(super::view_to_restore(Some((1, 1)), true, area), Some((19, 4)));
+        assert_eq!(super::view_to_restore(None, true, area), None);
+        assert_eq!(super::view_to_restore(None, false, None), None);
+    }
+
     /// The grid measures a font's "0" as LibreOffice does, unhinted, in
     /// twips, so it scales with the size exactly: whatever face the font
     /// system draws "Sans" in, its "0" at 22 pt is twice its "0" at 11 pt,
@@ -1311,6 +1416,28 @@ mod tests {
             .filter_map(|a| a.downcast_ref::<pango::AttrColor>().map(|c| (a.start_index(), a.end_index(), c.color().red())))
             .collect();
         assert_eq!(colours, [(0, 6, 0), (11, 14, 65535)]);
+    }
+
+    /// An xlsx row refitted on open, as Calc does (#3232): one line of the
+    /// largest font any cell is styled in, an empty cell's included, in
+    /// whole pixels, never under the default it starts at.
+    #[test]
+    fn a_refit_row_takes_its_largest_styled_font() {
+        let mut sheet = SheetModel::new("S", 2, 2, 0);
+        sheet.default_font_size = 11.0;
+        sheet.data[0][0] = "x".into();
+        // An empty cell in Arial 12 sets the row: dpas's contents rows.
+        sheet.styles[0][1].font_size = Some(12.0);
+        // An 8 pt row stays at the 19 px default: air-safety's form rows.
+        sheet.styles[1][0].font_size = Some(8.0);
+        for r in 0..2 {
+            sheet.row_heights[r] = 19.0;
+            sheet.refit_rows.insert(r);
+        }
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], 20.0, "15.0 pt, Calc's height for Arial 12");
+        assert_eq!(sheet.row_heights[1], 19.0);
+        assert!(sheet.refit_rows.is_empty(), "fitted once");
     }
 
     /// An optimal-height row is fitted once, on open: a height set by hand
@@ -1377,6 +1504,27 @@ mod tests {
             assert!((h - want).abs() <= 0.1, "{face} {size} pt: {h} px, Calc {want}");
         }
         assert!((calc_optimal_row_px(36.0) - 57.75).abs() <= 0.1);
+    }
+
+    /// One line of 12 pt text needs the 20 px Calc gives it, so a 20 px row
+    /// keeps its height (avian-influenza's rows were 24); 14 pt still grows
+    /// it, as the titles of the wide-unheaded fixtures do in Calc.
+    #[test]
+    fn a_larger_font_that_still_fits_the_row_does_not_grow_it() {
+        assert!(one_line_fits_row(Some(12.0), 20.0));
+        assert!(!one_line_fits_row(Some(14.0), 20.0));
+        assert!(!one_line_fits_row(None, 20.0));
+        let mut sheet = SheetModel::new("S", 1, 2, 0);
+        sheet.data[0][0] = "Week 1 (2025)".into();
+        sheet.styles[0][0].font_size = Some(12.0);
+        sheet.data[0][1] = "Title".into();
+        sheet.grow_rows.insert(0);
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], tables_core::sheet::ROW_HEIGHT);
+        sheet.styles[0][1].font_size = Some(14.0);
+        sheet.grow_rows.insert(0);
+        fit_rows_to_content(&mut sheet);
+        assert!(sheet.row_heights[0] > tables_core::sheet::ROW_HEIGHT + 1.0, "{}", sheet.row_heights[0]);
     }
 
     /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a
@@ -1671,6 +1819,25 @@ mod tests {
         assert!(line_matches_calc(18.0, 11.0, -1.0));
         assert!(line_matches_calc(18.0, 11.0, 0.0));
         assert!(!line_matches_calc(16.9, 11.0, -1.0));
+    }
+
+    #[test]
+    fn a_trailing_line_break_in_an_unwrapped_cell_draws_nothing() {
+        suite_common::gtk_test::run(|| {
+            let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            suite_common::use_ui_font_rendering(&cr);
+            let mut sheet = SheetModel::new("S", 1, 1, 0);
+            *sheet.cell_mut(0, 0) = "Tables 2a & 2b\n".into();
+            let broken = cell_layout(&cr, &sheet, 0, 0, "Tables 2a & 2b\n", 400.0, None);
+            let plain = cell_layout(&cr, &sheet, 0, 0, "Tables 2a & 2b", 400.0, None);
+            assert_eq!(broken.text(), "Tables 2a & 2b");
+            assert_eq!(broken.pixel_size(), plain.pixel_size(), "no ↵ glyph after the text");
+            // A wrapped cell keeps its line break: it starts a second line.
+            sheet.styles[0][0].wrap = true;
+            let wrapped = cell_layout(&cr, &sheet, 0, 0, "Tables 2a & 2b\nmore", 400.0, None);
+            assert_eq!(wrapped.line_count(), 2);
+        });
     }
 
     #[test]

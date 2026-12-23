@@ -32,6 +32,26 @@ fn flag(namespace: &str, key: &str) -> Option<bool> {
     Some(settings.boolean(key))
 }
 
+/// Whether Tuna's dictation input method is among the user's input sources:
+/// every text field takes dictation then, Lifafa's included (#3040).
+pub(crate) fn dictation_input_enabled() -> bool {
+    const NAMESPACE: &str = "org.gnome.desktop.input-sources";
+    let portal = portal_setting(NAMESPACE, "sources");
+    if portal.is_some() || std::env::var_os("FLATPAK_ID").is_some() {
+        return portal.is_some_and(|v| has_tuna_dictation(&v));
+    }
+    use gtk::gio::prelude::SettingsExt;
+    host_settings(NAMESPACE).is_some_and(|s| has_tuna_dictation(&s.value("sources")))
+}
+
+/// Whether `sources`, GNOME's `a(ss)` of input source kinds and names, holds
+/// tuna-desktop's IBus dictation engine. Any other type holds nothing.
+fn has_tuna_dictation(sources: &gtk::glib::Variant) -> bool {
+    sources
+        .get::<Vec<(String, String)>>()
+        .is_some_and(|s| s.iter().any(|(k, n)| k == "ibus" && n == "tuna-dictation"))
+}
+
 /// Read on the main thread, as dates are drawn: hence the portal call with
 /// a timeout (#691).
 fn portal_setting(namespace: &str, key: &str) -> Option<gtk::glib::Variant> {
@@ -107,5 +127,21 @@ pub(crate) fn present_window(window: &impl gtk::prelude::IsA<gtk::Window>) {
     }
     if let Ok(toplevel) = surface.downcast::<gtk::gdk::Toplevel>() {
         toplevel.focus(gtk::gdk::CURRENT_TIME);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_tuna_dictation;
+    use gtk::glib::prelude::ToVariant;
+
+    #[test]
+    fn tuna_dictation_is_found_only_as_an_ibus_source() {
+        let has = |sources: &[(&str, &str)]| has_tuna_dictation(&sources.to_variant());
+        assert!(has(&[("xkb", "us"), ("ibus", "tuna-dictation")]));
+        assert!(!has(&[]));
+        assert!(!has(&[("xkb", "us")]));
+        assert!(!has(&[("xkb", "tuna-dictation")]));
+        assert!(!has_tuna_dictation(&"tuna-dictation".to_variant()));
     }
 }

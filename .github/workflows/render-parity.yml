@@ -137,11 +137,14 @@ jobs:
           tags: render-lab
           build-args: BASE=ghcr.io/${{ github.repository }}/gui-test:main
           cache-from: type=gha,scope=render-lab
+          # Only main saves caches: a pull request's are readable by nothing
+          # else, and they used up the repository's cache budget (#3208).
           # The GHA cache can hit its budget and become read-only; a failed cache export must not fail the build.
-          cache-to: type=gha,mode=max,scope=render-lab,ignore-error=true
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=render-lab,ignore-error=true' || '' }}
 
-      - name: Cache cargo
-        uses: actions/cache@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
         with:
           path: |
             ~/.cache/render-lab-cargo
@@ -156,6 +159,15 @@ jobs:
           CONTAINER_ENGINE: docker
           APP: ${{ matrix.app }}
         run: tools/render-lab/run.sh --app "$APP"
+
+      - name: Save cargo cache
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
+        with:
+          path: |
+            ~/.cache/render-lab-cargo
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Upload captures
         if: always()
@@ -310,11 +322,8 @@ jobs:
           docker run --rm -e APP_ARGS -v "$PWD:/workspace" -w /workspace render-lab bash -c '
             python3 tools/render-lab/fixtures.py render-lab-out/fixtures >/dev/null &&
             python3 tools/render-lab/edit_journeys.py render-lab-out/fixtures --manifest-only &&
-            cp tools/render-lab/baseline.json render-lab-out/baseline.proposed.json &&
             python3 tools/render-lab/compare.py render-lab-out/fixtures render-lab-out $APP_ARGS \
-              --baseline render-lab-out/baseline.proposed.json --update-baseline >/dev/null &&
-            python3 tools/render-lab/compare.py render-lab-out/fixtures render-lab-out $APP_ARGS \
-              --baseline tools/render-lab/baseline.json
+              --baseline tools/render-lab/baseline.json --propose render-lab-out/baseline.proposed.json
             status=$?
             # The pixel scoreboard, worst fixture first, whatever the ratchet said.
             python3 tools/render-lab/pixel_diff.py render-lab-out $APP_ARGS --overlay \
@@ -513,17 +522,17 @@ jobs:
           tags: render-lab
           build-args: BASE=ghcr.io/${{ github.repository }}/gui-test:main
           cache-from: type=gha,scope=render-lab
-          cache-to: type=gha,mode=max,scope=render-lab,ignore-error=true
 
-      - name: Cache cargo
-        uses: actions/cache@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
+      # The render lab builds the same binary with the same profile, so its
+      # cache serves here too and this job saves none of its own (#3208).
+      - name: Restore cargo cache
+        uses: actions/cache/restore@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
         with:
           path: |
             ~/.cache/render-lab-cargo
             target
-          key: render-lab-export-cargo-${{ matrix.app }}-${{ hashFiles('Cargo.lock') }}
+          key: render-lab-cargo-${{ matrix.app }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            render-lab-export-cargo-${{ matrix.app }}-
             render-lab-cargo-${{ matrix.app }}-
             render-lab-cargo-
 
@@ -656,11 +665,9 @@ jobs:
         run: |
           docker run --rm -e APP_ARGS -v "$PWD:/workspace" -w /workspace render-lab bash -c '
             python3 tools/render-lab/fixtures.py render-lab-out/fixtures >/dev/null &&
-            cp tools/render-lab/baseline-export.json render-lab-out/baseline-export.proposed.json &&
             python3 tools/render-lab/export_compare.py render-lab-out/fixtures render-lab-out $APP_ARGS \
-              --baseline render-lab-out/baseline-export.proposed.json --update-baseline >/dev/null &&
-            python3 tools/render-lab/export_compare.py render-lab-out/fixtures render-lab-out $APP_ARGS \
-              --baseline tools/render-lab/baseline-export.json'
+              --baseline tools/render-lab/baseline-export.json \
+              --propose render-lab-out/baseline-export.proposed.json'
 
       - name: Job summary
         if: always()
