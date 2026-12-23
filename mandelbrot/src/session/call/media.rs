@@ -59,6 +59,12 @@ pub(super) enum MediaEvent {
         /// The `LiveKit` identity of the participant.
         identity: String,
     },
+    /// The participants who speak changed.
+    SpeakersChanged {
+        /// The `LiveKit` identities of the participants who speak, loudest
+        /// first.
+        identities: Vec<String>,
+    },
     /// The media connection failed or ended.
     Ended {
         /// A human-readable reason, if the connection failed.
@@ -523,8 +529,23 @@ async fn handle_room_event(
                 })
                 .await;
         }
+        livekit::RoomEvent::ActiveSpeakersChanged { mut speakers } => {
+            // LiveKit sorts them the other way around.
+            speakers.sort_by(|a, b| b.audio_level().total_cmp(&a.audio_level()));
+            let identities = speakers
+                .iter()
+                .map(|speaker| speaker.identity().to_string())
+                .collect();
+            let _ = tx.send(MediaEvent::SpeakersChanged { identities }).await;
+        }
         livekit::RoomEvent::Disconnected { reason } => {
             debug!("Disconnected from LiveKit: {reason:?}");
+            // Nobody is heard until the connection is back.
+            let _ = tx
+                .send(MediaEvent::SpeakersChanged {
+                    identities: Vec::new(),
+                })
+                .await;
             return ControlFlow::Break(());
         }
         _ => {}

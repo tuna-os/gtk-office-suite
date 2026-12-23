@@ -27,6 +27,8 @@ live homeservers.
   [CONFORMANCE.md](../../mandelbrot/tests/e2e/CONFORMANCE.md).
 - **A pre-join screen**, a participant grid with speaking highlights, and a
   call bar that keeps the call going while you read the room.
+- **Small call window** with the active speaker, mute and leave, to keep a call
+  visible next to other apps. Closing it does not leave the call.
 - **Incoming-call notifications** with Accept and Decline.
 - **End-to-end encrypted** media, with keys rotated when someone leaves, and
   the camera reached through the camera portal.

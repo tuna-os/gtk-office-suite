@@ -938,6 +938,9 @@ fn apply_media_event(state: &CallState, event: media::MediaEvent) {
                 participant.set_video_paintable(None::<gtk::gdk::Paintable>);
             }
         }
+        media::MediaEvent::SpeakersChanged { identities } => {
+            state.set_speakers(&identities);
+        }
         media::MediaEvent::Ended { error } => {
             if error.is_some() && state.connection_state() != CallConnectionState::Disconnected {
                 state.set_connection_state(CallConnectionState::Failed);

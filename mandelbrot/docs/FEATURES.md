@@ -26,6 +26,8 @@ requirements, limitations, and troubleshooting, is [CALLING.md](CALLING.md).
 
 * **Call view**: participant grid with speaking highlights, your own preview in
   the corner, auto-hiding controls (mute, camera, audio output, hang up).
+  The call can move to a small window with the active speaker, mute and leave,
+  to stay visible next to other apps.
   Closing the view keeps the call running; a compact call bar above the room
   timeline returns you to it.
 

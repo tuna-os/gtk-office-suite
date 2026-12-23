@@ -216,9 +216,11 @@ mod imp {
                 // Quit
                 gio::ActionEntry::builder("quit")
                     .activate(|obj: &super::Application, _, _| {
+                        // The active window may be the small window of a call.
                         if let Some(window) = obj
-                            .active_window()
-                            .or_else(|| obj.windows().into_iter().next())
+                            .windows()
+                            .into_iter()
+                            .find_map(|window| window.downcast::<Window>().ok())
                         {
                             // This is needed to trigger the close request and save the window
                             // state.

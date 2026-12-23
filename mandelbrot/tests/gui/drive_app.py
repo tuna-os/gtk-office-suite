@@ -13,6 +13,9 @@ run shows what the window actually contained.
 Steps:
   login       homeserver page -> password login -> session setup
   join-call   press "Join Call" in the room header, then in the prescreen
+  small-window  move the call to its small window and back, then close that
+              window and return through the call bar
+  leave-call  press "Leave Call"
   wait-name   wait until an accessible with the given name is showing
   close-window  press the window's own Close button (a dialog's is skipped)
 """
@@ -312,6 +315,53 @@ def step_join_call(driver, args):
     log("in the call: 'Leave Call' is showing")
 
 
+def step_small_window(driver, args):
+    to_small = named("Move to Small Window", roles=BUTTON)
+    to_main = named("Back to Main Window", roles=BUTTON)
+
+    def wait_gone(label, predicate):
+        deadline = time.monotonic() + args.timeout
+        while driver.find_all(predicate):
+            if time.monotonic() > deadline:
+                driver.dump(f"still-{label}")
+                raise SystemExit(f"{label} is still showing after {args.timeout}s")
+            time.sleep(0.5)
+
+    def open_small_window():
+        driver.press(driver.wait_for("to-small", to_small, args.timeout), "Move to Small Window")
+        driver.wait_for("small-window", to_main, args.timeout)
+        wait_gone("call-dialog", to_small)
+
+    open_small_window()
+    log("the call is in the small window")
+    driver.press(driver.wait_for("to-main", to_main, args.timeout), "Back to Main Window")
+    driver.wait_for("call-dialog", to_small, args.timeout)
+    wait_gone("small-window", to_main)
+    log("the call is back in the main window")
+
+    open_small_window()
+    # The main window has a Close button too: press the one of the window that
+    # holds the way back.
+    close = None
+    for window in children(driver.app):
+        nodes = [node for node, _ in walk(window) if is_showing(node)]
+        if any(to_main(node) for node in nodes):
+            close = next((n for n in nodes if named("Close", roles=BUTTON)(n)), None)
+    if close is None:
+        driver.dump("missing-small-window-close")
+        raise SystemExit("the small window has no Close button")
+    driver.press(close, "Close (small window)")
+    wait_gone("small-window", to_main)
+    # The call goes on, and the call bar offers both ways out.
+    driver.wait_for("call-bar-leave", named("Leave Call", roles=BUTTON), args.timeout)
+    driver.press(
+        driver.wait_for("call-bar-return", named("Return to Call", roles=BUTTON), args.timeout),
+        "Return to Call",
+    )
+    driver.wait_for("call-dialog", to_small, args.timeout)
+    log("the call went on after closing the small window")
+
+
 def step_leave_call(driver, args):
     driver.press(
         driver.wait_for("leave-call", named("Leave Call", roles=BUTTON), args.timeout), "Leave Call"
@@ -385,6 +435,7 @@ def main():
         help="accessible names that mean the main view is up",
     )
     sub.add_parser("join-call")
+    sub.add_parser("small-window")
     sub.add_parser("leave-call")
     wait_name = sub.add_parser("wait-name")
     wait_name.add_argument("name")
@@ -399,6 +450,8 @@ def main():
         step_login(driver, args)
     elif args.step == "join-call":
         step_join_call(driver, args)
+    elif args.step == "small-window":
+        step_small_window(driver, args)
     elif args.step == "leave-call":
         step_leave_call(driver, args)
     elif args.step == "wait-name":

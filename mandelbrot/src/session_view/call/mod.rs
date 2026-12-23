@@ -4,11 +4,14 @@
 //! session's [`CallManager`](crate::session::CallManager) binds to the
 //! `mandelbrot-matrixrtc` engine and to the media connection.
 
+use std::cell::Cell;
+
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{glib, glib::clone};
 
 mod call_bar;
+mod compact_window;
 mod dialog;
 mod participant_tile;
 mod prescreen;
@@ -22,17 +25,27 @@ mod state {
 #[allow(unused_imports)]
 pub(crate) use self::{
     call_bar::CallBar,
+    compact_window::CallCompactWindow,
     dialog::CallDialog,
     participant_tile::CallParticipantTile,
     prescreen::CallPrescreen,
     state::{CallConnectionState, CallParticipant, CallState},
 };
-use crate::session::{Room, Session};
+use crate::{
+    Application, Window,
+    intent::SessionIntent,
+    prelude::*,
+    session::{Room, Session},
+    toast,
+    utils::matrix::{MatrixIdUri, MatrixRoomIdUri},
+};
 
 /// Present the call dialog for the given room.
 ///
 /// Joining from the prescreen starts the call via the session's
 /// [`CallManager`](crate::session::CallManager).
+///
+/// If the call is in a small window, it moves back from there.
 pub(crate) fn present_call_dialog(parent: &impl IsA<gtk::Widget>, session: &Session, room: &Room) {
     let call_manager = session.call_manager();
     let Some(state) = call_manager.get_or_create_call_state(room.room_id()) else {
@@ -48,7 +61,97 @@ pub(crate) fn present_call_dialog(parent: &impl IsA<gtk::Widget>, session: &Sess
             call_manager.join_call(&room_id);
         }
     ));
+    dialog.connect_compact_requested(clone!(
+        #[weak]
+        session,
+        #[weak]
+        room,
+        move |dialog| {
+            if let Some(state) = dialog.state() {
+                present_compact_window(&state, &session, &room);
+            }
+            dialog.close();
+        }
+    ));
     dialog.present(Some(parent));
+
+    // Only now, so that the call is never without a view.
+    if let Some(window) = CallCompactWindow::find(&state) {
+        window.destroy();
+    }
+}
+
+/// Present the ongoing call of the given room in a small window.
+fn present_compact_window(state: &CallState, session: &Session, room: &Room) {
+    if let Some(window) = CallCompactWindow::find(state) {
+        window.present();
+        return;
+    }
+
+    let window = CallCompactWindow::new(state);
+    // Not transient for the main window: it must stay visible when the main
+    // window is minimized, covered or closed.
+    window.set_application(Some(&Application::default()));
+
+    let session_id = session.session_id().to_owned();
+    let room_uri = MatrixIdUri::Room(MatrixRoomIdUri {
+        id: room.room_id().to_owned().into(),
+        via: vec![],
+    });
+
+    // This opens the call dialog, which takes the call over from the window.
+    let call_intent = SessionIntent::ShowRoomCall(room_uri.clone())
+        .to_variant_with_session_id(session_id.clone());
+    window.connect_return_requested(move |_| {
+        Application::default().activate_action(
+            SessionIntent::SHOW_ROOM_CALL_ACTION_NAME,
+            Some(&call_intent),
+        );
+    });
+
+    // The microphone may still be on, so make sure that the user sees that the
+    // call goes on: show its room, where the call bar is. The call bar does not
+    // show a call that failed, so go back to the call view then.
+    let room_intent = SessionIntent::ShowMatrixId(room_uri).to_variant_with_session_id(session_id);
+    window.connect_dismissed(move |window| {
+        if window
+            .state()
+            .is_some_and(|state| state.connection_state() == CallConnectionState::Failed)
+        {
+            window.emit_by_name::<()>("return-requested", &[]);
+            return;
+        }
+
+        let app = Application::default();
+        app.activate_action(
+            SessionIntent::SHOW_MATRIX_ID_ACTION_NAME,
+            Some(&room_intent),
+        );
+        if let Some(main_window) = app
+            .windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<Window>().ok())
+        {
+            toast!(main_window, gettext("You are still in the call"));
+        }
+    });
+
+    let logged_out_handler = Cell::new(Some(session.connect_logged_out(clone!(
+        #[weak]
+        window,
+        move |_| window.destroy()
+    ))));
+    window.connect_destroy(clone!(
+        #[weak]
+        session,
+        move |_| {
+            if let Some(handler) = logged_out_handler.take() {
+                session.disconnect(handler);
+            }
+        }
+    ));
+
+    window.present();
 }
 
 /// The delay after which the bars are hidden when there is no motion, in
@@ -118,8 +221,12 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for CallView {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("pip-requested").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    Signal::builder("pip-requested").build(),
+                    Signal::builder("compact-requested").build(),
+                ]
+            });
             &SIGNALS
         }
 
@@ -373,6 +480,12 @@ mod imp {
             self.obj().emit_by_name::<()>("pip-requested", &[]);
         }
 
+        /// Handle when the small window button was activated.
+        #[template_callback]
+        fn compact_clicked(&self) {
+            self.obj().emit_by_name::<()>("compact-requested", &[]);
+        }
+
         /// Handle when the hang-up button was activated.
         #[template_callback]
         fn hang_up_clicked(&self) {
@@ -410,6 +523,18 @@ impl CallView {
     pub fn connect_pip_requested<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {
         self.connect_closure(
             "pip-requested",
+            true,
+            glib::closure_local!(move |obj: Self| {
+                f(&obj);
+            }),
+        )
+    }
+
+    /// Connect to the signal emitted when the user wants to move the call to a
+    /// small window.
+    pub fn connect_compact_requested<F: Fn(&Self) + 'static>(&self, f: F) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "compact-requested",
             true,
             glib::closure_local!(move |obj: Self| {
                 f(&obj);
