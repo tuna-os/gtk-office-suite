@@ -71,7 +71,7 @@ fn a_powerpoint_line_break_is_a_break_inside_the_paragraph() {
     let out = dir.path().join("back.pptx");
     write_pptx(out.to_str().unwrap(), &d).unwrap();
     let xml = part(&out, "ppt/slides/slide1.xml");
-    assert_eq!(xml.matches("<a:br/>").count(), 3, "{xml}");
+    assert_eq!(xml.matches("<a:br/>").count() + xml.matches("<a:br>").count(), 3, "{xml}");
     assert!(!xml.contains(LINE_BREAK), "no raw separator in a:t");
     assert_eq!(text_of(&read_pptx(out.to_str().unwrap()).unwrap()), text_of(&d));
 }
@@ -164,12 +164,17 @@ fn a_break_that_opens_a_paragraph_keeps_its_own_size() {
 /// The runs of a text box holding `paras` (raw `a:p` markup), with their
 /// sizes in points; read from a pptx, and again after a save of it.
 fn sized_runs(paras: &str) -> Vec<(String, Option<f64>)> {
+    sized_runs_in("<a:lstStyle/>", paras)
+}
+
+/// `sized_runs` in a box with the list style `lst`.
+fn sized_runs_in(lst: &str, paras: &str) -> Vec<(String, Option<f64>)> {
     let dir = tempfile::tempdir().unwrap();
     let ours = dir.path().join("ours.pptx");
     write_pptx(ours.to_str().unwrap(), &Deck::new()).unwrap();
     let slide = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="7" name="Text 1"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="549328" y="2534443"/><a:ext cx="9259690" cy="1789113"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>{paras}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="7" name="Text 1"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="549328" y="2534443"/><a:ext cx="9259690" cy="1789113"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/>{lst}{paras}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#
     );
     let path = replace(&ours, "ppt/slides/slide1.xml", &slide);
     let sizes = |d: &Deck| -> Vec<(String, Option<f64>)> {
@@ -221,4 +226,100 @@ fn a_break_that_ends_a_paragraph_is_sized_by_the_end_mark() {
     assert_eq!(last(&format!(r#"<a:br/>{end}"#)), Some(14.0));
     assert_eq!(last(r#"<a:br><a:rPr sz="1000"/></a:br>"#), Some(10.0), "no end mark: the break's own");
     assert_eq!(last(r#"<a:br><a:rPr sz="2000"/></a:br><a:endParaRPr lang="en-CA"/>"#), Some(20.0));
+}
+
+/// The sizes of the breaks, one each in order, between a 20 pt "T" and a
+/// 20 pt "S" in a box whose list style is 18 pt; kept by a save.
+fn break_sizes(between: &str) -> Vec<f64> {
+    let run = |t: &str| format!(r#"<a:r><a:rPr sz="2000"/><a:t>{t}</a:t></a:r>"#);
+    let lst = r#"<a:lstStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></a:lstStyle>"#;
+    let runs = sized_runs_in(lst, &format!("<a:p>{}{between}{}</a:p>", run("T"), run("S")));
+    runs.iter().flat_map(|(t, size)| t.matches(LINE_BREAK).map(|_| size.unwrap())).collect()
+}
+
+fn br(sz: u32) -> String {
+    format!(r#"<a:br><a:rPr lang="en-US" sz="{sz}"/></a:br>"#)
+}
+
+/// A break alone in its paragraph, with the paragraph's inherited size
+/// another: read at the break's own size, or at the end mark's where that
+/// states one, and saved so. The save used to add an end mark of the
+/// inherited 18 pt, which overrides the break: LibreOffice drew the 40 pt
+/// break's 120 pt gap 67.2 pt tall after it (#1399).
+#[test]
+fn a_break_alone_in_its_paragraph_keeps_its_size() {
+    let alone = |inner: &str| break_sizes(&format!("</a:p><a:p>{inner}</a:p><a:p>"));
+    let end = r#"<a:endParaRPr sz="1200"/>"#;
+    assert_eq!(alone(&br(4000)), [40.0]);
+    assert_eq!(alone(&br(2000)), [20.0], "the size of the text either side is still stated");
+    assert_eq!(alone("<a:br/>"), [18.0], "no size: the inherited one");
+    assert_eq!(alone(&(br(4000) + r#"<a:endParaRPr lang="en-US"/>"#)), [40.0]);
+    assert_eq!(alone(&(br(4000) + end)), [12.0]);
+    assert_eq!(alone(&(br(4000) + &br(4000) + end)), [40.0, 12.0], "the end mark sizes the last break alone");
+    assert_eq!(alone(&(br(4000) + "<a:br/>")), [40.0, 18.0]);
+}
+
+/// A break that states no size takes its paragraph's inherited size, never
+/// that of the break or the text before it: LibreOffice draws 93.6 pt from
+/// T to S over breaks of 20 pt, 40 pt and none in an 18 pt box (48 + 21.6 +
+/// 24), and 55.2 pt with 8 pt for the 40 (#1399).
+#[test]
+fn an_unsized_break_takes_the_inherited_size() {
+    let bare = r#"<a:br><a:rPr lang="en-US"/></a:br>"#;
+    // The first break ends T's line, so its size shows nowhere and it
+    // stays on T's run.
+    assert_eq!(break_sizes(&(br(2000) + &br(4000) + "<a:br/>")), [20.0, 40.0, 18.0]);
+    assert_eq!(break_sizes(&(br(2000) + &br(800) + bare)), [20.0, 8.0, 18.0]);
+    assert_eq!(break_sizes(&(br(2000) + &br(4000) + "<a:br/>" + &br(4000))), [20.0, 40.0, 18.0, 40.0]);
+    assert_eq!(break_sizes(&(br(2000) + "<a:br/>")), [20.0, 18.0]);
+    assert_eq!(break_sizes("<a:br/><a:br/>"), [20.0, 18.0]);
+    assert_eq!(break_sizes("<a:br/></a:p><a:p>"), [18.0], "one that ends the paragraph");
+    assert_eq!(break_sizes("</a:p><a:p><a:br/>"), [18.0], "one that opens it");
+}
+
+/// Breaks typed into one run have that run's size, and the save says so
+/// where it shows: left out, LibreOffice draws the empty line at the
+/// inherited size.
+#[test]
+fn a_typed_empty_line_is_saved_at_its_texts_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("typed.pptx");
+    let mut d = deck();
+    let text = format!("One{LINE_BREAK}{LINE_BREAK}Two{LINE_BREAK}");
+    let SlideObject::TextBox { text: t, runs, .. } = &mut d.slides[0].objects[0] else { unreachable!() };
+    *runs = vec![Run { text: text.clone(), style: RunStyle { font_size_hp: Some(60), ..Default::default() } }];
+    *t = text;
+    write_pptx(path.to_str().unwrap(), &d).unwrap();
+    let xml = part(&path, "ppt/slides/slide1.xml");
+    let sized = r#"<a:br><a:rPr lang="en-US" sz="3000"/></a:br>"#;
+    assert!(xml.contains(&format!("<a:br/>{sized}<a:r>")), "{xml}");
+    assert!(xml.contains(&format!(r#"{sized}<a:endParaRPr lang="en-US" sz="3000"/></a:p>"#)), "{xml}");
+}
+
+/// A table cell's breaks are sized by the same rule, so a save cannot
+/// write the text's size on an unsized one.
+#[test]
+fn a_table_cells_breaks_keep_their_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let ours = dir.path().join("ours.pptx");
+    write_pptx(ours.to_str().unwrap(), &Deck::new()).unwrap();
+    let t = r#"<a:r><a:rPr sz="1200"/><a:t>T</a:t></a:r>"#;
+    let cell = format!(r#"<a:p>{t}<a:br/>{}<a:br/>{t}</a:p><a:p>{}<a:endParaRPr sz="600"/></a:p>"#, br(800), br(4000));
+    let slide = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Table"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="914400" y="914400"/><a:ext cx="3657600" cy="914400"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w="3657600"/></a:tblGrid><a:tr h="914400"><a:tc><a:txBody><a:bodyPr/><a:lstStyle/>{cell}</a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"#
+    );
+    let path = replace(&ours, "ppt/slides/slide1.xml", &slide);
+    let sizes = |path: &std::path::Path| -> Vec<(String, f64)> {
+        let d = read_pptx(path.to_str().unwrap()).unwrap();
+        let SlideObject::Table { table, .. } = &d.slides[0].objects[0] else { panic!("{:?}", d.slides[0].objects) };
+        // A size left out is DrawingML's 18 pt.
+        table.rows[0][0].runs.iter().filter(|r| r.text != "\n").map(|r| (r.text.clone(), r.style.size_pt().unwrap_or(18.0))).collect()
+    };
+    let lb = LINE_BREAK.to_string();
+    let want = [(format!("T{lb}"), 12.0), (lb.clone(), 8.0), (lb.clone(), 18.0), ("T".into(), 12.0), (lb, 6.0)];
+    assert_eq!(sizes(&path), want);
+    let out = dir.path().join("back.pptx");
+    write_pptx(out.to_str().unwrap(), &read_pptx(path.to_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(sizes(&out), want, "after a save");
 }

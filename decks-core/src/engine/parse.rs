@@ -82,12 +82,9 @@ struct PendingShape {
     /// only when more text actually arrives, so trailing empty paragraphs
     /// cannot leave dangling breaks.
     pending_breaks: usize,
-    /// Inside an `a:br` element: its `a:rPr` is the break's own look.
-    in_br: bool,
-    /// The look a run of breaks alone gives itself (`a:br`'s own `a:rPr`,
-    /// or the end mark's after it), by the run's index: Impress sizes the
-    /// empty line by it.
-    break_looks: Vec<(usize, RunStyle)>,
+    /// Where each `a:br` seen so far stands: its run's index, and its byte
+    /// offset in that run's text.
+    breaks: Vec<(usize, usize)>,
     cur_style: RunStyle,
     x: Option<f64>,
     y: Option<f64>,
@@ -127,33 +124,7 @@ impl PendingShape {
         } else {
             self.push_run(super::LINE_BREAK.to_string());
         }
-    }
-
-    /// Size the paragraph's last break, the text's last character, as
-    /// `own` states: the break's own `a:rPr`, or the `a:endParaRPr` after
-    /// it, which Impress lays over a break that ends the paragraph and the
-    /// empty line it opens. The break becomes a run of its own;
-    /// `join_breaks` puts it back where its size shows nowhere.
-    fn size_last_break(&mut self, own: RunStyle) {
-        if self.pending_breaks > 0 || own.font_size_hp.is_none() {
-            return;
-        }
-        let Some(k) = self.runs.len().checked_sub(1) else { return };
-        let last = &mut self.runs[k];
-        if !last.text.ends_with(super::LINE_BREAK) {
-            return;
-        }
-        if breaks_only(&last.text) && last.text.matches(super::LINE_BREAK).count() == 1 {
-            self.break_looks.retain(|(i, _)| *i != k);
-            self.break_looks.push((k, own));
-            return;
-        }
-        last.text.pop();
-        let style = RunStyle { font_size_hp: own.font_size_hp, font_size_cpt: own.font_size_cpt, ..last.style.clone() };
-        self.runs.push(Run { text: super::LINE_BREAK.to_string(), style });
-        self.run_refs.push(self.run_refs.get(k).copied().flatten());
-        self.run_scheme_mod.push(self.run_scheme_mod.get(k).copied().unwrap_or(false));
-        self.break_looks.push((k + 1, own));
+        self.breaks.extend(super::text_xml::last_break(&self.runs));
     }
 
     /// Blank paragraphs closing the text body, kept as lines. A top-anchored
@@ -207,8 +178,12 @@ impl PendingShape {
     fn resolve(&self, st: Option<&super::text_xml::SpText>) -> (Vec<Run>, super::text_body::TextBody) {
         let Some(st) = st else { return (self.runs.clone(), Default::default()) };
         let resolved: Vec<Option<RunStyle>> = self.run_refs.iter().map(|i| i.and_then(|i| st.runs.get(i)).map(|p| p.style())).collect();
-        let runs = self.runs.iter().zip(&resolved).enumerate().map(|(k, (r, own))| {
-            let mut run = match own {
+        let runs = self
+            .runs
+            .iter()
+            .zip(&resolved)
+            .enumerate()
+            .map(|(k, (r, own))| match own {
                 // The resolved look, with the run's own link: a link is
                 // never inherited, so the resolver does not carry it.
                 // A link also keeps the colour the slide walker settled on
@@ -230,55 +205,16 @@ impl PendingShape {
                 // title and the title's exact pitch was measured against
                 // it, spacing every line two and a half times too far
                 // apart (ccrm-dgpod's cover, shrunk to 75% where Impress
-                // draws 90%).
-                None if breaks_only(&r.text) => match resolved[k + 1..].iter().flatten().next().or_else(|| resolved[..k].iter().rev().flatten().next()) {
+                // draws 90%). `size_breaks` then sizes it as the file does.
+                None if r.text.chars().all(|c| c == super::LINE_BREAK || c == '\n') => match resolved[k + 1..].iter().flatten().next().or_else(|| resolved[..k].iter().rev().flatten().next()) {
                     Some(style) => Run { text: r.text.clone(), style: style.clone() },
                     None => r.clone(),
                 },
                 None => r.clone(),
-            };
-            // A break that sizes itself keeps its size: the HR deck's cover
-            // title opens on a 40pt break over 54pt text, and Impress draws
-            // that empty line 40pt tall (ours stood 15pt taller, pushing the
-            // title down).
-            if let Some((_, own)) = self.break_looks.iter().find(|(i, _)| *i == k) {
-                run.style.font_size_hp = own.font_size_hp;
-                run.style.font_size_cpt = own.font_size_cpt;
-            }
-            run
-        });
-        let runs = join_breaks(runs.collect());
-        (runs, st.body_for(&self.line_paras))
+            })
+            .collect();
+        (super::text_xml::size_breaks(runs, &self.breaks, &st.breaks), st.body_for(&self.line_paras))
     }
-}
-
-
-/// Whether `text` is line and paragraph breaks alone.
-fn breaks_only(text: &str) -> bool {
-    text.chars().all(|c| c == super::LINE_BREAK || c == '\n')
-}
-
-/// Each break set apart by `size_last_break` put back on the run before it
-/// where its size changes nothing: it is that run's own size, or the line
-/// it ends has text and its paragraph goes on. A break sizes an empty line
-/// it ends, and the one it opens at its paragraph's end (measured in
-/// LibreOffice 24.2: an 11 pt break after a 53 pt line's own break stands
-/// 11 pt tall, and a 53 pt one after 11 pt text adds nothing, #1399).
-fn join_breaks(runs: Vec<Run>) -> Vec<Run> {
-    let mut out: Vec<Run> = Vec::with_capacity(runs.len());
-    let count = runs.len();
-    for (k, r) in runs.into_iter().enumerate() {
-        if let Some(prev) = out.last_mut().filter(|p| !p.text.ends_with('\n')) {
-            let ends_paragraph = k + 1 == count || r.text.contains('\n');
-            let shows = ends_paragraph || prev.text.ends_with(super::LINE_BREAK);
-            if r.text.starts_with(super::LINE_BREAK) && breaks_only(&r.text) && (!shows || r.style.size_pt() == prev.style.size_pt()) {
-                prev.text.push_str(&r.text);
-                continue;
-            }
-        }
-        out.push(r);
-    }
-    out
 }
 
 /// Remember a run's own `a:schemeClr` (modifiers ignored) so a link that
@@ -583,7 +519,6 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                             "a:br" => {
                                 if let Some(shape) = current_shape.as_mut() {
                                     shape.line_break();
-                                    shape.in_br = true;
                                 }
                             }
                             "a:blipFill" if in_bg && current_shape.is_none() && current_picture.is_none() => in_bg_blip = true,
@@ -603,8 +538,7 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     has_tx_body: false,
                                     runs: Vec::new(),
                                     pending_breaks: 0,
-                                    in_br: false,
-                                    break_looks: Vec::new(),
+                                    breaks: Vec::new(),
                                     cur_style: RunStyle::default(),
                                     x: None,
                                     y: None,
@@ -750,17 +684,8 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     shape.cur_style = parse_run_style(e);
                                     shape.cur_scheme_mod = false;
                                     shape.cur_link_hued = false;
-                                    if shape.in_br {
-                                        shape.size_last_break(shape.cur_style.clone());
-                                    }
                                 }
                                 in_rpr = true;
-                            }
-                            // The end mark sizes a break it follows.
-                            "a:endParaRPr" => {
-                                if let Some(shape) = current_shape.as_mut() {
-                                    shape.size_last_break(parse_run_style(e));
-                                }
                             }
                             "a:schemeClr" if in_rpr => {
                                 if let Some(shape) = current_shape.as_mut() {
@@ -813,15 +738,6 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     shape.cur_style = parse_run_style(e);
                                     shape.cur_scheme_mod = false;
                                     shape.cur_link_hued = false;
-                                    if shape.in_br {
-                                        shape.size_last_break(shape.cur_style.clone());
-                                    }
-                                }
-                            }
-                            // The end mark sizes a break it follows.
-                            "a:endParaRPr" => {
-                                if let Some(shape) = current_shape.as_mut() {
-                                    shape.size_last_break(parse_run_style(e));
                                 }
                             }
                             "a:schemeClr" if in_rpr => {
@@ -971,11 +887,6 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                         }
                         if name.as_ref() == "a:rPr" {
                             in_rpr = false;
-                        }
-                        if name.as_ref() == "a:br" {
-                            if let Some(shape) = current_shape.as_mut() {
-                                shape.in_br = false;
-                            }
                         }
                         if name.as_ref() == "p:cxnSp" {
                             // A connector: a line (or bent line) between

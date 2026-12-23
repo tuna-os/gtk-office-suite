@@ -91,6 +91,8 @@ pub(super) fn master_shapes(
         prst: Option<String>,
         has_ph: bool,
         runs: Vec<Run>,
+        /// Where each `a:br` stands (`size_breaks`).
+        breaks: Vec<(usize, usize)>,
         pending_breaks: usize,
         cur_style: RunStyle,
         /// Which `p:sp` of the part this is, in document order: its index
@@ -183,6 +185,7 @@ pub(super) fn master_shapes(
                         } else {
                             p.push_run(super::LINE_BREAK.to_string());
                         }
+                        p.breaks.extend(crate::engine::text_xml::last_break(&p.runs));
                     }
                 }
                 "p:sp" => {
@@ -194,6 +197,7 @@ pub(super) fn master_shapes(
                         prst: None,
                         has_ph: false,
                         runs: Vec::new(),
+                        breaks: Vec::new(),
                         pending_breaks: 0,
                         cur_style: RunStyle::default(),
                         sp_index: sp_count,
@@ -219,6 +223,7 @@ pub(super) fn master_shapes(
                         prst: None,
                         has_ph: false,
                         runs: Vec::new(),
+                        breaks: Vec::new(),
                         pending_breaks: 0,
                         cur_style: RunStyle::default(),
                         sp_index: cxn_count,
@@ -241,6 +246,7 @@ pub(super) fn master_shapes(
                         prst: None,
                         has_ph: false,
                         runs: Vec::new(),
+                        breaks: Vec::new(),
                         pending_breaks: 0,
                         cur_style: RunStyle::default(),
                         sp_index: usize::MAX,
@@ -409,7 +415,9 @@ pub(super) fn master_shapes(
                             if has_text {
                                 // One line of the text per `a:p`, in order.
                                 let lines: Vec<usize> = (0..text.split('\n').count()).collect();
-                                let body = texts.get(p.sp_index).map(|t| t.body_for(&lines)).unwrap_or_default();
+                                let resolved = texts.get(p.sp_index);
+                                let body = resolved.map(|t| t.body_for(&lines)).unwrap_or_default();
+                                let runs = crate::engine::text_xml::size_breaks(p.runs, &p.breaks, resolved.map_or(&[], |t| &t.breaks));
                                 // Sizes onto the model's slide, as a slide's
                                 // text box takes them: a 13.33-inch deck's
                                 // master slide number at 16 pt was drawn a
@@ -422,7 +430,7 @@ pub(super) fn master_shapes(
                                     w: p.w,
                                     h: p.h,
                                     rotation: p.rotation,
-                                    runs: scale.text_runs(&p.runs),
+                                    runs: scale.text_runs(&runs),
                                     body: scale.text_body(body),
                                 });
                             } else {

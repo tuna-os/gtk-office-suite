@@ -19,6 +19,9 @@ use super::text_body::{Anchor, Bullet, Insets, MarkerSize, ParaAlign, ParaStyle,
 /// which keep no links) is written unlinked.
 type LinkRels = std::collections::HashMap<String, String>;
 
+/// The size of text that states none, in half points: DrawingML's 18 pt.
+const DEFAULT_SIZE_HP: f64 = 36.0;
+
 /// Where a shape sits and how far it is turned — the bounding box in points
 /// plus a rotation in degrees.
 ///
@@ -333,23 +336,29 @@ fn write_paragraphs<W: std::io::Write>(
     // precisely why it needed fixing rather than measuring once and
     // trusting.
     let mut para = 0usize;
-    // Whether the open paragraph has a run: an empty one writes its end
-    // mark's size, which is how tall PowerPoint sets it.
-    let mut wrote = false;
+    // The size, in half points, the open paragraph's end mark states, which
+    // is how tall PowerPoint sets an empty line it ends: an empty
+    // paragraph's own, or the break's that opened its last line.
+    let end_mark = |para: usize| body.para(para).end_run.and_then(|r| r.size_pt()).map(|pt| pt * 2.0);
+    let mut end = end_mark(0);
+    let all: String = effective.iter().map(|r| r.text.as_str()).collect();
+    // How much of `all` is written.
+    let mut at = 0usize;
     writer.write_event(Event::Start(BytesStart::new("a:p")))?;
     write_para_pr(writer, &body.para(0), body.placeholder.is_some())?;
-    for (at, run, piece, starts_paragraph) in effective.iter().enumerate().flat_map(|(at, run)| {
+    for (run, piece, starts_paragraph) in effective.iter().flat_map(|run| {
         let mut parts = run.text.split('\n').enumerate().peekable();
         std::iter::from_fn(move || {
-            parts.next().map(|(i, piece)| (at, run, piece.to_string(), i > 0))
+            parts.next().map(|(i, piece)| (run, piece.to_string(), i > 0))
         })
     }) {
         if starts_paragraph {
-            write_end_para(writer, &body.para(para), wrote)?;
-            wrote = false;
+            write_end_para(writer, end)?;
+            at += 1;
             writer.write_event(Event::End(BytesEnd::new("a:p")))?;
             writer.write_event(Event::Start(BytesStart::new("a:p")))?;
             para += 1;
+            end = end_mark(para);
             write_para_pr(writer, &body.para(para), body.placeholder.is_some())?;
         }
         if piece.is_empty() {
@@ -357,52 +366,50 @@ fn write_paragraphs<W: std::io::Write>(
         }
         // A line break inside the paragraph (`LINE_BREAK`) is an `a:br`
         // between runs of the same look, not a character in `a:t`.
-        let break_size = break_size(effective, at);
         for (k, line) in piece.split(crate::engine::LINE_BREAK).enumerate() {
             if k > 0 {
-                write_break(writer, break_size)?;
+                // One whose size shows states it: left out, the break
+                // takes the paragraph's inherited size, not its run's.
+                let shows = crate::engine::model::break_shows(&all, at);
+                at += crate::engine::LINE_BREAK.len_utf8();
+                let closes = matches!(all[at..].chars().next(), None | Some('\n'));
+                let size = run.style.size_pt().map(|pt| pt * 2.0).or(end.filter(|_| closes)).unwrap_or(DEFAULT_SIZE_HP);
+                write_break(writer, shows.then_some(size))?;
+                end = closes.then_some(size);
             }
             if !line.is_empty() {
                 write_run(writer, &run.style, line, links)?;
-                wrote = true;
+                at += line.len();
+                end = None;
             }
         }
     }
-    write_end_para(writer, &body.para(para), wrote)?;
+    write_end_para(writer, end)?;
     writer.write_event(Event::End(BytesEnd::new("a:p")))?;
     Ok(())
 }
 
-/// The size, in half points, a run of breaks alone (`runs[at]`) states:
-/// where it differs from a run beside it, whose size an unsized `a:br` is
-/// read at.
-fn break_size(runs: &[Run], at: usize) -> Option<f64> {
-    let run = &runs[at];
-    let size = run.style.size_pt()?;
-    let alone = run.text.chars().all(|c| c == crate::engine::LINE_BREAK || c == '\n');
-    let mut beside = [at.checked_sub(1), Some(at + 1)].into_iter().flatten().filter_map(|i| runs.get(i));
-    (alone && beside.any(|r| r.style.size_pt() != Some(size))).then_some(size * 2.0)
-}
-
-/// An `a:br`, with the size it states, if any.
+/// An `a:br`, with the size it states, in half points, if any.
 fn write_break<W: std::io::Write>(writer: &mut Writer<W>, size_hp: Option<f64>) -> Result<(), quick_xml::Error> {
     let Some(hp) = size_hp else { return writer.write_event(Event::Empty(BytesStart::new("a:br"))).map_err(Into::into) };
     writer.write_event(Event::Start(BytesStart::new("a:br")))?;
-    let mut r_pr = BytesStart::new("a:rPr");
-    r_pr.push_attribute(("lang", "en-US"));
-    r_pr.push_attribute(("sz", ((file_size(hp) * 50.0).round() as u32).to_string().as_str()));
-    writer.write_event(Event::Empty(r_pr))?;
+    write_size(writer, "a:rPr", hp)?;
     writer.write_event(Event::End(BytesEnd::new("a:br")))?;
     Ok(())
 }
 
-/// An empty paragraph's `a:endParaRPr`, with the size it was read with.
-fn write_end_para<W: std::io::Write>(writer: &mut Writer<W>, st: &ParaStyle, wrote: bool) -> Result<(), quick_xml::Error> {
-    let Some(hp) = st.end_run.as_ref().and_then(|r| r.size_pt()).map(|pt| pt * 2.0).filter(|_| !wrote) else { return Ok(()) };
-    let mut end = BytesStart::new("a:endParaRPr");
-    end.push_attribute(("lang", "en-US"));
-    end.push_attribute(("sz", ((file_size(hp) * 50.0).round() as u32).to_string().as_str()));
-    writer.write_event(Event::Empty(end))?;
+/// The `a:endParaRPr` of a paragraph that ends on an empty line, with that
+/// line's size, in half points.
+fn write_end_para<W: std::io::Write>(writer: &mut Writer<W>, size_hp: Option<f64>) -> Result<(), quick_xml::Error> {
+    size_hp.map_or(Ok(()), |hp| write_size(writer, "a:endParaRPr", hp))
+}
+
+/// Run properties (`name`) that state a size alone, in half points.
+fn write_size<W: std::io::Write>(writer: &mut Writer<W>, name: &str, hp: f64) -> Result<(), quick_xml::Error> {
+    let mut props = BytesStart::new(name);
+    props.push_attribute(("lang", "en-US"));
+    props.push_attribute(("sz", ((file_size(hp) * 50.0).round() as u32).to_string().as_str()));
+    writer.write_event(Event::Empty(props))?;
     Ok(())
 }
 
@@ -414,7 +421,7 @@ fn write_run<W: std::io::Write>(writer: &mut Writer<W>, style: &RunStyle, text: 
     // The exact size where the reader kept one: a 19 pt run on a
     // 13.33-inch deck was saved back as 19.33 pt (sz 1933) from the half
     // points it had been rounded to.
-    let sz = (file_size(style.size_pt().map_or(36.0, |pt| pt * 2.0)) * 50.0).round() as u32;
+    let sz = (file_size(style.size_pt().map_or(DEFAULT_SIZE_HP, |pt| pt * 2.0)) * 50.0).round() as u32;
     r_pr.push_attribute(("sz", sz.to_string().as_str()));
     if style.bold { r_pr.push_attribute(("b", "1")); } else if style.regular { r_pr.push_attribute(("b", "0")); }
     if style.italic { r_pr.push_attribute(("i", "1")); }

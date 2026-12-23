@@ -60,6 +60,16 @@ pub const MODEL_UNITS_PER_INCH: f64 = 96.0;
 /// (`TextBody` paragraphs, bullets, spacing) is unaffected by it.
 pub const LINE_BREAK: char = '\u{2028}';
 
+/// Whether the size of the line break at byte `at` of `text` shows: it is
+/// the height of an empty line it ends, and of the one it opens at its
+/// paragraph's end. A break after text on a line that another follows
+/// changes nothing (measured in LibreOffice, #1399).
+pub(crate) fn break_shows(text: &str, at: usize) -> bool {
+    let before = text[..at].chars().next_back();
+    let after = text[at + LINE_BREAK.len_utf8()..].chars().next();
+    matches!(before, None | Some('\n' | LINE_BREAK)) || matches!(after, None | Some('\n'))
+}
+
 /// The model slide on a PDF page, in points (10in x 5.625in at 72pt/in).
 /// This is the "real slide size" the Cairo PDF export uses: the readers scale
 /// every source onto the 960x540 model slide, so drawing that slide is what

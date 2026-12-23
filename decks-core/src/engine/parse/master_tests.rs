@@ -395,3 +395,19 @@ fn a_masters_text_is_sized_onto_the_models_slide() {
     assert!((size(SlideScale::default()) - 16.0).abs() < 1e-9, "our own slide size keeps the file's");
     assert!((size(SlideScale::from_emu(12_192_000.0, 6_858_000.0)) - 12.0).abs() < 1e-9, "a 13.33-inch deck's 16 pt is 12 pt on the model");
 }
+
+/// A master's line breaks are sized as a slide's are: each by the size it
+/// states, else its paragraph's inherited one, not the text's (#1399).
+#[test]
+fn a_masters_breaks_keep_their_sizes() {
+    let xml = r##"<p:sldMaster xmlns:p="x" xmlns:a="y"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="9" name="TextBox 8"/><p:cNvSpPr txBox="1"/><p:nvPr userDrawn="1"/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="100000" y="100000"/><a:ext cx="4000000" cy="2000000"/></a:xfrm></p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></a:lstStyle><a:p><a:r><a:rPr sz="2000"/><a:t>T</a:t></a:r>
+        <a:br/><a:br><a:rPr sz="800"/></a:br><a:br/><a:r><a:rPr sz="2000"/><a:t>S</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sldMaster>"##;
+    let (_, shapes) = master_shapes(xml, SlideScale::default(), &Theme::default(), &mut |_| None);
+    let [SlideObject::TextBox { runs, .. }] = &shapes[..] else { panic!("expected one text box, got {shapes:?}") };
+    let got: Vec<(&str, Option<f64>)> = runs.iter().map(|r| (r.text.as_str(), r.style.size_pt())).collect();
+    assert_eq!(got, [("T\u{2028}", Some(20.0)), ("\u{2028}", Some(8.0)), ("\u{2028}", Some(18.0)), ("S", Some(20.0))]);
+}

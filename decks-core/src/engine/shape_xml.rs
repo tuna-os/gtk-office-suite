@@ -776,6 +776,7 @@ pub(crate) struct FrameTable {
 fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>, theme: &Theme) -> Vec<suite_common_core::document::Run> {
     use suite_common_core::document::{Run, RunStyle};
     let mut runs = Vec::new();
+    let (mut breaks, mut looks) = (Vec::new(), Vec::new());
     for (pi, p) in tx_body.children_named("a:p").enumerate() {
         if pi > 0 {
             runs.push(Run { text: "\n".into(), style: RunStyle::default() });
@@ -787,6 +788,7 @@ fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>, th
                     Some(last) => last.text.push(super::LINE_BREAK),
                     None => runs.push(Run { text: super::LINE_BREAK.to_string(), style: RunStyle::default() }),
                 }
+                breaks.extend(super::text_xml::last_break(&runs));
                 continue;
             }
             let mut style = RunStyle::default();
@@ -833,8 +835,9 @@ fn runs_of(tx_body: &Node, links: &std::collections::HashMap<String, String>, th
                 runs.push(Run { text, style });
             }
         }
+        looks.extend(super::text_xml::break_looks(p, &Default::default(), theme));
     }
-    runs
+    super::text_xml::size_breaks(runs, &breaks, &looks)
 }
 
 /// The weight each table style in `ppt/tableStyles.xml` gives its header

@@ -28,7 +28,7 @@ use super::placeholders::{inherited_indices, PhKey};
 use super::shape_xml::{first_color, parse_tree, Node, Theme};
 use super::text_body::{Anchor, Autofit, Bullet, Insets, MarkerSize, MarkerStyle, ParaAlign, ParaStyle, Spacing, TextBody};
 use super::SlideScale;
-use suite_common_core::document::{RunStyle, VertAlign};
+use suite_common_core::document::{Run, RunStyle, VertAlign};
 
 /// Spacing as the file states it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -394,6 +394,8 @@ pub(crate) struct SpText {
     /// Every run (`a:r` or `a:fld`), in order, with its paragraph's
     /// defaults under its own properties.
     pub runs: Vec<RunProps>,
+    /// Every line break (`a:br`), in order (`break_looks`).
+    pub breaks: Vec<RunStyle>,
     pub anchor: Anchor,
     pub insets: Option<Insets>,
     pub columns: Option<super::text_body::Columns>,
@@ -590,8 +592,79 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
             }
             out.runs.push(run);
         }
+        out.breaks.extend(break_looks(p, &props.run, theme));
     }
     out
+}
+
+/// Where the break just read stands, when it ends `runs`: its run's index
+/// and its byte offset in that run's text, as `size_breaks` takes it.
+pub(crate) fn last_break(runs: &[Run]) -> Option<(usize, usize)> {
+    let last = runs.last()?;
+    Some((runs.len() - 1, last.text.strip_suffix(super::LINE_BREAK)?.len()))
+}
+
+/// The looks of the line breaks (`a:br`) of paragraph `p`, as Impress sizes
+/// them: the paragraph's defaults (`base`) under the break's own
+/// properties, and under the end mark's where the break ends the
+/// paragraph. The text beside a break never sizes it (#1399).
+pub(crate) fn break_looks(p: &Node, base: &RunProps, theme: &Theme) -> Vec<RunStyle> {
+    let has_text = |c: &Node| (c.name == "a:r" || c.name == "a:fld") && c.child("a:t").is_some_and(|t| !t.text.is_empty());
+    let last = p.children.iter().rposition(|c| c.name == "a:br" || has_text(c));
+    let breaks = p.children.iter().enumerate().filter(|(_, c)| c.name == "a:br");
+    breaks
+        .map(|(k, br)| {
+            let end = p.child("a:endParaRPr").filter(|_| last == Some(k));
+            let mut run = base.clone();
+            for own in [br.child("a:rPr"), end].into_iter().flatten() {
+                run.over(&RunProps::of(own, theme));
+            }
+            run.style()
+        })
+        .collect()
+}
+
+/// `runs` with each line break whose size shows (`break_shows`) at the size
+/// the file gives it: a run of its own where that is not the size of the
+/// run it was read into. `at` places the breaks (run, byte offset), and
+/// `looks` holds what each resolves to.
+pub(crate) fn size_breaks(runs: Vec<Run>, at: &[(usize, usize)], looks: &[RunStyle]) -> Vec<Run> {
+    let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+    let mut breaks = at.iter().zip(looks).peekable();
+    let (mut out, mut start) = (Vec::with_capacity(runs.len()), 0);
+    for (k, r) in runs.into_iter().enumerate() {
+        // The run cut at its breaks; paragraph breaks go with what they
+        // stand beside.
+        let mut parts: Vec<Run> = Vec::new();
+        let mut add = |piece: &str, style: RunStyle| match parts.last_mut() {
+            Some(last) if last.style.size_pt() == style.size_pt() || only_newlines(piece) => last.text.push_str(piece),
+            Some(last) if only_newlines(&last.text) => *last = Run { text: std::mem::take(&mut last.text) + piece, style },
+            _ => parts.push(Run { text: piece.to_string(), style }),
+        };
+        let mut done = 0;
+        while let Some((&(_, i), look)) = breaks.next_if(|((run, _), _)| *run == k) {
+            if !super::model::break_shows(&text, start + i) {
+                continue;
+            }
+            let end = i + super::LINE_BREAK.len_utf8();
+            if done < i {
+                add(&r.text[done..i], r.style.clone());
+            }
+            add(&r.text[i..end], RunStyle { font_size_hp: look.font_size_hp, font_size_cpt: look.font_size_cpt, ..r.style.clone() });
+            done = end;
+        }
+        if done < r.text.len() || done == 0 {
+            add(&r.text[done..], r.style.clone());
+        }
+        start += r.text.len();
+        out.append(&mut parts);
+    }
+    out
+}
+
+/// Whether `text` is paragraph breaks alone.
+fn only_newlines(text: &str) -> bool {
+    text.chars().all(|c| c == '\n')
 }
 
 /// A text shape of a chart's own drawing (`c:userShapes`, a
@@ -609,7 +682,6 @@ pub(crate) struct ChartUserText {
 /// laid over it, which PowerPoint and Impress draw with the chart (a
 /// doughnut's "5.25%" in its hole, a key beside it).
 pub(crate) fn chart_user_texts(drawing_xml: &str, theme: &Theme, scale: SlideScale) -> Vec<ChartUserText> {
-    use suite_common_core::document::Run;
     // The chart drawing's shapes are a slide's under another prefix; its
     // anchors' shares (`cdr:x`, `cdr:y`) keep theirs, whose text the tree
     // keeps.

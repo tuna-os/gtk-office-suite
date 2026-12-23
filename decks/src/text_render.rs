@@ -370,9 +370,10 @@ fn exact_line(layout: &pango::Layout, units: Option<f64>, line: (f64, f64, f64),
 /// The largest type a paragraph's first line sets, in pixels at the
 /// drawing's scale: the sizes of the runs in `line` (byte offsets into the
 /// paragraph's text), the run its break was written in when it is empty
-/// (the paragraph's last, for the line its last break opens), and the box's own size where a run has none. A title whose small first
-/// line breaks to a large second one is spaced from the small line, as
-/// Pango scales the lines after it by their own heights.
+/// (the paragraph's last, for the line its last break opens), and the
+/// box's own size where a run has none. A title whose small first line
+/// breaks to a large second one is spaced from the small line, as Pango
+/// scales the lines after it by their own heights.
 fn first_line_size_px(
     para: &[Run],
     line: std::ops::Range<usize>,
@@ -401,7 +402,11 @@ fn first_line_size_px(
         sizes = breaks;
     }
     if sizes.is_empty() {
-        end_run.or(para.last().map(|r| &r.style)).or(lead).map_or(base, px)
+        // The break that opened the line first: its size counts the end
+        // mark in already, and `end_run` holds the inherited size where
+        // the file has no end mark (#1399).
+        let last = para.last().map(|r| &r.style);
+        last.filter(|s| s.size_pt().is_some()).or(end_run).or(last).or(lead).map_or(base, px)
     } else {
         sizes.into_iter().fold(0.0, f64::max)
     }
@@ -788,7 +793,7 @@ fn place_inner(
             set_styled_text(&layout, " ", &[Run { text: " ".into(), style }], text_scale);
         } else if para_text.ends_with(decks_core::engine::LINE_BREAK) {
             // A break that ends the paragraph starts a line of its own,
-            // empty but as tall as the text before it: PowerPoint and
+            // empty but as tall as the break's own size: PowerPoint and
             // Impress count it, so a centred title ending in `<a:br/>`
             // sits half a line higher. Pango ends the paragraph at a final
             // line separator; a zero-width space after it opens that line.
@@ -1171,6 +1176,29 @@ mod tests {
             let got = height(&[run("One", 40), run("\u{2028}", hp)]);
             assert!((got - one - line(pt)).abs() < 0.01, "a {pt} pt break opens a {pt} pt line: {got}");
         }
+    }
+
+    /// A break alone in its paragraph draws two lines of its size. The
+    /// reader gives such a paragraph an `end_run` of its inherited size,
+    /// which the second line took: a 40 pt break in an 18 pt box stood
+    /// 26.4 pt short of LibreOffice (#1399). An unsized break still takes
+    /// the end mark's.
+    #[test]
+    fn a_lone_breaks_line_is_sized_by_the_break_not_the_end_mark() {
+        let style = |hp: Option<u16>| RunStyle { font_size_hp: hp, ..Default::default() };
+        let height = |hp: Option<u16>, end: Option<u16>| {
+            let para = decks_core::engine::ParaStyle { end_run: Some(style(end)), ..Default::default() };
+            let body = TextBody { insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }), paras: vec![para], ..Default::default() };
+            place_inner(&ctx(), "\u{2028}", &[Run { text: "\u{2028}".into(), style: style(hp) }], &body, (0.0, 0.0, 400.0, 400.0), 1.0, &desc(), None, Pitch::Slide).1
+        };
+        let lines = |first: f64, last: f64| SINGLE_LINE * (first + last) * 96.0 / 72.0;
+        for (end, what) in [(Some(36), "an inherited size"), (None, "no inherited size")] {
+            let got = height(Some(80), end);
+            assert!((got - lines(40.0, 40.0)).abs() < 0.01, "{what}: {got}");
+        }
+        let base = height(None, None) / 2.0;
+        let got = height(None, Some(20));
+        assert!((got - base - lines(10.0, 0.0)).abs() < 0.01, "an unsized break: {got}");
     }
 
     fn lines_of(p: &Placed) -> Vec<String> {
