@@ -2164,7 +2164,8 @@ mod tests {
     /// Arial (253 twips) at `w:line="276"` stands 290 twips, not 290.95.
     /// Kept, the part of a twip each line added put the last lines of the
     /// tribunal questionnaire's pages a pixel or more low (#1616). Pitches
-    /// measured in LibreOffice 24.2 over 20 lines each.
+    /// measured in LibreOffice 24.2 over 20 lines each, in the Liberation
+    /// fonts only: the test lane installs no Carlito.
     #[test]
     fn a_proportional_lines_height_is_cut_to_a_whole_twip() {
         let pitch = |family: &str, size_hp: u16, line: u16| {
@@ -2182,8 +2183,8 @@ mod tests {
         let measured = [
             ("Liberation Sans", 22, 240, 253.0), ("Liberation Sans", 22, 259, 273.0), ("Liberation Sans", 22, 276, 290.0),
             ("Liberation Sans", 22, 360, 379.0), ("Liberation Sans", 22, 480, 506.0), ("Liberation Sans", 24, 259, 298.0),
-            ("Liberation Sans", 24, 276, 317.0), ("Liberation Sans", 28, 276, 370.0), ("Carlito", 22, 276, 309.0),
-            ("Carlito", 22, 360, 403.0), ("Liberation Serif", 26, 276, 343.0),
+            ("Liberation Sans", 24, 276, 317.0), ("Liberation Sans", 28, 276, 370.0),
+            ("Liberation Serif", 26, 276, 343.0),
             // Below single spacing too.
             ("Liberation Sans", 22, 216, 227.0), ("Liberation Sans", 24, 192, 220.0),
         ];
