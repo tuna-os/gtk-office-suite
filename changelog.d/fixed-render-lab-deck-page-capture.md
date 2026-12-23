@@ -1,0 +1,1 @@
+- Render lab: a slide is captured on its deck's own page at 96 dpi instead of always 1280 x 720, so a deck that is not 16:9 is compared at LibreOffice's size and shape and the 6.56 pt captions of `decks/small-caption-text` are read (#3340).
