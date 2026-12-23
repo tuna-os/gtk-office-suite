@@ -24,6 +24,7 @@ mod merge_fields;
 mod messages;
 mod model;
 mod pgp_check;
+mod place_stamp;
 mod send;
 mod send_menu;
 mod setup;

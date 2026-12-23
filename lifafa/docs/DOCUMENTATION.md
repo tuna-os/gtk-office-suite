@@ -2340,21 +2340,27 @@ the list says is revoked is refused.
 
 ### Signing a PDF
 
-Hylki can put a digital signature on a PDF you send, with a visible stamp on
-its last page that names the signer and the date. It uses the certificate
+Hylki can put a digital signature on a PDF you send, with a visible stamp that
+names the signer and the date. It uses the certificate
 gpgsm holds for your address, the same one as for S/MIME: see step 1 of
 [S/MIME](#smime-signed-mail) to import one. gpg-agent keeps the key and asks
 for its passphrase.
 
 - **In a message you are writing:** right-click the attached PDF, choose
-  *Sign PDF…*, then the address to sign as. The signed copy takes the
+  *Sign PDF…*, then the address to sign as. The PDF opens on its last page
+  with an outline of the stamp in the bottom right corner. To put the stamp
+  somewhere else, click or drag on the page or press the arrow keys, and use
+  the buttons below for another page. Then choose *Sign*. If the page cannot
+  be shown, the stamp goes in the usual corner. The signed copy takes the
   attachment's place under the same name, and Undo brings the unsigned one
   back. Your own file is not changed. While it is being signed the attachment
   says *Signing…*, and the message cannot be sent, saved or closed: wait, or
   remove the PDF first.
 - **In a reply:** open a PDF from a message you received, edit it in another
   app and save it there. Hylki then offers *Sign and Reply*, which attaches the
-  signed copy to the reply.
+  signed copy to the reply. The stamp goes in the bottom right corner of the
+  last page; to choose the place, reply with the changed file and sign it in
+  the message instead.
 - **A document from Letters:** in Letters, choose *Send as PDF by Email…*, then
   *Sign PDF…* on the attachment in the message that opens.
 

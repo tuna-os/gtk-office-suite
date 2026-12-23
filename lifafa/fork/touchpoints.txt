@@ -354,6 +354,8 @@ src/ui/print_preview/attachment.rs
 # the Import Certificate… button, and the feature list's line on it.
 docs/DOCUMENTATION.md
 docs/FEATURES.md
+# pdf_page_texture takes a page number, for the page the stamp is placed on.
+src/ui/thumbnails.rs
 
 # Whether Tuna's dictation input source is enabled, read beside the other
 # desktop settings, so a quick reply shows no second microphone (#3040).
