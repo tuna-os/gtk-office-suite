@@ -495,26 +495,42 @@ fn wrapped_row_need(lines: i32, face_line_px: f64) -> f64 {
     lines.max(1) as f64 * face_line_px
 }
 
-/// Calc sizes a wrapped cell's row from its text at a font rounded up to
-/// whole pixels, plus its cell margins, though it draws the text at the true
-/// size: a heading that fits on one line can still get a two-line row
-/// (render-real MenB heading, #1875: 16 pt Arial Bold is 889 px at 22 px
-/// against a 893 px column, where it draws 879 px). Whether the text, so
-/// measured, fills a column of `col_w` px.
-const CALC_FIT_MARGIN: f64 = 5.5;
+/// Calc breaks a wrapped cell's lines, when it sizes the row, in text
+/// measured at the font rounded to whole pixels and in a column narrower
+/// than the one it draws in: LibreOffice 26.2 wraps a line once its width
+/// at that size, times `CALC_WRAP_SCALE`, plus `CALC_WRAP_MARGIN` px,
+/// passes the column. Over 1920 sentences in Arial and Calibri at 10 to 14
+/// pt, in columns 296 to 1184 px wide, that misjudges 51, each within a few
+/// pixels of the edge; the rounded size alone misjudges 486. It draws the
+/// text at its true size in the whole column, so a row can be taller than
+/// the lines it shows: competition-in-uk-electricity-markets' cover note is
+/// 1156 px of 12 pt Calibri in a 1174 px column, drawn on one line, in a
+/// row of two; the MenB heading (#1875) is 16 pt Arial Bold, 879 px drawn
+/// in 893 px, measured at 21 px.
+const CALC_WRAP_SCALE: f64 = 1.029;
+const CALC_WRAP_MARGIN: f64 = 4.5;
 
-fn calc_fit_needs_second_line(layout: &pango::Layout, col_w: f64) -> bool {
-    let Some((_, size_pt, dpi)) = layout_line_metrics(layout) else { return false };
-    let size_px = size_pt * dpi / 72.0;
-    if layout.line_count() != 1 || size_px <= 0.0 || size_px.fract() == 0.0 {
-        return false;
+/// How many lines Calc counts for a wrapped `layout` when it sizes the
+/// row: its lines broken as Calc measures them, never fewer than it draws.
+/// A layout that doesn't wrap keeps its own count.
+fn calc_line_count(layout: &pango::Layout) -> i32 {
+    let lines = layout.line_count().max(1);
+    if layout.width() < 0 {
+        return lines;
     }
-    let Some(mut font) = layout.font_description() else { return false };
-    font.set_size((size_px.ceil() * 72.0 / dpi * pango::SCALE as f64) as i32);
+    let Some((_, size_pt, dpi)) = layout_line_metrics(layout) else { return lines };
+    let size_px = size_pt * dpi / 72.0;
+    let Some(mut font) = layout.font_description() else { return lines };
+    if size_px <= 0.0 {
+        return lines;
+    }
+    font.set_size((size_px.round() * 72.0 / dpi * pango::SCALE as f64) as i32);
     let probe = layout.copy();
     probe.set_font_description(Some(&font));
-    probe.set_width(-1);
-    probe.pixel_size().0 as f64 + CALC_FIT_MARGIN > col_w
+    let col = layout.width() as f64 / pango::SCALE as f64 + CELL_PAD_LEFT + CELL_PAD_RIGHT;
+    let measured = ((col - CALC_WRAP_MARGIN) / CALC_WRAP_SCALE).max(1.0);
+    probe.set_width((measured * pango::SCALE as f64) as i32);
+    probe.line_count().max(lines)
 }
 
 /// Per-line pixel height, font size in points and the resolution in dpi.
@@ -620,9 +636,10 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             // row to the line with its own small pad: ukhsa-gpc's 12 pt
             // Arial rows are 20 px in Calc, where its 14.5 pt default is
             // 19.3 (#2430). Never shorter than the row already is.
-            if sheet_default_row && !fit && style.wrap && calc_fit_needs_second_line(&layout, width) {
+            let calc_lines = if style.wrap { calc_line_count(&layout) } else { layout.line_count() };
+            if sheet_default_row && !fit && calc_lines > layout.line_count() {
                 if let Some(face) = face_line_px(&layout) {
-                    need = need.max(wrapped_row_need(2, face));
+                    need = need.max(wrapped_row_need(calc_lines, face));
                     continue;
                 }
             }
@@ -636,7 +653,7 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             if !fit && layout.line_count() > 1 {
                 if let (Some(face), Some((_, size_pt, dpi))) = (face_line_px(&layout), layout_line_metrics(&layout)) {
                     if line_matches_calc(face, size_pt, dpi) {
-                        need = need.max(wrapped_row_need(layout.line_count(), face));
+                        need = need.max(wrapped_row_need(calc_lines, face));
                         continue;
                     }
                 }
@@ -697,10 +714,9 @@ fn refit_row_px(cr: &Context, sheet: &SheetModel, r: usize) -> f64 {
         let text = sheet.formats[r][c].format(sheet.cell(r, c));
         let layout = cell_layout(cr, sheet, r, c, &text, width, None);
         let Some(face) = face_line_px(&layout) else { continue };
-        if calc_fit_needs_second_line(&layout, width) {
-            need = need.max(wrapped_row_need(2, face));
-        } else if layout.line_count() > 1 {
-            need = need.max(wrapped_row_need(layout.line_count(), face));
+        let lines = calc_line_count(&layout);
+        if lines > 1 {
+            need = need.max(wrapped_row_need(lines, face));
         }
     }
     // Whole pixels, as Calc draws a row on screen: a fractional height
@@ -1609,9 +1625,10 @@ mod tests {
         assert_eq!(sheet.row_heights[1], default, "default-size text fits already");
     }
 
-    /// Calc sizes a wrapped heading's row from its text at a font rounded up
-    /// to whole pixels, so one that draws on one line in a column still gets
-    /// a two-line row (tables/wrap-wide-default-font, #1875).
+    /// Calc sizes a wrapped heading's row from its text at a font rounded
+    /// to whole pixels, in a narrower column than it draws in, so one that
+    /// draws on one line still gets a two-line row
+    /// (tables/wrap-wide-default-font, #1875).
     #[test]
     fn a_wrapped_line_that_fits_only_at_its_true_size_gets_a_two_line_row() {
         two_line_row_at_default(12.0 * 96.0 / 72.0 * 1.2);
@@ -1622,6 +1639,44 @@ mod tests {
     #[test]
     fn the_two_line_row_fit_holds_at_the_built_in_row_height() {
         two_line_row_at_default(tables_core::sheet::ROW_HEIGHT);
+    }
+
+    /// A refit row is as tall as the lines Calc breaks its wrapped text
+    /// into, in a column narrower than the one it draws in: a line that
+    /// fits the column with 3 px to spare still gets a second line, as
+    /// competition-in-uk-electricity-markets' 12 pt cover note does. With
+    /// room for Calc's measure it stays one line.
+    #[test]
+    fn a_refit_row_holds_the_lines_calc_breaks_its_text_into() {
+        let text = "This spreadsheet forms part of the official statistics publication";
+        let make = |col: f64| {
+            let mut sheet = SheetModel::new("S", 1, 1, 0);
+            sheet.default_font_family = "Arial".into();
+            sheet.default_font_size = 10.0;
+            sheet.data[0][0] = text.into();
+            sheet.styles[0][0].font_size = Some(12.0);
+            sheet.styles[0][0].wrap = true;
+            sheet.col_widths[0] = col;
+            sheet.row_heights.fill(20.0);
+            sheet.refit_rows.insert(0);
+            sheet
+        };
+        let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        suite_common::use_ui_font_rendering(&cr);
+        let probe = make(10000.0);
+        let drawn = cell_layout(&cr, &probe, 0, 0, text, 10000.0, None).size().0 as f64 / pango::SCALE as f64;
+        let mut tight = make(drawn + CELL_PAD_LEFT + CELL_PAD_RIGHT + 3.0);
+        let mut roomy = make(drawn * CALC_WRAP_SCALE + CALC_WRAP_MARGIN + 3.0);
+        assert_eq!(cell_layout(&cr, &tight, 0, 0, text, tight.col_widths[0], None).line_count(), 1, "drawn on one line");
+        fit_rows_to_content(&mut tight);
+        fit_rows_to_content(&mut roomy);
+        assert!(
+            tight.row_heights[0] > roomy.row_heights[0] * 1.5,
+            "tight {} vs roomy {}",
+            tight.row_heights[0],
+            roomy.row_heights[0]
+        );
     }
 
     fn two_line_row_at_default(default: f64) {
