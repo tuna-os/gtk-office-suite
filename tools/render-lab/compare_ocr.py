@@ -151,6 +151,10 @@ RESCUE_RULE_SPAN = 0.9
 
 RESCUE_RULE_INK = 245
 
+# A light-filled cell is itself darker than RESCUE_RULE_INK, so there ink is
+# what is at least this much darker than the crop's own background.
+RESCUE_FILL_CONTRAST = 10
+
 
 def blank_rules(grey):
     """`grey`, a rescue crop, with its rules (rows and columns inked along
@@ -158,9 +162,11 @@ def blank_rules(grey):
     digit stops tesseract's single-word mode reading the digit at all
     (tables/chart-pie in Tier C, #1199), and a rule is never the text being
     rescued. erase_rules can't do this: a crop is shorter than RULE_MIN, and
-    a light grid line is not ink by its measure."""
+    a light grid line is not ink by its measure. In a table's light banded
+    row the fill is not a rule either: counted as one, it blanked the whole
+    crop, digit and all, on both sides (a deck's "9" and "25%", #1383)."""
     arr = np.asarray(grey).copy()
-    ink = arr < RESCUE_RULE_INK
+    ink = arr < min(RESCUE_RULE_INK, np.median(arr) - RESCUE_FILL_CONTRAST)
     rows, cols = ink.mean(axis=1) >= RESCUE_RULE_SPAN, ink.mean(axis=0) >= RESCUE_RULE_SPAN
     arr[rows, :] = 255
     arr[:, cols] = 255

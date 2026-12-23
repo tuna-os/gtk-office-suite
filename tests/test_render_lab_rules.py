@@ -117,6 +117,18 @@ class BlankRulesTest(unittest.TestCase):
         out = self.blanked()
         self.assertTrue((out[3:16, 8] == 0).all())
 
+    def test_a_light_fill_is_not_a_rule(self):
+        # A banded table row (luma 241, 226): the fill spans every row and
+        # column, and used to take the digit with it (#1383).
+        for fill in (241, 226):
+            with self.subTest(fill=fill):
+                self.g[:] = fill
+                self.g[6:14, 6:11] = 40
+                self.g[16, :] = 120  # a border under it still goes
+                out = self.blanked()
+                self.assertTrue((out[6:14, 6:11] == 40).all(), "the glyph stays")
+                self.assertTrue((out[16] == 255).all(), "the border goes")
+
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class InvertDarkFillTest(unittest.TestCase):

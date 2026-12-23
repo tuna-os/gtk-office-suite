@@ -1081,12 +1081,16 @@ def tables(img=None):
         "</office:master-styles>"
         "</office:document-styles>"
     )
+    # 48 rows fit page 1. Tier B sees the whole sheet, and compare.py cuts
+    # page 1 out of it only when the sheet is over 5% longer than the page
+    # (PAGE_WINDOW_OVERFLOW_SAME_SIZE): 50 rows were 4% longer, so all of
+    # them were squeezed onto the page's 48 (SSIM 0.47).
     ods_rows = "".join(
         '<table:table-row table:style-name="ro1">'
         f'<table:table-cell office:value-type="string"><text:p>Header margin {r:03d}</text:p></table:table-cell>'
         f'<table:table-cell office:value-type="float" office:value="{r * 10}"><text:p>{r * 10}</text:p></table:table-cell>'
         "</table:table-row>"
-        for r in range(1, 51)
+        for r in range(1, 61)
     )
     ods_content = (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -1123,7 +1127,7 @@ def tables(img=None):
         "tables",
         "paginated-ods-header-margin",
         ods_path,
-        "Active ODS header and footer reserve fo:min-height + margin on top of page margins, pushing rows 48..50 to page 2",
+        "Active ODS header and footer reserve fo:min-height + margin on top of page margins, pushing rows 49..60 to page 2",
     )
 
     wb, ws = book()
