@@ -176,10 +176,10 @@ mod imp {
             };
 
             let result = match cross_signing_reset_handle.auth_type().clone() {
-                CrossSigningResetAuthType::Uiaa(uiaa_info) => {
+                CrossSigningResetAuthType::Uiaa(info) => {
                     let cross_signing_reset_handle = Arc::new(cross_signing_reset_handle);
 
-                    self.perform_uiaa(uiaa_info.auth_info().clone(), parent, move |auth_data| {
+                    self.perform_uiaa(info.auth_info().clone(), parent, move |auth_data| {
                         let cross_signing_reset_handle = cross_signing_reset_handle.clone();
                         async move { cross_signing_reset_handle.auth(auth_data).await }
                     })
@@ -193,11 +193,9 @@ mod imp {
                     self.show_page(page.upcast(), &default_widget, parent);
 
                     // The `CrossSigningResetHandle` will poll the endpoint until it succeeds.
-                    let auth_data = info.as_auth_data();
-                    let handle =
-                        spawn_tokio!(
-                            async move { cross_signing_reset_handle.auth(auth_data).await }
-                        );
+                    let handle = spawn_tokio!(async move {
+                        cross_signing_reset_handle.auth(info.as_auth_data()).await
+                    });
                     self.await_tokio_task(handle).await
                 }
             };
