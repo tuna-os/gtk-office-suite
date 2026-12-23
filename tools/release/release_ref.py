@@ -3,14 +3,15 @@
 
     release_ref.py v1.2.3 --main <main's commit>
 
-autorelease.yml asks by `repository_dispatch`, which runs the default
-branch's workflow and names the tag in its payload. A tag can name any
+autorelease.yml, or a person (docs/RELEASE.md), asks by
+`repository_dispatch`, which runs the default branch's workflow and names the
+tag in its payload. A tag can name any
 commit, so the name alone proves nothing (#1690). The tag is accepted when
 its commit is on main, or is one commit on top of main that changes only
 release metadata, which is what autorelease.yml tags
 (validate_capabilities.py's RELEASE_METADATA). Prints `tag=` and `sha=`
-lines for $GITHUB_OUTPUT; the later jobs use that commit, so moving the tag
-afterwards changes nothing.
+lines for $GITHUB_OUTPUT; the later jobs build that commit, and the release
+job refuses a tag that has moved off it.
 """
 
 import argparse

@@ -89,12 +89,13 @@ starts. The evidence and soak gates still decide whether a tag publishes.
 
 A manual release follows the same steps: run the lanes at the commit, run
 `cut_release.py --version <v> --revision <sha>`, commit, tag and push the
-tag. A tag pushed with `GITHUB_TOKEN` starts no workflow, so the automatic
-run requests the publish itself. `publish-flatpak.yml` cannot be run by hand
-from a branch or a tag (#1690): re-run the tag's own run, or send the request
-the automatic run sends, which runs `main`'s copy of the workflow:
+tag. Pushing the tag publishes nothing, and `publish-flatpak.yml` cannot be
+run from a branch or a tag: either would run that commit's copy of the
+workflow with write credentials (#1690). Create the draft release and send
+the request the automatic run sends, which runs `main`'s copy:
 
 ```bash
+gh release create v<version> --draft --verify-tag --generate-notes --title v<version>
 gh api repos/tuna-os/gtk-office-suite/dispatches \
   -f event_type=publish-flatpaks -f 'client_payload[tag]=v<version>'
 ```

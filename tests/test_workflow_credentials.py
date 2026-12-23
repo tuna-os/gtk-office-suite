@@ -63,10 +63,10 @@ class PublishFlatpakCredentials(unittest.TestCase):
 
     def test_nobody_can_run_it_from_a_branch_or_tag_of_their_choosing(self):
         """`workflow_dispatch` runs the selected ref's copy of the workflow,
-        so no condition in it can be trusted. `repository_dispatch` always
-        runs the default branch's (#1690)."""
-        self.assertEqual(triggers(self.wf), {"push", "repository_dispatch"})
-        self.assertEqual(pushed_tags(self.wf), ["v*"])
+        and a tag push the tagged commit's, so no condition or check in it can
+        be trusted. `repository_dispatch` always runs the default branch's
+        (#1690)."""
+        self.assertEqual(triggers(self.wf), {"repository_dispatch"})
 
     def test_a_requested_tag_is_checked_before_anything_uses_it(self):
         jobs = self.wf["jobs"]
@@ -74,7 +74,11 @@ class PublishFlatpakCredentials(unittest.TestCase):
         self.assertEqual(writes(tag.get("permissions")), set())
         # No `ref:`: the checker comes from the workflow's own commit.
         self.assertNotIn("ref", tag["steps"][0]["with"])
-        self.assertIn("release_ref.py", yaml.safe_dump(tag["steps"]))
+        script = tag["steps"][-1]["run"]
+        self.assertIn("release_ref.py", script)
+        # No way round it: nothing else may supply the outputs.
+        self.assertEqual(script.count("GITHUB_OUTPUT"), 1)
+        self.assertNotIn("GITHUB_REF", script)
         for name, job in jobs.items():
             if name != "tag":
                 with self.subTest(job=name):
@@ -121,6 +125,23 @@ class PublishFlatpakCredentials(unittest.TestCase):
             for step in self.wf["jobs"][name]["steps"]:
                 if str(step.get("uses", "")).startswith("actions/checkout@"):
                     self.assertNotIn("ref", step["with"], name)
+
+    def test_the_release_job_refuses_a_tag_that_moved_since_the_check(self):
+        """It names the tag hours after `tag` checked it, and dispatches
+        workflows on it that hold writes."""
+        steps = self.wf["jobs"]["release"]["steps"]
+        scripts = [str(step.get("run", "")) for step in steps]
+        uses_tag = [i for i, script in enumerate(scripts) if '"$TAG"' in script]
+        self.assertTrue(uses_tag)
+        for index in uses_tag:
+            with self.subTest(step=steps[index]["name"]):
+                guard = scripts[index].find("commits/tags/$TAG")
+                self.assertNotEqual(guard, -1)
+                self.assertLess(guard, scripts[index].index('"$TAG"'))
+                self.assertIn('= "$SHA" ]', scripts[index])
+        self.assertEqual(
+            self.wf["jobs"]["release"]["env"]["SHA"], "${{ needs.tag.outputs.sha }}"
+        )
 
     def test_publish_does_not_update_the_retired_tuna_os_index(self):
         """The tuna-os Flatpak remote (tunaos.org/flatpak) is retired: no
@@ -172,9 +193,9 @@ class FeatureVerificationCredentials(unittest.TestCase):
 
 
 # Every job below predates the gate: it holds a write scope in a workflow a
-# user with write access can start by hand on a branch of their choosing
-# (#1690). The set may only shrink. A new workflow, or a new job, that grants
-# write to a dispatchable workflow fails the test; so does an entry whose job
+# user with write access can start on a branch or tag of their choosing, by
+# hand or by pushing a tag (#1690). The set may only shrink. A new workflow,
+# or a new job, that grants write there fails the test; so does an entry whose job
 # no longer needs it, so a fix has to delete its line here.
 DISPATCH_WRITE_KNOWN = {
     ("autorelease.yml", "release"),
@@ -216,10 +237,28 @@ def load_all():
     return out
 
 
+# Events that run the workflow file of the ref they name. (A pull request's
+# runs its own copy too; that boundary is #1678's.)
+CHOSEN_REF_EVENTS = {"workflow_dispatch", "release", "create"}
+
+
+def runs_a_chosen_ref(wf):
+    """Whether someone with write access can start the workflow's copy on a
+    branch or tag of their choosing. A push does, unless it is limited to
+    main: a `tags` filter admits a tag on any commit."""
+    if triggers(wf) & CHOSEN_REF_EVENTS:
+        return True
+    if "push" not in triggers(wf):
+        return False
+    on = wf.get(True, wf.get("on"))
+    push = (on.get("push") if isinstance(on, dict) else None) or {}
+    return push.get("branches") != ["main"] or bool({"tags", "tags-ignore"} & set(push))
+
+
 def dispatchable(workflows):
-    """Workflows a manual run can reach: those with `workflow_dispatch`, and
-    local reusable workflows a dispatchable workflow calls."""
-    reach = {n for n, wf in workflows.items() if "workflow_dispatch" in triggers(wf)}
+    """Workflows that can run on a chosen ref, and the local reusable
+    workflows they call."""
+    reach = {n for n, wf in workflows.items() if runs_a_chosen_ref(wf)}
     changed = True
     while changed:
         changed = False
@@ -293,7 +332,8 @@ def tag_pinned(wf, job):
 
 
 def dispatch_write_jobs(workflows):
-    """Every write job a manual run can reach, whatever its `if:` says."""
+    """Every write job a run on a chosen ref can reach, whatever its `if:`
+    says."""
     return {
         (name, jname)
         for name in dispatchable(workflows)
@@ -312,9 +352,10 @@ def tag_pinned_jobs(workflows):
 
 
 class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
-    """A manual run can select any branch, so branch-selected workflow code
-    must not run with repository write authority (#1690). Write authority
-    belongs in a default-branch publisher that consumes artifacts.
+    """A manual run can select any branch, and a pushed tag can name any
+    commit, so workflow code selected that way must not run with repository
+    write authority (#1690). Write authority belongs in a default-branch
+    publisher that consumes artifacts.
 
     No `if:` exempts a job, not even one that admits only tags: a tag can
     name any commit."""
@@ -329,9 +370,10 @@ class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
         self.assertEqual(
             new, [],
             "these jobs hold a write scope in a workflow that can be run "
-            "manually on any branch or tag; move the write steps into a "
-            "default-branch workflow_run publisher that only downloads "
-            "artifacts (do not add them to DISPATCH_WRITE_KNOWN)",
+            "on any branch or tag, by hand or by a push; move the write "
+            "steps into a default-branch publisher (workflow_run or "
+            "repository_dispatch) that only downloads artifacts (do not add "
+            "them to DISPATCH_WRITE_KNOWN)",
         )
 
     def test_known_list_has_no_stale_entries(self):
@@ -374,6 +416,46 @@ class ReusableWorkflowsOfADispatchableCaller(unittest.TestCase):
                 self.assertEqual(
                     dispatch_write_jobs(workflows), {("callee.yml", "publish")}
                 )
+
+
+class RunsAChosenRef(unittest.TestCase):
+    def found(self, on):
+        workflows = {
+            "w.yml": {
+                "on": on,
+                "jobs": {"publish": {"permissions": {"contents": "write"}}},
+            },
+        }
+        return dispatch_write_jobs(workflows)
+
+    def test_a_write_job_a_chosen_ref_can_start_is_reported(self):
+        for on in (
+            {"workflow_dispatch": None},
+            {"push": {"tags": ["v*"]}},
+            {"push": {"branches": ["main"], "tags": ["v*"]}},
+            {"push": {"branches": ["main"], "tags-ignore": ["x"]}},
+            {"push": {"tags": ["v*"]}, "repository_dispatch": {"types": ["x"]}},
+            {"push": {"branches": ["main", "release/*"]}},
+            {"push": {"branches-ignore": ["x"]}},
+            {"push": None},
+            ["push"],
+            "push",
+            {"release": {"types": ["published"]}},
+            "create",
+        ):
+            with self.subTest(on=on):
+                self.assertEqual(self.found(on), {("w.yml", "publish")})
+
+    def test_a_default_branch_trigger_is_not_reported(self):
+        for on in (
+            {"push": {"branches": ["main"]}},
+            {"push": {"branches": ["main"], "paths": ["src/**"]}},
+            {"schedule": [{"cron": "0 0 * * *"}]},
+            {"repository_dispatch": {"types": ["x"]}},
+            {"workflow_run": {"workflows": ["CI"]}},
+        ):
+            with self.subTest(on=on):
+                self.assertEqual(self.found(on), set())
 
 
 class TagPinnedDispatchJobs(unittest.TestCase):

@@ -9,17 +9,16 @@ name: Publish Flatpaks
 # (see the `build` job). Mandelbrot, alone in its run, still uses it
 # (publish-mandelbrot.yml).
 
-# A `v*` tag push starts it, and so does autorelease.yml, whose tag push starts
-# nothing (GITHUB_TOKEN), by `repository_dispatch` with the tag in the payload.
-# There is no `workflow_dispatch`: that runs the selected branch's copy of this
-# file, so any condition here could be edited away on the branch, while a
-# `repository_dispatch` always runs the default branch's (#1690). To build
-# without publishing, run release-gate.yml.
-run-name: Publish Flatpaks ${{ github.event.client_payload.tag || github.ref_name }}
+# Only a `repository_dispatch` with the tag in its payload starts it:
+# autorelease.yml sends one, and docs/RELEASE.md has the command for a tag
+# pushed by hand. That event always runs the default branch's copy of this
+# file. A tag push would run the tagged commit's copy and a
+# `workflow_dispatch` the selected branch's, where any check here could have
+# been edited away, with write credentials (#1690). To build without
+# publishing, run release-gate.yml.
+run-name: Publish Flatpaks ${{ github.event.client_payload.tag }}
 
 on:
-  push:
-    tags: ['v*']
   repository_dispatch:
     types: [publish-flatpaks]
 
@@ -37,11 +36,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Which tag, and which commit. A pushed tag is this run's own ref. A
-  # requested one is a name in a payload, so main's release_ref.py accepts it
-  # only when it holds main's code and nothing else but release metadata.
-  # Every later job takes the commit from here: on a request `github.ref` and
-  # `github.sha` are main's.
+  # Which tag, and which commit. The tag is a name in a payload, so main's
+  # release_ref.py accepts it only when it holds main's code and nothing else
+  # but release metadata. Every later job takes the commit from here:
+  # `github.ref` and `github.sha` are main's.
   tag:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -59,11 +57,7 @@ jobs:
           REQUESTED: ${{ github.event.client_payload.tag }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            printf 'tag=%s\nsha=%s\n' "$GITHUB_REF_NAME" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
-          else
-            python3 tools/release/release_ref.py "$REQUESTED" --main "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
-          fi
+          python3 tools/release/release_ref.py "$REQUESTED" --main "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
 
   # A tag used to publish Flatpaks regardless of what the evidence workflows
   # said: release-revision.yml and the stress campaign ran *beside* this one,
@@ -196,7 +190,7 @@ jobs:
   # central index, as the reusable workflow did: `latest-<arch>`, the tag's
   # `<tag>-<arch>`, and `latest` following x86_64. It takes the build's
   # artifacts and runs nothing from the release: its checkout is the
-  # workflow's own commit, main's on a request (#1690).
+  # workflow's own commit, which is main's (#1690).
   publish:
     needs: [tag, evidence, soak, build]
     strategy:
@@ -263,6 +257,9 @@ jobs:
   # never ran for a release made this way, and v2.1.62 and v2.1.63 went out
   # without their evidence (#1209). The token may raise a workflow_dispatch,
   # so this dispatches both on the tag.
+  #
+  # The gates take hours, and a tag can be moved meanwhile, so each step first
+  # checks that the tag still names the commit that was checked and built.
   release:
     needs: [tag, publish, build]
     runs-on: ubuntu-24.04
@@ -272,6 +269,7 @@ jobs:
       actions: write   # dispatch the release's evidence and overview videos
     env:
       TAG: ${{ needs.tag.outputs.tag }}
+      SHA: ${{ needs.tag.outputs.sha }}
     steps:
       - uses: actions/download-artifact@v8.0.2
         with:
@@ -286,6 +284,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)" = "$SHA" ] ||
+            { echo "::error::$TAG moved after it was checked"; exit 1; }
           # Every app and architecture, or none: a release missing one is
           # what the shared artifact names produced (v2.1.63).
           test "$(ls org.tunaos.*-*.flatpak | wc -l)" -eq 6
@@ -299,6 +299,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)" = "$SHA" ] ||
+            { echo "::error::$TAG moved after it was checked"; exit 1; }
           gh workflow run release-evidence.yml -R "$GITHUB_REPOSITORY" --ref "$TAG" \
             -f tag="$TAG" -f attach=true
           gh workflow run overview-videos.yml -R "$GITHUB_REPOSITORY" --ref "$TAG"
