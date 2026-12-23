@@ -6,6 +6,7 @@
 // renders and wires signals; it must not grow logic that belongs here.
 
 pub mod controller;
+pub mod context;
 pub mod engine;
 pub mod export;
 pub mod fill;

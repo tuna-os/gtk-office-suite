@@ -12103,3 +12103,166 @@ class LettersWelcomeSmoke(BaseGUITestCase):
         self.assertNotIn("\u2022 Letters", body.name, "it never offers the app that is already open")
         self.wait_for_node(name="OK", roleName="push button").do_action(0)
         self.assertIsNone(self.process.poll(), "letters crashed on the welcome")
+
+
+class LettersMcpContextSmoke(BaseGUITestCase):
+    """Opt-in local stdio MCP document-context adapter (#1786):
+    - Disabled by default (`mcp-context-enabled = false`) and refuses `--mcp-stdio`
+      without reading stdin.
+    - When enabled and explicitly shared, an external local MCP client over stdio
+      reads the live GUI document (including unsaved edits), selection scope, and
+      revision snapshots, refuses stale `expected_revision`, and fails closed
+      after revocation.
+    """
+
+    app_name = "letters"
+
+    def setUp(self):
+        self._doc_dir = self.temp_dir(prefix="letters-mcp-doc-")
+        self._doc_path = os.path.join(self._doc_dir, "memo.md")
+        with open(self._doc_path, "w", encoding="utf-8") as f:
+            f.write("Initial memo")
+        self.isolate_gsettings(prefix="letters-mcp-cfg-")
+        super().setUp()
+
+    def _palette(self, command):
+        from dogtail import rawinput
+
+        rawinput.keyCombo("<Control>k")
+        self.wait_for_node(name="Command Palette")
+        rawinput.typeText(command)
+        time.sleep(0.5)  # pacing: let the palette filter run
+        rawinput.keyCombo("Return")
+
+    def test_external_mcp_client_reads_live_gui_document_and_agrees(self):
+        import json
+        import subprocess
+        from dogtail import rawinput
+        from framework.owned_processes import register as _register_launched
+
+        env = os.environ.copy()
+        env["GDK_BACKEND"] = "x11"
+        env.update(self.launch_env)
+
+        # 1. Disabled by default: `--mcp-stdio` must refuse before reading stdin.
+        default_val = subprocess.run(
+            ["gsettings", "get", "org.tunaos.suite", "mcp-context-enabled"],
+            env=env, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(default_val, "false")
+        refused = subprocess.run(
+            [self.bin_path, "--mcp-stdio", self._doc_path],
+            env=env,
+            input='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n',
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(refused.stdout, "")
+        self.assertIn("disabled", refused.stderr.lower())
+
+        # Stop the initial non-stdio window before launching with `--mcp-stdio`.
+        if self.process.poll() is None:
+            self.process.terminate()
+            self.process.wait(timeout=5)
+
+        # 2. Opt in and launch Letters with stdio MCP attached.
+        subprocess.run(
+            ["gsettings", "set", "org.tunaos.suite", "mcp-context-enabled", "true"],
+            env=env, check=True,
+        )
+        mcp_proc = subprocess.Popen(
+            [self.bin_path, "--mcp-stdio", self._doc_path],
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        _register_launched(self.app_name, mcp_proc)
+        self.process = mcp_proc
+        self._app_output = None
+
+        self.app = self.wait_for_app(self.app_name, pid=mcp_proc.pid)
+        self._activate_window()
+        editor = self.wait_for_node(roleName="text")
+        self.wait_until(lambda: editor.text, lambda t: "Initial memo" in (t or ""),
+                        description="memo.md to load into editor")
+
+        def rpc(method, params, req_id):
+            payload = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+            mcp_proc.stdin.write(payload + "\n")
+            mcp_proc.stdin.flush()
+            line = mcp_proc.stdout.readline()
+            self.assertTrue(line, "unexpected EOF from MCP stdio server")
+            return json.loads(line)
+
+        def notify(method, params=None):
+            msg = {"jsonrpc": "2.0", "method": method}
+            if params is not None:
+                msg["params"] = params
+            mcp_proc.stdin.write(json.dumps(msg) + "\n")
+            mcp_proc.stdin.flush()
+
+        # 3. External MCP client handshake & version negotiation.
+        init = rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "smoke-client", "version": "1.0"}}, 1)
+        self.assertEqual(init["result"]["protocolVersion"], "2025-03-26")
+        notify("notifications/initialized")
+        self.assertEqual(rpc("ping", {}, 2)["result"], {})
+
+        tools = rpc("tools/list", {}, 3)["result"]["tools"]
+        self.assertEqual({t["name"] for t in tools}, {"office_get_metadata", "office_get_context"})
+        for t in tools:
+            self.assertTrue(t["annotations"]["readOnlyHint"])
+
+        # Fails closed before the user explicitly shares the document.
+        unshared = rpc("tools/call", {"name": "office_get_context", "arguments": {}}, 4)
+        self.assertTrue(unshared["result"]["isError"])
+        self.assertEqual(unshared["result"]["structuredContent"]["error"], "no_document_shared")
+
+        # 4. Make an unsaved GUI edit and explicitly share the document.
+        rawinput.keyCombo("<Control>End")
+        rawinput.typeText(" - live edit")
+        self.wait_until(lambda: editor.text, lambda t: "live edit" in (t or ""),
+                        description="unsaved GUI edit to appear in editor")
+        gui_text = editor.text
+
+        self._palette("Share Context with Local Agent")
+        meta = self.wait_until(
+            lambda: rpc("tools/call", {"name": "office_get_metadata", "arguments": {}}, 5),
+            lambda r: not r["result"].get("isError", False),
+            description="document share grant to become active",
+        )
+        rev = meta["result"]["structuredContent"]["revision"]
+        self.assertGreater(rev, 0)
+        self.assertTrue(meta["result"]["structuredContent"]["dirty"])
+
+        ctx = rpc("tools/call", {"name": "office_get_context", "arguments": {"expected_revision": rev}}, 6)
+        sc = ctx["result"]["structuredContent"]
+        self.assertEqual(sc["scope"], "document")
+        self.assertEqual(sc["text"].strip(), gui_text.strip())
+
+        # Stale revision fails closed.
+        stale = rpc("tools/call", {"name": "office_get_context", "arguments": {"expected_revision": rev - 1}}, 7)
+        self.assertTrue(stale["result"]["isError"])
+        self.assertEqual(stale["result"]["structuredContent"]["error"], "stale_revision")
+
+        # 5. Select text in the GUI and confirm selection scope agrees.
+        ext = editor.queryComponent().getExtents(0)
+        rawinput.click(int(ext.x + min(40, max(5, ext.width // 4))), int(ext.y + min(40, max(5, ext.height // 4))))
+        rawinput.keyCombo("<Control>a")
+        sel = self.wait_until(
+            lambda: rpc("tools/call", {"name": "office_get_context", "arguments": {}}, 8),
+            lambda r: r["result"]["structuredContent"].get("scope") == "selection",
+            description="MCP context to reflect GUI selection",
+        )
+        self.assertEqual(sel["result"]["structuredContent"]["text"].strip(), gui_text.strip())
+
+        # 6. Revoking share fails closed.
+        self._palette("Stop Sharing Context")
+        revoked = self.wait_until(
+            lambda: rpc("tools/call", {"name": "office_get_context", "arguments": {}}, 9),
+            lambda r: r["result"].get("isError", False),
+            description="revoked grant to fail closed",
+        )
+        self.assertEqual(revoked["result"]["structuredContent"]["error"], "selection_revoked")
+        self.assertIsNone(mcp_proc.poll(), "letters crashed during MCP stdio session")

@@ -161,3 +161,51 @@ fn serve_round_trip_over_pipes_and_notifications_get_no_reply() {
     assert_eq!(lines.len(), 2);
     assert!(lines[1].contains("\\\"revision\\\":3"));
 }
+
+#[test]
+fn initialize_negotiates_supported_protocol_version() {
+    let (c, g, s, _) = setup("ver");
+    let req = |v: &str| {
+        let line = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":v}}).to_string();
+        let resp: Value = serde_json::from_str(&handle_line(&c, &g, &s, &line).unwrap()).unwrap();
+        resp["result"]["protocolVersion"].as_str().unwrap().to_string()
+    };
+    assert_eq!(req("2024-11-05"), "2024-11-05");
+    assert_eq!(req("2025-03-26"), "2025-03-26");
+    assert_eq!(req("2025-06-18"), "2025-06-18");
+    assert_eq!(req("1999-01-01"), MCP_PROTOCOL_VERSION);
+}
+
+#[test]
+fn grant_slot_requires_explicit_share_and_fails_closed_on_revoke_or_disable() {
+    let (c, _, s, d) = setup("slot");
+    let f = d.join("a.odt");
+    let slot = GrantSlot::new();
+    let call_slot = |enabled: bool, tool: &str, args: Value| -> Value {
+        let line = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":args}}).to_string();
+        serde_json::from_str(&handle_line_with_slot(&c, enabled, &slot, &s, &line).unwrap()).unwrap()
+    };
+
+    assert!(!slot.is_active());
+    assert_eq!(call_slot(true, "office_get_context", json!({}))["result"]["structuredContent"]["error"], "no_document_shared");
+
+    slot.share(&f).unwrap();
+    assert!(slot.is_active());
+    assert_eq!(call_slot(true, "office_get_context", json!({}))["result"]["structuredContent"]["text"], "hello world");
+    assert_eq!(call_slot(true, "office_get_context", json!({"expected_revision":"bad"}))["result"]["structuredContent"]["error"], "invalid_revision");
+    assert_eq!(call_slot(false, "office_get_context", json!({}))["result"]["structuredContent"]["error"], "disabled");
+
+    slot.revoke();
+    assert!(!slot.is_active());
+    assert_eq!(call_slot(true, "office_get_context", json!({}))["result"]["structuredContent"]["error"], "selection_revoked");
+}
+
+#[test]
+fn serve_with_slot_refuses_before_reading_when_disabled() {
+    let (c, _, s, _) = setup("slot-dis");
+    let slot = GrantSlot::new();
+    struct Boom;
+    impl BufRead for Boom { fn fill_buf(&mut self) -> std::io::Result<&[u8]> { panic!("read while disabled") } fn consume(&mut self, _: usize) {} }
+    impl std::io::Read for Boom { fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> { panic!("read while disabled") } }
+    assert!(matches!(serve_with_slot(|| false, &c, &slot, &s, Boom, Vec::new()), Err(ServeError::Disabled)));
+}

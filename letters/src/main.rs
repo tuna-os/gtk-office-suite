@@ -3,6 +3,7 @@ use adw::prelude::AdwDialogExt;
 use gtk4::{gio, prelude::*};
 mod bridge;
 mod mail_ui;
+mod mcp_context;
 mod window;
 mod doc_tab;
 mod dialogs;

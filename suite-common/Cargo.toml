@@ -11,6 +11,7 @@ workspace = true
 gtk4 = { version = "0.11", features = ["v4_14"] }
 libadwaita = { version = "0.9", features = ["v1_5"] }
 suite-common-core = { path = "../suite-common-core" }
+suite-context-mcp = { path = "../suite-context-mcp" }
 gettext-rs = { workspace = true }
 libc = "0.2"
 

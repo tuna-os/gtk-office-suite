@@ -1,6 +1,6 @@
 # RFC-0006: a local, read-only MCP document-context adapter (evaluation)
 
-Status: evaluation with a prototype (#1786). Not wired into any app.
+Status: evaluation + prototype (`suite-context-mcp`) + core/app wiring (#1786).
 
 ## What was evaluated
 
@@ -43,16 +43,26 @@ Three ideas carry over; one does not.
 - **Tools:** `office_get_metadata`, `office_get_context` (selection when there is
   one, otherwise the document), both `readOnlyHint`.
 
-## Not done / open
+## App integration & verification
 
-- No app implements `ContextSource` yet, so the acceptance item "context agrees
-  with the actual GUI document" is **not** shown. It needs the Letters/Tables/
-  Decks wiring, a user-facing enable and share control (and its wording), and a
-  GUI test that compares the answer with the window.
-- No run against a real external MCP client; the prototype is tested over
-  in-memory pipes with hand-written JSON-RPC.
-- Only the MCP stdio basics are implemented (`initialize`, `ping`,
-  `tools/list`, `tools/call`). Version negotiation is not.
+- **GTK-free `ContextSource` extraction:** implemented in `letters-core::context`,
+  `tables-core::context`, and `decks-core::context` over each crate's live
+  document model (`Document`, `WorkbookController`, `DecksController`).
+- **Opt-in & explicit share:** `org.tunaos.suite` key `mcp-context-enabled`
+  defaults to `false` (exposed in Preferences across Letters, Tables, and Decks).
+  `--mcp-stdio` refuses before reading stdin while disabled. Primary menu /
+  command-palette actions (`app.share-mcp-context`, `app.revoke-mcp-context`)
+  grant and revoke a single saved regular document; closing, switching tabs/files,
+  or toggling off the preference revokes the `GrantSlot` immediately.
+- **Protocol version negotiation:** `initialize` negotiates against
+  `SUPPORTED_PROTOCOL_VERSIONS` (`2025-06-18`, `2025-03-26`, `2024-11-05`).
+- **GUI & external client test:** `LettersMcpContextSmoke` in `tests/gui/test_smoke.py`
+  verifies disabled-by-default refusal, external stdio MCP client handshake,
+  unsaved live GUI edits agreeing with the GTK editor, selection scope,
+  `stale_revision`, and `selection_revoked`.
+
+## Remaining open / deferred
+
 - Mutation stays out. Any later tool needs its own design: edits applied
   through the live model as one undo step, checked against `expected_revision`,
   attributed to the agent, and refused on a read-only or commenter role.

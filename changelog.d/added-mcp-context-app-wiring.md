@@ -1,0 +1,1 @@
+- Wire the opt-in local stdio MCP document-context adapter (`suite-context-mcp`) into Letters, Tables, and Decks via GTK-free `ContextSource` extractors, Preferences opt-in (`org.tunaos.suite` `mcp-context-enabled`, off by default), explicit share/revoke controls, protocol version negotiation, and a GUI + external stdio MCP client smoke test (#1786).
