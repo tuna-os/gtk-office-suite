@@ -1771,6 +1771,104 @@ fn table_column_widths_survive_writer_both_ways() {
     close(&rt, "odt → Writer → docx");
 }
 
+/// Our page draws a .docx's columns as wide as Writer makes them on import,
+/// to the twip (#1616): Writer cuts most column edges a twip or so short,
+/// but leaves equal and nearly equal columns as they are.
+#[test]
+fn docx_column_edges_are_writers() {
+    use letters_core::layout::{layout, Item, LayoutOptions, MonoShaper};
+    let Some(bin) = require_or_skip() else { return };
+    let mut grids: Vec<Vec<u32>> = [
+        &[4220, 4816][..],
+        &[3009, 3009, 3009],
+        &[3005, 3005, 3005],
+        &[4508, 4509],
+        &[2254, 2254, 2254, 2255],
+        &[2254, 2254, 2260, 2249],
+        &[2254, 2254, 2255, 2254],
+        &[1803, 1803, 1803, 1803, 1804],
+        &[567, 5000, 1234, 2235],
+        &[1000, 1100, 1200, 1300, 1400, 1500],
+    ]
+    .iter()
+    .map(|g| g.to_vec())
+    .collect();
+    // Writer keeps a table's width in 1/100 mm, which moves some widths by a
+    // twip in a pattern that repeats every 72.
+    grids.extend((0..72).map(|n| vec![2900, 3100 + n, 2700]));
+
+    let mut d = Document::from_plain_text("after the tables");
+    for grid in grids.iter().rev() {
+        let table = d.insert_table_at(0, 1, grid.len() as u32);
+        d.table_columns.insert(table, grid.iter().map(|w| f64::from(*w) / 20.0).collect());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let stated = dir.path().join("stated.docx");
+    docx::write(&d, &stated).expect("write docx");
+    // The same tables with no width of their own, whose sum Writer rounds.
+    let auto = dir.path().join("auto.docx");
+    without_table_widths(&stated, &auto);
+
+    for docx_path in [stated, auto] {
+        let _ = soffice_convert(bin, &docx_path, "odt").ok();
+        let odt_path = docx_path.with_extension("odt");
+        assert!(odt_path.exists(), "soffice did not convert docx to odt");
+        let odt = letters_core::odt::read(odt_path.to_str().unwrap()).expect("read converted odt");
+        assert!(!odt.table_edges_rounded, "Writer's widths need no more cutting");
+        let twips = |pt: f64| (pt * 20.0).round() as u32;
+        let writer: Vec<Vec<u32>> = odt.table_columns.values().map(|w| w.iter().map(|w| twips(*w)).collect()).collect();
+
+        // One row per table, so a cell in column 0 starts the next table.
+        let doc = docx::read(docx_path.to_str().unwrap()).expect("read docx");
+        let mut ours: Vec<Vec<u32>> = Vec::new();
+        for item in layout(&doc, &LayoutOptions::default(), &mut MonoShaper).pages.iter().flat_map(|p| &p.items) {
+            if let Item::Cell { col, width_pt, .. } = item {
+                if *col == 0 {
+                    ours.push(Vec::new());
+                }
+                ours.last_mut().expect("a first column").push(twips(*width_pt));
+            }
+        }
+        let name = docx_path.file_name().unwrap();
+        assert_eq!((ours.len(), writer.len()), (grids.len(), grids.len()), "{name:?}");
+        for ((grid, ours), writer) in grids.iter().zip(&ours).zip(&writer) {
+            // The last column is what the others leave: Writer 24.2 draws it
+            // so but can write it out a twip short.
+            let last = grid.len() - 1;
+            assert_eq!(ours[..last], writer[..last], "{name:?} {grid:?}: ours {ours:?}, Writer's {writer:?}");
+            assert!(ours[last].abs_diff(writer[last]) <= 1, "{name:?} {grid:?}: ours {ours:?}, Writer's {writer:?}");
+        }
+    }
+}
+
+/// Copy the .docx at `from` to `to` without its tables' `w:tblW`.
+fn without_table_widths(from: &std::path::Path, to: &std::path::Path) {
+    use std::io::{Read, Write};
+    let mut zin = zip::ZipArchive::new(std::fs::File::open(from).unwrap()).unwrap();
+    let mut zout = zip::ZipWriter::new(std::fs::File::create(to).unwrap());
+    for i in 0..zin.len() {
+        let mut part = zin.by_index(i).unwrap();
+        let name = part.name().unwrap().to_string();
+        let mut bytes = Vec::new();
+        part.read_to_end(&mut bytes).unwrap();
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(bytes).unwrap();
+            let mut pieces = xml.split("<w:tblW ");
+            let mut out = pieces.next().unwrap().to_string();
+            let mut cut = 0;
+            for piece in pieces {
+                out.push_str(piece.split_once("/>").expect("an empty element").1);
+                cut += 1;
+            }
+            assert!(cut > 0, "the tables state their widths");
+            bytes = out.into_bytes();
+        }
+        zout.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zout.write_all(&bytes).unwrap();
+    }
+    zout.finish().unwrap();
+}
+
 /// Table row heights through LibreOffice, both ways, as for column
 /// widths: a minimum height stays a minimum and a fixed one stays fixed.
 /// A form's tall answer rows were drawn one line high without them.

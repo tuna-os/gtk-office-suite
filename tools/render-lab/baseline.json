@@ -427,6 +427,11 @@
     "B": "green",
     "C": "green"
   },
+  "letters/table-column-edges": {
+    "A": "green",
+    "B": "green",
+    "C": "green"
+  },
   "letters/table-row-min-height-page-break": {
     "A": "green",
     "B": "green",

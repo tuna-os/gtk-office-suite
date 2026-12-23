@@ -17,7 +17,7 @@ def letters(img):
     from docx.enum.section import WD_ORIENT
     from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
     from docx.oxml import parse_xml
-    from docx.shared import Inches, Pt, RGBColor
+    from docx.shared import Inches, Pt, RGBColor, Twips
 
     d = os.path.join(core.OUT, "letters")
     os.makedirs(d, exist_ok=True)
@@ -490,6 +490,43 @@ def letters(img):
     t.cell(1, 0).text = "Row 2 Col 1"
     t.cell(1, 1).text = "Row 2 Col 2"
     save(x, "table-row-split", "A table row near the bottom of a page moves whole to the next page when its text lines do not fit")
+
+    x = doc()
+    # Reduced from real-dcms-business-appointment-rules-between-october
+    # (#1616): Writer moves the columns of a .docx table by up to a twip or
+    # so on import, and a line that only just fits its cell then breaks at
+    # another word. The first table's second column (4816 twips in the file)
+    # is 4817 there: its lines are 4600 to 4601 twips wide, in 4817 less 216
+    # of cell margins, and stay on one line. The second table's equal columns
+    # stay 3009 each: its lines, 2792 to 2793 twips, need all of that.
+    def edge_table(widths, rows):
+        t = x.add_table(rows=len(rows), cols=len(widths))
+        t.style = "Table Grid"
+        for column, width in zip(t.columns, widths):
+            column.width = Twips(width)
+        for row, texts in zip(t.rows, rows):
+            for cell, width, text in zip(row.cells, widths, texts):
+                cell.width = Twips(width)
+                cell.text = text
+
+    x.add_paragraph("Two columns, 4220 and 4816 twips:")
+    edge_table(
+        [4220, 4816],
+        [
+            ("First", "this must in sum or moss with noon time line us"),
+            ("Second", "this and room soon moss limits months by noon"),
+            ("Third", "months must limits month us this moss old with"),
+        ],
+    )
+    x.add_paragraph("Three equal columns of 3009 twips:")
+    edge_table(
+        [3009, 3009, 3009],
+        [
+            ("any on report done nine been", "First", "Second"),
+            ("us been zone nine post house", "Third", "Fourth"),
+        ],
+    )
+    save(x, "table-column-edges", "Two tables whose tight lines each stay on one line, as Writer's column widths allow")
 
     x = doc()
     x.add_paragraph("Image below:")

@@ -389,6 +389,23 @@ def strip_page_furniture(img):
     return out
 
 
+def clear_bottom_gridline(ours, ox, oy):
+    """Blank the bottom gridline of a capture whose cells, from (ox, oy), end
+    at a gridline on both their right and bottom edges; else change nothing.
+
+    The two share the corner pixel, which stays with the right one, so each
+    can be told from the other. A gridline is one pixel wide: when the column
+    (row) before the edge is all ink too, the viewport cut a fill short."""
+    cells = np.asarray(ours.crop((ox, oy, ours.width, ours.height)))
+    ink = ink_mask(cells)
+    if min(ink.shape) < 2 or not (ink[:, -1].all() and ink[-1, :].all()):
+        return
+    if ink[:, -2].all() or ink[-2, :].all():
+        return
+    blank = tuple(int(v) for v in background(cells))
+    ours.paste(blank, (ox, ours.height - 1, ours.width - 1, ours.height))
+
+
 def align(app, lo_path, ours_path, page_window=False):
     """Put both renderings in one coordinate space; returns (ref, ours,
     scale) where scale is our size / LibreOffice's for the same content
@@ -428,6 +445,9 @@ def align(app, lo_path, ours_path, page_window=False):
         # then an ink bounding box, not a framed used range. Remove our
         # screen headings and crop to ink too, or their labels and the
         # unused cell padding get stretched into the document (#1348).
+        # With a gridline on both edges, clearing the right one below would
+        # take the corner from the bottom one, which would then read as cut ink.
+        clear_bottom_gridline(ours, ox, oy)
         cells = ours.crop((ox, oy, ours.width, ours.height))
         ink = ink_mask(np.asarray(cells))
         # A paged capture ends at its used range's last gridline: a line the

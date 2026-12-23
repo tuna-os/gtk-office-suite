@@ -811,6 +811,18 @@ pub struct Document {
     /// words may give up a quarter of its width (#2526).
     #[serde(default, skip_serializing_if = "is_false")]
     pub justify_shrinks: bool,
+    /// Whether tables are laid out with Writer's cutting of a Word file's
+    /// column edges (see `layout::rounded_edges`). Set by the .docx reader
+    /// only and saved to no file format: `table_columns` keeps the file's
+    /// exact widths, since cutting them again on each save would shrink them.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub table_edges_rounded: bool,
+    /// The tables of a Word file that give no width of their own (`w:tblW`
+    /// `auto`, or none), by table id: Writer rounds the sum of their columns
+    /// up, and keeps a width the file states. Set by the .docx reader for
+    /// `table_edges_rounded` and saved to no file format.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub table_auto_width: std::collections::BTreeSet<u32>,
     /// The first page's own header, when it has one (Word's "different
     /// first page", ODF's `style:header-first`): a title page's letterhead
     /// over a running header. `None` is the first page with the header the
@@ -1143,6 +1155,8 @@ impl Document {
             space_adds: false,
             // A new document is a Word 2013 one, as its .docx says.
             justify_shrinks: true,
+            table_edges_rounded: false,
+            table_auto_width: Default::default(),
             first_header: None,
             first_footer: None,
             page: None,
@@ -1452,6 +1466,7 @@ impl Document {
         self.table_whole_rows.remove(&table);
         self.table_header_rows.remove(&table);
         self.table_relative.remove(&table);
+        self.table_auto_width.remove(&table);
         self.table_open_edges.remove(&table);
         self.table_valign.remove(&table);
         if rows == 0 || cols == 0 {
