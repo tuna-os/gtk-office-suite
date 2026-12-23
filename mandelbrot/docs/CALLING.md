@@ -64,6 +64,11 @@ When someone starts a call and their client sends a call notification (MSC4075
 notification portal v2 `call.incoming` category: fully supported on Phosh, landing across GNOME
 Shell releases, and shown as a normal notification with action buttons elsewhere.
 
+If the notification asks to ring, the dock icon also asks for attention, on docks that read
+`com.canonical.Unity.LauncherEntry` (tuna-desktop, KDE Plasma, Dash to Dock). It stops when you
+answer or decline the call, from this or another session, when you open the room, when the call
+ends, or when the time that the caller's client gave it to ring has passed (2 minutes at most).
+
 Whether the notification arrives at all depends on your homeserver's push rules matching the
 `m.rtc.notification` event. Mandelbrot does not ring through its own system; if the server does not
 flag the event as notifying, there is nothing to show.

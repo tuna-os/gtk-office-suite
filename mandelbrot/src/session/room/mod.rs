@@ -71,8 +71,10 @@ use super::{
     room_list::RoomMetainfo,
 };
 use crate::{
+    Application,
     components::{AtRoom, AvatarImage, AvatarUriSource, PillSource},
     gettext_f,
+    launcher_entry::RoomUploads,
     prelude::*,
     spawn, spawn_tokio,
     utils::{BoundObjectWeakRef, string::linkify},
@@ -1533,6 +1535,14 @@ mod imp {
             self.notification_count.set(count);
             self.set_has_notifications(count > 0);
             self.obj().notify_notification_count();
+
+            if let Some(session) = self.session.upgrade() {
+                Application::default().launcher_entry().set_unread(
+                    session.session_id(),
+                    self.matrix_room().room_id(),
+                    count,
+                );
+            }
         }
 
         /// Set whether this room has unread notifications.
@@ -1719,80 +1729,104 @@ mod imp {
             }
         }
 
-        /// Watch errors in the send queue to try to handle them.
+        /// Watch the send queue to try to handle its errors, and to show the
+        /// progress of the uploads on the dock icon.
         fn watch_send_queue(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            let session_id = session.session_id().to_owned();
             let matrix_room = self.matrix_room().clone();
 
             let room_weak = glib::SendWeakRef::from(self.obj().downgrade());
             spawn_tokio!(async move {
                 let send_queue = matrix_room.send_queue();
-                let subscriber = match send_queue.subscribe().await {
-                    Ok((_, subscriber)) => BroadcastStream::new(subscriber),
+                let (echoes, mut subscriber) = match send_queue.subscribe().await {
+                    Ok((echoes, subscriber)) => (echoes, BroadcastStream::new(subscriber)),
                     Err(error) => {
                         warn!("Failed to listen to room send queue: {error}");
                         return;
                     }
                 };
 
-                subscriber
-                    .for_each(move |update| {
-                        let room_weak = room_weak.clone();
-                        async move {
-                            let Ok(RoomSendQueueUpdate::SendError {
-                                error,
-                                is_recoverable: true,
-                                ..
-                            }) = update
-                            else {
+                let mut uploads = RoomUploads::default();
+                uploads.sync(&echoes);
+                let mut running_uploads = Vec::new();
+
+                while let Some(update) = subscriber.next().await {
+                    if let Ok(update) = &update {
+                        uploads.update(update);
+                    } else if let Ok((echoes, _)) = send_queue.subscribe().await {
+                        // We missed some updates, start again from the content of the queue.
+                        uploads.sync(&echoes);
+                    }
+
+                    let running = uploads.running();
+                    if running != running_uploads {
+                        running_uploads.clone_from(&running);
+                        let session_id = session_id.clone();
+                        let room_id = matrix_room.room_id().to_owned();
+                        glib::MainContext::default().spawn(async move {
+                            Application::default().launcher_entry().set_uploads(
+                                &session_id,
+                                &room_id,
+                                running,
+                            );
+                        });
+                    }
+
+                    let Ok(RoomSendQueueUpdate::SendError {
+                        error,
+                        is_recoverable: true,
+                        ..
+                    }) = update
+                    else {
+                        continue;
+                    };
+
+                    let room_weak = room_weak.clone();
+                    let ctx = glib::MainContext::default();
+                    ctx.spawn(async move {
+                        spawn!(async move {
+                            let Some(obj) = room_weak.upgrade() else {
+                                return;
+                            };
+                            let Some(session) = obj.session() else {
                                 return;
                             };
 
-                            let ctx = glib::MainContext::default();
-                            ctx.spawn(async move {
-                                spawn!(async move {
-                                    let Some(obj) = room_weak.upgrade() else {
-                                        return;
-                                    };
-                                    let Some(session) = obj.session() else {
-                                        return;
-                                    };
+                            if session.is_offline() {
+                                // The queue will be restarted when the session is back
+                                // online.
+                                return;
+                            }
 
-                                    if session.is_offline() {
-                                        // The queue will be restarted when the session is back
-                                        // online.
-                                        return;
+                            let duration = match error.client_api_error_kind() {
+                                Some(ErrorKind::LimitExceeded(LimitExceededErrorData {
+                                    retry_after: Some(retry_after),
+                                    ..
+                                })) => match retry_after {
+                                    RetryAfter::Delay(duration) => Some(*duration),
+                                    RetryAfter::DateTime(time) => {
+                                        time.duration_since(SystemTime::now()).ok()
                                     }
+                                },
+                                _ => None,
+                            };
+                            let retry_after = duration
+                                .and_then(|d| d.as_secs().try_into().ok())
+                                .unwrap_or(DEFAULT_RETRY_AFTER);
 
-                                    let duration = match error.client_api_error_kind() {
-                                        Some(ErrorKind::LimitExceeded(
-                                            LimitExceededErrorData {
-                                                retry_after: Some(retry_after),
-                                                ..
-                                            },
-                                        )) => match retry_after {
-                                            RetryAfter::Delay(duration) => Some(*duration),
-                                            RetryAfter::DateTime(time) => {
-                                                time.duration_since(SystemTime::now()).ok()
-                                            }
-                                        },
-                                        _ => None,
-                                    };
-                                    let retry_after = duration
-                                        .and_then(|d| d.as_secs().try_into().ok())
-                                        .unwrap_or(DEFAULT_RETRY_AFTER);
-
-                                    glib::timeout_add_seconds_local_once(retry_after, move || {
-                                        let matrix_room = obj.matrix_room().clone();
-                                        // Getting a room's send queue requires a tokio executor.
-                                        spawn_tokio!(async move {
-                                            matrix_room.send_queue().set_enabled(true);
-                                        });
-                                    });
+                            glib::timeout_add_seconds_local_once(retry_after, move || {
+                                let matrix_room = obj.matrix_room().clone();
+                                // Getting a room's send queue requires a tokio executor.
+                                spawn_tokio!(async move {
+                                    matrix_room.send_queue().set_enabled(true);
                                 });
                             });
-                        }
-                    })
-                    .await;
+                        });
+                    });
+                }
             });
         }
 

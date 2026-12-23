@@ -61,6 +61,7 @@ then updates GObject properties, which the Blueprint UI binds to.
 | `src/utils/` | Helpers: Matrix utilities, media (including `audio_recorder.rs`), location, strings, list models. |
 | `src/system_settings/` | Desktop settings read through the Settings portal. |
 | `src/intent.rs` | Intents a session handles once, such as showing a call from a notification. |
+| `src/launcher_entry.rs` | What the dock icon shows, over `com.canonical.Unity.LauncherEntry`: unread notifications, ringing calls, upload progress. |
 | `data/` | Desktop file, AppStream metainfo, GSettings schema, icons, stylesheet, other resources. |
 | `po/` | Translations. |
 | `build-aux/` | Development Flatpak manifest, Blueprint compile helper, upstream sync script. |

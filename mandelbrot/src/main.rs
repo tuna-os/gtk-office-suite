@@ -22,6 +22,7 @@ mod hand_off;
 mod i18n;
 mod identity_verification_view;
 mod intent;
+mod launcher_entry;
 mod login;
 mod prelude;
 mod search_provider;

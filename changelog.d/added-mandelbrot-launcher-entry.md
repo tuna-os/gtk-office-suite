@@ -1,0 +1,1 @@
+- Mandelbrot: the dock icon asks for attention while a call rings, shows the combined progress of the files being sent and counts unread notifications, on docks that read `com.canonical.Unity.LauncherEntry` (#3291).
