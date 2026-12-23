@@ -46,6 +46,7 @@ jobs:
   # performance budgets, at the revision.
   readers:
     runs-on: ubuntu-24.04
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -98,6 +99,7 @@ jobs:
     needs: [tests, visual, readers]
     if: always()
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write   # attach the bundle to the release
     env:

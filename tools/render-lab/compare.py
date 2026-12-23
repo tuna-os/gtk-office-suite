@@ -273,6 +273,38 @@ def snap_window_to_ink(ref, ours, found):
     return left, top, right, bottom, k
 
 
+def text_past_window(ours, right, bottom):
+    """Whether our capture shows a whole line (column) of cell text right
+    of or below a page window: cells the printed page does not show.
+
+    A ratio of sizes misses a page a row or two short of our capture:
+    paginated-ods-header-margin prints rows 1-48 on page 1 and our grid
+    shows all 50, 4% more, under PAGE_WINDOW_OVERFLOW_SAME_SIZE, so the
+    50 rows were squeezed onto the page's 48 (Tier B SSIM 0.47). Text the
+    window's edge cuts through is the page's own last line, drawn a little
+    lower in ours (otsi-annual-review's rows are 2% taller), so a run of
+    text starting at the edge does not count. Gridlines run on past the
+    last cell, so lines unbroken along half the band are rules, not text."""
+    ink = ink_mask(np.asarray(ours))
+
+    def whole_line(band, axis):
+        # Rows (axis=1) or columns (axis=0) of the band holding text.
+        if not band.size:
+            return False
+        rules = (longest_run(band, 1) >= 0.5 * band.shape[1])[:, None] | (
+            longest_run(band, 0) >= 0.5 * band.shape[0]
+        )[None, :]
+        text = (band & ~rules).any(axis=axis)
+        # Skip the run the edge cuts through, and the blank after it.
+        i = 0
+        while i < len(text) and text[i]:
+            i += 1
+        return bool(text[i:].any())
+
+    bottom, right = int(round(bottom)), int(round(right))
+    return whole_line(ink[bottom:, :right], 1) or whole_line(ink[:bottom, right:], 0)
+
+
 def window_to_page(ref, ours, scale):
     """Cut our capture to the part of the sheet one printed page shows.
 
@@ -298,8 +330,10 @@ def window_to_page(ref, ours, scale):
     right, bottom = min(ours.width, int(round(right))), min(ours.height, int(round(bottom)))
     if right - left < 16 or bottom - top < 16:
         return ref, ours, scale
-    overflow = PAGE_WINDOW_OVERFLOW_SAME_SIZE if abs(k - 1.0) <= GREEN_SCALE else PAGE_WINDOW_OVERFLOW
-    if ours.width <= (right - left) * overflow and ours.height <= (bottom - top) * overflow:
+    same_size = abs(k - 1.0) <= GREEN_SCALE
+    overflow = PAGE_WINDOW_OVERFLOW_SAME_SIZE if same_size else PAGE_WINDOW_OVERFLOW
+    holds_more = ours.width > (right - left) * overflow or ours.height > (bottom - top) * overflow
+    if not holds_more and not (same_size and text_past_window(ours, right, bottom)):
         return ref, ours, scale
     # Where the page runs past our capture (a capture cut at the screen's
     # height, a page holding more rows), the window keeps the page's size
@@ -902,6 +936,15 @@ def format_lost_lines(m):
     return f"lost: {' '.join(lines)} missed: {', '.join(m.get('missed_words') or [])}"
 
 
+def tier_a_losses(card):
+    """Tier A's lost lines, one line per document that is not green there."""
+    return "".join(
+        f"{key} A:{tiers['A']['verdict']} {format_lost_lines(tiers['A']) or 'no lost lines'}\n"
+        for key, tiers in sorted(card.items())
+        if tiers.get("A") and tiers["A"]["verdict"] != "green"
+    )
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("fixtures")
@@ -963,6 +1006,9 @@ def main():
     }
     with open(os.path.join(args.out, "scorecard.json"), "w") as f:
         json.dump(card, f, indent=2, sort_keys=True)
+    # run.sh prints it beside the ratchet's verdict for the real documents.
+    with open(os.path.join(args.out, "lost-lines.txt"), "w") as f:
+        f.write(tier_a_losses(card))
     for t in TIERS:
         if any(totals[t][k] for k in ("green", "amber", "red")):
             print(f"Tier {t}: " + ", ".join(f"{totals[t][k]} {k}" for k in VERDICT_RANK))
