@@ -1518,7 +1518,9 @@ fn layout_table(flow: &mut Flow, doc: &Document, range: std::ops::Range<usize>, 
     // and between columns a table keeps to its column.
     let fits = flow.geometry.columns > 1 || doc.table_relative.contains(&first.table);
     let room = if fits { table_w } else { table_w + flow.geometry.margin_right_pt.max(0.0) };
-    let widths = column_widths(doc.table_columns.get(&first.table), cols as usize, table_w, room);
+    let cut = (doc.table_edges_rounded && !doc.table_relative.contains(&first.table))
+        .then(|| if doc.table_auto_width.contains(&first.table) { TableWidth::Auto } else { TableWidth::Stated });
+    let widths = column_widths(doc.table_columns.get(&first.table), cols as usize, table_w, room, cut);
     let indent = doc.table_indent.get(&first.table).copied().unwrap_or(0.0);
     let col_x: Vec<f64> = widths.iter().scan(indent, |x, w| { let at = *x; *x += w; Some(at) }).collect();
     let spans: &[crate::model::CellSpan] = doc.table_spans.get(&first.table).map_or(&[], Vec::as_slice);
@@ -2201,16 +2203,85 @@ fn slice_notes(doc: &Document, paras: &[CellParagraph], slices: &[Slice]) -> Vec
 
 /// A table's `cols` column widths: the file's, scaled down to `room` if
 /// they add up to more, or equal columns across `table_w` without them (or
-/// when the table has gained or lost a column since).
-fn column_widths(file: Option<&Vec<f64>>, cols: usize, table_w: f64, room: f64) -> Vec<f64> {
+/// when the table has gained or lost a column since). With `cut`,
+/// the file's widths used unscaled are cut as Writer cuts a Word file's
+/// ([`rounded_edges`]).
+fn column_widths(file: Option<&Vec<f64>>, cols: usize, table_w: f64, room: f64, cut: Option<TableWidth>) -> Vec<f64> {
     match file.filter(|w| w.len() == cols && w.iter().all(|x| x.is_finite() && *x > 0.0)) {
         Some(w) => {
             let total: f64 = w.iter().sum();
+            if let Some(kind) = cut.filter(|_| total <= room) {
+                let twips: Vec<u64> = w.iter().map(|x| (x * 20.0).round() as u64).collect();
+                if let Some(rounded) = rounded_edges(&twips, kind) {
+                    return rounded.into_iter().map(|x| x as f64 / 20.0).collect();
+                }
+            }
             let scale = if total > room { room / total } else { 1.0 };
             w.iter().map(|x| x * scale).collect()
         }
         None => vec![table_w / cols as f64; cols],
     }
+}
+
+/// Where the width of a Word file's table comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TableWidth {
+    /// Its columns: the file gives none (`Document::table_auto_width`).
+    Auto,
+    /// The file.
+    Stated,
+}
+
+/// Column widths in twips as Writer has them after importing a .docx, for
+/// the widths of its grid. Writer
+///
+/// 1. adds up the columns of a table without a width of its own and rounds
+///    that up to 1/100 mm, which makes some tables a twip wider;
+/// 2. makes the table with equal columns;
+/// 3. moves each inner edge to where the file has it, in 1/10000 of the
+///    table's width, cut to a whole twip. An equal edge that is already
+///    there by that measure is left alone, so equal columns stay equal
+///    where the cut alone would take a twip off some of them.
+///
+/// So 4220 and 4816 become 4219 and 4817, and 3009 three times stays. (See
+/// `DomainMapperTableManager::endOfRowAction`, `lcl_SetTableSeparators` and
+/// `SwTable::NewSetTabCols` in LibreOffice.) Writer does this row by row; a
+/// row with merged cells starts from other equal columns there, so an edge
+/// of it can be a twip away from this one. `None` when the table, or a
+/// column so cut, would have no width.
+fn rounded_edges(widths: &[u64], kind: TableWidth) -> Option<Vec<u64>> {
+    const PARTS: u64 = 10_000;
+    /// The width Writer gives a table before it knows the file's.
+    const NEW_TABLE: u64 = 65_535;
+    let count = widths.len() as u64;
+    let total: u64 = widths.iter().sum();
+    if total == 0 {
+        return None;
+    }
+    let table = match kind {
+        // 127/72 of a 1/100 mm to the twip.
+        TableWidth::Auto => ((total * 127).div_ceil(72) * 144 + 127) / 254,
+        TableWidth::Stated => total,
+    };
+    let equal = NEW_TABLE / count;
+    let (mut sum, mut left) = (0, 0);
+    (1..=count)
+        .zip(widths)
+        .map(|(n, width)| {
+            sum += width;
+            let edge = if n == count {
+                table
+            } else {
+                let start = n * equal * table / NEW_TABLE;
+                let from = start * PARTS / table * table / PARTS;
+                let to = (2 * sum * PARTS + total) / (2 * total) * table / PARTS;
+                if from == to { start } else { to }
+            };
+            let width = edge.checked_sub(left).filter(|w| *w > 0);
+            left = edge;
+            width
+        })
+        .collect()
 }
 
 /// The cursor that fills columns and pages.
