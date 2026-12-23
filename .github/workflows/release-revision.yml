@@ -45,6 +45,8 @@ permissions:
 jobs:
   scheduled-evidence-is-current:
     runs-on: ubuntu-24.04
+    # only 1 runs in 30 days (p95 0.3 min): provisional (#3199).
+    timeout-minutes: 60
     steps:
       # Full history: a release commit is certified by evidence recorded at
       # its parent when the two differ only in release metadata, and
@@ -75,6 +77,8 @@ jobs:
   # skipped or never ran is refused like one whose Rust test was.
   release-critical-tests:
     runs-on: ubuntu-24.04
+    # only 1 runs in 30 days (p95 11.4 min): provisional (#3199).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:

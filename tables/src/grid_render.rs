@@ -466,6 +466,12 @@ const CALC_STD_ROW_PX: f64 = 0.178 * 96.0;
 fn calc_optimal_row_px(size_pt: f64) -> f64 {
     ((1.18 * size_pt + 0.84) * 96.0 / 72.0).max(CALC_STD_ROW_PX)
 }
+
+/// Whether one line in a cell's own font size fits a row of `row_px` as
+/// Calc fits it (`calc_optimal_row_px`), so the row needn't grow for it.
+fn one_line_fits_row(font_size: Option<f64>, row_px: f64) -> bool {
+    font_size.is_some_and(|size| calc_optimal_row_px(size) <= row_px + 0.5)
+}
 /// What any other grown row adds (an xlsx row with no height of its own
 /// holding wrapped or resized text). Taking Calc's 2 here too turned
 /// july-2026-fiscal-risks' Tier A red in CI.
@@ -596,6 +602,14 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             // are 20 px in Calc, where the grown row's padding made them 23
             // (tables/unheaded-bordered-musts, #1939).
             if !fit && layout.line_count() <= 1 && !style.font_size.is_some_and(|s| s > sheet.default_font_size) {
+                continue;
+            }
+            // Nor does one line in a larger font that Calc's optimal height
+            // still fits in the row as it is: 12 pt needs 20 px, so the 12 pt
+            // Arial rows of avian-influenza and exceptional-learning, under
+            // an 11 pt default and a 15.5 or 15 pt row, are 20 px in Calc,
+            // where growing them for the font made them 24.
+            if !fit && layout.line_count() <= 1 && one_line_fits_row(style.font_size, sheet.row_heights[r]) {
                 continue;
             }
             // A row at the sheet's own default grows by the grown row's
@@ -743,13 +757,36 @@ pub fn follow_selection(ga: &crate::grid_area::GridArea, sheet: &SheetModel, h: 
     ga.set_geometry(sheet, (h.value(), v.value()));
 }
 
+/// The top-left cell to scroll a frozen sheet's saved view to. In the
+/// render lab's dump that is where Calc's printed page 1 starts instead:
+/// the print area's first cell, or no scroll at all without one
+/// (`restore_saved_view`).
+fn view_to_restore(
+    saved: Option<(usize, usize)>, dumping: bool, print_area: Option<(usize, usize, usize, usize)>,
+) -> Option<(usize, usize)> {
+    if !dumping {
+        return saved;
+    }
+    saved.and(print_area.map(|(top, left, _, _)| (top, left)))
+}
+
 /// Scroll to where the file's saved view left the active sheet
 /// (`SheetModel::view_top_left`), once, the first time it is shown.
+///
+/// The render lab's dump is scored against LibreOffice's printed page 1,
+/// which starts at the print area whatever view the file was saved with,
+/// and at the sheet's first row without one. So the dump scrolls to the
+/// print area's first cell, which the frozen fixture saves as its view too,
+/// and otherwise not at all: avian-influenza-in-wild-birds is saved
+/// scrolled to row 1058 with no print area, and its dump showed week 9
+/// against the page's week 1 (words 0.55).
 pub fn restore_saved_view(state: &Rc<RefCell<crate::window::AppState>>, h: &gtk4::Adjustment, v: &gtk4::Adjustment) {
     let (x, y) = {
         let st = state.borrow();
         let mut sheet = st.sheet_mut();
-        let Some((r, c)) = sheet.view_top_left.take() else { return };
+        let saved = sheet.view_top_left.take();
+        let dumping = suite_common::render_dump::active();
+        let Some((r, c)) = view_to_restore(saved, dumping, sheet.print_area) else { return };
         tables_core::sheet::scroll_to_top_left(r, c, &sheet)
     };
     use gtk4::prelude::AdjustmentExt;
@@ -1321,6 +1358,20 @@ fn draw_page_png(
 
 #[cfg(test)]
 mod tests {
+    /// The app scrolls to the saved view (avian-influenza is saved at row
+    /// 1058). The render lab's dump starts where Calc's page 1 does: at the
+    /// print area (the frozen fixture's E20), or at the top without one.
+    #[test]
+    fn the_dump_starts_where_the_printed_page_does() {
+        let area = Some((19, 4, 38, 8));
+        assert_eq!(super::view_to_restore(Some((1057, 0)), false, None), Some((1057, 0)));
+        assert_eq!(super::view_to_restore(Some((1057, 0)), true, None), None);
+        assert_eq!(super::view_to_restore(Some((19, 4)), true, area), Some((19, 4)));
+        assert_eq!(super::view_to_restore(Some((1, 1)), true, area), Some((19, 4)));
+        assert_eq!(super::view_to_restore(None, true, area), None);
+        assert_eq!(super::view_to_restore(None, false, None), None);
+    }
+
     /// The grid measures a font's "0" as LibreOffice does, unhinted, in
     /// twips, so it scales with the size exactly: whatever face the font
     /// system draws "Sans" in, its "0" at 22 pt is twice its "0" at 11 pt,
@@ -1453,6 +1504,27 @@ mod tests {
             assert!((h - want).abs() <= 0.1, "{face} {size} pt: {h} px, Calc {want}");
         }
         assert!((calc_optimal_row_px(36.0) - 57.75).abs() <= 0.1);
+    }
+
+    /// One line of 12 pt text needs the 20 px Calc gives it, so a 20 px row
+    /// keeps its height (avian-influenza's rows were 24); 14 pt still grows
+    /// it, as the titles of the wide-unheaded fixtures do in Calc.
+    #[test]
+    fn a_larger_font_that_still_fits_the_row_does_not_grow_it() {
+        assert!(one_line_fits_row(Some(12.0), 20.0));
+        assert!(!one_line_fits_row(Some(14.0), 20.0));
+        assert!(!one_line_fits_row(None, 20.0));
+        let mut sheet = SheetModel::new("S", 1, 2, 0);
+        sheet.data[0][0] = "Week 1 (2025)".into();
+        sheet.styles[0][0].font_size = Some(12.0);
+        sheet.data[0][1] = "Title".into();
+        sheet.grow_rows.insert(0);
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], tables_core::sheet::ROW_HEIGHT);
+        sheet.styles[0][1].font_size = Some(14.0);
+        sheet.grow_rows.insert(0);
+        fit_rows_to_content(&mut sheet);
+        assert!(sheet.row_heights[0] > tables_core::sheet::ROW_HEIGHT + 1.0, "{}", sheet.row_heights[0]);
     }
 
     /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a
