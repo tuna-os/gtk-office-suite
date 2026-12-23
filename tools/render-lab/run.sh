@@ -100,6 +100,7 @@ if [ -n "${RENDER_LAB_OFFICE_REFS:-}" ]; then
 fi
 echo "== capture"
 python3 "$LAB/capture.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" "${TIER_ARGS[@]}"
+rm -f "$OUT/ratchet.txt" "$OUT/lost-lines.txt"
 echo "== compare"
 status=0
 python3 "$LAB/compare.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" --baseline "$BASELINE" "${UPDATE_ARGS[@]}" || status=$?
@@ -124,4 +125,16 @@ if ls "$OUT"/*/*/office-1.png >/dev/null 2>&1; then
         || echo "(office pixel scoring failed; see above)"
 fi
 echo "report: $OUT/report.html"
+# Last on purpose: a truncated CI log keeps the end of the step.
+echo "== verdict"
+if [ -n "$REAL" ] && [ -s "$OUT/lost-lines.txt" ]; then
+    cat "$OUT/lost-lines.txt"
+fi
+if [ -f "$OUT/ratchet.txt" ]; then
+    cat "$OUT/ratchet.txt"
+elif [ "$status" -ne 0 ]; then
+    echo "compare failed with exit status $status before the ratchet; see == compare above"
+else
+    echo "baseline updated, so there is nothing to ratchet against it"
+fi
 exit "$status"
