@@ -117,6 +117,19 @@ class BlankRulesTest(unittest.TestCase):
         out = self.blanked()
         self.assertTrue((out[3:16, 8] == 0).all())
 
+    def test_a_light_fill_is_not_a_rule(self):
+        """A lone digit on a table's grey band keeps its strokes and only
+        loses the cell border: every row and column of the fill was taken
+        for a rule, so the crop went to OCR blank and the vanguard deck's
+        "9" and "25%" counted as lost (#1399)."""
+        self.g[:, :] = 225
+        self.g[0:2, :] = 40
+        self.g[6:16, 12:14] = 0
+        out = self.blanked()
+        self.assertTrue((out[6:16, 12:14] == 0).all(), "the digit stays")
+        self.assertTrue((out[0:2, :] == 225).all(), "the border takes the fill's colour")
+        self.assertEqual(int(out[10, 5]), 225, "the fill stays")
+
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class InvertDarkFillTest(unittest.TestCase):

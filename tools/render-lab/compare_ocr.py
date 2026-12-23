@@ -154,16 +154,26 @@ RESCUE_RULE_INK = 245
 
 def blank_rules(grey):
     """`grey`, a rescue crop, with its rules (rows and columns inked along
-    RESCUE_RULE_SPAN of the crop) painted white. A grid line beside a lone
+    RESCUE_RULE_SPAN of the crop) painted out. A grid line beside a lone
     digit stops tesseract's single-word mode reading the digit at all
     (tables/chart-pie in Tier C, #1199), and a rule is never the text being
     rescued. erase_rules can't do this: a crop is shorter than RULE_MIN, and
-    a light grid line is not ink by its measure."""
+    a light grid line is not ink by its measure.
+
+    On a light cell fill, ink is what is darker than the fill, and a rule
+    takes the fill's colour. Measured against white, the fill itself was one
+    big rule and the crop was blanked, text and all (#1399). A dark fill is
+    `invert_dark_fill`'s to lift."""
     arr = np.asarray(grey).copy()
-    ink = arr < RESCUE_RULE_INK
+    if not arr.size:
+        return grey
+    paper = int(np.median(arr))
+    if paper < DARK_FILL_MAX:
+        paper = 255
+    ink = arr < paper - (255 - RESCUE_RULE_INK)
     rows, cols = ink.mean(axis=1) >= RESCUE_RULE_SPAN, ink.mean(axis=0) >= RESCUE_RULE_SPAN
-    arr[rows, :] = 255
-    arr[:, cols] = 255
+    arr[rows, :] = paper
+    arr[:, cols] = paper
     return Image.fromarray(arr)
 
 
