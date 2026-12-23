@@ -41,6 +41,7 @@ jobs:
   changes:
     name: Mandelbrot changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       mandelbrot: ${{ steps.diff.outputs.mandelbrot }}
     steps:
@@ -70,6 +71,8 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: Mandelbrot MatrixRTC engine (clippy, tests)
     runs-on: ubuntu-24.04
+    # only 3 runs in 30 days (p95 3.6 min): provisional (#3199).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -199,6 +202,8 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: Mandelbrot MatrixRTC coverage floor
     runs-on: ubuntu-24.04
+    # only 3 runs in 30 days (p95 2.2 min): provisional (#3199).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -267,6 +272,7 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true'
     name: Mandelbrot RustSec advisory gate
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -283,6 +289,8 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
     name: Mandelbrot Flatpak build
     runs-on: ubuntu-24.04
+    # 1.5x p95 55.6 min over 29 runs (30 days) (#3199).
+    timeout-minutes: 85
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:78d969b18225ae107ca29497bf09c4a3f791e5f1838a9a912a529d0024fb6210
       options: --privileged
@@ -370,6 +378,7 @@ jobs:
     if: always()
     needs: [changes, matrixrtc, checks, app, matrixrtc-coverage, flatpak, smoke]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: All Mandelbrot jobs passed or were skipped
         env:

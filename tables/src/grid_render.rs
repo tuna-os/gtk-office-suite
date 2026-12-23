@@ -466,6 +466,12 @@ const CALC_STD_ROW_PX: f64 = 0.178 * 96.0;
 fn calc_optimal_row_px(size_pt: f64) -> f64 {
     ((1.18 * size_pt + 0.84) * 96.0 / 72.0).max(CALC_STD_ROW_PX)
 }
+
+/// Whether one line in a cell's own font size fits a row of `row_px` as
+/// Calc fits it (`calc_optimal_row_px`), so the row needn't grow for it.
+fn one_line_fits_row(font_size: Option<f64>, row_px: f64) -> bool {
+    font_size.is_some_and(|size| calc_optimal_row_px(size) <= row_px + 0.5)
+}
 /// What any other grown row adds (an xlsx row with no height of its own
 /// holding wrapped or resized text). Taking Calc's 2 here too turned
 /// july-2026-fiscal-risks' Tier A red in CI.
@@ -559,6 +565,10 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     // remediation's 10 pt Arial rows, under an 11 pt default style, are 17
     // px in Calc, and its empty rows keep their stored 12.75 pt.
     for r in 0..sheet.rows {
+        if sheet.refit_rows.contains(&r) {
+            sheet.row_heights[r] = refit_row_px(&cr, sheet, r);
+            continue;
+        }
         let fit = sheet.fit_rows.contains(&r);
         let grow = sheet.grow_rows.contains(&r);
         let sheet_default_row = grow;
@@ -592,6 +602,14 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             // are 20 px in Calc, where the grown row's padding made them 23
             // (tables/unheaded-bordered-musts, #1939).
             if !fit && layout.line_count() <= 1 && !style.font_size.is_some_and(|s| s > sheet.default_font_size) {
+                continue;
+            }
+            // Nor does one line in a larger font that Calc's optimal height
+            // still fits in the row as it is: 12 pt needs 20 px, so the 12 pt
+            // Arial rows of avian-influenza and exceptional-learning, under
+            // an 11 pt default and a 15.5 or 15 pt row, are 20 px in Calc,
+            // where growing them for the font made them 24.
+            if !fit && layout.line_count() <= 1 && one_line_fits_row(style.font_size, sheet.row_heights[r]) {
                 continue;
             }
             // A row at the sheet's own default grows by the grown row's
@@ -649,6 +667,46 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
     // one (review on #2389).
     sheet.fit_rows.clear();
     sheet.grow_rows.clear();
+    sheet.refit_rows.clear();
+}
+
+/// The height Calc refits an xlsx row sized without `customHeight` to: one
+/// line of the largest font any of its cells is styled in, empty cells and
+/// unstyled ones (the sheet's default font) included, never under the
+/// height the row starts at (the sheet's default), grown for a wrapped
+/// cell's lines. LibreOffice 26.2 converting the real Tables corpus gives
+/// exactly that for 110 of 137 such rows (the rest mostly wrap), and keeps
+/// the sheet default for rows with no `ht` at all. dpas's contents rows
+/// store 15.5 pt, are styled in Arial 12 and come out 15.0 pt; they had
+/// stayed at the sheet's 14.5 pt default (#3232).
+fn refit_row_px(cr: &Context, sheet: &SheetModel, r: usize) -> f64 {
+    let largest = (0..sheet.cols)
+        .map(|c| sheet.styles[r][c].font_size.unwrap_or(sheet.default_font_size))
+        .fold(sheet.default_font_size, f64::max);
+    let mut need = calc_optimal_row_px(largest).max(sheet.row_heights[r]);
+    for c in 0..sheet.cols {
+        let style = &sheet.styles[r][c];
+        if !style.wrap || sheet.cell(r, c).is_empty() {
+            continue;
+        }
+        let width = match sheet.merge_covering(r, c) {
+            Some((mr, mc, 1, cs)) if mr == r && mc == c => (mc..mc + cs.max(1)).map(|col| sheet.col_width(col)).sum(),
+            Some(_) => continue,
+            None => sheet.col_width(c),
+        };
+        let text = sheet.formats[r][c].format(sheet.cell(r, c));
+        let layout = cell_layout(cr, sheet, r, c, &text, width, None);
+        let Some(face) = face_line_px(&layout) else { continue };
+        if calc_fit_needs_second_line(&layout, width) {
+            need = need.max(wrapped_row_need(2, face));
+        } else if layout.line_count() > 1 {
+            need = need.max(wrapped_row_need(layout.line_count(), face));
+        }
+    }
+    // Whole pixels, as Calc draws a row on screen: a fractional height
+    // left every row below a fraction off, and the sheet's last edge
+    // between two pixels (ukhsa's capture took in the border under it).
+    need.round()
 }
 
 /// Size each column that holds text to its widest cell, as Calc's CSV
@@ -699,13 +757,36 @@ pub fn follow_selection(ga: &crate::grid_area::GridArea, sheet: &SheetModel, h: 
     ga.set_geometry(sheet, (h.value(), v.value()));
 }
 
+/// The top-left cell to scroll a frozen sheet's saved view to. In the
+/// render lab's dump that is where Calc's printed page 1 starts instead:
+/// the print area's first cell, or no scroll at all without one
+/// (`restore_saved_view`).
+fn view_to_restore(
+    saved: Option<(usize, usize)>, dumping: bool, print_area: Option<(usize, usize, usize, usize)>,
+) -> Option<(usize, usize)> {
+    if !dumping {
+        return saved;
+    }
+    saved.and(print_area.map(|(top, left, _, _)| (top, left)))
+}
+
 /// Scroll to where the file's saved view left the active sheet
 /// (`SheetModel::view_top_left`), once, the first time it is shown.
+///
+/// The render lab's dump is scored against LibreOffice's printed page 1,
+/// which starts at the print area whatever view the file was saved with,
+/// and at the sheet's first row without one. So the dump scrolls to the
+/// print area's first cell, which the frozen fixture saves as its view too,
+/// and otherwise not at all: avian-influenza-in-wild-birds is saved
+/// scrolled to row 1058 with no print area, and its dump showed week 9
+/// against the page's week 1 (words 0.55).
 pub fn restore_saved_view(state: &Rc<RefCell<crate::window::AppState>>, h: &gtk4::Adjustment, v: &gtk4::Adjustment) {
     let (x, y) = {
         let st = state.borrow();
         let mut sheet = st.sheet_mut();
-        let Some((r, c)) = sheet.view_top_left.take() else { return };
+        let saved = sheet.view_top_left.take();
+        let dumping = suite_common::render_dump::active();
+        let Some((r, c)) = view_to_restore(saved, dumping, sheet.print_area) else { return };
         tables_core::sheet::scroll_to_top_left(r, c, &sheet)
     };
     use gtk4::prelude::AdjustmentExt;
@@ -1277,6 +1358,20 @@ fn draw_page_png(
 
 #[cfg(test)]
 mod tests {
+    /// The app scrolls to the saved view (avian-influenza is saved at row
+    /// 1058). The render lab's dump starts where Calc's page 1 does: at the
+    /// print area (the frozen fixture's E20), or at the top without one.
+    #[test]
+    fn the_dump_starts_where_the_printed_page_does() {
+        let area = Some((19, 4, 38, 8));
+        assert_eq!(super::view_to_restore(Some((1057, 0)), false, None), Some((1057, 0)));
+        assert_eq!(super::view_to_restore(Some((1057, 0)), true, None), None);
+        assert_eq!(super::view_to_restore(Some((19, 4)), true, area), Some((19, 4)));
+        assert_eq!(super::view_to_restore(Some((1, 1)), true, area), Some((19, 4)));
+        assert_eq!(super::view_to_restore(None, true, area), None);
+        assert_eq!(super::view_to_restore(None, false, None), None);
+    }
+
     /// The grid measures a font's "0" as LibreOffice does, unhinted, in
     /// twips, so it scales with the size exactly: whatever face the font
     /// system draws "Sans" in, its "0" at 22 pt is twice its "0" at 11 pt,
@@ -1321,6 +1416,28 @@ mod tests {
             .filter_map(|a| a.downcast_ref::<pango::AttrColor>().map(|c| (a.start_index(), a.end_index(), c.color().red())))
             .collect();
         assert_eq!(colours, [(0, 6, 0), (11, 14, 65535)]);
+    }
+
+    /// An xlsx row refitted on open, as Calc does (#3232): one line of the
+    /// largest font any cell is styled in, an empty cell's included, in
+    /// whole pixels, never under the default it starts at.
+    #[test]
+    fn a_refit_row_takes_its_largest_styled_font() {
+        let mut sheet = SheetModel::new("S", 2, 2, 0);
+        sheet.default_font_size = 11.0;
+        sheet.data[0][0] = "x".into();
+        // An empty cell in Arial 12 sets the row: dpas's contents rows.
+        sheet.styles[0][1].font_size = Some(12.0);
+        // An 8 pt row stays at the 19 px default: air-safety's form rows.
+        sheet.styles[1][0].font_size = Some(8.0);
+        for r in 0..2 {
+            sheet.row_heights[r] = 19.0;
+            sheet.refit_rows.insert(r);
+        }
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], 20.0, "15.0 pt, Calc's height for Arial 12");
+        assert_eq!(sheet.row_heights[1], 19.0);
+        assert!(sheet.refit_rows.is_empty(), "fitted once");
     }
 
     /// An optimal-height row is fitted once, on open: a height set by hand
@@ -1387,6 +1504,27 @@ mod tests {
             assert!((h - want).abs() <= 0.1, "{face} {size} pt: {h} px, Calc {want}");
         }
         assert!((calc_optimal_row_px(36.0) - 57.75).abs() <= 0.1);
+    }
+
+    /// One line of 12 pt text needs the 20 px Calc gives it, so a 20 px row
+    /// keeps its height (avian-influenza's rows were 24); 14 pt still grows
+    /// it, as the titles of the wide-unheaded fixtures do in Calc.
+    #[test]
+    fn a_larger_font_that_still_fits_the_row_does_not_grow_it() {
+        assert!(one_line_fits_row(Some(12.0), 20.0));
+        assert!(!one_line_fits_row(Some(14.0), 20.0));
+        assert!(!one_line_fits_row(None, 20.0));
+        let mut sheet = SheetModel::new("S", 1, 2, 0);
+        sheet.data[0][0] = "Week 1 (2025)".into();
+        sheet.styles[0][0].font_size = Some(12.0);
+        sheet.data[0][1] = "Title".into();
+        sheet.grow_rows.insert(0);
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], tables_core::sheet::ROW_HEIGHT);
+        sheet.styles[0][1].font_size = Some(14.0);
+        sheet.grow_rows.insert(0);
+        fit_rows_to_content(&mut sheet);
+        assert!(sheet.row_heights[0] > tables_core::sheet::ROW_HEIGHT + 1.0, "{}", sheet.row_heights[0]);
     }
 
     /// A sheet default at the built-in height (openpyxl's 15 pt) leaves a

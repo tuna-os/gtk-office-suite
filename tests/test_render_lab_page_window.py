@@ -103,7 +103,7 @@ def test_less_than_a_row_past_the_page_is_scored_whole(monkeypatch):
     assert same is ours and scale == 1.01
 
 
-def _rows(size, origin, rows):
+def _text_rows(size, origin, rows):
     """`rows` lines of text 20 px apart from `origin`, each line inked
     differently, so a line drawn at another line's place does not match."""
     img = Image.new("RGB", size, "white")
@@ -120,12 +120,12 @@ def _score_pages(compare, monkeypatch, d, tier, feature, ours_pages, lo_pages=2)
     pages, 42 rows on the first, where we wrote `ours_pages` images: one is
     the whole sheet, as on screen; more are pages like LibreOffice's.
     Scored on pixels alone: no OCR, the page placed as its words would."""
-    page = _rows((816, 1056), (96, 96), 42)
+    page = _text_rows((816, 1056), (96, 96), 42)
     for n in range(1, lo_pages + 1):
         page.save(d / f"lo-{n}.png")
     for n in range(1, ours_pages + 1):
         rows = 44 if ours_pages == 1 else 42
-        ours = _rows((400, 30 + rows * 20), (44, 25), rows)
+        ours = _text_rows((400, 30 + rows * 20), (44, 25), rows)
         ours.paste((243, 243, 243), (0, 0, 400, 20))
         ours.paste((243, 243, 243), (0, 0, 40, ours.height))
         ours.save(d / f"{tier}-{n}.png")
@@ -326,3 +326,41 @@ def test_a_page_edged_by_a_gridline_keeps_the_words_placement(monkeypatch):
     monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (45.7, 22.6, 513.4, 520.7, 0.98))
     _, cut, _ = compare.window_to_page(ref, ours, 2.3)
     assert cut.size == (513 - 46, 521 - 23)
+
+
+def _rows(img, x0, x1, tops):
+    """A line of letters (2 px tall) at each y in `tops`, from x0 to x1."""
+    for y in tops:
+        for x in range(x0, x1 - 4, 6):
+            img.paste((0, 0, 0), (x, y, x + 4, y + 2))
+
+
+def test_rows_past_the_page_are_cut_however_few(monkeypatch):
+    """paginated-ods-header-margin: the page prints rows 1-48 and our grid
+    shows 50, 4% more, under the same-size overflow. The two whole rows
+    below the window are cells the page does not show, so they are cut
+    rather than squeezed onto it (Tier B SSIM 0.47 -> 0.98)."""
+    compare = _compare()
+    ref = Image.new("RGB", (200, 480), "white")
+    ours = Image.new("RGB", (200, 500), "white")
+    _rows(ours, 0, 200, range(4, 500, 10))
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (0, 0, 200, 480, 1.0))
+    monkeypatch.setattr(compare, "snap_window_to_ink", lambda r, o, found: found)
+    _, cut, scale = compare.window_to_page(ref, ours, 1.04)
+    assert cut.size == (200, 480)
+    assert scale == pytest.approx(1.0)
+
+
+def test_a_last_row_the_window_cuts_through_is_not_past_it(monkeypatch):
+    """otsi-annual-review: our rows are 2% taller, so the window, placed at
+    our size, ends inside the last row. That row is the page's own, so the
+    capture is scored whole as before."""
+    compare = _compare()
+    ref = Image.new("RGB", (200, 480), "white")
+    ours = Image.new("RGB", (200, 492), "white")
+    _rows(ours, 0, 200, range(4, 480, 10))
+    ours.paste((0, 0, 0), (0, 476, 196, 486))
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (0, 0, 200, 480, 1.0))
+    monkeypatch.setattr(compare, "snap_window_to_ink", lambda r, o, found: found)
+    _, same, scale = compare.window_to_page(ref, ours, 1.025)
+    assert same is ours and scale == 1.025

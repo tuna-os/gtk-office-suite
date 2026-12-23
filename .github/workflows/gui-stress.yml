@@ -43,6 +43,8 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-24.04
+    # only 5 runs in 30 days (p95 0.4 min): provisional; a cache miss rebuilds the image (#3199).
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: read
