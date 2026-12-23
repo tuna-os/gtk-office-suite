@@ -270,7 +270,7 @@ fn rotation(pdf: &[u8], xref: &Xref, path: &[Vec<u8>]) -> u32 {
     let degrees = || {
         let (node, at) = path
             .iter()
-            .find_map(|n| Some((n, find_own_key(n, b"/Rotate")?)))?;
+            .find_map(|n| Some((n, find_key(n, b"/Rotate")?)))?;
         match ref_at(node, at) {
             Some((num, _)) => number_at(&object_body::<()>(pdf, xref, num).ok()?, &mut 0),
             None => number_at(node, &mut { at }),
@@ -583,13 +583,9 @@ fn outer_page<E>(
             return Err(Unparseable("page tree"));
         }
         q += 1;
-        page = ref_at(&body, q).ok_or(Unparseable("empty /Kids"))?.0;
-        while let (true, Some((kid, _))) = (last, ref_at(&body, q)) {
+        page = read_ref(&body, &mut q).ok_or(Unparseable("empty /Kids"))?.0;
+        while let (true, Some((kid, _))) = (last, read_ref(&body, &mut q)) {
             page = kid;
-            q += body[q..]
-                .iter()
-                .position(|&b| b == b'R')
-                .map_or(0, |i| i + 1);
         }
         path.insert(0, body);
     }
@@ -609,14 +605,14 @@ fn nth_page<E>(
 ) -> Result<Option<(u32, Vec<u8>)>, PdfSignError<E>> {
     use PdfSignError::*;
     let body = object_body(pdf, xref, node)?;
-    if find_own_key(&body, b"/Type").is_some_and(|p| name_at(&body, p) == Some(&b"Page"[..])) {
+    if find_key(&body, b"/Type").is_some_and(|p| name_at(&body, p) == Some(&b"Page"[..])) {
         if *before == 0 {
             return Ok(Some((node, body)));
         }
         *before -= 1;
         return Ok(None);
     }
-    let kids = find_own_key(&body, b"/Kids").ok_or(Unparseable("page tree without /Kids"))?;
+    let kids = find_key(&body, b"/Kids").ok_or(Unparseable("page tree without /Kids"))?;
     let mut q = skip_ws(&body, kids);
     if path.len() >= 32 || !seen.insert(node) || body.get(q) != Some(&b'[') {
         return Err(Unparseable("page tree"));
@@ -625,11 +621,7 @@ fn nth_page<E>(
     path.insert(0, body.clone());
     while body.get(skip_ws(&body, q)) != Some(&b']') {
         // Anything else in here would make the count of pages a guess.
-        let (kid, _) = ref_at(&body, q).ok_or(Unparseable("page tree"))?;
-        q += body[q..]
-            .iter()
-            .position(|&b| b == b'R')
-            .map_or(0, |i| i + 1);
+        let (kid, _) = read_ref(&body, &mut q).ok_or(Unparseable("page tree"))?;
         if let Some(found) = nth_page(pdf, xref, kid, before, path, seen)? {
             return Ok(Some(found));
         }
@@ -718,7 +710,7 @@ fn read_xref_chain<E>(pdf: &[u8], first: usize) -> Result<(Xref, &[u8], bool), P
         if !pdf[p..].starts_with(b"<<") {
             return Err(Unparseable("trailer"));
         }
-        let end = dict_end(pdf, p).ok_or(Unparseable("trailer"))?;
+        let end = object_end(pdf, p).ok_or(Unparseable("trailer"))?;
         let dict = &pdf[p..end];
         if find_key(dict, b"/Encrypt").is_some() {
             return Err(Encrypted);
@@ -757,7 +749,7 @@ fn read_xref_stream<'a, E>(
     if !pdf[p..].starts_with(b"<<") {
         return Err(Unparseable("xref stream"));
     }
-    let end = dict_end(pdf, p).ok_or(Unparseable("xref stream"))?;
+    let end = object_end(pdf, p).ok_or(Unparseable("xref stream"))?;
     let dict = &pdf[p..end];
     if find_key(dict, b"/Encrypt").is_some() {
         return Err(Encrypted);
@@ -797,9 +789,9 @@ fn read_xref_stream<'a, E>(
             v
         }
     };
-    let predictor = int_after(dict, b"/Predictor").unwrap_or(1);
+    let predictor = decode_parm(dict, b"/Predictor").unwrap_or(1);
     if predictor >= 10 {
-        let columns = int_after(dict, b"/Columns").unwrap_or(1) as usize;
+        let columns = decode_parm(dict, b"/Columns").unwrap_or(1) as usize;
         data = png_unpredict(&data, columns).ok_or(Unparseable("xref stream predictor"))?;
     } else if predictor != 1 {
         return Err(XrefStream);
@@ -915,8 +907,11 @@ fn object_body<E>(pdf: &[u8], xref: &Xref, num: u32) -> Result<Vec<u8>, PdfSignE
                 return Err(Unparseable("xref offset misses its object"));
             }
             let from = off + head.len();
-            let end = find(&pdf[from..], b"endobj").ok_or(Unparseable("no endobj"))?;
-            Ok(trim(&pdf[from..from + end]).to_vec())
+            let mut end = skip_ws(pdf, from);
+            while !pdf[end..].starts_with(b"endobj") {
+                end = skip_ws(pdf, token_end(pdf, end).ok_or(Unparseable("no endobj"))?);
+            }
+            Ok(trim(&pdf[from..end]).to_vec())
         }
         Some(XrefEntry::Compressed { stm, idx }) => read_compressed(pdf, xref, num, stm, idx),
         Some(XrefEntry::Free) | None => Err(Unparseable("object missing from xref")),
@@ -950,7 +945,7 @@ fn read_compressed<E>(
     if !obj[start..].starts_with(b"<<") {
         return Err(Unparseable("object stream"));
     }
-    let dend = dict_end(obj, start).ok_or(Unparseable("object stream"))?;
+    let dend = object_end(obj, start).ok_or(Unparseable("object stream"))?;
     let dict = &obj[start..dend];
     if name_after(dict, b"/Type") != Some(&b"ObjStm"[..]) {
         return Err(Unparseable("not an object stream"));
@@ -989,9 +984,9 @@ fn read_compressed<E>(
             v
         }
     };
-    let predictor = int_after(dict, b"/Predictor").unwrap_or(1);
+    let predictor = decode_parm(dict, b"/Predictor").unwrap_or(1);
     if predictor >= 10 {
-        let columns = int_after(dict, b"/Columns").unwrap_or(1) as usize;
+        let columns = decode_parm(dict, b"/Columns").unwrap_or(1) as usize;
         data = png_unpredict(&data, columns).ok_or(Unparseable("object stream predictor"))?;
     } else if predictor != 1 {
         return Err(Unparseable("object stream predictor"));
@@ -1038,14 +1033,23 @@ fn read_compressed<E>(
 
 /// `dict` with `entry` added before its closing `>>`.
 fn with_entry(dict: &[u8], entry: &[u8]) -> Option<Vec<u8>> {
-    if !dict.starts_with(b"<<") || !dict.ends_with(b">>") {
+    if !dict.starts_with(b"<<") {
         return None;
     }
-    let mut v = trim(&dict[..dict.len() - 2]).to_vec();
-    v.push(b' ');
+    let close = object_end(dict, 0)? - 2;
+    Some([&added_to(&dict[..close], entry), &b" "[..], &dict[close..]].concat())
+}
+
+/// `inside`, an array or dictionary up to its closing bracket, with `entry`
+/// added: on a line of its own if a comment could swallow it.
+fn added_to(inside: &[u8], entry: &[u8]) -> Vec<u8> {
+    let mut v = inside.to_vec();
+    while v.last().is_some_and(|&b| is_ws(b)) {
+        v.pop();
+    }
+    v.push(if v.contains(&b'%') { b'\n' } else { b' ' });
     v.extend_from_slice(entry);
-    v.extend_from_slice(b" >>");
-    Some(v)
+    v
 }
 
 /// Objects the update rewrites besides the signature, widget, catalog and
@@ -1080,28 +1084,16 @@ impl Edit<'_> {
     fn push_to_array(&mut self, d: &[u8], key_end: usize, entry: &str) -> Option<Vec<u8>> {
         let open = skip_ws(d, key_end);
         if d.get(open) == Some(&b'[') {
-            let close = open + d[open..].iter().position(|&b| b == b']')?;
-            let mut v = d[..close].to_vec();
-            while v.last().is_some_and(u8::is_ascii_whitespace) {
-                v.pop();
-            }
-            v.push(b' ');
-            v.extend_from_slice(entry.as_bytes());
-            v.extend_from_slice(&d[close..]);
-            return Some(v);
+            let close = object_end(d, open)? - 1;
+            return Some([&added_to(&d[..close], entry.as_bytes()), &d[close..]].concat());
         }
         let (num, _) = ref_at(d, open)?;
         let (body, gen) = self.take(num)?;
-        if !body.starts_with(b"[") || !body.ends_with(b"]") {
+        if !body.starts_with(b"[") {
             return None;
         }
-        let mut v = body[..body.len() - 1].to_vec();
-        while v.last().is_some_and(u8::is_ascii_whitespace) {
-            v.pop();
-        }
-        v.push(b' ');
-        v.extend_from_slice(entry.as_bytes());
-        v.push(b']');
+        let close = object_end(&body, 0)? - 1;
+        let v = [&added_to(&body[..close], entry.as_bytes()), &body[close..]].concat();
         self.rewrites.push((num, gen, v));
         Some(d.to_vec())
     }
@@ -1113,7 +1105,7 @@ impl Edit<'_> {
     fn acroform(&mut self, catalog: &[u8], key_end: usize, widget: &str) -> Option<Vec<u8>> {
         let start = skip_ws(catalog, key_end);
         if catalog[start..].starts_with(b"<<") {
-            let end = dict_end(catalog, start)?;
+            let end = object_end(catalog, start)?;
             let form = self.extend_form(&catalog[start..end], widget)?;
             let mut out = catalog[..start].to_vec();
             out.extend_from_slice(&form);
@@ -1122,7 +1114,7 @@ impl Edit<'_> {
         }
         let (num, _) = ref_at(catalog, start)?;
         let (body, gen) = self.take(num)?;
-        if !body.starts_with(b"<<") || dict_end(&body, 0)? != body.len() {
+        if !body.starts_with(b"<<") {
             return None;
         }
         let form = self.extend_form(&body, widget)?;
@@ -1163,8 +1155,14 @@ fn is_delim(b: u8) -> bool {
     is_ws(b) || b"()<>[]{}/%".contains(&b)
 }
 
+/// The first index from `p` that is no whitespace and in no comment.
 fn skip_ws(d: &[u8], mut p: usize) -> usize {
-    while p < d.len() && is_ws(d[p]) {
+    let mut comment = false;
+    while let Some(&b) = d.get(p) {
+        comment = (comment || b == b'%') && !matches!(b, b'\r' | b'\n');
+        if !(comment || is_ws(b)) {
+            break;
+        }
         p += 1;
     }
     p
@@ -1194,10 +1192,20 @@ fn read_uint(d: &[u8], p: &mut usize) -> Option<u64> {
 }
 
 fn ref_at(d: &[u8], mut p: usize) -> Option<(u32, u16)> {
-    let n = read_uint(d, &mut p)?;
-    let g = read_uint(d, &mut p)?;
-    p = skip_ws(d, p);
-    (d.get(p) == Some(&b'R')).then_some((n as u32, g as u16))
+    read_ref(d, &mut p)
+}
+
+/// The reference at `p`, which moves past it.
+fn read_ref(d: &[u8], p: &mut usize) -> Option<(u32, u16)> {
+    let mut q = *p;
+    let n = read_uint(d, &mut q)?;
+    let g = read_uint(d, &mut q)?;
+    q = skip_ws(d, q);
+    if d.get(q) != Some(&b'R') {
+        return None;
+    }
+    *p = q + 1;
+    Some((n as u32, g as u16))
 }
 
 /// The number for the next `/T (SignatureN)` field name, one past the
@@ -1224,39 +1232,91 @@ fn rfind(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).rposition(|w| w == n)
 }
 
-/// Index just after `key` where it stands as a whole name.
-fn find_key(d: &[u8], key: &[u8]) -> Option<usize> {
-    let mut from = 0;
-    while let Some(i) = find(&d[from..], key) {
-        let end = from + i + key.len();
-        if d.get(end).is_none_or(|&b| is_delim(b)) {
-            return Some(end);
-        }
-        from = end;
-    }
-    None
-}
-
-/// [`find_key`] for a key of the dictionary `d` itself, not of one inside it.
-fn find_own_key(d: &[u8], key: &[u8]) -> Option<usize> {
-    let mut from = 0;
-    let mut depth = 0usize;
-    while let Some(i) = find_key(&d[from..], key) {
-        let end = from + i;
-        let mut p = from;
-        while p < end {
-            match &d[p..end] {
-                [b'<', b'<', ..] => (depth, p) = (depth + 1, p + 2),
-                [b'>', b'>', ..] => (depth, p) = (depth.saturating_sub(1), p + 2),
-                _ => p += 1,
+/// Index just after the token at `p`, which is no whitespace or comment: a
+/// whole string, a name, a number, a keyword, or a bracket. `None` at the end
+/// of `d`, and for a string that does not end.
+fn token_end(d: &[u8], p: usize) -> Option<usize> {
+    let rest = d.get(p..)?;
+    let word = |from: usize| {
+        let len = rest[from..].iter().take_while(|&&b| !is_delim(b)).count();
+        p + from + len
+    };
+    match rest {
+        [] => None,
+        [b'<', b'<', ..] | [b'>', b'>', ..] => Some(p + 2),
+        [b'<', ..] => Some(p + 1 + rest.iter().position(|&b| b == b'>')?),
+        [b'(', ..] => {
+            let mut depth = 0usize;
+            let mut i = 0;
+            loop {
+                match *rest.get(i)? {
+                    b'\\' => i += 1,
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+                i += 1;
+                if depth == 0 {
+                    return Some(p + i);
+                }
             }
         }
-        if depth == 1 {
+        [b'/', ..] => Some(word(1)),
+        [b, ..] if is_delim(*b) => Some(p + 1),
+        _ => Some(word(0)),
+    }
+}
+
+/// Index just after the object at or after `p`: a token, or a dictionary or
+/// array with all that is in it. `None` when there is none.
+fn object_end(d: &[u8], p: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut p = skip_ws(d, p);
+    loop {
+        let end = token_end(d, p)?;
+        match &d[p..end] {
+            b"<<" | b"[" => depth += 1,
+            b">>" | b"]" => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+        if depth == 0 {
             return Some(end);
         }
-        from = end;
+        p = skip_ws(d, end);
     }
-    None
+}
+
+/// Index just after `key` in the dictionary `d` starts with: one of its own
+/// keys, not one of a dictionary inside it, and not a value, a string or a
+/// comment that looks like it.
+fn find_key(d: &[u8], key: &[u8]) -> Option<usize> {
+    let mut p = skip_ws(d, 0);
+    if !d[p..].starts_with(b"<<") {
+        return None;
+    }
+    p += 2;
+    loop {
+        p = skip_ws(d, p);
+        let end = object_end(d, p)?;
+        // What is no name is the rest of a value: the `0 R` of a reference.
+        if d[p] == b'/' {
+            if &d[p..end] == key {
+                return Some(end);
+            }
+            p = object_end(d, end)?;
+        } else {
+            p = end;
+        }
+    }
+}
+
+/// The integer `key` of a stream's `/DecodeParms`, given for its one filter.
+fn decode_parm(dict: &[u8], key: &[u8]) -> Option<u64> {
+    let mut p = skip_ws(dict, find_key(dict, b"/DecodeParms")?);
+    if dict.get(p) == Some(&b'[') {
+        p += 1;
+    }
+    int_after(&dict[p..], key)
 }
 
 fn int_after(d: &[u8], key: &[u8]) -> Option<u64> {
@@ -1284,27 +1344,6 @@ fn name_at(d: &[u8], p: usize) -> Option<&[u8]> {
         .position(|&b| is_delim(b))
         .map_or(d.len(), |i| s + i);
     Some(&d[s..e])
-}
-
-/// Index just after the `>>` closing the dictionary that opens at `start`.
-fn dict_end(d: &[u8], start: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut i = start;
-    while i + 1 < d.len() {
-        if d[i] == b'<' && d[i + 1] == b'<' {
-            depth += 1;
-            i += 2;
-        } else if d[i] == b'>' && d[i + 1] == b'>' {
-            depth = depth.checked_sub(1)?;
-            i += 2;
-            if depth == 0 {
-                return Some(i);
-            }
-        } else {
-            i += 1;
-        }
-    }
-    None
 }
 
 #[cfg(test)]
@@ -2014,6 +2053,91 @@ mod tests {
         ]);
         placed(&pdf, 0, 3, 0.5, 0.5);
         placed(&pdf, 1, 4, 0.5, 0.5);
+    }
+
+    /// Text in strings and comments is not structure, whatever it looks like.
+    #[test]
+    fn markers_in_strings_and_comments_are_not_read_as_structure() {
+        for noise in [
+            "/Note (<< >> /Type /Page)",
+            "/Note (a \\) >> \\\\ (nested >>) /Type /Page /Kids [9 0 R])",
+            "/Note (<< << /Type /Page)",
+            "/Note (] endobj >> /Annots [ /Rotate 90 /MediaBox [0 0 9 9])",
+            "/Note <2F54797065> /Type#20 /Page",
+            "% >> /Type /Page ) ( ] endobj\n",
+            "/Private << /Note (>>) /Type /Page /Kids 9 /MediaBox [0 0 9 9] /Annots 9 >>",
+            "/Private [ (]) << /Type /Page /Rotate 90 >> ]",
+            // A name as a value is no key.
+            "/Private /Type /Other /Kids /Note /MediaBox /More /Annots",
+        ] {
+            let pdf = classic_pdf(&[
+                &format!("<< {noise} /Type /Catalog /Pages 2 0 R >>"),
+                &format!("<< {noise} /Type /Pages /Kids [3 0 R 4 0 R] /Count 3 >>"),
+                &format!("<< {noise} /Type /Page /MediaBox [0 0 612 792] >>"),
+                &format!(
+                    "<< {noise} /Type /Pages /Kids [ % 9 0 R ]\n5 % R\n0 R 6 0 R] /Count 2 \
+                     /MediaBox [0 0 612 % ]\n792] >>"
+                ),
+                &format!("<< {noise} /Type /Page >>"),
+                &format!("<< {noise} /Type /Page >>"),
+            ]);
+            for (page, obj) in [(0, 3), (1, 5), (2, 6)] {
+                let out = try_place(&pdf, page, 0.5, 0.5);
+                let out = out.unwrap_or_else(|e| panic!("{noise}: {e:?}"));
+                assert!(out.starts_with(&pdf), "{noise}");
+                let [_, widget, _] = stamp_objects(&out, obj);
+                assert_eq!(
+                    numbers(&widget, "/Rect"),
+                    [196.0, 371.0, 416.0, 421.0],
+                    "{noise}"
+                );
+            }
+            // The usual places read the same tree.
+            let [_, widget, _] = stamp_objects(&stamped(&pdf, "me"), 6);
+            assert!(widget.contains("/P 6 0 R"), "{noise}: {widget}");
+            let out = signed(&pdf);
+            let update = String::from_utf8_lossy(&out[pdf.len()..]).to_string();
+            assert!(update.contains("\n3 0 obj"), "{noise}: {update}");
+        }
+    }
+
+    /// What the update adds to an array or a dictionary is not commented out,
+    /// and goes in at its end.
+    #[test]
+    fn the_widget_is_added_past_strings_and_comments() {
+        for (page_extra, extra) in [
+            ("/Annots [ << /Contents (a ] b) >> % a ] here\n]", "null"),
+            ("/Annots 4 0 R", "[ << /Contents (a ] b) >> % a ] here\n]"),
+            ("% the end", "null"),
+            ("/Note (>>) % the end >>", "null"),
+        ] {
+            let pdf = classic_pdf(&[
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm << /DA (>> ]) /Fields [ % ]\n] % f\n>> % c\n>>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                &format!("<< /Type /Page /MediaBox [0 0 200 200] {page_extra}\n>>"),
+                extra,
+            ]);
+            let out =
+                try_place(&pdf, 0, 0.5, 0.5).unwrap_or_else(|e| panic!("{page_extra}: {e:?}"));
+            let mut p = rfind(&out, b"startxref").unwrap() + 9;
+            let at = read_uint(&out, &mut p).unwrap() as usize;
+            let (xref, _, _) = read_xref_chain::<()>(&out, at).unwrap();
+            let body = |n| object_body::<()>(&out, &xref, n).unwrap();
+            // 5 is the signature and 6 the widget.
+            let last_of = |d: &[u8], key: &[u8]| {
+                let at = find_key(d, key).unwrap_or_else(|| panic!("{page_extra}: no key"));
+                let array = match ref_at(d, at) {
+                    Some((n, _)) => body(n),
+                    None => d[at..object_end(d, at).unwrap()].to_vec(),
+                };
+                assert!(array.ends_with(b"6 0 R]"), "{page_extra}: {array:?}");
+            };
+            last_of(&body(3), b"/Annots");
+            let catalog = body(1);
+            let form = find_key(&catalog, b"/AcroForm").unwrap();
+            last_of(&catalog[form..], b"/Fields");
+            assert_eq!(int_after(&catalog[form..], b"/SigFlags"), Some(3));
+        }
     }
 
     #[test]

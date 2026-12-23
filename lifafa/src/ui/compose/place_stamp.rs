@@ -20,7 +20,8 @@ use crate::ui::thumbnails::{pdf_page_texture, pdf_render_lock, thumbnail_spinner
 
 /// How far an arrow key moves the stamp, in points.
 const STEP: f64 = 10.0;
-/// The longer edge a page is drawn at, in pixels.
+/// The longer edge a page is drawn at, in pixels: neither is over it, whatever
+/// the page measures.
 const RENDER_EDGE: f64 = 1200.0;
 
 /// A page's width and height as displayed, in points.
@@ -133,11 +134,6 @@ fn page_sizes(pdf: &[u8]) -> Vec<Option<Size>> {
     (0..doc.n_pages())
         .map(|i| Some(doc.page(i)?.size()).filter(|(w, h)| *w > 0.0 && *h > 0.0))
         .collect()
-}
-
-/// The width to draw a page at, so that neither edge is over [`RENDER_EDGE`].
-fn render_width((w, h): Size) -> f64 {
-    (RENDER_EDGE * w / w.max(h)).max(1.0)
 }
 
 /// Where a page is in a widget of `area`: as large as fits, in the middle.
@@ -495,19 +491,19 @@ impl Placer {
     async fn render(ui: Weak<Self>) {
         loop {
             let Some(me) = ui.upgrade() else { return };
-            let (page, size) = {
+            let (page, blank) = {
                 let p = me.placing.borrow();
-                (p.page, p.size())
+                (p.page, p.blank)
             };
-            let Some(size) = size else {
+            if blank {
                 me.rendering.set(false);
                 return;
-            };
+            }
             let pdf = me.pdf.clone();
             // Not held while drawing: the dialog may go away meanwhile.
             drop(me);
             let texture = gio::spawn_blocking(move || {
-                pdf_page_texture(&pdf, page as i32, render_width(size))
+                pdf_page_texture(&pdf, page as i32, (RENDER_EDGE, RENDER_EDGE))
             })
             .await
             .ok()
@@ -644,13 +640,6 @@ mod tests {
         assert!(page_point(area, page, (0.0, 0.0)).0 < 0.0);
     }
 
-    #[test]
-    fn no_page_is_drawn_larger_than_the_bound() {
-        assert_eq!(render_width((595.0, 1190.0)), RENDER_EDGE / 2.0);
-        assert_eq!(render_width((14400.0, 72.0)), RENDER_EDGE);
-        assert_eq!(render_width((1.0, 1e9)), 1.0);
-    }
-
     // --- the dialog -------------------------------------------------------
 
     /// A PDF of `pages` blank A4 pages.
@@ -684,11 +673,26 @@ mod tests {
             [Some((100.0, 200.0)), Some((200.0, 100.0))]
         );
         let drawn = |page| {
-            let t = pdf_page_texture(&pdf, page, 100.0).unwrap();
+            let t = pdf_page_texture(&pdf, page, (100.0, f64::INFINITY)).unwrap();
             (t.width(), t.height())
         };
         assert_eq!((drawn(0), drawn(1)), ((100, 200), (100, 50)));
         assert!(page_sizes(b"not a pdf").is_empty());
+    }
+
+    #[test]
+    fn a_page_of_any_shape_is_drawn_within_the_bound() {
+        for (w, h) in [(5.0, 14000.0), (14000.0, 5.0)] {
+            let surface = gtk::cairo::PdfSurface::for_stream(w, h, Vec::new()).unwrap();
+            let cr = gtk::cairo::Context::new(&surface).unwrap();
+            cr.show_page().unwrap();
+            drop(cr);
+            let out = surface.finish_output_stream().unwrap();
+            let pdf = *out.downcast::<Vec<u8>>().unwrap();
+            let t = pdf_page_texture(&pdf, 0, (RENDER_EDGE, RENDER_EDGE)).expect("is drawn");
+            let edges = (t.width(), t.height());
+            assert_eq!(f64::from(edges.0.max(edges.1)), RENDER_EDGE, "{edges:?}");
+        }
     }
 
     /// The dialog for `pdf` in a window of its own, and the answers it gave.
