@@ -9,14 +9,19 @@ first run against a real accessibility tree ended in a TypeError.
 """
 
 import importlib.util
+import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import types
 import unittest
 from unittest import mock
 
-DRIVER = pathlib.Path(__file__).resolve().parents[1] / "mandelbrot" / "tests" / "gui" / "drive_app.py"
+TESTS = pathlib.Path(__file__).resolve().parents[1] / "mandelbrot" / "tests"
+DRIVER = TESTS / "gui" / "drive_app.py"
+HARNESS_LIB = TESTS / "e2e" / "harness-lib.sh"
+SHOWING = ("showing", "visible")
 
 
 def load_driver():
@@ -49,8 +54,15 @@ class FakeNode:
         self.on_action = on_action
         self.done = []
         self.parent = None
+        self.text = None
         for child in self.nodes:
             child.parent = self
+
+    def get_editable_text_iface(self):
+        return self if self.role == "text" else None
+
+    def set_text_contents(self, text):
+        self.text = text
 
     def get_name(self):
         return self.name
@@ -152,6 +164,97 @@ class AutoDiscovery(DriverTest):
             drive_app.turn_off_auto_discovery(driver)
         self.assertEqual(self.window_close.done, [])
         self.assertTrue(list(self.dump_dir.iterdir()), "the tree is dumped")
+
+
+def button(name, sensitive=True):
+    return FakeNode(name, "button", ("click",), states=SHOWING + ("sensitive",) * sensitive)
+
+
+class Login(DriverTest):
+    def setUp(self):
+        super().setUp()
+        # Every look at the clock is a second later, so that waits end.
+        self.clock = mock.Mock(monotonic=mock.Mock(side_effect=range(10000)))
+        patch = mock.patch.object(drive_app, "time", self.clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.args = types.SimpleNamespace(
+            timeout=100, done_names=["ringing room"], username="user", password="secret"
+        )
+
+    def test_session_setup_presses_every_page_once(self):
+        names = ("Set Up", "Set Up", "Done", "Start Chatting")
+        pages = [button(name) for name in names] + [FakeNode("ringing room", "label")]
+        app = FakeNode("mandelbrot", "application", (), pages[:1])
+
+        def reveal(page):
+            app.nodes = [page]
+
+        for page, following in zip(pages, pages[1:]):
+            page.on_action = lambda following=following: reveal(following)
+        drive_app.finish_session_setup(self.driver(app), self.args)
+        self.assertEqual([page.done for page in pages], [["click"]] * 4 + [[]])
+
+    def test_start_chatting_alone_is_not_success(self):
+        chat = button("Start Chatting")
+        app = FakeNode("mandelbrot", "application", (), [chat])
+        chat.on_action = app.nodes.clear
+        with self.assertRaisesRegex(SystemExit, "main-view"):
+            drive_app.finish_session_setup(self.driver(app), self.args)
+        self.assertEqual(chat.done, ["click"])
+
+    def test_a_button_that_is_still_working_is_not_pressed(self):
+        set_up = button("Set Up", sensitive=False)
+        app = FakeNode("mandelbrot", "application", (), [set_up])
+        with self.assertRaisesRegex(SystemExit, "timed out"):
+            drive_app.finish_session_setup(self.driver(app), self.args)
+        self.assertEqual(set_up.done, [])
+
+    def test_next_is_not_pressed_on_the_page_that_slides_out(self):
+        old_next, new_next = button("Next"), button("Next")
+        old_page = FakeNode("Homeserver", children=[old_next, button("Advanced…")])
+        username, password = FakeNode("Matrix Username", "text"), FakeNode("Password", "text")
+        new_page = FakeNode("Log In", children=[username, password, new_next])
+        app = FakeNode("mandelbrot", "application", (), [old_page, new_page])
+        # The transition ends while the driver waits.
+        self.clock.sleep.side_effect = lambda _: app.nodes.__setitem__(slice(None), [new_page])
+        drive_app.submit_password(self.driver(app), self.args)
+        self.assertEqual((username.text, password.text), ("user", "secret"))
+        self.assertEqual((old_next.done, new_next.done), ([], ["click"]))
+
+
+class Annotations(unittest.TestCase):
+    """What a red e2e run says about itself on GitHub."""
+
+    def annotations(self, script, github="true"):
+        with tempfile.TemporaryDirectory() as directory:
+            log = pathlib.Path(directory, "drive.log")
+            log.write_text("pressing\ntimed out after 180s\n\n")
+            output = subprocess.run(
+                ["bash", "-uc", f'. "$1"; {script}; annotate_failures "Dock icon e2e" "$2"', "test", HARNESS_LIB, log],
+                env={**os.environ, "GITHUB_ACTIONS": github},
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        return [line for line in output.splitlines() if "::error" in line]
+
+    def test_failures_and_the_end_of_the_driver_log(self):
+        script = r"""result PASS fine; result FAIL gui-login $'50%\r\nsyt_dXNlcg_abc_1 testpassword'"""
+        self.assertEqual(
+            self.annotations(script),
+            [
+                "::error title=Dock icon e2e::gui-login 50%25%0D%0A*** ***",
+                "::error title=Dock icon e2e::drive.log: timed out after 180s",
+            ],
+        )
+
+    def test_at_most_eight_results(self):
+        lines = self.annotations("for i in {1..12}; do result FAIL case$i; done")
+        self.assertEqual(len(lines), 8 + 1)
+
+    def test_nothing_outside_github(self):
+        self.assertEqual(self.annotations("result FAIL gui-login", github=""), [])
 
 
 if __name__ == "__main__":

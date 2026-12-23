@@ -106,6 +106,7 @@ report_failure() { # exit_code
         show_log "a11y/$(basename "$newest_dump"), first 150 lines" head -n 150 "$newest_dump"
     fi
     printf '\n'
+    annotate_failures "Dock icon e2e" "${FAILED_LOGS[@]}"
     log "failed with exit code $1"
     summary
 }

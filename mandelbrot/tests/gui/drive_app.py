@@ -11,7 +11,7 @@ Every step dumps the accessible tree to --dump-dir when it fails, so a red
 run shows what the window actually contained.
 
 Steps:
-  login       homeserver page -> password login -> session setup
+  login       homeserver page -> password login -> session setup -> login complete
   join-call   press "Join Call" in the room header, then in the prescreen
   wait-name   wait until an accessible with the given name is showing
   send-attachment  press "Send" in the dialog that previews a file
@@ -302,23 +302,46 @@ def step_login(driver, args):
     driver.fill(entry, args.homeserver, "homeserver")
     driver.press(driver.wait_for("next", named("Next", roles=BUTTON), 10), "Next")
 
+    submit_password(driver, args)
+    finish_session_setup(driver, args)
+
+
+def submit_password(driver, args):
     user_entry = wait_editable(driver, ("Matrix Username",), 60)
+    # The homeserver page has a Next button too, and still shows while it
+    # slides out. "Advanced…" is only on that page.
+    driver.wait_gone("homeserver-page", named("Advanced…", roles=BUTTON), 10)
     driver.fill(user_entry, args.username, "username")
     password_entry = wait_editable(driver, ("Password",), 10)
     driver.fill(password_entry, args.password, "password", secret=True)
     driver.press(driver.wait_for("next", named("Next", roles=BUTTON), 10), "Next")
 
-    # Session setup for a brand-new account: create the crypto identity, then
-    # account recovery, then acknowledge the recovery key. Each page is
-    # optional (the app skips what is already done), so loop until the main
-    # view shows up.
+
+def finish_session_setup(driver, args):
+    """Go through the pages between the login and the main view.
+
+    For a brand-new account:
+      crypto identity  "Set Up"
+      recovery         "Set Up"
+      recovery key     "Done"
+      login complete   "Start Chatting", which opens the main view
+    The app skips the setup pages that are not needed, so press what shows
+    until the main view does.
+    """
+
+    # A LoadingButton keeps showing while it works, but is insensitive.
+    def ready_button(name):
+        is_button = named(name, roles=BUTTON)
+        return lambda node: is_button(node) and is_sensitive(node)
+
     deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
         label, node = driver.wait_for_any(
             [
                 ("main-view", named(*args.done_names)),
-                ("set-up", named("Set Up", roles=BUTTON)),
-                ("done", named("Done", roles=BUTTON)),
+                ("set-up", ready_button("Set Up")),
+                ("done", ready_button("Done")),
+                ("start-chatting", ready_button("Start Chatting")),
             ],
             max(1, deadline - time.monotonic()),
         )
