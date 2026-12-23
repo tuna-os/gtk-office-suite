@@ -101,8 +101,6 @@ fi
 echo "== capture"
 python3 "$LAB/capture.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" "${TIER_ARGS[@]}"
 echo "== compare"
-# Left by an earlier run, it would explain a failure that is not its own.
-rm -f "$OUT/summary.json"
 status=0
 python3 "$LAB/compare.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" --baseline "$BASELINE" "${UPDATE_ARGS[@]}" || status=$?
 # The pixel scoreboard (pixel_diff.py): every document ranked by how far
@@ -126,19 +124,4 @@ if ls "$OUT"/*/*/office-1.png >/dev/null 2>&1; then
         || echo "(office pixel scoring failed; see above)"
 fi
 echo "report: $OUT/report.html"
-# CI shows the end of a failed job's log, and the ratchet's own message is
-# above the pixel scoring: repeat the changed verdicts as the last lines.
-# Never changes the exit status.
-if [ "$status" -ne 0 ] && [ -f "$OUT/summary.json" ]; then
-    python3 - "$OUT/summary.json" <<'EOF_PY' || echo "(could not list the changed verdicts; see above)"
-import json
-import sys
-
-with open(sys.argv[1]) as f:
-    summary = json.load(f)
-for kind in ("regressed", "improved"):
-    for r in summary[kind]:
-        print(f"{kind} {r['fixture']} {r['tier']}: {r['from']} -> {r['to']}")
-EOF_PY
-fi
 exit "$status"

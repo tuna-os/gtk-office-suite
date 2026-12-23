@@ -170,8 +170,8 @@
     "C": "green"
   },
   "decks/table-cell-line-pitch-arial": {
-    "A": "green",
-    "B": "green"
+    "A": "amber",
+    "B": "amber"
   },
   "decks/table-line-spacing": {
     "A": "green",
