@@ -436,8 +436,8 @@
     "C": "green"
   },
   "tables/real-supervising-panel-engineers-contact-list": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green"
   },
   "tables/real-ukhsa-government-procurement-card-gpc-transactio": {
     "A": "green",

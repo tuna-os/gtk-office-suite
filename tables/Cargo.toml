@@ -14,6 +14,10 @@ suite-common = { path = "../suite-common" }
 tables-core = { path = "../tables-core" }
 cairo-rs = { version = "0.22", features = ["png", "pdf"] }
 pangocairo = "0.22"
+# A font's glyph box, which Calc sizes a wrapped one-line row by
+# (`grid_render::calc_wrap_row_px`). Both are already in the lockfile.
+fontdb = "0.23"
+ttf-parser = "0.25"
 
 [[bin]]
 name = "tables"

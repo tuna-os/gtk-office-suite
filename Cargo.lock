@@ -5212,12 +5212,14 @@ name = "tables"
 version = "0.1.0"
 dependencies = [
  "cairo-rs",
+ "fontdb",
  "gtk4",
  "libadwaita",
  "pangocairo",
  "suite-common",
  "tables-core",
  "tempfile",
+ "ttf-parser",
 ]
 
 [[package]]

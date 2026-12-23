@@ -489,6 +489,78 @@ fn face_line_px(layout: &pango::Layout) -> Option<f64> {
     (units > 0).then(|| units as f64 / pango::SCALE as f64)
 }
 
+/// The row Calc gives one wrapped line in a row with no height of its own,
+/// when the line's font has CFF outlines: the font's glyph box (`head`
+/// yMax - yMin) at its size, in whole twips, floored to whole pixels.
+/// Calc sizes wrapped text with its edit engine, which measures a CFF
+/// font by its box: Inter (where Aptos Narrow and missing fonts fall
+/// back) has a 1.43 em box, so its wrapped 11 pt rows are 21 px where its
+/// plain ones are 19 (fruit-and-vegetable's table). TrueType fonts keep
+/// their line's row however tall their box: LibreOffice 26.2, one line
+/// under a 14.5 pt default, wraps Inter 11 and 12 pt to 21 and 22 px,
+/// and DejaVu Sans 11 (a 1.70 em box), Carlito 11 and Liberation Sans 12
+/// to 19, 19 and 20, as unwrapped.
+fn calc_wrap_row_px(layout: &pango::Layout) -> Option<f64> {
+    use gtk4::pango::prelude::FontExt;
+    let (_, size_pt, dpi) = layout_line_metrics(layout)?;
+    let run = layout.line_readonly(0)?.runs().into_iter().next()?;
+    let desc = run.item().analysis().font().describe();
+    let family = desc.family()?.to_string();
+    let bold = desc.weight() >= pango::Weight::Semibold;
+    let italic = desc.style() != pango::Style::Normal;
+    Some(wrap_row_px(font_box_em(&family, bold, italic)?, size_pt, dpi, layout.line_count()))
+}
+
+/// `lines` lines of a glyph box of `em` ems at `size_pt` as a row: each
+/// line in whole twips, as Calc keeps heights, then whole pixels. Inter
+/// 11's 314.6 twips are 315, 21 px, not the 20.98 px floored to 20; two
+/// lines of Inter 8 (229 twips each) are 30 px, as Calc refits
+/// hmt-annual-report's wrapped label.
+fn wrap_row_px(em: f64, size_pt: f64, dpi: f64, lines: i32) -> f64 {
+    let twips = f64::from(lines.max(1)) * (em * size_pt * 20.0).round();
+    (twips * dpi / 1440.0).floor()
+}
+
+/// A system font's glyph box height in ems, read once per face; `None`
+/// unless the face has CFF outlines (see `calc_wrap_row_px`).
+fn font_box_em(family: &str, bold: bool, italic: bool) -> Option<f64> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static DB: OnceLock<fontdb::Database> = OnceLock::new();
+    type Boxes = HashMap<(String, bool, bool), Option<f64>>;
+    static BOXES: OnceLock<Mutex<Boxes>> = OnceLock::new();
+    let key = (family.to_string(), bold, italic);
+    let boxes = BOXES.get_or_init(Default::default);
+    if let Some(em) = boxes.lock().ok()?.get(&key) {
+        return *em;
+    }
+    let db = DB.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db
+    });
+    let query = fontdb::Query {
+        families: &[fontdb::Family::Name(family)],
+        weight: if bold { fontdb::Weight::BOLD } else { fontdb::Weight::NORMAL },
+        style: if italic { fontdb::Style::Italic } else { fontdb::Style::Normal },
+        ..fontdb::Query::default()
+    };
+    let em = db.query(&query).and_then(|id| {
+        db.with_face_data(id, |data, index| {
+            let face = ttf_parser::Face::parse(data, index).ok()?;
+            let tables = face.tables();
+            if tables.cff.is_none() && tables.cff2.is_none() {
+                return None;
+            }
+            let bbox = face.global_bounding_box();
+            let upem = f64::from(face.units_per_em());
+            (upem > 0.0).then(|| f64::from(bbox.y_max - bbox.y_min) / upem)
+        })?
+    });
+    boxes.lock().ok()?.insert(key, em);
+    em
+}
+
 /// The height a grown wrapped row needs when its face's line matches
 /// Calc's: lines x the face's line height, with no pad.
 fn wrapped_row_need(lines: i32, face_line_px: f64) -> f64 {
@@ -601,6 +673,14 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
             // as it is: Arial 11 rows under openpyxl's Calibri 11 default
             // are 20 px in Calc, where the grown row's padding made them 23
             // (tables/unheaded-bordered-musts, #1939).
+            // One wrapped line in a row with no height of its own is as tall
+            // as Calc's edit engine measures it (`calc_wrap_row_px`), never
+            // shorter than the row already is.
+            if sheet_default_row && !fit && style.wrap && layout.line_count() <= 1 && !calc_fit_needs_second_line(&layout, width) {
+                if let Some(px) = calc_wrap_row_px(&layout) {
+                    need = need.max(px);
+                }
+            }
             if !fit && layout.line_count() <= 1 && !style.font_size.is_some_and(|s| s > sheet.default_font_size) {
                 continue;
             }
@@ -647,7 +727,21 @@ pub fn fit_rows_to_content(sheet: &mut SheetModel) {
                     continue;
                 }
             }
-            let pad = if fit { FIT_ROW_PAD } else { GROW_ROW_PAD };
+            // Calc refits wrapped lines to the lines alone: supervising-panel's
+            // two- and three-line Arial 12 rows are 35.75 and 53.6 px there
+            // (lines of 17.9 px), where the single-line pad made every one
+            // 1.5 px taller and the page ended a row early. A CFF font's
+            // lines are its glyph box (`calc_wrap_row_px`).
+            let pad = match (fit, layout.line_count() > 1) {
+                (true, true) => 0.0,
+                (true, false) => FIT_ROW_PAD,
+                (false, _) => GROW_ROW_PAD,
+            };
+            if fit && layout.line_count() > 1 {
+                if let Some(px) = calc_wrap_row_px(&layout) {
+                    need = need.max(px);
+                }
+            }
             // A fitted row measures the line unrounded: Pango's 16.9 px
             // line is 17 once rounded, and Calc's 18.4 px row then came
             // out 19 (#2724), half a pixel a row, three rows over a page.
@@ -1504,6 +1598,64 @@ mod tests {
             assert!((h - want).abs() <= 0.1, "{face} {size} pt: {h} px, Calc {want}");
         }
         assert!((calc_optimal_row_px(36.0) - 57.75).abs() <= 0.1);
+    }
+
+    /// LibreOffice 26.2's rows for one wrapped line of Inter, from its
+    /// glyph box (1.4302 em).
+    #[test]
+    fn a_wrapped_line_is_as_tall_as_calc_measures_its_glyph_box() {
+        let inter = (2269.0 + 660.0) / 2048.0;
+        assert_eq!(wrap_row_px(inter, 11.0, 96.0, 1), 21.0);
+        assert_eq!(wrap_row_px(inter, 12.0, 96.0, 1), 22.0);
+        assert_eq!(wrap_row_px(inter, 8.0, 96.0, 2), 30.0);
+    }
+
+    /// A row Calc refits holding wrapped lines in a TrueType font is the
+    /// lines alone, with no pad: supervising-panel's two-line Arial 12
+    /// rows are 35.75 px in Calc.
+    #[test]
+    fn a_refitted_row_of_wrapped_lines_has_no_pad() {
+        let mut sheet = SheetModel::new("S", 1, 1, 0);
+        sheet.set_col_width(0, 60.0);
+        sheet.data[0][0] = "Caversham Bridge House".into();
+        sheet.styles[0][0].font_family = Some("Liberation Sans".into());
+        sheet.styles[0][0].font_size = Some(12.0);
+        sheet.styles[0][0].wrap = true;
+        sheet.fit_rows.insert(0);
+        let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        suite_common::use_ui_font_rendering(&cr);
+        let layout = cell_layout(&cr, &sheet, 0, 0, "Caversham Bridge House", sheet.col_width(0), None);
+        assert!(layout.line_count() > 1, "the text wraps");
+        let lines = layout.size().1 as f64 / pango::SCALE as f64;
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], lines.max(CALC_STD_ROW_PX));
+    }
+
+    /// A TrueType font is not measured by its box, however tall: Calc
+    /// keeps DejaVu Sans's wrapped rows at its line's height.
+    #[test]
+    fn a_truetype_font_has_no_wrapped_box_row() {
+        assert_eq!(font_box_em("DejaVu Sans", false, false), None);
+        assert_eq!(font_box_em("Liberation Sans", false, false), None);
+    }
+
+    /// A row at the sheet's default with one wrapped line grows to the
+    /// line's box where that is taller, and never shrinks.
+    #[test]
+    fn a_default_row_grows_to_its_wrapped_line() {
+        let mut sheet = SheetModel::new("S", 1, 1, 0);
+        sheet.data[0][0] = "31".into();
+        sheet.styles[0][0].wrap = true;
+        sheet.row_heights[0] = 19.0;
+        sheet.grow_rows.insert(0);
+        let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).unwrap();
+        let cr = Context::new(&surface).unwrap();
+        suite_common::use_ui_font_rendering(&cr);
+        let layout = cell_layout(&cr, &sheet, 0, 0, "31", sheet.col_width(0), None);
+        let want = calc_wrap_row_px(&layout).unwrap_or(0.0).max(19.0);
+        fit_rows_to_content(&mut sheet);
+        assert_eq!(sheet.row_heights[0], want);
     }
 
     /// One line of 12 pt text needs the 20 px Calc gives it, so a 20 px row
