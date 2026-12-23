@@ -68,6 +68,11 @@ Whether the notification arrives at all depends on your homeserver's push rules 
 `m.rtc.notification` event. Mandelbrot does not ring through its own system; if the server does not
 flag the event as notifying, there is nothing to show.
 
+Calls ring under every value of the suite's shared notification policy (`notification-policy` in
+`org.tunaos.suite`), `none` included: that policy silences messages, which can be read later, while
+a call that does not ring is missed. See
+[Shared notification policy](BACKGROUND-NOTIFICATIONS.md#shared-notification-policy).
+
 ## Audio and video
 
 * **Microphone**: Mandelbrot captures the system default audio input. There is no in-app input

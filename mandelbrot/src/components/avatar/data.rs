@@ -1,11 +1,8 @@
-use gtk::{gdk, glib, prelude::*, subclass::prelude::*};
+use gtk::{gdk, gio, glib, prelude::*, subclass::prelude::*};
 use tracing::warn;
 
 use super::AvatarImage;
-use crate::{
-    application::Application,
-    utils::notifications::{paintable_as_notification_icon, string_as_notification_icon},
-};
+use crate::utils::notifications::{paintable_as_notification_icon, string_as_notification_icon};
 
 mod imp {
     use std::cell::RefCell;
@@ -72,7 +69,10 @@ impl AvatarData {
     ///
     /// Returns `None` if an error occurred while generating the icon.
     pub(crate) async fn as_notification_icon(&self, inhibit_image: bool) -> Option<gdk::Texture> {
-        let Some(window) = Application::default().active_window() else {
+        let Some(window) = gio::Application::default()
+            .and_downcast::<gtk::Application>()
+            .and_then(|app| app.active_window())
+        else {
             warn!("Could not generate icon for notification: no active window");
             return None;
         };

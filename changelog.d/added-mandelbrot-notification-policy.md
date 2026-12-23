@@ -1,0 +1,1 @@
+- Mandelbrot: the suite's shared `notification-policy` setting now applies. `mentions` shows only mentions, replies to you, direct chats and invites; `none` silences those too. Calls still ring, and unread counts do not change (#3290).
