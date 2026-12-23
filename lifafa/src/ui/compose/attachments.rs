@@ -188,7 +188,7 @@ fn attachment_thumbnail(path: &std::path::Path, pdf: bool) -> Option<AttachThumb
     use gtk::gdk_pixbuf::{InterpType, Pixbuf};
     let pixbuf = if pdf {
         let data = std::fs::read(path).ok()?;
-        let page = crate::ui::thumbnails::pdf_page_texture(&data, CARD_THUMB as f64)?;
+        let page = crate::ui::thumbnails::pdf_page_texture(&data, 0, CARD_THUMB as f64)?;
         let png = page.save_to_png_bytes();
         Pixbuf::from_stream(
             &gtk::gio::MemoryInputStream::from_bytes(&png),

@@ -246,7 +246,7 @@ pub(super) fn lightbox_pdf_texture(
         return;
     }
     glib::spawn_future_local(async move {
-        let tex = gtk::gio::spawn_blocking(move || pdf_page_texture(&data, PREVIEW_RENDER_WIDTH))
+        let tex = gtk::gio::spawn_blocking(move || pdf_page_texture(&data, 0, PREVIEW_RENDER_WIDTH))
             .await
             .ok()
             .flatten();
@@ -299,7 +299,7 @@ pub(super) fn spawn_thumbnail_render(
             if image {
                 texture_from(&data)
             } else {
-                pdf_page_texture(&data, THUMB_RENDER_WIDTH)
+                pdf_page_texture(&data, 0, THUMB_RENDER_WIDTH)
             }
         })
         .await
@@ -344,13 +344,13 @@ pub(crate) fn pdf_render_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Render a PDF's first page to a texture at `target_width`, by way of an
+/// Render a PDF's page `page`, from 0, to a texture at `target_width`, by way of an
 /// in-memory PNG — the same route every other thumbnail here already goes
 /// through, so cropping, caching, and format all stay uniform.
-pub(super) fn pdf_page_texture(data: &[u8], target_width: f64) -> Option<gdk::Texture> {
+pub(super) fn pdf_page_texture(data: &[u8], page: i32, target_width: f64) -> Option<gdk::Texture> {
     let _guard = pdf_render_lock();
     let doc = poppler::Document::from_bytes(&glib::Bytes::from(data), None).ok()?;
-    let page = doc.page(0)?;
+    let page = doc.page(page)?;
     let (w, h) = page.size();
     if w <= 0.0 || h <= 0.0 {
         return None;
@@ -525,9 +525,9 @@ mod tests {
 
     #[test]
     fn pdf_thumbnail_renders_the_first_page() {
-        let tex = pdf_page_texture(&minimal_pdf(), 360.0).expect("should render a page");
+        let tex = pdf_page_texture(&minimal_pdf(), 0, 360.0).expect("should render a page");
         assert!(tex.width() > 0 && tex.height() > 0);
-        assert!(pdf_page_texture(b"not a real pdf", 360.0).is_none());
+        assert!(pdf_page_texture(b"not a real pdf", 0, 360.0).is_none());
     }
 
     #[test]

@@ -2,23 +2,27 @@
 //! with the certificate gpgsm holds for the sender, and attaches the signed
 //! copy in its place.
 //!
-//! Nothing is signed until the person has chosen who to sign as, and the
-//! swap is one step Undo takes back. The file the attachment came from is
-//! never written to. This is also how a document from Letters is signed: its
-//! Send as PDF by Email… puts the export in a message here.
+//! Nothing is signed until the person has chosen who to sign as and seen
+//! where the stamp goes (`place_stamp`), and the swap is one step Undo takes
+//! back. The file the attachment came from is never written to. This is also
+//! how a document from Letters is signed: its Send as PDF by Email… puts the
+//! export in a message here.
 //!
 //! Fork-only: upstream Hylki does not sign PDFs.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use adw::prelude::*;
 use gtk::gio;
 
 use super::messages::ComposeInput;
+use super::place_stamp::{ask_place, Answer, Placing};
 use super::signing::{Hold, SignOutcome};
 use super::Compose;
 use super::ComposeWidgets;
 use crate::i18n::{i18n, i18n_f};
+use crate::mail::pdf_sign::StampPlace;
 use crate::mail::pdf_sign_flow::{
     sign_and_stage, sign_response_id, sign_with_stamp, signer_from_response,
     signers_with_certificate, why_not_signed, SignStageError,
@@ -193,8 +197,9 @@ fn from_first(from: Option<String>, identities: impl Iterator<Item = String>) ->
     out
 }
 
-/// Ask who to sign the PDF at `path` as, and sign it on an answer. Cancel is
-/// the default, so nothing is signed without a choice.
+/// Ask who to sign the PDF at `path` as, then where the stamp goes, and sign
+/// it on an answer to both. Cancel is the default, so nothing is signed
+/// without a choice.
 fn ask_signer(
     path: PathBuf,
     signers: &[String],
@@ -205,7 +210,7 @@ fn ask_signer(
     let dialog = adw::AlertDialog::new(
         Some(&i18n_f("Sign “{name}”?", &[("name", &name)])),
         Some(&i18n(
-            "A visible stamp with the signer and the date goes on the last page. The message then has the signed copy attached; your own file is not changed.",
+            "You then choose where a visible stamp with the signer and the date goes. The message then has the signed copy attached; your own file is not changed.",
         )),
     );
     dialog.add_response("cancel", &i18n("Cancel"));
@@ -215,29 +220,69 @@ fn ask_signer(
     }
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
+    let over = root.downgrade();
     dialog.connect_response(None, move |_, resp| {
-        let (path, input) = (path.clone(), input.clone());
+        let (path, input, over) = (path.clone(), input.clone(), over.clone());
         let Some(signer) = signer_from_response(resp).map(str::to_owned) else {
             done(&input, path, SignOutcome::Cancelled);
             return;
         };
         gtk::glib::spawn_future_local(async move {
-            let read = path.clone();
-            // gpg-agent may ask for the passphrase, for as long as it takes.
-            let signed = gio::spawn_blocking(move || {
-                signed_copy(
-                    std::fs::read(&read),
-                    &signer,
-                    |pdf, who| sign_with_stamp(pdf, who).map_err(|e| why_not_signed(&e, who)),
-                    |d| crate::ui::attachment_io::stage_keeping_name(&file_name(&read), d),
-                )
+            let from = path.clone();
+            // Read once: what is signed is what the person was shown.
+            let opened = gio::spawn_blocking(move || {
+                let pdf = read_pdf(&from)?;
+                let placing = Placing::of(&pdf);
+                Ok((pdf, placing))
             })
             .await
             .unwrap_or_else(|_| Err(i18n("Signing stopped unexpectedly.")));
-            done(&input, path, signed.map_or_else(SignOutcome::Failed, SignOutcome::Signed));
+            let (pdf, placing) = match opened {
+                Ok(opened) => opened,
+                Err(why) => return done(&input, path, SignOutcome::Failed(why)),
+            };
+            // Put away meanwhile, the composer has nowhere to ask.
+            let Some(over) = over.upgrade().filter(|r| r.root().is_some()) else {
+                return done(&input, path, SignOutcome::Cancelled);
+            };
+            let shown = pdf.clone();
+            ask_place(shown, placing, &over, move |answer| match answer {
+                Answer::Cancelled => done(&input, path, SignOutcome::Cancelled),
+                Answer::Sign(place) => sign_at(path, pdf, signer, place, input),
+            });
         });
     });
     dialog.present(Some(root));
+}
+
+/// Sign `pdf`, which was read from `path`, as `signer`, with the stamp at
+/// `place`.
+fn sign_at(
+    path: PathBuf,
+    pdf: Arc<[u8]>,
+    signer: String,
+    place: Option<StampPlace>,
+    input: Sender<ComposeInput>,
+) {
+    gtk::glib::spawn_future_local(async move {
+        let name = file_name(&path);
+        // gpg-agent may ask for the passphrase, for as long as it takes.
+        let signed = gio::spawn_blocking(move || {
+            signed_copy(
+                pdf.to_vec(),
+                &signer,
+                |pdf, who| sign_with_stamp(pdf, who, place).map_err(|e| why_not_signed(&e, who)),
+                |d| crate::ui::attachment_io::stage_keeping_name(&name, d),
+            )
+        })
+        .await
+        .unwrap_or_else(|_| Err(i18n("Signing stopped unexpectedly.")));
+        done(
+            &input,
+            path,
+            signed.map_or_else(SignOutcome::Failed, SignOutcome::Signed),
+        );
+    });
 }
 
 /// Signing the attachment at `path` is over.
@@ -246,20 +291,26 @@ fn done(input: &Sender<ComposeInput>, path: PathBuf, outcome: SignOutcome) {
     let _ = input.send(ComposeInput::SigningDone { path, outcome });
 }
 
-/// The staged signed copy of a PDF that was `read`. The reason, with nothing
-/// staged, when it could not be read or signed: an unsigned file never
-/// stands in for a signed one.
+/// The bytes of the PDF at `path`, or the reason there are none.
+fn read_pdf(path: &Path) -> Result<Arc<[u8]>, String> {
+    std::fs::read(path).map(Arc::from).map_err(|e| {
+        tracing::warn!("could not read the PDF to sign it: {e}");
+        i18n_f(
+            "The file could not be read: {error}",
+            &[("error", &e.to_string())],
+        )
+    })
+}
+
+/// The staged signed copy of `pdf`. The reason, with nothing staged, when it
+/// could not be signed: an unsigned file never stands in for a signed one.
 fn signed_copy(
-    read: std::io::Result<Vec<u8>>,
+    pdf: Vec<u8>,
     signer: &str,
     sign: impl FnOnce(&[u8], &str) -> Result<Vec<u8>, String>,
     stage: impl FnOnce(&[u8]) -> Option<PathBuf>,
 ) -> Result<PathBuf, String> {
-    let data = read.map_err(|e| {
-        tracing::warn!("could not read the PDF to sign it: {e}");
-        i18n_f("The file could not be read: {error}", &[("error", &e.to_string())])
-    })?;
-    sign_and_stage(data, Some(signer), sign, stage).map_err(|e| match e {
+    sign_and_stage(pdf, Some(signer), sign, stage).map_err(|e| match e {
         SignStageError::Sign(why) => why,
         SignStageError::Stage => i18n("The signed copy could not be saved."),
     })
@@ -295,17 +346,10 @@ mod tests {
 
     #[test]
     fn a_pdf_that_cannot_be_read_or_signed_is_never_staged() {
-        let unread = Err(std::io::Error::from(std::io::ErrorKind::NotFound));
-        let r = signed_copy(
-            unread,
-            "me@x.example",
-            |_, _| panic!("must not sign"),
-            |_| panic!("must not stage"),
-        );
-        assert!(r.is_err());
+        assert!(read_pdf(Path::new("/nowhere/at-all.pdf")).is_err());
         // The reason comes through, for the person to read.
         let r = signed_copy(
-            Ok(b"pdf".to_vec()),
+            b"pdf".to_vec(),
             "me@x.example",
             |_, _| Err("expired".to_string()),
             |_| panic!("must not stage"),
@@ -316,10 +360,10 @@ mod tests {
     #[test]
     fn the_signed_bytes_are_what_is_staged() {
         let sign = |d: &[u8], who: &str| Ok([d, b" by ", who.as_bytes()].concat());
-        let r = signed_copy(Ok(b"pdf".to_vec()), "me@x.example", sign, |d| {
+        let r = signed_copy(b"pdf".to_vec(), "me@x.example", sign, |d| {
             (d == b"pdf by me@x.example").then(|| PathBuf::from("/signed.pdf"))
         });
         assert_eq!(r, Ok(PathBuf::from("/signed.pdf")));
-        assert!(signed_copy(Ok(b"pdf".to_vec()), "me@x.example", sign, |_| None).is_err());
+        assert!(signed_copy(b"pdf".to_vec(), "me@x.example", sign, |_| None).is_err());
     }
 }

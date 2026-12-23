@@ -177,7 +177,8 @@ The full list. The [README](../README.md) carries a shorter one.
   certificate, through gpgsm. See
   [S/MIME](DOCUMENTATION.md#smime-signed-mail).
 - **Signed PDFs:** sign an attached PDF with that certificate, with a visible
-  stamp. See [Signing a PDF](DOCUMENTATION.md#signing-a-pdf).
+  stamp on the page and at the spot you choose. See
+  [Signing a PDF](DOCUMENTATION.md#signing-a-pdf).
 - **Sender identity:** DKIM, SPF and DMARC checked on arrival, with BIMI
   logos where a domain publishes one.
 - **Message previews:** the first one to three lines of each message under

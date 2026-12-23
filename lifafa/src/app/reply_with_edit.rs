@@ -125,7 +125,7 @@ impl AppModel {
                     sign_and_stage(
                         data,
                         signer.as_deref(),
-                        sign_with_stamp,
+                        |pdf, who| sign_with_stamp(pdf, who, None),
                         |d| crate::ui::attachment_io::stage(&name, d),
                     )
                 })

@@ -3,8 +3,8 @@
 //! rewritten, so earlier signatures stay valid.
 //!
 //! The signature is invisible, on the first page, unless it is given a
-//! [`VisibleStamp`]: that is drawn in the bottom right corner of the last
-//! page and says who signed and when.
+//! [`VisibleStamp`]: that says who signed and when, and is drawn in the bottom
+//! right corner of the last page or at the [`StampPlace`] it names.
 //!
 //! The module makes no signature itself. [`sign_pdf`] hands the bytes a
 //! signature covers to a callback; [`sign_pdf_with_gpgsm`] makes that the
@@ -24,7 +24,7 @@
 //! `/XRefStm` files, an `/AcroForm`, `/Fields` or `/Annots` that cannot be
 //! read and extended (a dangling reference, or not a dictionary or array).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::smime::{sign_detached, Gpgsm, SignError};
 
@@ -83,20 +83,35 @@ pub(crate) enum PdfSignError<E> {
         len: usize,
         max: usize,
     },
+    /// The PDF has no such page as a [`StampPlace`] names, or its position is
+    /// not a number.
+    NoSuchPlace,
     /// The signing callback refused.
     Sign(E),
 }
 
-/// What a visible signature shows, on the last page of the PDF.
-#[derive(Debug, PartialEq, Eq)]
+/// Where a stamp goes, as the person sees the page: `page` counts from zero,
+/// and `x` and `y` are the stamp's centre as fractions of the displayed page,
+/// from its top left corner. The stamp is moved to be wholly on the page.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct StampPlace {
+    pub(crate) page: usize,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+}
+
+/// What a visible signature shows, and where.
+#[derive(Debug, PartialEq)]
 pub(crate) struct VisibleStamp {
     pub(crate) signer: String,
     /// The date, as it is to be read.
     pub(crate) signed_at: String,
+    /// `None`: the bottom right corner of the last page.
+    pub(crate) place: Option<StampPlace>,
 }
 
 /// Signs `pdf` through gpgsm for `signer` (an address or fingerprint), with
-/// `stamp` drawn on its last page when there is one.
+/// `stamp` drawn on one of its pages when there is one.
 pub(crate) fn sign_pdf_with_gpgsm(
     gpgsm: &Gpgsm,
     pdf: &[u8],
@@ -153,8 +168,9 @@ fn helvetica_width(s: &str) -> f64 {
 
 impl VisibleStamp {
     /// The body of the Form XObject that draws the stamp `w` by `h` points:
-    /// a thin border and two lines of text.
-    fn form(&self, w: f64, h: f64) -> String {
+    /// a thin border and two lines of text, upright on a page turned by
+    /// `rotate` degrees.
+    fn form(&self, w: f64, h: f64, rotate: u32) -> String {
         let line = format!("Digitally signed by {}", self.signer);
         let pad = w * 0.04;
         let longest = helvetica_width(&line).max(helvetica_width(&self.signed_at));
@@ -170,8 +186,14 @@ impl VisibleStamp {
             h * -0.34,
             latin1_literal(&self.signed_at),
         );
+        let matrix = match rotate {
+            90 => format!("/Matrix [0 1 -1 0 {h:.2} 0] "),
+            180 => format!("/Matrix [-1 0 0 -1 {w:.2} {h:.2}] "),
+            270 => format!("/Matrix [0 -1 1 0 0 {w:.2}] "),
+            _ => String::new(),
+        };
         format!(
-            "<< /Type /XObject /Subtype /Form /BBox [0 0 {w:.2} {h:.2}] \
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 {w:.2} {h:.2}] {matrix}\
              /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 \
              /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >> >> \
              /Length {} >>\nstream\n{draw}\nendstream",
@@ -180,10 +202,11 @@ impl VisibleStamp {
     }
 }
 
-/// `[left, bottom, right, top]` in points.
-type Rect = [f64; 4];
+/// `[left, bottom, right, top]` in points, or `[left, top, right, bottom]`
+/// where it is measured down from the top of a page as displayed.
+pub(crate) type Rect = [f64; 4];
 
-/// Where the stamp goes on a page that shows `page`.
+/// Where the stamp goes by itself on a page that shows `page`.
 fn stamp_rect(page: Rect) -> Rect {
     // How much of an edge of `len` is margin, and how much is stamp.
     let fit = |len: f64, want: f64| {
@@ -194,6 +217,71 @@ fn stamp_rect(page: Rect) -> Rect {
     let (dy, h) = fit(page[3] - page[1], STAMP_SIZE.1);
     let (right, bottom) = (page[2] - dx, page[1] + dy);
     [right - w, bottom, right, bottom + h]
+}
+
+/// Where the stamp is on a displayed page of `w` by `h` points, measured from
+/// its top left: around `centre` (fractions of the page) but wholly on the
+/// page, or in the bottom right corner.
+pub(crate) fn stamp_outline((w, h): (f64, f64), centre: Option<(f64, f64)>) -> Rect {
+    let [left, bottom, right, top] = stamp_rect([0.0, 0.0, w, h]);
+    let (sw, sh) = (right - left, top - bottom);
+    let (left, top) = match centre {
+        None => (left, h - top),
+        Some((x, y)) => (
+            (x * w - sw / 2.0).clamp(0.0, w - sw),
+            (y * h - sh / 2.0).clamp(0.0, h - sh),
+        ),
+    };
+    [left, top, left + sw, top + sh]
+}
+
+/// Takes a rectangle between a page's own space and its displayed one, for a
+/// page turned clockwise by `rotate` degrees. The first is measured up from
+/// the bottom left, the second down from the top left; `(w, h)` is the page's
+/// size in the space `r` is in. The same swap serves both ways.
+fn turned([x0, y0, x1, y1]: Rect, (w, h): (f64, f64), rotate: u32) -> Rect {
+    match rotate {
+        90 => [y0, x0, y1, x1],
+        180 => [w - x1, y0, w - x0, y1],
+        270 => [h - y1, w - x1, h - y0, w - x0],
+        _ => [x0, h - y1, x1, h - y0],
+    }
+}
+
+/// Where a stamp without a place shows up on the last page of `pdf` as
+/// displayed, for a preview of it. `None` for a PDF that cannot be read.
+pub(crate) fn usual_outline(pdf: &[u8]) -> Option<Rect> {
+    let (_, xref, trailer, _) = read_xref::<()>(pdf).ok()?;
+    let (root, _) = ref_after(trailer, b"/Root")?;
+    let catalog = object_body::<()>(pdf, &xref, root).ok()?;
+    let (pages, _) = ref_after(&catalog, b"/Pages")?;
+    let (_, body, mut path) = outer_page::<()>(pdf, &xref, pages, true).ok()?;
+    path.insert(0, body);
+    let shown = visible_box(pdf, &xref, &path)?;
+    let [x0, y0, x1, y1] = stamp_rect(shown);
+    let on_page = [x0 - shown[0], y0 - shown[1], x1 - shown[0], y1 - shown[1]];
+    let size = (shown[2] - shown[0], shown[3] - shown[1]);
+    Some(turned(on_page, size, rotation(pdf, &xref, &path)))
+}
+
+/// How far readers turn a page clockwise: 0, 90, 180 or 270 degrees. `path`
+/// is as for [`visible_box`].
+fn rotation(pdf: &[u8], xref: &Xref, path: &[Vec<u8>]) -> u32 {
+    let degrees = || {
+        let (node, at) = path
+            .iter()
+            .find_map(|n| Some((n, find_own_key(n, b"/Rotate")?)))?;
+        match ref_at(node, at) {
+            Some((num, _)) => number_at(&object_body::<()>(pdf, xref, num).ok()?, &mut 0),
+            None => number_at(node, &mut { at }),
+        }
+    };
+    match degrees().unwrap_or(0.0).rem_euclid(360.0) {
+        90.0 => 90,
+        180.0 => 180,
+        270.0 => 270,
+        _ => 0,
+    }
 }
 
 /// The part of a page readers show: its `/MediaBox`, cut to its `/CropBox`
@@ -229,17 +317,22 @@ fn rect_at(d: &[u8], p: usize) -> Option<Rect> {
     p += 1;
     let mut v = [0.0; 4];
     for n in &mut v {
-        p = skip_ws(d, p);
-        let len = d[p..]
-            .iter()
-            .take_while(|b| b.is_ascii_digit() || b"+-.".contains(b))
-            .count();
-        let text = std::str::from_utf8(&d[p..p + len]).ok()?;
-        *n = text.parse().ok().filter(|n: &f64| n.is_finite())?;
-        p += len;
+        *n = number_at(d, &mut p)?;
     }
     let [a, b, c, e] = v;
     (d.get(skip_ws(d, p)) == Some(&b']')).then_some([a.min(c), b.min(e), a.max(c), b.max(e)])
+}
+
+/// The number at `p`, which moves past it.
+fn number_at(d: &[u8], p: &mut usize) -> Option<f64> {
+    let s = skip_ws(d, *p);
+    let len = d[s..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit() || b"+-.".contains(b))
+        .count();
+    *p = s + len;
+    let text = std::str::from_utf8(&d[s..*p]).ok()?;
+    text.parse().ok().filter(|n: &f64| n.is_finite())
 }
 
 /// `pdf` with an incremental update holding an invisible signature field.
@@ -253,7 +346,7 @@ pub(crate) fn sign_pdf<E>(
 }
 
 /// [`sign_pdf`] that also records `name` as the signature's `/Name`, which
-/// readers show as the signer, and draws `stamp` on the last page. Without a
+/// readers show as the signer, and draws `stamp` where it says. Without a
 /// stamp the signature field is invisible and sits on the first page.
 pub(crate) fn sign_pdf_named<E>(
     pdf: &[u8],
@@ -263,41 +356,24 @@ pub(crate) fn sign_pdf_named<E>(
 ) -> Result<Vec<u8>, PdfSignError<E>> {
     use PdfSignError::*;
 
-    let start = rfind(pdf, b"startxref").ok_or(Unparseable("no startxref"))?;
-    let mut p = start + b"startxref".len();
-    let xref_at = read_uint(pdf, &mut p).ok_or(Unparseable("bad startxref"))? as usize;
-
-    let (xref, trailer, stream_xref) = read_xref_chain(pdf, xref_at)?;
+    let (xref_at, xref, trailer, stream_xref) = read_xref(pdf)?;
     let size = int_after(trailer, b"/Size").ok_or(Unparseable("no /Size"))? as u32;
     let (root, root_gen) = ref_after(trailer, b"/Root").ok_or(Unparseable("no /Root"))?;
 
     let catalog = object_body(pdf, &xref, root)?;
     let (pages, _) = ref_after(&catalog, b"/Pages").ok_or(Unparseable("no /Pages"))?;
 
-    // The first leaf of the page tree, or the last one for a stamp. `path`
-    // collects the nodes above it, nearest first.
-    let mut page = pages;
-    let mut path: Vec<Vec<u8>> = Vec::new();
-    let page_body = loop {
-        let body = object_body(pdf, &xref, page)?;
-        if name_after(&body, b"/Type") == Some(&b"Page"[..]) {
-            break body;
+    let place = stamp.and_then(|s| s.place);
+    let (page, page_body, mut path) = match place {
+        None => outer_page(pdf, &xref, pages, stamp.is_some())?,
+        Some(at) if !(at.x.is_finite() && at.y.is_finite()) => return Err(NoSuchPlace),
+        Some(at) => {
+            let (mut before, mut path) = (at.page, Vec::new());
+            let seen = &mut HashSet::new();
+            let (page, body) = nth_page(pdf, &xref, pages, &mut before, &mut path, seen)?
+                .ok_or(NoSuchPlace)?;
+            (page, body, path)
         }
-        let kids = find_key(&body, b"/Kids").ok_or(Unparseable("page tree without /Kids"))?;
-        let mut q = skip_ws(&body, kids);
-        if path.len() >= 32 || body.get(q) != Some(&b'[') {
-            return Err(Unparseable("page tree"));
-        }
-        q += 1;
-        page = ref_at(&body, q).ok_or(Unparseable("empty /Kids"))?.0;
-        while let (true, Some((kid, _))) = (stamp.is_some(), ref_at(&body, q)) {
-            page = kid;
-            q += body[q..]
-                .iter()
-                .position(|&b| b == b'R')
-                .map_or(0, |i| i + 1);
-        }
-        path.insert(0, body);
     };
     let page_gen = match xref.get(&page) {
         Some(XrefEntry::Direct { gen, .. }) => *gen,
@@ -313,9 +389,25 @@ pub(crate) fn sign_pdf_named<E>(
     if let Some(stamp) = stamp {
         path.insert(0, page_body.clone());
         let shown = visible_box(pdf, &xref, &path).ok_or(Unparseable("page /MediaBox"))?;
-        let [x0, y0, x1, y1] = stamp_rect(shown);
+        let rotate = place.map_or(0, |_| rotation(pdf, &xref, &path));
+        let ([x0, y0, x1, y1], (w, h)) = match place {
+            None => {
+                let r = stamp_rect(shown);
+                (r, (r[2] - r[0], r[3] - r[1]))
+            }
+            Some(at) => {
+                let (mut w, mut h) = (shown[2] - shown[0], shown[3] - shown[1]);
+                if matches!(rotate, 90 | 270) {
+                    (w, h) = (h, w);
+                }
+                let seen = stamp_outline((w, h), Some((at.x, at.y)));
+                let [l, b, r, t] = turned(seen, (w, h), rotate);
+                let on_page = [l + shown[0], b + shown[1], r + shown[0], t + shown[1]];
+                (on_page, (seen[2] - seen[0], seen[3] - seen[1]))
+            }
+        };
         look = format!("/Rect [{x0:.2} {y0:.2} {x1:.2} {y1:.2}] /F 4 /AP << /N {form_num} 0 R >>");
-        form = Some(stamp.form(x1 - x0, y1 - y0));
+        form = Some(stamp.form(w, h, rotate));
         next_num += 1;
     }
     let mut edit = Edit {
@@ -464,6 +556,97 @@ pub(crate) fn sign_pdf_named<E>(
     let hex: String = der.iter().map(|b| format!("{b:02x}")).collect();
     out[lt + 1..lt + 1 + hex.len()].copy_from_slice(hex.as_bytes());
     Ok(out)
+}
+
+/// The number and body of a page, and the bodies of the nodes above it,
+/// nearest first.
+type PageAt = (u32, Vec<u8>, Vec<Vec<u8>>);
+
+/// The first page of the tree at `pages`, or the `last` one.
+fn outer_page<E>(
+    pdf: &[u8],
+    xref: &Xref,
+    pages: u32,
+    last: bool,
+) -> Result<PageAt, PdfSignError<E>> {
+    use PdfSignError::*;
+    let mut page = pages;
+    let mut path: Vec<Vec<u8>> = Vec::new();
+    loop {
+        let body = object_body(pdf, xref, page)?;
+        if name_after(&body, b"/Type") == Some(&b"Page"[..]) {
+            return Ok((page, body, path));
+        }
+        let kids = find_key(&body, b"/Kids").ok_or(Unparseable("page tree without /Kids"))?;
+        let mut q = skip_ws(&body, kids);
+        if path.len() >= 32 || body.get(q) != Some(&b'[') {
+            return Err(Unparseable("page tree"));
+        }
+        q += 1;
+        page = ref_at(&body, q).ok_or(Unparseable("empty /Kids"))?.0;
+        while let (true, Some((kid, _))) = (last, ref_at(&body, q)) {
+            page = kid;
+            q += body[q..]
+                .iter()
+                .position(|&b| b == b'R')
+                .map_or(0, |i| i + 1);
+        }
+        path.insert(0, body);
+    }
+}
+
+/// The page under `node` that has `before` pages ahead of it, in reading
+/// order, with the nodes above it added to `path`. `None`, with the pages
+/// under `node` taken off `before`, when there are not that many. `seen` are
+/// the nodes gone through, so that a tree that loops is an error.
+fn nth_page<E>(
+    pdf: &[u8],
+    xref: &Xref,
+    node: u32,
+    before: &mut usize,
+    path: &mut Vec<Vec<u8>>,
+    seen: &mut HashSet<u32>,
+) -> Result<Option<(u32, Vec<u8>)>, PdfSignError<E>> {
+    use PdfSignError::*;
+    let body = object_body(pdf, xref, node)?;
+    if find_own_key(&body, b"/Type").is_some_and(|p| name_at(&body, p) == Some(&b"Page"[..])) {
+        if *before == 0 {
+            return Ok(Some((node, body)));
+        }
+        *before -= 1;
+        return Ok(None);
+    }
+    let kids = find_own_key(&body, b"/Kids").ok_or(Unparseable("page tree without /Kids"))?;
+    let mut q = skip_ws(&body, kids);
+    if path.len() >= 32 || !seen.insert(node) || body.get(q) != Some(&b'[') {
+        return Err(Unparseable("page tree"));
+    }
+    q += 1;
+    path.insert(0, body.clone());
+    while body.get(skip_ws(&body, q)) != Some(&b']') {
+        // Anything else in here would make the count of pages a guess.
+        let (kid, _) = ref_at(&body, q).ok_or(Unparseable("page tree"))?;
+        q += body[q..]
+            .iter()
+            .position(|&b| b == b'R')
+            .map_or(0, |i| i + 1);
+        if let Some(found) = nth_page(pdf, xref, kid, before, path, seen)? {
+            return Ok(Some(found));
+        }
+    }
+    path.remove(0);
+    Ok(None)
+}
+
+/// Where the newest cross-reference section is, and [`read_xref_chain`] from
+/// there.
+fn read_xref<E>(pdf: &[u8]) -> Result<(usize, Xref, &[u8], bool), PdfSignError<E>> {
+    use PdfSignError::*;
+    let start = rfind(pdf, b"startxref").ok_or(Unparseable("no startxref"))?;
+    let mut p = start + b"startxref".len();
+    let at = read_uint(pdf, &mut p).ok_or(Unparseable("bad startxref"))? as usize;
+    let (xref, trailer, stream_xref) = read_xref_chain(pdf, at)?;
+    Ok((at, xref, trailer, stream_xref))
 }
 
 /// Where the cross-reference says an object lives.
@@ -1054,6 +1237,28 @@ fn find_key(d: &[u8], key: &[u8]) -> Option<usize> {
     None
 }
 
+/// [`find_key`] for a key of the dictionary `d` itself, not of one inside it.
+fn find_own_key(d: &[u8], key: &[u8]) -> Option<usize> {
+    let mut from = 0;
+    let mut depth = 0usize;
+    while let Some(i) = find_key(&d[from..], key) {
+        let end = from + i;
+        let mut p = from;
+        while p < end {
+            match &d[p..end] {
+                [b'<', b'<', ..] => (depth, p) = (depth + 1, p + 2),
+                [b'>', b'>', ..] => (depth, p) = (depth.saturating_sub(1), p + 2),
+                _ => p += 1,
+            }
+        }
+        if depth == 1 {
+            return Some(end);
+        }
+        from = end;
+    }
+    None
+}
+
 fn int_after(d: &[u8], key: &[u8]) -> Option<u64> {
     read_uint(d, &mut find_key(d, key)?)
 }
@@ -1064,7 +1269,12 @@ fn ref_after(d: &[u8], key: &[u8]) -> Option<(u32, u16)> {
 
 /// The name that follows `key`, without its slash.
 fn name_after<'a>(d: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
-    let p = skip_ws(d, find_key(d, key)?);
+    name_at(d, find_key(d, key)?)
+}
+
+/// The name at `p`, without its slash.
+fn name_at(d: &[u8], p: usize) -> Option<&[u8]> {
+    let p = skip_ws(d, p);
     if d.get(p) != Some(&b'/') {
         return None;
     }
@@ -1549,6 +1759,7 @@ mod tests {
         VisibleStamp {
             signer: signer.to_string(),
             signed_at: "2026-12-22".to_string(),
+            place: None,
         }
     }
 
@@ -1750,6 +1961,154 @@ mod tests {
             // The invisible signature needs no box.
             assert!(sign_pdf(&pdf, fake).is_ok(), "{bad}");
         }
+    }
+
+    // --- a stamp at a chosen place ----------------------------------------
+
+    fn try_place(
+        pdf: &[u8],
+        page: usize,
+        x: f64,
+        y: f64,
+    ) -> Result<Vec<u8>, PdfSignError<Infallible>> {
+        let stamp = VisibleStamp {
+            place: Some(StampPlace { page, x, y }),
+            ..stamp("me@x.example")
+        };
+        sign_pdf_named(pdf, None, Some(&stamp), fake)
+    }
+
+    /// The `/Rect` and appearance form of a stamp placed on page object `obj`.
+    fn placed(pdf: &[u8], page: usize, obj: u32, x: f64, y: f64) -> (Vec<f64>, String) {
+        let out = try_place(pdf, page, x, y).expect("signs");
+        assert!(out.starts_with(pdf));
+        let [_, widget, form] = stamp_objects(&out, obj);
+        assert!(widget.contains(&format!("/P {obj} 0 R")), "{widget}");
+        (numbers(&widget, "/Rect"), form)
+    }
+
+    #[test]
+    fn a_chosen_page_gets_the_stamp_and_the_others_are_left_alone() {
+        let pdf = nested_fixture("/MediaBox [0 0 612 792]");
+        // The pages in reading order: 3, then 4 and 6 inside node 5.
+        for (page, obj) in [(0, 3), (1, 4), (2, 6)] {
+            let out = try_place(&pdf, page, 0.5, 0.5).expect("signs");
+            assert!(out.starts_with(&pdf));
+            let [_, widget, _] = stamp_objects(&out, obj);
+            assert!(widget.contains(&format!("/P {obj} 0 R")), "{widget}");
+            let update = String::from_utf8_lossy(&out[pdf.len()..]).to_string();
+            for other in [3, 4, 6].into_iter().filter(|o| *o != obj) {
+                assert!(!update.contains(&format!("\n{other} 0 obj")), "{update}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_is_found_past_a_nested_type_key() {
+        // Some writers sort the keys, so /Group's /Type comes before the page's.
+        let pdf = classic_pdf(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] /Type /Pages >>",
+            "<< /Group << /S /Transparency /Type /Group >> /Parent 2 0 R /Type /Page >>",
+            "<< /Parent 2 0 R /Type /Page >>",
+        ]);
+        placed(&pdf, 0, 3, 0.5, 0.5);
+        placed(&pdf, 1, 4, 0.5, 0.5);
+    }
+
+    #[test]
+    fn a_chosen_place_is_kept_wholly_on_the_page() {
+        let pdf = nested_fixture("/MediaBox [0 0 612 792]");
+        let rect = |x, y| placed(&pdf, 2, 6, x, y).0;
+        assert_eq!(rect(0.5, 0.5), [196.0, 371.0, 416.0, 421.0]);
+        assert_eq!(rect(0.0, 0.0), [0.0, 742.0, 220.0, 792.0]);
+        assert_eq!(rect(1.0, 0.0), [392.0, 742.0, 612.0, 792.0]);
+        assert_eq!(rect(0.0, 1.0), [0.0, 0.0, 220.0, 50.0]);
+        assert_eq!(rect(1.0, 1.0), [392.0, 0.0, 612.0, 50.0]);
+        assert_eq!(rect(-7.0, 1e300), [0.0, 0.0, 220.0, 50.0]);
+        // The part readers show, off the origin.
+        let cropped = nested_fixture("/MediaBox [0 0 612 792] /CropBox [50 60 500 700]");
+        let rect = |x, y| placed(&cropped, 2, 6, x, y).0;
+        assert_eq!(rect(0.0, 0.0), [50.0, 650.0, 270.0, 700.0]);
+        assert_eq!(rect(1.0, 1.0), [280.0, 60.0, 500.0, 110.0]);
+    }
+
+    #[test]
+    fn a_stamp_on_a_turned_page_reads_upright() {
+        // 220 x 50 around a quarter across and a quarter down, as displayed.
+        let turned = [
+            ("0", [43.0, 569.0, 263.0, 619.0], None),
+            ("90", [128.0, 88.0, 178.0, 308.0], Some([0.0, 1.0, -1.0, 0.0, 50.0, 0.0])),
+            ("180", [349.0, 173.0, 569.0, 223.0], Some([-1.0, 0.0, 0.0, -1.0, 220.0, 50.0])),
+            ("270", [434.0, 484.0, 484.0, 704.0], Some([0.0, -1.0, 1.0, 0.0, 0.0, 220.0])),
+            ("-90", [434.0, 484.0, 484.0, 704.0], Some([0.0, -1.0, 1.0, 0.0, 0.0, 220.0])),
+        ];
+        for (rotate, rect, matrix) in turned {
+            let inherited = nested_fixture(&format!("/MediaBox [0 0 612 792] /Rotate {rotate}"));
+            // The page's own /Rotate wins over its parent's.
+            let own = classic_pdf(&[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 /Rotate 45 >>",
+                &format!("<< /Type /Page /MediaBox [0 0 612 792] /Rotate {rotate} >>"),
+            ]);
+            for (pdf, page, obj) in [(inherited, 2, 6), (own, 0, 3)] {
+                let (got, form) = placed(&pdf, page, obj, 0.25, 0.25);
+                assert_eq!(got, rect, "/Rotate {rotate}");
+                assert_eq!(numbers(&form, "/BBox"), [0.0, 0.0, 220.0, 50.0]);
+                match matrix {
+                    Some(m) => assert_eq!(numbers(&form, "/Matrix"), m, "/Rotate {rotate}"),
+                    None => assert!(!form.contains("/Matrix"), "{form}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_the_pdf_does_not_have_is_an_error() {
+        let pdf = nested_fixture("/MediaBox [0 0 612 792]");
+        assert_eq!(try_place(&pdf, 3, 0.5, 0.5), Err(PdfSignError::NoSuchPlace));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(try_place(&pdf, 0, bad, 0.5), Err(PdfSignError::NoSuchPlace));
+            assert_eq!(try_place(&pdf, 0, 0.5, bad), Err(PdfSignError::NoSuchPlace));
+        }
+    }
+
+    #[test]
+    fn a_looping_or_broken_page_tree_is_an_error_not_a_hang() {
+        let tree = |kids: &str, node: &str| {
+            classic_pdf(&[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                &format!("<< /Type /Pages /Kids [{kids}] /Count 9 >>"),
+                "<< /Type /Page /MediaBox [0 0 200 200] >>",
+                node,
+            ])
+        };
+        for pdf in [
+            tree("3 0 R 2 0 R", "null"),
+            tree("4 0 R 4 0 R", "<< /Type /Pages /Kids [4 0 R 4 0 R] >>"),
+            // Skipping what is no reference would count the pages wrong.
+            tree("3 0 R null 3 0 R", "null"),
+        ] {
+            let got = try_place(&pdf, 5, 0.5, 0.5);
+            assert_eq!(got, Err(PdfSignError::Unparseable("page tree")));
+        }
+    }
+
+    /// What the placing dialog draws is where the stamp then is.
+    #[test]
+    fn the_outline_of_the_usual_place_is_where_the_stamp_goes() {
+        for (rotate, outline) in [
+            (0, [356.0, 706.0, 576.0, 756.0]),
+            (90, [36.0, 356.0, 86.0, 576.0]),
+            (180, [36.0, 36.0, 256.0, 86.0]),
+            (270, [706.0, 36.0, 756.0, 256.0]),
+        ] {
+            let pdf = nested_fixture(&format!("/MediaBox [0 0 612 792] /Rotate {rotate}"));
+            assert_eq!(usual_outline(&pdf), Some(outline), "/Rotate {rotate}");
+            let rect = numbers(&stamp_objects(&stamped(&pdf, "me"), 6)[1], "/Rect");
+            assert_eq!(rect, [356.0, 36.0, 576.0, 86.0]);
+        }
+        assert_eq!(usual_outline(b"not a pdf"), None);
     }
 
     #[test]
