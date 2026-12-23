@@ -61,6 +61,27 @@ class PublishFlatpakCredentials(unittest.TestCase):
     def test_build_job_holds_no_writes(self):
         self.assertEqual(writes(self.wf["jobs"]["build"].get("permissions")), set())
 
+    def test_only_a_run_that_can_publish_joins_the_release_queue(self):
+        """The `release` group keeps one waiting run, so a run that joins it
+        replaces a waiting release. A dispatch on a branch never publishes."""
+        group = self.wf["concurrency"]["group"]
+        expression = re.findall(r"\$\{\{(.*?)\}\}", group)[-1]
+        for old, new in (("&&", " and "), ("||", " or "), ("github.event_name", "event"),
+                         ("github.ref", "ref"), ("inputs.publish", "publish")):
+            expression = expression.replace(old, new)
+        for event, ref, publish, queue in (
+            ("push", "refs/tags/v1.2.3", None, "release"),
+            ("workflow_dispatch", "refs/tags/v1.2.3", True, "release"),
+            ("workflow_dispatch", "refs/tags/v1.2.3", False, "refs/tags/v1.2.3"),
+            ("workflow_dispatch", "refs/heads/main", True, "refs/heads/main"),
+            ("workflow_dispatch", "refs/heads/v1", True, "refs/heads/v1"),
+            ("workflow_dispatch", "refs/tags/lifafa-v1", True, "refs/tags/lifafa-v1"),
+        ):
+            with self.subTest(event=event, ref=ref, publish=publish):
+                names = {"startsWith": str.startswith, "event": event,
+                         "ref": ref, "publish": publish}
+                self.assertEqual(eval(expression.strip(), names), queue)
+
     def test_publish_does_not_update_the_retired_tuna_os_index(self):
         """The tuna-os Flatpak remote (tunaos.org/flatpak) is retired: no
         publish job writes its index in tuna-os/docs or holds its key."""
@@ -130,6 +151,7 @@ DISPATCH_WRITE_KNOWN = {
 # a prefix whose push starts the same workflow (`tag_pinned`), and must keep it.
 # Being tag-pinned does not pass the gate: a tag can name any commit, so this is
 # not the default-branch boundary #1690 asks for, and the split stays with #1677.
+# An entry records a job that predates the gate; it does not call the job safe.
 # This set may only shrink too.
 TAG_PINNED_KNOWN = {
     ("lifafa-flatpak.yml", "publish"),

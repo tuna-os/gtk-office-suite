@@ -27,10 +27,11 @@ permissions:
 # Publishing runs share one group: a running release always finishes, and a
 # newer release replaces one that is still waiting, so only the newest tag is
 # soaked. Each soak holds 10 runners for about four hours; v2.1.104, .105, .106
-# and .107 were queued together on 2026-11-25. A build-only dispatch keeps its
-# own group.
+# and .107 were queued together on 2026-11-25. A dispatch that publishes
+# nothing (build-only, or on a branch) keeps its own group, so it never
+# replaces a waiting release.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'push' || inputs.publish) && 'release' || github.ref }}
+  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish) && 'release' || github.ref }}
   cancel-in-progress: false
 
 jobs:
