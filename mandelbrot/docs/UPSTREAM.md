@@ -11,8 +11,8 @@ process for synchronizing upstream changes and security fixes.
 * **Initial Fork Baseline Commit**: `a262c7d656cc4c3a87656370e10cd279cf6e081a`
 * **Initial Fork Baseline Tag**: Fractal 14.1 (released July 19, 2026)
 * **First Mandelbrot Tag**: v14.1.1 (released July 24, 2026)
-* **Current Sync Point**: upstream `fractal-14` @ `561b073e` (Fractal 14.3), merged
-  2026-11-07, plus the `main` cherry-picks listed in [Sync History](#sync-history). The
+* **Current Sync Point**: upstream `fractal-14` @ `f7c10498` (Fractal 14.4), merged
+  2026-12-23, plus the `main` cherry-picks listed in [Sync History](#sync-history). The
   commit is recorded in `build-aux/UPSTREAM_BASE`, which the sync script reads and moves.
 
 ## Divergence Boundaries
@@ -70,7 +70,7 @@ around it. The suite's first-run welcome and toasts are not adopted yet.
 Upstream has two kinds of branches:
 
 * **Stable branches (`fractal-N`)** only carry Fractal releases (e.g. `fractal-14` → 14.1, 14.2,
-  14.3). They build against released `matrix-sdk`/`ruma` crates. These are **synced** whole:
+  14.3, 14.4). They build against released `matrix-sdk`/`ruma` crates. These are **synced** whole:
   `build-aux/UPSTREAM_BASE` records the upstream commit `mandelbrot/` is on, and a sync applies
   upstream's diff from that commit, so later syncs only bring in what is new.
 * **`main`** is Fractal's development branch. It regularly pins `matrix-sdk` and `ruma` to
@@ -144,6 +144,19 @@ When resolving conflicts during an upstream sync:
   maintenance the old file's own text told every agent not to do.
 
 ## Sync History
+
+### 2026-12-23
+
+* **Merged** `upstream/fractal-14` @ `f7c10498` (Fractal 14.4), a dependency release "to get new
+  security fixes". `Cargo.lock` was already on its matrix-sdk 0.20.1, ruma 0.18.0, vodozemac 0.11.2
+  and libsqlite3-sys 0.39.1, and `cargo deny check` reports no advisory against it, so our
+  dependencies were kept.
+* **Source changes** are upstream's adaptation to matrix-sdk 0.20, which this fork had already
+  made; the cross-signing reset and reaction list code now matches upstream's. The removed
+  `EventCache::subscribe()` call was already gone here.
+* **Not taken**: the tight list spacing rule in `.rumdl.toml` (this fork's docs use loose lists, and
+  pass without it), the `CARGO_BUILD_RUSTFLAGS` rename in the Flatpak manifest (ours set
+  `CARGO_ENCODED_RUSTFLAGS`), the GitLab CI changes, and Fractal's version and release notes.
 
 ### 2026-11-07
 
