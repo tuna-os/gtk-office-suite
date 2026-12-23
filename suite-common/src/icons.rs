@@ -101,6 +101,17 @@ mod tests {
         out
     }
 
+    /// Cargo reruns build.rs when the list it writes is newer than its last
+    /// run, so a list with the time of writing relinks every app on every
+    /// build (#3295).
+    #[test]
+    fn the_generated_icon_list_does_not_rerun_the_build_script() {
+        let modified = |path: &std::path::Path| std::fs::metadata(path).unwrap().modified().unwrap();
+        let list = std::path::Path::new(env!("OUT_DIR")).join("suite-icons.gresource.xml");
+        let icons = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons");
+        assert!(modified(&list) < modified(&icons));
+    }
+
     /// Every file in icons/ is installed, and every installed icon is a
     /// symbolic SVG named for the suite.
     #[test]
