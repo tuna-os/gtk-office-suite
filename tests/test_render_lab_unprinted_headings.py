@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "tools", "rende
 
 @unittest.skipIf(np is None, "numpy and Pillow are the render lab's")
 class UnprintedHeadingsTest(unittest.TestCase):
-    def aligned(self, factor=1, moved=False, ruled=False, clipped=False):
+    def aligned(self, factor=1, moved=False, ruled=False, clipped=False, edged=False):
         import compare
 
         cells = np.full((80, 120, 3), 255, dtype=np.uint8)
@@ -27,10 +27,10 @@ class UnprintedHeadingsTest(unittest.TestCase):
             cells[20:70, 5] = 0
         if clipped:
             cells[79, 10:35] = 0
-        # Margins of 70 px: ink within 60 px of the page's top or bottom is
-        # print furniture to compare.strip_page_furniture.
-        ref = Image.new("RGB", (220, 220), "white")
-        ref.paste(Image.fromarray(cells), (30, 70))
+        # Clear of the 60 px bands where strip_page_furniture looks for a
+        # printed header and footer: a row of cells there reads as one.
+        ref = Image.new("RGB", (220, 280), "white")
+        ref.paste(Image.fromarray(cells), (30, 100))
         if moved:
             cells[40:48, 50:85] = 255
             cells[55:63, 50:85] = 0
@@ -41,6 +41,10 @@ class UnprintedHeadingsTest(unittest.TestCase):
         ours.paste(cells, (40, 20))
         if clipped:
             ours = ours.crop((0, 0, ours.width, 20 + cells.height))
+        if edged:
+            # A paged capture ending at its last column's gridline.
+            ours = ours.crop((0, 0, 40 + cells.width + 1, ours.height))
+            ours.paste((223, 223, 223), (ours.width - 1, 20, ours.width, ours.height))
         with tempfile.TemporaryDirectory() as directory:
             rp, op = os.path.join(directory, "ref.png"), os.path.join(directory, "ours.png")
             ref.save(rp)
@@ -68,3 +72,11 @@ class UnprintedHeadingsTest(unittest.TestCase):
     def test_clipped_viewport_does_not_claim_corresponding_ink_boxes(self):
         ref, ours, scale = self.aligned(clipped=True)
         self.assertGreater(scale, 1.1)
+
+    def test_a_gridline_at_our_edge_is_not_a_clipped_viewport(self):
+        # paginated-ods-header-margin: the capture ends at column B's
+        # gridline, which had made the page look cut and squeezed our
+        # headings into it (scale 1.30).
+        ref, ours, scale = self.aligned(edged=True)
+        self.assertEqual(scale, 1)
+        np.testing.assert_array_equal(np.asarray(ref), np.asarray(ours))

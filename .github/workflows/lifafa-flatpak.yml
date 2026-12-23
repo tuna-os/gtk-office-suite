@@ -205,6 +205,8 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/lifafa-v') && (github.event_name != 'workflow_dispatch' || inputs.publish)
     runs-on: ubuntu-24.04
+    # only 6 runs in 30 days (p95 0.5 min): provisional (#3199).
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write  # GHCR push (skopeo login + copy)

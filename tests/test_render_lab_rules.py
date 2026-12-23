@@ -168,8 +168,9 @@ class InvertDarkFillTest(unittest.TestCase):
                 return "actions"
             return ""
 
+        # The line reader runs between the two crop reads; unmocked, it needs tesseract.
         with mock.patch.object(compare_ocr, "ocr_crop_text", fake_ocr), \
-                mock.patch.object(compare_ocr, "ocr_line_text", fake_ocr):
+                mock.patch.object(compare_ocr, "ocr_line_text", return_value=""):
             res = self.compare.rescue_unread(Image.fromarray(ref), Image.fromarray(ours), (12, 8, 48, 10))
         self.assertEqual(res, "actions")
 
