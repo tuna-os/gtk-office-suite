@@ -80,7 +80,8 @@ so it never adds a notification.
   desktop's Do Not Disturb.
 * Identity verification requests do not ask the policy either: they are part of account security.
 * A mention is what the push rules highlight, so keywords count. A message that could not be
-  decrypted cannot be recognised as a mention: outside direct chats, `mentions` silences it.
+  decrypted cannot be recognised as a mention, nor can one whose push actions the SDK could not
+  determine: outside direct chats, `mentions` silences them, unless they reply to you.
 * A change applies to the next notification, without a restart. Notifications already on screen stay.
 * Unread and highlight counts come from the SDK and do not depend on the policy.
 

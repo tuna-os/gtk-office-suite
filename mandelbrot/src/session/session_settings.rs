@@ -307,6 +307,10 @@ impl SessionSettings {
 
     /// Set whether the section with the given name is expanded.
     pub(crate) fn set_section_expanded(&self, section_name: SidebarSectionName, expanded: bool) {
+        if self.is_section_expanded(section_name) == expanded {
+            return;
+        }
+
         self.imp()
             .stored_settings
             .borrow_mut()

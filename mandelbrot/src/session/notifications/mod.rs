@@ -22,6 +22,8 @@ use tracing::{debug, warn};
 
 mod notification_policy;
 mod notifications_settings;
+#[cfg(test)]
+mod policy_tests;
 
 use self::notification_policy::{NotificationKind, NotificationPolicySetting, replied_to_event_id};
 pub(crate) use self::notifications_settings::{
@@ -201,14 +203,18 @@ impl Notifications {
             notification.set_icon(notification_icon);
         }
 
-        Application::default().send_notification(Some(id), &notification);
+        if let Some(app) = gio::Application::default() {
+            app.send_notification(Some(id), &notification);
+        }
     }
 
     /// Whether the room is currently displayed in an active window for this
     /// session.
     fn is_room_currently_active(session_id: &str, room_id: &RoomId) -> bool {
-        let app = Application::default();
-        let window = app.active_window().and_downcast::<Window>();
+        let window = gio::Application::default()
+            .and_downcast::<gtk::Application>()
+            .and_then(|app| app.active_window())
+            .and_downcast::<Window>();
 
         window.is_some_and(|w| {
             w.is_active()
@@ -511,11 +517,11 @@ impl Notifications {
             return;
         };
 
-        // Without push actions we cannot tell whether this is a mention, so do not
-        // silence it as if it was not.
+        // Without push actions, this cannot be recognized as a mention, so it is not
+        // treated as one.
         let is_addressed = item.is_direct_message_room
             || room.as_ref().is_some_and(Room::is_direct)
-            || item.has_mention.unwrap_or(true);
+            || item.has_mention.unwrap_or(false);
         if !self
             .is_allowed_by_policy(
                 &resolved,

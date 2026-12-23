@@ -275,6 +275,18 @@ mod imp {
             self.network_monitor_handler_id.replace(Some(handler_id));
         }
 
+        /// Set the Matrix client for this session, and only initialize the
+        /// notifications with it.
+        ///
+        /// The list of user sessions needs a running `Application`.
+        #[cfg(test)]
+        pub(super) fn set_client_for_tests(&self, client: Client) {
+            self.client
+                .set(TokioDrop::new(client))
+                .expect("client should be uninitialized");
+            self.notifications.set_session(Some(self.obj().clone()));
+        }
+
         /// The Matrix client for this session.
         pub(super) fn client(&self) -> &Client {
             self.client.get().expect("client should be initialized")
@@ -517,6 +529,14 @@ impl Session {
             .property("info", info)
             .property("settings", SessionSettings::new("test"))
             .build()
+    }
+
+    /// Construct a session with the given Matrix client, for tests of the
+    /// notifications.
+    pub(crate) fn with_client_for_tests(client: Client) -> Self {
+        let obj = Self::new_for_tests();
+        obj.imp().set_client_for_tests(client);
+        obj
     }
 
     /// Change the state of this session as a logout does, without the cleanup

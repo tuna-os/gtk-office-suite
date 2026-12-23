@@ -17,6 +17,10 @@
 //! | Invite for you | shown | shown | silenced |
 //! | Incoming call | shown | shown | shown |
 //!
+//! What cannot be recognized as addressed to the user counts as "any other
+//! message": one that could not be decrypted, or whose push actions are
+//! unknown.
+//!
 //! **Calls ring under every policy.** The policy is about messages, which can
 //! be read later; a call that does not ring is missed. To silence calls too,
 //! turn notifications off for the account or the session, or use the desktop's
@@ -122,6 +126,12 @@ impl NotificationPolicySetting {
     /// The current policy.
     pub(super) fn get(&self) -> NotificationPolicy {
         self.policy.get()
+    }
+
+    /// Set the current policy, without going through the shared setting.
+    #[cfg(test)]
+    pub(super) fn set_for_tests(&self, policy: NotificationPolicy) {
+        self.policy.set(policy);
     }
 }
 
