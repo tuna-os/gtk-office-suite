@@ -189,7 +189,7 @@ on screen while you work, are catching up, and are now measured:
 | App | Single-feature fixtures, Tiers A and B | Real documents | Shipped Flatpak (Tier C) | Status |
 |---|---|---|---|---|
 | **Letters** | 50 / 50 green | 30 / 30 green | 74 / 80 green | Not yet usable for everyday documents |
-| **Tables** | 49 / 54 green; not green: `tables/column-strips`, `tables/fit-to-width`, `tables/hyperlink-overflow-unheaded`, `tables/unheaded-bordered-musts`, `tables/wrap-wide-default-font` | 24 / 30 green | 34 / 84 green | Not yet usable for everyday documents |
+| **Tables** | 50 / 54 green; not green: `tables/column-strips`, `tables/hyperlink-overflow-unheaded`, `tables/unheaded-bordered-musts`, `tables/wrap-wide-default-font` | 24 / 30 green | 34 / 84 green | Not yet usable for everyday documents |
 | **Decks** | 42 / 46 green; not green: `decks/autofit-over-columns`, `decks/autofit-stakeholders`, `decks/small-caption-text`, `decks/table-numeric-cells` | 14 / 30 green | 28 / 76 green | Not yet usable for everyday documents |
 <!-- render-status:end -->
 
