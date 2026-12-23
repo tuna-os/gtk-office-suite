@@ -126,6 +126,18 @@ DISPATCH_WRITE_KNOWN = {
     ("render-parity.yml", "export-report-post"),
     ("render-real.yml", "publish"),
 }
+# Write jobs in a dispatchable workflow whose `if:` admits only tags of a
+# prefix whose push starts the same workflow (`tag_pinned`). A tag can name
+# any commit, so this is not the default-branch boundary #1690 asks for; the
+# split stays with #1677. The set may only shrink too: a new job does not
+# pass the gate by being tag-pinned.
+TAG_PINNED_KNOWN = {
+    ("lifafa-flatpak.yml", "publish"),
+    ("publish-flatpak.yml", "publish"),
+    ("publish-flatpak.yml", "release"),
+    ("publish-mandelbrot.yml", "github-release"),
+    ("publish-mandelbrot.yml", "publish"),
+}
 ISSUES_WRITE = WRITE_SCOPES | {"issues"}
 
 
@@ -228,13 +240,16 @@ def tag_pinned(wf, job):
     return any(match.group(1) + "*" in pushed_tags(wf) for match in pinned)
 
 
-def dispatch_write_jobs(workflows):
+def dispatch_write_jobs(workflows, pinned=False):
+    """The write jobs a manual run can reach: those not tag-pinned, or with
+    `pinned`, those that are."""
     reach = dispatchable(workflows)
     return {
         (name, jname)
         for name in reach
         for jname, job in (workflows[name].get("jobs") or {}).items()
-        if job_writes(workflows[name], job) and not tag_pinned(workflows[name], job)
+        if job_writes(workflows[name], job)
+        and tag_pinned(workflows[name], job) == pinned
     }
 
 
@@ -243,15 +258,17 @@ class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
     must not run with repository write authority (#1690). Write authority
     belongs in a default-branch publisher that consumes artifacts.
 
-    One exemption (`tag_pinned`): a job whose `if:` admits only tags of a
-    prefix whose push starts the same workflow, so the dispatch adds no
-    authority over that push. A tag can name any commit, so this is weaker
-    than the default-branch boundary."""
+    A job whose `if:` admits only tags of a prefix whose push starts the same
+    workflow (`tag_pinned`) is listed apart, in TAG_PINNED_KNOWN: the dispatch
+    adds no authority over that push, but a tag can name any commit, so this
+    is weaker than the default-branch boundary and no new job may rely on
+    it."""
 
     @classmethod
     def setUpClass(cls):
         cls.workflows = load_all()
         cls.found = dispatch_write_jobs(cls.workflows)
+        cls.pinned = dispatch_write_jobs(cls.workflows, pinned=True)
 
     def test_no_new_write_job_in_a_dispatchable_workflow(self):
         new = sorted(self.found - DISPATCH_WRITE_KNOWN)
@@ -269,6 +286,24 @@ class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
             stale, [],
             "these jobs no longer hold writes in a dispatchable workflow; "
             "delete them from DISPATCH_WRITE_KNOWN so the gate tightens",
+        )
+
+    def test_no_new_tag_pinned_write_job(self):
+        new = sorted(self.pinned - TAG_PINNED_KNOWN)
+        self.assertEqual(
+            new, [],
+            "these jobs hold a write scope in a workflow that can be run "
+            "manually on a tag, and a tag can name any commit; move the write "
+            "steps into a default-branch workflow_run publisher that only "
+            "downloads artifacts (do not add them to TAG_PINNED_KNOWN)",
+        )
+
+    def test_known_tag_pinned_list_has_no_stale_entries(self):
+        stale = sorted(TAG_PINNED_KNOWN - self.pinned)
+        self.assertEqual(
+            stale, [],
+            "these jobs are no longer tag-pinned write jobs in a dispatchable "
+            "workflow; delete them from TAG_PINNED_KNOWN so the gate tightens",
         )
 
 
@@ -292,7 +327,7 @@ class ReusableWorkflowsOfADispatchableCaller(unittest.TestCase):
 
 
 class TagPinnedDispatchJobs(unittest.TestCase):
-    def findings(self, condition=None, tags=("x-v*",)):
+    def findings(self, condition=None, tags=("x-v*",), pinned=False):
         job = {"permissions": {"contents": "write"}}
         if condition is not None:
             job["if"] = condition
@@ -302,7 +337,14 @@ class TagPinnedDispatchJobs(unittest.TestCase):
                 "jobs": {"publish": job},
             },
         }
-        return dispatch_write_jobs(workflows)
+        return dispatch_write_jobs(workflows, pinned)
+
+    def test_a_tag_pinned_write_job_is_still_reported_as_pinned(self):
+        self.assertEqual(
+            self.findings("startsWith(github.ref, 'refs/tags/x-v')", pinned=True),
+            {("manual.yml", "publish")},
+        )
+        self.assertEqual(self.findings(pinned=True), set())
 
     def test_tag_prefix_guards_a_write_job(self):
         self.assertEqual(

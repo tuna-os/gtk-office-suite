@@ -176,6 +176,8 @@ jobs:
   # `<tag>-<arch>`, and `latest` following x86_64. Only a v* tag ref gets
   # here, by its push or by a dispatch on it with `publish`. A dispatch on a
   # branch never publishes, and a build-only dispatch stops at `build` (#1690).
+  # A tag can name any commit, so this is not a trust boundary: moving the
+  # writes to a default-branch publisher is #1677.
   publish:
     needs: [evidence, soak, build]
     if: >-
