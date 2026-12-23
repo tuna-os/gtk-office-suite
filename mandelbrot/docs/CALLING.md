@@ -2,7 +2,7 @@
 
 Mandelbrot has native MatrixRTC voice and video calling: calls run inside the app, with a GNOME
 call UI, and no embedded browser. Calling is **experimental** — it works against live
-homeservers, but it is new code. Calls with Element Call connect without audio or video; see
+homeservers, but it is new code. Audio and video with Element Call work only in part; see
 [Interoperability](#interoperability) and [Known limitations](#known-limitations). Please
 [file issues](https://github.com/tuna-os/gtk-office-suite/issues?q=is%3Aissue+label%3Amandelbrot) for anything that does not work.
 
@@ -93,8 +93,10 @@ Call media is end-to-end encrypted:
 * Each participant has its own media key. Mandelbrot sends its key to the other participants'
   devices as `io.element.call.encryption_keys` to-device messages, Olm-encrypted with the same
   device encryption used for messages.
-* The existing key is shared with new joiners, and a new key is rotated in when someone leaves, so
-  a participant who left cannot decrypt what follows.
+* The existing key is shared with someone who joins soon after it was made. A new key is handed out
+  for later joiners and when someone leaves, so that a participant who left cannot decrypt what
+  follows. Mandelbrot does not switch its own media to the new key yet; see
+  [Known limitations](#known-limitations).
 * The LiveKit SFU forwards media it cannot decrypt.
 
 The call servers are reached over TLS only. The `lk-jwt-service` of a call is named in a call
@@ -122,10 +124,11 @@ it. Against **Element Call v0.22.0** on a live stack (see
 
 Known interop gaps:
 
-* Audio and video do not work with Element Call. The call connects and the media keys are
-  exchanged, but the two clients derive different encryption keys from them, so neither can decrypt
-  the other. Measured against Element Call v0.30.2; see
-  [tests/e2e/CONFORMANCE.md](../tests/e2e/CONFORMANCE.md#media-e2ee-fails-on-key-derivation).
+* Encrypted audio and video with Element Call work in both directions only when Element Call joins
+  within about 10 seconds of Mandelbrot. If it joins later, Mandelbrot plays its audio and video,
+  but Element Call cannot decrypt Mandelbrot's. Measured against Element Call v0.30.2 with a test
+  client that uses Mandelbrot's calling engine, not the app's UI or capture code; see
+  [tests/e2e/CONFORMANCE.md](../tests/e2e/CONFORMANCE.md#media-e2ee-key-derivation).
 * Element Call's experimental MSC4354 "matrix 2.0" mode (sticky timeline memberships) is not
   supported: Mandelbrot cannot see Element Call participants running in that mode.
 
@@ -134,6 +137,14 @@ Other MatrixRTC clients have not been tested.
 ## Known limitations
 
 * **Experimental status**: calling is marked experimental in [FEATURES.md](FEATURES.md).
+* **Both Mandelbrot users need a recent build**: builds from before the switch to Element Call's key
+  derivation (HKDF) derive different media keys. Both users must run a build with this change to
+  hear and see each other.
+* **Mandelbrot keeps sending with its first media key**: it hands out a new key when someone joins
+  more than 10 seconds after the current key was made, or leaves, but goes on encrypting with the
+  first one. A participant who only got the new key cannot hear or see you, and one who left can
+  still decrypt your media if they can still get it from the SFU. See
+  [tests/e2e/CONFORMANCE.md](../tests/e2e/CONFORMANCE.md#our-sender-stays-on-key-index-0).
 * **Mandelbrot does not ring**: starting a call does not send an `m.rtc.notification`, so the
   other side is not alerted. Tell them, or start the call from a client that rings.
 * **No device pickers**: input and output follow the system defaults (see

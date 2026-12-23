@@ -11,13 +11,13 @@ implementation lives in the `mandelbrot-matrixrtc` crate and follows the same
 semantics as Element Call (its conformance suite is ported from matrix-js-sdk:
 114+ tests run in CI, plus a live interop harness under `tests/e2e/`).
 
-**Calls with Element Call connect, but carry no audio or video yet.** Against
+**Audio and video with Element Call work only in part.** Against
 Element Call v0.22.0 on a live stack, both clients write the same membership format, read each other,
 and connect calls in either direction, with crash cleanup working across
 implementations — see [tests/e2e/CONFORMANCE.md](../tests/e2e/CONFORMANCE.md)
-for the full report, including the two known gaps (neither client can decrypt
-the other's media, because they derive different encryption keys, and Element
-Call's experimental MSC4354 "matrix 2.0" mode is not supported yet). The user guide, with
+for the full report, including the two known gaps (Element Call v0.30.2 cannot
+decrypt our media when it joins more than about 10 seconds after us, and its
+experimental MSC4354 "matrix 2.0" mode is not supported yet). The user guide, with
 requirements, limitations, and troubleshooting, is [CALLING.md](CALLING.md).
 
 * **Join a call**: rooms with an active call, MSC3417 video rooms, and rooms where you are allowed
