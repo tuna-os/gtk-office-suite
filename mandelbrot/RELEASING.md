@@ -13,15 +13,16 @@ tuna-os/mandelbrot with plain `v*` tags, and their GitHub Releases stay there.
 ## How a build reaches users
 
 The suite's `.github/workflows/publish-mandelbrot.yml` runs on a
-`mandelbrot-v*` tag push or on manual dispatch. Its `publish` job calls the
-org's reusable `tuna-os/.github/.github/workflows/publish-flatpak.yml`, the same
-one that publishes Letters, Tables and Decks, which:
+`mandelbrot-v*` tag push, or on a dispatch on such a tag with `publish` ticked.
+Its `publish` job calls the org's reusable
+`tuna-os/.github/.github/workflows/publish-flatpak.yml`, the same one that
+publishes Letters, Tables and Decks, which:
 
 1. builds `mandelbrot/org.tunaos.mandelbrot.json` with `flatpak-builder` once per architecture
    (`x86_64` and `aarch64`, the reusable workflow's default `archs`) and exports each build as an
    OCI image;
-2. pushes the images to `ghcr.io/tuna-os/mandelbrot` as `latest-<arch>` and `latest`, plus
-   `<tag>-<arch>` (for example `mandelbrot-v14.3.0-x86_64`) when the run is for a tag;
+2. pushes the images to `ghcr.io/tuna-os/mandelbrot` as `latest-<arch>` and `<tag>-<arch>` (for
+   example `mandelbrot-v14.3.0-x86_64`);
 3. attaches a `.flatpak` bundle per architecture to the GitHub Release (`attach-bundles`);
 4. attaches the built `/app` tree per architecture, `mandelbrot-<arch>.tar.gz`, to the GitHub
    Release (`app-tarball`). FlatPark packages Mandelbrot from this file.
@@ -46,9 +47,10 @@ Then, for tag runs only, the `github-release` job writes the GitHub Release for 
   after a failed publish. Mandelbrot's FlatPark resolver picks the newest `mandelbrot-v*` release
   instead.
 
-A manual dispatch builds both architectures. It pushes to GHCR only when it runs on a tag with
-`publish` ticked (see Recovery); a dispatch from a branch, such as `main`, never pushes, even with
-`publish` ticked. A manual dispatch creates no version tag and no GitHub Release.
+A dispatch from a branch, or without `publish` ticked, skips every job. A dispatch on a
+`mandelbrot-v*` tag with `publish` ticked does what a push of that tag does: it pushes the images
+and writes the GitHub Release (see Recovery). It never creates a tag. `app-autorelease.yml`
+publishes this way.
 
 Mandelbrot's release waits on its own CI (`mandelbrot.yml`), not on the suite's soak, which has no
 Mandelbrot journeys yet.
@@ -63,8 +65,8 @@ Mandelbrot journeys yet.
   [Mandelbrot workflow](https://github.com/tuna-os/gtk-office-suite/actions/workflows/mandelbrot.yml):
   the MatrixRTC engine's Clippy and tests (the `matrixrtc/` suite ported from matrix-js-sdk,
   including the Element Call scenarios) and the Flatpak build. A read-only manual run of
-  `mandelbrot.yml` checks the Flatpak build of both architectures; `publish-mandelbrot.yml` runs
-  only on `mandelbrot-v*` tags.
+  `mandelbrot.yml` checks the Flatpak build of both architectures;
+  `publish-mandelbrot.yml` runs only on `mandelbrot-v*` tag refs (push or manual dispatch).
 * For releases that change calling, also run the live-stack MatrixRTC harness locally as
   described in `tests/e2e/README.md`. Its workflow was not imported into the suite; its state was
   tracked in [tuna-os/mandelbrot#66](https://github.com/tuna-os/mandelbrot/issues/66). Record in
@@ -145,11 +147,12 @@ Mandelbrot journeys yet.
   Do **not** re-run the publish workflow on an old tag just to get a release: that rebuilds the
   tag and publishes it as `latest`, which rolls users back.
 
-* **A release is broken and users must go back**: publishing is what moves `latest`, so roll back
-  by publishing a known-good build — re-run the original tag-push run of **Publish Mandelbrot**
-  for the last good tag (**Actions →** that run **→ Re-run all jobs**). That rebuilds the tag and
-  points `latest` at it. Then
-  mark the broken GitHub Release as a pre-release (or delete it) and fix forward with a new tag.
+* **A release is broken and users must go back**: publishing is what moves `latest-<arch>`, so roll
+  back by publishing a known-good build. Run **Actions → Publish Mandelbrot → Run workflow** with
+  the last good `mandelbrot-v*` tag selected (not a branch) and `publish` ticked, or re-run all
+  jobs of that tag's existing run, which is a dispatched run when `app-autorelease.yml` made the
+  tag. Either rebuilds the tag and points `latest-<arch>` at it. Then mark the broken GitHub
+  Release as a pre-release (or delete it) and fix forward with a new tag.
   Never move or re-push an existing tag.
 
 ## Translations

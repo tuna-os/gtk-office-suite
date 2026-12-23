@@ -221,9 +221,30 @@ class Workflow(unittest.TestCase):
             self.assertEqual(publish, app_release.APPS[name]["publish"])
             triggers = workflow(publish)["triggers"]
             self.assertEqual(triggers["push"]["tags"], [app_release.APPS[name]["prefix"] + "*"])
-            # A publish workflow may be tag-only (#1690).
-            if "workflow_dispatch" in triggers:
-                self.assertIn("publish", triggers["workflow_dispatch"]["inputs"])
+
+    def test_publish_workflows_take_the_dispatch_it_sends(self):
+        # A tag pushed with GITHUB_TOKEN starts no workflow, so without this
+        # trigger the tag is created and nothing is published (#1690).
+        step = next(s for s in self.job["steps"] if "gh workflow run" in s.get("run", ""))
+        self.assertIn('gh workflow run "$PUBLISH" --ref "$TAG" -f publish=true', step["run"])
+        for name, app in app_release.APPS.items():
+            with self.subTest(app=name):
+                flow = workflow(app["publish"])
+                self.assertIn("workflow_dispatch", flow["triggers"])
+                choice = flow["triggers"]["workflow_dispatch"]["inputs"]["publish"]
+                self.assertEqual(choice["type"], "boolean")
+                self.assertIs(choice["default"], False)
+                self.assertIn(app["prefix"] + "* tag", choice["description"])
+                # `publish` decides every job that can write: a dispatch
+                # without it changes neither the images nor the release.
+                writers = [
+                    job for job in flow["jobs"].values()
+                    if "write" in (job.get("permissions") or {}).values()
+                ]
+                self.assertTrue(writers)
+                for job in writers:
+                    self.assertIn("inputs.publish", job["if"])
+                    self.assertIn(f"startsWith(github.ref, 'refs/tags/{app['prefix']}')", job["if"])
 
     def test_scheduled_only(self):
         # A dispatch could run this job's tag push from any branch.
