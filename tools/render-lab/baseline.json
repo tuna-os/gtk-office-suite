@@ -182,8 +182,8 @@
     "B": "green"
   },
   "decks/table-numeric-cells": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green"
   },
   "decks/table-text-panel": {
     "A": "green",

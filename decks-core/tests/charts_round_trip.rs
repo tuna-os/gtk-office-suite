@@ -222,21 +222,17 @@ fn a_charts_text_size_scales_with_the_slide() {
     }
 }
 
-/// The labels a chart's own drawing lays over it (`c:userShapes`: a
-/// doughnut's "5.25%" in its hole) come in as text boxes over the chart,
-/// placed by their shares of its frame and styled as the drawing says,
-/// as PowerPoint and Impress draw them; a save keeps them (as slide text
-/// boxes), once.
-#[test]
-fn a_charts_own_labels_are_drawn_over_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("chart.pptx");
+/// A deck with one chart (400 x 250 at 100, 50) whose own drawing
+/// (`c:userShapes`) lays a label over it with the paragraphs `paras`,
+/// written into `dir`.
+fn deck_with_chart_label(dir: &std::path::Path, paras: &str) -> std::path::PathBuf {
+    let path = dir.join("chart.pptx");
     let mut d = Deck::new();
     d.slides[0].objects = vec![chart_at(ChartKind::Pie, 100.0, 50.0)];
     decks_core::write_deck(path.to_str().unwrap(), &d).unwrap();
     let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
     let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
-    let out_path = dir.path().join("with-labels.pptx");
+    let out_path = dir.join("with-labels.pptx");
     let mut out = zip::ZipWriter::new(std::fs::File::create(&out_path).unwrap());
     let opt = zip::write::SimpleFileOptions::default();
     use std::io::Write;
@@ -255,8 +251,23 @@ fn a_charts_own_labels_are_drawn_over_it() {
     out.start_file("ppt/charts/_rels/chart1.xml.rels", opt).unwrap();
     out.write_all(br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartUserShapes" Target="../drawings/drawing1.xml"/></Relationships>"#).unwrap();
     out.start_file("ppt/drawings/drawing1.xml", opt).unwrap();
-    out.write_all(br#"<c:userShapes xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><cdr:relSizeAnchor xmlns:cdr="http://schemas.openxmlformats.org/drawingml/2006/chartDrawing"><cdr:from><cdr:x>0.25</cdr:x><cdr:y>0.4</cdr:y></cdr:from><cdr:to><cdr:x>0.75</cdr:x><cdr:y>0.6</cdr:y></cdr:to><cdr:sp macro="" textlink=""><cdr:nvSpPr><cdr:cNvPr id="2" name="TextBox 1"/><cdr:cNvSpPr txBox="1"/></cdr:nvSpPr><cdr:spPr/><cdr:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-CA" sz="2400" b="1"/><a:t>5.25%</a:t></a:r></a:p></cdr:txBody></cdr:sp></cdr:relSizeAnchor></c:userShapes>"#).unwrap();
+    let drawing = format!(
+        r#"<c:userShapes xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><cdr:relSizeAnchor xmlns:cdr="http://schemas.openxmlformats.org/drawingml/2006/chartDrawing"><cdr:from><cdr:x>0.25</cdr:x><cdr:y>0.4</cdr:y></cdr:from><cdr:to><cdr:x>0.75</cdr:x><cdr:y>0.6</cdr:y></cdr:to><cdr:sp macro="" textlink=""><cdr:nvSpPr><cdr:cNvPr id="2" name="TextBox 1"/><cdr:cNvSpPr txBox="1"/></cdr:nvSpPr><cdr:spPr/><cdr:txBody><a:bodyPr wrap="square"/><a:lstStyle/>{paras}</cdr:txBody></cdr:sp></cdr:relSizeAnchor></c:userShapes>"#
+    );
+    out.write_all(drawing.as_bytes()).unwrap();
     out.finish().unwrap();
+    out_path
+}
+
+/// The labels a chart's own drawing lays over it (`c:userShapes`: a
+/// doughnut's "5.25%" in its hole) come in as text boxes over the chart,
+/// placed by their shares of its frame and styled as the drawing says,
+/// as PowerPoint and Impress draw them; a save keeps them (as slide text
+/// boxes), once.
+#[test]
+fn a_charts_own_labels_are_drawn_over_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let out_path = deck_with_chart_label(dir.path(), r#"<a:p><a:pPr algn="ctr"/><a:r><a:rPr lang="en-CA" sz="2400" b="1"/><a:t>5.25%</a:t></a:r></a:p>"#);
     let back = decks_core::read_deck(out_path.to_str().unwrap()).unwrap();
     let labels: Vec<(String, f64, f64, f64, f64, bool)> = back.slides[0]
         .objects
@@ -279,4 +290,55 @@ fn a_charts_own_labels_are_drawn_over_it() {
     decks_core::write_deck(again.to_str().unwrap(), &back).unwrap();
     let twice = decks_core::read_deck(again.to_str().unwrap()).unwrap();
     assert_eq!(twice.slides[0].objects.iter().filter(|o| matches!(o, SlideObject::TextBox { text, .. } if text == "5.25%")).count(), 1);
+}
+
+/// A chart label's line breaks are sized as a slide text box's are, by the
+/// file and not by the text before them, and the save, which writes the
+/// label as a text box, states those sizes (#1399).
+#[test]
+fn a_chart_labels_breaks_keep_their_sizes() {
+    let run = |t: &str| format!(r#"<a:r><a:rPr sz="2000" b="1"/><a:t>{t}</a:t></a:r>"#);
+    let br = |sz: u32| format!(r#"<a:br><a:rPr sz="{sz}"/></a:br>"#);
+    let label = |paras: &str| -> Vec<(String, f64, bool)> {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = |path: &std::path::Path| -> Vec<(String, f64, bool)> {
+            let d = decks_core::read_deck(path.to_str().unwrap()).unwrap();
+            let runs = d.slides[0].objects.iter().find_map(|o| match o {
+                SlideObject::TextBox { text, runs, .. } => {
+                    assert_eq!(&runs.iter().map(|r| r.text.as_str()).collect::<String>(), text, "the runs are the text");
+                    Some(runs)
+                }
+                _ => None,
+            });
+            // A size left out is DrawingML's 18 pt.
+            runs.unwrap().iter().map(|r| (r.text.clone(), r.style.size_pt().unwrap_or(18.0), r.style.bold)).collect()
+        };
+        let path = deck_with_chart_label(dir.path(), paras);
+        let read = runs(&path);
+        let again = dir.path().join("again.pptx");
+        decks_core::write_deck(again.to_str().unwrap(), &decks_core::read_deck(path.to_str().unwrap()).unwrap()).unwrap();
+        let sizes = |runs: &[(String, f64, bool)]| -> Vec<(char, f64)> { runs.iter().flat_map(|(t, pt, _)| t.chars().filter(|c| *c != '\n').map(|c| (c, *pt))).collect() };
+        assert_eq!(sizes(&runs(&again)), sizes(&read), "after a save");
+        read
+    };
+    let lb = decks_core::engine::LINE_BREAK;
+    let (t, s) = (run("T"), run("S"));
+    // The first break ends T's line and stays on its run.
+    assert_eq!(
+        label(&format!("<a:p>{t}<a:br/>{}<a:br/>{s}</a:p>", br(800))),
+        [(format!("T{lb}"), 20.0, true), (lb.to_string(), 8.0, true), (lb.to_string(), 18.0, true), ("S".into(), 20.0, true)]
+    );
+    // One that ends its paragraph is sized by the end mark.
+    assert_eq!(
+        label(&format!(r#"<a:p>{t}{}<a:endParaRPr sz="1200"/></a:p><a:p>{s}</a:p>"#, br(4000))),
+        [("T".to_string(), 20.0, true), (format!("{lb}\n"), 12.0, true), ("S".into(), 20.0, true)]
+    );
+    // One that opens a paragraph is its own size, and otherwise looks like
+    // the text it breaks.
+    assert_eq!(label(&format!("<a:p>{}{s}</a:p>", br(4000))), [(lb.to_string(), 40.0, true), ("S".into(), 20.0, true)]);
+    let plain = r#"<a:r><a:rPr sz="2000"/><a:t>P</a:t></a:r>"#;
+    assert_eq!(
+        label(&format!("<a:p>{plain}</a:p><a:p>{}{s}</a:p>", br(4000))),
+        [("P\n".to_string(), 20.0, false), (lb.to_string(), 40.0, true), ("S".into(), 20.0, true)]
+    );
 }

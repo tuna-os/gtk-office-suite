@@ -701,6 +701,7 @@ pub(crate) fn chart_user_texts(drawing_xml: &str, theme: &Theme, scale: SlideSca
         let Some(tx) = sp.child("p:txBody") else { continue };
         let resolved = resolve_sp_text(sp, theme, &inh, scale);
         let mut runs: Vec<Run> = Vec::new();
+        let mut breaks = Vec::new();
         let mut k = 0usize;
         let paras: Vec<&Node> = tx.children_named("a:p").collect();
         for (i, p) in paras.iter().enumerate() {
@@ -718,14 +719,23 @@ pub(crate) fn chart_user_texts(drawing_xml: &str, theme: &Theme, scale: SlideSca
                         k += 1;
                         runs.push(Run { text, style });
                     }
-                    "a:br" => match runs.last_mut() {
-                        Some(r) => r.text.push(super::LINE_BREAK),
-                        None => runs.push(Run { text: super::LINE_BREAK.to_string(), style: RunStyle::default() }),
-                    },
+                    "a:br" => {
+                        match runs.last_mut().filter(|r| !r.text.ends_with('\n')) {
+                            Some(r) => r.text.push(super::LINE_BREAK),
+                            // One that opens its paragraph looks like the
+                            // text it breaks, as in a slide's text box.
+                            None => {
+                                let style = resolved.runs.get(k).map(RunProps::style).or_else(|| runs.last().map(|r| r.style.clone())).unwrap_or_default();
+                                runs.push(Run { text: super::LINE_BREAK.to_string(), style });
+                            }
+                        }
+                        breaks.extend(last_break(&runs));
+                    }
                     _ => {}
                 }
             }
         }
+        let runs = size_breaks(runs, &breaks, &resolved.breaks);
         let text: String = runs.iter().map(|r| r.text.as_str()).collect();
         if text.trim().is_empty() {
             continue;
