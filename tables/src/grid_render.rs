@@ -2,6 +2,8 @@
 use libadwaita as adw;
 use gtk4::cairo::Context;
 use gtk4::pango::{self, EllipsizeMode};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::cell::RefCell;
 use std::rc::Rc;
 use tables_core::sheet::{SheetModel, CellBorder, BorderStyle, SortDirection, col_label};
@@ -224,8 +226,43 @@ fn draw_sort_arrow(cr: &Context, cx: f64, cy: f64, dir: SortDirection, color: (f
 /// A cell's value through its number format, in a bounded Pango layout
 /// clipped to `rect` (x, y, w, h). Clipping and ellipsizing keep long values
 /// inside their cell; the text sits at the top, as the grid always drew it.
-/// Pixels per indent level: three characters, as in Excel.
-const INDENT_PX: f64 = 21.0;
+/// Pixels per indent level: three spaces of the workbook's default font,
+/// which is how LibreOffice imports an xlsx indent. Its 26.2 ods
+/// conversions store level 1 as 0.1146 in under Arial 10, 0.1043 in under
+/// Calibri 11, 0.1374 in under Arial 12 and 0.1457 in under Times New Roman
+/// 14, linear in the level. That is not Excel's three digits: those 21 px
+/// put nbs-chis-kpi's indented guidance 10 px right of Calc's. Measured
+/// once per font, at a hundred times the size so no hinting rounds it.
+fn indent_px(sheet: &SheetModel) -> f64 {
+    type Spaces = Mutex<HashMap<(String, u64), f64>>;
+    static SPACES: OnceLock<Spaces> = OnceLock::new();
+    let size = sheet.default_font_size;
+    let key = (sheet.default_font_family.clone(), size.to_bits());
+    let spaces = SPACES.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(px) = spaces.lock().ok().and_then(|m| m.get(&key).copied()) {
+        return px;
+    }
+    let measured = (size.is_finite() && size > 0.0 && size <= 4000.0)
+        .then(|| {
+            let surface = gtk4::cairo::ImageSurface::create(gtk4::cairo::Format::ARgb32, 1, 1).ok()?;
+            let cr = Context::new(&surface).ok()?;
+            let layout = text_layout(&cr);
+            let mut font = pango::FontDescription::new();
+            font.set_family(&sheet.default_font_family);
+            font.set_size((size * 100.0 * pango::SCALE as f64) as i32);
+            layout.set_font_description(Some(&font));
+            layout.set_text(" ");
+            let width = layout.size().0 as f64 / pango::SCALE as f64 / 100.0;
+            (width > 0.0).then_some(3.0 * width)
+        })
+        .flatten();
+    // A face with no space advance: Arial's, 0.278 em.
+    let px = measured.unwrap_or(3.0 * 0.278 * size * 96.0 / 72.0);
+    if let Ok(mut m) = spaces.lock() {
+        m.insert(key, px);
+    }
+    px
+}
 /// Space between a cell's left edge and left-aligned text, and between
 /// right-aligned text and its right edge. Measured on Calc's print of the
 /// render lab's fixtures (tables/values, tables/fills): left-aligned text
@@ -355,7 +392,7 @@ fn cell_layout(cr: &Context, sheet: &SheetModel, r: usize, c: usize, text: &str,
     let shown = if style.wrap { text } else { text.trim_end_matches(['\r', '\n']) };
     layout.set_text(shown);
     layout.set_width(
-        ((width - CELL_PAD_LEFT - CELL_PAD_RIGHT - style.indent as f64 * INDENT_PX).max(1.0) * pango::SCALE as f64) as i32,
+        ((width - CELL_PAD_LEFT - CELL_PAD_RIGHT - style.indent as f64 * indent_px(sheet)).max(1.0) * pango::SCALE as f64) as i32,
     );
     if style.wrap {
         layout.set_wrap(pango::WrapMode::WordChar);
@@ -430,13 +467,13 @@ fn draw_cell_text(cr: &Context, sheet: &SheetModel, r: usize, c: usize, rect: (f
         placed = Some(match sheet.resolved_h_align(r, c) {
             HAlign::Center => cx + (cw - text_w) / 2.0,
             HAlign::Right => cx + cw - CELL_PAD_RIGHT - text_w,
-            _ => cx + CELL_PAD_LEFT + style.indent as f64 * INDENT_PX,
+            _ => cx + CELL_PAD_LEFT + style.indent as f64 * indent_px(sheet),
         });
     }
     // The layout's exact logical height, not rounded up to whole pixels.
     let text_h = layout.size().1 as f64 / pango::SCALE as f64;
     let y = cell_text_top(style.v_align, cy, rh, text_h);
-    let indent = style.indent as f64 * INDENT_PX;
+    let indent = style.indent as f64 * indent_px(sheet);
     let x = placed.unwrap_or(if sheet.resolved_h_align(r, c) == HAlign::Right { cx + CELL_PAD_LEFT } else { cx + CELL_PAD_LEFT + indent });
     cr.save().unwrap();
     cr.rectangle(cx + 1.0, cy + 1.0, (cw - 2.0).max(1.0), (rh - 2.0).max(1.0));
@@ -1622,6 +1659,22 @@ mod tests {
     #[test]
     fn the_two_line_row_fit_holds_at_the_built_in_row_height() {
         two_line_row_at_default(tables_core::sheet::ROW_HEIGHT);
+    }
+
+    /// An indent level is three spaces of the workbook's default font, as
+    /// LibreOffice imports it: 0.1146 in (11 px) under Arial 10, twice that
+    /// at twice the size, not a fixed 21 px.
+    #[test]
+    fn an_indent_level_is_three_spaces_of_the_default_font() {
+        let at = |size: f64| {
+            let mut sheet = SheetModel::new("S", 1, 1, 0);
+            sheet.default_font_family = "Arial".into();
+            sheet.default_font_size = size;
+            indent_px(&sheet)
+        };
+        let ten = at(10.0);
+        assert!((ten - 0.1146 * 96.0).abs() < 0.5, "Arial 10: {ten}");
+        assert!((at(20.0) - 2.0 * ten).abs() < 0.1);
     }
 
     fn two_line_row_at_default(default: f64) {
