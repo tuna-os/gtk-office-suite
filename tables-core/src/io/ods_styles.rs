@@ -118,6 +118,12 @@ pub fn document_default_font(styles_xml: &str) -> Option<(String, f64)> {
     Some((family, size))
 }
 
+/// A font family as ODF writes it, without the quotes it wears when it has
+/// a space in its name, in either form.
+fn unquote_family(family: &str) -> String {
+    family.replace("&apos;", "").replace("&quot;", "").replace(['\'', '"'], "").trim().to_string()
+}
+
 /// Font face name → family, from `office:font-face-decls`.
 fn font_faces(xml: &str) -> HashMap<String, String> {
     xml.split("<style:font-face")
@@ -125,9 +131,10 @@ fn font_faces(xml: &str) -> HashMap<String, String> {
         .filter_map(|f| {
             let tag = format!(" {}", f.split('>').next()?);
             let name = attr(&tag, "style:name")?;
-            // Quoted when it has a space: svg:font-family="&apos;Liberation Sans&apos;".
-            let family = attr(&tag, "svg:font-family").unwrap_or(name).replace("&apos;", "").replace('\'', "");
-            Some((name.to_string(), family.trim().to_string()))
+            // Quoted when it has a space: svg:font-family="&apos;Liberation Sans&apos;",
+            // or "&quot;Aptos Narrow&quot;" (hmt-annual-report).
+            let family = unquote_family(attr(&tag, "svg:font-family").unwrap_or(name));
+            Some((name.to_string(), family))
         })
         .collect()
 }
@@ -159,7 +166,7 @@ pub fn parse_ods_cell_styles(content_xml: &str, data_styles: &HashMap<String, Nu
         let mut style = CellStyle {
             font_family: attr(text, "style:font-name")
                 .map(|n| faces.get(n).cloned().unwrap_or_else(|| n.to_string()))
-                .or_else(|| attr(text, "fo:font-family").map(|f| f.replace("&apos;", "").replace('\'', ""))),
+                .or_else(|| attr(text, "fo:font-family").map(unquote_family)),
             font_size: attr(text, "fo:font-size").and_then(points),
             bold: matches!(attr(text, "fo:font-weight"), Some("bold" | "600" | "700" | "800" | "900")),
             italic: matches!(attr(text, "fo:font-style"), Some("italic" | "oblique")),
@@ -257,6 +264,19 @@ mod tests {
         assert_eq!(styles["ce1"].style.h_align, HAlign::General);
         assert!(styles["ce2"].style.bold);
         assert_eq!(styles["ce2"].style.h_align, HAlign::Right);
+    }
+
+    /// LibreOffice quotes a family with a space in it with `&apos;` or
+    /// `&quot;`; both resolve to the bare name (hmt-annual-report's
+    /// default "Aptos Narrow" was read with its quotes).
+    #[test]
+    fn a_family_quoted_either_way_is_its_bare_name() {
+        let faces = font_faces(
+            r#"<style:font-face style:name="Aptos Narrow" svg:font-family="&quot;Aptos Narrow&quot;"/>
+               <style:font-face style:name="L" svg:font-family="&apos;Liberation Sans&apos;"/>"#,
+        );
+        assert_eq!(faces["Aptos Narrow"], "Aptos Narrow");
+        assert_eq!(faces["L"], "Liberation Sans");
     }
 
     #[test]
