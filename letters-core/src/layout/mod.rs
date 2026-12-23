@@ -2898,7 +2898,7 @@ impl<'o> Flow<'o> {
                             let top = match f {
                                 HfFloat::Top(d) => d + before,
                                 HfFloat::Bottom(d) => {
-                                    let reach = story_line.as_ref().and_then(|l| l.float_reach_pt).filter(|r| r.is_finite() && *r > 0.0);
+                                    let reach = story_line.as_ref().and_then(|l| l.float_height).and_then(crate::model::HfBoxHeight::reach_pt);
                                     height - reach.map_or(d + all, |r| r.min(d + all)) + before
                                 }
                             };

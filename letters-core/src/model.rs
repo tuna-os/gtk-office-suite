@@ -319,13 +319,12 @@ pub struct HfLine {
     pub float_width_pt: Option<f64>,
     #[serde(default, skip_serializing_if = "is_left")]
     pub float_text_alignment: Alignment,
-    /// How far above the page's bottom edge the text of a line floating
-    /// from the bottom (`HfFloat::Bottom`) may start, in points, when its
-    /// box keeps its height: the height inside its top padding. Text too
-    /// tall for the box starts there and runs down past its foot, as
-    /// Writer sets it. None: the box grows up with its text.
+    /// The height of the box of a line floating from the bottom
+    /// (`HfFloat::Bottom`), when the box keeps it. Text too tall for the
+    /// box starts at its top, inside the padding there, and runs down past
+    /// its foot, as Writer sets it. None: the box grows up with its text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub float_reach_pt: Option<f64>,
+    pub float_height: Option<HfBoxHeight>,
     /// The table cell the line's text is in, when the file sets the
     /// header or footer as a table (a "FINANCE BILL" set right in a
     /// table's last column): the text is set in that cell's box, not
@@ -370,6 +369,22 @@ pub struct HfStory {
     pub alignment: Alignment,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<HfLine>,
+}
+
+/// The height of a header's or footer's floating box that keeps it, and
+/// the padding inside its top, in points.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HfBoxHeight {
+    pub height_pt: f64,
+    pub pad_top_pt: f64,
+}
+
+impl HfBoxHeight {
+    /// How far above the box's foot its text may start, in points; None
+    /// when its padding leaves no room.
+    pub fn reach_pt(self) -> Option<f64> {
+        Some(self.height_pt - self.pad_top_pt).filter(|r| r.is_finite() && *r > 0.0)
+    }
 }
 
 /// A header's or footer's table cell its line's text is set in: from the

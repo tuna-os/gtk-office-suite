@@ -2333,11 +2333,12 @@ fn a_floating_label_wraps_in_a_box_that_keeps_its_width() {
 /// padding.
 #[test]
 fn a_floating_label_too_tall_for_its_box_starts_at_the_boxs_top() {
-    use crate::model::{HfFloat, HfLine};
+    use crate::model::{HfBoxHeight, HfFloat, HfLine};
     let mut d = doc_of(1, "x");
     d.footer = Some("AB CDEF\n{page}".into());
-    let tops = |d: &mut Document, reach: Option<f64>| -> Vec<f64> {
-        d.footer_lines = vec![HfLine { float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(30.0), float_reach_pt: reach, ..Default::default() }];
+    let tops = |d: &mut Document, height: Option<(f64, f64)>| -> Vec<f64> {
+        let box_height = height.map(|(height_pt, pad_top_pt)| HfBoxHeight { height_pt, pad_top_pt });
+        d.footer_lines = vec![HfLine { float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(30.0), float_height: box_height, ..Default::default() }];
         let page = &lay(d).pages[0];
         page.items
             .iter()
@@ -2346,8 +2347,9 @@ fn a_floating_label_too_tall_for_its_box_starts_at_the_boxs_top() {
             .collect()
     };
     // Two 15pt lines over 15pt of padding need 45pt.
-    assert_eq!(tops(&mut d, Some(35.0)), [35.0, 35.0 - LINE], "too tall: from the box's top");
-    assert_eq!(tops(&mut d, Some(60.0)), [45.0, 45.0 - LINE], "it fits: on the padding");
+    assert_eq!(tops(&mut d, Some((35.0, 0.0))), [35.0, 35.0 - LINE], "too tall: from the box's top");
+    assert_eq!(tops(&mut d, Some((35.0, 2.0))), [33.0, 33.0 - LINE], "too tall: from inside its top padding");
+    assert_eq!(tops(&mut d, Some((60.0, 2.0))), [45.0, 45.0 - LINE], "it fits: on the padding");
     assert_eq!(tops(&mut d, None), [45.0, 45.0 - LINE], "a box that grows");
 }
 
