@@ -1905,23 +1905,38 @@ fn draw_table_rules(
     }
 }
 
-/// Render slide `index` at `width` pixels wide (height follows 16:9), its
-/// objects drawn by the same `draw_object` the editor canvas and a show
-/// use, without the editor's own marks. Used by the render lab's Tier A
-/// capture (`test-render-dump`): what we compare against LibreOffice is
-/// the slide the user sees, not the badge and border the editor puts
+/// The narrowest a slide is captured, in pixels: a 13.33 in widescreen
+/// page at 96 dpi.
+const CAPTURE_MIN_WIDTH: f64 = 1280.0;
+
+/// The size in pixels `deck`'s slides are captured at (`render_slide_png`):
+/// its own page at 96 dpi, the size of LibreOffice's reference, or a
+/// smaller page's shape `CAPTURE_MIN_WIDTH` wide. Drawn 1280 x 720 whatever
+/// the page, the overpayment dashboard's 14 x 8.5 in slide was enlarged and
+/// stretched 8% taller onto its reference, and its 6.56 pt captions could
+/// not be read (#3340).
+fn capture_size(deck: &decks_core::engine::Deck) -> (i32, i32) {
+    const EMU_PER_PX: f64 = 914_400.0 / 96.0;
+    let (page_w, page_h) = deck.page_emu();
+    let width = (page_w / EMU_PER_PX).round().max(CAPTURE_MIN_WIDTH);
+    (width as i32, (width * page_h / page_w).round().max(1.0) as i32)
+}
+
+/// Render slide `index` of `deck`, its objects drawn by the same
+/// `draw_object` the editor canvas and a show use, without the editor's own
+/// marks, on the deck's own page (`capture_size`). Used by the render lab's
+/// Tier A capture (`test-render-dump`): what we compare against LibreOffice
+/// is the slide the user sees, not the badge and border the editor puts
 /// around it.
-pub fn render_slide_png(
-    slides: &[Slide], masters: &[MasterSlide], index: usize, width: i32, path: &std::path::Path,
-) -> Result<(), String> {
-    let height = width * 540 / 960;
+pub fn render_slide_png(deck: &decks_core::engine::Deck, index: usize, path: &std::path::Path) -> Result<(), String> {
+    let (width, height) = capture_size(deck);
     // The slide alone, as an export draws it: no editor badge (the slide's
     // number, drawn top right in every capture), border or placeholder
     // prompt, none of which is in the document or in LibreOffice's page.
     let out = cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).map_err(|e| e.to_string())?;
     {
         let cr = cairo::Context::new(&out).map_err(|e| e.to_string())?;
-        draw_slide_in(&cr, width as f64, height as f64, slides, index, masters, Chrome::Export);
+        draw_slide_in(&cr, width as f64, height as f64, &deck.slides, index, &deck.masters, Chrome::Export);
     }
     let mut file = std::fs::File::create(path).map_err(|e| e.to_string())?;
     out.write_to_png(&mut file).map_err(|e| e.to_string())
@@ -1966,6 +1981,33 @@ pub fn render_slides_pdf(
     match surface.status() {
         Ok(()) => Ok(()),
         Err(e) => Err(format!("cannot write {}: {e}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use decks_core::engine::Deck;
+
+    /// A capture is the deck's own page at 96 dpi, as LibreOffice's
+    /// reference is, and no narrower than 1280 px (#3340).
+    #[test]
+    fn a_slide_is_captured_on_the_decks_own_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("A-1.png");
+        for (page, size) in [
+            (Some((12_801_600.0, 7_772_400.0)), (1344, 816)),
+            // PowerPoint's 13.33 in widescreen, also as python-pptx rounds it.
+            (Some((12_192_000.0, 6_858_000.0)), (1280, 720)),
+            (Some((12_191_695.0, 6_858_000.0)), (1280, 720)),
+            (Some((9_144_000.0, 6_858_000.0)), (1280, 960)),
+            (None, (1280, 720)),
+        ] {
+            let mut deck = Deck::new();
+            deck.page_size = page;
+            super::render_slide_png(&deck, 0, &path).unwrap();
+            let png = cairo::ImageSurface::create_from_png(&mut std::fs::File::open(&path).unwrap()).unwrap();
+            assert_eq!((png.width(), png.height()), size, "{page:?}");
+        }
     }
 }
 

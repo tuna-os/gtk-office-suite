@@ -128,8 +128,8 @@ impl DecksWindow {
             // Render lab Tier A (docs/RENDER-PARITY-ROADMAP.md): every shown
             // slide drawn through the export path (`render_slide_png` with
             // `Chrome::Export`, so no selection or placeholder chrome),
-            // 1280 px wide (13.33 in at 96 DPI, the size LibreOffice's
-            // reference PNGs come out at). A hidden
+            // on the deck's own page at 96 DPI, the size LibreOffice's
+            // reference PNGs come out at, at least 1280 px wide. A hidden
             // slide gets no page, as LibreOffice prints none, so pages are
             // numbered consecutively and line up with its reference.
             let ctl = controller.clone();
@@ -163,11 +163,10 @@ impl DecksWindow {
                 if let Err(e) = suite_common::render_dump::widget_to_png(&dump_canvas, Some(slide), &screen) {
                     eprintln!("render-dump: on-screen slide: {e}");
                 }
-                let slides = ctl.slides.borrow();
-                let masters = ctl.masters.borrow();
-                for (page, i) in decks_core::engine::shown_slides(&slides).into_iter().enumerate() {
+                let deck = ctl.deck();
+                for (page, i) in decks_core::engine::shown_slides(&deck.slides).into_iter().enumerate() {
                     let path = suite_common::render_dump::page_path(&dir, page);
-                    if let Err(e) = crate::canvas::render_slide_png(&slides, &masters, i, 1280, &path) {
+                    if let Err(e) = crate::canvas::render_slide_png(&deck, i, &path) {
                         eprintln!("render-dump: slide {}: {e}", i + 1);
                     }
                 }
