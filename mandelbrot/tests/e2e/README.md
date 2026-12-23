@@ -121,11 +121,18 @@ A GitHub-hosted `ubuntu-latest` runner is sufficient: the job owns the VM's
 network namespace, so host networking and arbitrary UDP ranges work, and
 Docker is preinstalled so `docker compose` satisfies the compose-provider
 probe. The evidence bundles in `logs/` are uploaded as an artifact.
-The main CI workflow also runs `run-gui-call.sh` against the same local stack
-after building the app bundle. It registers isolated test accounts and checks
-that the app joins, publishes a media track, and leaves through the UI. This
-does not assert Olm key exchange: the native-client TEST 1 is the harness
-scenario that proves key exchange and decrypted frames.
+
+The `Mandelbrot GUI call journey` job (`gui-call`) in the repository's
+`.github/workflows/mandelbrot.yml` runs `run-gui-call.sh` against the same
+local stack, on the app bundle that workflow builds. It runs on pull requests
+that touch the call code, `matrixrtc/`, `tests/e2e/`, `tests/gui/`,
+`Cargo.toml`, `Cargo.lock`, the Flatpak manifest or the workflow, on pushes to
+`main` that touch Mandelbrot, and on manual dispatch. It is not part of the
+`Mandelbrot gate` yet. The script registers isolated test accounts and checks
+that the app joins, publishes a media track, moves the call to its small
+window and back without rejoining, and leaves through the UI. This does not
+assert Olm key exchange: the native-client TEST 1 is the harness scenario that
+proves key exchange and decrypted frames.
 
 The one part that stays manual is `run-interop-ec.sh` (Element Call in a
 headless Chromium): a further ~1 GB image plus Playwright browsers, and its

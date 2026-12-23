@@ -19,7 +19,7 @@
 APP_ID=${APP_ID:-org.tunaos.mandelbrot}
 # The runtime the bundle needs. Read from the manifest the bundle was built
 # from, so a runtime bump in the manifest is picked up without editing this.
-MANIFEST=${MANIFEST:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)/org.tunaos.mandelbrot.json}
+MANIFEST=${MANIFEST:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/org.tunaos.mandelbrot.json}
 FLATHUB_REPO=${FLATHUB_REPO:-https://dl.flathub.org/repo/flathub.flatpakrepo}
 
 gui_log() { printf '[%s] %s\n' "${HARNESS_NAME:-gui}" "$*"; }

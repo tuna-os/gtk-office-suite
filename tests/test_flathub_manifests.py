@@ -7,6 +7,7 @@ import glob
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -167,3 +168,20 @@ def test_submission_reads_the_tag_lock_instead_of_the_checkout(tmp_path, monkeyp
     assert (out / "letters-Cargo.lock").read_bytes() == lock
     provenance = json.loads((out / "letters-source.json").read_text())
     assert provenance["generator-sha256"] == hashlib.sha256(generator.read_bytes()).hexdigest()
+
+
+def test_mandelbrots_gui_harness_reads_its_own_manifest():
+    # The harness installs the runtime this manifest names. Its default path
+    # once pointed at the repository root, where there is no such file.
+    harness = os.path.join(REPO, "mandelbrot", "tests", "gui", "headless-session.sh")
+    env = {k: v for k, v in os.environ.items() if k != "MANIFEST"}
+    script = '. "$1" && printf %s "$MANIFEST"'
+
+    def manifest(**extra):
+        return subprocess.run(["bash", "-c", script, "bash", harness], env=env | extra,
+                              check=True, capture_output=True, text=True).stdout
+
+    assert os.path.realpath(manifest()) == os.path.realpath(
+        os.path.join(REPO, "mandelbrot", "org.tunaos.mandelbrot.json"))
+    assert os.path.isfile(manifest())
+    assert manifest(MANIFEST="/elsewhere.json") == "/elsewhere.json"
