@@ -116,9 +116,10 @@ jobs:
           build-args: BASE=ghcr.io/${{ github.repository }}/gui-test:main
           cache-from: type=gha,scope=render-lab
 
-      - name: Cache cargo
+      # Saved by render-parity.yml's lab jobs, on main only (#3208).
+      - name: Restore cargo cache
         if: steps.scope.outputs.run == 'true'
-        uses: actions/cache@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
+        uses: actions/cache/restore@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
         with:
           path: |
             ~/.cache/render-lab-cargo
@@ -128,9 +129,10 @@ jobs:
             render-lab-cargo-${{ matrix.app }}-
             render-lab-cargo-
 
-      - name: Cache the real documents
+      - name: Restore the real documents
+        id: corpus-cache
         if: steps.scope.outputs.run == 'true'
-        uses: actions/cache@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
+        uses: actions/cache/restore@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
         with:
           path: .cache/render-lab-corpus
           key: render-lab-corpus-${{ matrix.app }}-${{ hashFiles('tools/render-lab/real_corpus/manifest.json') }}
@@ -155,6 +157,13 @@ jobs:
           CONTAINER_ENGINE: docker
           RENDER_LAB_CORPUS: real
         run: tools/render-lab/run.sh --app ${{ matrix.app }}
+
+      - name: Save the real documents
+        if: github.ref == 'refs/heads/main' && steps.scope.outputs.run == 'true' && steps.corpus-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0  # zizmor: ignore[cache-poisoning] false positive: the build-push-action step only loads the render-lab image into the local docker with load: true and publishes nothing
+        with:
+          path: .cache/render-lab-corpus
+          key: ${{ steps.corpus-cache.outputs.cache-primary-key }}
 
       - name: Job summary
         if: always() && steps.scope.outputs.run == 'true'
