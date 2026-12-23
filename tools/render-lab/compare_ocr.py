@@ -336,19 +336,93 @@ def box_iou(a, b):
     return w * h / (a[2] * a[3] + b[2] * b[3] - w * h)
 
 
-def alternate_read(i, ref, dist):
+# The reference's crop of a word and ours show the same glyphs when no stretch
+# of it differs by more than GLYPH_MAX_DIFF of the ink a stretch that long
+# holds on average. Judged per stretch, about one glyph (GLYPH_SPAN of the
+# box's height) long: over a whole word, one wrong letter in four is diluted
+# by three right ones. The two renderers place glyphs on different fractions
+# of a pixel, so crops are compared at GLYPH_K times their size, ours slid by
+# up to GLYPH_SLIDE 1x px, and each stretch by GLYPH_WIGGLE magnified px more.
+#
+# Measured on the Tables fixtures (2026-12): the cells of tables/fit-to-width
+# differ by at most 0.19 from ours; pairs of words that do differ in one
+# character ("q2"/"q3", "038"/"036") by at least 0.26; and that fixture's row
+# 9 redrawn by Tables as "RIC2", "ric2", "R1C2" or "R0C2" by at least 0.37.
+GLYPH_MAX_DIFF = 0.22
+
+GLYPH_SPAN = 0.7
+
+GLYPH_K = 4
+
+GLYPH_PAD = 2
+
+GLYPH_SLIDE = 3
+
+GLYPH_WIGGLE = 2
+
+
+def glyph_difference(ref_grey, ours_grey, box):
+    """How far apart the glyphs both renderings draw in `box` (in either
+    image's pixels) are: the difference in their worst stretch, as a share of
+    a stretch's ink. None when it cannot be told (nothing drawn, or `box` at
+    the image's edge)."""
+
+    def signal(img, pad):
+        area = (left - pad, top - pad, left + width + pad, top + height + pad)
+        if area[0] < 0 or area[1] < 0 or area[2] > img.width or area[3] > img.height:
+            return None
+        crop = blank_rules(img.crop(area))
+        crop = crop.resize((crop.width * GLYPH_K, crop.height * GLYPH_K), Image.BICUBIC)
+        grey = np.asarray(crop, dtype=np.float64)
+        return np.median(grey) - grey
+
+    left, top = int(box[0]), int(box[1])
+    width, height = int(np.ceil(box[2])) + 1, int(np.ceil(box[3])) + 1
+    ref, ours = signal(ref_grey, GLYPH_PAD), signal(ours_grey, GLYPH_PAD + GLYPH_SLIDE)
+    if ref is None or ours is None or not np.abs(ref).sum():
+        return None
+    rows, cols = ref.shape
+    span = min(cols, max(3 * GLYPH_K, round(GLYPH_SPAN * box[3] * GLYPH_K)))
+    # Twice the ink: the difference of two disjoint glyphs is both their inks.
+    ink = 2 * np.abs(ref).sum() * span / (width * GLYPH_K)
+    steps = 2 * GLYPH_SLIDE * GLYPH_K + 1
+    diff = np.empty((steps, steps, cols - span + 1))
+    for dy in range(steps):
+        for dx in range(steps):
+            by_col = np.abs(ref - ours[dy : dy + rows, dx : dx + cols]).sum(axis=0)
+            total = np.concatenate([[0.0], np.cumsum(by_col)])
+            diff[dy, dx] = (total[span:] - total[:-span]) / ink
+    y, x = np.unravel_index(diff.mean(axis=2).argmin(), (steps, steps))
+    near = diff[
+        max(0, y - GLYPH_WIGGLE) : y + GLYPH_WIGGLE + 1,
+        max(0, x - GLYPH_WIGGLE) : x + GLYPH_WIGGLE + 1,
+    ]
+    return float(near.min(axis=(0, 1)).max())
+
+
+def same_glyphs(ref_grey, ours_grey, box):
+    """Whether both renderings draw the same glyphs in `box`, judged on the
+    pixels alone: OCR reading the same text on both sides is no evidence when
+    that text is a misread of one of them. False when it cannot be told."""
+    diff = glyph_difference(ref_grey, ours_grey, box)
+    return diff is not None and diff <= GLYPH_MAX_DIFF
+
+
+def alternate_read(i, ref, dist, glyphs_agree):
     """The distance at which ours matched a misread of the printed reference
     word `ref[i]`, or None. The union of two OCR scales can hold one cell
     twice, as the printed "r9c2" and the misread "ric2" (tables/fit-to-width,
-    #1937). Ours matching the misread there means both renderings read as the
-    same wrong text at the same place: the agreement rescue_unread asks for.
+    #1937), and ours can match the misread alone.
 
     The misread must be marked unprinted (`mark_printed`), as long as the
-    word, over the same box, and paired (`dist`) within ALTERNATE_TOL."""
+    word, over the same box, and paired (`dist`) within ALTERNATE_TOL. That
+    alone is also what a page of ours really showing "ric2" looks like, so
+    `glyphs_agree`, called with the word's box, must find the same glyphs
+    drawn there on both sides (`same_glyphs`)."""
     word = ref[i]
     if len(word) <= 5 or not word[5]:
         return None
-    return min(
+    at = min(
         (
             dist[j]
             for j, other in enumerate(ref)
@@ -362,9 +436,10 @@ def alternate_read(i, ref, dist):
         ),
         default=None,
     )
+    return at if at is not None and glyphs_agree(word[4]) else None
 
 
-def match_words(ref, ours, reread=None, detail=None):
+def match_words(ref, ours, reread=None, detail=None, glyphs_agree=None):
     """(fraction of `ref`'s words found in `ours`, median displacement in
     points, lost lines: `ref` lines of LOST_LINE_MIN_WORDS or more words
     with half or more of them not found).
@@ -380,9 +455,10 @@ def match_words(ref, ours, reread=None, detail=None):
     side matches is left out altogether: a misread of the reference is
     never held against us. Matched, it counts like any other.
 
-    A printed reference word nothing matches is still found when ours matched
-    another, unprinted read of the same glyphs (`alternate_read`), at that
-    read's distance.
+    `glyphs_agree`, when given, is called with a reference word's box and
+    says whether both sides draw the same glyphs there. A printed reference
+    word nothing matches is then still found when ours matched a misread of
+    it (`alternate_read`) and the glyphs agree, at that read's distance.
 
     `reread`, when given, is called with a still unmatched reference word's box
     and returns the word both sides read there on a closer look, or None;
@@ -412,7 +488,9 @@ def match_words(ref, ours, reread=None, detail=None):
     missed = []
     for i, w in enumerate(ref):
         line, box = w[3], w[4]
-        at = dist[i] if i in dist else alternate_read(i, ref, dist)
+        at = dist.get(i)
+        if at is None and glyphs_agree is not None:
+            at = alternate_read(i, ref, dist, glyphs_agree)
         hit = at is not None
         rescued = not hit and reread is not None and reread(box) is not None
         if not (hit or rescued) and len(w) > 5 and not w[5]:
