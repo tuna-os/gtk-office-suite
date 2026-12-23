@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive the running Mandelbrot app through its accessibility tree (AT-SPI).
 
-Used by tests/e2e/run-gui-call.sh. Wayland gives a client no way to inject
+Used by the tests/e2e/run-gui-*.sh scripts. Wayland gives a client no way to inject
 input into another, so everything goes through AT-SPI instead: entries are
 filled with the EditableText interface and buttons are pressed with their
 Action interface, the same calls a screen reader makes. That only works for
@@ -14,6 +14,7 @@ Steps:
   login       homeserver page -> password login -> session setup
   join-call   press "Join Call" in the room header, then in the prescreen
   wait-name   wait until an accessible with the given name is showing
+  send-attachment  press "Send" in the dialog that previews a file
   close-window  press the window's own Close button (a dialog's is skipped)
 """
 
@@ -97,6 +98,13 @@ def action_names(node):
 def is_checked(node):
     try:
         return node.get_state_set().contains(Atspi.StateType.CHECKED)
+    except GLib.Error:
+        return False
+
+
+def is_sensitive(node):
+    try:
+        return node.get_state_set().contains(Atspi.StateType.SENSITIVE)
     except GLib.Error:
         return False
 
@@ -323,6 +331,28 @@ def step_wait_name(driver, args):
     log(f"found {describe(node)}")
 
 
+def step_send_attachment(driver, args):
+    """Confirm sending the file that the attachment dialog previews.
+
+    The composer's own buttons are "Send Message" and "Send a File", so only
+    the dialog has a "Send". It is insensitive until the preview is loaded.
+    """
+    send = named("Send", roles=BUTTON)
+    driver.press(
+        driver.wait_for("send", lambda node: send(node) and is_sensitive(node), args.timeout),
+        "Send",
+    )
+    # The action returns before the click: wait for the dialog to close.
+    deadline = time.monotonic() + args.timeout
+    while time.monotonic() < deadline:
+        if not driver.find_all(send):
+            log("the attachment dialog is closed")
+            return
+        time.sleep(0.2)  # pacing: poll interval
+    driver.dump("send-still-showing")
+    raise SystemExit("the attachment dialog did not close after pressing Send")
+
+
 def step_close_window(driver, args):
     """Close the main window; with run-in-background on it only hides.
 
@@ -388,6 +418,7 @@ def main():
     sub.add_parser("leave-call")
     wait_name = sub.add_parser("wait-name")
     wait_name.add_argument("name")
+    sub.add_parser("send-attachment")
     sub.add_parser("close-window")
     sub.add_parser("dump")
     args = parser.parse_args()
@@ -403,6 +434,8 @@ def main():
         step_leave_call(driver, args)
     elif args.step == "wait-name":
         step_wait_name(driver, args)
+    elif args.step == "send-attachment":
+        step_send_attachment(driver, args)
     elif args.step == "close-window":
         step_close_window(driver, args)
     elif args.step == "dump":

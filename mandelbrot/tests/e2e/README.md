@@ -29,6 +29,8 @@ sessions (MSC4143 memberships, MSC4140 delayed leave, MSC4195 SFU auth,
 | `run-gui-call.sh`       | Real Flatpak app in a call, driven through AT-SPI and checked by a native bot |
 | `run-gui-handoff.sh`    | Real Flatpak app, `open-room` and `share-file` called with `gapplication` the way the other suite apps do |
 | `run-gui-background-notification.sh` | Real Flatpak app with its window closed (run in background): one notification per message sent to a DM and a group mention, and the target opens the room |
+| `run-gui-launcher-entry.sh` | Real Flatpak app and a listener on the session bus in the place of a dock: `urgent` while a call rings (declined, timed out) and `progress` while a file is sent (completed, failed) |
+| `upload_proxy.py`       | Proxy between the app and the homeserver for `run-gui-launcher-entry.sh`: slows uploads down, or cuts them |
 
 The configs are adapted from element-call's `docker-compose-dev.yml` +
 `backend/` dev fixtures, minimized to a single site.
@@ -73,6 +75,14 @@ GNOME Keyring with the Secret portal, and PulseAudio on the host:
 
 ```sh
 JOIN_CALL_BIN=... ./run-gui-call.sh /path/to/Mandelbrot.flatpak
+```
+
+The dock icon test needs the same, with PyGObject and without PulseAudio and
+`join_call`. The suite's `mandelbrot.yml` workflow runs it on the bundle it
+builds:
+
+```sh
+./run-gui-launcher-entry.sh /path/to/Mandelbrot.flatpak
 ```
 
 ### What TEST 1 asserts

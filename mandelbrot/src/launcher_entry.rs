@@ -135,7 +135,6 @@ impl State {
     /// What the dock icon must show.
     fn properties(&self) -> Properties {
         let uploads = self.uploads.values().flatten();
-        #[allow(clippy::cast_precision_loss)]
         let n_uploads = uploads.clone().count() as f64;
 
         Properties {
@@ -220,7 +219,6 @@ impl RoomUploads {
             return;
         };
 
-        #[allow(clippy::cast_precision_loss)]
         let fraction = current as f64 / total.max(1) as f64;
         *progress = fraction.clamp(0.0, 1.0);
         self.is_running = true;

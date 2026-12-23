@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# Dock icon e2e: a dock on the session bus is told about ringing calls and
+# uploads, and told when they are over (issue #3291).
+#
+# Runs the built Flatpak bundle against the local synapse stack (compose.yml)
+# and logs in through the UI (tests/gui/drive_app.py). The dock is
+# tests/gui/launcher_entry_listener.py: it receives the
+# `com.canonical.Unity.LauncherEntry` `Update` broadcast from the sandboxed
+# app as a dock does. Nothing is rendered. The cases:
+#   a. a bot rings, and the app's user declines from another session: `urgent`
+#      goes on, then off before the ring could have timed out,
+#   b. a bot rings for a few seconds and nobody reacts: `urgent` goes on, then
+#      off, not before the ring's lifetime is over,
+#   c. a file is sent: `progress-visible` goes on, then off with the file in
+#      the room,
+#   d. a file cannot be sent: `progress-visible` goes on, then off with no
+#      file in the room.
+#
+# The app reaches the homeserver through upload_proxy.py, which slows uploads
+# down and, for case d, cuts their connections.
+#
+# Usage: ./run-gui-launcher-entry.sh path/to/Mandelbrot.flatpak
+# Host:  as for run-gui-handoff.sh, plus python3-gi.
+
+set -uo pipefail
+SCRIPT=$(realpath "$0")
+if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
+    BUNDLE=$(realpath "${1:?usage: $0 bundle.flatpak}")
+fi
+cd "$(dirname "$SCRIPT")" || exit 2
+
+HARNESS_NAME=gui-launcher-entry
+MANIFEST=$PWD/../../org.tunaos.mandelbrot.json
+# shellcheck source=harness-lib.sh
+. ./harness-lib.sh
+# shellcheck source=../gui/headless-session.sh
+. ../gui/headless-session.sh
+DRIVE=$PWD/../gui/drive_app.py
+LISTENER=$PWD/../gui/launcher_entry_listener.py
+PROXY_ADDRESS=${PROXY_ADDRESS:-127.0.0.1:8018}
+RING_ROOM_NAME="ringing room"
+UPLOAD_ROOM_NAME="upload room"
+
+if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
+    LOG_DIR=$PWD/logs/gui-launcher-entry-$(date +%Y%m%d-%H%M%S)
+    mkdir -p "$LOG_DIR"
+
+    trap stack_down EXIT
+    stack_up
+
+    SUFFIX=$(date +%s)
+    GUI_USER=gui-$SUFFIX
+    GUI_JSON=$(register "$GUI_USER") || die "registering the app's user"
+    BOT_JSON=$(register "bot-$SUFFIX") || die "registering the calling bot"
+    # The registration's own session: the "other session" of the app's user.
+    GUI_TOKEN=$(jq -r .access_token <<<"$GUI_JSON")
+    GUI_MXID=$(jq -r .user_id <<<"$GUI_JSON")
+    BOT_TOKEN=$(jq -r .access_token <<<"$BOT_JSON")
+
+    RING_ROOM=$(create_room "$GUI_TOKEN" "{\"name\":\"$RING_ROOM_NAME\"}")
+    [ -n "$RING_ROOM" ] && [ "$RING_ROOM" != null ] || die "creating the ringing room"
+    join_room "$BOT_TOKEN" "$RING_ROOM" || die "the bot joining the ringing room"
+    UPLOAD_ROOM=$(create_room "$GUI_TOKEN" "{\"name\":\"$UPLOAD_ROOM_NAME\"}")
+    [ -n "$UPLOAD_ROOM" ] && [ "$UPLOAD_ROOM" != null ] || die "creating the upload room"
+
+    export DOCKER_CONFIG=${DOCKER_CONFIG:-$HOME/.docker}
+    isolate_env "$(mktemp -d)"
+    install_bundle "$BUNDLE" >"$LOG_DIR/install.log" 2>&1 ||
+        { cat "$LOG_DIR/install.log"; die "installing the bundle"; }
+
+    export LOG_DIR GUI_USER GUI_MXID GUI_TOKEN BOT_TOKEN RING_ROOM UPLOAD_ROOM COMPOSE
+    trap - EXIT
+fi
+in_dbus_session "$SCRIPT" "$@"
+
+# --- inside the private D-Bus session --------------------------------------
+LISTENER_PID=""
+PROXY_PID=""
+cleanup() {
+    python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 5 dump >/dev/null 2>&1
+    stop_app
+    [ -n "$LISTENER_PID" ] && kill "$LISTENER_PID" 2>/dev/null
+    [ -n "$PROXY_PID" ] && kill "$PROXY_PID" 2>/dev/null
+    stop_compositor
+    stack_down
+}
+trap cleanup EXIT
+
+SIGNALS=$LOG_DIR/launcher-entry.jsonl
+PROXY_LOG=$LOG_DIR/upload-proxy.log
+DROP_FILE=$LOG_DIR/drop-uploads
+
+# --- what the dock was told --------------------------------------------------
+
+# The rank of the last signal, to only look at what comes after it.
+last_signal() {
+    tail -n 1 "$SIGNALS" | jq .seq
+}
+
+# Print the first signal after `seq` that matches the jq filter.
+wait_signal() { # seq filter timeout_s
+    local deadline=$((SECONDS + $3)) found
+    while :; do
+        found=$(jq -c "select(.seq > $1 and ($2))" "$SIGNALS" 2>/dev/null | head -n 1)
+        if [ -n "$found" ]; then
+            printf '%s\n' "$found"
+            return 0
+        fi
+        [ "$SECONDS" -lt "$deadline" ] || return 1
+        sleep 0.2 # pacing: poll interval
+    done
+}
+
+# --- what other clients do ---------------------------------------------------
+
+send_event() { # access_token room_id type content -> event id
+    curl -sf -X PUT \
+        "$HS/_matrix/client/v3/rooms/$2/send/$3/txn-$RANDOM-$(date +%s%N)" \
+        -H "Authorization: Bearer $1" -H 'Content-Type: application/json' \
+        -d "$4" | jq -r .event_id
+}
+
+# Ring as Element Call does (MSC4075).
+send_ring() { # sender_ts lifetime_ms -> event id
+    send_event "$BOT_TOKEN" "$RING_ROOM" m.rtc.notification "$(
+        jq -cn --argjson ts "$1" --argjson lifetime "$2" --arg user "$GUI_MXID" '{
+            notification_type: "ring",
+            sender_ts: $ts,
+            lifetime: $lifetime,
+            "m.mentions": {user_ids: [$user]},
+            "m.relates_to": {rel_type: "m.reference", event_id: "$call-member-event"}
+        }'
+    )"
+}
+
+# The number of messages in the upload room for the file with this name.
+count_file_events() { # file_name -> count
+    curl -sf "$HS/_matrix/client/v3/rooms/$UPLOAD_ROOM/messages?dir=b&limit=50" \
+        -H "Authorization: Bearer $GUI_TOKEN" |
+        jq --arg name "$1" \
+            '[.chunk[] | select(.type == "m.room.message" and .content.body == $name)] | length'
+}
+
+# --- the app -----------------------------------------------------------------
+
+python3 -u "$LISTENER" "$APP_ID" >"$SIGNALS" 2>"$LOG_DIR/listener.log" &
+LISTENER_PID=$!
+wait_log "$SIGNALS" '"listening": true' 15 ||
+    { cat "$LOG_DIR/listener.log"; die "the listener did not subscribe to the session bus"; }
+
+python3 -u upload_proxy.py --listen "$PROXY_ADDRESS" --upstream "${HS#http://}" \
+    --drop-file "$DROP_FILE" >"$PROXY_LOG" 2>&1 &
+PROXY_PID=$!
+wait_for "http://$PROXY_ADDRESS/_matrix/client/versions" 15 upload-proxy
+
+start_compositor "$LOG_DIR/mutter.log"
+start_secret_portal
+
+APP_LOG=$LOG_DIR/app.log
+start_app "$APP_LOG"
+
+if python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 180 login \
+    --homeserver "http://$PROXY_ADDRESS" --username "$GUI_USER" --password testpassword \
+    --done-names "$RING_ROOM_NAME" >"$LOG_DIR/drive-login.log" 2>&1; then
+    result PASS gui-login "logged in and finished session setup through the UI"
+else
+    cat "$LOG_DIR/drive-login.log"
+    result FAIL gui-login "see drive-login.log and the a11y/ tree dumps"
+    summary
+    exit 1
+fi
+
+# A mention first: once it is counted, the app is syncing the room, and its
+# signals get out of the sandbox.
+SEQ=$(last_signal)
+send_event "$BOT_TOKEN" "$RING_ROOM" m.room.message "$(
+    jq -cn --arg user "$GUI_MXID" \
+        '{msgtype: "m.text", body: "are you there?", "m.mentions": {user_ids: [$user]}}'
+)" >/dev/null || die "sending a mention"
+if wait_signal "$SEQ" '."count-visible" and .count > 0' 60 >/dev/null; then
+    result PASS unread-count "the dock is told about an unread mention"
+else
+    result FAIL unread-count "no signal with a count; see launcher-entry.jsonl and app.log"
+    summary
+    exit 1
+fi
+
+# --- a. ring, then decline ---------------------------------------------------
+# The room is not open, and no call is joined.
+LIFETIME=60000
+SEQ=$(last_signal)
+START=$(date +%s%3N)
+RING=$(send_ring "$START" "$LIFETIME") || die "sending the ring to decline"
+if ON=$(wait_signal "$SEQ" '.urgent' 30); then
+    result PASS ring-urgent "urgent $(($(jq .time <<<"$ON") - START)) ms after the ring"
+    # The type ruma gives `SyncRtcDeclineEvent` (MSC4310).
+    send_event "$GUI_TOKEN" "$RING_ROOM" org.matrix.msc4310.rtc.decline "$(
+        jq -cn --arg ring "$RING" \
+            '{"m.relates_to": {rel_type: "m.reference", event_id: $ring}}'
+    )" >/dev/null || die "declining the ring"
+    if OFF=$(wait_signal "$(jq .seq <<<"$ON")" '.urgent | not' 60) &&
+        [ "$(jq .time <<<"$OFF")" -lt $((START + LIFETIME)) ]; then
+        result PASS decline-clears-urgent \
+            "not urgent $(($(jq .time <<<"$OFF") - START)) ms after a ring of $LIFETIME ms"
+    else
+        result FAIL decline-clears-urgent \
+            "still urgent when the ring timed out; see launcher-entry.jsonl"
+    fi
+else
+    result FAIL ring-urgent "never urgent; see launcher-entry.jsonl and app.log"
+fi
+
+# --- b. ring, then timeout ---------------------------------------------------
+LIFETIME=10000
+SEQ=$(last_signal)
+START=$(date +%s%3N)
+send_ring "$START" "$LIFETIME" >/dev/null || die "sending the ring to miss"
+if ON=$(wait_signal "$SEQ" '.urgent' 30); then
+    result PASS short-ring-urgent "urgent $(($(jq .time <<<"$ON") - START)) ms after the ring"
+    if OFF=$(wait_signal "$(jq .seq <<<"$ON")" '.urgent | not' 30) &&
+        [ "$(jq .time <<<"$OFF")" -ge $((START + LIFETIME)) ]; then
+        result PASS timeout-clears-urgent \
+            "not urgent $(($(jq .time <<<"$OFF") - START)) ms after a ring of $LIFETIME ms"
+    else
+        result FAIL timeout-clears-urgent \
+            "still urgent long after the ring, or not until its end: ${OFF:-no signal}"
+    fi
+else
+    result FAIL short-ring-urgent "never urgent; see launcher-entry.jsonl and app.log"
+fi
+
+# --- c, d. uploads -----------------------------------------------------------
+# The sandbox has no access to the host's files, except for the app's own
+# directory. Below nginx's default limit of 1 MiB, and for some seconds at the
+# rate of the proxy.
+UPLOAD_DIR=$HOME/.var/app/$APP_ID/data
+make_file() { # file_name
+    head -c 800000 /dev/urandom >"$UPLOAD_DIR/$1" || die "writing $1"
+    flatpak --user run --command=test "$APP_ID" -r "$UPLOAD_DIR/$1" ||
+        die "$1 cannot be read from the sandbox"
+}
+
+# Send a file to the upload room, as another suite app and then the user do.
+share_file() { # file_name
+    flatpak --user run --command=gapplication "$APP_ID" action "$APP_ID" \
+        share-file "('$UPLOAD_DIR/$1', '$UPLOAD_ROOM')" >"$LOG_DIR/share-$1.log" 2>&1 &&
+        python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 send-attachment \
+            >>"$LOG_DIR/share-$1.log" 2>&1
+}
+
+# Send a file, and wait for its progress to show and then to go away.
+check_progress() { # case_name file_name
+    local seq on off
+    make_file "$2"
+    seq=$(last_signal)
+    if ! share_file "$2"; then
+        cat "$LOG_DIR/share-$2.log"
+        result FAIL "$1-progress-shows" "the file was not sent; see share-$2.log"
+        return 1
+    fi
+    if ! on=$(wait_signal "$seq" '."progress-visible"' 30); then
+        result FAIL "$1-progress-shows" "progress never visible; see launcher-entry.jsonl"
+        return 1
+    fi
+    result PASS "$1-progress-shows" "visible, at $(jq .progress <<<"$on")"
+    if ! off=$(wait_signal "$(jq .seq <<<"$on")" '."progress-visible" | not' 90); then
+        result FAIL "$1-progress-clears" "still visible; see launcher-entry.jsonl"
+        return 1
+    fi
+    result PASS "$1-progress-clears" \
+        "gone after $(($(jq .time <<<"$off") - $(jq .time <<<"$on"))) ms"
+}
+
+if check_progress upload dock-upload.bin; then
+    # The progress goes away once the homeserver has the message.
+    if [ "$(count_file_events dock-upload.bin)" = 1 ]; then
+        result PASS upload-sent "the file was in the room when its progress went away"
+    else
+        result FAIL upload-sent "the progress went away with no file in the room"
+    fi
+fi
+
+touch "$DROP_FILE"
+if check_progress failed-upload dock-failure.bin; then
+    # Otherwise it is not a failure that made the progress go away.
+    if [ "$(count_file_events dock-failure.bin)" = 0 ] &&
+        [ "$(count_log "$PROXY_LOG" '^upload dropped')" -gt 0 ]; then
+        result PASS upload-failed "the connection was cut and the file is not in the room"
+    else
+        result FAIL upload-failed "the upload did not fail; see upload-proxy.log"
+    fi
+fi
+
+FATAL=$(fatal_log_lines "$APP_LOG")
+if [ -z "$FATAL" ]; then
+    result PASS app-log-clean "no panic, CRITICAL or app ERROR in the app log"
+else
+    result FAIL app-log-clean "$(head -3 <<<"$FATAL" | tr '\n' ' ')"
+fi
+
+summary
