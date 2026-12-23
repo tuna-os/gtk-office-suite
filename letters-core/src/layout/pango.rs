@@ -2159,6 +2159,40 @@ mod tests {
         }
     }
 
+    /// A proportionally spaced line is its text's height times a whole
+    /// percent, cut (not rounded) to a whole twip, as Writer spaces it: 11pt
+    /// Arial (253 twips) at `w:line="276"` stands 290 twips, not 290.95.
+    /// Kept, the part of a twip each line added put the last lines of the
+    /// tribunal questionnaire's pages a pixel or more low (#1616). Pitches
+    /// measured in LibreOffice 24.2 over 20 lines each.
+    #[test]
+    fn a_proportional_lines_height_is_cut_to_a_whole_twip() {
+        let pitch = |family: &str, size_hp: u16, line: u16| {
+            let mut d = doc(2, "Spaced");
+            for p in &mut d.paragraphs {
+                p.style.line_spacing = f32::from(line) / 240.0;
+                p.runs[0].style.font_family = Some(family.into());
+                p.runs[0].style.font_size_hp = Some(size_hp);
+            }
+            let t = layout(&d, &LayoutOptions::default(), &mut PangoShaper::new());
+            let tops: Vec<f64> = t.pages[0].lines().map(|l| match l { Item::Line { top_pt, .. } => *top_pt, _ => 0.0 }).collect();
+            (tops[1] - tops[0]) * 20.0
+        };
+        // (font, size in half-points, `w:line`, twips from line to line)
+        let measured = [
+            ("Liberation Sans", 22, 240, 253.0), ("Liberation Sans", 22, 259, 273.0), ("Liberation Sans", 22, 276, 290.0),
+            ("Liberation Sans", 22, 360, 379.0), ("Liberation Sans", 22, 480, 506.0), ("Liberation Sans", 24, 259, 298.0),
+            ("Liberation Sans", 24, 276, 317.0), ("Liberation Sans", 28, 276, 370.0), ("Carlito", 22, 276, 309.0),
+            ("Carlito", 22, 360, 403.0), ("Liberation Serif", 26, 276, 343.0),
+            // Below single spacing too.
+            ("Liberation Sans", 22, 216, 227.0), ("Liberation Sans", 24, 192, 220.0),
+        ];
+        for (family, size, line, twips) in measured {
+            let got = pitch(family, size, line);
+            assert!((got - twips).abs() < 1e-6, "{family} {size} half-points at {line}/240: {got}, Writer {twips}");
+        }
+    }
+
     #[test]
     fn pango_lines_have_real_metrics_and_partition_the_text() {
         let opts = LayoutOptions::default();

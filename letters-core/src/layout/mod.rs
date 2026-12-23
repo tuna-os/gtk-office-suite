@@ -795,11 +795,20 @@ fn spacing(p: &Paragraph) -> f64 {
     if s.is_finite() && s > 0.0 { s } else { 1.0 }
 }
 
+/// What proportional spacing adds to a line whose text is `text_pt` tall
+/// (below zero for a multiple under 1.0). Writer works in whole numbers:
+/// the multiple as a whole percent, of the text's height in twips (1/20pt),
+/// cut to a whole twip.
+fn proportional_extra(text_pt: f64, multiple: f64) -> f64 {
+    let percent = (multiple * 100.0).round().max(1.0);
+    ((text_pt * 20.0).round() * (percent - 100.0) / 100.0).floor() / 20.0
+}
+
 /// How tall one line of `natural` points stands in paragraph `p`: the
 /// proportional multiple, unless the paragraph fixes its height
 /// (`ParaStyle::line_height`: OOXML exact/atLeast).
 fn line_height(p: &Paragraph, lb: &LineBox) -> f64 {
-    let multiple = lb.natural_height() + lb.text_height() * (spacing(p) - 1.0);
+    let multiple = lb.natural_height() + proportional_extra(lb.text_height(), spacing(p));
     match p.style.line_height {
         Some(crate::model::LineHeight::Exact(pt)) if pt.is_finite() && pt > 0.0 => pt,
         Some(crate::model::LineHeight::Minimum(pt)) if pt.is_finite() && pt > 0.0 => multiple.max(pt),
