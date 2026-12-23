@@ -62,6 +62,9 @@ def publish(a, repo):
         board = f.read()
     with open(a.scores) as f:
         scores = json.load(f)
+    if not scores:
+        print("no pixel scores in this run; keeping the last published board", file=sys.stderr)
+        return
     text = body(board, scores, a.key, a.run_url)
     found = find(a.key, repo)
     if found:
