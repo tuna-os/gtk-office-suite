@@ -92,7 +92,8 @@ def action_names(node):
         action = node.get_action_iface()
         if action is None:
             return []
-        return [action.get_name(i) for i in range(action.get_n_actions())]
+        # The iface is the node itself: its get_name() is the Accessible's own method.
+        return [action.get_action_name(i) for i in range(action.get_n_actions())]
     except GLib.Error:
         return []
 
@@ -239,11 +240,11 @@ def step_login(driver, args):
     # A homeserver URL (rather than a server name) is only accepted with
     # auto-discovery off: Advanced… -> Auto-Discovery.
     driver.press(driver.wait_for("advanced", named("Advanced…", roles=BUTTON), 30), "Advanced…")
-    # Both the row and the switch inside it carry the name; only one of them
-    # is actionable.
+    # The row and the switch inside it can both carry the name, and the row can
+    # list actions too. Only the GtkSwitch has the "toggle" action.
     switch = driver.wait_for(
         "auto-discovery",
-        lambda node: named("Auto-Discovery")(node) and bool(action_names(node)),
+        lambda node: named("Auto-Discovery")(node) and "toggle" in action_names(node),
         10,
     )
     if is_checked(switch):
