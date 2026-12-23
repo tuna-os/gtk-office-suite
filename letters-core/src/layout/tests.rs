@@ -481,8 +481,7 @@ fn a_table_takes_the_files_column_widths() {
     assert!(got.iter().all(|(_, w)| (w - box_w / 2.0).abs() < 1e-9), "three widths for two columns: equal columns, {got:?}");
 }
 
-/// A Word file's column edges are rounded as Writer rounds them on import,
-/// to 1/10000 of the table's width and then down to a whole twip (#1616);
+/// A Word file's column edges are cut as Writer cuts them on import (#1616);
 /// other tables, and widths that are not used as the file has them, are not.
 #[test]
 fn a_word_tables_column_edges_are_rounded_as_writer_does() {
@@ -501,10 +500,6 @@ fn a_word_tables_column_edges_are_rounded_as_writer_does() {
     d.table_edges_rounded = true;
     assert!(near(&twips(&d), &[4219.0, 4817.0]), "rounded with it: {:?}", twips(&d));
 
-    assert_eq!(rounded_edges(&[4220, 4816]), Some(vec![4219, 4817]));
-    assert_eq!(rounded_edges(&[0, 0]), None, "no width to share");
-    assert_eq!(rounded_edges(&[1, 100_000]), None, "a column is never rounded away");
-
     // A share of the text, widths scaled to the page, and equal columns.
     let same_either_way = |d: &mut Document, what: &str| {
         d.table_edges_rounded = false;
@@ -519,6 +514,42 @@ fn a_word_tables_column_edges_are_rounded_as_writer_does() {
     same_either_way(&mut d, "scaled");
     d.table_columns.clear();
     same_either_way(&mut d, "equal columns");
+}
+
+/// The widths LibreOffice 24.2 and 26.2 lay the same grids out in.
+/// `soffice_oracle.rs::docx_column_edges_are_writers` asks Writer itself.
+#[test]
+fn rounded_edges_are_writers_over_many_grids() {
+    let same: [&[u64]; 7] = [
+        // Equal and nearly equal columns, which Writer leaves alone.
+        &[3009, 3009, 3009],
+        &[3005, 3005, 3005],
+        &[4508, 4509],
+        &[2254, 2254, 2254, 2255],
+        &[2254, 2254, 2260, 2249],
+        &[1803, 1803, 1803, 1803, 1804],
+        &[9036],
+    ];
+    for grid in same {
+        for kind in [TableWidth::Auto, TableWidth::Stated] {
+            assert_eq!(rounded_edges(grid, kind).as_deref(), Some(grid), "{kind:?}");
+        }
+    }
+    let cut: [(&[u64], &[u64]); 2] = [
+        (&[4220, 4816], &[4219, 4817]),
+        (&[2254, 2254, 2255, 2254], &[2254, 2254, 2254, 2255]),
+    ];
+    for (grid, writer) in cut {
+        for kind in [TableWidth::Auto, TableWidth::Stated] {
+            assert_eq!(rounded_edges(grid, kind).as_deref(), Some(writer), "{grid:?} {kind:?}");
+        }
+    }
+    // 8716 twips are 15374.06 in 1/100 mm: rounded up, a twip more.
+    assert_eq!(rounded_edges(&[2900, 3116, 2700], TableWidth::Stated), Some(vec![2899, 3116, 2701]));
+    assert_eq!(rounded_edges(&[2900, 3116, 2700], TableWidth::Auto), Some(vec![2900, 3116, 2701]));
+    assert_eq!(rounded_edges(&[], TableWidth::Auto), None);
+    assert_eq!(rounded_edges(&[0, 0], TableWidth::Auto), None, "no width to share");
+    assert_eq!(rounded_edges(&[1, 100_000], TableWidth::Stated), None, "a column is never rounded away");
 }
 
 /// A row with a height from the file is at least that tall (Word's

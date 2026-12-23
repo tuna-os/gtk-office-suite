@@ -1,1 +1,1 @@
-- Letters: the columns of a table in a Word file are rounded to the same width as LibreOffice's, so a line that only just fits its cell breaks at the same word. The file's own widths are kept on save. (#1616)
+- Letters: the columns of a table in a Word file are drawn as wide as LibreOffice makes them on import, to the twip, when they fit the page and add up to the table's width; a row with merged cells can still be a twip off. Saving to .docx keeps the file's column widths, where some lost a twip on each save. (#1616)
