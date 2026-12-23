@@ -68,6 +68,8 @@ jobs:
   # oracle into a failure so this check can never silently skip.
   oracle:
     runs-on: ubuntu-24.04
+    # 1.5x p95 41.0 min over 30 runs (30 days) (#3199).
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -144,6 +146,8 @@ jobs:
     # filter above is for.
     if: github.event_name != 'pull_request' && !inputs.oracle-only
     runs-on: ubuntu-24.04
+    # no completed run in 30 days: provisional (#3199).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:

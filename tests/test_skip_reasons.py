@@ -384,14 +384,101 @@ class TheScriptRunsAsACommand(unittest.TestCase):
         # The test run already failed the job; this report's own verdict is about skips.
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.splitlines()[-1],
-                         "FAILED TEST: letters-core::budgets save - panicked at x.rs:1:2: p95 9s over 3s")
+                         "FAILED TESTS (1): letters-core::budgets::save: panicked at x.rs:1:2: p95 9s over 3s")
 
     def test_a_report_with_no_failed_test_says_so(self):
         """So a red run points at another command, not at a lost test name."""
         proc = self.run_with_junit(
             '<testsuites><testsuite name="a"><testcase classname="a" name="b"/></testsuite></testsuites>')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertRegex(proc.stdout.splitlines()[-1], r"^no failed test among the 1 in .*junit\.xml$")
+        self.assertRegex(proc.stdout.splitlines()[-1], r"^JUnit report: no failed tests; if this check is red, another step failed$")
+
+
+class TheLastLineNamesWhatFailed(unittest.TestCase):
+    """A failed check shows only the end of its log, so the cause goes there.
+
+    The line reports; it never decides. Every case here has an explained
+    ignore, so the exit status is 0 whatever the JUnit report says.
+    """
+
+    def run_script(self, junit=None, attribute='#[ignore = "needs a display"]'):
+        """Run the collector with stderr folded into stdout, as a CI log has it."""
+        with Fixture(f"#[test]\n{attribute}\nfn widget_opens() {{}}\n") as fixture:
+            spec = os.path.join(fixture.dir.name, "list.json")
+            with open(spec, "w", encoding="utf-8") as handle:
+                json.dump(fixture.listing([("widget_opens", True)]), handle)
+            out = os.path.join(fixture.dir.name, "skips.json")
+            command = [sys.executable,
+                       os.path.join(REPO_ROOT, "conformance", "collect_skip_reasons.py"),
+                       "--nextest-list", spec, "--root", fixture.dir.name, "--out", out]
+            if junit is not None:
+                path = os.path.join(fixture.dir.name, "junit.xml")
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(junit)
+                command += ["--junit", path]
+            proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, timeout=120)
+            with open(out, encoding="utf-8") as handle:
+                report = json.load(handle)
+        return proc.returncode, proc.stdout.splitlines(), report
+
+    @staticmethod
+    def junit(*cases):
+        return ('<testsuites><testsuite name="demo::cases">' + "".join(cases)
+                + "</testsuite></testsuites>")
+
+    def test_failures_and_errors_are_named_with_their_messages(self):
+        code, lines, report = self.run_script(self.junit(
+            '<testcase name="adds_up"><failure message="panicked at src/lib.rs:7:5:&#10;'
+            'assertion failed: left == right"/></testcase>',
+            '<testcase name="never_started"><error type="exec">could not\n  start</error>'
+            "</testcase>",
+            '<testcase name="passes"/>',
+            '<testcase name="sits_out"><skipped message="no network"/></testcase>',
+        ))
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(
+            lines[-1],
+            "FAILED TESTS (2): demo::cases::adds_up: panicked at src/lib.rs:7:5: "
+            "assertion failed: left == right | demo::cases::never_started: could not start")
+        self.assertEqual([row["id"] for row in report["skips"]],
+                         ["demo::cases::widget_opens", "demo::cases::sits_out"])
+
+    def test_a_retried_test_that_passed_is_not_a_failure(self):
+        code, lines, _ = self.run_script(self.junit(
+            '<testcase name="passes"/>',
+            '<testcase name="flaky"><flakyFailure message="once"/>'
+            '<rerunFailure message="twice"/></testcase>',
+        ))
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(
+            lines[-1], "JUnit report: no failed tests; if this check is red, another step failed")
+
+    def test_no_junit_report_says_the_tests_did_not_finish(self):
+        code, lines, _ = self.run_script()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(
+            lines[-1],
+            "No JUnit report: the run stopped before the tests finished (clippy, build or display)")
+
+    def test_the_line_stays_short_when_much_failed(self):
+        code, lines, _ = self.run_script(self.junit(*(
+            f'<testcase name="case_{n:02}"><failure message="{"x" * 400}"/></testcase>'
+            for n in range(12))))
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(lines[-1].startswith("FAILED TESTS (12): demo::cases::case_00: xxx"))
+        self.assertTrue(lines[-1].endswith(" | ... and 2 more"), lines[-1])
+        self.assertIn("demo::cases::case_09", lines[-1])
+        self.assertNotIn("demo::cases::case_10", lines[-1])
+        self.assertIn("x" * 300, lines[-1])
+        self.assertNotIn("x" * 301, lines[-1])
+
+    def test_it_follows_the_unexplained_skips_and_leaves_their_exit_status(self):
+        code, lines, _ = self.run_script(self.junit(
+            '<testcase name="adds_up"><failure/></testcase>'), attribute="#[ignore]")
+        self.assertEqual(code, 1, lines)
+        self.assertTrue(any("ignored with no reason" in line for line in lines[:-1]), lines)
+        self.assertEqual(lines[-1], "FAILED TESTS (1): demo::cases::adds_up: (no message)")
 
 
 if __name__ == "__main__":

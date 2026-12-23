@@ -51,6 +51,8 @@ jobs:
        contains(github.event.pull_request.labels.*.name, 'verify-video') &&
        (github.event.action != 'labeled' || github.event.label.name == 'verify-video'))
     runs-on: ubuntu-24.04
+    # no completed run in 30 days: provisional; a cache miss rebuilds the image (#3199).
+    timeout-minutes: 60
     # Read only. This job used to build the image from the pull request's
     # own Containerfile and push it to the shared `:main` tag when that tag
     # was missing, so a pull request could replace the environment every
@@ -83,6 +85,8 @@ jobs:
   record:
     needs: image
     runs-on: ubuntu-24.04
+    # no completed run in 30 days: provisional (#3199).
+    timeout-minutes: 60
     container:
       image: ${{ needs.image.outputs.ref }}  # zizmor: ignore[unpinned-images] the image job resolves this to the gui-test:main image that gui-container.yml publishes from main; pinning would change which image runs
       # GTK and Xvfb share memory through /dev/shm; the container default
@@ -157,6 +161,8 @@ jobs:
     # newer run that failed would have left the lie standing.
     if: always() && (needs.record.result == 'success' || needs.record.result == 'failure')
     runs-on: ubuntu-24.04
+    # no completed run in 30 days: provisional (#3199).
+    timeout-minutes: 60
     permissions:
       contents: write        # push clips to the ci-evidence branch
       pull-requests: write   # write the evidence block into the PR body

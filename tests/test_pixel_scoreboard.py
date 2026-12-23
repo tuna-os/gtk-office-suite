@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw
 LAB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "render-lab")
 sys.path.insert(0, LAB)
 
+import craft_render  # noqa: E402
 import pixel_board  # noqa: E402
 import pixel_diff  # noqa: E402
 
@@ -139,6 +140,55 @@ class Board(unittest.TestCase):
         find.assert_called_once()
         self.assertEqual(find.call_args[0][0], "fixtures")
         self.assertEqual(gh.call_args[0][:3], ("issue", "edit", "7"))
+
+
+class CraftReference(unittest.TestCase):
+    """The Craft engines as a second reference beside LibreOffice."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_only_office_open_xml_has_a_craft_engine(self):
+        self.assertEqual(craft_render.engine_for("a/report.DOCX"), "wordcraft-cli")
+        self.assertEqual(craft_render.engine_for("budget.xlsm"), "gridcraft-cli")
+        self.assertEqual(craft_render.engine_for("deck.pptx"), "deckcraft-cli")
+        # GridCraft imports an .ods as data alone; the others do not open ODF.
+        for name in ("sheet.ods", "letter.odt", "slides.odp", "data.csv", "old.doc"):
+            self.assertIsNone(craft_render.engine_for(name))
+
+    def test_a_missing_engine_skips_its_documents_without_failing(self):
+        fixtures = os.path.join(self.out, "fixtures")
+        os.makedirs(fixtures)
+        with open(os.path.join(fixtures, "manifest.json"), "w") as f:
+            json.dump([{"app": "letters", "feature": "memo", "file": "memo.docx"},
+                       {"app": "tables", "feature": "plan", "file": "plan.ods"}], f)
+        empty = os.path.join(self.out, "no-engines")
+        os.makedirs(empty)
+        old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = empty
+        try:
+            rc = craft_render.main([fixtures, os.path.join(self.out, "out"), "--craft-bin", empty])
+        finally:
+            os.environ["PATH"] = old_path
+        self.assertEqual(rc, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.out, "out", "letters", "memo")))
+
+    def test_pixel_diff_scores_ours_and_libreoffice_against_craft(self):
+        d = os.path.join(self.out, "decks", "talk")
+        os.makedirs(d)
+        page(os.path.join(d, "lo-1.png"), 12)
+        page(os.path.join(d, "A-1.png"), 0)
+        page(os.path.join(d, "craft-1.png"), 0)
+        ours = pixel_diff.measure(self.out, "decks", "A", 64, False, ref="craft")
+        self.assertEqual(ours["decks/talk"]["score"], 0.0)
+        lo = pixel_diff.measure(self.out, "decks", "lo", 64, False, ref="craft")
+        self.assertGreater(lo["decks/talk"]["score"], 0.0)
+        pixel_diff.main([self.out, "--app", "decks", "--ref", "craft"])
+        self.assertTrue(os.path.exists(os.path.join(self.out, "pixel-scores-craft.json")))
 
 
 if __name__ == "__main__":
