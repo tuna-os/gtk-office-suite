@@ -360,6 +360,7 @@ pub fn edit_body(body: &mut crate::engine::TextBody, edit: &FormatEdit) -> bool 
         FormatEdit::Insets(pt) => {
             let u = pt.max(0.0) * UNITS_PER_PT;
             body.insets = Some(Insets { left: u, top: u, right: u, bottom: u });
+            body.unstated_insets = Default::default();
         }
         _ => {}
     }
@@ -596,6 +597,10 @@ mod tests {
         apply_edit(&mut o, &FormatEdit::Insets(9.0));
         let f = ObjectFormat::of(&o);
         assert!((f.space_before.unwrap() - 12.0).abs() < 1e-9 && (f.inset.unwrap() - 9.0).abs() < 1e-9, "{f:?}");
+        // Insets the user sets are stated, whatever the file left out.
+        let mut read = crate::engine::TextBody { unstated_insets: crate::engine::text_body::UnstatedInsets { left: true, right: true }, ..Default::default() };
+        edit_body(&mut read, &FormatEdit::Insets(9.0));
+        assert_eq!((read.unstated_insets.left, read.unstated_insets.right), (false, false));
         assert_eq!(FormatEdit::Underline(true).scope(), EditScope::Characters);
         assert_eq!(FormatEdit::Indent(true).scope(), EditScope::Paragraphs);
         assert_eq!(FormatEdit::Insets(1.0).scope(), EditScope::TextBox);

@@ -1134,6 +1134,45 @@ def decks(img):
         r.font.name = "Aptos"
     save(p, "overlong-word-break", "Each title breaks where LibreOffice breaks it, including inside a word that is wider than its box; no glyph is clipped or lost; every line is readable")
 
+    # Reduced from slide 3 of the real deck in #1395: the tail of a centred
+    # 14pt italic quote in a box 2655930 EMU wide. LibreOffice lays unstated
+    # side insets out at 90000 EMU and stated ones at 91440, which moves "be"
+    # to the next line: the box on the left states none, the one on the right
+    # states DrawingML's default.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for x, inset in ((1000000, None), (6000000, 91440)):
+        tf = s.shapes.add_textbox(Emu(x), Emu(1000000), Emu(2655930), Emu(1200000)).text_frame
+        fixed_box(tf)
+        tf.vertical_anchor = MSO_ANCHOR.TOP
+        if inset is not None:
+            # Written directly: python-pptx leaves out a margin that is
+            # DrawingML's default.
+            for side in ("lIns", "rIns"):
+                tf._txBody.bodyPr.set(side, str(inset))
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.CENTER
+        r = para.add_run()
+        r.text = "\u201cInformation is shared widely. Transparency also seems to be a priority\u201d**"
+        r.font.size, r.font.italic, r.font.name = Pt(14), True, "Arial"
+    save(p, "unstated-insets-wrap", "The left quote's second line ends after 'be' and the right one's after 'to', as in LibreOffice; every line is readable")
+
+    # Reduced from slide 3 of the real deck in #1395, whose centred headings
+    # end in a space: LibreOffice counts the spaces that end a paragraph when
+    # it centres or right-aligns its last line, as many as fit there.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for x, align in ((60, PP_ALIGN.CENTER), (500, PP_ALIGN.RIGHT)):
+        for n, text in enumerate(("employees think", "employees think ", "employees think  ", "What did employees think of the event, and how satisfied were they? ")):
+            tf = s.shapes.add_textbox(Pt(x), Pt(60 + 90 * n), Pt(300), Pt(70)).text_frame
+            fixed_box(tf)
+            para = tf.paragraphs[0]
+            para.alignment = align
+            r = para.add_run()
+            r.text = text
+            r.font.size, r.font.name = Pt(18), "Arial"
+    save(p, "trailing-space-align", "Each space that ends a line moves it left as in LibreOffice: half a space where centred, a whole one where right-aligned; only the last line of the wrapped texts moves")
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(5), Inches(2.5), Inches(3), Inches(2))

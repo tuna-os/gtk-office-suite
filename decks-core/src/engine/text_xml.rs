@@ -396,6 +396,7 @@ pub(crate) struct SpText {
     pub runs: Vec<RunProps>,
     pub anchor: Anchor,
     pub insets: Option<Insets>,
+    pub unstated_insets: super::text_body::UnstatedInsets,
     pub columns: Option<super::text_body::Columns>,
     pub autofit: Option<Autofit>,
     pub no_wrap: bool,
@@ -409,6 +410,7 @@ impl SpText {
             paras: line_paras.iter().map(|&p| self.paras.get(p).cloned().unwrap_or_default()).collect(),
             anchor: self.anchor,
             insets: self.insets,
+            unstated_insets: self.unstated_insets,
             columns: self.columns,
             autofit: self.autofit,
             placeholder: None,
@@ -513,6 +515,7 @@ fn resolve_sp_text(sp: &Node, theme: &Theme, inh: &Inherited, scale: SlideScale)
             let ins = Insets { left: emu(i(0)), top: i(1) * scale.y, right: emu(i(2)), bottom: i(3) * scale.y };
             (!ins.is_drawingml()).then_some(ins)
         },
+        unstated_insets: super::text_body::UnstatedInsets { left: body.ins[0].is_none(), right: body.ins[2].is_none() },
         columns: body.num_col.filter(|n| *n > 1).map(|count| super::text_body::Columns { count, gap: emu(body.spc_col.unwrap_or(0.0)) }),
         no_wrap: body.no_wrap.unwrap_or(false),
         ..SpText::default()
@@ -659,7 +662,9 @@ pub(crate) fn chart_user_texts(drawing_xml: &str, theme: &Theme, scale: SlideSca
             continue;
         }
         let lines: Vec<usize> = (0..paras.len()).collect();
-        out.push(ChartUserText { frame: (x0, y0, x1, y1), text, runs, body: resolved.body_for(&lines) });
+        // Impress's unstated insets are measured on slide shapes only.
+        let body = TextBody { unstated_insets: Default::default(), ..resolved.body_for(&lines) };
+        out.push(ChartUserText { frame: (x0, y0, x1, y1), text, runs, body });
     }
     out
 }
@@ -900,6 +905,27 @@ mod tests {
         // The reader drops the leading empty paragraph: lines are paras 1, 2.
         let body = got[0].body_for(&[1, 2]);
         assert_eq!(body.paras.iter().map(|p| p.level).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    /// A side inset is unstated only where neither the box nor what it
+    /// inherits states it (#1395), and the mark reaches the box's body.
+    #[test]
+    fn unstated_side_insets_are_marked_after_inheritance() {
+        let sides = |body_pr: &str, inherited: &str| {
+            let text = "<a:p><a:r><a:t>a</a:t></a:r></a:p>";
+            let own = sp(r#"<p:ph idx="2"/>"#, text).replacen("<a:bodyPr/>", body_pr, 1);
+            assert!(own.contains(body_pr), "the box's bodyPr: {own}");
+            let theme = Theme::default();
+            let layout = format!(
+                r#"<p:sldLayout><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph idx="2"/></p:nvPr></p:nvSpPr><p:txBody>{inherited}<a:p/></p:txBody></p:sp></p:spTree></p:cSld></p:sldLayout>"#
+            );
+            let inh = Inherited::read(&layout, "<p:sldMaster/>", &theme);
+            let got = sp_texts(&slide(&own), &theme, &inh, SlideScale::default())[0].body_for(&[0]);
+            (got.unstated_insets.left, got.unstated_insets.right)
+        };
+        assert_eq!(sides("<a:bodyPr/>", "<a:bodyPr/>"), (true, true));
+        assert_eq!(sides(r#"<a:bodyPr lIns="91440"/>"#, "<a:bodyPr/>"), (false, true));
+        assert_eq!(sides("<a:bodyPr/>", r#"<a:bodyPr rIns="91440"/>"#), (true, false));
     }
 
     #[test]

@@ -664,22 +664,34 @@ fn base_size(layout: &pango::Layout) -> Option<f64> {
     (size > 0.0).then(|| if desc.is_size_absolute() { size } else { size * 96.0 / 72.0 })
 }
 
-/// Spaces that end a paragraph take no room: PowerPoint and Impress let
-/// them hang past the box's edge, so they neither wrap the last word nor
-/// shift a centred line. Pango counts them, and "Phase One & Two
+/// Spaces that end a paragraph never wrap its last word: PowerPoint and
+/// Impress let them hang past the box's edge. Those that fit on the last
+/// line do take room there, and shift it where it is centred or
+/// right-aligned; `text_render::seat_trailing_spaces` gives it back to them
+/// once the lines are broken. Pango counts them all, and "Phase One & Two
 /// Transactions" followed by two spaces wrapped its last word in a box it
 /// fits (aiva-progress-dashboard, slide 2). Given zero width, not removed,
 /// so the text and its indices are unchanged; a paragraph of nothing but
 /// spaces keeps them, as they hold its line open.
 fn hang_trailing_spaces(attrs: &pango::AttrList, text: &str) {
-    let kept = text.trim_end_matches([' ', '\t', '\u{a0}']).len();
-    if kept == 0 || kept == text.len() {
-        return;
+    if let Some(kept) = trailing_spaces(text) {
+        hang_from(attrs, kept, text.len());
     }
+}
+
+/// Where the spaces that end `text` start; None where it ends in none, or
+/// is nothing else.
+pub(crate) fn trailing_spaces(text: &str) -> Option<usize> {
+    let kept = text.trim_end_matches([' ', '\t', '\u{a0}']).len();
+    (kept > 0 && kept < text.len()).then_some(kept)
+}
+
+/// Give the bytes `kept..end` of a layout's text zero width.
+pub(crate) fn hang_from(attrs: &pango::AttrList, kept: usize, end: usize) {
     let none = pango::Rectangle::new(0, 0, 0, 0);
     let mut a: pango::Attribute = pango::AttrShape::new(&none, &none).into();
     a.set_start_index(kept as u32);
-    a.set_end_index(text.len() as u32);
+    a.set_end_index(end as u32);
     attrs.insert(a);
 }
 
@@ -2611,8 +2623,8 @@ mod font_tests {
         assert!(desc.is_size_absolute());
     }
 
-    /// Spaces that end a paragraph hang past the edge, as in PowerPoint
-    /// and Impress: a title exactly as wide as its box with two spaces
+    /// Spaces that end a paragraph never wrap its last word, as in
+    /// PowerPoint and Impress: a title exactly as wide as its box with two spaces
     /// after it stays on one line, and the text keeps its spaces. Spaces
     /// inside a paragraph still take room.
     #[test]

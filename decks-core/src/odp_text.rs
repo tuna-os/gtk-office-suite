@@ -543,6 +543,7 @@ mod tests {
             placeholder: None,
             placeholder_key: None,
             text_factor: Default::default(),
+            unstated_insets: Default::default(),
             frame: None,
             columns: None,
             no_wrap: false,

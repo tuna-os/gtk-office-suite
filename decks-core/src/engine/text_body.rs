@@ -461,6 +461,40 @@ impl std::fmt::Debug for FileTextFactor {
     }
 }
 
+/// Which of a box's side insets its file states nowhere, on the box or in
+/// what it inherits. Impress lays an unstated side out at 90000 EMU (2.5 mm)
+/// and a stated `lIns="91440"` at 91440, though DrawingML's default is that
+/// same 91440: measured in LibreOffice 26.2 on text boxes, shapes and
+/// placeholders alike (#1395). Like [`FileTextFactor`] it records where the
+/// box came from, so it compares equal to any other, prints as `_` and is
+/// not saved; `TextBody::insets` keeps DrawingML's value.
+#[derive(Clone, Copy, Default)]
+pub struct UnstatedInsets {
+    pub left: bool,
+    pub right: bool,
+}
+
+impl UnstatedInsets {
+    /// What the left and right insets are drawn at, as shares of what
+    /// `TextBody::insets` holds.
+    pub fn drawn(self) -> (f64, f64) {
+        let share = |unstated: bool| if unstated { 90_000.0 / 91_440.0 } else { 1.0 };
+        (share(self.left), share(self.right))
+    }
+}
+
+impl PartialEq for UnstatedInsets {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for UnstatedInsets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
+}
+
 /// A text box's paragraph layout and placement.
 ///
 /// `paras` runs parallel to the box's paragraphs (its text split on
@@ -502,6 +536,10 @@ pub struct TextBody {
     /// [`FileTextFactor`]: it is where the box came from, not what it is.
     #[serde(skip)]
     pub text_factor: FileTextFactor,
+    /// The side insets the box's file leaves unstated, which Impress draws
+    /// a little narrower. See [`UnstatedInsets`].
+    #[serde(skip)]
+    pub unstated_insets: UnstatedInsets,
     /// `a:bodyPr wrap="none"`: lines end only at paragraph ends and line
     /// breaks, never at the box's width. A line longer than the box runs
     /// out of it on the side its alignment leaves open.

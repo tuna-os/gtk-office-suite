@@ -2224,6 +2224,25 @@ mod emu_rounding_tests {
         }
     }
 
+    /// Which insets a box's file left unstated is drawn, not saved: a box
+    /// that read them and one that did not are equal and write the same
+    /// `a:bodyPr` (#1395).
+    #[test]
+    fn unstated_insets_change_neither_the_box_nor_its_body_pr() {
+        use crate::engine::text_body::UnstatedInsets;
+        let xml = |body: &TextBody| {
+            let mut w = Writer::new(Vec::new());
+            write_body_pr(&mut w, body).expect("write");
+            String::from_utf8(w.into_inner()).unwrap()
+        };
+        for insets in [None, Some(Insets { top: 0.0, ..Insets::DRAWINGML })] {
+            let stated = TextBody { insets, ..Default::default() };
+            let unstated = TextBody { unstated_insets: UnstatedInsets { left: true, right: true }, ..stated.clone() };
+            assert_eq!(stated, unstated);
+            assert_eq!(xml(&stated), xml(&unstated));
+        }
+    }
+
     /// Saving repeatedly must not walk the geometry anywhere. With truncation
     /// the error is one-directional, so it accumulates; with rounding it does
     /// not.

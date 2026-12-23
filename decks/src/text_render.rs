@@ -7,7 +7,7 @@
 //! paragraph, because each paragraph has its own alignment, indent and
 //! marker, and the anchor needs the block's height before anything is drawn.
 
-use crate::canvas::set_styled_text;
+use crate::canvas::{hang_from, set_styled_text, trailing_spaces};
 use decks_core::engine::text_body::{markers, paragraph_lead_styles, paragraphs};
 use decks_core::engine::{fit_like_impress, Autofit, Insets, ParaAlign, Run, TextBody};
 use gtk4::{cairo, pango};
@@ -232,6 +232,8 @@ fn column_height(body: &TextBody, inner_h: f64) -> f64 {
 
 /// The box's insets in canvas pixels: its own, inside the text rectangle
 /// of the shape it is drawn on, as an oval's text wraps inside the oval.
+/// A side the file leaves unstated is drawn as Impress draws it
+/// (`UnstatedInsets`).
 fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64, f64, f64) {
     let (l, t, r, b) = match body.insets {
         Some(i) => (i.left * scale, i.top * scale, i.right * scale, i.bottom * scale),
@@ -240,6 +242,8 @@ fn insets(body: &TextBody, (bw, bh): (f64, f64), scale: f64) -> (f64, f64, f64, 
             (x, y, x, y)
         }
     };
+    let (drawn_l, drawn_r) = body.unstated_insets.drawn();
+    let (l, r) = (l * drawn_l, r * drawn_r);
     let (fl, ft, fr, fb) = body.frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.kind.text_inset(bw, bh));
     (l + fl, t + ft, r + fr, b + fb)
 }
@@ -670,6 +674,48 @@ fn unrounded_height(layout: &pango::Layout, first_h: f64, h: f64) -> f64 {
     })
 }
 
+/// Give the spaces that end `layout`'s paragraph, hung past its edge
+/// (`canvas::hang_trailing_spaces`), their room on its last line, as many as
+/// fit there whole: Impress counts those when it centres or right-aligns
+/// the line and lets the rest hang, so "employees think " stands half a
+/// space left of centre (#1395). In a box that does not wrap (`no_wrap`)
+/// they all have room. The line only takes room it had left, so no line
+/// breaks differently. Spaces with a tab among them stay hung.
+fn seat_trailing_spaces(layout: &pango::Layout, no_wrap: bool) {
+    let text = layout.text();
+    let Some(kept) = trailing_spaces(&text).filter(|k| !text[*k..].contains('\t')) else { return };
+    let (Some(attrs), Some(last)) = (layout.attributes().and_then(|a| a.copy()), layout.line_readonly(layout.line_count() - 1)) else { return };
+    let _ = attrs.filter(|a| a.type_() == pango::AttrType::Shape && a.start_index() == kept as u32);
+    let seated = if no_wrap {
+        text.len()
+    } else {
+        // The last line at its natural width, on a copy that does not wrap.
+        let natural = layout.copy();
+        natural.set_width(-1);
+        natural.set_attributes(Some(&attrs));
+        let Some(line) = natural.line_readonly(natural.line_count() - 1) else { return };
+        // The first line is indented by a positive indent, the lines after
+        // it by a negative one.
+        let indent = layout.indent();
+        let indented = (layout.line_count() == 1) == (indent > 0);
+        let room = layout.width() - if indented { indent.abs() } else { 0 };
+        let from = line.index_to_x(last.start_index(), false);
+        text[kept..]
+            .char_indices()
+            .map(|(i, c)| kept + i + c.len_utf8())
+            .take_while(|end| (line.index_to_x(*end as i32, false) - from).abs() <= room)
+            .last()
+            .unwrap_or(kept)
+    };
+    if seated == kept {
+        return;
+    }
+    if seated < text.len() {
+        hang_from(&attrs, seated, text.len());
+    }
+    layout.set_attributes(Some(&attrs));
+}
+
 /// Widen `layout` from the box's `width` to its longest line, for a box that
 /// does not wrap (`wrap="none"`): its lines end only where the text does.
 /// A line longer than the box runs out of it as Impress grows such a box,
@@ -795,6 +841,9 @@ fn place_inner(
         } else {
             let (runs, opened) = open_breaks(para);
             show(&layout, &runs, &opened, text_scale);
+        }
+        if matches!(st.align, ParaAlign::Center | ParaAlign::Right) {
+            seat_trailing_spaces(&layout, body.no_wrap);
         }
         let overhang = if body.no_wrap { unwrap(&layout, g.text_width, st.align) } else { 0.0 };
         let line_h = layout
@@ -2123,5 +2172,90 @@ mod tests {
             let placed = place(&ctx(), text, &rs, &body, (0.0, 0.0, emu_px(width), 400.0), 1.0, &desc());
             assert_eq!(lines_of(&placed[0]), want, "{text}");
         }
+    }
+
+    /// A box whose file states no side insets breaks its lines as Impress
+    /// does, at 90000 EMU a side; one that states DrawingML's own 91440
+    /// breaks at that. The tail of a quote on slide 3 of the #1395
+    /// dashboard, 14 pt italic in a box 2655930 EMU wide, measured both ways
+    /// in LibreOffice 26.2.
+    #[test]
+    fn unstated_side_insets_break_lines_where_libreoffice_does() {
+        use decks_core::engine::text_body::UnstatedInsets;
+        if !font_installed("Liberation Sans") {
+            eprintln!("skipping: Liberation Sans not installed");
+            return;
+        }
+        let text = "“Information is shared widely. Transparency also seems to be a priority”**";
+        let style = RunStyle { font_size_hp: Some(28), font_family: Some("Liberation Sans".into()), italic: true, ..Default::default() };
+        let rs = vec![Run { text: text.into(), style }];
+        let lines = |left: bool, right: bool, insets: Option<Insets>| {
+            let body = TextBody {
+                paras: vec![ParaStyle { align: ParaAlign::Center, ..Default::default() }],
+                insets,
+                unstated_insets: UnstatedInsets { left, right },
+                ..Default::default()
+            };
+            lines_of(&place(&ctx(), text, &rs, &body, (0.0, 0.0, 2_655_930.0 / 9525.0, 400.0), 1.0, &desc())[0])
+        };
+        let unstated = ["“Information is shared widely. ", "Transparency also seems to be ", "a priority”**"];
+        let stated = ["“Information is shared widely. ", "Transparency also seems to ", "be a priority”**"];
+        assert_eq!(lines(true, true, None), unstated);
+        assert_eq!(lines(true, true, Some(Insets { top: 0.0, ..Insets::DRAWINGML })), unstated, "whatever the other insets are");
+        assert_eq!(lines(false, false, None), stated);
+    }
+
+    /// Spaces that end a centred or right-aligned paragraph take room on its
+    /// last line, as many as fit there whole, and the rest hang: measured in
+    /// LibreOffice 26.2 on 18 pt Arial, whose space is 5 pt (#1395). They
+    /// never wrap the last word, and only the last line moves.
+    #[test]
+    fn spaces_that_end_a_paragraph_shift_its_last_line_as_in_libreoffice() {
+        if !font_installed("Liberation Sans") {
+            eprintln!("skipping: Liberation Sans not installed");
+            return;
+        }
+        // The left edge of each line's text, in points.
+        let starts = |text: &str, align: ParaAlign, width_pt: f64, no_wrap: bool| -> Vec<f64> {
+            let style = RunStyle { font_size_hp: Some(36), font_family: Some("Liberation Sans".into()), ..Default::default() };
+            let body = TextBody {
+                paras: vec![ParaStyle { align, ..Default::default() }],
+                insets: Some(Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }),
+                no_wrap,
+                ..Default::default()
+            };
+            let rs = vec![Run { text: text.into(), style }];
+            let p = place(&ctx(), text, &rs, &body, (0.0, 0.0, width_pt * 96.0 / 72.0, 400.0), 1.0, &desc()).remove(0);
+            let mut iter = p.layout.iter();
+            let mut out = Vec::new();
+            loop {
+                out.push((p.x + f64::from(iter.line_extents().1.x()) / f64::from(pango::SCALE)) * 72.0 / 96.0);
+                if !iter.next_line() {
+                    return out;
+                }
+            }
+        };
+        let words = "employees think";
+        let shift = |align: ParaAlign, width: f64, spaces: usize, no_wrap: bool| {
+            let bare = starts(words, align, width, no_wrap);
+            let padded = starts(&format!("{words}{}", " ".repeat(spaces)), align, width, no_wrap);
+            assert_eq!((bare.len(), padded.len()), (1, 1), "{spaces} spaces in {width} pt stay on the line");
+            bare[0] - padded[0]
+        };
+        let near = |got: f64, want: f64, what: &str| assert!((got - want).abs() < 0.1, "{what}: moved {got} pt, not {want}");
+        // "employees think" is 130.0 pt wide.
+        for (width, spaces, seated) in [(300.0, 1, 1.0), (300.0, 2, 2.0), (130.3, 2, 0.0), (134.9, 1, 0.0), (135.3, 3, 1.0), (140.5, 3, 2.0)] {
+            near(shift(ParaAlign::Center, width, spaces, false), 2.5 * seated, &format!("centred, {spaces} in {width}"));
+            near(shift(ParaAlign::Right, width, spaces, false), 5.0 * seated, &format!("right, {spaces} in {width}"));
+            near(shift(ParaAlign::Left, width, spaces, false), 0.0, "left");
+        }
+        // A box that does not wrap has room for them all.
+        near(shift(ParaAlign::Center, 100.0, 2, true), 5.0, "centred, unwrapped");
+        near(shift(ParaAlign::Right, 100.0, 2, true), 10.0, "right, unwrapped");
+        let long = format!("the quick brown fox jumps over the lazy dog and {words}");
+        let (bare, padded) = (starts(&long, ParaAlign::Center, 300.0, false), starts(&format!("{long} "), ParaAlign::Center, 300.0, false));
+        assert_eq!((bare.len(), padded.len()), (2, 2));
+        near(bare[0] - padded[0], 0.0, "the first of two lines");
+        near(bare[1] - padded[1], 2.5, "the last of two lines");
     }
 }
