@@ -319,6 +319,13 @@ pub struct HfLine {
     pub float_width_pt: Option<f64>,
     #[serde(default, skip_serializing_if = "is_left")]
     pub float_text_alignment: Alignment,
+    /// How far above the page's bottom edge the text of a line floating
+    /// from the bottom (`HfFloat::Bottom`) may start, in points, when its
+    /// box keeps its height: the height inside its top padding. Text too
+    /// tall for the box starts there and runs down past its foot, as
+    /// Writer sets it. None: the box grows up with its text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub float_reach_pt: Option<f64>,
     /// The table cell the line's text is in, when the file sets the
     /// header or footer as a table (a "FINANCE BILL" set right in a
     /// table's last column): the text is set in that cell's box, not

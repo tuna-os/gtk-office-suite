@@ -2892,11 +2892,15 @@ impl<'o> Flow<'o> {
                             };
                             // A story line wrapped onto several lines
                             // stacks them down from its top, or up from
-                            // its foot.
+                            // its foot, but no higher than a box that
+                            // keeps its height reaches.
                             let (before, all) = stacked[k];
                             let top = match f {
                                 HfFloat::Top(d) => d + before,
-                                HfFloat::Bottom(d) => height - d - all + before,
+                                HfFloat::Bottom(d) => {
+                                    let reach = story_line.as_ref().and_then(|l| l.float_reach_pt).filter(|r| r.is_finite() && *r > 0.0);
+                                    height - reach.map_or(d + all, |r| r.min(d + all)) + before
+                                }
                             };
                             (x, top)
                         }

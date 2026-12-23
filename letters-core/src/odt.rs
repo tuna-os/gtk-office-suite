@@ -1004,6 +1004,10 @@ fn toc_open() -> String {
     )
 }
 
+/// The parent of a header's or footer's text frame that keeps its height:
+/// Writer grows a frame whose style has none.
+const GRAPHICS_PARENT: &str = " style:parent-style-name=\"Graphics\"";
+
 /// The "Contents 1".."Contents 10" paragraph styles a table of contents'
 /// entries name: each level indented one step more, with a dotted right
 /// tab at the text column's edge for the page number.
@@ -1302,10 +1306,14 @@ fn styles_xml(doc: &Document) -> String {
                         Alignment::Right => "right",
                         _ => "left",
                     };
+                    // A style with a parent keeps the frame's height.
+                    let reach = line.float_reach_pt.filter(|r| v_pos == "bottom" && r.is_finite() && *r > 0.0);
+                    let parent = if reach.is_some() { GRAPHICS_PARENT } else { "" };
                     styles.push_str(&format!(
-                        "<style:style style:name=\"{name}Box\" style:family=\"graphic\"><style:graphic-properties style:vertical-pos=\"{v_pos}\" style:vertical-rel=\"page\" style:horizontal-pos=\"{h_pos}\" style:horizontal-rel=\"page\" fo:padding-top=\"{top:.2}pt\" fo:padding-bottom=\"{bottom:.2}pt\" fo:padding-left=\"0pt\" fo:padding-right=\"0pt\" fo:border=\"none\" draw:stroke=\"none\" draw:fill=\"none\" draw:textarea-vertical-align=\"{v_pos}\" style:wrap=\"run-through\" style:run-through=\"foreground\"/></style:style>"
+                        "<style:style style:name=\"{name}Box\" style:family=\"graphic\"{parent}><style:graphic-properties style:vertical-pos=\"{v_pos}\" style:vertical-rel=\"page\" style:horizontal-pos=\"{h_pos}\" style:horizontal-rel=\"page\" fo:padding-top=\"{top:.2}pt\" fo:padding-bottom=\"{bottom:.2}pt\" fo:padding-left=\"0pt\" fo:padding-right=\"0pt\" fo:border=\"none\" draw:stroke=\"none\" draw:fill=\"none\" draw:textarea-vertical-align=\"{v_pos}\" style:wrap=\"run-through\" style:run-through=\"foreground\"/></style:style>"
                     ));
                     let height = line.look.font_size_hp.map_or(12.0, |hp| f64::from(hp) / 2.0) * 1.25 + top + bottom;
+                    let height = reach.unwrap_or(height);
                     // A box that keeps its width is that wide; any other
                     // spans the page and grows (`fo:min-width`).
                     match boxed {
@@ -1403,6 +1411,7 @@ fn styles_xml(doc: &Document) -> String {
          </office:document-styles>",
         contents = default_style
             + CODE_STYLES
+            + if para_styles.contains(GRAPHICS_PARENT) { "<style:style style:name=\"Graphics\" style:family=\"graphic\"/>" } else { "" }
             + &heading_styles(doc)
             + &if doc.paragraphs.iter().any(|p| p.style.toc.is_some()) { contents_styles(doc) } else { String::new() }
     )
@@ -1611,6 +1620,9 @@ struct AutoStyles {
     graphic_padding: std::collections::HashMap<String, (f64, f64)>,
     /// A graphic style's left and right padding, in points.
     graphic_padding_x: std::collections::HashMap<String, (f64, f64)>,
+    /// The graphic styles with a parent style: a text frame of one keeps
+    /// its `svg:height`, where Writer grows a frame of a style without.
+    graphic_parented: std::collections::HashSet<String>,
     /// A graphic style's room left and right of its frame, in points
     /// (`fo:margin-left`, `fo:margin-right`).
     graphic_sides: std::collections::HashMap<String, (f64, f64)>,
@@ -1682,7 +1694,7 @@ const DEFAULT_PARA: &str = "\u{0}default-paragraph";
 
 #[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
 fn parse_auto_styles(xml: &str) -> AutoStyles {
-    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), align: Default::default(), scale: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
+    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_parented: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), align: Default::default(), scale: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
     let mut reader = Reader::from_str(xml);
     let mut cur_name: Option<String> = None;
     let mut cur_family = String::new();
@@ -1701,6 +1713,7 @@ fn parse_auto_styles(xml: &str) -> AutoStyles {
                             match cur_family.as_str() {
                                 "paragraph" => { out.para_parent.insert(n, parent); }
                                 "text" => { out.text_parent.insert(n, parent); }
+                                "graphic" => { out.graphic_parented.insert(n); }
                                 _ => {}
                             }
                         }
@@ -2224,6 +2237,9 @@ struct HfBox {
     across: Option<Alignment>,
     /// The width its text has, when the box keeps its width.
     width: Option<f64>,
+    /// How far above the page's bottom its text may start
+    /// (`HfLine::float_reach_pt`), when the box keeps its height.
+    reach: Option<f64>,
 }
 
 /// Text of a header's or footer's text box added to its last line (a
@@ -2254,6 +2270,7 @@ fn finish_hf_box(b: HfBox, text: &mut Option<String>, lines: &mut Vec<crate::mod
         .filter(|(t, ..)| !t.trim().is_empty())
         .map(|(t, mut line, _)| {
             line.float = b.float;
+            line.float_reach_pt = b.reach.filter(|_| matches!(b.float, Some(crate::model::HfFloat::Bottom(_))));
             // A box that keeps its width sets its text inside it by the
             // paragraph's own alignment; the box goes across the page.
             if let Some(w) = b.width.filter(|_| b.float.is_some()) {
@@ -4177,6 +4194,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         // its `svg:width` less its side padding (Writer keeps a text
         // frame that wide unless its text box sets a minimum width).
         let mut hf_frame_width: Option<f64> = None;
+        let mut hf_frame_reach: Option<f64> = None;
         let para_alignment = |name: &str| -> Alignment {
             let mut cur = Some(name.to_string());
             for _ in 0..8 {
@@ -4370,6 +4388,10 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                     hf_frame_place = hf_box_place(attr_val(&e, "draw:style-name").as_deref(), attr_val(&e, "svg:y").as_deref(), &named, 0.0);
                     let (pad_l, pad_r) = attr_val(&e, "draw:style-name").and_then(|n| named.graphic_padding_x.get(&n).copied()).unwrap_or((0.0, 0.0));
                     hf_frame_width = attr_val(&e, "svg:width").and_then(|w| parse_length_pt(&w)).map(|w| w - pad_l - pad_r).filter(|w| w.is_finite() && *w > 0.0);
+                    hf_frame_reach = attr_val(&e, "draw:style-name")
+                        .filter(|n| named.graphic_parented.contains(n))
+                        .and_then(|n| Some(attr_val(&e, "svg:height").and_then(|h| parse_length_pt(&h))? - named.graphic_padding.get(&n).map_or(0.0, |p| p.0)))
+                        .filter(|r| r.is_finite() && *r > 0.0);
                 }
                 Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.name().as_ref() == "draw:image" => {
                     if let Some((_, f)) = hf_frame.as_mut().filter(|(_, f)| f.href.is_none()) {
@@ -4486,7 +4508,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         hf_box_depth += 1;
                         if hf_box.is_none() {
                             let grows = attr_val(&e, "fo:min-width").is_some();
-                            hf_box = Some(HfBox { lines: Vec::new(), float: hf_frame_place.0, across: hf_frame_place.1, width: hf_frame_width.filter(|_| !grows) });
+                            hf_box = Some(HfBox { lines: Vec::new(), float: hf_frame_place.0, across: hf_frame_place.1, width: hf_frame_width.filter(|_| !grows), reach: hf_frame_reach.filter(|_| attr_val(&e, "fo:min-height").is_none()) });
                         }
                     }
                     // Writer's own text box: its paragraphs are inside it.
@@ -4494,7 +4516,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         hf_box_depth += 1;
                         if hf_box.is_none() {
                             let (float, across) = hf_box_place(attr_val(&e, "draw:style-name").as_deref(), attr_val(&e, "svg:y").as_deref(), &named, crate::docx_fields::ALIGNED_BOX_TEXT_PT);
-                            hf_box = Some(HfBox { lines: Vec::new(), float, across, width: None });
+                            hf_box = Some(HfBox { lines: Vec::new(), float, across, width: None, reach: None });
                         }
                     }
                     "svg:title" | "svg:desc" => in_alt = true,
@@ -5077,6 +5099,39 @@ mod tests {
         d.footer = Some("OFFICIAL\n{page}".into());
         d.footer_lines = vec![
             HfLine { alignment: Alignment::Center, float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(36.0), float_text_alignment: Alignment::Right, ..Default::default() },
+            HfLine::default(),
+        ];
+        assert_eq!(round_trip(&d).footer_lines, d.footer_lines);
+    }
+
+    /// A footer label's text frame whose style has a parent keeps its
+    /// height too, as Word saves it and Writer reads it, unless its text
+    /// box sets a minimum height; without a parent Writer grows the frame.
+    /// The height survives a save.
+    #[test]
+    fn a_footer_frame_keeps_its_height() {
+        use crate::model::{HfFloat, HfLine};
+        let reach = |parent: &str, text_box: &str| {
+            let styles = format!(
+                "<office:document-styles><office:styles><style:style style:family=\"graphic\" style:name=\"Graphics\"/></office:styles><office:automatic-styles>\
+                 <style:style style:family=\"graphic\" style:name=\"a0\"{parent}><style:graphic-properties \
+                 fo:padding-top=\"2pt\" fo:padding-bottom=\"15pt\" fo:padding-left=\"0in\" fo:padding-right=\"0in\" \
+                 style:horizontal-rel=\"page\" style:vertical-rel=\"page\" style:horizontal-pos=\"center\" style:vertical-pos=\"bottom\"/></style:style>\
+                 </office:automatic-styles><office:master-styles><style:master-page style:name=\"Standard\"><style:footer><text:p>\
+                 <draw:frame draw:style-name=\"a0\" text:anchor-type=\"paragraph\" svg:width=\"0.5in\" svg:height=\"0.5in\">{text_box}\
+                 <text:p>OFFICIAL</text:p></draw:text-box></draw:frame></text:p></style:footer></style:master-page></office:master-styles></office:document-styles>"
+            );
+            let content = "<office:document-content><office:body><office:text><text:p>body</text:p></office:text></office:body></office:document-content>";
+            read_package(content, &styles).footer_lines[0].float_reach_pt
+        };
+        let parent = " style:parent-style-name=\"Graphics\"";
+        assert_eq!(reach(parent, "<draw:text-box>"), Some(34.0));
+        assert_eq!(reach(parent, "<draw:text-box fo:min-height=\"0.5in\">"), None, "a minimum height grows");
+        assert_eq!(reach("", "<draw:text-box>"), None, "no parent style: it grows");
+        let mut d = Document::from_plain_text("body");
+        d.footer = Some("OFFICIAL\n{page}".into());
+        d.footer_lines = vec![
+            HfLine { alignment: Alignment::Center, float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(36.0), float_reach_pt: Some(34.0), ..Default::default() },
             HfLine::default(),
         ];
         assert_eq!(round_trip(&d).footer_lines, d.footer_lines);
