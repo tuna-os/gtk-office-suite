@@ -261,7 +261,9 @@ pub(crate) fn usual_outline(pdf: &[u8]) -> Option<Rect> {
     let [x0, y0, x1, y1] = stamp_rect(shown);
     let on_page = [x0 - shown[0], y0 - shown[1], x1 - shown[0], y1 - shown[1]];
     let size = (shown[2] - shown[0], shown[3] - shown[1]);
-    Some(turned(on_page, size, rotation(pdf, &xref, &path)))
+    let outline = turned(on_page, size, rotation(pdf, &xref, &path));
+    // The edges of the page may be too far apart to measure.
+    (size.0.is_finite() && size.1.is_finite()).then_some(outline)
 }
 
 /// How far readers turn a page clockwise: 0, 90, 180 or 270 degrees. `path`
@@ -399,6 +401,9 @@ pub(crate) fn sign_pdf_named<E>(
                 let (mut w, mut h) = (shown[2] - shown[0], shown[3] - shown[1]);
                 if matches!(rotate, 90 | 270) {
                     (w, h) = (h, w);
+                }
+                if !(w.is_finite() && h.is_finite()) {
+                    return Err(Unparseable("page /MediaBox"));
                 }
                 let seen = stamp_outline((w, h), Some((at.x, at.y)));
                 let [l, b, r, t] = turned(seen, (w, h), rotate);
@@ -2194,6 +2199,26 @@ mod tests {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert_eq!(try_place(&pdf, 0, bad, 0.5), Err(PdfSignError::NoSuchPlace));
             assert_eq!(try_place(&pdf, 0, 0.5, bad), Err(PdfSignError::NoSuchPlace));
+        }
+    }
+
+    #[test]
+    fn a_page_too_large_to_measure_is_an_error_not_a_panic() {
+        // Each edge is a number, but the distance between them is not.
+        let far = format!("{}", 1.7e308);
+        for turn in ["", "/Rotate 90", "/Rotate 180", "/Rotate 270"] {
+            for media in [
+                format!("[-{far} 0 {far} 200]"),
+                format!("[0 -{far} 200 {far}]"),
+            ] {
+                let pdf = nested_fixture(&format!("/MediaBox {media} {turn}"));
+                assert_eq!(
+                    try_place(&pdf, 2, 0.5, 0.0),
+                    Err(PdfSignError::Unparseable("page /MediaBox")),
+                    "{turn}"
+                );
+                assert_eq!(usual_outline(&pdf), None, "{turn}");
+            }
         }
     }
 

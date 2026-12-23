@@ -16,7 +16,7 @@ use gtk::{gdk, gio, glib};
 
 use crate::i18n::{i18n, i18n_f};
 use crate::mail::pdf_sign::{stamp_outline, usual_outline, Rect, StampPlace};
-use crate::ui::thumbnails::{pdf_page_texture, pdf_render_lock, thumbnail_spinner};
+use crate::ui::thumbnails::{pdf_page_texture, pdf_render_lock, render_size, thumbnail_spinner};
 
 /// How far an arrow key moves the stamp, in points.
 const STEP: f64 = 10.0;
@@ -30,8 +30,8 @@ type Size = (f64, f64);
 /// The page and the spot chosen so far. All positions are in points from the
 /// top left of the page as displayed.
 pub(super) struct Placing {
-    /// The size of every page; `None` for one poppler cannot open. Empty when
-    /// it cannot open the PDF.
+    /// The size of every page; `None` for one poppler cannot open, or of a
+    /// size that cannot be drawn. Empty when it cannot open the PDF.
     pages: Vec<Option<Size>>,
     page: usize,
     /// The stamp's centre as fractions of the page, once the person moved it.
@@ -49,7 +49,11 @@ impl Placing {
         Self::new(page_sizes(pdf), usual_outline(pdf))
     }
 
-    fn new(pages: Vec<Option<Size>>, usual: Option<Rect>) -> Self {
+    fn new(mut pages: Vec<Option<Size>>, usual: Option<Rect>) -> Self {
+        for page in &mut pages {
+            // Nor could a spot on such a page be worked out.
+            *page = page.filter(|size| render_size(*size, (RENDER_EDGE, RENDER_EDGE)).is_some());
+        }
         let page = pages.len().saturating_sub(1);
         let blank = pages.last().is_none_or(Option::is_none);
         Placing {
@@ -86,6 +90,9 @@ impl Placing {
     /// Puts the stamp's centre at `to`, or as near as the page has room.
     fn move_to(&mut self, to: (f64, f64)) {
         let Some((w, h)) = self.size() else { return };
+        if !(to.0.is_finite() && to.1.is_finite()) {
+            return;
+        }
         self.spot = Some((to.0 / w, to.1 / h));
         self.spot = self.centre().map(|(x, y)| (x / w, y / h));
     }
@@ -132,7 +139,7 @@ fn page_sizes(pdf: &[u8]) -> Vec<Option<Size>> {
         return Vec::new();
     };
     (0..doc.n_pages())
-        .map(|i| Some(doc.page(i)?.size()).filter(|(w, h)| *w > 0.0 && *h > 0.0))
+        .map(|i| Some(doc.page(i)?.size()))
         .collect()
 }
 
@@ -693,6 +700,54 @@ mod tests {
             let edges = (t.width(), t.height());
             assert_eq!(f64::from(edges.0.max(edges.1)), RENDER_EDGE, "{edges:?}");
         }
+    }
+
+    #[test]
+    fn a_page_of_an_absurd_size_is_not_shown_and_gets_the_usual_place() {
+        let tiny = format!("{}", 1e-308);
+        let huge = format!("{}", 1.7e308);
+        for media in [
+            format!("0 0 {tiny} {tiny}"),
+            format!("0 0 {huge} {huge}"),
+            format!("-{huge} -{huge} {huge} {huge}"),
+        ] {
+            let pdf = crate::mail::pdf_sign::fixture_for_tests("", "", "")
+                .iter()
+                .map(|b| char::from(*b))
+                .collect::<String>()
+                .replace("0 0 200 200", &media)
+                .into_bytes();
+            // Whatever size poppler makes of it, what is shown can be drawn.
+            let mut p = Placing::of(&pdf);
+            p.step(-1.0, -1.0);
+            if let Some(size) = p.size() {
+                assert!(size.0.is_finite() && size.1.is_finite(), "{size:?}");
+                let centre = p.centre().expect("has a stamp");
+                assert!(centre.0.is_finite() && centre.1.is_finite(), "{centre:?}");
+            }
+            if let Some(t) = pdf_page_texture(&pdf, 0, (RENDER_EDGE, RENDER_EDGE)) {
+                assert!(f64::from(t.width().max(t.height())) <= RENDER_EDGE);
+            }
+        }
+        for size in [
+            (1e-308, 1e-308),
+            (f64::INFINITY, f64::INFINITY),
+            (f64::NAN, 800.0),
+        ] {
+            let mut p = Placing::new(vec![Some(size)], None);
+            assert!(p.blank, "{size:?}");
+            p.step(1.0, 1.0);
+            assert_eq!((p.outline(), p.place()), (None, None), "{size:?}");
+        }
+    }
+
+    #[test]
+    fn a_point_that_is_no_number_does_not_move_the_stamp() {
+        let mut p = placing(1);
+        // A widget without an area has no point of the page under it.
+        p.move_to(page_point((0.0, 0.0), A4, (0.0, 0.0)));
+        p.move_to((f64::INFINITY, 1.0));
+        assert_eq!((p.spot, p.place()), (None, None));
     }
 
     /// The dialog for `pdf` in a window of its own, and the answers it gave.
