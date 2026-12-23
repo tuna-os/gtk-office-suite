@@ -11,8 +11,9 @@
 //! * `share-file(path, room)` shows the confirmation for sending a file in a
 //!   room (the current one when `room` is empty), see [`ShareRequest`].
 //!
-//! `target` is anything a person might paste: a room ID (`!abc:example.org`),
-//! a room alias (`#room:example.org`), a user ID (`@alice:example.org`), a
+//! `target` is anything a person might paste: a room ID (`!abc:example.org`, or
+//! `!` and a 43-character hash without a server name since room version 12), a
+//! room alias (`#room:example.org`), a user ID (`@alice:example.org`), a
 //! `matrix:` URI or a `https://matrix.to/#/…` link.
 
 use std::fmt;
@@ -62,7 +63,12 @@ pub(crate) fn target_to_uri(target: &str) -> Result<String, TargetError> {
         return Err(TargetError::NotMatrix(target.to_owned()));
     };
 
-    if !is_local_and_server(rest) {
+    let is_valid = if kind == "roomid" {
+        is_room_id(rest)
+    } else {
+        is_local_and_server(rest)
+    };
+    if !is_valid {
         return Err(TargetError::NotMatrix(target.to_owned()));
     }
 
@@ -91,8 +97,8 @@ impl fmt::Display for ShareError {
 }
 
 /// A `share-file(path, room)` request, checked. `room` is a room ID
-/// (`!id:server`) or alias (`#alias:server`), or `None` for the room that is
-/// open.
+/// (`!id:server`, or `!hash` since room version 12) or alias (`#alias:server`),
+/// or `None` for the room that is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShareRequest {
     pub(crate) path: std::path::PathBuf,
@@ -115,8 +121,8 @@ impl ShareRequest {
         let room = room.trim();
         let room = if room.is_empty() {
             None
-        } else if (room.starts_with('!') || room.starts_with('#'))
-            && is_local_and_server(&room[1..])
+        } else if room.strip_prefix('!').is_some_and(is_room_id)
+            || room.strip_prefix('#').is_some_and(is_local_and_server)
         {
             Some(room.to_owned())
         } else {
@@ -128,6 +134,19 @@ impl ShareRequest {
             room,
         })
     }
+}
+
+/// Whether `rest` is what follows the `!` of a room ID.
+///
+/// Up to room version 11 that is `localpart:server`. In room version 12 and
+/// later the ID is a hash without a server name: 43 characters of URL-safe
+/// base64.
+fn is_room_id(rest: &str) -> bool {
+    is_local_and_server(rest)
+        || (rest.len() == 43
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
 }
 
 /// Whether `rest` is `localpart:server`, both present, with nothing that could
@@ -267,6 +286,46 @@ mod tests {
                 Err(ShareError::NotARoom(bad.into())),
                 "{bad}"
             );
+        }
+    }
+
+    /// The part of a room version 12 ID after the `!`: 43 characters.
+    const ROOM_HASH: &str = "31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM";
+
+    #[test]
+    fn a_room_id_without_a_server_is_accepted() {
+        assert_eq!(
+            target_to_uri(&format!("!{ROOM_HASH}")),
+            Ok(format!("matrix:roomid/{ROOM_HASH}"))
+        );
+
+        let room = format!("!{ROOM_HASH}");
+        assert_eq!(
+            ShareRequest::parse("/x/a.pdf", &room).unwrap().room,
+            Some(room)
+        );
+    }
+
+    #[test]
+    fn an_alias_or_user_still_needs_a_server() {
+        for bad in [format!("#{ROOM_HASH}"), format!("@{ROOM_HASH}")] {
+            assert!(target_to_uri(&bad).is_err(), "{bad}");
+            assert!(ShareRequest::parse("/x/a.pdf", &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_room_id_without_a_server_must_be_a_whole_hash() {
+        let start = &ROOM_HASH[..42];
+        for bad in [
+            format!("!{start}"),
+            format!("!{ROOM_HASH}A"),
+            format!("!{start}/"),
+            format!("!{start}?"),
+            format!("!{start}."),
+        ] {
+            assert!(target_to_uri(&bad).is_err(), "{bad}");
+            assert!(ShareRequest::parse("/x/a.pdf", &bad).is_err(), "{bad}");
         }
     }
 }

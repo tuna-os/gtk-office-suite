@@ -116,10 +116,15 @@ tree_outline() { # file
 }
 
 annotate_failure() { # newest tree dump, or nothing
-    local file
+    local file lines
     for file in "${FAILED_LOGS[@]}" "$LOG_DIR/app.log"; do
         [ -f "$file" ] || continue
-        tail -n 15 "$file" | annotate "${file##*/} (last 15 lines)" tail
+        lines=""
+        # The app's own lines (its crate is `fractal`), which matrix_sdk's
+        # errors would otherwise push out.
+        if [ "$file" = "$LOG_DIR/app.log" ]; then lines=$(grep -aF fractal "$file" | tail -n 15); fi
+        [ -n "$lines" ] || lines=$(tail -n 15 "$file")
+        annotate "${file##*/} (last 15 lines)" tail <<<"$lines"
     done
     if [ -n "$1" ]; then
         tree_outline "$1" | annotate "a11y/${1##*/} (named controls)" head

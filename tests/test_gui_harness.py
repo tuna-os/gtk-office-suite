@@ -840,6 +840,8 @@ class MandelbrotFailureOutput(MandelbrotGuiScripts):
         "dbus-send": "echo 'string \"org.tunaos.mandelbrot\"'",
         "dbus-monitor": "for i in $(seq 100); do echo \"signal monitor-line-$i.\"; done",
         "flatpak": 'case "$*" in *RUST_LOG*) for i in $(seq 100); do echo "app-line-$i."; done; '
+                   'if [ -n "$APP_WARNS" ]; then echo "WARN fractal::application: app-says-why"; '
+                   'for i in $(seq 20); do echo "ERROR matrix_sdk::http_client: sdk-line-$i."; done; fi; '
                    f'echo "Bearer {TOKEN}"; exec {shutil.which("sleep")} 60;; esac',
         "python3": 'case " $* " in *" $DRIVER_FAILS "*) mkdir -p "$3"; '
                    '{ echo "[panel] \'a-panel\' (showing)"; echo "[label] \'\' (showing)"; '
@@ -851,11 +853,12 @@ class MandelbrotFailureOutput(MandelbrotGuiScripts):
                    'printf "driver-says-why at 100%%\\r\\n"; exit 1;; esac',
     }
 
-    def _in_session(self, driver_fails, actions="true"):
+    def _in_session(self, driver_fails, actions="true", app_warns=""):
         run, _workspace, _calls = self._run(
             'export LOG_DIR="$PWD/logs" XDG_RUNTIME_DIR="$TMPDIR" XDG_CONFIG_HOME="$TMPDIR"; '
             f'mkdir "$LOG_DIR"; {self.SCRIPT}',
             MANDELBROT_TEST_IN_DBUS="1", DRIVER_FAILS=driver_fails, NOTIFY_TIMEOUT="1", GITHUB_ACTIONS=actions,
+            APP_WARNS=app_warns,
             GUI_USER="gui", GUI_MXID="@gui:s", BOT_USER="bot", BOT_TOKEN=self.TOKEN, GROUP_ROOM="!g", DM_ROOM="!d")
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertNotIn(self.TOKEN, run.stdout + run.stderr)
@@ -891,6 +894,14 @@ class MandelbrotFailureOutput(MandelbrotGuiScripts):
         self.assertIn("%0A[label] 'tree-line-40.' (showing)", tree)
         for left_out in ("tree-line-41.", "a-panel", "[label] ''", "off-screen-button", "menu.popup"):
             self.assertNotIn(left_out, tree)
+
+    def test_the_apps_own_warning_is_annotated_behind_sdk_errors(self):
+        # matrix_sdk's 404 errors filled the last lines and hid the reason
+        # the app gave (#1966).
+        out = self._in_session("login", app_warns="1")
+        app = self._annotation(out, "app.log")
+        self.assertIn("fractal::application: app-says-why", app)
+        self.assertNotIn("sdk-line-", app)
 
     def test_a_run_outside_github_prints_no_annotation(self):
         out = self._in_session("login", actions="")
