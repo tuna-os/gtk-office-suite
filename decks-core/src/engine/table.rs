@@ -193,8 +193,13 @@ pub fn builtin_style(id: &str) -> Option<(StyleFamily, &'static str)> {
     FAMILIES.iter().find_map(|(family, ids)| ids.iter().position(|g| *g == guid).map(|i| (*family, SLOTS[i])))
 }
 
-/// The rules a table style draws: their colour and width (points), and
-/// where. `header` is the width of the rule under a header row, if any.
+/// The widths (points) Impress draws a built-in style's 1 pt and 2 pt
+/// rules at, measured from its PDFs on slides 10, 13.33 and 20 in wide.
+const RULE_PT: f64 = 0.85;
+const HEAVY_RULE_PT: f64 = 1.75;
+
+/// The rules a table style draws: their colour and width (points on the
+/// model's slide), and where. `header` is the width of the rule under a header row, if any.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rules {
     pub color: Color,
@@ -309,19 +314,24 @@ impl TableData {
         CellPaint { fill: if stated_none { None } else { own.or(fill) }, text, bold }
     }
 
-    /// The rules the table's style draws between and around its cells.
+    /// The rules the table's style draws between and around its cells. The
+    /// heavy ones (a header's, "Medium Style 3"'s) are heavy only where the
+    /// package defines the style, as in Impress.
     pub fn rules(&self) -> Option<Rules> {
         let accent = self.accent.unwrap_or(Color(0x44, 0x72, 0xC4));
-        let none = Rules { color: accent, width_pt: 1.0, outer: false, top_bottom: false, inside_h: false, inside_v: false, header: None };
+        let k = self.text_factor.get();
+        let thin = RULE_PT * k;
+        let heavy = if self.file_bold.is_some() { HEAVY_RULE_PT * k } else { thin };
+        let none = Rules { color: accent, width_pt: thin, outer: false, top_bottom: false, inside_h: false, inside_v: false, header: None };
         let header = |w: f64| self.first_row.then_some(w);
         Some(match self.family() {
             StyleFamily::NoStyle => return None,
             StyleFamily::TableGrid => Rules { color: Color(0, 0, 0), outer: true, inside_h: true, inside_v: true, ..none },
             StyleFamily::MediumStyle2 => Rules { color: Color(255, 255, 255), inside_h: true, inside_v: true, ..none },
-            StyleFamily::MediumStyle3 => Rules { color: Color(0, 0, 0), width_pt: 2.0, top_bottom: true, header: header(2.0), ..none },
-            StyleFamily::LightStyle1 => Rules { top_bottom: true, header: header(1.0), ..none },
+            StyleFamily::MediumStyle3 => Rules { color: Color(0, 0, 0), width_pt: heavy, top_bottom: true, header: header(heavy), ..none },
+            StyleFamily::LightStyle1 => Rules { top_bottom: true, header: header(thin), ..none },
             StyleFamily::LightStyle2 => Rules { outer: true, ..none },
-            StyleFamily::LightStyle3 => Rules { outer: true, inside_h: true, inside_v: true, header: header(2.0), ..none },
+            StyleFamily::LightStyle3 => Rules { outer: true, inside_h: true, inside_v: true, header: header(heavy), ..none },
         })
     }
 
@@ -469,7 +479,26 @@ mod tests {
         assert_eq!(t.cell_paint(1, 0).fill, Some(Color(204, 204, 204)), "the first band");
         assert_eq!(t.cell_paint(2, 0).fill, None);
         let rules = t.rules().unwrap();
-        assert!(rules.outer && rules.inside_h && rules.inside_v && rules.header == Some(2.0));
+        assert!(rules.outer && rules.inside_h && rules.inside_v && rules.header.is_some());
+    }
+
+    /// Impress draws every rule of a built-in style the package doesn't
+    /// define at one width, the header's too, and gives the header's its
+    /// weight where the package does. On a slide wider than the model's
+    /// the rules shrink with it, as the type does (render lab
+    /// `decks/table-numeric-cells`: 1.8 px rules against Impress's 1.1,
+    /// and a 3.6 px one under the header).
+    #[test]
+    fn style_rules_are_as_wide_as_impress_draws_them() {
+        use crate::engine::text_body::FileTextFactor;
+        let mut t = table(true, true);
+        t.style_id = Some("{5DA37D80-6434-44D0-A028-1B22A696006F}".into());
+        let widths = |t: &TableData| t.rules().map(|r| (r.width_pt, r.header)).unwrap();
+        assert_eq!(widths(&t), (0.85, Some(0.85)), "the package doesn't define the style");
+        t.file_bold = Some((true, false));
+        assert_eq!(widths(&t), (0.85, Some(1.75)), "it does");
+        t.text_factor.type_size = Some(FileTextFactor::thousandths(0.75));
+        assert_eq!(widths(&t), (0.85 * 0.75, Some(1.75 * 0.75)), "on a 13.33 in slide");
     }
 
     /// "No Style, No Grid" draws nothing but the text.
