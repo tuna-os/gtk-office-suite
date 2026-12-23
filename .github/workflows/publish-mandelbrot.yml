@@ -242,7 +242,7 @@ jobs:
       - name: Create or update the release
         run: |
           set -euo pipefail
-          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)" = "$SHA" ] ||
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$SHA" ] ||
             { echo "::error::$TAG moved after it was checked"; exit 1; }
           test "$(ls downloads/*.flatpak | wc -l)" -eq 2
           test "$(ls downloads/*.tar.gz | wc -l)" -eq 2

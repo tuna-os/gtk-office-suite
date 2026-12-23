@@ -205,7 +205,7 @@ jobs:
         working-directory: release
         run: |
           set -euo pipefail
-          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)" = "$SHA" ] ||
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$SHA" ] ||
             { echo "::error::$TAG moved after it was checked"; exit 1; }
           notes="$APP_NAME $VERSION, the TunaOS office suite's email client: Hylki by hyprlab (https://github.com/hyprlab/hylki) with native Tuta and Proton Mail accounts, for x86_64 and aarch64, built from this repository (lifafa/). Install a bundle below with \`flatpak install --user <bundle>\`. The same build is on ghcr.io/tuna-os/lifafa."
           if ! gh release view "$TAG" >/dev/null 2>&1; then

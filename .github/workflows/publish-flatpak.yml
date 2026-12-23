@@ -285,7 +285,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)" = "$SHA" ] ||
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$SHA" ] ||
             { echo "::error::$TAG moved after it was checked"; exit 1; }
           # Every app and architecture, or none: a release missing one is
           # what the shared artifact names produced (v2.1.63).

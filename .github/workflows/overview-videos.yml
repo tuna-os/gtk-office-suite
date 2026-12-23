@@ -108,6 +108,6 @@ jobs:
           SHA: ${{ needs.tag.outputs.sha }}
         run: |
           set -euo pipefail
-          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)" = "$SHA" ] ||
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$SHA" ] ||
             { echo "::error::$TAG moved after it was checked"; exit 1; }
           gh release upload "$TAG" videos/*.mp4 --clobber -R "$GITHUB_REPOSITORY"

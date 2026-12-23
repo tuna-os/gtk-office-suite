@@ -137,7 +137,7 @@ class PublishFlatpakCredentials(unittest.TestCase):
         self.assertTrue(uses_tag)
         for index in uses_tag:
             with self.subTest(step=steps[index]["name"]):
-                guard = scripts[index].find("commits/tags/$TAG")
+                guard = scripts[index].find(TAG_LOOKUP)
                 self.assertNotEqual(guard, -1)
                 self.assertLess(guard, scripts[index].index('"$TAG"'))
                 self.assertIn('= "$SHA" ]', scripts[index])
@@ -333,6 +333,9 @@ REQUESTED = {
     "publish-mandelbrot.yml": "mandelbrot-v",
     "release-evidence.yml": "v",
 }
+# The API's commit for a tag, annotated or not. `commits/tags/$TAG` answered 422
+# for the annotated v2.1.65, which would stop every release at its guard.
+TAG_LOOKUP = '"repos/$GITHUB_REPOSITORY/commits/$TAG"'
 DISPATCH_EVENT = re.compile(r"event_type=(\S+)")
 WORKFLOW_RUN = re.compile(r"gh workflow run (\S+)")
 
@@ -409,6 +412,22 @@ class DefaultBranchPublishers(unittest.TestCase):
                             self.assertNotIn("ref", step["with"])
                             self.assertIs(step["with"]["persist-credentials"], False)
         self.assertGreaterEqual(seen, 7)
+
+    def test_every_step_that_writes_a_release_checks_the_tag_has_not_moved(self):
+        guarded = set()
+        for name in [*REQUESTED, "lifafa-release.yml"]:
+            for jname, job in self.workflows[name]["jobs"].items():
+                for step in job.get("steps") or []:
+                    script = str(step.get("run", ""))
+                    write = re.search(r"gh release (upload|create|edit)", script)
+                    if not write:
+                        continue
+                    with self.subTest(workflow=name, job=jname, step=step["name"]):
+                        guard = script.find(f'[ "$(gh api {TAG_LOOKUP} --jq .sha)" = "$SHA" ]')
+                        self.assertNotEqual(guard, -1)
+                        self.assertLess(guard, write.start())
+                        guarded.add(name)
+        self.assertEqual(guarded, {*REQUESTED, "lifafa-release.yml"})
 
     def test_a_job_that_builds_takes_the_checked_commit(self):
         sha = "${{ needs.tag.outputs.sha }}"
