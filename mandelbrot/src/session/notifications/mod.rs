@@ -2,7 +2,7 @@ use std::{borrow::Cow, time::Duration};
 
 use gettextrs::gettext;
 use gtk::{gdk, gio, glib, prelude::*, subclass::prelude::*};
-use matrix_sdk::{Room as MatrixRoom, sync::Notification};
+use matrix_sdk::{Room as MatrixRoom, config::RequestConfig, sync::Notification};
 use matrix_sdk_ui::notification_client::{
     NotificationClient, NotificationEvent, NotificationProcessSetup, NotificationStatus,
 };
@@ -16,15 +16,18 @@ use ruma::{
         rtc::notification::CallIntent,
     },
     html::{HtmlSanitizerMode, RemoveReplyFallback},
+    push::Action,
 };
 use tracing::{debug, warn};
 
+mod notification_policy;
 mod notifications_settings;
 
+use self::notification_policy::{NotificationKind, NotificationPolicySetting, replied_to_event_id};
 pub(crate) use self::notifications_settings::{
     NotificationsGlobalSetting, NotificationsRoomSetting, NotificationsSettings,
 };
-use super::{IdentityVerification, Session, VerificationKey};
+use super::{IdentityVerification, Room, Session, VerificationKey};
 use crate::{
     Application, Window, gettext_f,
     intent::SessionIntent,
@@ -71,6 +74,8 @@ mod imp {
         /// The notifications settings for this session.
         #[property(get)]
         settings: NotificationsSettings,
+        /// The notification policy shared by the apps of the suite.
+        pub(super) policy: NotificationPolicySetting,
     }
 
     #[glib::object_subclass]
@@ -214,6 +219,64 @@ impl Notifications {
         })
     }
 
+    /// Whether the suite's notification policy lets the given push notification
+    /// through.
+    ///
+    /// `is_addressed` is whether the event is in a direct chat or mentions our
+    /// own user. A reply to our own user is looked up here, only when the
+    /// policy depends on it.
+    async fn is_allowed_by_policy(
+        &self,
+        resolved: &ResolvedPushNotification,
+        event: &AnySyncOrStrippedTimelineEvent,
+        is_addressed: bool,
+        matrix_room: Option<MatrixRoom>,
+    ) -> bool {
+        let policy = &self.imp().policy;
+
+        let kind = if resolved.accept_call_intent.is_some() {
+            NotificationKind::Call
+        } else if resolved.is_invite {
+            NotificationKind::Invite
+        } else if is_addressed {
+            NotificationKind::AddressedMessage
+        } else {
+            NotificationKind::OtherMessage
+        };
+
+        if policy.get().allows(kind) {
+            return true;
+        }
+
+        if kind != NotificationKind::OtherMessage
+            || !policy.get().allows(NotificationKind::AddressedMessage)
+        {
+            return false;
+        }
+
+        let (Some(matrix_room), Some(event_id)) = (matrix_room, replied_to_event_id(event)) else {
+            return false;
+        };
+
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .load_or_fetch_event(&event_id, Some(RequestConfig::short_retry()))
+                .await
+                .map(|event| event.sender().as_deref() == Some(matrix_room.own_user_id()))
+        });
+
+        let is_reply_to_own_user = match handle.await.expect("task was not aborted") {
+            Ok(is_reply_to_own_user) => is_reply_to_own_user,
+            Err(error) => {
+                warn!("Could not load replied-to event for notification: {error}");
+                false
+            }
+        };
+
+        // The policy might have changed while the event was loading.
+        is_reply_to_own_user && policy.get().allows(NotificationKind::AddressedMessage)
+    }
+
     /// Draw and track a resolved push notification.
     fn present_resolved_notification(
         &self,
@@ -300,8 +363,9 @@ impl Notifications {
         let is_direct = room.direct_member().is_some();
         let sender_id = event.sender();
         let owned_sender_id = sender_id.to_owned();
+        let member_room = matrix_room.clone();
         let handle =
-            spawn_tokio!(async move { matrix_room.get_member_no_sync(&owned_sender_id).await });
+            spawn_tokio!(async move { member_room.get_member_no_sync(&owned_sender_id).await });
 
         let sender = match handle.await.expect("task was not aborted") {
             Ok(member) => member,
@@ -336,6 +400,16 @@ impl Notifications {
         }) else {
             return;
         };
+
+        // The push rules highlight mentions and keywords.
+        let is_addressed =
+            room.is_direct() || matrix_notification.actions.iter().any(Action::is_highlight);
+        if !self
+            .is_allowed_by_policy(&resolved, &event, is_addressed, Some(matrix_room))
+            .await
+        {
+            return;
+        }
 
         let inhibit_image =
             resolved.is_invite && !session.global_account_data().invite_avatars_enabled();
@@ -436,6 +510,23 @@ impl Notifications {
         }) else {
             return;
         };
+
+        // Without push actions we cannot tell whether this is a mention, so do not
+        // silence it as if it was not.
+        let is_addressed = item.is_direct_message_room
+            || room.as_ref().is_some_and(Room::is_direct)
+            || item.has_mention.unwrap_or(true);
+        if !self
+            .is_allowed_by_policy(
+                &resolved,
+                &event,
+                is_addressed,
+                session.client().get_room(room_id),
+            )
+            .await
+        {
+            return;
+        }
 
         let inhibit_image =
             resolved.is_invite && !session.global_account_data().invite_avatars_enabled();

@@ -53,6 +53,37 @@ and a draw step that takes plain data (title, body, room uri, event id,
 is_call). Both the sync handler and the `NotificationClient` path call the draw
 step. The body builders are already GTK-free and have tests.
 
+## Shared notification policy
+
+`notification-policy` in the suite's shared GSettings schema, `org.tunaos.suite`, is one choice for
+every app of the suite. Mandelbrot reads it in `src/session/notifications/notification_policy.rs`,
+for both paths above. There is no switch for it in the app yet:
+
+```sh
+gsettings set org.tunaos.suite notification-policy mentions
+```
+
+It can only silence. It is asked after the push rules and the account and session switches said yes,
+so it never adds a notification.
+
+| Notification | `all` (default) | `mentions` | `none` |
+|---|---|---|---|
+| Message in a direct chat | shown | shown | silenced |
+| Message that mentions you, or matches a keyword | shown | shown | silenced |
+| Reply to one of your messages | shown | shown | silenced |
+| Any other message | shown | silenced | silenced |
+| Invite for you | shown | shown | silenced |
+| Incoming call | shown | shown | shown |
+
+* **Calls ring under every policy.** A message can be read later; a call that does not ring is
+  missed. To silence calls too, turn notifications off for the account or the session, or use the
+  desktop's Do Not Disturb.
+* Identity verification requests do not ask the policy either: they are part of account security.
+* A mention is what the push rules highlight, so keywords count. A message that could not be
+  decrypted cannot be recognised as a mention: outside direct chats, `mentions` silences it.
+* A change applies to the next notification, without a restart. Notifications already on screen stay.
+* Unread and highlight counts come from the SDK and do not depend on the policy.
+
 ## Keeping keys current
 
 `NotificationProcessSetup::SingleProcess { sync_service }` is the right mode:
