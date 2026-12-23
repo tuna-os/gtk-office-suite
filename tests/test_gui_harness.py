@@ -842,15 +842,20 @@ class MandelbrotFailureOutput(MandelbrotGuiScripts):
         "flatpak": 'case "$*" in *RUST_LOG*) for i in $(seq 100); do echo "app-line-$i."; done; '
                    f'echo "Bearer {TOKEN}"; exec {shutil.which("sleep")} 60;; esac',
         "python3": 'case " $* " in *" $DRIVER_FAILS "*) mkdir -p "$3"; '
-                   'for i in $(seq 300); do echo "tree-line-$i."; done >"$3/01-missing.txt"; '
-                   'echo "driver-says-why"; exit 1;; esac',
+                   '{ echo "[panel] \'a-panel\' (showing)"; echo "[label] \'\' (showing)"; '
+                   'echo "  [button] \'off-screen-button\'"; '
+                   'for i in $(seq 300); do echo "  [label] \'tree-line-$i.\' (showing) actions=[\'menu.popup\']"; '
+                   'done; } >"$3/01-missing.txt"; '
+                   f'echo "driver-first-line syt_{"x" * 5000}"; echo "{TOKEN}"; '
+                   'seq -f "%05g $(printf %0400d 0)" 9; '
+                   'printf "driver-says-why at 100%%\\r\\n"; exit 1;; esac',
     }
 
-    def _in_session(self, driver_fails):
+    def _in_session(self, driver_fails, actions="true"):
         run, _workspace, _calls = self._run(
             'export LOG_DIR="$PWD/logs" XDG_RUNTIME_DIR="$TMPDIR" XDG_CONFIG_HOME="$TMPDIR"; '
             f'mkdir "$LOG_DIR"; {self.SCRIPT}',
-            MANDELBROT_TEST_IN_DBUS="1", DRIVER_FAILS=driver_fails, NOTIFY_TIMEOUT="1", GITHUB_ACTIONS="true",
+            MANDELBROT_TEST_IN_DBUS="1", DRIVER_FAILS=driver_fails, NOTIFY_TIMEOUT="1", GITHUB_ACTIONS=actions,
             GUI_USER="gui", GUI_MXID="@gui:s", BOT_USER="bot", BOT_TOKEN=self.TOKEN, GROUP_ROOM="!g", DM_ROOM="!d")
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertNotIn(self.TOKEN, run.stdout + run.stderr)
@@ -859,12 +864,38 @@ class MandelbrotFailureOutput(MandelbrotGuiScripts):
     def test_a_failed_login_prints_the_driver_log_the_app_log_and_the_tree(self):
         out = self._in_session("login")
         self.assertIn("\n::error::gui-login ", out)
-        self.assertEqual(out.count("driver-says-why"), 1)
+        plain = "\n".join(line for line in out.splitlines() if not line.startswith("::error::"))
+        self.assertEqual(plain.count("driver-says-why"), 1)
         self.assertIn("app-line-100.", out)
         self.assertNotIn("app-line-40.", out, "only the end of the app log")
-        self.assertIn("tree-line-200.", out)
-        self.assertNotIn("tree-line-201.", out)
+        self.assertIn("tree-line-197.", out)
+        self.assertNotIn("tree-line-198.", out)
         self.assertNotIn("monitor-line", out)
+
+    def _annotation(self, out, title):
+        found = [line for line in out.splitlines() if line.startswith(f"::error::{title} ")]
+        self.assertEqual(len(found), 1, f"{title}: {found}")
+        return found[0]
+
+    def test_a_failed_login_puts_its_reason_in_the_annotations(self):
+        out = self._in_session("login")
+        driver = self._annotation(out, "drive-login.log")
+        self.assertTrue(driver.endswith("%0Adriver-says-why at 100%25%0D"), driver)
+        self.assertNotIn("driver-first-line", driver, "only the end of a long log")
+        self.assertLess(len(driver), 3200)
+        app = self._annotation(out, "app.log")
+        self.assertIn("%0Aapp-line-100.%0A", app)
+        self.assertIn("Bearer [redacted]", app)
+        self.assertNotIn("app-line-80.", app)
+        tree = self._annotation(out, "a11y/01-missing.txt")
+        self.assertIn("%0A[label] 'tree-line-40.' (showing)", tree)
+        for left_out in ("tree-line-41.", "a-panel", "[label] ''", "off-screen-button", "menu.popup"):
+            self.assertNotIn(left_out, tree)
+
+    def test_a_run_outside_github_prints_no_annotation(self):
+        out = self._in_session("login", actions="")
+        self.assertNotIn("::error::", out)
+        self.assertIn("driver-says-why", out)
 
     def test_a_missing_notification_prints_the_end_of_the_bus_log(self):
         out = self._in_session("nothing")
@@ -1024,7 +1055,7 @@ class MandelbrotDriver(unittest.TestCase):
         self.now += seconds
 
     def _drive(self, app, *step):
-        argv = ["drive_app.py", "--dump-dir", self.dumps, "--timeout", "5", *step]
+        argv = ["drive_app.py", "--dump-dir", self.dumps, "--timeout", "30", *step]
         with mock.patch.object(self.drive_app, "find_app", lambda timeout: app), \
                 mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
             return self.drive_app.main()
@@ -1081,9 +1112,11 @@ class MandelbrotDriver(unittest.TestCase):
             self._drive(app, "close-window")
         self.assertTrue(self.keys, "Ctrl+W is the fallback")
 
-    def _login(self, with_switch=True, switch_works=True, close_works=True, dialog_close=True):
+    def _login(self, with_switch=True, switch_works=True, close_works=True, dialog_close=True,
+               last_page="opens"):
         """Log in to a window laid out like Mandelbrot's, with the Advanced
-        dialog open; return the nodes the tests look at."""
+        dialog open; return the nodes the tests look at. `last_page` is what
+        Start Chatting does: it "opens" the main view, "stays", or "vanishes"."""
         def toggle():
             switch.checked = switch.checked and not switch_works
 
@@ -1101,13 +1134,39 @@ class MandelbrotDriver(unittest.TestCase):
         dialog = _Node("dialog", "Homeserver Discovery", [header, _Node.nested(6, row)])
         window_button = _Node("button", "Close", on_press=lambda: setattr(frame, "showing", False))
         homeserver = _Node("text", "Homeserver", editable=True)
+
+        # Session setup: each page's button leads to the next page only.
+        main_menu = _Node("button", "Main Menu")
+        main_menu.showing = False
+
+        def leads_to(name, following):
+            def press():
+                button.showing, following.showing = False, True
+            button = _Node("button", name, on_press=press)
+            button.showing = False
+            return button
+
+        start = leads_to("Start Chatting", main_menu)
+        if last_page != "opens":
+            start.on_press = lambda: setattr(start, "showing", last_page == "stays")
+        done = leads_to("Done", start)
+        set_up = leads_to("Set Up", done)
+        # Both pages show while the transition between them runs.
+        homeserver_next = _Node("button", "Next", on_press=lambda: None)
+        password_next = _Node("button", "Next", on_press=lambda: setattr(set_up, "showing", True))
+        homeserver_page = _Node("panel", children=[homeserver, homeserver_next])
+        password_page = _Node("panel", children=[
+            _Node("panel", children=[_Node("text", "Matrix Username", editable=True),
+                                     _Node("text", "Password", editable=True)]),
+            password_next])
         frame = _Node("frame", "Mandelbrot", [
             _Node.nested(3, window_button),
-            *(_Node("button", name, on_press=lambda: None) for name in ("Log In", "Advanced…", "Next")),
-            homeserver, _Node("text", "Matrix Username", editable=True), _Node("text", "Password", editable=True),
-            _Node("button", "Main Menu"), dialog])
+            *(_Node("button", name, on_press=lambda: None) for name in ("Log In", "Advanced…")),
+            homeserver_page, password_page, set_up, done, start, main_menu, dialog])
         nodes = types.SimpleNamespace(label=label, switch=switch, dialog_button=dialog_button,
-                                      window_button=window_button, homeserver=homeserver, error=None)
+                                      window_button=window_button, homeserver=homeserver, main_menu=main_menu,
+                                      homeserver_next=homeserver_next, password_next=password_next, start=start,
+                                      error=None)
         try:
             self._drive(_Node("application", "fractal", [frame]), "login",
                         "--homeserver", "http://hs", "--username", "gui", "--password", "secret")
@@ -1125,6 +1184,24 @@ class MandelbrotDriver(unittest.TestCase):
     def test_login_closes_the_dialog_and_not_the_main_window(self):
         nodes = self._login()
         self.assertEqual((nodes.window_button.done, nodes.dialog_button.done), ([], ["click"]))
+
+    def test_login_goes_through_every_setup_page_to_the_main_view(self):
+        nodes = self._login()
+        self.assertIsNone(nodes.error)
+        self.assertEqual(nodes.start.done, ["click"])
+        self.assertTrue(nodes.main_menu.showing)
+
+    def test_login_presses_the_next_button_of_the_password_page(self):
+        nodes = self._login()
+        self.assertEqual((nodes.homeserver_next.done, nodes.password_next.done), (["click"], ["click"]))
+
+    def test_login_names_the_last_button_when_the_main_view_never_shows(self):
+        for last_page in ("stays", "vanishes"):
+            with self.subTest(last_page=last_page):
+                before = len(os.listdir(self.dumps))
+                nodes = self._login(last_page=last_page)
+                self.assertIn("did not reach the main view (last pressed: start-chatting)", nodes.error or "")
+                self.assertGreater(len(os.listdir(self.dumps)), before, "a failure dumps the tree")
 
     def test_login_never_falls_back_to_the_main_windows_close_button(self):
         nodes = self._login(dialog_close=False)

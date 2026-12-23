@@ -258,19 +258,19 @@ def becomes(condition, timeout=5):
     return True
 
 
-def dialog_close_button(node):
-    """The Close button of the dialog that holds `node`.
+def nearest_button(node, name):
+    """The showing button called `name` of the dialog or page that holds `node`.
 
-    The main window has a Close button too, and pressing that one quits the
-    app, so look in the nearest ancestor of `node` that contains one and stop
-    before the top-level window.
+    Other parts of the window can have a button of that name too, so look in
+    the nearest ancestor of `node` that contains one, and stop before the
+    top-level window.
     """
-    is_close = named("Close", roles=BUTTON)
+    is_wanted = named(name, roles=BUTTON)
     try:
         ancestor = node.get_parent()
         while ancestor is not None and ancestor.get_role_name() not in TOP_LEVEL:
             for candidate, _ in walk(ancestor):
-                if is_close(candidate) and is_showing(candidate) and action_names(candidate):
+                if is_wanted(candidate) and is_showing(candidate) and action_names(candidate):
                     return candidate
             ancestor = ancestor.get_parent()
     except GLib.Error:
@@ -292,7 +292,8 @@ def turn_auto_discovery_off(driver):
             driver.dump("auto-discovery-still-on")
             raise SystemExit("could not turn auto-discovery off")
 
-    close = dialog_close_button(switch)
+    # Not the main window's Close button: that one quits the app.
+    close = nearest_button(switch, "Close")
     if close is None:
         driver.dump("missing-dialog-close")
         raise SystemExit("the Advanced dialog has no Close button")
@@ -318,29 +319,49 @@ def step_login(driver, args):
     driver.fill(user_entry, args.username, "username")
     password_entry = wait_editable(driver, ("Password",), 10)
     driver.fill(password_entry, args.password, "password", secret=True)
-    driver.press(driver.wait_for("next", named("Next", roles=BUTTON), 10), "Next")
+    # While the page transition runs, the homeserver page's Next is showing too
+    # and comes first in the tree.
+    submit = nearest_button(password_entry, "Next")
+    if submit is None:
+        driver.dump("missing-password-next")
+        raise SystemExit("the password page has no Next button")
+    driver.press(submit, "Next (password page)")
+    finish_session_setup(driver, args)
 
-    # Session setup for a brand-new account: create the crypto identity, then
-    # account recovery, then acknowledge the recovery key. Each page is
-    # optional (the app skips what is already done), so loop until the main
-    # view shows up.
+
+def finish_session_setup(driver, args):
+    """Go through the pages between the password and the main view.
+
+    For a brand-new account: create the crypto identity, then account recovery,
+    then acknowledge the recovery key, then the "Login Complete" page, whose
+    "Start Chatting" button opens the main view. The app skips what is already
+    done, so loop until the main view shows up.
+    """
+    last_pressed = "next"
     deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
-        label, node = driver.wait_for_any(
-            [
-                ("main-view", named(*args.done_names)),
-                ("set-up", named("Set Up", roles=BUTTON)),
-                ("done", named("Done", roles=BUTTON)),
-            ],
-            max(1, deadline - time.monotonic()),
-        )
+        try:
+            label, node = driver.wait_for_any(
+                [
+                    ("main-view", named(*args.done_names)),
+                    ("set-up", named("Set Up", roles=BUTTON)),
+                    ("done", named("Done", roles=BUTTON)),
+                    ("start-chatting", named("Start Chatting", roles=BUTTON)),
+                ],
+                max(1, deadline - time.monotonic()),
+            )
+        except SystemExit as err:  # it has dumped the tree
+            raise SystemExit(
+                f"login did not reach the main view (last pressed: {last_pressed}): {err}"
+            ) from None
         if label == "main-view":
             log(f"logged in: found {describe(node)}")
             return
         driver.press(node, label)
+        last_pressed = label
         time.sleep(2)
     driver.dump("login-timeout")
-    raise SystemExit("login did not reach the main view")
+    raise SystemExit(f"login did not reach the main view (last pressed: {last_pressed})")
 
 
 def step_join_call(driver, args):

@@ -85,6 +85,47 @@ MONITOR_LOG=$LOG_DIR/dbus-monitor.log
 FAILED_LOGS=()
 NOTIFICATION_FAILED=0
 
+redact() {
+    sed -E 's/\b(sy[tr]_|Bearer )[A-Za-z0-9_.+\/=-]+/\1[redacted]/g'
+}
+
+# One ::error:: annotation with the text on stdin, which arrives whole where
+# the job log may be cut. Kept to 3000 characters: the end of a log, where the
+# reason is, or the start of a tree. Redacted before the cut, which could
+# otherwise take the prefix off a token.
+annotate() { # title head|tail
+    local text
+    text=$(redact)
+    [ -n "$text" ] || return 0
+    if [ "${#text}" -gt 3000 ]; then
+        if [ "$2" = tail ]; then text=${text: -3000}; else text=${text:0:3000}; fi
+    fi
+    text="$1:"$'\n'"$text"
+    text=${text//'%'/%25}
+    text=${text//$'\r'/%0D}
+    text=${text//$'\n'/%0A}
+    printf '::error::%s\n' "$text"
+}
+
+# The named controls and texts of a tree dump, what is on screen first.
+tree_outline() { # file
+    local named
+    named=$(sed -nE "/^ *\[(((push|toggle) )?button|label|heading|switch|text)\] ('[^']|\"[^\"])/{
+        s/^ +//; s/ actions=\[.*//; p; }" "$1")
+    { grep -F '(showing)' <<<"$named"; grep -vF '(showing)' <<<"$named"; } | head -n 40
+}
+
+annotate_failure() { # newest tree dump, or nothing
+    local file
+    for file in "${FAILED_LOGS[@]}" "$LOG_DIR/app.log"; do
+        [ -f "$file" ] || continue
+        tail -n 15 "$file" | annotate "${file##*/} (last 15 lines)" tail
+    done
+    if [ -n "$1" ]; then
+        tree_outline "$1" | annotate "a11y/${1##*/} (named controls)" head
+    fi
+}
+
 # Print what a red run needs to be understood from the job log alone, without
 # the uploaded evidence bundle. Access tokens are cut out of the logs.
 show_failure() {
@@ -92,6 +133,7 @@ show_failure() {
     for file in "$LOG_DIR"/a11y/*; do
         if [ -f "$file" ] && { [ -z "$tree" ] || [ "$file" -nt "$tree" ]; }; then tree=$file; fi
     done
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then annotate_failure "$tree"; fi
     {
         for file in "${FAILED_LOGS[@]}"; do
             [ -f "$file" ] || continue
@@ -110,7 +152,7 @@ show_failure() {
             echo "===== a11y/${tree##*/} (first 200 lines) ====="
             head -n 200 "$tree"
         fi
-    } | sed -E 's/\b(sy[tr]_|Bearer )[A-Za-z0-9_.+\/=-]+/\1[redacted]/g'
+    } | redact
 }
 
 cleanup() {

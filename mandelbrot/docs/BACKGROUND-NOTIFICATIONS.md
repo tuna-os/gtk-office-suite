@@ -155,7 +155,7 @@ cd tests/e2e
 
 It needs the host packages listed in `tests/gui/headless-session.sh`. The
 non-gating `gui-background-notification` job in `mandelbrot.yml` runs it against
-the bundle that workflow builds. Its first CI run failed in the UI driver,
-before any notification was tested, so the done-when check of issue #1966 stays
-open until the job passes. An encrypted room is not covered (the bot has no
-crypto stack); see the E2EE limits in `PRIVACY.md`.
+the bundle that workflow builds. Its first CI runs failed in the UI driver's
+login step, before any notification was tested, so the done-when check of
+issue #1966 stays open until the job passes. An encrypted room is not covered (the bot
+has no crypto stack); see the E2EE limits in `PRIVACY.md`.
