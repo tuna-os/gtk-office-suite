@@ -126,6 +126,7 @@ impl Compose {
         self.fields_dirty = true;
         let what = super::attachments::attachment_label(i18n_noop("Update {name}"), &to, 1);
         self.attachments[at] = to.clone();
+        self.signing.replaced(&from, &to);
         // Later saves of the same copy now replace the snapshot just attached.
         ATTACHED.with(|a| {
             for attached in a.borrow_mut().values_mut() {

@@ -10,11 +10,19 @@ lk-jwt-service.
 
 ## Summary
 
-Mandelbrot interoperates with deployed Element Call. Membership events are
-shape-identical, both clients read each other's memberships, calls connect in
-both directions, and crash cleanup works across implementations. The one
-unsupported surface is the future MSC4354 sticky-event mode, which is a known
-deferred item, not a regression.
+Mandelbrot's signalling interoperates with deployed Element Call, but encrypted
+media does not: see
+[Media E2EE: fails on key derivation](#media-e2ee-fails-on-key-derivation).
+Membership events are shape-identical, both clients read each other's memberships, calls connect in
+both directions, and crash cleanup works across implementations. The future
+MSC4354 sticky-event mode is also unsupported, which is a known deferred item,
+not a regression.
+
+Re-run on 2026-12-22 with the `livekit` crate 0.15.0, on natively started
+Synapse 1.167.1, livekit-server v1.10.1 and lk-jwt-service 0.4.4:
+`us-first default` in an encrypted room against Element Call v0.22.0 passed 7/7,
+and `ec-first default` against v0.30.2 passed 8/8. These scenarios check
+signalling and track subscription, not decrypted media.
 
 ## The state-key format question — resolved
 
@@ -75,13 +83,33 @@ Element Call's actual requirement is only that a peer device has published
 device keys; no verification or cross-signing step was reached. The Mandelbrot
 app satisfies this — matrix-sdk publishes device keys and
 `src/session/call/client_api.rs` sends keys with
-`encrypt_and_send_raw_to_device(..., CollectStrategy::AllDevices)`. So
-app-to-EC media E2EE is expected to work but **remains unproven**; proving it
-requires driving the real app rather than the example client.
+`encrypt_and_send_raw_to_device(..., CollectStrategy::AllDevices)`. The next
+section measures that path.
 
 Element Call rendered our participant correctly (padlock, participant count 2,
 audio-only avatar tile — correct, as we publish a silent microphone and no
 camera).
+
+## Media E2EE: fails on key derivation
+
+Measured on 2026-12-22 against Element Call v0.30.2 in its default mode, in an
+encrypted room, with `livekit` 0.15.0. A temporary client (not in the
+repository) joined with this crate, matrix-sdk and the app's own
+`client_api.rs`, so the media keys went over Olm. It published a 440 Hz tone and
+a green picture; Chromium published its fake microphone and camera. It did not
+use the app's UI or its capture and playback code.
+
+| Frame key derivation on our side | Audible audio frames from EC | Video frames from EC | EC plays our tone and video |
+|---|---|---|---|
+| PBKDF2, as `LivekitCallConnection::connect` does today | 0 | 0 | no |
+| HKDF, changed in a copy of the crate | 559 | 1321 | yes |
+
+Keys arrived Olm-encrypted in both runs. With PBKDF2, every frame then failed
+with `Failed to perform AES-GCM operation`. PBKDF2 is the default of LiveKit's
+`KeyProviderOptions`, in 0.13 as well as 0.15, so the `livekit` update did not
+cause this. Changing it breaks media with Mandelbrot versions that still use
+PBKDF2, and it is a change to call encryption, so it needs a maintainer's
+decision.
 
 ## MSC4354 sticky events (`matrix_2_0`) — the real compatibility gap
 
@@ -111,5 +139,6 @@ variant can be added alongside.
 * In the `matrix_2_0` run our membership manager flapped `ProbablyLeft`
   true/false repeatedly. Most likely the 2 s local restart timeout under a
   loaded synapse, but worth confirming it is not a state-machine bug.
-* Prove app-level media E2EE against Element Call by driving the real app.
+* Derive frame keys with HKDF, as Element Call does, then repeat the encrypted
+  call with the real app.
 * Consider matching `focus_selection` to the peer mode.

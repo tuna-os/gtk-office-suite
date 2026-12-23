@@ -1607,6 +1607,11 @@ pub struct SheetModel {
     /// fit a wrapped or resized cell, as a row at the built-in default is.
     /// Read once, on open, like `fit_rows`.
     pub grow_rows: std::collections::HashSet<usize>,
+    /// Rows an xlsx sized without making the height its own (`ht` without
+    /// `customHeight`): refitted on open, as Calc does, to the largest font
+    /// any of their cells is styled in, empty cells included, and grown
+    /// further for wrapped lines. Read once, on open, like `fit_rows`.
+    pub refit_rows: std::collections::HashSet<usize>,
     /// Cells whose text is styled piece by piece (xlsx rich text: a bold
     /// title over a small italic version line), keyed by (row, col). Drawn
     /// only while the cell still shows exactly these runs' text, so an edit
@@ -1740,6 +1745,7 @@ impl SheetModel {
             charts: Vec::new(),
             fit_rows: std::collections::HashSet::new(),
             grow_rows: std::collections::HashSet::new(),
+            refit_rows: std::collections::HashSet::new(),
             pictures: Vec::new(),
             text_boxes: Vec::new(),
             rich_text: std::collections::HashMap::new(),

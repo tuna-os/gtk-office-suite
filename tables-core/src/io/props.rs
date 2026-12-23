@@ -37,6 +37,9 @@ pub struct SheetXlsxProps {
     /// Rows the file asks to be fitted to their content on open (an ods
     /// row style with `style:use-optimal-row-height="true"`), 0-based.
     pub fit_rows: std::collections::HashSet<usize>,
+    /// Rows an xlsx gives a height (`ht`) but not as its own (no
+    /// `customHeight`), in pixels, 0-based: Calc refits them on open.
+    pub refit_rows: std::collections::HashMap<usize, f64>,
     /// Worksheet default row height in pixels, including rows absent from
     /// sheetData. Explicit row heights override this value.
     pub default_row_height: Option<f64>,
@@ -720,7 +723,13 @@ pub fn read_sheet_props_from_xlsx(
                 let tag = tag.split('>').next().unwrap_or("").trim_end_matches('/');
                 let hidden = xml_bool_attr(tag, "hidden");
                 let custom_height = xml_bool_attr(tag, "customHeight");
-                if !hidden && !custom_height {
+                let height = || {
+                    xml_attr(tag, "ht")
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|h| h.is_finite() && *h >= 0.0)
+                        .map(height_points_to_pixels)
+                };
+                if !hidden && !custom_height && height().is_none() {
                     continue;
                 }
                 if let Some(r) = xml_attr(tag, "r").and_then(|v| v.parse::<usize>().ok()) {
@@ -730,13 +739,11 @@ pub fn read_sheet_props_from_xlsx(
                         if hidden {
                             props.hidden_rows.insert(r - 1); // 1-based → 0-based
                         }
-                        if custom_height {
-                            if let Some(px) = xml_attr(tag, "ht")
-                                .and_then(|v| v.parse::<f64>().ok())
-                                .filter(|h| h.is_finite() && *h >= 0.0)
-                                .map(height_points_to_pixels)
-                            {
+                        if let Some(px) = height() {
+                            if custom_height {
                                 props.row_heights.insert(r - 1, px);
+                            } else if !hidden {
+                                props.refit_rows.insert(r - 1, px);
                             }
                         }
                     }
@@ -1982,7 +1989,8 @@ pub(super) fn read_sheet_props_from_ods_within(
     // Data styles live in content.xml's automatic styles, and a named one
     // can be in styles.xml.
     let styles_xml = zip.optional_part_to_string("styles.xml", &mut budget);
-    let default_font = super::ods_styles::document_default_font(&styles_xml);
+    // No default cell font of its own: Calc's (Liberation Sans 10), not Calibri 11.
+    let default_font = super::ods_styles::document_default_font(&styles_xml).or(Some(("Liberation Sans".into(), 10.0)));
     let mut data_styles = super::ods_numfmt::parse_data_styles(&styles_xml);
     data_styles.extend(super::ods_numfmt::parse_data_styles(&xml));
     let cell_styles = super::ods_styles::parse_ods_cell_styles(&xml, &data_styles);
@@ -2690,6 +2698,30 @@ Due &lt;Friday&gt;</t></r></text></comment>
         w.start_file("content.xml", zip::write::SimpleFileOptions::default()).unwrap();
         w.write_all(xml.as_bytes()).unwrap();
         w.finish().unwrap();
+    }
+
+    /// An ODS that sets no default cell font opens in Calc's own, Liberation
+    /// Sans 10, not the xlsx default (paginated-ods-header-margin); one that
+    /// sets it keeps its own.
+    #[test]
+    fn an_ods_without_a_default_font_takes_calcs() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = "<office:body><office:spreadsheet><table:table table:name=\"S\"><table:table-row>\
+                    <table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table>\
+                    </office:spreadsheet></office:body>";
+        let bare = dir.path().join("bare.ods");
+        write_ods_fixture(&bare, body);
+        let props = read_sheet_props_from_ods(bare.to_str().unwrap());
+        assert_eq!(props["S"].default_font, Some(("Liberation Sans".into(), 10.0)));
+        let own = dir.path().join("own.ods");
+        write_ods_with_styles(
+            &own,
+            body,
+            "<office:styles><style:default-style style:family=\"table-cell\">\
+             <style:text-properties style:font-name=\"DejaVu Sans\" fo:font-size=\"12pt\"/></style:default-style></office:styles>",
+        );
+        let props = read_sheet_props_from_ods(own.to_str().unwrap());
+        assert_eq!(props["S"].default_font, Some(("DejaVu Sans".into(), 12.0)));
     }
 
     #[test]

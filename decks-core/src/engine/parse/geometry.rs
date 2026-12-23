@@ -145,13 +145,20 @@ impl SlideScale {
     /// `body` with each empty paragraph's end mark sized as `text_runs`
     /// sizes the runs: a blank line between bullets on a 13.33-inch slide
     /// was drawn at its unscaled size, 1.33x the height of the text round it.
+    /// The body records the type's factor, and the slide's stretch where the
+    /// two axes take different ones.
     pub fn text_body(&self, mut body: super::super::text_body::TextBody) -> super::super::text_body::TextBody {
+        use super::super::text_body::FileTextFactor;
         let k = self.text_factor();
         if (k - 1.0).abs() >= 1e-6 {
             for end in body.paras.iter_mut().filter_map(|p| p.end_run.as_mut()) {
                 Self::scale_size(end, k);
             }
-            body.text_factor = super::super::text_body::FileTextFactor(Some((k * 1000.0).round().clamp(1.0, f64::from(u16::MAX)) as u16));
+            body.text_factor.type_size = Some(FileTextFactor::thousandths(k));
+        }
+        let stretch = self.x / self.y;
+        if (stretch - 1.0).abs() >= 1e-6 {
+            body.text_factor.stretch = Some(FileTextFactor::thousandths(stretch));
         }
         body
     }

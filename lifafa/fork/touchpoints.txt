@@ -349,3 +349,12 @@ src/worker/tls.rs
 docs/BUILDING.md
 resources/hylki.gresource.xml
 src/ui/print_preview/attachment.rs
+
+# Signing an attached PDF (#2537): the user guide's Signing a PDF section and
+# the Import Certificate… button, and the feature list's line on it.
+docs/DOCUMENTATION.md
+docs/FEATURES.md
+
+# Whether Tuna's dictation input source is enabled, read beside the other
+# desktop settings, so a quick reply shows no second microphone (#3040).
+src/desktop/session.rs
