@@ -819,6 +819,70 @@ class MandelbrotGuiScriptPaths(MandelbrotGuiScripts):
                     self.assertEqual(calls, {}, "nothing may start without a bundle")
 
 
+class MandelbrotFailureOutput(MandelbrotGuiScripts):
+    """A red background-notification run explains itself in the job log."""
+
+    SCRIPT = "mandelbrot/tests/e2e/run-gui-background-notification.sh"
+    TOKEN = "syt_Z3Vp_abcdefghijklmnopqrst_0a1b2c"
+    # What the script calls inside the D-Bus session. `python3` is the UI
+    # driver: DRIVER_FAILS names the step that fails and leaves a tree dump.
+    STUBS = {
+        **MandelbrotGuiScripts.STUBS,
+        "sleep": f"exec {shutil.which('sleep')} 0.05",
+        "mutter": f"exec {sys.executable} -c 'import os, socket, time\n"
+                  's = socket.socket(socket.AF_UNIX)\n'
+                  's.bind(os.environ["XDG_RUNTIME_DIR"] + "/" + os.environ["WAYLAND_DISPLAY"])\n'
+                  "time.sleep(60)'",
+        "gnome-keyring-daemon": "cat >/dev/null; echo GNOME_KEYRING_CONTROL=stub",
+        "dbus-update-activation-environment": ":",
+        "secret-tool": "cat >/dev/null; printf probe",
+        "gdbus": "echo interface org.freedesktop.portal.Secret",
+        "dbus-send": "echo 'string \"org.tunaos.mandelbrot\"'",
+        "dbus-monitor": "for i in $(seq 100); do echo \"signal monitor-line-$i.\"; done",
+        "flatpak": 'case "$*" in *RUST_LOG*) for i in $(seq 100); do echo "app-line-$i."; done; '
+                   f'echo "Bearer {TOKEN}"; exec {shutil.which("sleep")} 60;; esac',
+        "python3": 'case " $* " in *" $DRIVER_FAILS "*) mkdir -p "$3"; '
+                   'for i in $(seq 300); do echo "tree-line-$i."; done >"$3/01-missing.txt"; '
+                   'echo "driver-says-why"; exit 1;; esac',
+    }
+
+    def _in_session(self, driver_fails):
+        run, _workspace, _calls = self._run(
+            'export LOG_DIR="$PWD/logs" XDG_RUNTIME_DIR="$TMPDIR" XDG_CONFIG_HOME="$TMPDIR"; '
+            f'mkdir "$LOG_DIR"; {self.SCRIPT}',
+            MANDELBROT_TEST_IN_DBUS="1", DRIVER_FAILS=driver_fails, NOTIFY_TIMEOUT="1", GITHUB_ACTIONS="true",
+            GUI_USER="gui", GUI_MXID="@gui:s", BOT_USER="bot", BOT_TOKEN=self.TOKEN, GROUP_ROOM="!g", DM_ROOM="!d")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertNotIn(self.TOKEN, run.stdout + run.stderr)
+        return run.stdout
+
+    def test_a_failed_login_prints_the_driver_log_the_app_log_and_the_tree(self):
+        out = self._in_session("login")
+        self.assertIn("\n::error::gui-login ", out)
+        self.assertEqual(out.count("driver-says-why"), 1)
+        self.assertIn("app-line-100.", out)
+        self.assertNotIn("app-line-40.", out, "only the end of the app log")
+        self.assertIn("tree-line-200.", out)
+        self.assertNotIn("tree-line-201.", out)
+        self.assertNotIn("monitor-line", out)
+
+    def test_a_missing_notification_prints_the_end_of_the_bus_log(self):
+        out = self._in_session("nothing")
+        self.assertIn("\n::error::dm-notification 0 notifications", out)
+        self.assertEqual(out.count("monitor-line-100."), 1)
+        self.assertNotIn("monitor-line-20.", out)
+        self.assertIn("app-line-100.", out)
+
+    def test_only_a_failure_on_github_is_an_annotation(self):
+        for status, actions, expected in (("FAIL", "true", 1), ("PASS", "true", 0), ("INFO", "true", 0),
+                                          ("FAIL", "", 0)):
+            with self.subTest(status=status, actions=actions):
+                run, _workspace, _calls = self._run(
+                    f". mandelbrot/tests/e2e/harness-lib.sh; result {status} name details", GITHUB_ACTIONS=actions)
+                self.assertEqual(run.returncode, 0)
+                self.assertEqual(run.stdout.splitlines().count("::error::name details"), expected)
+
+
 class MandelbrotStackImages(MandelbrotGuiScripts):
     """CI starts these containers, two of them on the host's network, so a tag
     its owner re-pushes must not change what runs here (#1966)."""
@@ -861,14 +925,25 @@ class MandelbrotStackImages(MandelbrotGuiScripts):
 
 
 class _Node:
-    """An AT-SPI accessible, as far as mandelbrot/tests/gui/drive_app.py looks."""
+    """An AT-SPI accessible, as far as mandelbrot/tests/gui/drive_app.py looks.
 
-    def __init__(self, role, name="", children=(), on_press=None):
+    As in PyGObject, an interface getter returns the accessible itself, so
+    `get_name` is always the accessible's own and takes no index."""
+
+    def __init__(self, role, name="", children=(), on_press=None, actions=("click",), checked=False, editable=False):
         self.role, self.name, self.children, self.on_press = role, name, list(children), on_press
-        self.showing = True
+        self.actions = actions if on_press else ()
+        self.checked, self.editable = checked, editable
+        self.showing, self.parent = True, None
+        self.done, self.text = [], None
+        for child in self.children:
+            child.parent = self
 
     def get_name(self):
         return self.name
+
+    def get_parent(self):
+        return self.parent
 
     def get_description(self):
         return ""
@@ -883,13 +958,32 @@ class _Node:
         return self.children[index]
 
     def get_state_set(self):
-        return types.SimpleNamespace(contains=lambda state: self.showing and state in ("showing", "visible"))
+        states = {"checked"} if self.checked else set()
+        if self._on_screen():
+            states |= {"showing", "visible"}
+        return types.SimpleNamespace(contains=lambda state: state in states)
+
+    def _on_screen(self):
+        return self.showing and (self.parent is None or self.parent._on_screen())
 
     def get_action_iface(self):
-        if self.on_press is None:
-            return None
-        return types.SimpleNamespace(
-            get_n_actions=lambda: 1, get_name=lambda index: "click", do_action=lambda index: self.on_press())
+        return self if self.actions else None
+
+    def get_n_actions(self):
+        return len(self.actions)
+
+    def get_action_name(self, index):
+        return self.actions[index]
+
+    def do_action(self, index):
+        self.done.append(self.actions[index])
+        self.on_press()
+
+    def get_editable_text_iface(self):
+        return self if self.editable else None
+
+    def set_text_contents(self, text):
+        self.text = text
 
     def get_component_iface(self):
         return types.SimpleNamespace(grab_focus=lambda: True)
@@ -986,6 +1080,66 @@ class MandelbrotDriver(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self._drive(app, "close-window")
         self.assertTrue(self.keys, "Ctrl+W is the fallback")
+
+    def _login(self, with_switch=True, switch_works=True, close_works=True, dialog_close=True):
+        """Log in to a window laid out like Mandelbrot's, with the Advanced
+        dialog open; return the nodes the tests look at."""
+        def toggle():
+            switch.checked = switch.checked and not switch_works
+
+        def close_dialog():
+            dialog.showing = not close_works
+
+        # GTK gives a label its clipboard and menu actions, and puts it before
+        # the switch of the same name.
+        label = _Node("label", "Auto-Discovery", on_press=lambda: None,
+                      actions=("clipboard.copy", "selection.delete", "menu.popup"))
+        switch = _Node("switch", "Auto-Discovery", on_press=toggle, actions=("menu.popup", "toggle"), checked=True)
+        row = _Node("list item", "Auto-Discovery", [label, switch] if with_switch else [label])
+        dialog_button = _Node("button", "Close", on_press=close_dialog)
+        header = _Node("panel", children=[dialog_button] if dialog_close else [])
+        dialog = _Node("dialog", "Homeserver Discovery", [header, _Node.nested(6, row)])
+        window_button = _Node("button", "Close", on_press=lambda: setattr(frame, "showing", False))
+        homeserver = _Node("text", "Homeserver", editable=True)
+        frame = _Node("frame", "Mandelbrot", [
+            _Node.nested(3, window_button),
+            *(_Node("button", name, on_press=lambda: None) for name in ("Log In", "Advanced…", "Next")),
+            homeserver, _Node("text", "Matrix Username", editable=True), _Node("text", "Password", editable=True),
+            _Node("button", "Main Menu"), dialog])
+        nodes = types.SimpleNamespace(label=label, switch=switch, dialog_button=dialog_button,
+                                      window_button=window_button, homeserver=homeserver, error=None)
+        try:
+            self._drive(_Node("application", "fractal", [frame]), "login",
+                        "--homeserver", "http://hs", "--username", "gui", "--password", "secret")
+        except SystemExit as error:
+            nodes.error = str(error)
+        return nodes
+
+    def test_login_toggles_the_switch_and_not_the_label_of_the_same_name(self):
+        nodes = self._login()
+        self.assertIsNone(nodes.error)
+        self.assertEqual((nodes.label.done, nodes.switch.done), ([], ["toggle"]))
+        self.assertFalse(nodes.switch.checked)
+        self.assertEqual(nodes.homeserver.text, "http://hs")
+
+    def test_login_closes_the_dialog_and_not_the_main_window(self):
+        nodes = self._login()
+        self.assertEqual((nodes.window_button.done, nodes.dialog_button.done), ([], ["click"]))
+
+    def test_login_never_falls_back_to_the_main_windows_close_button(self):
+        nodes = self._login(dialog_close=False)
+        self.assertIn("Close button", nodes.error or "")
+        self.assertEqual(nodes.window_button.done, [])
+
+    def test_login_fails_when_auto_discovery_cannot_be_turned_off(self):
+        for case, error in (({"with_switch": False}, "waiting for auto-discovery"),
+                            ({"switch_works": False}, "could not turn auto-discovery off"),
+                            ({"close_works": False}, "did not close")):
+            with self.subTest(**case):
+                nodes = self._login(**case)
+                self.assertIn(error, nodes.error or "")
+                self.assertIsNone(nodes.homeserver.text)
+                self.assertTrue(os.listdir(self.dumps), "a failure dumps the tree")
 
 
 if __name__ == "__main__":

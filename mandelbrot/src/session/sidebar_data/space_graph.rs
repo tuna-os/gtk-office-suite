@@ -581,19 +581,20 @@ pub(crate) fn uncovered_networks(graph: &SpaceGraph, rooms: &[RoomNetworkInfo]) 
             if !contains_room(&descendants, &room.room_id, room.predecessor_id.as_deref()) {
                 continue;
             }
-            let Some(network) = room.network_name.as_deref().filter(|n| !n.is_empty()) else {
+            if let Some(network) = room.network_name.as_deref().filter(|n| !n.is_empty()) {
+                if let Some(existing) = space_network {
+                    if existing != network {
+                        has_multiple = true;
+                        break;
+                    }
+                } else {
+                    space_network = Some(network);
+                }
+                space_rooms.push(&room.room_id);
+            } else {
                 has_unbridged = true;
                 break;
-            };
-            if let Some(existing) = space_network {
-                if existing != network {
-                    has_multiple = true;
-                    break;
-                }
-            } else {
-                space_network = Some(network);
             }
-            space_rooms.push(&room.room_id);
         }
 
         if !has_unbridged

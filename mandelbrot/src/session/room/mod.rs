@@ -2709,7 +2709,6 @@ async fn set_beeper_inbox_state(
 /// What is known about the other member of a direct chat, to tell whether
 /// they are a bridge bot.
 #[derive(Debug, Clone, Copy)]
-#[allow(clippy::struct_excessive_bools)]
 struct DirectMemberBotInfo {
     /// The member is a configured bridge's bot.
     is_known_bridge: bool,

@@ -80,7 +80,42 @@ in_dbus_session "$SELF" "$@"
 
 # --- inside the private D-Bus session --------------------------------------
 MONITOR_PID=""
+MONITOR_LOG=$LOG_DIR/dbus-monitor.log
+# The logs of the failed steps, for show_failure.
+FAILED_LOGS=()
+NOTIFICATION_FAILED=0
+
+# Print what a red run needs to be understood from the job log alone, without
+# the uploaded evidence bundle. Access tokens are cut out of the logs.
+show_failure() {
+    local file tree=""
+    for file in "$LOG_DIR"/a11y/*; do
+        if [ -f "$file" ] && { [ -z "$tree" ] || [ "$file" -nt "$tree" ]; }; then tree=$file; fi
+    done
+    {
+        for file in "${FAILED_LOGS[@]}"; do
+            [ -f "$file" ] || continue
+            echo "===== ${file##*/} ====="
+            cat "$file"
+        done
+        if [ "$NOTIFICATION_FAILED" = 1 ]; then
+            echo "===== ${MONITOR_LOG##*/} (last 80 lines) ====="
+            tail -n 80 "$MONITOR_LOG"
+        fi
+        if [ -f "$LOG_DIR/app.log" ]; then
+            echo "===== app.log (last 60 lines) ====="
+            tail -n 60 "$LOG_DIR/app.log"
+        fi
+        if [ -n "$tree" ]; then
+            echo "===== a11y/${tree##*/} (first 200 lines) ====="
+            head -n 200 "$tree"
+        fi
+    } | sed -E 's/\b(sy[tr]_|Bearer )[A-Za-z0-9_.+\/=-]+/\1[redacted]/g'
+}
+
 cleanup() {
+    local status=$?
+    [ "$status" = 0 ] || show_failure
     [ -n "$MONITOR_PID" ] && kill "$MONITOR_PID" 2>/dev/null
     python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 5 dump >/dev/null 2>&1
     stop_app
@@ -100,7 +135,7 @@ if python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 180 login \
     --done-names "Main Menu" "$GROUP_NAME" >"$LOG_DIR/drive-login.log" 2>&1; then
     result PASS gui-login "logged in and finished session setup through the UI"
 else
-    cat "$LOG_DIR/drive-login.log"
+    FAILED_LOGS+=("$LOG_DIR/drive-login.log")
     result FAIL gui-login "see drive-login.log and the a11y/ tree dumps"
     summary
     exit 1
@@ -114,13 +149,14 @@ if flatpak --user run --command=gsettings "$APP_ID" set "$APP_ID" run-in-backgro
     >"$LOG_DIR/gsettings.log" 2>&1; then
     result PASS set-run-in-background "run-in-background set to true"
 else
+    FAILED_LOGS+=("$LOG_DIR/gsettings.log")
     result FAIL set-run-in-background "see gsettings.log"
 fi
 
 python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 close-window \
     >"$LOG_DIR/drive-close.log" 2>&1 ||
     {
-        cat "$LOG_DIR/drive-close.log"
+        FAILED_LOGS+=("$LOG_DIR/drive-close.log")
         result FAIL close-window "could not close the main window; see drive-close.log"
         summary
         exit 1
@@ -135,13 +171,13 @@ bus_has_app() {
 if kill -0 "$APP_PID" 2>/dev/null && bus_has_app; then
     result PASS app-stays-alive "window closed, app still running and on the bus"
 else
+    FAILED_LOGS+=("$LOG_DIR/drive-close.log")
     result FAIL app-stays-alive "app exited or left the bus when its window was closed"
     summary
     exit 1
 fi
 
 # --- 2. send while "closed" --------------------------------------------------
-MONITOR_LOG=$LOG_DIR/dbus-monitor.log
 dbus-monitor --session \
     "type='method_call',interface='org.freedesktop.Notifications',member='Notify'" \
     "type='method_call',interface='org.freedesktop.portal.Notification',member='AddNotification'" \
@@ -198,6 +234,7 @@ check_notification() { # name room_id needle
     if [ "$count" = 1 ]; then
         result PASS "$name-notification" "exactly one notification with '$needle'"
     else
+        NOTIFICATION_FAILED=1
         result FAIL "$name-notification" "$count notifications with '$needle' (want 1); see dbus-monitor.log"
     fi
 }
@@ -231,6 +268,7 @@ open_and_check() { # name room_id room_name message_text
             >>"$LOG_DIR/drive-open-$1.log" 2>&1; then
         result PASS "$1-opens-room" "the window now shows '$3'"
     else
+        FAILED_LOGS+=("$LOG_DIR/open-$1.log" "$LOG_DIR/drive-open-$1.log")
         result FAIL "$1-opens-room" "see open-$1.log and drive-open-$1.log"
     fi
 }

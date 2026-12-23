@@ -90,7 +90,9 @@ def action_names(node):
         action = node.get_action_iface()
         if action is None:
             return []
-        return [action.get_name(i) for i in range(action.get_n_actions())]
+        # Not get_name(): the binding returns the accessible itself here, whose
+        # get_name() is the accessible's name and takes no index.
+        return [action.get_action_name(i) for i in range(action.get_n_actions())]
     except GLib.Error:
         return []
 
@@ -166,7 +168,8 @@ class Driver:
             self.dump(f"no-action-{label}")
             raise SystemExit(f"{label}: {describe(node)} has no action")
         index = next(
-            (i for i, name in enumerate(names) if name in ("click", "activate", "press")), 0
+            (i for i, name in enumerate(names) if name in ("click", "activate", "press", "toggle")),
+            0,
         )
         log(f"pressing {label}: {describe(node)} via {names[index] if names else index!r}")
         node.get_action_iface().do_action(index)
@@ -210,6 +213,8 @@ def name_contains(text):
 
 
 BUTTON = ("push button", "toggle button", "button")
+CHECKABLE = ("switch", "toggle button", "check box")
+TOP_LEVEL = ("frame", "window", "application")
 
 
 def editable_in(driver, label_names):
@@ -243,28 +248,67 @@ def wait_editable(driver, label_names, timeout):
     raise SystemExit(f"timed out waiting for the {label_names[0]!r} entry")
 
 
+def becomes(condition, timeout=5):
+    """Whether `condition()` comes true within `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)  # pacing: poll interval
+    return True
+
+
+def dialog_close_button(node):
+    """The Close button of the dialog that holds `node`.
+
+    The main window has a Close button too, and pressing that one quits the
+    app, so look in the nearest ancestor of `node` that contains one and stop
+    before the top-level window.
+    """
+    is_close = named("Close", roles=BUTTON)
+    try:
+        ancestor = node.get_parent()
+        while ancestor is not None and ancestor.get_role_name() not in TOP_LEVEL:
+            for candidate, _ in walk(ancestor):
+                if is_close(candidate) and is_showing(candidate) and action_names(candidate):
+                    return candidate
+            ancestor = ancestor.get_parent()
+    except GLib.Error:
+        pass
+    return None
+
+
+def turn_auto_discovery_off(driver):
+    """Turn Auto-Discovery off in the open Advanced dialog, and close it."""
+    # The row's label carries the same name, comes first in the tree and has
+    # actions of its own (clipboard.copy and so on), so go by the role too.
+    is_switch = named("Auto-Discovery", roles=CHECKABLE)
+    switch = driver.wait_for(
+        "auto-discovery", lambda node: is_switch(node) and bool(action_names(node)), 10
+    )
+    if is_checked(switch):
+        driver.press(switch, "Auto-Discovery")
+        if not becomes(lambda: not is_checked(switch)):
+            driver.dump("auto-discovery-still-on")
+            raise SystemExit("could not turn auto-discovery off")
+
+    close = dialog_close_button(switch)
+    if close is None:
+        driver.dump("missing-dialog-close")
+        raise SystemExit("the Advanced dialog has no Close button")
+    driver.press(close, "Close (Advanced dialog)")
+    if not becomes(lambda: not is_showing(switch)):
+        driver.dump("dialog-still-open")
+        raise SystemExit("the Advanced dialog did not close")
+
+
 def step_login(driver, args):
     driver.press(driver.wait_for("log-in", named("Log In", roles=BUTTON), 60), "Log In")
 
     # A homeserver URL (rather than a server name) is only accepted with
     # auto-discovery off: Advanced… -> Auto-Discovery.
     driver.press(driver.wait_for("advanced", named("Advanced…", roles=BUTTON), 30), "Advanced…")
-    # Both the row and the switch inside it carry the name; only one of them
-    # is actionable.
-    switch = driver.wait_for(
-        "auto-discovery",
-        lambda node: named("Auto-Discovery")(node) and bool(action_names(node)),
-        10,
-    )
-    if is_checked(switch):
-        driver.press(switch, "Auto-Discovery")
-        time.sleep(1)
-    if is_checked(switch):
-        driver.dump("auto-discovery-still-on")
-        raise SystemExit("could not turn auto-discovery off")
-    close = driver.find_all(named("Close", roles=BUTTON))
-    if close:
-        driver.press(close[0], "Close")
+    turn_auto_discovery_off(driver)
 
     entry = wait_editable(driver, ("Homeserver", "Homeserver URL"), 30)
     driver.fill(entry, args.homeserver, "homeserver")
@@ -354,9 +398,10 @@ def step_close_window(driver, args):
     bar of the content pane, and a banner or a dialog can have one too. So each
     showing Close button is pressed in turn until the window is gone.
 
-    The button's name is unverified against a real accessibility tree, so
-    Ctrl+W (bound to window.close in application.rs) is tried last. AT-SPI
-    synthesizes keys through X11, so a compositor without X11 may ignore it.
+    GTK 4 names the window control `Close` on a real accessibility tree.
+    Ctrl+W (bound to window.close in application.rs) is only the last resort:
+    AT-SPI synthesizes keys through X11, so a compositor without X11 may
+    ignore it.
     """
     is_close = named("Close", roles=BUTTON)
     for node in driver.find_all(lambda node: is_close(node) and bool(action_names(node))):

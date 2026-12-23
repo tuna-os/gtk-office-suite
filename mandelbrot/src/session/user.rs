@@ -60,6 +60,10 @@ mod imp {
         /// Whether this user is currently ignored.
         #[property(get)]
         is_ignored: Cell<bool>,
+        /// Whether this user's profile marks it as a bridge bot
+        /// (`com.beeper.bridge.is_bridge_bot`).
+        #[property(get)]
+        is_bridge_bot: Cell<bool>,
         ignored_handler: RefCell<Option<glib::SignalHandlerId>>,
         /// How the remote network identifies this user, if they are a user of
         /// a room's bridge and their profile says so
@@ -68,13 +72,6 @@ mod imp {
         /// anyone can put these fields in their own profile.
         #[property(get)]
         bridge_identifiers: RefCell<String>,
-        /// Whether this user's own profile says that they are a bot, of a
-        /// bridge or of the remote network
-        /// (`com.beeper.bridge.is_bridge_bot`). Set by `set_ghost_profile` or
-        /// `set_is_bridge_bot`. Anyone can put this field in their own
-        /// profile, so callers must gate it as `is_bridge_bot_dm` does.
-        #[property(get)]
-        is_bridge_bot: Cell<bool>,
         /// Whether the bridge fields of the profile were requested.
         pub(super) bridge_profile_requested: Cell<bool>,
     }
