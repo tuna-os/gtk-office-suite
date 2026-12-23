@@ -56,6 +56,7 @@ from PIL import Image, ImageOps
 # Sibling modules: this file is also loaded by path (tests, export_compare).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from capture import PAGED_DUMP
 from compare_ocr import (  # noqa: F401  (re-exported: tests and export_compare use compare.<name>)
     LOST_LINE_MIN_WORDS,
     PX_TO_PT,
@@ -319,7 +320,8 @@ def window_to_page(ref, ours, scale):
     (fit to page, a print scale) and need not start at A1. So the page is
     found in our capture from the words both read (page_in_capture), and
     `scale` becomes the size ratio those words give. Only when our capture
-    holds clearly more than that region (PAGE_WINDOW_OVERFLOW); otherwise,
+    holds clearly more than that region (PAGE_WINDOW_OVERFLOW), or a whole
+    line or column of text past it (text_past_window); otherwise,
     or when too few words pair, the capture is scored whole, as before."""
     found = page_in_capture(ref, ours)
     if not found:
@@ -811,11 +813,13 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
     ours_pages = sorted(glob.glob(os.path.join(d, f"{tier}-[0-9]*.png")), key=page_no)
     if not lo_pages or not ours_pages:
         return None
+    n_printed = len(lo_pages)
     # Tier B can only see the pages on screen (capture.py stops at the
     # viewport), so it is scored on those; Tier A judges the rest. Tables
     # has no pages on screen: its Tier A dump is the grid's viewport too
-    # (tables/src/window.rs writes A-1 only), so a sheet LibreOffice prints
-    # on nine pages scored eight of them as missing. The real corpus showed
+    # (tables/src/window.rs writes A-1 only, except for PAGED_DUMP
+    # fixtures, whose page count is checked below), so a sheet LibreOffice
+    # prints on nine pages scored eight of them as missing. The real corpus showed
     # it (#1200): every Tables document red in A, amber in B, from the same
     # picture.
     partial = tier == "B" or app == "tables"
@@ -876,6 +880,14 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
     m["lost_line_words"] = [ln for p in per_page for ln in p.get("lost_line_words", [])]
     m["pages_lo"], m["pages_ours"] = len(lo_pages), len(ours_pages)
     m["page_count_match"] = partial or len(lo_pages) == len(ours_pages)
+    if tier == "A" and f"{app}/{feature}" in PAGED_DUMP:
+        # Here Tier A does write one image per printed page, so another
+        # number of images is our pagination differing from LibreOffice's.
+        # One image alone is a lost page break: Tables then writes the whole
+        # sheet, and window_to_page cuts a page 1 out of it that scores
+        # green (#3244).
+        m["pages_lo"] = n_printed
+        m["page_count_match"] = n_printed == len(ours_pages)
     if lo_page is not None:
         m["lo_page"] = lo_page
     if app == "tables" and feature == "wrap-text":
