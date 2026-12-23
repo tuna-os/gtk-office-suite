@@ -53,7 +53,8 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     export LOG_DIR GUI_USER ROOM SHARE_FILE COMPOSE
     trap - EXIT
 fi
-in_dbus_session "$0" "$@"
+# The cd above broke a relative $0; this is the script's absolute path.
+in_dbus_session "$PWD/${0##*/}" "$@"
 
 # --- inside the private D-Bus session --------------------------------------
 cleanup() {

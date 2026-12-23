@@ -432,6 +432,21 @@ jobs:
           # The runner also has podman; the stack belongs to Docker.
           COMPOSE: docker compose
         run: mandelbrot/tests/e2e/run-gui-call.sh "$GITHUB_WORKSPACE/Mandelbrot-CI.flatpak"
+      - name: Print the journey's logs
+        if: failure()
+        run: |
+          logs=mandelbrot/tests/e2e/logs
+          if [ ! -d "$logs" ]; then
+            echo "no logs: $logs does not exist"
+            exit 0
+          fi
+          find "$logs" -type f -print0 | sort -z | while IFS= read -r -d '' file; do
+            echo "::group::$file"
+            tail -n 80 "$file" || true
+            # A last line without a newline would swallow the endgroup command.
+            echo
+            echo "::endgroup::"
+          done
       - name: Upload the journey's logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7.0.2

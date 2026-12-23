@@ -78,7 +78,8 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     # The private session's script takes over the teardown.
     trap - EXIT
 fi
-in_dbus_session "$0" "$@"
+# The cd above broke a relative $0; this is the script's absolute path.
+in_dbus_session "$PWD/${0##*/}" "$@"
 
 # --- inside the private D-Bus session --------------------------------------
 BOT_PID=""

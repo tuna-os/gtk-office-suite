@@ -185,3 +185,42 @@ def test_mandelbrots_gui_harness_reads_its_own_manifest():
         os.path.join(REPO, "mandelbrot", "org.tunaos.mandelbrot.json"))
     assert os.path.isfile(manifest())
     assert manifest(MANIFEST="/elsewhere.json") == "/elsewhere.json"
+
+
+def _run_harness(cwd, stubs, *command):
+    # dbus-run-session is replaced by a stub that runs its command, so this
+    # needs no D-Bus. It says that it started, to tell a refusal from a failure.
+    stubs.mkdir(exist_ok=True)
+    stub = stubs / "dbus-run-session"
+    stub.write_text('#!/bin/sh\necho session started\nshift\nexec "$@"\n')
+    stub.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "MANDELBROT_TEST_IN_DBUS"}
+    return subprocess.run(command, cwd=cwd, env=env | {"PATH": f"{stubs}:{env['PATH']}"},
+                          capture_output=True, text=True)
+
+
+def test_mandelbrots_gui_scripts_start_by_a_relative_path(tmp_path):
+    # CI starts them by a relative path, which no longer resolves after their
+    # cd. Each script's own cd and re-exec lines run here, without the rest.
+    harness = os.path.join(REPO, "mandelbrot", "tests", "gui", "headless-session.sh")
+    e2e = os.path.join(REPO, "mandelbrot", "tests", "e2e")
+    (tmp_path / "e2e").mkdir()
+    for name in ("run-gui-call.sh", "run-gui-handoff.sh", "run-gui-background-notification.sh"):
+        with open(os.path.join(e2e, name), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        cd, = [line for line in lines if line.startswith('cd "$(dirname "$0")"')]
+        reexec, = [line for line in lines if line.startswith("in_dbus_session ")]
+        (tmp_path / "e2e" / name).write_text(
+            f'{cd}\n. "{harness}"\n{reexec}\necho "inside with $1"\n')
+        run = _run_harness(tmp_path, tmp_path / "stubs", "bash", f"e2e/{name}", "a bundle")
+        assert (run.returncode, run.stdout) == (
+            0, "session started\ninside with a bundle\n"), (name, run.stderr)
+
+
+def test_mandelbrots_gui_harness_refuses_a_script_it_cannot_find(tmp_path):
+    harness = os.path.join(REPO, "mandelbrot", "tests", "gui", "headless-session.sh")
+    for missing in ("no-such-dir/script.sh", "no-such-script.sh", "."):
+        run = _run_harness(tmp_path, tmp_path / "stubs", "bash", "-c",
+                           '. "$1"; in_dbus_session "$2"', "bash", harness, missing)
+        assert run.returncode == 2, (missing, run)
+        assert "FATAL" in run.stdout and "session started" not in run.stdout
