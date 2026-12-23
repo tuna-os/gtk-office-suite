@@ -2,8 +2,8 @@
 
 Mandelbrot has native MatrixRTC voice and video calling: calls run inside the app, with a GNOME
 call UI, and no embedded browser. Calling is **experimental** — it works against live
-homeservers and interoperates with Element Call, but it is new code and still has the gaps listed
-under [Known limitations](#known-limitations). Please
+homeservers, but it is new code. Calls with Element Call connect without audio or video; see
+[Interoperability](#interoperability) and [Known limitations](#known-limitations). Please
 [file issues](https://github.com/tuna-os/gtk-office-suite/issues?q=is%3Aissue+label%3Amandelbrot) for anything that does not work.
 
 For the implementation side, see [ARCHITECTURE.md](ARCHITECTURE.md#matrixrtc-calling).
@@ -122,8 +122,10 @@ it. Against **Element Call v0.22.0** on a live stack (see
 
 Known interop gaps:
 
-* End-to-end encrypted _media_ with Element Call is expected to work but has not yet been proven
-  end to end.
+* Audio and video do not work with Element Call. The call connects and the media keys are
+  exchanged, but the two clients derive different encryption keys from them, so neither can decrypt
+  the other. Measured against Element Call v0.30.2; see
+  [tests/e2e/CONFORMANCE.md](../tests/e2e/CONFORMANCE.md#media-e2ee-fails-on-key-derivation).
 * Element Call's experimental MSC4354 "matrix 2.0" mode (sticky timeline memberships) is not
   supported: Mandelbrot cannot see Element Call participants running in that mode.
 
