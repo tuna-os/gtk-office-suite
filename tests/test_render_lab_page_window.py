@@ -80,29 +80,6 @@ def test_a_slightly_larger_capture_is_whole_when_the_pairing_disagrees(monkeypat
     assert same is ours and scale == 1.1
 
 
-def test_two_rows_past_a_page_drawn_at_our_size_are_cut(monkeypatch):
-    """44 rows on screen, 42 on the page, the words placing it at exactly
-    our size: 5% is not reached, but the two rows were squeezed onto the
-    page and every line drifted (tables/paginated-letter B: SSIM 0.69,
-    #3244)."""
-    compare = _compare()
-    ref = Image.new("RGB", (324, 839), "white")
-    ours = Image.new("RGB", (326, 880), "white")
-    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (1.0, 1.75, 325.0, 840.75, 1.0))
-    _, cut, scale = compare.window_to_page(ref, ours, 1.027)
-    assert cut.size == (324, 839)
-    assert scale == pytest.approx(1.0)
-
-
-def test_less_than_a_row_past_the_page_is_scored_whole(monkeypatch):
-    compare = _compare()
-    ref = Image.new("RGB", (324, 839), "white")
-    ours = Image.new("RGB", (326, 850), "white")
-    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (1.0, 1.0, 325.0, 840.0, 1.0))
-    _, same, scale = compare.window_to_page(ref, ours, 1.01)
-    assert same is ours and scale == 1.01
-
-
 def _text_rows(size, origin, rows):
     """`rows` lines of text 20 px apart from `origin`, each line inked
     differently, so a line drawn at another line's place does not match."""
@@ -361,6 +338,21 @@ def test_a_last_row_the_window_cuts_through_is_not_past_it(monkeypatch):
     _rows(ours, 0, 200, range(4, 480, 10))
     ours.paste((0, 0, 0), (0, 476, 196, 486))
     monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (0, 0, 200, 480, 1.0))
+    monkeypatch.setattr(compare, "snap_window_to_ink", lambda r, o, found: found)
+    _, same, scale = compare.window_to_page(ref, ours, 1.025)
+    assert same is ours and scale == 1.025
+
+
+def test_a_taller_last_row_is_not_past_a_full_height_page(monkeypatch):
+    """The same 2% on a page twice as long: our capture is 24 px taller, a
+    whole row's height, but the only text past the window is still the
+    page's own last row. How much taller the capture is must not cut it."""
+    compare = _compare()
+    ref = Image.new("RGB", (200, 960), "white")
+    ours = Image.new("RGB", (200, 984), "white")
+    _rows(ours, 0, 200, range(4, 940, 20))
+    ours.paste((0, 0, 0), (0, 952, 196, 972))
+    monkeypatch.setattr(compare, "page_in_capture", lambda r, o: (0, 0, 200, 960, 1.0))
     monkeypatch.setattr(compare, "snap_window_to_ink", lambda r, o, found: found)
     _, same, scale = compare.window_to_page(ref, ours, 1.025)
     assert same is ours and scale == 1.025

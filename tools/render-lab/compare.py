@@ -129,14 +129,6 @@ PAGE_WINDOW_OVERFLOW = 1.15
 # 11% too big (tables/wide-unheaded-deep-sea-stock, #2657). An unsure
 # pairing (k far from 1) still needs the larger overflow.
 PAGE_WINDOW_OVERFLOW_SAME_SIZE = 1.05
-# Where the words put the page at exactly our size (within
-# PAGE_WINDOW_EXACT_SCALE), a row more than it holds is cut whatever share of
-# the page that is: two rows past a 42-row page are 4.9%, and scored whole
-# they were squeezed onto it, every line drifting (paginated-letter and
-# paginated-ods-header-margin B, #3244). Rows are 20 px by default, 16 px or
-# so in small print.
-PAGE_WINDOW_EXACT_SCALE = 0.01
-PAGE_WINDOW_ROW_PX = 16
 # Words both sides read once each, needed to place the page in ours.
 PAGE_WINDOW_MIN_PAIRS = 4
 PAGE_ROWS_SKEW = 1.15
@@ -328,8 +320,8 @@ def window_to_page(ref, ours, scale):
     (fit to page, a print scale) and need not start at A1. So the page is
     found in our capture from the words both read (page_in_capture), and
     `scale` becomes the size ratio those words give. Only when our capture
-    holds clearly more than that region (PAGE_WINDOW_OVERFLOW, or a row
-    more at exactly our size, PAGE_WINDOW_ROW_PX); otherwise,
+    holds clearly more than that region (PAGE_WINDOW_OVERFLOW), or a whole
+    line or column of text past it (text_past_window); otherwise,
     or when too few words pair, the capture is scored whole, as before."""
     found = page_in_capture(ref, ours)
     if not found:
@@ -343,8 +335,7 @@ def window_to_page(ref, ours, scale):
     same_size = abs(k - 1.0) <= GREEN_SCALE
     overflow = PAGE_WINDOW_OVERFLOW_SAME_SIZE if same_size else PAGE_WINDOW_OVERFLOW
     holds_more = ours.width > (right - left) * overflow or ours.height > (bottom - top) * overflow
-    extra_row = abs(k - 1.0) <= PAGE_WINDOW_EXACT_SCALE and ours.height - (bottom - top) >= PAGE_WINDOW_ROW_PX
-    if not holds_more and not extra_row and not (same_size and text_past_window(ours, right, bottom)):
+    if not holds_more and not (same_size and text_past_window(ours, right, bottom)):
         return ref, ours, scale
     # Where the page runs past our capture (a capture cut at the screen's
     # height, a page holding more rows), the window keeps the page's size
@@ -806,9 +797,9 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
     # Tier B can only see the pages on screen (capture.py stops at the
     # viewport), so it is scored on those; Tier A judges the rest. Tables
     # has no pages on screen: its Tier A dump is the grid's viewport too
-    # (tables/src/window.rs writes A-1 only, but for PAGED_DUMP, whose page
-    # count is checked below), so a sheet LibreOffice prints
-    # on nine pages scored eight of them as missing. The real corpus showed
+    # (tables/src/window.rs writes A-1 only, except for PAGED_DUMP
+    # fixtures, whose page count is checked below), so a sheet LibreOffice
+    # prints on nine pages scored eight of them as missing. The real corpus showed
     # it (#1200): every Tables document red in A, amber in B, from the same
     # picture.
     partial = tier == "B" or app == "tables"
