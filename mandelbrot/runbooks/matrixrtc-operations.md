@@ -210,5 +210,6 @@ Mandelbrot is packaged as Flatpak application `org.tunaos.mandelbrot`.
 
 Mandelbrot is not on Flathub or FlatPark yet, and no Flatpak index is updated: the TunaOS Flatpak
 remote is retired. If a release fails post-publish validation or causes critical regressions,
-re-publish the last known-good tag (the same request, naming that tag), mark the broken GitHub Release as a pre-release, and fix forward with a
-new tag. [RELEASING.md](../RELEASING.md#recovery) has the full recovery procedure.
+re-publish the last known-good tag (the same request, naming that tag), mark the broken GitHub
+Release as a pre-release, and fix forward with a new tag.
+[RELEASING.md](../RELEASING.md#recovery) has the full recovery procedure.

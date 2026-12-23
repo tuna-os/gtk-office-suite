@@ -44,8 +44,8 @@ The `github-release` job writes the GitHub Release for the tag:
 * it is never this repository's `releases/latest`, which FlatPark's resolvers for Letters, Tables
   and Decks read: it is a draft until its downloads are attached, is then published with
   `--latest=false`, and the job's last step, `tools/release/keep_suite_latest.sh`, checks that
-  `latest` is still a `v*` release. Mandelbrot's FlatPark resolver picks the newest `mandelbrot-v*` release
-  instead.
+  `latest` is still a `v*` release. Mandelbrot's FlatPark resolver picks the newest
+  `mandelbrot-v*` release instead.
 
 `app-autorelease.yml` sends the request for the tags it makes. For any other tag, send it by hand:
 
@@ -154,8 +154,9 @@ Mandelbrot journeys yet.
 
 * **A release is broken and users must go back**: publishing is what moves `latest-<arch>`, so roll
   back by publishing a known-good build. Send the request above with the last good `mandelbrot-v*`
-  tag, or re-run all jobs of that tag's existing **Publish Mandelbrot** run. Either rebuilds the tag and points `latest-<arch>` at it. Then mark the broken GitHub
-  Release as a pre-release (or delete it) and fix forward with a new tag.
+  tag, or re-run all jobs of that tag's existing **Publish Mandelbrot** run. Either rebuilds
+  the tag and points `latest-<arch>` at it. Then mark the broken GitHub Release as a pre-release (or
+  delete it) and fix forward with a new tag.
   Never move or re-push an existing tag.
 
 ## Translations
