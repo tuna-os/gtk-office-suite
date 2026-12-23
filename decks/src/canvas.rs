@@ -1706,6 +1706,44 @@ fn trace_freeform(cr: &cairo::Context, path: &decks_core::engine::freeform::Free
     }
 }
 
+/// Whether lines along the axes can be put on whole pixels: not in a PDF,
+/// which has none, nor under a rotation.
+fn has_pixel_rows(cr: &cairo::Context) -> bool {
+    let m = cr.matrix();
+    cr.target().type_() != cairo::SurfaceType::Pdf && m.xy().abs() < 1e-9 && m.yx().abs() < 1e-9
+}
+
+/// A table rule's width: a whole number of pixels, so both its sides are
+/// sharp. One thinner than a pixel stays thin.
+fn rule_width(cr: &cairo::Context, width: f64) -> f64 {
+    let px = cr.matrix().xx().abs();
+    if width * px < 1.0 || !has_pixel_rows(cr) {
+        return width;
+    }
+    (width * px).round() / px
+}
+
+/// Add a table rule along an axis to the path, moved onto whole pixels for
+/// the line width set (`rule_width`): between two, a one-pixel rule is a
+/// pale band two pixels wide.
+fn add_rule(cr: &cairo::Context, (x0, y0): (f64, f64), (x1, y1): (f64, f64)) {
+    let (mut from, mut to) = ((x0, y0), (x1, y1));
+    if has_pixel_rows(cr) {
+        let px = (cr.line_width() * cr.matrix().xx().abs()).round() as i64;
+        // An even width straddles a pixel's edge; any other sits in a pixel.
+        let on_pixel = |v: f64| if px > 0 && px % 2 == 0 { v.round() } else { v.floor() + 0.5 };
+        let (dx, dy) = cr.user_to_device(x0, y0);
+        let (sx, sy) = cr.device_to_user(on_pixel(dx), on_pixel(dy)).unwrap_or((x0, y0));
+        if x0 == x1 {
+            (from.0, to.0) = (sx, sx);
+        } else {
+            (from.1, to.1) = (sy, sy);
+        }
+    }
+    cr.move_to(from.0, from.1);
+    cr.line_to(to.0, to.1);
+}
+
 /// Draw a table in the box `(x, y, w, h)` (canvas pixels): each cell's
 /// fill from the table style, its text at DrawingML's default cell margins
 /// (0.1 in across, 0.05 in down), then the style's white 1 pt rules.
@@ -1791,9 +1829,12 @@ pub fn draw_table(
     // At least half a pixel, as a shape's outline is: a whole pixel drew
     // a large slide's thin rules (a 22 in dashboard's 0.75 pt grey, 0.34
     // pt on the model) three times as heavy as Impress does.
-    let width = |pt: f64| (pt * 960.0 / 720.0 * scale).max(0.5);
+    let width = |pt: f64| rule_width(cr, (pt * 960.0 / 720.0 * scale).max(0.5));
     let col_x: Vec<f64> = std::iter::once(x).chain(cols.iter().scan(x, |at, cw| { *at += cw; Some(*at) })).collect();
     let row_y: Vec<f64> = std::iter::once(y).chain(rows.iter().scan(y, |at, rh| { *at += rh; Some(*at) })).collect();
+    // Square ends, so the rules meeting at a corner fill it.
+    cr.save().unwrap();
+    cr.set_line_cap(cairo::LineCap::Square);
     if let Some(rules) = table.rules() {
         draw_table_rules(cr, &rules, &col_x, &row_y, &owner, width);
     }
@@ -1814,12 +1855,12 @@ pub fn draw_table(
                 let (er, eg, eb) = color.to_f64();
                 cr.set_source_rgb(er, eg, eb);
                 cr.set_line_width(width(*width_pt));
-                cr.move_to(from.0, from.1);
-                cr.line_to(to.0, to.1);
+                add_rule(cr, from, to);
                 cr.stroke().unwrap();
             }
         }
     }
+    cr.restore().unwrap();
 }
 
 /// A table style's rules ("Medium Style 2": white 1 pt rules inside),
@@ -1841,28 +1882,25 @@ fn draw_table_rules(
     for r in 0..rows {
         for c in 0..cols {
             if rules.inside_v && c + 1 < cols && owner(r, c) != owner(r, c + 1) {
-                cr.move_to(col_x[c + 1], row_y[r]);
-                cr.line_to(col_x[c + 1], row_y[r + 1]);
+                add_rule(cr, (col_x[c + 1], row_y[r]), (col_x[c + 1], row_y[r + 1]));
             }
             if rules.inside_h && r + 1 < rows && owner(r, c) != owner(r + 1, c) {
-                cr.move_to(col_x[c], row_y[r + 1]);
-                cr.line_to(col_x[c + 1], row_y[r + 1]);
+                add_rule(cr, (col_x[c], row_y[r + 1]), (col_x[c + 1], row_y[r + 1]));
             }
         }
     }
+    if rules.outer || rules.top_bottom {
+        add_rule(cr, (x, y), (right, y));
+        add_rule(cr, (x, bottom), (right, bottom));
+    }
     if rules.outer {
-        cr.rectangle(x, y, right - x, bottom - y);
-    } else if rules.top_bottom {
-        cr.move_to(x, y);
-        cr.line_to(right, y);
-        cr.move_to(x, bottom);
-        cr.line_to(right, bottom);
+        add_rule(cr, (x, y), (x, bottom));
+        add_rule(cr, (right, y), (right, bottom));
     }
     cr.stroke().unwrap();
     if let (Some(pt), Some(&under)) = (rules.header, row_y.get(1)) {
         cr.set_line_width(width(pt));
-        cr.move_to(x, under);
-        cr.line_to(right, under);
+        add_rule(cr, (x, under), (right, under));
         cr.stroke().unwrap();
     }
 }
@@ -2001,6 +2039,44 @@ mod table_tests {
         // 20 units.
         let lowest = (0..200).rev().find(|&y| data[y * stride + 10 * 4 + 3] > 0).unwrap();
         assert!(lowest > 45, "the rule ends at y = {lowest}");
+    }
+
+    /// The painted pixels, as (alpha, position), of a grid of two columns
+    /// at x = 10.3, 40.7 and 71.1 across the row of pixels at y = 20.
+    fn rules_across(angle: f64) -> Vec<(u8, usize)> {
+        let table = TableData {
+            col_widths: vec![30.4, 30.4],
+            row_heights: vec![30.0],
+            rows: vec![vec![TableCell::default(), TableCell::default()]],
+            style_id: Some("{5940675A-B579-460E-94D1-54222C63F5DA}".into()),
+            ..Default::default()
+        };
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 100, 60).unwrap();
+        {
+            let cr = cairo::Context::new(&surface).unwrap();
+            cr.rotate(angle);
+            let font = pango::FontDescription::from_string("Sans 8");
+            super::draw_table(&cr, &table, (10.3, 10.3, 60.8, 30.0), 1.0, &font);
+        }
+        let stride = surface.stride() as usize;
+        let data = surface.data().unwrap();
+        (0..100).map(|x| (data[20 * stride + x * 4 + 3], x)).filter(|(alpha, _)| *alpha > 0).collect()
+    }
+
+    /// A 1 pt rule is one whole pixel wherever its grid line falls, as in
+    /// the LibreOffice rendering: spread over two pixels it was a wide
+    /// pale band, and OCR read none of the numbers between such rules
+    /// (render lab `decks/table-numeric-cells`).
+    #[test]
+    fn a_rule_is_drawn_on_whole_pixels() {
+        assert_eq!(rules_across(0.0), [(255, 10), (255, 40), (255, 71)]);
+    }
+
+    /// A rotated table's rules follow no row of pixels: they stay where
+    /// the grid puts them.
+    #[test]
+    fn a_rotated_tables_rules_are_not_moved_to_pixels() {
+        assert!(rules_across(0.05).iter().any(|(alpha, _)| *alpha < 255));
     }
 }
 
