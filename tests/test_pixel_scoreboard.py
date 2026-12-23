@@ -6,20 +6,25 @@ pin what the ranking means: identical pages score 0, a missing or extra
 page counts as a full miss, a whole-page shift is drift (the page score
 sees it, the within-lines score forgives it), the board lists the worst
 document first, and the scores a board publishes read back for the next
-run's change column.
+run's change column. A Tables sheet is compared on its cells, not on the
+printed page around them.
 """
 
+import contextlib
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from PIL import Image, ImageDraw
 
 LAB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "render-lab")
 sys.path.insert(0, LAB)
 
+import compare  # noqa: E402
 import craft_render  # noqa: E402
 import pixel_board  # noqa: E402
 import pixel_diff  # noqa: E402
@@ -108,6 +113,137 @@ class Scoring(unittest.TestCase):
             self.assertIn("`letters/good`", f.read())
 
 
+COLS, ROWS, CELL_W, CELL_H = 3, 6, 90, 24
+
+
+def cells(draw, x0, y0, moved=0, missing=False):
+    """The sheet's text, one bar per cell from (x0, y0). The middle cell of
+    row 3 is `moved` px to the right, or `missing`."""
+    for r in range(ROWS):
+        for c in range(COLS):
+            x, y = x0 + c * CELL_W + 8, y0 + r * CELL_H + 7
+            if (r, c) == (2, 1):
+                if missing:
+                    continue
+                x += moved
+            draw.rectangle([x, y, x + 24 + 7 * ((r + c) % 3), y + 9], fill="black")
+
+
+def printed_sheet(path):
+    """A printed page as Calc draws it: the cells inside a black frame with
+    boxed headings, in the middle of the paper's margins."""
+    img = Image.new("RGB", (794, 1123), "white")
+    d = ImageDraw.Draw(img)
+    left, top, head_w, head_h = 75, 90, 30, 18
+    right, bottom = left + head_w + COLS * CELL_W + 1, top + head_h + ROWS * CELL_H + 1
+    for y in (top, top + head_h, bottom):
+        d.line([left, y, right, y], fill="black")
+    for x in (left, left + head_w, right):
+        d.line([x, top, x, bottom], fill="black")
+    cells(d, left + head_w + 1, top + head_h + 1)
+    img.save(path)
+
+
+def screen_sheet(path, **change):
+    """Our capture of the same cells: shaded heading bands, no margins."""
+    head_w, head_h = 44, 25
+    img = Image.new("RGB", (head_w + COLS * CELL_W, head_h + ROWS * CELL_H), "white")
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, img.width, head_h - 1], fill=(240, 240, 240))
+    d.rectangle([0, 0, head_w - 1, img.height], fill=(240, 240, 240))
+    cells(d, head_w, head_h, **change)
+    img.save(path)
+
+
+class TablesScoring(unittest.TestCase):
+    """Tables captures the grid on screen, LibreOffice prints a page: the two
+    are compared on their cells, the way the tier verdicts align them."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = self.tmp.name
+        # Pixels alone: no page is placed or picked by what tesseract reads.
+        for name, value in (("page_bag", None), ("page_in_capture", None), ("word_overlap", 0.0)):
+            patch = mock.patch.object(compare, name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def sheet(self, name, lo=1, ours=1, **change):
+        d = os.path.join(self.out, "tables", name)
+        os.makedirs(d)
+        for n in range(1, lo + 1):
+            printed_sheet(os.path.join(d, f"lo-{n}.png"))
+        for n in range(1, ours + 1):
+            screen_sheet(os.path.join(d, f"A-{n}.png"), **change)
+        return d
+
+    def measure(self, name, overlay=False, tier="A"):
+        return pixel_diff.measure(self.out, "tables", tier, 64, overlay)[f"tables/{name}"]
+
+    def test_the_same_cells_on_paper_and_on_screen_score_near_zero(self):
+        d = self.sheet("same")
+        r = self.measure("same", overlay=True)
+        self.assertLess(r["score"], 0.02)
+        # The overlay is of the cells compared, not of the whole paper.
+        with Image.open(os.path.join(d, "pixel-1.png")) as overlay:
+            self.assertLess(overlay.height, 200)
+
+    def test_a_moved_or_missing_cell_still_shows(self):
+        self.sheet("moved", moved=20)
+        self.sheet("missing", missing=True)
+        self.assertGreater(self.measure("moved")["score"], 0.03)
+        self.assertGreater(self.measure("missing")["score"], 0.03)
+
+    def test_one_capture_is_scored_on_the_printed_page_that_shows_it(self):
+        d = self.sheet("long", lo=3)
+        for n in (1, 3):
+            page(os.path.join(d, f"lo-{n}.png"))
+        with mock.patch.object(compare, "pick_sheet_page", side_effect=lambda pages, ours: pages[1]):
+            r = self.measure("long")
+        self.assertLess(r["score"], 0.02)
+        self.assertEqual((r["pages_ours"], r["pages_lo"], r["extra_pages"]), (1, 1, []))
+        self.assertEqual(r["pages"][1]["reference"], "lo-2.png")
+
+    def test_a_lost_or_extra_page_of_a_paged_capture_is_a_miss(self):
+        self.assertIn("tables/paginated", compare.PAGED_DUMP)
+        # One capture left: the whole sheet, its page breaks lost.
+        self.sheet("paginated", lo=2, ours=1)
+        self.sheet("paginated-letter", lo=3, ours=2)
+        self.sheet("paginated-columns", lo=1, ours=2)
+        lost = self.measure("paginated")
+        self.assertAlmostEqual(lost["score"], 1 / 2, delta=0.02)
+        self.assertEqual((lost["pages_ours"], lost["pages_lo"]), (1, 2))
+        self.assertAlmostEqual(self.measure("paginated-letter")["score"], 1 / 3, delta=0.02)
+        self.assertAlmostEqual(self.measure("paginated-columns")["score"], 1 / 2, delta=0.02)
+
+    def test_a_sheet_that_cannot_be_aligned_is_named_and_scores_a_full_miss(self):
+        self.sheet("fine")
+        d = self.sheet("broken")
+        with open(os.path.join(d, "A-1.png"), "w") as f:
+            f.write("not a picture")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            report = pixel_diff.measure(self.out, "tables", "A", 64, False)
+        self.assertEqual(report["tables/broken"]["score"], 1.0)
+        self.assertLess(report["tables/fine"]["score"], 0.02)
+        self.assertIn("tables/broken", err.getvalue())
+        self.assertNotIn("tables/fine", err.getvalue())
+
+    def test_a_sheet_we_failed_to_capture_scores_a_full_miss(self):
+        self.sheet("lost", ours=0)
+        self.assertEqual(self.measure("lost")["score"], 1.0)
+
+    def test_other_references_are_compared_page_on_page(self):
+        d = self.sheet("same")
+        printed_sheet(os.path.join(d, "craft-1.png"))
+        with mock.patch.object(compare, "align", side_effect=AssertionError("aligned")):
+            craft = pixel_diff.measure(self.out, "tables", "lo", 64, False, ref="craft")
+            lo = self.measure("same", tier="lo")
+        self.assertEqual(craft["tables/same"]["score"], 0.0)
+        self.assertEqual(lo["score"], 0.0)
+
+
 class Board(unittest.TestCase):
     def test_a_published_body_carries_its_marker_and_scores(self):
         text = pixel_board.body("| table |", {"letters/x": 0.25}, "fixtures", "https://run")
@@ -116,7 +252,6 @@ class Board(unittest.TestCase):
 
     def publish(self, scores):
         import argparse
-        from unittest import mock
 
         with tempfile.TemporaryDirectory() as d:
             b, s = os.path.join(d, "b.md"), os.path.join(d, "s.json")

@@ -393,7 +393,7 @@ PR made rendering better or worse.
 
 The verdicts above lean on OCR, which misreads small or unhinted text on
 either side (see "Known metric artifacts"). The pixel scoreboard
-(`tools/render-lab/pixel_diff.py`) does not read anything: it compares each
+(`tools/render-lab/pixel_diff.py`) scores no words: it compares each
 page with LibreOffice's pixel by pixel and ranks every document, worst
 first.
 
@@ -406,6 +406,16 @@ first.
   high on pixel miss but low here is drifting (spacing, line heights,
   borders); one high on both differs inside its lines (fonts, wrapping,
   indents, tables).
+- **Tables is compared on aligned cells.** Its capture is the grid on
+  screen, not a printed page, so both sides are first cut to their cells
+  and ours is resampled onto LibreOffice's, by the same code as the tier
+  verdicts (`compare.align`). Headings are left out. An overall size
+  difference is not in this number but in the tier verdict's `scale`
+  metric. When LibreOffice printed several pages and we captured one
+  image, only the page that shows our sheet is scored (found with OCR, as
+  for the verdicts); the fixtures Tables writes page by page (`PAGED_DUMP`
+  in `capture.py`) still count each missing or extra page 1.0. A sheet
+  that cannot be aligned scores 1.0 and is named in the log.
 - Each page gets `pixel-N.png` beside its captures: red where only
   LibreOffice has ink, blue where only we do.
 
