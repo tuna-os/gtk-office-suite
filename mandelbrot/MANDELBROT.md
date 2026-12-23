@@ -25,8 +25,8 @@
   delayed-leave cleanup crosses implementations.
   See [tests/e2e/CONFORMANCE.md](tests/e2e/CONFORMANCE.md)
   and [tests/e2e/README.md](tests/e2e/README.md).
-  Open: app-level media E2EE with EC (harness client has no Olm stack, the app
-  does), and MSC4354 sticky events (EC's matrix_2_0 mode).
+  Open: media E2EE with EC (measured to fail: we derive frame keys with PBKDF2,
+  EC with HKDF), and MSC4354 sticky events (EC's matrix_2_0 mode).
 
 * **Done also**: spaces hierarchy browsing.
 

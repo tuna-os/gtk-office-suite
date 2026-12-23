@@ -37,6 +37,9 @@ pub struct SheetXlsxProps {
     /// Rows the file asks to be fitted to their content on open (an ods
     /// row style with `style:use-optimal-row-height="true"`), 0-based.
     pub fit_rows: std::collections::HashSet<usize>,
+    /// Rows an xlsx gives a height (`ht`) but not as its own (no
+    /// `customHeight`), in pixels, 0-based: Calc refits them on open.
+    pub refit_rows: std::collections::HashMap<usize, f64>,
     /// Worksheet default row height in pixels, including rows absent from
     /// sheetData. Explicit row heights override this value.
     pub default_row_height: Option<f64>,
@@ -720,7 +723,13 @@ pub fn read_sheet_props_from_xlsx(
                 let tag = tag.split('>').next().unwrap_or("").trim_end_matches('/');
                 let hidden = xml_bool_attr(tag, "hidden");
                 let custom_height = xml_bool_attr(tag, "customHeight");
-                if !hidden && !custom_height {
+                let height = || {
+                    xml_attr(tag, "ht")
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|h| h.is_finite() && *h >= 0.0)
+                        .map(height_points_to_pixels)
+                };
+                if !hidden && !custom_height && height().is_none() {
                     continue;
                 }
                 if let Some(r) = xml_attr(tag, "r").and_then(|v| v.parse::<usize>().ok()) {
@@ -730,13 +739,11 @@ pub fn read_sheet_props_from_xlsx(
                         if hidden {
                             props.hidden_rows.insert(r - 1); // 1-based → 0-based
                         }
-                        if custom_height {
-                            if let Some(px) = xml_attr(tag, "ht")
-                                .and_then(|v| v.parse::<f64>().ok())
-                                .filter(|h| h.is_finite() && *h >= 0.0)
-                                .map(height_points_to_pixels)
-                            {
+                        if let Some(px) = height() {
+                            if custom_height {
                                 props.row_heights.insert(r - 1, px);
+                            } else if !hidden {
+                                props.refit_rows.insert(r - 1, px);
                             }
                         }
                     }

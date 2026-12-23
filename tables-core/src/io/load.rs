@@ -639,6 +639,16 @@ pub fn load_xlsx_workbook(path: &str) -> Result<(TablesEngine, Vec<SheetModel>),
                     sheet.row_heights[r] = px;
                 }
             }
+            // Refitted from the sheet's default, which Calc never goes
+            // under (air-safety's 8 pt rows stay at its 15 pt default).
+            let floor = props.default_row_height.unwrap_or(crate::sheet::ROW_HEIGHT);
+            for &r in props.refit_rows.keys() {
+                if r < sheet.row_heights.len() {
+                    sheet.row_heights[r] = floor;
+                    sheet.refit_rows.insert(r);
+                    sheet.grow_rows.remove(&r);
+                }
+            }
             sheet.show_headings = props.show_headings.unwrap_or(true);
             sheet.show_gridlines = props.show_gridlines;
             if let Some((rows, cols)) = props.frozen {
@@ -1118,6 +1128,26 @@ mod tests {
             let props = read_sheet_props_from_xlsx(path.to_str().unwrap(), &["Invalid".into()]);
             assert_eq!(props["Invalid"].default_row_height, None, "{height}");
         }
+    }
+
+    /// A row with `ht` but no `customHeight` is not its own height: Calc
+    /// refits it on open (#3232). It starts at the sheet default, to be
+    /// refitted by the grid; a hidden one is only hidden.
+    #[test]
+    fn an_xlsx_height_without_custom_height_is_refitted() {
+        let styles = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="1"><xf/></cellXfs></styleSheet>"#;
+        let body = r#"<sheetFormatPr defaultRowHeight="14.5"/>
+            <sheetData><row r="1" ht="43.5"><c r="A1"><v>1</v></c></row>
+            <row r="2" ht="36" customHeight="1"><c r="A2"><v>2</v></c></row>
+            <row r="3" ht="30" hidden="1"><c r="A3"><v>3</v></c></row></sheetData>"#;
+        let path = protection_fixture(styles, &[("S", body)]);
+        let (_, sheets) = load_workbook(path.to_str().unwrap()).unwrap();
+        let s = &sheets[0];
+        assert!(s.refit_rows.contains(&0) && !s.grow_rows.contains(&0));
+        assert_eq!(s.row_height(0), 19.0, "starts at the default, not the stored 58 px");
+        assert!(!s.refit_rows.contains(&1), "customHeight keeps its height");
+        assert_eq!(s.row_height(1), 48.0);
+        assert!(!s.refit_rows.contains(&2) && s.is_row_hidden(2));
     }
 
     #[test]

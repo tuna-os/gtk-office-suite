@@ -409,13 +409,43 @@ pub fn fit_like_impress(inner_h: f64, allowance: f64, base_pt: Option<f64>, stor
 /// own pptx of an odp deck carries 907 where the odp read gave none, as
 /// its file's points differ. So it compares equal to any other, prints as
 /// `_`, and is not saved; a reader sets it and the fit reads it.
+///
+/// `stretch` is that factor over the one the box's height took, also in
+/// thousandths (`None` is 1): the model's slide is always 16:9, so on a
+/// file's slide of another shape a box comes out shorter for its type
+/// than the file made it, 1.079 on the overpayment dashboard's (#1407).
 #[derive(Clone, Copy, Default)]
-pub struct FileTextFactor(pub Option<u16>);
+pub struct FileTextFactor {
+    pub type_size: Option<u16>,
+    pub stretch: Option<u16>,
+}
 
 impl FileTextFactor {
     /// The factor as a number, 1 where none was recorded.
     pub fn get(self) -> f64 {
-        self.0.filter(|k| *k > 0).map_or(1.0, |k| f64::from(k) / 1000.0)
+        Self::number(self.type_size)
+    }
+
+    /// The stretch as a number, 1 where none was recorded.
+    pub fn stretch(self) -> f64 {
+        Self::number(self.stretch)
+    }
+
+    fn number(thousandths: Option<u16>) -> f64 {
+        thousandths.filter(|k| *k > 0).map_or(1.0, |k| f64::from(k) / 1000.0)
+    }
+
+    /// The factor for a box drawn in a slide frame `w` by `h`: a frame of
+    /// the file's own shape (a PDF export's page) gives the box back the
+    /// height the 16:9 model took, so no stretch is left in it.
+    pub fn in_frame(self, (w, h): (f64, f64)) -> Self {
+        let stretch = self.stretch() * (540.0 / 960.0) / (h / w);
+        FileTextFactor { stretch: Some(Self::thousandths(stretch)), ..self }
+    }
+
+    /// `k` in the thousandths the fields hold.
+    pub fn thousandths(k: f64) -> u16 {
+        (k * 1000.0).round().clamp(1.0, f64::from(u16::MAX)) as u16
     }
 }
 
@@ -722,9 +752,9 @@ mod tests {
     /// stated interval is the file's whatever the slide.
     #[test]
     fn an_unstated_tab_interval_is_an_inch_of_the_files_slide() {
-        let wide = FileTextFactor(Some(714));
+        let wide = FileTextFactor { type_size: Some(714), stretch: None };
         assert!((ParaStyle::default().tab_interval_in(wide) - 96.0 * 0.714).abs() < 1e-9);
-        assert_eq!(ParaStyle::default().tab_interval_in(FileTextFactor(None)), ParaStyle::DEFAULT_TAB);
+        assert_eq!(ParaStyle::default().tab_interval_in(FileTextFactor::default()), ParaStyle::DEFAULT_TAB);
         assert_eq!(ParaStyle { tab_size: Some(48.0), ..Default::default() }.tab_interval_in(wide), 48.0);
     }
 
@@ -809,11 +839,24 @@ mod tests {
         // only in the factor; the deck round-trips equal (the smoke test's
         // rich deck through talk.pptx).
         let a = TextBody::default();
-        let b = TextBody { text_factor: FileTextFactor(Some(907)), ..TextBody::default() };
+        let b = TextBody { text_factor: FileTextFactor { type_size: Some(907), stretch: Some(1079) }, ..TextBody::default() };
         assert_eq!(a, b);
         assert_eq!(format!("{a:?}"), format!("{b:?}"));
         assert!((b.text_factor.get() - 0.907).abs() < 1e-9);
         assert!((a.text_factor.get() - 1.0).abs() < 1e-9);
+        assert!((b.text_factor.stretch() - 1.079).abs() < 1e-9);
+        assert!((a.text_factor.stretch() - 1.0).abs() < 1e-9);
+    }
+
+    /// A 16:9 frame leaves the stretch as read; one of the file's own
+    /// shape has none left, so the box isn't corrected twice (#1407).
+    #[test]
+    fn a_frame_of_the_files_own_shape_leaves_no_stretch() {
+        let read = FileTextFactor { type_size: Some(714), stretch: Some(1079) };
+        assert!((read.in_frame((1280.0, 720.0)).stretch() - 1.079).abs() < 1e-9);
+        let own = read.in_frame((960.0, 960.0 * 7_772_400.0 / 12_801_600.0));
+        assert!((own.stretch() - 1.0).abs() < 1e-9, "{}", own.stretch());
+        assert!((own.get() - 0.714).abs() < 1e-9, "the type's factor stays");
     }
 
     #[test]
