@@ -11,10 +11,10 @@ lk-jwt-service.
 ## Summary
 
 Mandelbrot's signalling interoperates with deployed Element Call. Encrypted
-media works in both directions when Element Call joins within about 10 seconds
-of us; when it joins later, it cannot decrypt our media. See
+media works in both directions, also when Element Call joins late and after key
+rotations. This was measured with a test client, not with the app's UI. See
 [Media E2EE: key derivation](#media-e2ee-key-derivation) and
-[Our sender stays on key index 0](#our-sender-stays-on-key-index-0).
+[Our sender stays on key index 0 (fixed)](#our-sender-stays-on-key-index-0-fixed).
 Membership events are shape-identical, both clients read each other's memberships, calls connect in
 both directions, and crash cleanup works across implementations. The future
 MSC4354 sticky-event mode is also unsupported, which is a known deferred item,
@@ -132,12 +132,12 @@ silent. The figures of Element Call are WebRTC statistics of its page: samples
 received without the concealed ones, and decoded frames. Its page showed our
 green picture.
 
-## Our sender stays on key index 0
+## Our sender stays on key index 0 (fixed)
 
 The engine hands out a new key when someone joins more than 10 seconds after the
-current key was made, or leaves. The new key reaches the key provider, but the
-frame cryptors of our own tracks keep encrypting with index 0: neither this crate
-nor `livekit` 0.15.0 calls `FrameCryptor::set_key_index`. In the call above, our
+current key was made, or leaves. The new key reached the key provider, but the
+frame cryptors of our own tracks kept encrypting with index 0: neither this crate
+nor `livekit` 0.15.0 called `FrameCryptor::set_key_index`. In the call above, our
 cryptors still reported index 0 after 20 rotations. Element Call kept decrypting
 us because it had received key 0.
 
@@ -146,12 +146,42 @@ after us, so that it only received our key 1:
 
 | Our sender | Video frames Element Call decoded | Audio samples it received |
 |---|---|---|
-| As in the repository, index 0 | 0 | 0 |
+| As in the repository then, index 0 | 0 | 0 |
 | Temporary client also calls `set_key_index` | 729 | 2328960 |
 
-We decrypted Element Call in both runs. It also follows, though it was not
-measured, that a participant who left still holds the key our media is encrypted
+We decrypted Element Call in both runs. It also followed, though it was not
+measured, that a participant who left still held the key our media was encrypted
 with.
+
+`LivekitCallConnection` now makes our own cryptors follow our current key: when the
+key changes, after a track is published, and through `apply_sender_key_index` when
+LiveKit publishes a track again by itself.
+
+Repeated later on 2026-12-23 with that code unmodified, and with a temporary client
+that never calls `set_key_index` itself; like the app, it calls
+`apply_sender_key_index` on `LocalTrackPublished`. The versions were the same as above.
+Element Call joined 35 seconds after us. A third user, without media, then joined
+and left the call 4 times. After that we published a second video track, as a
+screen share. Our cryptors reported the index of our current key throughout, up to
+index 6, and the second track reported 6 from the start:
+
+| Our key index | Seconds | EC decoded our video frames | EC received our audio samples | We decoded EC's video frames | Audible audio frames from EC |
+|---|---|---|---|---|---|
+| 1, right after Element Call joined | 14 | 268 | 661222 | 280 | 136 |
+| 2 to 5, third user joining and leaving | 35 | 702 | 1680742 | 696 | 297 |
+| 6, camera and microphone only | 19 | 384 | 921120 | 400 | 186 |
+| 6, with the second track | 45 | 1057 | 2036160 | 846 | 423 |
+
+Element Call decoded 209 frames of the second track, and its page showed both of
+our pictures. The audio it received was not silent. Not covered: LiveKit publishing
+the tracks again after it restarted its connection, and the index wrapping from 255
+to 0 in a call. A unit test covers the choice of the index for the wrap.
+
+As a control, the same client with the crate from before the change ran on the same
+stack, with Element Call joining 37 seconds after us. In 17 seconds after our key
+changed to index 1, our cryptors stayed at 0. Over the whole call, Element Call
+received 398 video packets and 994 audio packets from us, but decoded no frame and
+got no audio sample.
 
 ## MSC4354 sticky events (`matrix_2_0`) — the real compatibility gap
 
@@ -181,8 +211,5 @@ variant can be added alongside.
 * In the `matrix_2_0` run our membership manager flapped `ProbablyLeft`
   true/false repeatedly. Most likely the 2 s local restart timeout under a
   loaded synapse, but worth confirming it is not a state-machine bug.
-* Make our sender use the key index that the engine rotated to (see
-  [above](#our-sender-stays-on-key-index-0)). This changes call encryption, so it
-  needs a maintainer's decision.
 * Repeat the encrypted call with the real app, including its UI and capture code.
 * Consider matching `focus_selection` to the peer mode.
