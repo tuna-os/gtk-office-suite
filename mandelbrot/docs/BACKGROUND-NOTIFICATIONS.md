@@ -82,7 +82,8 @@ so it never adds a notification.
 * A mention is what the push rules highlight, so keywords count. A message that could not be
   decrypted cannot be recognised as a mention, nor can one whose push actions the SDK could not
   determine: outside direct chats, `mentions` silences them, unless they reply to you.
-* A change applies to the next notification, without a restart. Notifications already on screen stay.
+* A change applies without a restart, to every notification that is not on screen yet: the policy is
+  asked last, right before a notification is shown. Notifications already on screen stay.
 * Unread and highlight counts come from the SDK and do not depend on the policy.
 
 ## Keeping keys current

@@ -231,6 +231,10 @@ impl Notifications {
     /// `is_addressed` is whether the event is in a direct chat or mentions our
     /// own user. A reply to our own user is looked up here, only when the
     /// policy depends on it.
+    ///
+    /// The answer is for the policy at the time this returns. Present the
+    /// notification without awaiting anything else, or the policy might have
+    /// changed in the meantime.
     async fn is_allowed_by_policy(
         &self,
         resolved: &ResolvedPushNotification,
@@ -271,16 +275,17 @@ impl Notifications {
                 .map(|event| event.sender().as_deref() == Some(matrix_room.own_user_id()))
         });
 
-        let is_reply_to_own_user = match handle.await.expect("task was not aborted") {
-            Ok(is_reply_to_own_user) => is_reply_to_own_user,
+        let kind = match handle.await.expect("task was not aborted") {
+            Ok(true) => NotificationKind::AddressedMessage,
+            Ok(false) => NotificationKind::OtherMessage,
             Err(error) => {
                 warn!("Could not load replied-to event for notification: {error}");
-                false
+                NotificationKind::OtherMessage
             }
         };
 
         // The policy might have changed while the event was loading.
-        is_reply_to_own_user && policy.get().allows(NotificationKind::AddressedMessage)
+        policy.get().allows(kind)
     }
 
     /// Draw and track a resolved push notification.
@@ -407,6 +412,12 @@ impl Notifications {
             return;
         };
 
+        let inhibit_image =
+            resolved.is_invite && !session.global_account_data().invite_avatars_enabled();
+        let icon = room.avatar_data().as_notification_icon(inhibit_image).await;
+
+        // Ask the policy last, it might change while the icon is loading.
+        //
         // The push rules highlight mentions and keywords.
         let is_addressed =
             room.is_direct() || matrix_notification.actions.iter().any(Action::is_highlight);
@@ -416,10 +427,6 @@ impl Notifications {
         {
             return;
         }
-
-        let inhibit_image =
-            resolved.is_invite && !session.global_account_data().invite_avatars_enabled();
-        let icon = room.avatar_data().as_notification_icon(inhibit_image).await;
 
         self.present_resolved_notification(session_id, resolved, icon.as_ref());
     }
@@ -517,6 +524,16 @@ impl Notifications {
             return;
         };
 
+        let inhibit_image =
+            resolved.is_invite && !session.global_account_data().invite_avatars_enabled();
+        let icon = if let Some(room) = &room {
+            room.avatar_data().as_notification_icon(inhibit_image).await
+        } else {
+            None
+        };
+
+        // Ask the policy last, it might change while the icon is loading.
+        //
         // Without push actions, this cannot be recognized as a mention, so it is not
         // treated as one.
         let is_addressed = item.is_direct_message_room
@@ -533,14 +550,6 @@ impl Notifications {
         {
             return;
         }
-
-        let inhibit_image =
-            resolved.is_invite && !session.global_account_data().invite_avatars_enabled();
-        let icon = if let Some(room) = &room {
-            room.avatar_data().as_notification_icon(inhibit_image).await
-        } else {
-            None
-        };
 
         self.present_resolved_notification(session_id, resolved, icon.as_ref());
     }
