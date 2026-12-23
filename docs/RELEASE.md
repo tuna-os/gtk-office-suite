@@ -90,7 +90,8 @@ starts. The evidence and soak gates still decide whether a tag publishes.
 A manual release follows the same steps: run the lanes at the commit, run
 `cut_release.py --version <v> --revision <sha>`, commit, tag and push the
 tag. A tag pushed with `GITHUB_TOKEN` starts no workflow, so the automatic
-run dispatches the publish itself, and a manual `publish` dispatch runs
+run dispatches the publish itself. A manual `publish` dispatch must be
+started on the `v*` tag (a dispatch on a branch never publishes); it runs
 both gates and needs them to pass. A lane the rule watches that no
 claim cites is also refused, so the check cannot pass by having nothing to
 check.

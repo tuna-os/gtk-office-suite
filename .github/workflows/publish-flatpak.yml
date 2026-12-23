@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Push to GHCR (leave off for a build-only validation run)
+        description: Push to GHCR; publishes only when run on a v* tag, never on a branch (leave off for a build-only validation run)
         type: boolean
         default: false
 
@@ -173,12 +173,14 @@ jobs:
 
   # Push each image to ghcr.io/tuna-os/<app> and update its entry in the
   # central index, as the reusable workflow did: `latest-<arch>`, the tag's
-  # `<tag>-<arch>`, and `latest` following x86_64. Only a tag, or a dispatch
-  # with `publish`, gets here; a build-only dispatch stops at `build`.
+  # `<tag>-<arch>`, and `latest` following x86_64. Only a v* tag ref gets
+  # here, by its push or by a dispatch on it with `publish`. A dispatch on a
+  # branch never publishes, and a build-only dispatch stops at `build` (#1690).
   publish:
     needs: [evidence, soak, build]
     if: >-
       ${{ !cancelled()
+          && startsWith(github.ref, 'refs/tags/v')
           && needs.evidence.result != 'failure'
           && needs.soak.result != 'failure'
           && (github.event_name != 'workflow_dispatch' || !inputs.publish
@@ -255,7 +257,7 @@ jobs:
   release:
     needs: [publish, build]
     if: >-
-      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/')
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v')
           && needs.publish.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -121,8 +121,6 @@ DISPATCH_WRITE_KNOWN = {
     ("gui-container.yml", "publish"),
     ("lifafa-upstream-sync.yml", "sync"),
     ("overview-videos.yml", "record"),
-    ("publish-flatpak.yml", "publish"),
-    ("publish-flatpak.yml", "release"),
     ("release-evidence.yml", "publish"),
     ("render-parity.yml", "report-post"),
     ("render-parity.yml", "export-report-post"),
@@ -164,7 +162,7 @@ def dispatchable(workflows):
         for name in list(reach):
             for job in (workflows[name].get("jobs") or {}).values():
                 uses = str(job.get("uses", ""))
-                if uses.startswith("./.github/workflows/"):
+                if uses.startswith(("./.github/workflows/", "$/.github/workflows/")):
                     callee = uses.rsplit("/", 1)[1]
                     if callee in workflows and callee not in reach:
                         reach.add(callee)
@@ -272,6 +270,25 @@ class DispatchableWorkflowsHoldNoWrites(unittest.TestCase):
             "these jobs no longer hold writes in a dispatchable workflow; "
             "delete them from DISPATCH_WRITE_KNOWN so the gate tightens",
         )
+
+
+class ReusableWorkflowsOfADispatchableCaller(unittest.TestCase):
+    def test_a_write_job_in_a_called_workflow_is_reported(self):
+        for prefix in ("./", "$/"):
+            workflows = {
+                "manual.yml": {
+                    "on": {"workflow_dispatch": {}},
+                    "jobs": {"call": {"uses": prefix + ".github/workflows/callee.yml"}},
+                },
+                "callee.yml": {
+                    "on": {"workflow_call": {}},
+                    "jobs": {"publish": {"permissions": {"contents": "write"}}},
+                },
+            }
+            with self.subTest(prefix=prefix):
+                self.assertEqual(
+                    dispatch_write_jobs(workflows), {("callee.yml", "publish")}
+                )
 
 
 class TagPinnedDispatchJobs(unittest.TestCase):
