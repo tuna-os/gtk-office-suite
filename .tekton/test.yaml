@@ -10,9 +10,10 @@
 # against its merge base whether the heavy lanes have anything to judge.
 #
 # Caches live in /var/lib/tuna-ci-cache/gtk-office-suite on each node: apt archives, rustup and
-# CARGO_HOME, and two cargo target directories. A run takes a free target
+# CARGO_HOME, and two cargo target directories (six where the disk has over
+# 600 GB free). A run takes a free target
 # slot under flock and holds it to the end, so two runs never build into
-# (or run tests out of) the same directory; a third builds in a private
+# (or run tests out of) the same directory; one without a slot builds in a private
 # target directory in its pod. Compiled crates come from the shared sccache
 # (WebDAV in namespace build-cache), so a private target is not a cold one.
 apiVersion: tekton.dev/v1
@@ -159,18 +160,27 @@ spec:
               image: mirror.gcr.io/library/buildpack-deps:noble
               # A pod reserves the SUM of its steps' requests although the
               # steps run one at a time, so clone and scope ask for little.
-              # Request near the build's typical use; the limit lets cargo
-              # (CARGO_BUILD_JOBS=8) burst on an idle node.
+              # Request what the step uses: measured p95 6.1 CPU / 5.8Gi
+              # (max 8 CPU / 6.9Gi) over 54 samples (#3216). A smaller request
+              # let the scheduler pack other builds beside it, and the tests
+              # then competed for cores they never reserved. The limit lets
+              # cargo (CARGO_BUILD_JOBS=8) burst on an idle node.
               computeResources:
-                requests: {cpu: "1", memory: 2Gi}
+                requests: {cpu: "6", memory: 7Gi}
                 limits: {cpu: "8", memory: 16Gi}
               env:
                 - {name: DEBIAN_FRONTEND, value: noninteractive}
                 - {name: RUSTUP_HOME, value: /workspace/cache/rustup}
                 - {name: CARGO_HOME, value: /workspace/cache/cargo}
                 - {name: CARGO_TERM_COLOR, value: always}
-                - {name: CARGO_PROFILE_DEV_DEBUG, value: line-tables-only}
-                - {name: CARGO_PROFILE_TEST_DEBUG, value: line-tables-only}
+                - {name: CARGO_PROFILE_DEV_DEBUG, value: "0"}
+                - {name: CARGO_PROFILE_TEST_DEBUG, value: "0"}
+                # Link test binaries without their symbol tables: linking is
+                # most of what a run writes once sccache hits (#3295). For
+                # tables-core's tests this is 550 MB of binaries, not 856.
+                # Panics still name their file and line.
+                - {name: CARGO_PROFILE_DEV_STRIP, value: symbols}
+                - {name: CARGO_PROFILE_TEST_STRIP, value: symbols}
                 - {name: CARGO_INCREMENTAL, value: "0"}
                 # Shared Rust compile cache (sccache over WebDAV, namespace
                 # build-cache). CARGO_INCREMENTAL stays 0: sccache cannot
@@ -192,7 +202,19 @@ spec:
                 set -euo pipefail
                 export PATH="$CARGO_HOME/bin:$PATH"
 
+                # Bytes this pod's cgroup has read and written, summed over its
+                # devices (cgroup v2 io.stat), so the disk load a run puts on
+                # its node shows in the log (#3295).
+                io_bytes() {
+                  awk '{for (i = 2; i <= NF; i++) {split($i, kv, "="); t[kv[1]] += kv[2]}}
+                       END {printf "rbytes=%d MB wbytes=%d MB", t["rbytes"] / 1048576, t["wbytes"] / 1048576}' \
+                    /sys/fs/cgroup/io.stat 2>/dev/null || echo "io.stat unavailable"
+                }
+                echo "==> disk I/O at start: $(io_bytes)"
+
                 echo "==> GTK4 + libadwaita dev libraries and Xvfb"
+                # The container is thrown away: no flush to disk per unpacked file.
+                echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/ci-unsafe-io
                 mkdir -p "$CACHE/apt/archives/partial"
                 (
                   flock 9
@@ -230,8 +252,14 @@ spec:
                 # slot on the PVC if one is free, else a private one in the
                 # pod (sccache supplies the compiled dependencies), so a busy
                 # day never queues runs behind each other.
-                slot=""
-                for s in 0 1; do
+                # A node whose cache disk has room (bihar's SSDs) gets four
+                # more slots: a private directory is about 17 GB, written
+                # again by every run, on the node's slower system disk.
+                slot="" slots="0 1"
+                if [ "$(df --output=avail -BG "$CACHE" | tail -1 | tr -dc 0-9)" -gt 600 ]; then
+                  slots="0 1 2 3 4 5"
+                fi
+                for s in $slots; do
                   exec 8>"$CACHE/target-root-$s.lock"
                   if flock -n 8; then slot=$s; break; fi
                   exec 8>&-
@@ -248,7 +276,7 @@ spec:
                   echo "target slot $slot"
                 else
                   mkdir -p target
-                  echo "both target slots busy; building in a private target directory"
+                  echo "all target slots busy; building in a private target directory"
                 fi
 
                 # A previous run's reports must not be read as this run's.
@@ -257,8 +285,10 @@ spec:
                 # `set -e` does not apply inside a subshell whose status is
                 # tested (`( ... ) || rc=$?`), so take the status afterwards.
                 set +e
+                failed_step=$(mktemp)
                 (
                   set -euxo pipefail
+                  trap 'echo "$BASH_COMMAND" > "$failed_step"' ERR
                   cargo clippy --workspace --all-targets -- -D warnings
                   scripts/with-display.sh cargo nextest run --workspace --profile ci
                   scripts/with-display.sh cargo test --doc --workspace
@@ -291,9 +321,21 @@ spec:
                     echo "runtime skips are absent from this report. Ignored"
                     echo "tests below come from the listing and are still checked."
                   fi
+                  if [ -f target/nextest/collab/junit.xml ]; then
+                    args+=(--junit target/nextest/collab/junit.xml)
+                  fi
                   python3 conformance/collect_skip_reasons.py "${args[@]}"
                 )
                 skip_rc=$?
 
                 "$RUSTC_WRAPPER" --show-stats || true
+
+                # What the run wrote and where it lives (#3295).
+                echo "==> disk I/O at end: $(io_bytes)"
+                du -sm --exclude=target . target/ target/debug/deps target/nextest 2>/dev/null || true
+
+                # Last, because the check on the pull request shows only the
+                # log's tail (#3216). The skip report above names the tests.
+                [ "$rc" -eq 0 ] || echo "FAILED (exit $rc): $(cat "$failed_step")"
+                [ "$skip_rc" -eq 0 ] || echo "FAILED: the skip-reason report"
                 [ "$rc" -eq 0 ] && [ "$skip_rc" -eq 0 ]

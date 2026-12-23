@@ -17,6 +17,10 @@ use crate::relm::prelude::*;
 use adw::prelude::*;
 
 use crate::i18n::{i18n, i18n_f};
+use crate::mail::pdf_sign_flow::{
+    sign_and_stage, sign_response_id, sign_with_stamp, signer_from_response,
+    signers_with_certificate, SignStageError, SIGN_PREFIX,
+};
 use crate::models::Attachment;
 
 use super::hand_off::FileHandOff;
@@ -117,16 +121,16 @@ impl AppModel {
             gtk::glib::spawn_future_local(async move {
                 // A snapshot, so the reply holds this version even if the
                 // other app saves again.
-                let snapshot: Result<PathBuf, PrepareError> = gtk::gio::spawn_blocking(move || {
-                    prepare_reply_file(
+                let snapshot: Result<PathBuf, SignStageError<_>> = gtk::gio::spawn_blocking(move || {
+                    sign_and_stage(
                         data,
                         signer.as_deref(),
-                        sign_for_reply,
+                        sign_with_stamp,
                         |d| crate::ui::attachment_io::stage(&name, d),
                     )
                 })
                 .await
-                .unwrap_or(Err(PrepareError::Stage));
+                .unwrap_or(Err(SignStageError::Stage));
                 match snapshot {
                     Ok(path) => {
                         if let Some(who) = signed_as.as_deref() {
@@ -137,12 +141,12 @@ impl AppModel {
                             message: Some(message),
                         });
                     }
-                    Err(PrepareError::Sign) => {
+                    Err(SignStageError::Sign(_)) => {
                         s.input(AppMsg::Notice(i18n(
                             "Could not sign the PDF (is a certificate for your address available in gpgsm?); no reply was started.",
                         )));
                     }
-                    Err(PrepareError::Stage) => {
+                    Err(SignStageError::Stage) => {
                         tracing::warn!("could not take the changed attachment");
                         s.input(AppMsg::Notice(i18n(
                             "Could not prepare the changed file for the reply; no reply was started.",
@@ -165,124 +169,9 @@ fn is_pdf_name(name: &str) -> bool {
     name.to_ascii_lowercase().ends_with(".pdf")
 }
 
-/// `pdf` signed by `signer` through the user's gpgsm. A failure is logged
-/// and gives `None`: a reply the person asked to sign never goes out
-/// unsigned.
-fn sign_for_reply(pdf: &[u8], signer: &str) -> Option<Vec<u8>> {
-    let gpgsm = crate::mail::smime::Gpgsm::system();
-    match crate::mail::pdf_sign::sign_pdf_with_gpgsm(&gpgsm, pdf, signer) {
-        Ok(signed) => Some(signed),
-        Err(e) => {
-            tracing::warn!("could not sign the PDF: {e:?}");
-            None
-        }
-    }
-}
-
-/// Dialog response ids for signing start with this, then the address.
-const SIGN_PREFIX: &str = "sign:";
-
-fn sign_response_id(signer: &str) -> String {
-    format!("{SIGN_PREFIX}{signer}")
-}
-
-/// The address a signing response id names, if it is one.
-fn signer_from_response(resp: &str) -> Option<&str> {
-    resp.strip_prefix(SIGN_PREFIX)
-}
-
-/// Every one of `identities` that `has_certificate` accepts, in order and
-/// without repeats.
-fn signers_with_certificate(
-    identities: &[String],
-    has_certificate: impl Fn(&str) -> bool,
-) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for a in identities {
-        if !out.contains(a) && has_certificate(a) {
-            out.push(a.clone());
-        }
-    }
-    out
-}
-
-/// Why the changed attachment could not be made ready for the reply.
-#[derive(Debug, PartialEq, Eq)]
-enum PrepareError {
-    /// The person asked to sign and signing failed.
-    Sign,
-    /// The file could not be staged.
-    Stage,
-}
-
-/// Sign `data` when `signer` is set, then stage it. A signing failure never
-/// falls back to staging the unsigned file.
-fn prepare_reply_file(
-    data: Vec<u8>,
-    signer: Option<&str>,
-    sign: impl FnOnce(&[u8], &str) -> Option<Vec<u8>>,
-    stage: impl FnOnce(&[u8]) -> Option<PathBuf>,
-) -> Result<PathBuf, PrepareError> {
-    let data = match signer {
-        Some(signer) => sign(&data, signer).ok_or(PrepareError::Sign)?,
-        None => data,
-    };
-    stage(&data).ok_or(PrepareError::Stage)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        PrepareError, is_pdf_name, prepare_reply_file, sign_response_id, signed_notice,
-        signer_from_response, signers_with_certificate,
-    };
-    use std::path::PathBuf;
-
-    #[test]
-    fn failed_signing_is_reported_and_never_staged_unsigned() {
-        let r = prepare_reply_file(
-            b"pdf".to_vec(),
-            Some("a@b"),
-            |_, _| None,
-            |_| panic!("must not stage"),
-        );
-        assert_eq!(r, Err(PrepareError::Sign));
-        let r = prepare_reply_file(b"x".to_vec(), None, |_, _| None, |_| None);
-        assert_eq!(r, Err(PrepareError::Stage));
-        let r = prepare_reply_file(
-            b"x".to_vec(),
-            Some("a@b"),
-            |d, _| Some([d, b"S"].concat()),
-            |d| (d == b"xS").then(|| PathBuf::from("/t")),
-        );
-        assert_eq!(r, Ok(PathBuf::from("/t")));
-    }
-
-    #[test]
-    fn every_address_with_a_certificate_is_offered_once() {
-        let ids = [
-            "me@x.example".to_string(),
-            "alias@x.example".to_string(),
-            "me@x.example".to_string(),
-        ];
-        assert_eq!(
-            signers_with_certificate(&ids, |a| a == "alias@x.example"),
-            vec!["alias@x.example".to_string()]
-        );
-        assert_eq!(
-            signers_with_certificate(&ids, |_| true),
-            vec!["me@x.example".to_string(), "alias@x.example".to_string()]
-        );
-        assert!(signers_with_certificate(&ids, |_| false).is_empty());
-    }
-
-    #[test]
-    fn a_signing_response_names_its_signer() {
-        let id = sign_response_id("me@x.example");
-        assert_eq!(signer_from_response(&id), Some("me@x.example"));
-        assert_eq!(signer_from_response("reply"), None);
-        assert_eq!(signer_from_response("cancel"), None);
-    }
+    use super::{is_pdf_name, signed_notice};
 
     #[test]
     fn signed_notice_names_the_signer() {

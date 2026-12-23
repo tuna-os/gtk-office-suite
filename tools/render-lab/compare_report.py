@@ -139,6 +139,17 @@ document.querySelectorAll('.fx').forEach(s=>{{s.style.display=(f==='all'||s.data
     return totals
 
 
+def deltas(rows):
+    return "".join(f"\n  {r['fixture']} {r['tier']}: {r['from']} -> {r['to']}" for r in rows)
+
+
+def annotation(title, text):
+    """A GitHub Actions error annotation. One per kind of change, not per
+    fixture: GitHub keeps only the first few of a step."""
+    escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return f"::error title={title}::{escaped}"
+
+
 def ratchet(args, manifest, card, agreement, printed=None):
     printed = printed or {}
     """Compare verdicts with the committed baseline, write the machine-
@@ -237,11 +248,18 @@ def ratchet(args, manifest, card, agreement, printed=None):
     with open(os.path.join(args.out, "summary.md"), "w") as f:
         f.write("\n".join(md) + "\n")
 
+    # Merge per fixture *and* tier, so a single-app run (--app) keeps the
+    # other apps, and a run of one tier (the nightly Tier C job) keeps each
+    # fixture's verdicts in the tiers it did not run.
+    merged = {k: {**base.get(k, {}), **now.get(k, {})} for k in {*base, *now}}
+    if getattr(args, "propose", None):
+        # The baseline this run would lock in, written while it is judged
+        # against the committed one: CI used to score every fixture twice
+        # (OCR included) to get both.
+        with open(args.propose, "w") as f:
+            json.dump(merged, f, indent=2, sort_keys=True)
+            f.write("\n")
     if args.update_baseline:
-        # Merge per fixture *and* tier, so a single-app run (--app) keeps
-        # the other apps, and a run of one tier (the nightly Tier C job)
-        # keeps each fixture's verdicts in the tiers it did not run.
-        merged = {k: {**base.get(k, {}), **now.get(k, {})} for k in {*base, *now}}
         with open(args.baseline, "w") as f:
             json.dump(merged, f, indent=2, sort_keys=True)
             f.write("\n")
@@ -259,17 +277,23 @@ def ratchet(args, manifest, card, agreement, printed=None):
         return
     if not args.baseline:
         return
+    changes = []
     if regressed:
-        print(
-            "RATCHET FAILED: rendering got worse:\n  "
-            + "\n  ".join(f"{r['fixture']} {r['tier']}: {r['from']} -> {r['to']}" for r in regressed),
-            file=sys.stderr,
-        )
+        changes.append(("Render ratchet failed", "RATCHET FAILED: rendering got worse:" + deltas(regressed)))
     if improved:
-        print(
-            f"RATCHET STALE: improved or new fixtures are not in the baseline; lock them in with\n  tools/render-lab/run.sh --update-baseline\nand commit tools/render-lab/{os.path.basename(args.baseline)}:\n  "
-            + "\n  ".join(f"{r['fixture']} {r['tier']}: {r['from']} -> {r['to']}" for r in improved),
-            file=sys.stderr,
-        )
-    if regressed or improved:
+        changes.append((
+            "Render ratchet stale",
+            "RATCHET STALE: improved or new fixtures are not in the baseline; lock them in with\n"
+            "  tools/render-lab/run.sh --update-baseline\n"
+            f"and commit tools/render-lab/{os.path.basename(args.baseline)}:" + deltas(improved),
+        ))
+    # run.sh prints this file last, where a truncated CI log still shows it.
+    with open(os.path.join(args.out, "ratchet.txt"), "w") as f:
+        f.write("\n".join(text for _, text in changes) or "No verdict changes against the committed baseline.")
+        f.write("\n")
+    for title, text in changes:
+        print(text, file=sys.stderr)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(annotation(title, text))
+    if changes:
         sys.exit(1)

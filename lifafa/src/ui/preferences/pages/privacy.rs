@@ -151,9 +151,10 @@ fn voice_group() -> adw::PreferencesGroup {
     ));
     let on_row = adw::SwitchRow::default();
     on_row.set_title(&i18n("Dictate quick replies"));
+    on_row.set_subtitle(&i18n("The microphone button is not shown when the Dictation (Tuna) input source is enabled, because the text field already takes dictation."));
     on_row.set_active(saved.voice_reply);
     let endpoint_row = adw::EntryRow::default();
-    endpoint_row.set_title(&i18n("Transcription endpoint"));
+    endpoint_row.set_title(&i18n("Transcription API base URL"));
     endpoint_row.set_text(&saved.voice_endpoint);
     let remote_row = adw::SwitchRow::default();
     remote_row.set_title(&i18n("Allow a remote server"));

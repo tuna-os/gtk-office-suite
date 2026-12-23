@@ -26,11 +26,18 @@ concurrency:
 
 permissions: {}
 
+# This repository's own pull requests run these checks on the cluster, in
+# seconds, without waiting for a hosted runner: .tekton/actions-security.yaml,
+# check "Pipelines as Code CI / gtk-office-suite-actions-security".
+# The jobs here are skipped for them. A fork's code never runs on the cluster,
+# so forks stay here. Keep tool versions and commands the same in both files.
 jobs:
   # Fails when .github/workflows/actions.lock is out of sync with the
   # workflows or a locked pin no longer verifies upstream.
   lockfile:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-slim
+    timeout-minutes: 10
     permissions:
       contents: read
     env:
@@ -44,7 +51,9 @@ jobs:
 
   # Security lint for workflows. Fails on any finding.
   zizmor:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -66,7 +75,9 @@ jobs:
   # so it no longer runs report-only: a new unpinned install fails the PR
   # that adds it (#2297).
   pinned-installs:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     env:

@@ -184,6 +184,25 @@ class Mandelbrot(Repo):
         self.assertIn("not newer", str(self.skip("mandelbrot")))
 
 
+class MandelbrotReleaseNotes(unittest.TestCase):
+    """What mandelbrot/build-aux/release-notes.py tells people to install."""
+
+    def notes(self):
+        return subprocess.run(
+            [sys.executable, os.path.join(REPO_ROOT, "mandelbrot/build-aux/release-notes.py"),
+             "notes", "14.3.0", "mandelbrot-v14.3.0", "x86_64=sha256:0"],
+            check=True, capture_output=True, text=True).stdout
+
+    def test_name_the_bundle_the_publish_workflow_attaches(self):
+        # The reusable workflow names each bundle <app-id>-<arch>.flatpak.
+        inputs = workflow("publish-mandelbrot.yml")["jobs"]["publish"]["with"]
+        self.assertIs(inputs["attach-bundles"], True)
+        self.assertIn(f"./{inputs['app-id']}-$(uname -m).flatpak", self.notes())
+
+    def test_say_how_to_leave_the_retired_remote(self):
+        self.assertIn("flatpak uninstall org.tunaos.mandelbrot", self.notes())
+
+
 class Workflow(unittest.TestCase):
     def setUp(self):
         self.flow = workflow("app-autorelease.yml")

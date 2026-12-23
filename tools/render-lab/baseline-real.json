@@ -60,7 +60,7 @@
     "C": "amber"
   },
   "decks/real-2025-01-24-presentation-overview-of-ethical-revi": {
-    "A": "amber",
+    "A": "green",
     "B": "green",
     "C": "amber"
   },
@@ -319,12 +319,12 @@
     "C": "green"
   },
   "tables/real-avian-influenza-in-wild-birds-2026": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green"
   },
   "tables/real-bics-sectoral-consumption-estimates": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-competition-in-uk-electricity-markets-2025-data": {
@@ -348,8 +348,8 @@
     "C": "amber"
   },
   "tables/real-exceptional-learning-support-final-cost-form-for": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-fruit-and-vegetable-aid-scheme-annual-stats-2025": {
@@ -378,13 +378,13 @@
     "C": "amber"
   },
   "tables/real-june-2026-forecast-evaluation-report-economic-mo": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-menb-young-adults-coverage-data-by-icb-commissio": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-mining-remediation-authority-annual-report-and-a": {
@@ -407,13 +407,13 @@
     "C": "green"
   },
   "tables/real-planning-inspectorate-management-information-app": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-record-of-non-lethal-actions-template": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/real-safeguarding-children-affected-by-a-parent-s-alc": {
@@ -422,7 +422,7 @@
     "C": "green"
   },
   "tables/real-schedule-of-musts-2026": {
-    "A": "amber",
+    "A": "green",
     "B": "amber",
     "C": "amber"
   },

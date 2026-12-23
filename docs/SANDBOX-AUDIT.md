@@ -30,11 +30,12 @@ keeps the network in the separate collaboration sidecar.
 
 ## Lifafa
 
-Network (`--share=network`) and the usual display and audio grants
-(`--socket=pulseaudio` for the new-mail sound), then, per its own comments:
+Network (`--share=network`) and the usual display and audio grants, then, per
+its own comments:
 
 | Grant | Why it is there | Narrowing |
 |---|---|---|
+| `--socket=pulseaudio` | The new-mail sound, and the microphone for dictating a quick reply (#3040, `lifafa/src/app/audio_recorder.rs`). Dictation is off by default, records only while its button is on, and sends the recording to a server on this machine unless a remote one is allowed. | The socket covers playback and recording together, so the sandbox itself does not stop Lifafa from recording. Recording cannot go through a portal: xdg-desktop-portal has no microphone portal an app can use. The Camera portal carries no audio, and the old Device portal's `AccessDevice` refused sandboxed callers and has since been removed ([discussion](https://github.com/flatpak/xdg-desktop-portal/discussions/1142)). Revisit when upstream ships a microphone portal. |
 | `--talk-name=org.freedesktop.secrets` | Keyring: passwords and OAuth tokens. | Could move to the Secret portal (`org.freedesktop.portal.Secret`), which gives one app-private secret rather than the whole keyring service. A real narrowing, but a migration of stored credentials. |
 | `--talk-name=org.gnome.OnlineAccounts`, `org.gnome.Settings`, `org.gnome.evolution.dataserver.*`, `org.gnome.Contacts` | Import accounts from GNOME Online Accounts; "Open Online Accounts"; read contacts and calendars; "Open GNOME Contacts". | The EDS and GOA names are the integration (INTEGRATION-PLAN A7, B7). `org.gnome.Settings` and `org.gnome.Contacts` exist only for two buttons and are the cheapest to drop if the buttons go through `xdg-open`/portal launching instead. |
 | `--talk-name=org.kde.StatusNotifierWatcher`, `com.canonical.Unity`, `org.gnome.Nautilus`, `com.microsoft.identity.broker1` | Tray icon, dock badge, "Restart Files" after the extension install, Microsoft sign-in on managed devices. | Each serves one optional feature. |

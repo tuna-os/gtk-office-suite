@@ -28,7 +28,7 @@ pub(super) fn select_on_click(core: &Core, grid: &Grid, fx: &FxBar, refresh_sel:
         let st = s.borrow();
         let sh = st.sheet();
         // A click in the column header sorts by that column.
-        if y < COL_HEADER_HEIGHT {
+        if y < tables_core::sheet::col_header_height(&sh) {
             if let Some(col) = tables_core::sheet::col_at(x, h.value(), &sh) {
                 drop(sh);
                 drop(st);
@@ -252,7 +252,7 @@ pub(super) fn drag_select(core: &Core, grid: &Grid, refresh_sel: &Rc<dyn Fn()>) 
                 filling.set(Some(sel));
                 return;
             }
-            if hit_col_divider(x, y, h.value(), &sh).is_none() && y >= COL_HEADER_HEIGHT {
+            if hit_col_divider(x, y, h.value(), &sh).is_none() && y >= tables_core::sheet::col_header_height(&sh) {
                 if let Some((col, row)) = xy_to_cell(x, y, h.value(), v.value(), &sh) {
                     anchor.set(Some((row, col)));
                 }
@@ -282,7 +282,7 @@ pub(super) fn drag_select(core: &Core, grid: &Grid, refresh_sel: &Rc<dyn Fn()>) 
             {
                 let st = s.borrow();
                 let sh = st.sheet();
-                let (x, y) = (sx + dx, (sy + dy).max(COL_HEADER_HEIGHT));
+                let (x, y) = (sx + dx, (sy + dy).max(tables_core::sheet::col_header_height(&sh)));
                 let Some((col, row)) = xy_to_cell(x, y, h.value(), v.value(), &sh) else {
                     return;
                 };
@@ -323,7 +323,7 @@ pub(super) fn drag_select(core: &Core, grid: &Grid, refresh_sel: &Rc<dyn Fn()>) 
                     let target = {
                         let st = s.borrow();
                         let sh = st.sheet();
-                        let (x, y) = (sx + dx, (sy + dy).max(COL_HEADER_HEIGHT));
+                        let (x, y) = (sx + dx, (sy + dy).max(tables_core::sheet::col_header_height(&sh)));
                         xy_to_cell(x, y, h.value(), v.value(), &sh)
                     };
                     if let Some((col, row)) = target {
@@ -353,7 +353,7 @@ pub(super) fn cursor_feedback(core: &Core, grid: &Grid) {
         let st = s.borrow();
         let sh = st.sheet();
         let over_div = hit_col_divider(x, y, h.value(), &sh).is_some();
-        let over_head = y < COL_HEADER_HEIGHT && x > ROW_HEADER_WIDTH;
+        let over_head = y < tables_core::sheet::col_header_height(&sh) && x > tables_core::sheet::row_header_width(&sh);
         if over_div {
             da.set_cursor_from_name(Some("col-resize"));
         } else if over_head {

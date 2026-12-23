@@ -104,6 +104,52 @@ class WhatIsInert(unittest.TestCase):
         })
         self.assertFalse(ci_scope.is_inert("docs/examples/one.json", root))
 
+    def test_a_mention_in_a_comment_does_not_count(self):
+        root = repo_with({
+            "decks-core/src/shape.rs": "// The Phase 1 model (docs/ROADMAP-X.md).\n/// see NOTES.md\n",
+            "scripts/x.py": "# reads nothing from docs/ROADMAP-X.md\n",
+            "docs/ROADMAP-X.md": "x", "NOTES.md": "x",
+        })
+        self.assertTrue(ci_scope.is_inert("docs/ROADMAP-X.md", root))
+        self.assertTrue(ci_scope.is_inert("NOTES.md", root))
+        (root / "scripts/x.py").write_text("open('docs/ROADMAP-X.md')  # read it\n")
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        self.assertFalse(ci_scope.is_inert("docs/ROADMAP-X.md", root), "code after a comment marker counts")
+
+    def test_a_bare_name_meaning_the_file_beside_it_does_not_count(self):
+        root = repo_with({
+            "third_party/dep/Cargo.toml": 'readme = "README.md"\n',
+            "third_party/dep/README.md": "x",
+            "scripts/run.sh": "cat README.md\n",
+            "README.md": "x",
+        })
+        self.assertFalse(ci_scope.is_inert("README.md", root), "scripts/ has no README.md of its own")
+        (root / "scripts/run.sh").write_text("echo hi\n")
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        self.assertTrue(ci_scope.is_inert("README.md", root))
+        self.assertFalse(ci_scope.is_inert("third_party/dep/README.md", root), "not prose: vendored code")
+
+    def test_a_top_level_python_test_is_inert_unless_a_heavy_lane_imports_it(self):
+        root = repo_with({
+            "tests/test_scope.py": "x", "tests/test_shared.py": "x",
+            "tests/gui/test_smoke.py": "from test_shared import helper\n",
+        })
+        self.assertTrue(ci_scope.is_inert("tests/test_scope.py", root))
+        self.assertFalse(ci_scope.is_inert("tests/test_shared.py", root), "imported by its module name")
+        for path in ("tests/gui/test_smoke.py", "tests/fixtures/example_letter.md",
+                     "tests/adaptive_editor_contract.py", "tests/conftest.py"):
+            self.assertFalse(ci_scope.is_inert(path, root), path)
+
+    def test_the_release_scripts_are_inert(self):
+        # Run by the release workflows; no heavy lane runs or reads them.
+        self.assertTrue(ci_scope.is_inert("tools/release/cut_release.py"))
+
+    def test_the_real_repository_readme_and_roadmap_are_inert(self):
+        # Named only in comments and in vendored crates' own manifests; each
+        # edit used to build clippy, nextest, three Flatpaks and the journeys.
+        self.assertTrue(ci_scope.is_inert("README.md"))
+        self.assertTrue(ci_scope.is_inert("docs/RENDER-PARITY-ROADMAP.md"))
+
     def test_the_real_repository_keeps_what_rust_includes(self):
         # include_str!("../../docs/FORMATS.md") is in the workspace today.
         self.assertFalse(ci_scope.is_inert("docs/FORMATS.md"))
@@ -121,6 +167,14 @@ class WhichFlatpaksCanChange(unittest.TestCase):
         for path in ("Cargo.lock", "flatpak/org.tunaos.letters.json", "third_party/README.md",
                      "tools/flatpak-smoke/letters_page_ink.py", "no-such-dir/file"):
             self.assertEqual(ci_scope.apps_reached([path]), ALL, path)
+
+    def test_a_crates_tests_benches_and_examples_reach_no_flatpak(self):
+        # Not linked into an app; nextest still runs them (heavy stays true).
+        for path in ("decks-core/tests/soffice_oracle.rs", "tables-core/examples/dump.rs",
+                     "letters-core/tests/corpus/README.md"):
+            self.assertEqual(ci_scope.apps_reached([path]), [], path)
+            self.assertFalse(ci_scope.is_inert(path), path)
+        self.assertEqual(ci_scope.apps_reached(["decks-core/tests/a.rs", "tables/src/b.rs"]), ["tables"])
 
     def test_inert_paths_add_nothing(self):
         self.assertEqual(ci_scope.apps_reached(["lifafa/src/x.rs", "decks/src/a.rs"]), ["decks"])
@@ -155,6 +209,26 @@ class TheHeavyStepsAreGated(unittest.TestCase):
         body = steps("ci.yml", "flatpak")
         for step in body:
             self.assertIn("needs.test.outputs.flatpak", str(step.get("if", "")), step.get("name", step))
+
+    def test_a_draft_runs_no_heavy_lane_unless_labelled(self):
+        # As the render labs skip drafts without `render-ci` (#2903).
+        for workflow, job in (("ci.yml", "test"), ("gui-tests.yml", "smoke")):
+            scope = next(step for step in steps(workflow, job) if step.get("id") == "scope")
+            self.assertEqual(scope["env"]["DRAFT"], "${{ github.event.pull_request.draft }}", workflow)
+            self.assertIn("'full-ci'", scope["env"]["FULL_CI"], workflow)
+            self.assertIn("ci_scope.py --draft", scope["run"], workflow)
+
+    def test_marking_a_draft_ready_starts_the_run(self):
+        for workflow in ("ci.yml", "gui-tests.yml"):
+            with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
+                on = yaml.safe_load(handle)[True]  # PyYAML reads `on:` as True
+            self.assertIn("ready_for_review", on["pull_request"]["types"], workflow)
+            self.assertIn("synchronize", on["pull_request"]["types"], workflow)
+
+    def test_the_draft_scope_runs_nothing(self):
+        out = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "ci_scope.py"), "--draft"],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.split(), ["heavy=false", "flatpak=[]"])
 
     def test_no_heavy_job_is_skipped_as_a_whole(self):
         for workflow, job in (("ci.yml", "test"), ("ci.yml", "flatpak"), ("gui-tests.yml", "smoke")):

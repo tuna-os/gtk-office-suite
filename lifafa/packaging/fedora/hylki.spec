@@ -21,6 +21,9 @@ Recommends:     gnome-keyring
 # The GNOME Files right-click entry (Settings -> System -> GNOME Files) is
 # a Python extension; this is the loader Files needs for it.
 Recommends:     nautilus-python
+# Dictating a quick reply (#3040) records through autoaudiosrc and the
+# PulseAudio source, which are GStreamer plugins no linked library names.
+Recommends:     gstreamer1-plugins-good
 
 # Renamed from "veem" in 1.6.0 and from "vireo" in 1.35.0 — upgrades
 # replace the old package; user data carries over on first start.

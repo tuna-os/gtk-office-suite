@@ -7,13 +7,17 @@
 //! quoting match. Voice input is opt-in and its endpoint loopback-only unless
 //! the user allowed remote ones.
 
-// Inline reply and voice input land separately; their logic is tested first.
-#![allow(dead_code)]
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+use adw::prelude::*;
+use gtk::glib;
 
 use crate::config::{AccountConfig, PrivacyFile};
+use crate::i18n::i18n;
 use crate::models::Message;
 use crate::ui::compose::ComposePrefill;
 
+use super::audio_recorder::AudioRecorder;
 use super::prefill::reply_prefill;
 
 /// The html of the account's default signature; empty with no config or no
@@ -135,7 +139,7 @@ pub(super) enum VoiceRefusal {
     Remote,
 }
 
-pub(super) const DEFAULT_VOICE_ENDPOINT: &str = "http://127.0.0.1:8080/v1/audio/transcriptions";
+pub(super) const DEFAULT_VOICE_ENDPOINT: &str = "http://127.0.0.1:8080/v1";
 
 pub(super) fn voice_endpoint(p: &PrivacyFile) -> Result<String, VoiceRefusal> {
     if !p.voice_reply {
@@ -150,6 +154,24 @@ pub(super) fn voice_endpoint(p: &PrivacyFile) -> Result<String, VoiceRefusal> {
     } else {
         Err(VoiceRefusal::Remote)
     }
+}
+
+/// The endpoint the Quick Reply window's microphone button uses; `None` for no
+/// button. There is none either when the desktop's own input method dictates
+/// into the text field, which is asked only once the voice setting allows it.
+pub(super) fn dictation_endpoint(
+    p: &PrivacyFile,
+    input_method_dictates: impl FnOnce() -> bool,
+) -> Option<String> {
+    voice_endpoint(p).ok().filter(|_| !input_method_dictates())
+}
+
+fn apply_transcript(transcript: &str, insert: impl FnOnce(&str)) -> bool {
+    if transcript.trim().is_empty() {
+        return false;
+    }
+    insert(transcript);
+    true
 }
 
 /// `file` with the voice settings from Preferences → Privacy; every other
@@ -167,7 +189,7 @@ pub(crate) fn with_voice_settings(
 }
 
 /// Whether the URL's host is this machine. Anything unparseable is not.
-fn endpoint_is_loopback(url: &str) -> bool {
+pub(super) fn endpoint_is_loopback(url: &str) -> bool {
     // WHATWG parsers (reqwest) treat `\` as `/`, so it could hide the real host.
     if url
         .chars()
@@ -192,18 +214,136 @@ fn endpoint_is_loopback(url: &str) -> bool {
     crate::worker::tls::is_loopback_host(host)
 }
 
+/// What the microphone button drives, apart from the window so that a test
+/// needs no microphone and no server. `R` is a recording in progress, which
+/// dropping stops.
+struct Dictation<R> {
+    start: Box<dyn Fn() -> Result<R, String>>,
+    /// Ends the recording and returns its transcript. Blocks: it runs off the
+    /// main thread.
+    finish: Arc<dyn Fn(R) -> Result<String, String> + Send + Sync>,
+}
+
+impl Dictation<AudioRecorder> {
+    fn to_endpoint(endpoint: String) -> Self {
+        Self {
+            start: Box::new(|| AudioRecorder::start().map_err(|e| e.to_string())),
+            finish: Arc::new(move |recording| {
+                let wav = recording.stop().map_err(|e| e.to_string())?;
+                super::voice_transcribe::transcribe(&endpoint, &wav).map_err(|e| e.to_string())
+            }),
+        }
+    }
+}
+
+/// The microphone button: on records, off puts the transcript into `buffer`
+/// for editing. It never sends. Failures are shown in `error`. A recording
+/// still running when `dialog` goes away is dropped.
+fn dictate_button<R: Send + 'static>(
+    dictation: Dictation<R>,
+    dialog: &adw::Dialog,
+    buffer: &gtk::TextBuffer,
+    error: &gtk::Label,
+) -> gtk::ToggleButton {
+    let label = i18n("Dictate");
+    let button = gtk::ToggleButton::builder()
+        .icon_name("audio-input-microphone-symbolic")
+        .tooltip_text(&label)
+        .build();
+    button.update_property(&[gtk::accessible::Property::Label(&label)]);
+
+    let recording: Rc<RefCell<Option<R>>> = Rc::default();
+    let discard = glib::clone!(
+        #[strong]
+        recording,
+        #[weak]
+        button,
+        move || {
+            // Taken first: with no recording left, switching the button off
+            // transcribes nothing.
+            let running = recording.borrow_mut().take();
+            drop(running);
+            button.set_active(false);
+        }
+    );
+    // Closed, sent or opened in the full composer; and unmapped, for a main
+    // window hidden to the background with this one still open.
+    dialog.connect_closed(glib::clone!(
+        #[strong]
+        discard,
+        move |_| discard()
+    ));
+    dialog.connect_unmap(move |_| discard());
+
+    button.connect_toggled(glib::clone!(
+        #[weak]
+        buffer,
+        #[weak]
+        error,
+        move |button| {
+            if button.is_active() {
+                match (dictation.start)() {
+                    Ok(started) => {
+                        *recording.borrow_mut() = Some(started);
+                        error.set_visible(false);
+                    }
+                    Err(reason) => {
+                        button.set_active(false);
+                        error.set_label(&reason);
+                        error.set_visible(true);
+                    }
+                }
+                return;
+            }
+
+            let Some(running) = recording.borrow_mut().take() else {
+                return;
+            };
+            button.set_sensitive(false);
+            error.set_visible(false);
+            let button = button.clone();
+            let finish = dictation.finish.clone();
+            glib::spawn_future_local(async move {
+                let result = gtk::gio::spawn_blocking(move || finish(running))
+                    .await
+                    .unwrap_or_else(|_| Err(i18n("Dictation failed.")));
+                button.set_sensitive(true);
+                match result {
+                    Ok(transcript) => {
+                        apply_transcript(&transcript, |text| buffer.insert_at_cursor(text));
+                    }
+                    Err(reason) => {
+                        error.set_label(&reason);
+                        error.set_visible(true);
+                    }
+                }
+            });
+        }
+    ));
+    button
+}
+
 /// The compact Quick reply window: the quoted sender and subject, a text
 /// field, Send and Open in full composer. `send` and `full` get the typed
 /// text (never empty for `send`) and the window closes after either.
+/// `endpoint` is where dictation is transcribed; without one the window has
+/// no microphone button.
 pub(super) fn present(
-    parent: &impl gtk::prelude::IsA<gtk::Widget>,
+    parent: &impl IsA<gtk::Widget>,
     m: &Message,
+    endpoint: Option<String>,
     send: impl Fn(String) + 'static,
     full: impl Fn(String) + 'static,
 ) {
-    use crate::i18n::i18n;
-    use adw::prelude::*;
+    window(m, endpoint.map(Dictation::to_endpoint), send, full).present(Some(parent));
+}
 
+fn window<R: Send + 'static>(
+    m: &Message,
+    dictation: Option<Dictation<R>>,
+    send: impl Fn(String) + 'static,
+    full: impl Fn(String) + 'static,
+) -> adw::Dialog {
     let who = if m.from_name.trim().is_empty() {
         m.from_addr.clone()
     } else {
@@ -236,6 +376,12 @@ pub(super) fn present(
         .sensitive(false)
         .build();
     let full_btn = gtk::Button::with_label(&i18n("Open in Full Composer"));
+    let error = gtk::Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["error"])
+        .visible(false)
+        .build();
     let buttons = gtk::Box::builder()
         .spacing(6)
         .halign(gtk::Align::End)
@@ -252,6 +398,7 @@ pub(super) fn present(
         .build();
     body.append(&quoted);
     body.append(&scroll);
+    body.append(&error);
     body.append(&buttons);
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&adw::HeaderBar::new());
@@ -263,40 +410,51 @@ pub(super) fn present(
         .focus_widget(&field)
         .build();
 
-    let text_of = {
-        let buffer = buffer.clone();
-        move || {
-            buffer
-                .text(&buffer.start_iter(), &buffer.end_iter(), false)
-                .to_string()
-        }
+    // The handlers hold the dialog weakly: a strong reference from one of its
+    // own widgets would keep the closed window, and all it owns, alive.
+    let text_of = |buffer: &gtk::TextBuffer| {
+        buffer
+            .text(&buffer.start_iter(), &buffer.end_iter(), false)
+            .to_string()
     };
-    {
-        let send_btn = send_btn.clone();
-        let text_of = text_of.clone();
-        buffer.connect_changed(move |_| send_btn.set_sensitive(!text_of().trim().is_empty()));
-    }
-    {
-        let (dialog, text_of) = (dialog.clone(), text_of.clone());
-        send_btn.connect_clicked(move |_| {
-            send(text_of());
+    buffer.connect_changed(glib::clone!(
+        #[weak]
+        send_btn,
+        move |buffer| send_btn.set_sensitive(!text_of(buffer).trim().is_empty())
+    ));
+    send_btn.connect_clicked(glib::clone!(
+        #[weak]
+        dialog,
+        #[weak]
+        buffer,
+        move |_| {
+            send(text_of(&buffer));
             dialog.close();
-        });
-    }
-    {
-        let dialog = dialog.clone();
-        full_btn.connect_clicked(move |_| {
-            full(text_of());
+        }
+    ));
+    full_btn.connect_clicked(glib::clone!(
+        #[weak]
+        dialog,
+        #[weak]
+        buffer,
+        move |_| {
+            full(text_of(&buffer));
             dialog.close();
-        });
+        }
+    ));
+    if let Some(dictation) = dictation {
+        let button = dictate_button(dictation, &dialog, &buffer, &error);
+        buttons.insert_child_after(&button, Some(&full_btn));
     }
-    dialog.present(Some(parent));
+    dialog
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::test_support::msg;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
 
     fn on(endpoint: &str, remote: bool) -> PrivacyFile {
         PrivacyFile {
@@ -414,6 +572,274 @@ mod tests {
         let p = PrivacyFile::default();
         assert!(!p.voice_reply && !p.voice_allow_remote);
         assert_eq!(voice_endpoint(&p), Err(VoiceRefusal::Off));
+    }
+
+    #[test]
+    fn the_microphone_gives_way_to_an_input_method_that_dictates() {
+        let local = "http://127.0.0.1:9/v1";
+        let off = PrivacyFile::default();
+        assert_eq!(
+            dictation_endpoint(&off, || panic!("asked the desktop with voice off")),
+            None
+        );
+        assert_eq!(
+            dictation_endpoint(&on(local, false), || false).as_deref(),
+            Some(local)
+        );
+        assert_eq!(dictation_endpoint(&on(local, false), || true), None);
+        let remote = on("https://api.example.com/v1", false);
+        assert_eq!(dictation_endpoint(&remote, || false), None);
+    }
+
+    /// A recording that notes when it is dropped, as a real one would then
+    /// stop the microphone.
+    struct FakeRecording(Arc<AtomicUsize>);
+
+    impl Drop for FakeRecording {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// The Quick Reply window over a main window, dictating `transcript`.
+    struct Shown {
+        parent: adw::Window,
+        dialog: adw::Dialog,
+        /// How many recordings were stopped.
+        stopped: Arc<AtomicUsize>,
+        sent: Rc<RefCell<Vec<String>>>,
+    }
+
+    fn show(transcript: Result<&'static str, &'static str>) -> Shown {
+        adw::init().unwrap();
+        let stopped = Arc::new(AtomicUsize::new(0));
+        let sent: Rc<RefCell<Vec<String>>> = Rc::default();
+        let (count, outbox) = (stopped.clone(), sent.clone());
+        let dictation = Dictation {
+            start: Box::new(move || Ok(FakeRecording(count.clone()))),
+            finish: Arc::new(move |_recording| {
+                transcript.map(str::to_owned).map_err(str::to_owned)
+            }),
+        };
+        let dialog = window(
+            &msg(1, 1, 7),
+            Some(dictation),
+            move |text| outbox.borrow_mut().push(text),
+            |_| {},
+        );
+        let parent = adw::Window::builder()
+            .default_width(800)
+            .default_height(600)
+            .build();
+        parent.present();
+        dialog.present(Some(&parent));
+        until("the dialog is on screen", || dialog.is_mapped());
+        Shown {
+            parent,
+            dialog,
+            stopped,
+            sent,
+        }
+    }
+
+    /// Runs the main loop until `done`.
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out: {what}");
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The first `W` under `root` that `wanted` accepts.
+    fn find<W: IsA<gtk::Widget>>(
+        root: &impl IsA<gtk::Widget>,
+        wanted: &dyn Fn(&W) -> bool,
+    ) -> Option<W> {
+        if let Some(w) = root.dynamic_cast_ref::<W>().filter(|w| wanted(w)) {
+            return Some(w.clone());
+        }
+        let mut child = root.as_ref().first_child();
+        while let Some(c) = child {
+            if let Some(w) = find(&c, wanted) {
+                return Some(w);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+
+    impl Shown {
+        fn microphone(&self) -> gtk::ToggleButton {
+            find(&self.dialog, &is_microphone).expect("a microphone button")
+        }
+
+        fn button(&self, label: &str) -> gtk::Button {
+            find(&self.dialog, &|b: &gtk::Button| {
+                b.label().as_deref() == Some(label)
+            })
+            .expect(label)
+        }
+
+        fn buffer(&self) -> gtk::TextBuffer {
+            find(&self.dialog, &|_: &gtk::TextView| true)
+                .expect("a text field")
+                .buffer()
+        }
+
+        fn text(&self) -> String {
+            let b = self.buffer();
+            b.text(&b.start_iter(), &b.end_iter(), false).to_string()
+        }
+
+        fn stopped(&self) -> usize {
+            self.stopped.load(Ordering::SeqCst)
+        }
+    }
+
+    fn is_microphone(b: &gtk::ToggleButton) -> bool {
+        b.icon_name().as_deref() == Some("audio-input-microphone-symbolic")
+    }
+
+    #[test]
+    fn the_window_has_a_microphone_only_with_an_endpoint() {
+        suite_common::gtk_test::run(|| {
+            adw::init().unwrap();
+            let microphone = |endpoint: Option<&str>| {
+                let dictation = endpoint.map(|e| Dictation::to_endpoint(e.into()));
+                let dialog = window(&msg(1, 1, 7), dictation, |_| {}, |_| {});
+                // Not shown, so the content is not in the dialog's tree yet.
+                find(&dialog.child().unwrap(), &is_microphone)
+            };
+            assert!(microphone(None).is_none());
+            assert!(microphone(Some(DEFAULT_VOICE_ENDPOINT)).is_some());
+        });
+    }
+
+    #[test]
+    fn dictation_is_put_in_the_field_and_not_sent() {
+        suite_common::gtk_test::run(|| {
+            let shown = show(Ok("dictated words"));
+            shown.buffer().set_text("Hello, ");
+            let microphone = shown.microphone();
+            microphone.set_active(true);
+            assert_eq!(shown.stopped(), 0);
+            microphone.set_active(false);
+            until("the transcript arrives", || microphone.is_sensitive());
+            assert_eq!(shown.text(), "Hello, dictated words");
+            assert_eq!(shown.stopped(), 1);
+            assert!(shown.sent.borrow().is_empty());
+
+            // Sending stays the user's click, with the text as edited.
+            shown.button("Send").emit_clicked();
+            assert_eq!(*shown.sent.borrow(), ["Hello, dictated words"]);
+            shown.parent.destroy();
+        });
+    }
+
+    #[test]
+    fn a_failed_dictation_is_explained_in_the_window() {
+        suite_common::gtk_test::run(|| {
+            let shown = show(Err("no server"));
+            let microphone = shown.microphone();
+            microphone.set_active(true);
+            microphone.set_active(false);
+            until("the failure arrives", || microphone.is_sensitive());
+            let shows_reason = |l: &gtk::Label| {
+                l.is_visible() && l.has_css_class("error") && l.label() == "no server"
+            };
+            assert!(find(&shown.dialog, &shows_reason).is_some());
+            assert_eq!(shown.text(), "");
+            shown.parent.destroy();
+        });
+    }
+
+    #[test]
+    fn a_microphone_that_will_not_start_switches_the_button_back_off() {
+        suite_common::gtk_test::run(|| {
+            adw::init().unwrap();
+            let dictation: Dictation<FakeRecording> = Dictation {
+                start: Box::new(|| Err("no microphone".into())),
+                finish: Arc::new(|_| unreachable!("nothing was recorded")),
+            };
+            let dialog = window(&msg(1, 1, 7), Some(dictation), |_| {}, |_| {});
+            let content = dialog.child().unwrap();
+            let microphone = find(&content, &is_microphone).unwrap();
+            microphone.set_active(true);
+            assert!(!microphone.is_active() && microphone.is_sensitive());
+            let shows_reason = |l: &gtk::Label| l.get_visible() && l.label() == "no microphone";
+            assert!(find(&content, &shows_reason).is_some());
+        });
+    }
+
+    #[test]
+    fn leaving_the_window_stops_the_recording() {
+        suite_common::gtk_test::run(|| {
+            let ways: [(&str, fn(&Shown)); 4] = [
+                ("close", |s| {
+                    s.dialog.close();
+                }),
+                ("send", |s| s.button("Send").emit_clicked()),
+                ("full composer", |s| {
+                    s.button("Open in Full Composer").emit_clicked()
+                }),
+                ("hide the main window", |s| s.parent.set_visible(false)),
+            ];
+            for (way, leave) in ways {
+                let shown = show(Ok("unused"));
+                shown.buffer().set_text("typed");
+                shown.microphone().set_active(true);
+                assert_eq!(shown.stopped(), 0, "{way}");
+                leave(&shown);
+                until(way, || shown.stopped() == 1);
+                assert!(!shown.microphone().is_active(), "{way}");
+                assert_eq!(shown.text(), "typed", "{way}");
+                shown.parent.destroy();
+            }
+        });
+    }
+
+    #[test]
+    fn a_closed_window_is_freed() {
+        suite_common::gtk_test::run(|| {
+            let shown = show(Ok("unused"));
+            let microphone = shown.microphone().downgrade();
+            let buffer = shown.buffer().downgrade();
+            let Shown { parent, dialog, .. } = shown;
+            dialog.close();
+            let dialog = {
+                let weak = dialog.downgrade();
+                drop(dialog);
+                weak
+            };
+            until("the dialog is freed", || dialog.upgrade().is_none());
+            until("its widgets are freed", || {
+                microphone.upgrade().is_none() && buffer.upgrade().is_none()
+            });
+            parent.destroy();
+        });
+    }
+
+    #[test]
+    fn transcription_handler_only_inserts_nonempty_text() {
+        use std::cell::Cell;
+
+        let insertions = Cell::new(0);
+        let mut buffer = String::new();
+        assert!(apply_transcript(" dictated words ", |text| {
+            buffer.push_str(text);
+            insertions.set(insertions.get() + 1);
+        }));
+        assert_eq!(buffer, " dictated words ");
+        assert_eq!(insertions.get(), 1);
+    }
+
+    #[test]
+    fn empty_transcript_is_ignored() {
+        let mut buffer = String::new();
+        assert!(!apply_transcript(" \n\t ", |text| buffer.push_str(text)));
+        assert!(buffer.is_empty());
     }
 
     #[test]

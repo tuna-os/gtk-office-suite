@@ -2,8 +2,9 @@
 //!
 //! performance-accessibility.md asks for representative small, medium and
 //! large documents, p50/p95 latency with explicit budgets, and the sample
-//! count and runtime recorded. Each measurement here prints its samples,
-//! p50 and p95, and fails when p95 exceeds its budget. These are ordinary
+//! count and runtime recorded. Each measurement here prints its samples and
+//! p50, and fails when its second slowest sample exceeds its budget (one
+//! stalled sample is the host's, #3276). These are ordinary
 //! integration tests in the PR lane, like tables-core's, so a change that
 //! makes saving or typing in a long document slower can't merge unnoticed.
 //!
@@ -23,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use letters_core::edit::{self, apply_all};
 use letters_core::Document;
+use suite_common_core::perf_budget::{gated_sample, scaled};
 
 mod support;
 use support::{document, Size, LARGE, MEDIUM, SMALL};
@@ -30,17 +32,37 @@ use support::{document, Size, LARGE, MEDIUM, SMALL};
 const SAMPLES: usize = 7;
 
 fn measure<F: FnMut()>(name: &str, budget: Duration, mut operation: F) {
+    let budget = scaled(budget);
     let mut samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let start = Instant::now();
         operation();
         samples.push(start.elapsed());
     }
-    samples.sort_unstable();
-    let p50 = samples[SAMPLES / 2];
-    let p95 = samples[(SAMPLES * 95).div_ceil(100) - 1];
-    eprintln!("{name}: p50={p50:?} p95={p95:?} budget={budget:?} samples={samples:?}");
-    assert!(p95 <= budget, "{name}: p95 {p95:?} is over its {budget:?} budget; samples={samples:?}");
+    check(name, budget, samples);
+}
+
+/// Fails when the gated sample (`gated_sample`: the second slowest) is over
+/// `budget`, so one stalled sample does not fail the lane but code that is
+/// slow every time does (#3276).
+fn check(name: &str, budget: Duration, mut samples: Vec<Duration>) {
+    let gate = gated_sample(&mut samples);
+    let p50 = samples[samples.len() / 2];
+    eprintln!("{name}: p50={p50:?} gate={gate:?} budget={budget:?} samples={samples:?}");
+    assert!(gate <= budget, "{name}: second slowest sample {gate:?} is over its {budget:?} budget; samples={samples:?}");
+}
+
+#[test]
+fn one_stalled_sample_passes_the_budget() {
+    let mut samples = vec![Duration::from_millis(40); SAMPLES];
+    samples[SAMPLES - 1] = Duration::from_secs(21);
+    check("stalled", Duration::from_secs(1), samples);
+}
+
+#[test]
+#[should_panic(expected = "over its")]
+fn code_slow_every_time_fails_the_budget() {
+    check("slow", Duration::from_secs(1), vec![Duration::from_millis(1_200); SAMPLES]);
 }
 
 fn budget(size: &Size, small_ms: u64, large_ms: u64) -> Duration {
@@ -144,14 +166,20 @@ fn a_frame_of_a_500_page_document_draws_only_the_visible_pages() {
     for (name, top) in [("first page", 0.0), ("last page", bottom)] {
         measure(&format!("{pages}-page document, frame at the {name}"), Duration::from_millis(250), || frame(top));
     }
-    // And finding them costs nothing measurable at either end.
+    // And finding them costs nothing measurable at either end. The fastest of
+    // several samples: one alone is under a millisecond, so a busy node that
+    // takes the core away once fails the comparison below (#3216), while a
+    // walk over the pages is slow in every sample.
     let find = |top: f64| {
-        let start = Instant::now();
-        for _ in 0..1_000 {
-            black_box(stack.visible(top, top + view_h));
-            black_box(stack.nearest(top + view_h / 2.0));
-        }
-        start.elapsed()
+        let sample = || {
+            let start = Instant::now();
+            for _ in 0..1_000 {
+                black_box(stack.visible(top, top + view_h));
+                black_box(stack.nearest(top + view_h / 2.0));
+            }
+            start.elapsed()
+        };
+        (0..SAMPLES).map(|_| sample()).min().unwrap()
     };
     let (at_top, at_bottom) = (find(0.0), find(bottom));
     eprintln!("1000 lookups: top {at_top:?}, bottom {at_bottom:?}");
