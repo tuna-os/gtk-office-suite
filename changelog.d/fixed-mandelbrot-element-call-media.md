@@ -1,0 +1,1 @@
+- Mandelbrot: calls with Element Call now carry encrypted audio and video, because Mandelbrot derives its media keys the way Element Call does. Element Call still cannot decrypt Mandelbrot when it joins more than about 10 seconds later. Both Mandelbrot users in a call must run a build with this change to hear and see each other (#3274).

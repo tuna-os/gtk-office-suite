@@ -25,8 +25,11 @@
   delayed-leave cleanup crosses implementations.
   See [tests/e2e/CONFORMANCE.md](tests/e2e/CONFORMANCE.md)
   and [tests/e2e/README.md](tests/e2e/README.md).
-  Open: media E2EE with EC (measured to fail: we derive frame keys with PBKDF2,
-  EC with HKDF), and MSC4354 sticky events (EC's matrix_2_0 mode).
+  Media E2EE with EC v0.30.2 works both ways since we derive frame keys with
+  HKDF, if EC joins within about 10 s of us (test client, not the app's UI).
+  Open: our sender stays on key index 0 after a key rotation, so EC cannot
+  decrypt us when it joins later; and MSC4354 sticky events (EC's matrix_2_0
+  mode).
 
 * **Done also**: spaces hierarchy browsing.
 

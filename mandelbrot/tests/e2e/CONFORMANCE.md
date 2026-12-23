@@ -10,9 +10,11 @@ lk-jwt-service.
 
 ## Summary
 
-Mandelbrot's signalling interoperates with deployed Element Call, but encrypted
-media does not: see
-[Media E2EE: fails on key derivation](#media-e2ee-fails-on-key-derivation).
+Mandelbrot's signalling interoperates with deployed Element Call. Encrypted
+media works in both directions when Element Call joins within about 10 seconds
+of us; when it joins later, it cannot decrypt our media. See
+[Media E2EE: key derivation](#media-e2ee-key-derivation) and
+[Our sender stays on key index 0](#our-sender-stays-on-key-index-0).
 Membership events are shape-identical, both clients read each other's memberships, calls connect in
 both directions, and crash cleanup works across implementations. The future
 MSC4354 sticky-event mode is also unsupported, which is a known deferred item,
@@ -90,7 +92,7 @@ Element Call rendered our participant correctly (padlock, participant count 2,
 audio-only avatar tile — correct, as we publish a silent microphone and no
 camera).
 
-## Media E2EE: fails on key derivation
+## Media E2EE: key derivation
 
 Measured on 2026-12-22 against Element Call v0.30.2 in its default mode, in an
 encrypted room, with `livekit` 0.15.0. A temporary client (not in the
@@ -101,15 +103,55 @@ use the app's UI or its capture and playback code.
 
 | Frame key derivation on our side | Audible audio frames from EC | Video frames from EC | EC plays our tone and video |
 |---|---|---|---|
-| PBKDF2, as `LivekitCallConnection::connect` does today | 0 | 0 | no |
+| PBKDF2, as `LivekitCallConnection::connect` did then | 0 | 0 | no |
 | HKDF, changed in a copy of the crate | 559 | 1321 | yes |
 
 Keys arrived Olm-encrypted in both runs. With PBKDF2, every frame then failed
 with `Failed to perform AES-GCM operation`. PBKDF2 is the default of LiveKit's
 `KeyProviderOptions`, in 0.13 as well as 0.15, so the `livekit` update did not
-cause this. Changing it breaks media with Mandelbrot versions that still use
-PBKDF2, and it is a change to call encryption, so it needs a maintainer's
-decision.
+cause this. `LivekitCallConnection::connect` now selects HKDF, and a ring of 256
+keys instead of 16. Mandelbrot versions that still use PBKDF2 cannot exchange
+media with newer ones.
+
+Repeated on 2026-12-23 with that code unmodified, against Element Call v0.30.2
+in its default mode in Chromium 139.0.7258.5, on natively started Synapse
+1.167.1, livekit-server v1.10.1 and lk-jwt-service 0.4.4, with `livekit` 0.15.0.
+A temporary client of the same kind published a 440 Hz tone and a green picture,
+and again did not use the app's UI or its capture and playback code. Element
+Call joined about 5 seconds after us. A third user then joined and left the call
+20 times, so that both sides kept handing out new keys:
+
+| Direction | Audio | Video |
+|---|---|---|
+| Element Call to us, whole call | 1319 audible frames of 14216 | 2772 frames |
+| Element Call to us, its keys at index 16 to 21 | 500 audible frames of 5300 | 1002 frames |
+| Us to Element Call, whole call | 6445048 samples, not silent | 2060 frames |
+
+Chromium's fake microphone only beeps now and then, so most of its frames are
+silent. The figures of Element Call are WebRTC statistics of its page: samples
+received without the concealed ones, and decoded frames. Its page showed our
+green picture.
+
+## Our sender stays on key index 0
+
+The engine hands out a new key when someone joins more than 10 seconds after the
+current key was made, or leaves. The new key reaches the key provider, but the
+frame cryptors of our own tracks keep encrypting with index 0: neither this crate
+nor `livekit` 0.15.0 calls `FrameCryptor::set_key_index`. In the call above, our
+cryptors still reported index 0 after 20 rotations. Element Call kept decrypting
+us because it had received key 0.
+
+Measured on 2026-12-23 on the same stack, with Element Call joining 20 seconds
+after us, so that it only received our key 1:
+
+| Our sender | Video frames Element Call decoded | Audio samples it received |
+|---|---|---|
+| As in the repository, index 0 | 0 | 0 |
+| Temporary client also calls `set_key_index` | 729 | 2328960 |
+
+We decrypted Element Call in both runs. It also follows, though it was not
+measured, that a participant who left still holds the key our media is encrypted
+with.
 
 ## MSC4354 sticky events (`matrix_2_0`) — the real compatibility gap
 
@@ -139,6 +181,8 @@ variant can be added alongside.
 * In the `matrix_2_0` run our membership manager flapped `ProbablyLeft`
   true/false repeatedly. Most likely the 2 s local restart timeout under a
   loaded synapse, but worth confirming it is not a state-machine bug.
-* Derive frame keys with HKDF, as Element Call does, then repeat the encrypted
-  call with the real app.
+* Make our sender use the key index that the engine rotated to (see
+  [above](#our-sender-stays-on-key-index-0)). This changes call encryption, so it
+  needs a maintainer's decision.
+* Repeat the encrypted call with the real app, including its UI and capture code.
 * Consider matching `focus_selection` to the peer mode.

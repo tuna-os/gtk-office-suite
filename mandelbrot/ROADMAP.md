@@ -26,7 +26,8 @@ Matrix get a native desktop experience instead of a web app.
 * **Latest tag**: v14.1.1 (2026-07-24, OCI publish ran). No tag since,
   despite active development (commits through 08-14+).
 * **Differentiators**: native MatrixRTC calls (Element Call v0.22.0
-  signalling interop verified, media not yet decryptable — see
+  signalling interop verified; encrypted media works with v0.30.2, except
+  from us to a client that joins later — see
   tests/e2e/CONFORMANCE.md), sliding sync (MSC4186) with
   classic fallback, QR login (MSC4108), threads, polls, spaces hierarchy.
 * **CI health**: MatrixRTC e2e failing every nightly for 10 consecutive days
