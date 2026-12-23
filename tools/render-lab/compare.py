@@ -808,6 +808,36 @@ def pick_sheet_page(lo_pages, ours_path):
     return best
 
 
+def sheet_reference(d, lo_pages, ours_path):
+    """What a sheet we captured in one image, and LibreOffice printed on
+    several pages (`lo_pages`, in order), is scored against: (path, page
+    number), the number None for the column strips stitched into
+    `d`/lo-strips.png. score_fixture and pixel_diff.py both choose here.
+
+    Tables opens the workbook's active sheet (as Excel and Calc do), but
+    LibreOffice prints every sheet from the first: a workbook that opens on
+    its third sheet was scored against its cover page (#1512). Score the
+    opening sheet against the printed page that shows it: the one, among
+    the first pages, that shares the most words with it (then the most
+    structure)."""
+    candidates = lo_pages[:SHEET_CANDIDATES]
+    best = pick_sheet_page(candidates, ours_path)
+    # The stitched strips stand in only when they share at least
+    # STRIPS_WORD_GAIN times the words the page picked alone does: a
+    # sheet's first strip of one column holds a sliver of what we draw
+    # (BICS: 0.11 against 0.73 joined), while a form printed over many
+    # pages also stitches into strips that share a little more (0.33
+    # against 0.49) and picture nothing we draw (#1343).
+    try:
+        edges = our_column_edges(load(ours_path))
+    except OSError:  # an unreadable capture: strips are set apart as before
+        edges = []
+    stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"), edges)
+    if stitched and word_overlap(stitched, ours_path) >= STRIPS_WORD_GAIN * word_overlap(best, ours_path):
+        return stitched, None
+    return best, page_no(best)
+
+
 def score_fixture(app, d, tier, ref_words_cache, feature=None):
     lo_pages = sorted(glob.glob(os.path.join(d, "lo-[0-9]*.png")), key=page_no)
     ours_pages = sorted(glob.glob(os.path.join(d, f"{tier}-[0-9]*.png")), key=page_no)
@@ -826,29 +856,8 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
     lo_page = None
     page_window = False
     if app == "tables" and len(ours_pages) == 1 and len(lo_pages) > 1:
-        # Tables opens the workbook's active sheet (as Excel and Calc do),
-        # but LibreOffice prints every sheet from the first: a workbook
-        # that opens on its third sheet was scored against its cover page
-        # (#1512). Score the opening sheet against the printed page that
-        # shows it: the one, among the first pages, that shares the most
-        # words with it (then the most structure).
         page_window = True
-        candidates = lo_pages[:SHEET_CANDIDATES]
-        best = pick_sheet_page(candidates, ours_pages[0])
-        lo_page = page_no(best)
-        # The stitched strips stand in only when they share at least
-        # STRIPS_WORD_GAIN times the words the page picked alone does: a
-        # sheet's first strip of one column holds a sliver of what we draw
-        # (BICS: 0.11 against 0.73 joined), while a form printed over many
-        # pages also stitches into strips that share a little more (0.33
-        # against 0.49) and picture nothing we draw (#1343).
-        try:
-            edges = our_column_edges(load(ours_pages[0]))
-        except OSError:  # an unreadable capture: strips are set apart as before
-            edges = []
-        stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"), edges)
-        if stitched and word_overlap(stitched, ours_pages[0]) >= STRIPS_WORD_GAIN * word_overlap(best, ours_pages[0]):
-            best, lo_page = stitched, None
+        best, lo_page = sheet_reference(d, lo_pages, ours_pages[0])
         lo_pages = [best]
     if partial:
         lo_pages = lo_pages[: len(ours_pages)]
