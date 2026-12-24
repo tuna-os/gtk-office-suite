@@ -54,23 +54,35 @@ chooser portal. A call also needs the camera, which it reaches through the
 Camera portal (`src/components/camera`), not a device grant. Nothing to narrow
 here; the release manifest, when it lands, should be diffed against this one.
 
-### Open decision: the address book (#3286)
+### Decided: the address book is opt-in (#3286)
 
-Offering the desktop's contacts in "New Direct Chat" would need
-`--talk-name=org.gnome.evolution.dataserver.*`, the grant Letters and Lifafa
-have. **Mandelbrot does not have it, and nothing here adds it.** The matching
-rules exist (`suite_common_core::people::matrix_from_vcard` and
-`suggest_matrix`); nothing in Mandelbrot calls them yet.
+"New Direct Chat" offers the desktop's contacts that have a Matrix ID, when
+Mandelbrot can reach Evolution Data Server. **The manifests do not grant that
+access.** A person who wants it gives it to their own installation:
 
-| Choice | Gains | Costs |
-|---|---|---|
-| Grant it in the manifest | Contacts with a Matrix ID are found by name, with no setup. | The name covers every address book, and calendars too, for reading and writing: Flatpak cannot narrow it to reading contacts. Mandelbrot is also the app with `--share=network` that shows other people's content, so a compromised Mandelbrot could send the address book away. |
-| Leave it out, and document `flatpak override --user --talk-name=…` | No new access unless the person asks for it. | Few people will find it. |
-| Leave it out | Nothing changes. | A chat still needs the Matrix ID or a server that can search for it. |
+```bash
+flatpak override --user --talk-name='org.gnome.evolution.dataserver.*' org.tunaos.mandelbrot
+```
 
-Whichever is chosen, contacts are matched on this machine and never uploaded.
-The text typed in the search field still goes to the homeserver, as it does
-today. Without the grant, or without contacts, the dialog works as it does now.
+and takes it back with:
+
+```bash
+flatpak override --user --no-talk-name='org.gnome.evolution.dataserver.*' org.tunaos.mandelbrot
+```
+
+Restart Mandelbrot after either. A build outside Flatpak has no filtered
+session bus and needs neither.
+
+The reason: the name covers every address book, and calendars too, for reading
+and writing, and Flatpak cannot narrow it to reading contacts. Mandelbrot has
+network access and shows other people's content, so a compromised Mandelbrot
+could send the address book away.
+
+Contacts are matched on this machine and never uploaded: nothing is requested
+about a contact that is only suggested, and picking one uses that one ID to
+start the chat. The text typed in the search field goes to the homeserver, with
+or without contacts. Without the access, or without contacts, the dialog lists
+the server's results only.
 
 ## Order of work
 
