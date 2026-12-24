@@ -59,6 +59,7 @@ own-send  session_view/room_history/message_toolbar/mod.rs  create_poll  bridge_
 own-send  session_view/room_history/message_toolbar/mod.rs  bridge_file_rejection  bridge_features()  # refuses a file of ours the network would not take
 own-send  session_view/room_details/general_page.rs  change_disappearing_timer  bridge_features()  # the kind of timer in the state event we send to this room
 own-send  session_view/room_details/general_page.rs  send_bridge_command  .bridge()  # the prefix of a relay command we send as text into this room
+own-send  session/notifications/reply.rs  send  bridge_features()  # refuses our reply from a notification over the length limit; whether it is sent as a reply or as a plain message
 own-send  session/notifications/notifications_settings.rs  sync_bridge_mute  .is_bridged()  # writes the mute to our own account data of this room
 
 # --- Display only. ---
