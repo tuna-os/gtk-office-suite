@@ -32,6 +32,7 @@ mod sidebar_data;
 mod space_hierarchy;
 mod storage;
 mod sync;
+mod url_previews;
 mod user;
 mod user_sessions_list;
 mod verification;
@@ -56,6 +57,7 @@ pub(crate) use self::{
         MEDIA_CACHE_LIMIT_CHOICES_MIB, choice_index as media_cache_limit_choice_index,
         choice_limit as media_cache_limit_choice_mib,
     },
+    url_previews::*,
     user::*,
     user_sessions_list::*,
     verification::*,
@@ -195,6 +197,8 @@ mod imp {
         pub(super) bridge_state_follower: RefCell<Option<super::sync::AbortOnDrop>>,
         /// The cache for remote data.
         remote_cache: OnceCell<RemoteCache>,
+        /// The previews of links that the homeserver made.
+        pub(super) url_previews: UrlPreviews,
         pub(super) session_changes_handle: RefCell<Option<AbortHandle>>,
         pub(super) sync_handle: RefCell<Option<AbortHandle>>,
         /// The method used to synchronize this session with the homeserver.

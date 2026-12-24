@@ -13,7 +13,7 @@ use gtk::{
     subclass::prelude::*,
 };
 use matrix_sdk::{
-    Result as MatrixResult, RoomDisplayName, RoomMemberships, RoomState,
+    EncryptionState, Result as MatrixResult, RoomDisplayName, RoomMemberships, RoomState,
     deserialized_responses::{AmbiguityChange, RawAnySyncOrStrippedState, RawSyncOrStrippedState},
     event_handler::EventHandlerDropGuard,
     room::Room as MatrixRoom,
@@ -243,6 +243,12 @@ mod imp {
         /// Whether this room is encrypted.
         #[property(get)]
         is_encrypted: Cell<bool>,
+        /// Whether this room is known not to be encrypted.
+        ///
+        /// This is not the opposite of `is-encrypted`: both are `false` while
+        /// the encryption state is unknown.
+        #[property(get)]
+        is_unencrypted: Cell<bool>,
         /// The join rule of this room.
         #[property(get)]
         join_rule: JoinRule,
@@ -1613,6 +1619,12 @@ mod imp {
                         error!("Could not load room encryption state: {error}");
                     }
                 }
+            }
+
+            let is_unencrypted = matrix_room.encryption_state() == EncryptionState::NotEncrypted;
+            if self.is_unencrypted.get() != is_unencrypted {
+                self.is_unencrypted.set(is_unencrypted);
+                self.obj().notify_is_unencrypted();
             }
         }
 

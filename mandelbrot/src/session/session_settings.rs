@@ -44,6 +44,14 @@ pub(crate) struct StoredSessionSettings {
     )]
     typing_enabled: bool,
 
+    /// Whether to ask the homeserver for previews of the links in unencrypted
+    /// rooms.
+    #[serde(
+        default = "ruma::serde::default_true",
+        skip_serializing_if = "ruma::serde::is_true"
+    )]
+    url_previews_enabled: bool,
+
     /// The limit of the media cache, in MiB.
     #[serde(
         default = "default_media_cache_limit_mib",
@@ -97,6 +105,7 @@ impl Default for StoredSessionSettings {
             notifications_enabled: true,
             public_read_receipts_enabled: true,
             typing_enabled: true,
+            url_previews_enabled: true,
             media_cache_limit_mib: DEFAULT_MEDIA_CACHE_LIMIT_MIB,
             sections_expanded: Default::default(),
             space_path: Default::default(),
@@ -132,6 +141,10 @@ mod imp {
         /// Whether typing notifications are enabled for this session.
         #[property(get = Self::typing_enabled, set = Self::set_typing_enabled, explicit_notify, default = true)]
         typing_enabled: PhantomData<bool>,
+        /// Whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        #[property(get = Self::url_previews_enabled, set = Self::set_url_previews_enabled, explicit_notify, default = true)]
+        url_previews_enabled: PhantomData<bool>,
         /// The limit of the media cache, in MiB.
         #[property(get = Self::media_cache_limit_mib, set = Self::set_media_cache_limit_mib, explicit_notify, default = DEFAULT_MEDIA_CACHE_LIMIT_MIB)]
         media_cache_limit_mib: PhantomData<u32>,
@@ -197,6 +210,24 @@ mod imp {
             self.obj().notify_typing_enabled();
         }
 
+        /// Whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        fn url_previews_enabled(&self) -> bool {
+            self.stored_settings.borrow().url_previews_enabled
+        }
+
+        /// Set whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        fn set_url_previews_enabled(&self, enabled: bool) {
+            if self.url_previews_enabled() == enabled {
+                return;
+            }
+
+            self.stored_settings.borrow_mut().url_previews_enabled = enabled;
+            session_list_settings().save();
+            self.obj().notify_url_previews_enabled();
+        }
+
         /// The limit of the media cache, in MiB.
         fn media_cache_limit_mib(&self) -> u32 {
             self.stored_settings.borrow().media_cache_limit_mib
@@ -257,6 +288,14 @@ impl SessionSettings {
         let obj = Self::new(session_id);
         *obj.imp().stored_settings.borrow_mut() = stored_settings;
         obj
+    }
+
+    /// Set whether to ask the homeserver for previews of links, without
+    /// saving it: the tests have no application.
+    #[cfg(test)]
+    pub(crate) fn set_url_previews_enabled_for_tests(&self, enabled: bool) {
+        self.imp().stored_settings.borrow_mut().url_previews_enabled = enabled;
+        self.notify_url_previews_enabled();
     }
 
     /// The stored settings.
