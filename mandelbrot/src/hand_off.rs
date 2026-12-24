@@ -10,15 +10,19 @@
 //! * `start-call(target)` shows the call view of a room, or the room itself
 //!   when the account cannot call in it, see [`StartCallView`].
 //! * `share-file(path, room)` shows the confirmation for sending a file in a
-//!   room (the current one when `room` is empty), see [`ShareRequest`].
+//!   room, see [`ShareRequest`]. When `room` is empty, a dialog first asks
+//!   which room, see [`can_share_in`].
 //!
 //! `target` is anything a person might paste: a room ID (`!abc:example.org`),
 //! a room alias (`#room:example.org`), a user ID (`@alice:example.org`), a
 //! `matrix:` URI or a `https://matrix.to/#/…` link.
 
-use std::fmt;
+use std::{cmp::Ordering, fmt};
 
 use matrix_sdk::RoomState;
+use secular::normalized_lower_lay_string;
+
+use crate::session::RoomCategory;
 
 /// Why a `target` could not be understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,8 +123,8 @@ impl fmt::Display for ShareError {
 }
 
 /// A `share-file(path, room)` request, checked. `room` is a room ID
-/// (`!id:server`) or alias (`#alias:server`), or `None` for the room that is
-/// open.
+/// (`!id:server`) or alias (`#alias:server`), or `None` to ask the person which
+/// room.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShareRequest {
     pub(crate) path: std::path::PathBuf,
@@ -156,6 +160,40 @@ impl ShareRequest {
             room,
         })
     }
+}
+
+/// Whether the dialog that asks which room to share a file in offers a room.
+///
+/// Those are the rooms where the composer is available, so who else can join or
+/// read the room does not matter. A tombstoned room is one that was upgraded,
+/// which has no composer even when its successor is not known yet.
+pub(crate) fn can_share_in(
+    category: RoomCategory,
+    is_joined: bool,
+    is_tombstoned: bool,
+    can_send_message: bool,
+) -> bool {
+    is_joined
+        && !is_tombstoned
+        && can_send_message
+        && !matches!(category, RoomCategory::Space | RoomCategory::Outdated)
+}
+
+/// The order of two rooms in that dialog, given their latest activity: the most
+/// recent first.
+pub(crate) fn newest_first(a: u64, b: u64) -> Ordering {
+    b.cmp(&a)
+}
+
+/// Whether a room matches what was typed in the search entry of that dialog, by
+/// its name or its alias, whatever the case and the diacritics.
+pub(crate) fn matches_search(display_name: &str, alias: Option<&str>, search: &str) -> bool {
+    let search = normalized_lower_lay_string(search.trim());
+
+    [Some(display_name), alias]
+        .into_iter()
+        .flatten()
+        .any(|text| normalized_lower_lay_string(text).contains(&search))
 }
 
 /// Whether `rest` is `localpart:server`, both present, with nothing that could
@@ -281,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn a_share_request_without_a_room_means_the_open_room() {
+    fn a_share_request_without_a_room_asks_which_room() {
         let request = ShareRequest::parse("/home/a/report.pdf", "").unwrap();
         assert_eq!(
             request,
@@ -325,6 +363,68 @@ mod tests {
                 Err(ShareError::NotARoom(bad.into())),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn a_file_can_be_shared_in_any_joined_room_with_a_composer() {
+        // Nothing is asked about who can join: private rooms and direct chats
+        // are in these categories too.
+        for category in [
+            RoomCategory::Favorite,
+            RoomCategory::Normal,
+            RoomCategory::Bridges,
+            RoomCategory::LowPriority,
+        ] {
+            assert!(can_share_in(category, true, false, true), "{category:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_cannot_be_shared_in_a_space_or_an_upgraded_room() {
+        assert!(!can_share_in(RoomCategory::Space, true, false, true));
+        assert!(!can_share_in(RoomCategory::Outdated, true, false, true));
+        assert!(!can_share_in(RoomCategory::Normal, true, true, true));
+    }
+
+    #[test]
+    fn a_file_cannot_be_shared_in_a_room_that_is_not_joined() {
+        for category in [
+            RoomCategory::Invited,
+            RoomCategory::Knocked,
+            RoomCategory::Left,
+            RoomCategory::Ignored,
+        ] {
+            assert!(!can_share_in(category, false, false, true), "{category:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_cannot_be_shared_without_the_permission_to_send_messages() {
+        assert!(!can_share_in(RoomCategory::Normal, true, false, false));
+    }
+
+    #[test]
+    fn the_most_recent_rooms_come_first() {
+        let mut activity = [20, 0, 30, 10];
+        activity.sort_by(|a, b| newest_first(*a, *b));
+        assert_eq!(activity, [30, 20, 10, 0]);
+    }
+
+    #[test]
+    fn a_room_is_found_by_name_or_alias() {
+        let alias = Some("#cafe-team:example.org");
+        assert!(matches_search("Équipe du Café", alias, "equipe"));
+        assert!(matches_search("Équipe du Café", None, " CAFÉ "));
+        assert!(matches_search("Équipe du Café", alias, "#cafe-team"));
+        assert!(!matches_search("Équipe du Café", None, "#cafe-team"));
+        assert!(!matches_search("Équipe du Café", alias, "budget"));
+    }
+
+    #[test]
+    fn an_empty_search_finds_every_room() {
+        for search in ["", "  "] {
+            assert!(matches_search("Suite", None, search), "{search:?}");
         }
     }
 }

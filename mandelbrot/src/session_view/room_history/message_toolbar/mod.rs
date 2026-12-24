@@ -1580,6 +1580,11 @@ mod imp {
 
         async fn send_file_inner(&self, file: gio::File) {
             let obj = self.obj();
+            // Another app can make us show another room while the dialog is open. The file
+            // is for the room it was confirmed in.
+            let Some(timeline) = self.timeline.upgrade() else {
+                return;
+            };
 
             let Some(path) = file.path() else {
                 warn!("Could not read file: file does not have a path");
@@ -1606,7 +1611,7 @@ mod imp {
             let (info, thumbnail) =
                 attachment_info::load_attachment_info(&file, &file_info, &*obj).await;
 
-            self.send_attachment(path.into(), file_info.mime, info, thumbnail)
+            self.send_attachment_to(&timeline, path.into(), file_info.mime, info, thumbnail)
                 .await;
         }
 

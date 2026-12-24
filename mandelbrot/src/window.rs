@@ -558,6 +558,14 @@ impl Window {
         &self.imp().session_view
     }
 
+    /// The session that the window shows, if it shows one that is ready.
+    pub(crate) fn shown_session(&self) -> Option<Session> {
+        (self.imp().visible_page() == WindowPage::Session)
+            .then(|| self.session_view().session())
+            .flatten()
+            .filter(|session| session.state() == SessionState::Ready)
+    }
+
     /// Open the error page and display the given secret error message.
     pub(crate) fn show_secret_error(&self, message: &str) {
         self.imp().show_secret_error(message);
