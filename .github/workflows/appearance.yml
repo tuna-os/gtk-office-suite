@@ -124,10 +124,15 @@ jobs:
         working-directory: lifafa
         run: cargo build --locked --bin hylki
 
+      # The release profile asks for full debug info and one codegen unit. rustc
+      # then outgrows the runner's memory on the fractal crate and is killed;
+      # the journey needs neither.
       - name: Build Mandelbrot
         if: steps.scope.outputs.run == 'true'
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_DEBUG: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           command -v grass >/dev/null 2>&1 || cargo install --locked grass --version 0.13.4
           meson setup _build-mandelbrot mandelbrot \
