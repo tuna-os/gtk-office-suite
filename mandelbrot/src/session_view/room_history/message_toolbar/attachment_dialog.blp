@@ -30,5 +30,25 @@ template $AttachmentDialog: Adw.Dialog {
     }
 
     content: $MediaContentViewer media {};
+
+    [bottom]
+    Gtk.ListBox document_preview_list {
+      visible: false;
+      selection-mode: none;
+      margin-top: 12;
+      margin-bottom: 12;
+      margin-start: 12;
+      margin-end: 12;
+
+      styles [
+        "boxed-list",
+      ]
+
+      Adw.SwitchRow include_preview_row {
+        title: _("Include Preview");
+        subtitle: _("People in this room will see this image. It may be older than the document.");
+        active: true;
+      }
+    }
   };
 }

@@ -364,6 +364,10 @@ impl TableData {
     /// whose frames stand 20 pt taller than their rows, keep their stated
     /// rows. When a row did grow, the rows are scaled alike to the frame. A table
     /// made taller here has its rows scaled with it (`scale_rows`).
+    ///
+    /// The scaling is an approximation, and makes some tables too tall:
+    /// `docs/DECKS-TABLE-ROW-HEIGHTS.md` has the measured rows and the
+    /// rules that were tried (#3085).
     pub fn laid_out_rows(&self, w: f64, h: f64, mut needed: impl FnMut(usize, usize, f64) -> Option<f64>) -> Vec<f64> {
         let (cols, _) = self.fitted(w, h);
         let stated = self.stated_rows(w, h);

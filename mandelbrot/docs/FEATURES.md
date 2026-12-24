@@ -105,6 +105,18 @@ matrix-authentication-service):
 * Not yet: threaded read receipts (MSC3771); thread activity does not mark a
   room unread.
 
+## Pinned messages
+
+* The pin button in the header bar, shown when the room has pinned messages,
+  lists them in a side panel. It follows changes made with other clients.
+* Activating a message, or its "Show in Conversation" button, scrolls to it.
+  If it is not loaded yet, the history around it is opened, with a "Back to Latest" button.
+* A message sent from the history around a pinned message goes to the room, and
+  leads back to the latest messages. A reply to a pinned message that is in a
+  thread opens that thread.
+* "Pin" and "Unpin" in a message's context menu, only when the room's power
+  levels allow changing its pinned messages.
+
 ## Polls (MSC3381)
 
 * Create polls from the composer's attach menu: question, 2–20 answers, and a
@@ -158,6 +170,23 @@ matrix-authentication-service):
 * The selected space is remembered per account. Design notes and a comparison
   with other clients:
   [design/spaces-navigation.md](design/spaces-navigation.md).
+
+## People from the desktop's contacts
+
+* **New Direct Chat** offers the contacts of the desktop's address book
+  (Evolution Data Server, which GNOME Contacts uses) that have a Matrix ID.
+  Type a part of their name or ID; they are listed before the homeserver's
+  results, also when the homeserver cannot be reached.
+
+* Contacts are matched on your computer and never uploaded, see
+  [PRIVACY.md](PRIVACY.md#contacts).
+
+* The Flatpak has no access to the address book by default. To turn this on,
+  run this command and restart Mandelbrot:
+
+  ```sh
+  flatpak override --user --talk-name='org.gnome.evolution.dataserver.*' org.tunaos.mandelbrot
+  ```
 
 ## Under the hood
 

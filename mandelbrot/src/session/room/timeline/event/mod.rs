@@ -1030,6 +1030,17 @@ impl Event {
         self.item().content().thread_root()
     }
 
+    /// The ID of the root of the thread where a reply in thread to this event
+    /// must be sent.
+    ///
+    /// It is the thread that contains this event, or a new thread with this
+    /// event as its root.
+    ///
+    /// Returns `None` if this event was not sent yet.
+    pub(crate) fn reply_thread_root_id(&self) -> Option<OwnedEventId> {
+        self.thread_root_id().or_else(|| self.event_id())
+    }
+
     /// The number of replies in the thread with this event as its root.
     ///
     /// Returns `None` if this event is not the root of a thread.

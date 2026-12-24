@@ -142,6 +142,31 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
             }
         }
 
+        // Pin or unpin the event.
+        if let Some(event_id) = event.event_id()
+            && let Some(pin) = pin_action(
+                room.can_pin(),
+                room.is_pinned(&event_id),
+                event.is_message_like(),
+            )
+        {
+            action_group.add_action_entries([gio::ActionEntry::builder(if pin {
+                "pin"
+            } else {
+                "unpin"
+            })
+            .activate(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_, _, _| {
+                    spawn!(async move {
+                        imp.set_pinned(pin).await;
+                    });
+                }
+            ))
+            .build()]);
+        }
+
         self.add_message_like_actions(&action_group, &room, &event);
         self.add_state_actions(&action_group, &room, &event);
 
@@ -729,6 +754,30 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
         }
     }
 
+    /// Pin or unpin the event of this row.
+    async fn set_pinned(&self, pinned: bool)
+    where
+        Self::Type: IsA<gtk::Widget>,
+    {
+        let Some(event) = self.event() else {
+            error!("Could not pin timeline item that is not an event");
+            return;
+        };
+        let Some(event_id) = event.event_id() else {
+            error!("Event to pin does not have an event ID");
+            return;
+        };
+        let obj = self.obj();
+
+        if event.room().set_pinned(event_id, pinned).await.is_err() {
+            if pinned {
+                toast!(obj, gettext("Could not pin message"));
+            } else {
+                toast!(obj, gettext("Could not unpin message"));
+            }
+        }
+    }
+
     /// End the poll of this row.
     async fn end_poll(&self)
     where
@@ -986,6 +1035,20 @@ pub(crate) trait EventActionsGroup: ObjectSubclass {
     }
 }
 
+/// Whether to offer to pin (`true`) or to unpin (`false`) an event, if any.
+///
+/// Anything that is pinned can be unpinned, also a message that was removed
+/// since.
+fn pin_action(can_pin: bool, is_pinned: bool, is_message_like: bool) -> Option<bool> {
+    if !can_pin {
+        None
+    } else if is_pinned {
+        Some(false)
+    } else {
+        is_message_like.then_some(true)
+    }
+}
+
 /// A popover offering only the reactions in `allowed`, for a bridged network
 /// that accepts no others.
 fn allowed_reactions_popover(allowed: &[String]) -> gtk::Popover {
@@ -1033,4 +1096,22 @@ fn allowed_reactions_popover(allowed: &[String]) -> gtk::Popover {
     }
 
     popover
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pin_action_follows_permission_and_state() {
+        // Not allowed to change the pinned messages.
+        assert_eq!(pin_action(false, false, true), None);
+        assert_eq!(pin_action(false, true, true), None);
+        // A message.
+        assert_eq!(pin_action(true, false, true), Some(true));
+        assert_eq!(pin_action(true, true, true), Some(false));
+        // Anything else, like a removed message.
+        assert_eq!(pin_action(true, false, false), None);
+        assert_eq!(pin_action(true, true, false), Some(false));
+    }
 }
