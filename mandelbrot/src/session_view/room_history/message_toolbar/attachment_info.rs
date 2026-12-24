@@ -6,12 +6,17 @@ use matrix_sdk::attachment::{AttachmentInfo, BaseFileInfo, Thumbnail};
 use crate::utils::media::{
     FileInfo,
     audio::load_audio_info,
-    document::load_embedded_thumbnail,
+    document::{PreviewSource, load_embedded_thumbnail, preview_from_sources},
+    document_render::render_first_page,
     image::{ImageInfoLoader, ImagePreview},
     video::load_video_info,
 };
 
-/// Load the preview of the given file, if it is a document that contains one.
+/// Load the preview of the given file, if it is a document that has one.
+///
+/// The thumbnail embedded in the document is used if there is one, otherwise
+/// the first page is rendered. This must only be used for a file that the user
+/// is about to send.
 ///
 /// Returns `None` immediately if the file is not a supported document. `widget`
 /// is used to get the scale factor and renderer when generating the thumbnail.
@@ -19,9 +24,15 @@ pub(super) async fn load_document_preview(
     file: &gtk::gio::File,
     file_info: &FileInfo,
     widget: &impl IsA<gtk::Widget>,
-) -> Option<ImagePreview> {
-    let bytes = load_embedded_thumbnail(file.path()?, &file_info.mime).await?;
-    ImagePreview::load(bytes, widget).await
+) -> Option<(ImagePreview, PreviewSource)> {
+    let path = file.path()?;
+    let thumbnail = load_embedded_thumbnail(path.clone(), &file_info.mime).await;
+    preview_from_sources(
+        thumbnail,
+        |bytes| ImagePreview::load(bytes, widget),
+        render_first_page(path, &file_info.mime),
+    )
+    .await
 }
 
 /// Load the [`AttachmentInfo`] and the optional thumbnail of the given file.
