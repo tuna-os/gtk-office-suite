@@ -206,8 +206,15 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for MessageToolbar {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("message-sent").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    // The timeline where it was sent, and whether there is a
+                    // new message in it.
+                    Signal::builder("message-sent")
+                        .param_types([Timeline::static_type(), bool::static_type()])
+                        .build(),
+                ]
+            });
             SIGNALS.as_ref()
         }
 
@@ -1088,9 +1095,10 @@ mod imp {
                     .is_empty()
             });
 
-            let result =
-                outgoing_content::send_message(&timeline, content, composer_state.related_to())
-                    .await;
+            let related_to = composer_state.related_to();
+            let is_edit = matches!(related_to, Some(RelationInfo::Edit(_)));
+            let result = outgoing_content::send_message(&timeline, content, related_to).await;
+            let has_new_message = result.is_ok() && !is_edit;
             if result.is_ok() && drops_formatting {
                 let network = room
                     .bridge()
@@ -1118,7 +1126,7 @@ mod imp {
             // Clear the composer state.
             composer_state.clear();
 
-            self.obj().emit_by_name::<()>("message-sent", &[]);
+            self.emit_message_sent(&timeline, has_new_message);
         }
 
         /// Open the emoji chooser in the message entry.
@@ -1238,12 +1246,13 @@ mod imp {
             let matrix_timeline = timeline.matrix_timeline();
             let handle = spawn_tokio!(async move { matrix_timeline.send(content.into()).await });
 
-            if let Err(error) = handle.await.unwrap() {
+            let result = handle.await.unwrap();
+            if let Err(error) = &result {
                 error!("Could not send location: {error}");
                 toast!(self.obj(), gettext("Could not send location"));
             }
 
-            self.obj().emit_by_name::<()>("message-sent", &[]);
+            self.emit_message_sent(&timeline, result.is_ok());
         }
 
         /// Create a poll and send it.
@@ -1283,12 +1292,21 @@ mod imp {
                     .await
             });
 
-            if let Err(error) = handle.await.expect("task was not aborted") {
+            let result = handle.await.expect("task was not aborted");
+            if let Err(error) = &result {
                 error!("Could not send poll: {error}");
                 toast!(self.obj(), gettext("Could not send poll"));
             }
 
-            self.obj().emit_by_name::<()>("message-sent", &[]);
+            self.emit_message_sent(&timeline, result.is_ok());
+        }
+
+        /// Tell that something was sent to the given timeline.
+        ///
+        /// `has_new_message` is `false` for an edit, or if sending failed.
+        fn emit_message_sent(&self, timeline: &Timeline, has_new_message: bool) {
+            self.obj()
+                .emit_by_name::<()>("message-sent", &[timeline, &has_new_message]);
         }
 
         /// Show a toast for the given location error;
@@ -1337,14 +1355,13 @@ mod imp {
                 return;
             }
 
-            if outgoing_content::send_attachment(timeline, source, mime, info, thumbnail)
-                .await
-                .is_err()
-            {
+            let result =
+                outgoing_content::send_attachment(timeline, source, mime, info, thumbnail).await;
+            if result.is_err() {
                 toast!(self.obj(), gettext("Could not send file"));
             }
 
-            self.obj().emit_by_name::<()>("message-sent", &[]);
+            self.emit_message_sent(timeline, result.is_ok());
         }
 
         /// Start recording a voice message.
@@ -1596,15 +1613,44 @@ mod imp {
                 }
             };
 
+            // Show the dialog as loading.
             let dialog = AttachmentDialog::new(&file_info.filename);
-            dialog.set_file(file.clone());
+            let response_fut = dialog.response_future(&*obj);
+            pin_mut!(response_fut);
 
-            if dialog.response_future(&*obj).await != gtk::ResponseType::Ok {
+            // Listen whether the user cancels before the document preview is ready.
+            let (document_preview, response_fut) = {
+                let document_preview_fut =
+                    attachment_info::load_document_preview(&file, &file_info, &*obj);
+                pin_mut!(document_preview_fut);
+
+                match future::select(document_preview_fut, response_fut).await {
+                    future::Either::Left(result) => result,
+                    future::Either::Right(_) => {
+                        // The only possible response at this stage should be cancel.
+                        return;
+                    }
+                }
+            };
+
+            if let Some(preview) = &document_preview {
+                dialog.set_document_preview(&preview.texture);
+            } else {
+                dialog.set_file(file.clone());
+            }
+
+            if response_fut.await != gtk::ResponseType::Ok {
                 return;
             }
 
             let (info, thumbnail) =
                 attachment_info::load_attachment_info(&file, &file_info, &*obj).await;
+            // Send the thumbnail that was shown to the user, unless they turned it off.
+            let thumbnail = thumbnail.or_else(|| {
+                document_preview
+                    .filter(|_| dialog.includes_document_preview())
+                    .map(|preview| preview.thumbnail)
+            });
 
             self.send_attachment(path.into(), file_info.mime, info, thumbnail)
                 .await;
@@ -1869,16 +1915,21 @@ impl MessageToolbar {
     }
 
     /// Connect to the signal emitted when a message was sent.
-    pub(crate) fn connect_message_sent<F: Fn(&Self) + 'static>(
+    ///
+    /// The arguments are the timeline where it was sent, and whether there is a
+    /// new message in it, i.e. it is not an edit and sending didn't fail.
+    pub(crate) fn connect_message_sent<F: Fn(&Self, &Timeline, bool) + 'static>(
         &self,
         f: F,
     ) -> glib::SignalHandlerId {
         self.connect_closure(
             "message-sent",
             false,
-            glib::closure_local!(move |obj: Self| {
-                f(&obj);
-            }),
+            glib::closure_local!(
+                move |obj: Self, timeline: Timeline, has_new_message: bool| {
+                    f(&obj, &timeline, has_new_message);
+                }
+            ),
         )
     }
 }

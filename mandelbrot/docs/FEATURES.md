@@ -105,6 +105,18 @@ matrix-authentication-service):
 * Not yet: threaded read receipts (MSC3771); thread activity does not mark a
   room unread.
 
+## Pinned messages
+
+* The pin button in the header bar, shown when the room has pinned messages,
+  lists them in a side panel. It follows changes made with other clients.
+* Activating a message, or its "Show in Conversation" button, scrolls to it.
+  If it is not loaded yet, the history around it is opened, with a "Back to Latest" button.
+* A message sent from the history around a pinned message goes to the room, and
+  leads back to the latest messages. A reply to a pinned message that is in a
+  thread opens that thread.
+* "Pin" and "Unpin" in a message's context menu, only when the room's power
+  levels allow changing its pinned messages.
+
 ## Polls (MSC3381)
 
 * Create polls from the composer's attach menu: question, 2–20 answers, and a

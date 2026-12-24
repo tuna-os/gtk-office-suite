@@ -1379,6 +1379,7 @@ dependencies = [
  "sourceview5",
  "strass",
  "suite-common",
+ "suite-common-core",
  "tempfile",
  "thiserror 2.0.21",
  "tld",
@@ -1390,6 +1391,7 @@ dependencies = [
  "webkit6",
  "webp",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
@@ -3426,6 +3428,7 @@ dependencies = [
 name = "mandelbrot-bridges"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "reqwest 0.13.5",
  "ruma",
  "rustls",
