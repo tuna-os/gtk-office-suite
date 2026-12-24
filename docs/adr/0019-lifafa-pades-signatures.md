@@ -92,7 +92,13 @@ never picks a certificate from a key listing.
 
 - Put the signer's certificate in the CMS even when it is self-signed (gpgsm
   leaves it out), and keep the intermediate certificates that gpgsm includes.
-- Check the finished CMS with `gpgsm --verify` before writing the PDF.
+- Before writing the PDF, check the finished CMS with
+  `gpgsm --disable-crl-checks --verify`. Accept it only if the status lines
+  hold both `GOODSIG` and `VALIDSIG` for the fingerprint from `SIG_CREATED`.
+  **Ignore the exit status and the `TRUST_*` lines.** This step checks what
+  Lifafa built; gpgsm's first signature has already judged the certificate and
+  its revocation. A plain `--verify` exits non-zero when the CRL cannot be
+  fetched, which would undo the offline fallback.
 - Talk to the agent of the same `GNUPGHOME`, and give it the session's display
   and terminal options, or a passphrase or PIN prompt may not appear.
 - Only RSA was tried (below). ECDSA's `(r, s)` result needs its own encoding
@@ -112,6 +118,14 @@ an expired, an untrusted and (with its CRL loaded) a revoked certificate. For
 a signing and an encryption certificate of one subject it named the signing
 one in `SIG_CREATED`.
 
+The offline case was tried with a certificate from a trusted test CA whose CRL
+distribution point cannot be reached. `--detach-sign` failed until
+`--disable-crl-checks` was added. On that signature, and on a CMS without
+`signing-time` made with `openssl cms -sign`, a plain `--verify` printed
+`GOODSIG` and `VALIDSIG` but exited 2. With `--disable-crl-checks` it exited 0.
+Changed input gave `BADSIG` either way. Listing and exporting the certificate
+worked.
+
 ## How CI checks it
 
 The checks are Lifafa tests, in the `Lifafa (check, tests)` job of
@@ -127,14 +141,14 @@ the `openssl` command, and these tests pass without them:
   missing gpgsm also gives `false`.
 
 The implementation adds `gnupg2-smime`, `gnupg2-dirmngr` (for the revocation
-case below) and `openssl` to the job, and makes a missing tool fail each of
+and offline cases below) and `openssl` to the job, and makes a missing tool fail each of
 these tests when `CI` is set.
 
 For B-B, on the PDF the test signs:
 
 - `/SubFilter` is `ETSI.CAdES.detached`, `/M` is present, and `/ByteRange`
   covers all of the file but `/Contents`.
-- `openssl cms -verify -cades -binary -CAfile <test certificate>` succeeds
+- `openssl cms -verify -cades -binary -CAfile <test root certificate>` succeeds
   over those bytes. This checks the signature and that signing-certificate-v2
   matches the signer. The existing `verify` helper's `-noverify` has to go:
   openssl rejects it together with `-cades`.
@@ -153,6 +167,11 @@ For the certificate gpgsm picks, with test certificates the test makes:
   test needs no network.
 - With a signing and an encryption certificate of one subject for the address,
   the CMS names the signing one.
+- **Offline signing still works.** A certificate from a trusted test CA names a
+  CRL distribution point under `.invalid`, and no CRL is loaded. Signing
+  produces a PDF that passes the B-B checks above. The test first asserts that
+  a plain `gpgsm --detach-sign` with this certificate fails, so that it cannot
+  pass without reaching the fallback.
 
 If B-T is added:
 
