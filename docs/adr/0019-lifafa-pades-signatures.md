@@ -38,9 +38,9 @@ version.
    it.** Lifafa hashes the signed attributes and asks gpg-agent to sign that
    digest over Assuan (`SIGKEY <keygrip>`, `SETHASH`, `PKSIGN`). The private
    key never leaves gpg-agent, and pinentry and smartcards stay the agent's
-   job. The certificates still come from gpgsm (`--with-keygrip -K`,
-   `--export`). This needs no newer GnuPG. Mail signing (`smime.rs`) keeps
-   using `gpgsm --detach-sign`.
+   job. gpgsm still decides which certificate signs, and whether it may (see
+   below). This needs no newer GnuPG. Mail signing (`smime.rs`) keeps using
+   `gpgsm --detach-sign`.
 2. **The target is PAdES B-B.** `/SubFilter` changes to
    `ETSI.CAdES.detached` in the same change that writes the new CMS and adds
    the checks below, never before. Until then it stays as it is, and the
@@ -61,15 +61,40 @@ Rejected:
   any change to them needs a new signature.
 - *Use a PKCS#12 file or a key exported from gpg-agent.* The private key
   would be in Lifafa's memory.
+- *Choose and validate the certificate in Lifafa.* `PKSIGN` signs with
+  whatever keygrip it is given. `--with-keygrip -K` lists encryption
+  certificates too, and `gpgsm --with-validation --list-chain` does not check
+  key usage for signing and exits 0 even for a certificate it calls bad.
 
-### What the implementation must keep or check
+### gpgsm picks and checks the certificate
 
-- gpgsm validates the chain and the revocation list before it signs, and
-  `PKSIGN` does neither. The new path must run that validation itself
-  (`gpgsm --with-validation --list-chain`) and refuse an expired, revoked or
-  untrusted certificate, with the same offline fallback as `sign_detached`.
+Before it builds the CMS, Lifafa has gpgsm sign a throwaway input through
+`smime::sign_detached`, as it signs today, and discards that signature. The
+`SIG_CREATED` status line ends with the fingerprint of the certificate gpgsm
+used. Lifafa signs with that certificate and no other: it reads its keygrip
+(`--with-colons --with-keygrip -K <fingerprint>`) and exports it
+(`--export <fingerprint>`).
+
+This keeps what gpgsm does today, without a second implementation of it:
+
+- A certificate whose key usage does not allow signing is refused. With a
+  signing and an encryption certificate of one subject, the signing one is
+  used. Several matches that gpgsm cannot tell apart are refused as ambiguous.
+- An expired or untrusted certificate is refused, and so is a revoked one that
+  gpgsm's CRL check finds. By default gpgsm checks no CRL for a certificate
+  that names no distribution point.
+- The offline fallback and the `SignError` messages stay as they are.
+
+If this first signature fails, signing fails: Lifafa sends no `PKSIGN` and
+never picks a certificate from a key listing.
+
+### What else the implementation must keep
+
 - Put the signer's certificate in the CMS even when it is self-signed (gpgsm
-  leaves it out).
+  leaves it out), and keep the intermediate certificates that gpgsm includes.
+- Check the finished CMS with `gpgsm --verify` before writing the PDF.
+- Talk to the agent of the same `GNUPGHOME`, and give it the session's display
+  and terminal options, or a passphrase or PIN prompt may not appear.
 - Only RSA was tried (below). ECDSA's `(r, s)` result needs its own encoding
   and test.
 
@@ -82,25 +107,52 @@ reported a good signature. The same openssl command rejects gpgsm's own
 signature with *missing signing certificate attribute*. The prototype did not
 exercise a passphrase prompt, a smartcard or the Flatpak sandbox.
 
+With test certificates, `gpgsm --detach-sign` 2.4.9 refused an encryption-only,
+an expired, an untrusted and (with its CRL loaded) a revoked certificate. For
+a signing and an encryption certificate of one subject it named the signing
+one in `SIG_CREATED`.
+
 ## How CI checks it
 
-The check is Lifafa's `gpgsm_signature_verifies` test, in the `Lifafa (check,
-tests)` job of `lifafa.yml`.
+The checks are Lifafa tests, in the `Lifafa (check, tests)` job of
+`lifafa.yml`. The signature assertions extend `gpgsm_signature_verifies`.
 
-**It must not skip.** Today it returns early, and passes, when `gpgsm` or the
-`openssl` command is missing, and the job installs neither `gnupg2-smime` nor
-`openssl`. The implementation adds both packages to the job and makes a
-missing tool fail the test when `CI` is set.
+**No gpgsm test may skip in CI.** The job installs neither `gnupg2-smime` nor
+the `openssl` command, and these tests pass without them:
+
+- `gpgsm_signature_verifies` (`pdf_sign.rs`) returns early.
+- `imports_pkcs12_and_signs_pdf_through_gpgsm` (`smime.rs`) returns early.
+- `signs_into_multipart_signed_that_verifies` (`smime_mime.rs`) returns early.
+- `an_empty_keybox_has_no_signing_certificate` (`smime.rs`) passes because a
+  missing gpgsm also gives `false`.
+
+The implementation adds `gnupg2-smime`, `gnupg2-dirmngr` (for the revocation
+case below) and `openssl` to the job, and makes a missing tool fail each of
+these tests when `CI` is set.
 
 For B-B, on the PDF the test signs:
 
 - `/SubFilter` is `ETSI.CAdES.detached`, `/M` is present, and `/ByteRange`
   covers all of the file but `/Contents`.
-- `openssl cms -verify -cades -binary` succeeds over those bytes. This checks
-  the signature and that signing-certificate-v2 matches the signer.
+- `openssl cms -verify -cades -binary -CAfile <test certificate>` succeeds
+  over those bytes. This checks the signature and that signing-certificate-v2
+  matches the signer. The existing `verify` helper's `-noverify` has to go:
+  openssl rejects it together with `-cades`.
 - `openssl cms -cmsout -print` shows `contentType`, `messageDigest` and
   `id-smime-aa-signingCertificateV2`, and shows neither `signingTime` nor
   `id-smime-aa-timeStampToken`.
+
+For the certificate gpgsm picks, with test certificates the test makes:
+
+- Signing returns an error and no PDF for a certificate that is untrusted
+  (`SignError::NotTrusted`), expired (`SignError::Expired`), revoked
+  (`SignError::Revoked`) or not allowed to sign by its key usage, and for two
+  usable certificates that match one address.
+- The revoked certificate comes from a test CA, names a CRL distribution
+  point, and its CRL is loaded with `gpgsm --call-dirmngr loadcrl`, so the
+  test needs no network.
+- With a signing and an encryption certificate of one subject for the address,
+  the CMS names the signing one.
 
 If B-T is added:
 
@@ -122,6 +174,9 @@ record the result here.
 Lifafa takes on building CMS, which is security-relevant code that gpgsm does
 today, preferably with an existing DER/CMS crate instead of hand-written
 encoding. It stays limited to PDF signing.
+
+Each PDF is signed twice. gpg-agent usually caches a passphrase, but a
+smartcard that asks for its PIN on every signature will ask twice.
 
 Revisit decision 1 if a gpgsm that Lifafa's runtime ships can both add
 signing-certificate-v2 and leave out `signing-time`.
