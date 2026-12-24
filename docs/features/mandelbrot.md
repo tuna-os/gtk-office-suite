@@ -56,7 +56,9 @@ work from `gapplication action org.tunaos.mandelbrot …`:
 - **`open-room`** shows a room, user or event from an ID, an alias, a
   `matrix:` URI or a matrix.to link.
 - **`share-file`** shows the composer's confirmation for sending a file into
-  a room. No office app calls it yet.
+  a room. Decks' **Share to Chat…**, in its main menu while Mandelbrot is
+  running, uses it with a copy of the open presentation, for the room that is
+  open in Mandelbrot. Nothing is sent before you confirm it there.
 - **`start-call`** opens a room's call view. No office app calls it yet.
 - **`share-screen`** shares a screen or window into the call that is going
   on. Decks' **Present in Call…** uses it (ADR 0016).
