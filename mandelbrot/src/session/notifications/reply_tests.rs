@@ -14,7 +14,7 @@ use serde_json::{Value as JsonValue, json};
 use suite_common::notification_portal;
 
 use super::{
-    fake_desktop::{FakeDesktop, Shown},
+    fake_desktop::{FakeDesktop, SessionBus, Shown},
     notification_policy::NotificationPolicy,
     policy_tests::{
         ALICE, EntryPoint, GROUP, Gate, Sending, SentMessages, TestRoom, sending_session,
@@ -569,6 +569,16 @@ const OWN_PROCESS_TIMEOUT: Duration = Duration::from_secs(180);
 /// - The default application would change what the other tests do.
 /// - The process has no session bus, settings or data of the user.
 fn is_own_process(test: &str) -> bool {
+    run_in_own_process(test, false)
+}
+
+/// Like [`is_own_process()`], but the process has a private session bus, for a
+/// [`FakeDesktop`].
+fn is_own_process_with_bus(test: &str) -> bool {
+    run_in_own_process(test, true)
+}
+
+fn run_in_own_process(test: &str, with_bus: bool) -> bool {
     let started = format!("{test} has its own process");
 
     if env::var_os(OWN_PROCESS_ENV).is_some_and(|value| value == test) {
@@ -599,6 +609,9 @@ fn is_own_process(test: &str) -> bool {
         .expect("glib-compile-schemas should run");
     assert!(status.success());
 
+    // It must live until the process of the test ends.
+    let bus = with_bus.then(|| SessionBus::start(dir.path()));
+
     let (_, module) = module_path!().split_once("::").unwrap();
     let output = Command::new(env::current_exe().unwrap())
         .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
@@ -607,7 +620,10 @@ fn is_own_process(test: &str) -> bool {
         .env("GSETTINGS_BACKEND", "memory")
         // The one that the fake desktop serves outside of a sandbox.
         .env("GNOTIFICATION_BACKEND", "gtk")
-        .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            bus.as_ref().map_or("disabled:", SessionBus::address),
+        )
         // It is looked for in the cache when it is not set, and the display
         // might be there.
         .env("XDG_RUNTIME_DIR", glib::user_runtime_dir())
@@ -853,7 +869,7 @@ async fn show(desktop: &FakeDesktop, session: &Session, event_id: &str) -> [Show
 /// conversation with the composer focused.
 #[gtk::test]
 async fn reply_button_opens_the_composer() {
-    if !is_own_process("reply_button_opens_the_composer") {
+    if !is_own_process_with_bus("reply_button_opens_the_composer") {
         return;
     }
 
@@ -922,7 +938,7 @@ async fn reply_button_opens_the_composer() {
 /// withdrawn when it is not needed anymore.
 #[gtk::test]
 async fn reply_typed_in_the_notification_is_sent() {
-    if !is_own_process("reply_typed_in_the_notification_is_sent") {
+    if !is_own_process_with_bus("reply_typed_in_the_notification_is_sent") {
         return;
     }
 
@@ -988,7 +1004,7 @@ async fn reply_typed_in_the_notification_is_sent() {
 /// told about the replies that were not sent yet.
 #[gtk::test]
 async fn quitting_withdraws_the_reply_fields() {
-    if !is_own_process("quitting_withdraws_the_reply_fields") {
+    if !is_own_process_with_bus("quitting_withdraws_the_reply_fields") {
         return;
     }
 

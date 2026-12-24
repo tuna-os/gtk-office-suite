@@ -2,6 +2,10 @@
 //! session bus.
 
 use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::Path,
+    process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -40,6 +44,68 @@ const INTERFACES: &str = r#"<node>
     </method>
   </interface>
 </node>"#;
+
+/// A private session bus, which ends when this is dropped.
+///
+/// This does not use `gio::TestDBus`: dropping it runs a main loop, which
+/// aborts the process inside an async test, and its watcher process can keep
+/// the output of the test open.
+pub(super) struct SessionBus {
+    daemon: Child,
+    address: String,
+}
+
+impl SessionBus {
+    /// Start a bus with its files in the given directory.
+    pub(super) fn start(dir: &Path) -> Self {
+        let config = dir.join("session-bus.conf");
+        fs::write(
+            &config,
+            format!(
+                r#"<busconfig>
+  <type>session</type>
+  <listen>unix:dir={}</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>"#,
+                dir.display()
+            ),
+        )
+        .unwrap();
+        let mut daemon = Command::new("dbus-daemon")
+            .arg("--config-file")
+            .arg(config)
+            .args(["--nofork", "--print-address"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("dbus-daemon should run");
+
+        let mut address = String::new();
+        BufReader::new(daemon.stdout.take().unwrap())
+            .read_line(&mut address)
+            .unwrap();
+        address.truncate(address.trim_end().len());
+        assert!(!address.is_empty(), "dbus-daemon did not start");
+
+        Self { daemon, address }
+    }
+
+    /// The address of the bus.
+    pub(super) fn address(&self) -> &str {
+        &self.address
+    }
+}
+
+impl Drop for SessionBus {
+    fn drop(&mut self) {
+        // It might have ended already.
+        let _ = self.daemon.kill();
+        let _ = self.daemon.wait();
+    }
+}
 
 /// A notification as the shell receives it.
 #[derive(Debug, Clone)]
@@ -111,18 +177,15 @@ struct State {
 pub(super) struct FakeDesktop {
     state: Arc<State>,
     connection: gio::DBusConnection,
-    _bus: gio::TestDBus,
 }
 
 impl FakeDesktop {
-    /// Start the session bus of this process, with a shell that offers a reply
-    /// field or not.
-    ///
-    /// This must be called before anything connects to the session bus.
+    /// Serve a shell that offers a reply field or not, on the session bus of
+    /// this process.
     pub(super) fn new(offers_reply_field: bool) -> Self {
-        let bus = gio::TestDBus::new(gio::TestDBusFlags::NONE);
-        bus.up();
-        let address = bus.bus_address().unwrap();
+        let address =
+            gio::dbus_address_get_for_bus_sync(gio::BusType::Session, gio::Cancellable::NONE)
+                .unwrap();
 
         let state = Arc::new(State::default());
         let (sender, receiver) = mpsc::channel();
@@ -142,7 +205,6 @@ impl FakeDesktop {
         Self {
             state,
             connection: receiver.recv().unwrap(),
-            _bus: bus,
         }
     }
 
