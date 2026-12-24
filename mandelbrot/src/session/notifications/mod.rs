@@ -31,8 +31,13 @@ mod reply;
 mod reply_tests;
 mod unsent_replies;
 
+#[cfg(test)]
+pub(crate) use self::notification_policy::memory_settings;
 use self::notification_policy::{NotificationKind, NotificationPolicySetting, replied_to_event_id};
 pub(crate) use self::{
+    notification_policy::{
+        KEY as NOTIFICATION_POLICY_KEY, NotificationPolicy, is_shared, shared_settings,
+    },
     notifications_settings::{
         NotificationsGlobalSetting, NotificationsRoomSetting, NotificationsSettings,
     },

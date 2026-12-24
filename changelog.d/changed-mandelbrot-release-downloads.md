@@ -1,0 +1,1 @@
+- Mandelbrot: releases are downloads on a `mandelbrot-v*` GitHub Release (`.flatpak` bundles and `/app` tarballs), with no push to GHCR for now, and the first one is tagged automatically once CI passes (#2294).
