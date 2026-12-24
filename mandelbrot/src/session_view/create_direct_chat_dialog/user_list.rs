@@ -151,11 +151,9 @@ mod imp {
             self.obj().notify_loading_state();
         }
 
-        /// Load the desktop's contacts, and show those that match the current
+        /// Set the desktop's contacts, and show those that match the current
         /// search term.
-        pub(super) async fn load_contacts(&self) {
-            let contacts = matrix_contacts().await;
-
+        pub(super) fn set_contacts(&self, contacts: &'static [MatrixContact]) {
             if contacts.is_empty() {
                 return;
             }
@@ -313,13 +311,21 @@ glib::wrapper! {
 
 impl DirectChatUserList {
     pub fn new(session: &Session) -> Self {
+        Self::with_contacts(session, matrix_contacts())
+    }
+
+    /// Construct a list that offers the given contacts when they are loaded.
+    pub(super) fn with_contacts(
+        session: &Session,
+        contacts: impl Future<Output = &'static [MatrixContact]> + 'static,
+    ) -> Self {
         let obj: Self = glib::Object::builder().property("session", session).build();
 
         spawn!(clone!(
             #[weak]
             obj,
             async move {
-                obj.imp().load_contacts().await;
+                obj.imp().set_contacts(contacts.await);
             }
         ));
 

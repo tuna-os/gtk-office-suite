@@ -159,6 +159,13 @@ mod imp {
 
             self.load_window_size();
 
+            // Calls keep the screen on only while the window can be seen.
+            self.obj().connect_visible_notify(|_| {
+                for call_manager in Application::default().session_list().call_managers() {
+                    call_manager.update_inhibitor();
+                }
+            });
+
             self.main_stack.connect_transition_running_notify(clone!(
                 #[weak(rename_to = imp)]
                 self,

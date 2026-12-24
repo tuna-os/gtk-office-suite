@@ -32,6 +32,8 @@ mod imp {
         #[template_child]
         typing_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
+        url_previews_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
         ignored_users_row: TemplateChild<ButtonCountRow>,
         #[template_child]
         media_previews: TemplateChild<adw::PreferencesGroup>,
@@ -154,9 +156,17 @@ mod imp {
                     .bidirectional()
                     .sync_create()
                     .build();
+                let url_previews_binding = session_settings
+                    .bind_property("url-previews-enabled", &*self.url_previews_row, "active")
+                    .bidirectional()
+                    .sync_create()
+                    .build();
 
-                self.bindings
-                    .replace(vec![public_read_receipts_binding, typing_binding]);
+                self.bindings.replace(vec![
+                    public_read_receipts_binding,
+                    typing_binding,
+                    url_previews_binding,
+                ]);
             }
 
             self.session.set(session);

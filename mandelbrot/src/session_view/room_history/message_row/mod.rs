@@ -17,6 +17,8 @@ mod reaction_list;
 mod reply;
 mod sender_name;
 mod text;
+#[cfg(test)]
+mod url_preview_tests;
 mod visual_media;
 
 pub use self::content::{ContentFormat, MessageContent};
