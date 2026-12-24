@@ -54,10 +54,25 @@ pub(super) fn test_room_id() -> &'static RoomId {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TestRoom {
     /// Whether the room is a direct chat with Alice.
-    is_direct: bool,
+    pub(super) is_direct: bool,
     /// Whether the homeserver sends our own member. The SDK cannot determine
     /// push actions without it.
-    has_own_member: bool,
+    pub(super) has_own_member: bool,
+    /// What limits our own messages.
+    pub(super) sending: Sending,
+}
+
+/// What limits the messages of our own user in a room.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Sending {
+    /// Nothing.
+    Free,
+    /// The power levels do not let our user send messages.
+    ReadOnly,
+    /// The room was replaced by another one.
+    Tombstoned,
+    /// A bridge that does not support replies, and only short messages.
+    Bridged,
 }
 
 /// The messages that a homeserver received, as pairs of the path of the request
@@ -67,14 +82,17 @@ pub(super) type SentMessages = Arc<Mutex<Vec<(String, JsonValue)>>>;
 pub(super) const GROUP: TestRoom = TestRoom {
     is_direct: false,
     has_own_member: true,
+    sending: Sending::Free,
 };
 const DIRECT: TestRoom = TestRoom {
     is_direct: true,
     has_own_member: true,
+    sending: Sending::Free,
 };
 const GROUP_WITHOUT_PUSH_ACTIONS: TestRoom = TestRoom {
     is_direct: false,
     has_own_member: false,
+    sending: Sending::Free,
 };
 
 impl TestRoom {
@@ -90,9 +108,13 @@ impl TestRoom {
             })
         };
 
+        let power_levels = match self.sending {
+            Sending::ReadOnly => json!({ "events_default": 50 }),
+            _ => json!({}),
+        };
         let mut state = vec![
             state_event("m.room.create", "", json!({ "room_version": "10" })),
-            state_event("m.room.power_levels", "", json!({})),
+            state_event("m.room.power_levels", "", power_levels),
             state_event("m.room.member", ALICE, json!({ "membership": "join" })),
         ];
         if !self.is_direct {
@@ -108,6 +130,30 @@ impl TestRoom {
                 OWN_USER,
                 json!({ "membership": "join" }),
             ));
+        }
+        match self.sending {
+            Sending::Free | Sending::ReadOnly => {}
+            Sending::Tombstoned => state.push(state_event(
+                "m.room.tombstone",
+                "",
+                json!({ "body": "Replaced", "replacement_room": "!new:matrix.example" }),
+            )),
+            Sending::Bridged => state.extend([
+                state_event(
+                    "m.bridge",
+                    "network",
+                    json!({
+                        "bridgebot": ALICE,
+                        "protocol": { "id": "network" },
+                        "channel": { "id": "channel" },
+                    }),
+                ),
+                state_event(
+                    "com.beeper.room_features",
+                    "network",
+                    json!({ "max_text_length": 6, "reply": 0 }),
+                ),
+            ]),
         }
         state
     }
@@ -571,7 +617,7 @@ async fn pushed_notifications_without_push_actions_are_not_mentions() {
 
 /// The entry points for push notifications.
 #[derive(Debug, Clone, Copy)]
-enum EntryPoint {
+pub(super) enum EntryPoint {
     /// `show_push`.
     Sync,
     /// `show_push_for_event`.
@@ -579,10 +625,10 @@ enum EntryPoint {
 }
 
 impl EntryPoint {
-    const ALL: [Self; 2] = [Self::Sync, Self::Push];
+    pub(super) const ALL: [Self; 2] = [Self::Sync, Self::Push];
 
     /// Ask to show the event of the timeline with the given ID.
-    async fn show(self, session: &Session, event_id: &str) {
+    pub(super) async fn show(self, session: &Session, event_id: &str) {
         let notifications = session.notifications();
         match self {
             Self::Sync => {

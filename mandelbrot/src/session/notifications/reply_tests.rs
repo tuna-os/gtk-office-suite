@@ -11,10 +11,14 @@ use gtk::glib::clone;
 use matrix_sdk::{ComposerDraft, ComposerDraftType};
 use ruma::{OwnedEventId, event_id, room_id, user_id};
 use serde_json::{Value as JsonValue, json};
+use suite_common::notification_portal;
 
 use super::{
+    fake_desktop::{FakeDesktop, Shown},
+    notification_policy::NotificationPolicy,
     policy_tests::{
-        ALICE, GROUP, Gate, SentMessages, sending_session, session_with, test_room_id, timeline,
+        ALICE, EntryPoint, GROUP, Gate, Sending, SentMessages, TestRoom, sending_session,
+        session_with, test_room_id, timeline,
     },
     reply::portal_parameters,
     *,
@@ -461,6 +465,18 @@ async fn reply_that_fails_waits_for_the_message_being_sent() {
     wait_until(async || text(&composer) == "On my way").await;
 }
 
+/// A room where our user cannot send messages, for each reason.
+const CANNOT_SEND: [TestRoom; 2] = [
+    TestRoom {
+        sending: Sending::ReadOnly,
+        ..GROUP
+    },
+    TestRoom {
+        sending: Sending::Tombstoned,
+        ..GROUP
+    },
+];
+
 #[gtk::test]
 async fn reply_is_only_offered_where_we_can_send() {
     let session = sending_session(GROUP, None).await;
@@ -478,6 +494,63 @@ async fn reply_is_only_offered_where_we_can_send() {
     );
     notification.check_can_reply(None).await;
     assert!(notification.reply_target.is_none());
+
+    for test_room in CANNOT_SEND {
+        let session = sending_session(test_room, None).await;
+        let room = session.client().get_room(test_room_id()).unwrap();
+
+        let mut notification = resolved("$plain");
+        notification.check_can_reply(Some(&room)).await;
+        assert!(notification.reply_target.is_none(), "{test_room:?}");
+    }
+}
+
+/// The bridged network limits what can be sent.
+#[gtk::test]
+async fn reply_follows_the_limits_of_the_bridge() {
+    let sent = SentMessages::default();
+    let bridged = TestRoom {
+        sending: Sending::Bridged,
+        ..GROUP
+    };
+    let session = sending_session(bridged, Some(sent.clone())).await;
+    let notifications = session.notifications();
+    let room = session.room_list().get(test_room_id()).unwrap();
+    wait_until(async || room.bridge_features().is_some()).await;
+
+    notifications
+        .send_inline_reply(&reply("$plain", "Too long for it"), true)
+        .await;
+    assert!(sent.lock().unwrap().is_empty());
+    assert_eq!(stored(&session, None).await, ["Too long for it"]);
+
+    notifications
+        .send_inline_reply(&reply("$plain", "Short"), true)
+        .await;
+    let sent = sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1["body"], "Short");
+    assert_eq!(sent[0].1.get("m.relates_to"), None);
+}
+
+#[gtk::test]
+async fn reply_can_be_an_emote() {
+    let sent = SentMessages::default();
+    let session = sending_session(GROUP, Some(sent.clone())).await;
+    let notifications = session.notifications();
+
+    for markdown_enabled in [true, false] {
+        notifications
+            .send_inline_reply(&reply("$plain", "/me waves"), markdown_enabled)
+            .await;
+    }
+
+    let sent = sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    for (_, content) in sent {
+        assert_eq!(content["msgtype"], "m.emote");
+        assert_eq!(content["body"], "waves");
+    }
 }
 
 /// The environment variable with the name of the test that a process is for.
@@ -532,6 +605,8 @@ fn is_own_process(test: &str) -> bool {
         .env(OWN_PROCESS_ENV, test)
         .env("GSETTINGS_SCHEMA_DIR", dir.path())
         .env("GSETTINGS_BACKEND", "memory")
+        // The one that the fake desktop serves outside of a sandbox.
+        .env("GNOTIFICATION_BACKEND", "gtk")
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         // It is looked for in the cache when it is not set, and the display
         // might be there.
@@ -724,4 +799,218 @@ fn application_waits_for_the_reply() {
     app.run_with_args::<&str>(&[]);
 
     assert_eq!(sent.lock().unwrap().len(), 1);
+}
+
+/// Start the application with the given session, and return its window.
+async fn start_application(session: &Session) -> (Application, Window) {
+    let app = application();
+    app.register(gio::Cancellable::NONE).unwrap();
+
+    // Without a secret service, this fails, and a window shows the error.
+    wait_until(async || app.session_list().state() > LoadingState::Loading).await;
+    for window in app.windows() {
+        window.destroy();
+    }
+    app.session_list().set_ready_for_tests();
+
+    let window = Window::new(&app);
+    window.present();
+    session.set_ready_for_tests();
+    app.session_list().insert(session.clone());
+    session
+        .notifications()
+        .imp()
+        .policy
+        .set_for_tests(NotificationPolicy::All);
+
+    (app, window)
+}
+
+/// The notifications that the desktop gets for the event with the given ID,
+/// through each of the entry points.
+async fn show(desktop: &FakeDesktop, session: &Session, event_id: &str) -> [Shown; 2] {
+    let mut notifications = Vec::new();
+
+    for entry_point in EntryPoint::ALL {
+        desktop.take_shown();
+        entry_point.show(session, event_id).await;
+        let mut shown = Vec::new();
+        for _ in 0..1000 {
+            shown = desktop.take_shown();
+            if !shown.is_empty() {
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(10)).await;
+        }
+        assert_eq!(shown.len(), 1, "{entry_point:?}, {event_id}");
+        notifications.extend(shown);
+    }
+
+    notifications.try_into().unwrap()
+}
+
+/// Without a reply field, the notification has a button that opens the
+/// conversation with the composer focused.
+#[gtk::test]
+async fn reply_button_opens_the_composer() {
+    if !is_own_process("reply_button_opens_the_composer") {
+        return;
+    }
+
+    let desktop = FakeDesktop::new(false);
+    let session = sending_session(GROUP, None).await;
+    let (app, window) = start_application(&session).await;
+    let room = session.room_list().get(test_room_id()).unwrap();
+
+    let [call, _] = show(&desktop, &session, "$call").await;
+    for button in call.buttons() {
+        assert_ne!(
+            button.action,
+            SessionIntent::REPLY_TO_MESSAGE_APP_ACTION_NAME
+        );
+    }
+
+    for event_id in ["$plain", "$threaded"] {
+        let target = resolved(event_id).reply_target.unwrap();
+
+        for notification in show(&desktop, &session, event_id).await {
+            let buttons = notification.buttons();
+            assert_eq!(buttons.len(), 1);
+            assert_eq!(buttons[0].purpose, None);
+            let action = buttons[0].action.strip_prefix("app.").unwrap();
+            let parameter = buttons[0].target.as_ref().unwrap();
+            assert_eq!(
+                SessionIntent::reply_target_from_variant(parameter),
+                Some((session.session_id().to_owned(), target.clone()))
+            );
+            assert_eq!(
+                app.action_parameter_type(action).as_deref(),
+                Some(parameter.type_())
+            );
+
+            // As the shell does when the button is clicked.
+            gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+            app.activate_action(action, Some(parameter));
+            wait_until(async || {
+                focused_toolbar(&window).is_some_and(|toolbar| {
+                    toolbar.property::<Timeline>("timeline").thread_root_id()
+                        == target.thread_root_id
+                })
+            })
+            .await;
+            assert_eq!(window.session_view().selected_room().as_ref(), Some(&room));
+        }
+        // The room must not be displayed, to get the next notification.
+        window.set_visible(false);
+    }
+
+    for test_room in CANNOT_SEND {
+        let session = sending_session(test_room, None).await;
+        session
+            .notifications()
+            .imp()
+            .policy
+            .set_for_tests(NotificationPolicy::All);
+
+        for notification in show(&desktop, &session, "$plain").await {
+            assert!(notification.buttons().is_empty(), "{test_room:?}");
+        }
+    }
+}
+
+/// With a reply field, the text typed in it is sent, and the notification is
+/// withdrawn when it is not needed anymore.
+#[gtk::test]
+async fn reply_typed_in_the_notification_is_sent() {
+    if !is_own_process("reply_typed_in_the_notification_is_sent") {
+        return;
+    }
+
+    let desktop = FakeDesktop::new(true);
+    let sent = SentMessages::default();
+    let session = sending_session(GROUP, Some(sent.clone())).await;
+    let (app, _window) = start_application(&session).await;
+    let notifications = session.notifications();
+    wait_until(async || notification_portal::shell_offers_inline_reply()).await;
+
+    // Through each entry point, the reply is sent and the notification goes.
+    for notification in show(&desktop, &session, "$plain").await {
+        let buttons = notification.buttons();
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(
+            buttons[0].purpose.as_deref(),
+            Some(notification_portal::REPLY_PURPOSE)
+        );
+
+        let count = sent.lock().unwrap().len();
+        desktop.type_reply(&notification.id, &buttons[0], "On my way");
+        // Both have the same ID, so it might have been withdrawn already.
+        wait_until(async || sent.lock().unwrap().len() == count + 1).await;
+        wait_until(async || desktop.was_removed(&notification.id)).await;
+    }
+
+    // Reading the room withdraws it.
+    let [_, notification] = show(&desktop, &session, "$threaded").await;
+    notifications.withdraw_all_for_room(test_room_id());
+    wait_until(async || desktop.was_removed(&notification.id)).await;
+
+    // A portal that refuses the reply field still gets a notification.
+    desktop.refuse_reply_field();
+    for notification in show(&desktop, &session, "$mention").await {
+        let buttons = notification.buttons();
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(
+            buttons[0].action,
+            SessionIntent::REPLY_TO_MESSAGE_APP_ACTION_NAME
+        );
+    }
+
+    // The session of the reply is gone, so only the notification has the text.
+    let text = "word ".repeat(200);
+    let mut gone = reply("$plain", &text);
+    gone.session_id = "gone".to_owned();
+    desktop.take_shown();
+    app.imp().handle_inline_reply(gone.clone()).await;
+    wait_until(async || {
+        desktop.take_shown().iter().any(|notification| {
+            notification.id.starts_with("gone//unsent//")
+                && notification.string("body").as_deref() == Some(&text)
+                && notification
+                    .default_target()
+                    .and_then(|target| SessionIntent::reply_target_from_variant(&target))
+                    == Some(("gone".to_owned(), gone.target.clone()))
+        })
+    })
+    .await;
+}
+
+/// When the application quits, the reply fields are withdrawn, and the user is
+/// told about the replies that were not sent yet.
+#[gtk::test]
+async fn quitting_withdraws_the_reply_fields() {
+    if !is_own_process("quitting_withdraws_the_reply_fields") {
+        return;
+    }
+
+    let desktop = FakeDesktop::new(true);
+    let gate = Gate::new("/send/m.room.message/");
+    let session = session_with(GROUP, Some(gate.clone()), Some(SentMessages::default())).await;
+    let (app, _window) = start_application(&session).await;
+    wait_until(async || notification_portal::shell_offers_inline_reply()).await;
+
+    let [_, notification] = show(&desktop, &session, "$plain").await;
+    desktop.type_reply(&notification.id, &notification.buttons()[0], "On my way");
+    gate.requested.notified().await;
+
+    desktop.take_shown();
+    app.emit_by_name::<()>("shutdown", &[]);
+
+    wait_until(async || desktop.was_removed(&notification.id)).await;
+    wait_until(async || {
+        desktop.take_shown().iter().any(|notification| {
+            notification.id.contains("//unsent//")
+                && notification.string("body").as_deref() == Some("On my way")
+        })
+    })
+    .await;
 }

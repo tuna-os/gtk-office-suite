@@ -20,6 +20,8 @@ use ruma::{
 };
 use tracing::{debug, warn};
 
+#[cfg(test)]
+mod fake_desktop;
 mod notification_policy;
 mod notifications_settings;
 #[cfg(test)]
