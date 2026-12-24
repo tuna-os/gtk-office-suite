@@ -33,6 +33,21 @@ impl Suggestion {
     }
 }
 
+/// A contact who can be reached on Matrix: their name and their user IDs
+/// (`@ada:example.org`).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MatrixContact {
+    pub name: String,
+    pub user_ids: Vec<String>,
+}
+
+/// One contact offered for a direct chat: a name and one Matrix user ID.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MatrixSuggestion {
+    pub name: String,
+    pub user_id: String,
+}
+
 /// How well one text matches the query, lower is better; `None` for no match.
 fn rank(text: &str, query: &str) -> Option<u8> {
     let text = text.to_lowercase();
@@ -54,30 +69,44 @@ fn rank(text: &str, query: &str) -> Option<u8> {
 /// it. Within a rank the order the people came in is kept, so a caller that
 /// sorts its contacts by recent use gets that order back.
 pub fn suggest(people: &[Person], query: &str, limit: usize) -> Vec<Suggestion> {
+    best_matches(people.iter().map(|p| (p.name.as_str(), p.emails.as_slice())), query, limit, str::to_lowercase)
+        .into_iter()
+        .map(|(name, email)| Suggestion { name, email })
+        .collect()
+}
+
+/// The ranking behind `suggest` and `suggest_matrix`, over (name, addresses)
+/// pairs. Two addresses with the same `key` are the same address.
+fn best_matches<'a>(
+    people: impl Iterator<Item = (&'a str, &'a [String])>,
+    query: &str,
+    limit: usize,
+    key: fn(&str) -> String,
+) -> Vec<(String, String)> {
     let query = query.trim().to_lowercase();
     if query.is_empty() || limit == 0 {
         return Vec::new();
     }
 
-    let mut rows: Vec<(u8, usize, Suggestion)> = Vec::new();
+    let mut rows: Vec<(u8, usize, (String, String))> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for (position, person) in people.iter().enumerate() {
-        let by_name = rank(&person.name, &query);
-        for email in &person.emails {
-            let email = email.trim();
-            if email.is_empty() {
+    for (position, (name, addresses)) in people.enumerate() {
+        let by_name = rank(name, &query);
+        for address in addresses {
+            let address = address.trim();
+            if address.is_empty() {
                 continue;
             }
-            let Some(best) = [by_name, rank(email, &query)].into_iter().flatten().min() else {
+            let Some(best) = [by_name, rank(address, &query)].into_iter().flatten().min() else {
                 continue;
             };
-            if seen.insert(email.to_lowercase()) {
-                rows.push((best, position, Suggestion { name: person.name.clone(), email: email.to_string() }));
+            if seen.insert(key(address)) {
+                rows.push((best, position, (name.to_string(), address.to_string())));
             }
         }
     }
     rows.sort_by_key(|(rank, position, _)| (*rank, *position));
-    rows.into_iter().take(limit).map(|(_, _, suggestion)| suggestion).collect()
+    rows.into_iter().take(limit).map(|(_, _, row)| row).collect()
 }
 
 /// The person one vCard describes, as an address book hands it over (what
@@ -90,6 +119,19 @@ pub fn suggest(people: &[Person], query: &str, limit: usize) -> Vec<Suggestion> 
 /// parameters (`EMAIL;TYPE=work:...`, `item1.EMAIL:...`) are ignored, and the
 /// `\,` `\;` `\\` and `\n` escapes are undone.
 pub fn from_vcard(vcard: &str) -> Option<Person> {
+    let card = parse_card(vcard)?;
+    (!card.emails.is_empty()).then_some(Person { name: card.name, emails: card.emails })
+}
+
+/// What the suite reads from one vCard.
+struct Card {
+    name: String,
+    emails: Vec<String>,
+    matrix_ids: Vec<String>,
+}
+
+/// Read one vCard; `None` for a contact group.
+fn parse_card(vcard: &str) -> Option<Card> {
     let mut lines: Vec<String> = Vec::new();
     for raw in vcard.lines() {
         match (raw.strip_prefix(' ').or_else(|| raw.strip_prefix('\t')), lines.last_mut()) {
@@ -116,6 +158,7 @@ pub fn from_vcard(vcard: &str) -> Option<Person> {
     let mut full_name = String::new();
     let mut structured = String::new();
     let mut emails = Vec::new();
+    let mut matrix_ids: Vec<String> = Vec::new();
     for line in &lines {
         let Some((head, value)) = line.split_once(':') else { continue };
         // "item1.EMAIL;TYPE=work" -> "EMAIL"
@@ -135,16 +178,95 @@ pub fn from_vcard(vcard: &str) -> Option<Person> {
                     emails.push(email);
                 }
             }
+            "IMPP" | "X-MATRIX" => {
+                let value = unescape(value);
+                let id = if name == "IMPP" { matrix_uri_user_id(&value) } else { valid_user_id(&value) };
+                if let Some(id) = id.filter(|id| !matrix_ids.contains(id)) {
+                    matrix_ids.push(id);
+                }
+            }
             "KIND" if value.trim().eq_ignore_ascii_case("group") => return None,
             "X-EVOLUTION-LIST" => return None,
             _ => {}
         }
     }
-    if emails.is_empty() {
+    let name = if full_name.is_empty() { structured } else { full_name };
+    Some(Card { name, emails, matrix_ids })
+}
+
+/// The Matrix contact one vCard describes: the name `from_vcard` reads and
+/// every valid Matrix user ID, each once. `None` for a card without one, and
+/// for a contact group. An email address is not needed.
+///
+/// An ID is read from an `IMPP` with a `matrix:` URI, either the Matrix
+/// specification's `matrix:u/ada:example.org` or the `matrix:@ada:example.org`
+/// Evolution Data Server writes in vCard 4.0, and from `X-MATRIX`, the bare
+/// `@ada:example.org` it writes in vCard 3.0. A malformed ID is left out.
+pub fn matrix_from_vcard(vcard: &str) -> Option<MatrixContact> {
+    let card = parse_card(vcard)?;
+    (!card.matrix_ids.is_empty()).then_some(MatrixContact { name: card.name, user_ids: card.matrix_ids })
+}
+
+/// The best `limit` Matrix contacts for `query`, best first, by the rules of
+/// `suggest`. Only the list given is searched: nothing leaves the machine.
+pub fn suggest_matrix(people: &[MatrixContact], query: &str, limit: usize) -> Vec<MatrixSuggestion> {
+    // User IDs are compared exactly: older ones may differ only in case.
+    best_matches(people.iter().map(|p| (p.name.as_str(), p.user_ids.as_slice())), query, limit, str::to_string)
+        .into_iter()
+        .map(|(name, user_id)| MatrixSuggestion { name, user_id })
+        .collect()
+}
+
+/// The user ID in a `matrix:` URI, or `None` when it names something else (a
+/// room, an event) or is malformed.
+fn matrix_uri_user_id(uri: &str) -> Option<String> {
+    let (scheme, rest) = uri.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("matrix") {
         return None;
     }
-    let name = if full_name.is_empty() { structured } else { full_name };
-    Some(Person { name, emails })
+    if rest.starts_with('@') {
+        return valid_user_id(rest);
+    }
+    let path = rest.split(['?', '#']).next().unwrap_or("");
+    let id = path.strip_prefix("u/")?;
+    // A further segment is not part of the ID: a "/" inside one is "%2F".
+    if id.contains('/') {
+        return None;
+    }
+    valid_user_id(&format!("@{}", percent_decode(id)?))
+}
+
+fn percent_decode(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte != b'%' {
+            out.push(byte);
+            continue;
+        }
+        let high = char::from(bytes.next()?).to_digit(16)?;
+        let low = char::from(bytes.next()?).to_digit(16)?;
+        out.push((high * 16 + low) as u8);
+    }
+    String::from_utf8(out).ok()
+}
+
+/// `id` when it is a Matrix user ID, `@localpart:server`: at most 255 bytes, a
+/// localpart of visible ASCII (the specification's historical set, wider than
+/// what new accounts may use) and a host name or address with an optional port.
+fn valid_user_id(id: &str) -> Option<String> {
+    let (localpart, server) = id.strip_prefix('@')?.split_once(':')?;
+    let (host_ok, port) = if let Some(rest) = server.strip_prefix('[') {
+        let (address, port) = rest.split_once(']')?;
+        (address.parse::<std::net::Ipv6Addr>().is_ok(), port)
+    } else {
+        let (host, port) = server.split_at(server.find(':').unwrap_or(server.len()));
+        (!host.is_empty() && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')), port)
+    };
+    let port_ok = port.is_empty()
+        || port.strip_prefix(':').is_some_and(|p| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()));
+    let localpart_ok = !localpart.is_empty() && localpart.bytes().all(|b| b.is_ascii_graphic());
+    (id.len() <= 255 && localpart_ok && host_ok && port_ok).then(|| id.to_string())
 }
 
 /// The Evolution Data Server query for every contact with an address: the
@@ -319,5 +441,86 @@ mod tests {
             ("carddav".to_string(), "[Data Source]\nDisplayName=Work\n\n[Address Book]\nBackendName=carddav\n\n[Refresh]\nEnabled=false\n".to_string()),
         ];
         assert_eq!(eds_address_books(&sources), ["system-address-book", "carddav"]);
+    }
+
+    fn matrix(name: &str, user_ids: &[&str]) -> MatrixContact {
+        MatrixContact { name: name.into(), user_ids: user_ids.iter().map(|id| id.to_string()).collect() }
+    }
+
+    fn matrix_card(line: &str) -> Option<MatrixContact> {
+        matrix_from_vcard(&format!("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Ada Lovelace\r\n{line}\r\nEND:VCARD\r\n"))
+    }
+
+    #[test]
+    fn a_contact_with_a_matrix_id_is_found_by_name() {
+        // No EMAIL: a contact known only by their Matrix ID counts too.
+        let ada = matrix_card("IMPP;TYPE=home:matrix:u/ada:example.org").unwrap();
+        let people = [matrix("Grace Hopper", &["@grace:example.org"]), ada];
+        let rows = suggest_matrix(&people, "lovel", 10);
+        assert_eq!(rows, [MatrixSuggestion { name: "Ada Lovelace".into(), user_id: "@ada:example.org".into() }]);
+    }
+
+    #[test]
+    fn every_form_an_address_book_stores_gives_the_matrix_id() {
+        for (line, id) in [
+            ("IMPP:matrix:u/ada:example.org", "@ada:example.org"),
+            ("item1.IMPP;PREF=1:MATRIX:u/ada:example.org:8448?action=chat", "@ada:example.org:8448"),
+            ("IMPP:matrix:u/ada%2Fwork:example.org", "@ada/work:example.org"),
+            ("IMPP:matrix:u/ada:[2001:db8::1]:8448", "@ada:[2001:db8::1]:8448"),
+            // What Evolution Data Server writes: its vCard 4.0 and 3.0 forms.
+            ("IMPP:matrix:@ada:example.org", "@ada:example.org"),
+            ("X-MATRIX;TYPE=HOME:@ada:example.org", "@ada:example.org"),
+        ] {
+            assert_eq!(matrix_card(line), Some(matrix("Ada Lovelace", &[id])), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_missing_or_malformed_matrix_id_suggests_nothing() {
+        for line in [
+            "EMAIL:ada@example.org",
+            "IMPP:xmpp:ada@example.org",
+            "IMPP:@ada:example.org",
+            "IMPP:matrix:",
+            "IMPP:matrix:u/",
+            "IMPP:matrix:u/ada",
+            "IMPP:matrix:u/:example.org",
+            "IMPP:matrix:u/ada:",
+            "IMPP:matrix:u/ada:exa mple.org",
+            "IMPP:matrix:u/a da:example.org",
+            "IMPP:matrix:u/ada:example.org:port",
+            "IMPP:matrix:u/ada:example.org:",
+            "IMPP:matrix:u/ada:[nonsense]",
+            "IMPP:matrix:u/ada:example.org/e/event",
+            "IMPP:matrix:u/ada%2:example.org",
+            "IMPP:matrix:u/ada%ff:example.org",
+            "IMPP:matrix:r/room:example.org",
+            "IMPP:matrix:roomid/room:example.org",
+            "X-MATRIX:ada",
+        ] {
+            assert_eq!(matrix_card(line), None, "{line}");
+        }
+        let long = format!("X-MATRIX:@{}:example.org", "a".repeat(255));
+        assert_eq!(matrix_card(&long), None);
+    }
+
+    #[test]
+    fn a_malformed_matrix_id_does_not_hide_a_good_one() {
+        let card = "IMPP:matrix:u/broken\r\nIMPP:matrix:u/ada:example.org\r\nX-MATRIX:@ada:example.org";
+        assert_eq!(matrix_card(card), Some(matrix("Ada Lovelace", &["@ada:example.org"])));
+    }
+
+    #[test]
+    fn a_group_has_no_matrix_id_to_offer() {
+        assert_eq!(matrix_card("KIND:group\r\nIMPP:matrix:u/ada:example.org"), None);
+    }
+
+    #[test]
+    fn matrix_ids_that_differ_in_case_are_two_people() {
+        let people = [matrix("Ada", &["@ada:example.org"]), matrix("Ada", &["@Ada:example.org", "@ada:example.org"])];
+        let ids: Vec<String> = suggest_matrix(&people, "ada", 10).into_iter().map(|s| s.user_id).collect();
+        assert_eq!(ids, ["@ada:example.org", "@Ada:example.org"]);
+        assert!(suggest_matrix(&people, " ", 10).is_empty());
+        assert!(suggest_matrix(&[], "ada", 10).is_empty());
     }
 }
