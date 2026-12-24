@@ -664,7 +664,7 @@ async fn bridge_state_sync(
 
 /// The state that the bridge state connections ask for, as event types and
 /// state keys: what the app reads that the SDK's room list doesn't request.
-/// Besides the bridge state, that is the rooms' widgets.
+/// Besides the bridge state, that is the rooms' widgets and pinned events.
 fn extra_required_state() -> Vec<(StateEventType, String)> {
     [
         BRIDGE_EVENT_TYPE,
@@ -675,6 +675,7 @@ fn extra_required_state() -> Vec<(StateEventType, String)> {
     ]
     .into_iter()
     .map(|event_type| (StateEventType::from(event_type), "*".to_owned()))
+    .chain([(StateEventType::RoomPinnedEvents, String::new())])
     .collect()
 }
 
@@ -727,7 +728,7 @@ mod tests {
     /// The SDK's room list doesn't request these, so with sliding sync a type
     /// missing here never reaches the store.
     #[test]
-    fn extra_state_covers_bridges_and_widgets() {
+    fn extra_state_covers_bridges_widgets_and_pinned_events() {
         let mut requested = extra_required_state()
             .into_iter()
             .map(|(event_type, state_key)| (event_type.to_string(), state_key))
@@ -737,13 +738,14 @@ mod tests {
         assert_eq!(
             requested,
             [
-                "com.beeper.disappearing_timer",
-                "com.beeper.room_features",
-                "im.vector.modular.widgets",
-                "m.bridge",
-                "uk.half-shot.bridge",
+                ("com.beeper.disappearing_timer", "*"),
+                ("com.beeper.room_features", "*"),
+                ("im.vector.modular.widgets", "*"),
+                ("m.bridge", "*"),
+                ("m.room.pinned_events", ""),
+                ("uk.half-shot.bridge", "*"),
             ]
-            .map(|event_type| (event_type.to_owned(), "*".to_owned()))
+            .map(|(event_type, state_key)| (event_type.to_owned(), state_key.to_owned()))
         );
     }
 }

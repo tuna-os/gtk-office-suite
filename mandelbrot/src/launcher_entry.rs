@@ -5,6 +5,10 @@
 //! desktop file, which tuna-desktop, KDE Plasma's task manager, Dash to Dock
 //! and Dash to Panel read. A broadcast needs no bus permission in the Flatpak
 //! sandbox. Plain GNOME Shell ignores it.
+//!
+//! The unread count is the homeserver's, so it shows only where the homeserver
+//! reports it (classic sync). Synapse's sliding sync reports none, so there the
+//! count is currently not shown.
 
 use std::{
     cell::{Cell, RefCell},

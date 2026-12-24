@@ -323,6 +323,45 @@ fn a_marker_wider_than_its_hanging_tabs_its_text_to_the_next_stop() {
     assert!((lines[0] - margin - DEFAULT_TAB_PT).abs() < 1e-6, "the first line at the first stop: {lines:?}");
 }
 
+/// A numbered item 20.25pt in whose list has its label's tab at `tab`:
+/// the marker's x, then each line's x and end.
+fn item_with_label_tab(tab: Option<f64>) -> (f64, Vec<(f64, usize)>) {
+    let mut d = doc_of(1, &"word ".repeat(60));
+    let st = &mut d.paragraphs[0].style;
+    st.list = crate::model::ListKind::Numbered;
+    st.left_indent_pt = 2.25;
+    st.list_tab_pt = tab;
+    let t = lay(&d);
+    let marker = t.pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+    let lines = t.pages[0].items.iter().filter_map(|i| match i { Item::Line { x_pt, end, .. } => Some((*x_pt, *end)), _ => None }).collect();
+    (marker, lines)
+}
+
+/// A list level's own tab stop between the label and the text indent is
+/// where the first line's text starts, as Writer draws it; the lines below
+/// stay at the indent and the marker where it was (render-lab
+/// `letters/table-cell-numbered-list-indent`).
+#[test]
+fn a_list_levels_tab_before_the_indent_starts_the_first_line() {
+    let (plain_marker, plain) = item_with_label_tab(None);
+    let (marker, lines) = item_with_label_tab(Some(18.0));
+    assert!(lines.len() > 1, "{lines:?}");
+    assert!((lines[1].0 - lines[0].0 - 2.25).abs() < 1e-6, "the first line at the stop: {lines:?}");
+    assert!((lines[1].0 - plain[1].0).abs() < 1e-6, "the others at the indent: {lines:?} {plain:?}");
+    assert!((marker - plain_marker).abs() < 1e-6, "the marker stays: {marker} {plain_marker}");
+}
+
+/// A level's tab the label runs past, or one past the text indent, moves
+/// nothing.
+#[test]
+fn a_list_levels_tab_elsewhere_changes_nothing() {
+    let plain = item_with_label_tab(None);
+    assert!((plain.1[0].0 - plain.1[1].0).abs() < 1e-6, "{plain:?}");
+    for tab in [5.0, 25.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(item_with_label_tab(Some(tab)), plain, "a tab at {tab}");
+    }
+}
+
 /// The label measured is the item's own: "10." overruns a hanging that
 /// "1." fits, so item 10's text tabs to the next stop where item 1's
 /// starts at its indent (the explanatory note's items 10 to 12, drawn
@@ -343,6 +382,35 @@ fn a_tenth_items_wider_label_tabs_its_text_on() {
     assert_eq!(firsts.len(), 10, "{firsts:?}");
     assert!(firsts[..9].iter().all(|&x| (x - firsts[0]).abs() < 1e-6), "\"1.\" to \"9.\" fit their hanging: {firsts:?}");
     assert!(firsts[9] > firsts[0] + 1.0, "\"10.\" doesn't, and its text moves on: {firsts:?}");
+}
+
+/// Whether a number fits its hanging is a matter of its own font: this
+/// shaper's "iii." is 24pt, past the 18pt hanging that an average face's
+/// narrow letters would fit, so that item's text tabs on; its "C." is 12pt
+/// and fits a hanging an average face's would not. In a table cell too.
+#[test]
+fn a_number_is_measured_in_its_own_font() {
+    let item = |format, n, hanging: f64, in_cell: bool| {
+        let mut d = doc_of(1, "item");
+        let st = &mut d.paragraphs[0].style;
+        st.list = crate::model::ListKind::Numbered;
+        st.list_start = Some(n);
+        st.list_label = Some(crate::model::ListLabel { format, suffix: ".".into(), ..Default::default() });
+        st.list_hanging_pt = Some(hanging);
+        st.table_cell = in_cell.then_some(TableCell { table: 0, row: 0, col: 0 });
+        let t = lay(&d);
+        let marker = t.pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, text, .. } => Some((*x_pt, text.clone())), _ => None }).unwrap();
+        let line = t.pages[0].items.iter().find_map(|i| match i { Item::Line { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+        (marker.1, line - marker.0)
+    };
+    for in_cell in [false, true] {
+        let (label, gap) = item(crate::model::NumberFormat::LowerRoman, 3, 18.0, in_cell);
+        assert_eq!(label, "iii.");
+        assert!((gap - DEFAULT_TAB_PT).abs() < 1e-6, "24pt overruns 18pt: the text is at the next stop, not {gap} (cell: {in_cell})");
+        let (label, gap) = item(crate::model::NumberFormat::UpperLetter, 3, 12.5, in_cell);
+        assert_eq!(label, "C.");
+        assert!((gap - 12.5).abs() < 1e-6, "12pt fits 12.5pt: the text is at its indent, not {gap} (cell: {in_cell})");
+    }
 }
 
 /// A header's or footer's paragraph padding (its border gaps) is inside
@@ -2325,6 +2393,38 @@ fn a_floating_label_wraps_in_a_box_that_keeps_its_width() {
     let t = lay(&d);
     let one: Vec<&str> = t.pages[0].items.iter().filter_map(|i| match i { Item::Line { source: Source::Footer, text, .. } => Some(text.as_str()), _ => None }).collect();
     assert_eq!(one[0].trim(), "AB CDEF");
+}
+
+/// Text too tall for a floating box that keeps its height starts at the
+/// box's top and runs down past its padding, as Writer sets it (the
+/// explanatory notes' "OFFICIAL" footers); text that fits stands on the
+/// padding.
+#[test]
+fn a_floating_label_too_tall_for_its_box_starts_at_the_boxs_top() {
+    use crate::model::{HfBoxHeight, HfFloat, HfLine};
+    let mut d = doc_of(1, "x");
+    d.footer = Some("AB CDEF\n{page}".into());
+    let tops = |d: &mut Document, height: Option<(f64, f64)>| -> Vec<f64> {
+        let box_height = height.map(|(height_pt, pad_top_pt)| HfBoxHeight { height_pt, pad_top_pt });
+        d.footer_lines = vec![HfLine { float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(30.0), float_height: box_height, ..Default::default() }];
+        let page = &lay(d).pages[0];
+        page.items
+            .iter()
+            .filter_map(|i| match i { Item::Line { source: Source::Footer, top_pt, .. } => Some(page.height_pt - top_pt), _ => None })
+            .take(2)
+            .collect()
+    };
+    // Two 15pt lines over 15pt of padding need 45pt.
+    assert_eq!(tops(&mut d, Some((35.0, 0.0))), [35.0, 35.0 - LINE], "too tall: from the box's top");
+    assert_eq!(tops(&mut d, Some((35.0, 2.0))), [33.0, 33.0 - LINE], "too tall: from inside its top padding");
+    assert_eq!(tops(&mut d, Some((60.0, 2.0))), [45.0, 45.0 - LINE], "it fits: on the padding");
+    assert_eq!(tops(&mut d, None), [45.0, 45.0 - LINE], "a box that grows");
+    // Padding that leaves no room, less than a line's worth of it, all the
+    // height or more: Writer keeps 23 twips over the bottom padding.
+    for (height, pad_top) in [(36.0, 20.5), (36.0, 36.0), (36.0, 40.0), (10.0, 0.0)] {
+        let tops = tops(&mut d, Some((height, pad_top)));
+        assert!((tops[0] - 16.15).abs() < 1e-6 && (tops[1] - 16.15 + LINE).abs() < 1e-6, "{pad_top}pt of padding in {height}pt: {tops:?}");
+    }
 }
 
 /// A header line set in a table cell (`HfLine::cell`) is laid out in the

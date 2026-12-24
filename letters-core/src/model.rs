@@ -319,6 +319,12 @@ pub struct HfLine {
     pub float_width_pt: Option<f64>,
     #[serde(default, skip_serializing_if = "is_left")]
     pub float_text_alignment: Alignment,
+    /// The height of the box of a line floating from the bottom
+    /// (`HfFloat::Bottom`), when the box keeps it. Text too tall for the
+    /// box starts at its top, inside the padding there, and runs down past
+    /// its foot, as Writer sets it. None: the box grows up with its text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub float_height: Option<HfBoxHeight>,
     /// The table cell the line's text is in, when the file sets the
     /// header or footer as a table (a "FINANCE BILL" set right in a
     /// table's last column): the text is set in that cell's box, not
@@ -363,6 +369,29 @@ pub struct HfStory {
     pub alignment: Alignment,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<HfLine>,
+}
+
+/// The height of a header's or footer's floating box that keeps it, and
+/// the padding inside its top, in points.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HfBoxHeight {
+    pub height_pt: f64,
+    pub pad_top_pt: f64,
+}
+
+impl HfBoxHeight {
+    /// The least height Writer leaves a frame's text between its paddings
+    /// (its `MINLAY`, 23 twips), however little room they leave.
+    const MIN_TEXT_PT: f64 = 1.15;
+
+    /// How far above the box's foot its text may start, in points, over
+    /// `pad_bottom_pt` of padding: inside its top padding or, where the
+    /// paddings leave no room, the least text height over the bottom one.
+    /// None for a height or padding that is no number.
+    pub fn reach_pt(self, pad_bottom_pt: f64) -> Option<f64> {
+        let reach = self.height_pt - self.pad_top_pt;
+        reach.is_finite().then(|| reach.max(pad_bottom_pt + Self::MIN_TEXT_PT))
+    }
 }
 
 /// A header's or footer's table cell its line's text is set in: from the
@@ -576,6 +605,13 @@ pub struct ParaStyle {
     /// "1.1" paragraphs hang their number 0.5in).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list_hanging_pt: Option<f64>,
+    /// The tab stop a list item's label is followed by, in points from
+    /// the paragraph's left edge (the margin or cell text edge, as
+    /// `tab_stops_pt`), when its list sets one left of the item's text
+    /// indent (Word's level `w:tabs`). The first line's text starts there
+    /// when the label ends before it; the lines below keep the indent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_tab_pt: Option<f64>,
     /// Text set to the top of a taller line (OOXML `w:textAlignment`
     /// `top`): a list label's extra height goes below the text, not
     /// above it, as Writer lays such a line out.
@@ -673,7 +709,7 @@ pub struct TableCell {
 
 impl Default for ParaStyle {
     fn default() -> Self {
-        Self { heading: None, alignment: Alignment::Left, list: ListKind::None, list_level: 0, list_start: None, list_label: None, list_label_font: None, list_hanging_pt: None, text_align_top: false, line_spacing: 1.0, line_height: None, space_before_pt: 0.0, space_after_pt: 0.0, left_indent_pt: 0.0, right_indent_pt: 0.0, first_line_indent_pt: 0.0, tab_stops_pt: Vec::new(), code_block: None, block_quote: false, html_block: false, page_break_before: false, named_style: None, own_look: false, table_cell: None, keep_with_next: false, keep_lines: false, widow_control: None, shading: None, borders: ParaBorders::default(), toc: None }
+        Self { heading: None, alignment: Alignment::Left, list: ListKind::None, list_level: 0, list_start: None, list_label: None, list_label_font: None, list_hanging_pt: None, list_tab_pt: None, text_align_top: false, line_spacing: 1.0, line_height: None, space_before_pt: 0.0, space_after_pt: 0.0, left_indent_pt: 0.0, right_indent_pt: 0.0, first_line_indent_pt: 0.0, tab_stops_pt: Vec::new(), code_block: None, block_quote: false, html_block: false, page_break_before: false, named_style: None, own_look: false, table_cell: None, keep_with_next: false, keep_lines: false, widow_control: None, shading: None, borders: ParaBorders::default(), toc: None }
     }
 }
 

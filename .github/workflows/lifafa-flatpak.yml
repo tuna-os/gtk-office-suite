@@ -51,6 +51,10 @@ concurrency:
 env:
   RUST_EXTENSION: org.freedesktop.Sdk.Extension.rust-stable//25.08
   GO_EXTENSION: org.freedesktop.Sdk.Extension.golang//25.08
+  # libclang, for Sequoia's OpenSSL bindings: upstream Hylki's manifest requires
+  # it after the commit in lifafa/fork/UPSTREAM_BASE (#3062). Installed ahead of
+  # that sync, and unused until then.
+  LLVM_EXTENSION: org.freedesktop.Sdk.Extension.llvm20//25.08
   # flatpak-builder-tools' cargo generator, pinned to a reviewed commit.
   CARGO_GENERATOR: https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/9d86d336a39b9af38b86f114b6ce5820fe260f91/cargo/flatpak-cargo-generator.py
 
@@ -89,11 +93,11 @@ jobs:
           set -euo pipefail
           fork/rebrand.sh --identity | grep -E '^(APP_ID|APP_NAME)=' >> "$GITHUB_ENV"
 
-      - name: Install the Rust and Go SDK extensions
+      - name: Install the Rust, Go and LLVM SDK extensions
         run: |
           set -euo pipefail
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          for ref in "$RUST_EXTENSION" "$GO_EXTENSION"; do
+          for ref in "$RUST_EXTENSION" "$GO_EXTENSION" "$LLVM_EXTENSION"; do
             for attempt in 1 2 3; do
               flatpak install --user -y --noninteractive --no-static-deltas flathub "$ref" && break
               [ "$attempt" = 3 ] && exit 1

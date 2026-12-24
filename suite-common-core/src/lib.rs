@@ -28,6 +28,7 @@ pub mod peak_heap;
 pub mod perf_budget;
 pub mod report;
 pub mod mail;
+pub mod chat_share;
 pub mod people;
 pub mod search_provider;
 pub mod accounts;

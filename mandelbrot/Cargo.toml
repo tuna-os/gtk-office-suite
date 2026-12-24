@@ -70,13 +70,16 @@ serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 tld = "2"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync"] }
+tokio = { version = "1", features = ["io-util", "process", "rt", "rt-multi-thread", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 webp = { version = "0.3", default-features = false }
 zeroize = "1"
+# The thumbnail embedded in a document to send. The reads are bounded by
+# `suite_common_core::zip_guard`, which has the same dependency.
+zip = { version = "9", default-features = false }
 
 # gtk-rs project and dependents. These usually need to be updated together.
 # libadwaita 0.9.2 put a `#[cfg(feature = "gtk_v4_10")]` gate on the widget
@@ -173,6 +176,11 @@ features = [
 # deliberate upstream touchpoint, listed in docs/UPSTREAM.md.
 [dependencies.suite-common]
 path = "../suite-common"
+
+# The bounded ZIP reader (`zip_guard`), used directly because `suite-common`
+# does not re-export it.
+[dependencies.suite-common-core]
+path = "../suite-common-core"
 
 # Linux-only dependencies.
 [target.'cfg(target_os = "linux")'.dependencies]
