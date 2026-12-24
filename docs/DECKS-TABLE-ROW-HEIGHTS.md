@@ -137,7 +137,26 @@ Decks' own images were not measured).
 
 ## Next step
 
-Find where 24.2 gets the 1.2 and what the cut-off is. The cheapest test is
-a render-lab fixture: one table repeated at growing row counts from 340 to
-420 pt, on a 540 pt and on a taller slide. It shows whether the cut-off is
-real, and whether it follows the slide.
+Measure three render-lab fixtures (`tools/render-lab/fixtures_decks.py`) in
+the LibreOffice reference images of the run that draws them; the job log
+says which LibreOffice that was. Each is one slide of one-column tables of
+Arial 14 pt text, whose stated rows are too short for their text and whose
+frame is the table's height at 1.2 × size (C). A table that fills its frame
+follows C; one that stops short follows A.
+
+| Fixture | Slide height | Rows per table | Lines a row | Heights at C | What it separates |
+|---|---|---|---|---|---|
+| `table-height-sweep` | 540 pt | 13 to 18 | 1 | 312 to 432 pt | Whether the cut-off is real, and between which heights |
+| `table-height-sweep-tall-slide` | 720 pt | 15, 16, 18, 20, 22, 24 | 1 | 360 to 576 pt | An absolute height from a share of the slide |
+| `table-height-sweep-two-line` | 540 pt | 7 to 11 | 2 | 285.6 to 448.8 pt | A cut-off in height from one in row count |
+
+How to read the result:
+
+- The same cut-off height in all three supports an absolute height.
+- A cut-off that moves with the slide's height supports a share of the slide
+  height.
+- A cut-off at the same row count with one and two lines a row supports a
+  row-count cause.
+- No cut-off means the split comes from something else in the real decks.
+
+There are no results yet. Where the 1.2 comes from is also still unknown.

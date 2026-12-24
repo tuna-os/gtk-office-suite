@@ -155,6 +155,16 @@ def to_pdf(src, outdir, profile, app=None, unscale=True):
     return pdf
 
 
+def print_version():
+    """Say in the job log which LibreOffice draws the references. Not a
+    lo-*.txt: those are page text layers."""
+    try:
+        run = subprocess.run([soffice(), "--version"], check=True, capture_output=True, text=True, timeout=60)
+        print(f"lo  {run.stdout.strip()}", flush=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"lo  LibreOffice version unknown: {e}", flush=True)
+
+
 def rasterize(pdf, dest_dir, prefix="lo"):
     """PDF -> <prefix>-<n>.png (+ .txt) in dest_dir. `prefix` is "lo" for
     LibreOffice's reference; office_render.py uses "office" for a publisher's
@@ -192,6 +202,7 @@ def main():
         help="print Tables files at their own print scale and fit (the export lab's printouts), not unscaled",
     )
     args = ap.parse_args()
+    print_version()
 
     manifest = json.load(open(os.path.join(args.fixtures, "manifest.json")))
     profile = tempfile.mkdtemp(prefix="render-lab-lo-")
