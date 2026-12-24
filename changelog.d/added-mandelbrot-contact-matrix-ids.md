@@ -1,0 +1,1 @@
+Mandelbrot: added the logic for finding a contact's Matrix ID by name in the desktop's address book, matched on this machine only. Nothing uses it yet, and Mandelbrot has no access to the address book (#3286).

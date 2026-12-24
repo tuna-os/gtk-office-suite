@@ -54,6 +54,24 @@ chooser portal. A call also needs the camera, which it reaches through the
 Camera portal (`src/components/camera`), not a device grant. Nothing to narrow
 here; the release manifest, when it lands, should be diffed against this one.
 
+### Open decision: the address book (#3286)
+
+Offering the desktop's contacts in "New Direct Chat" would need
+`--talk-name=org.gnome.evolution.dataserver.*`, the grant Letters and Lifafa
+have. **Mandelbrot does not have it, and nothing here adds it.** The matching
+rules exist (`suite_common_core::people::matrix_from_vcard` and
+`suggest_matrix`); nothing in Mandelbrot calls them yet.
+
+| Choice | Gains | Costs |
+|---|---|---|
+| Grant it in the manifest | Contacts with a Matrix ID are found by name, with no setup. | The name covers every address book, and calendars too, for reading and writing: Flatpak cannot narrow it to reading contacts. Mandelbrot is also the app with `--share=network` that shows other people's content, so a compromised Mandelbrot could send the address book away. |
+| Leave it out, and document `flatpak override --user --talk-name=…` | No new access unless the person asks for it. | Few people will find it. |
+| Leave it out | Nothing changes. | A chat still needs the Matrix ID or a server that can search for it. |
+
+Whichever is chosen, contacts are matched on this machine and never uploaded.
+The text typed in the search field still goes to the homeserver, as it does
+today. Without the grant, or without contacts, the dialog works as it does now.
+
 ## Order of work
 
 1. Lifafa's `--filesystem=home:ro` (broadest; its replacement is B9's portal path).
