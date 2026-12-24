@@ -999,7 +999,7 @@ def letters_odt_list_hanging():
 
 
 def letters_odt_footer_box_height():
-    """Footer labels in text frames that keep their height (#1616).
+    """One page, three footer labels in text frames that keep their height (#1616).
 
     Reduced from the explanatory notes' "OFFICIAL" footers. Each frame's
     style has a parent, so Writer keeps its svg:height: text too tall for it
@@ -1021,8 +1021,8 @@ def letters_odt_footer_box_height():
         'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
         'office:version="1.3"'
     )
-    # One page style, and so one page, per frame: height and top padding in
-    # points, where it goes across the page, and its text.
+    # All three frames hang from the one footer paragraph: height and top
+    # padding in points, where it goes across the page, and its text.
     frames = [
         (83, 0, "left", "OFFICIAL RECORD"),
         (103, 20, "center", "MINISTRY PAPERS"),
@@ -1036,23 +1036,12 @@ def letters_odt_footer_box_height():
         style:horizontal-rel="page" style:horizontal-pos="{across}"
         style:vertical-rel="page" style:vertical-pos="bottom"/>
     </style:style>''' for n, (_, pad_top, across, _) in enumerate(frames))
-    masters = "".join(f'''
-    <style:master-page style:name="{"Standard" if n == 0 else f"Page{n}"}" style:page-layout-name="Page">
-      <style:footer><text:p text:style-name="Body"><draw:frame draw:style-name="Box{n}"
+    labels = "".join(f'''<draw:frame draw:style-name="Box{n}"
         text:anchor-type="paragraph" svg:width="2.5in" svg:height="{height}pt"><draw:text-box><text:p
-        text:style-name="Label">{label}</text:p></draw:text-box></draw:frame></text:p></style:footer>
-    </style:master-page>''' for n, (height, _, _, label) in enumerate(frames))
-    starts = "".join(f'''
-    <style:style style:name="Start{n}" style:family="paragraph" style:parent-style-name="Body"
-      style:master-page-name="Page{n}"/>''' for n in range(1, len(frames)))
-    body = "".join(
-        f'<text:p text:style-name="{f"Start{n}" if n else "Body"}">The frame at the foot is {height}pt tall.</text:p>'
-        for n, (height, *_) in enumerate(frames))
+        text:style-name="Label">{label}</text:p></draw:text-box></draw:frame>''' for n, (height, _, _, label) in enumerate(frames))
     content = f'''<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content {namespaces}>
-  <office:automatic-styles>{starts}
-  </office:automatic-styles>
-  <office:body><office:text>{body}</office:text></office:body>
+  <office:body><office:text><text:p text:style-name="Body">Three frames at the foot.</text:p></office:text></office:body>
 </office:document-content>'''
     styles = f'''<?xml version="1.0" encoding="UTF-8"?>
 <office:document-styles {namespaces}>
@@ -1062,7 +1051,7 @@ def letters_odt_footer_box_height():
   <office:styles>
     <style:style style:name="Body" style:family="paragraph">
       <style:paragraph-properties fo:margin-top="0pt" fo:margin-bottom="0pt"/>
-      <style:text-properties style:font-name="Liberation Serif" fo:font-size="14pt"/>
+      <style:text-properties style:font-name="Liberation Serif" fo:font-size="12pt"/>
     </style:style>
     <style:style style:name="Label" style:family="paragraph" style:parent-style-name="Body">
       <style:text-properties style:font-name="Liberation Serif" fo:font-size="28pt"/>
@@ -1074,7 +1063,10 @@ def letters_odt_footer_box_height():
       <style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" fo:margin="1in"/>
     </style:page-layout>{graphics}
   </office:automatic-styles>
-  <office:master-styles>{masters}
+  <office:master-styles>
+    <style:master-page style:name="Standard" style:page-layout-name="Page">
+      <style:footer><text:p text:style-name="Body">{labels}</text:p></style:footer>
+    </style:master-page>
   </office:master-styles>
 </office:document-styles>'''
     manifest = '''<?xml version="1.0" encoding="UTF-8"?>
@@ -1090,4 +1082,4 @@ def letters_odt_footer_box_height():
         package.writestr("content.xml", content)
         package.writestr("styles.xml", styles)
     core.add("letters", "odt-footer-box-height", path,
-        "Three pages, each with a label in capitals near the foot: two lines at the left, two in the middle, one at the right")
+        "One page with three labels in capitals near the foot: two lines at the left, two in the middle, one at the right")
