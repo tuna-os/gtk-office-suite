@@ -3,8 +3,9 @@
 Lifafa (`lifafa/`, imported in #1957) and Mandelbrot (`mandelbrot/`, #1961)
 now live in this repository, but their standalone repositories,
 [tuna-os/lifafa](https://github.com/tuna-os/lifafa) and
-[tuna-os/mandelbrot](https://github.com/tuna-os/mandelbrot), still publish
-the apps, host their issue trackers and track upstream. This is the list of
+[tuna-os/mandelbrot](https://github.com/tuna-os/mandelbrot), still exist:
+they hold the earlier releases and issue trackers, and Lifafa's still publishes
+its signed Flatpak repository. This is the list of
 what has to move before either repository can be archived, in the order it
 has to happen. Archive a repository only when every box above its own
 "Archive" step is ticked.
@@ -15,16 +16,17 @@ What the two apps do today, for reference:
 |---|---|---|
 | Upstream | [hyprlab/hylki](https://github.com/hyprlab/hylki), merged continuously (`lifafa/fork/MAINTAINING.md`) | Fractal (GNOME), no remote (`mandelbrot/RELEASING.md`) |
 | App ID shipped | `org.tunaos.lifafa`, rewritten from `co.hyprlab.Hylki` at build time by `lifafa/fork/rebrand.sh` | `org.tunaos.mandelbrot` |
-| How users get updates | A signed OSTree repository on GitHub Pages: `https://tuna-os.github.io/lifafa/org.tunaos.lifafa.flatpakref` (`lifafa/fork/flatpak-repo.sh`, key `lifafa/fork/flatpak-repo.asc`) | OCI images on `ghcr.io/tuna-os/mandelbrot`, indexed in the TunaOS remote `oci+https://tunaos.org/flatpak` |
+| How users get updates | A signed OSTree repository on GitHub Pages: `https://tuna-os.github.io/lifafa/org.tunaos.lifafa.flatpakref` (`lifafa/fork/flatpak-repo.sh`, key `lifafa/fork/flatpak-repo.asc`) | `.flatpak` downloads on `mandelbrot-v*` GitHub Releases of this repository (#2294); the TunaOS remote that served the older builds is retired |
 | Versions | Upstream's plus a suffix, e.g. `1.47.1-tuna6` | Its own, e.g. `v14.1.1` |
 | Licence | AGPL-3.0-or-later | GPL-3.0-or-later |
 | Workflows in its own repo, not imported | `upstream-sync`, `fork-release`, `tuta-helper`, `proton-helper` | `publish-flatpak` (the org's reusable workflow), CI |
 | What this repository runs | `.github/workflows/lifafa.yml`: build, tests, RustSec and licences | `.github/workflows/mandelbrot.yml`: `matrixrtc` tests and the Flatpak build |
 | Separate repositories it needs that stay | [tuta-unofficial-sdk](https://github.com/tuna-os/tuta-unofficial-sdk), [proton-unofficial-sdk](https://github.com/tuna-os/proton-unofficial-sdk) (submodules) | none |
 
-The suite's own apps publish the way Mandelbrot does: `publish-flatpak.yml`
-calls `tuna-os/.github`'s reusable workflow per app, to GHCR and the TunaOS
-remote, behind the evidence and soak gates.
+The suite's own apps use the same reusable workflow of `tuna-os/.github` as
+Mandelbrot: `publish-flatpak.yml` calls it per app, behind the evidence and soak
+gates. Mandelbrot currently skips its registry push (#2294), and the TunaOS
+remote is retired.
 
 ## 0. Decisions
 
@@ -131,7 +133,8 @@ The questions those answer:
   `mandelbrot-x86_64.tar.gz`).
 - [ ] One dry run of each from a branch, publishing nothing, then one real
   release of each from here, installed and updated on a clean machine with
-  `flatpak update`.
+  `flatpak update` (Mandelbrot: from the release's `.flatpak`, as no remote
+  delivers it yet).
 - [ ] The standalone repositories' publish workflows disabled after that
   release, so nothing publishes from two places.
 

@@ -23,9 +23,9 @@ details publicly.
 
 Fixes are made on `main` and shipped as a new `mandelbrot-v*`
 [GitHub Release](https://github.com/tuna-os/gtk-office-suite/releases) of this repository
-(see [RELEASING.md](RELEASING.md)). Only the newest of these releases is supported: install the
-`.flatpak` file from it. `flatpak update` does not deliver it. Older builds and other packagings
-do not receive fixes.
+(see [RELEASING.md](RELEASING.md)). Only the newest of these releases that is not marked
+**Pre-release** is supported: install the `.flatpak` file from it. `flatpak update` does not
+deliver it. Older builds and other packagings do not receive fixes.
 
 ## Scope
 

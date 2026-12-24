@@ -270,6 +270,46 @@ class MandelbrotPublishWorkflow(unittest.TestCase):
                               result.stdout)
 
 
+class MandelbrotReleaseDocs(unittest.TestCase):
+    """The documents describe a release of downloads: no registry, no remote."""
+
+    def read(self, path):
+        with open(os.path.join(REPO_ROOT, path)) as f:
+            return " ".join(f.read().split())
+
+    def test_rollback_installs_an_older_release_instead_of_republishing(self):
+        runbook = self.read("mandelbrot/runbooks/matrixrtc-operations.md")
+        rollback = runbook.split("### Release Rollback Procedure")[1].split(" ## ")[0]
+        self.assertNotIn("re-publish", rollback)
+        self.assertIn("pre-release", rollback)
+        self.assertIn("last good", rollback)
+
+    def test_users_are_pointed_past_a_pre_release(self):
+        for path in ("README.md", "mandelbrot/README.md", "mandelbrot/SECURITY.md"):
+            with self.subTest(path=path):
+                text = self.read(path)
+                self.assertIn("`mandelbrot-v*`", text)
+                self.assertIn("not marked **Pre-release**", text)
+
+    def test_the_suite_readme_installs_from_the_release(self):
+        text = self.read("README.md")
+        self.assertNotIn("Mandelbrot has no remote to install from yet. Build", text)
+        self.assertIn("./org.tunaos.mandelbrot-$(uname -m).flatpak", text)
+        self.assertIn("lack security fixes", text)
+
+    def test_nothing_says_a_release_still_reaches_the_old_remote(self):
+        stale = {
+            "docs/CUTOVER-LIFAFA-MANDELBROT.md": "publish the way Mandelbrot does",
+            "docs/SUITE-INTEGRATION.md": "Both are still published from their standalone",
+            "mandelbrot/docs/PRIVACY.md": "new build to the TunaOS Flatpak remote",
+            "mandelbrot/ROADMAP.md": "on the tuna-os remote",
+            "mandelbrot/MANDELBROT.md": "on the tuna-os remote",
+        }
+        for path, phrase in stale.items():
+            with self.subTest(path=path):
+                self.assertNotIn(phrase, self.read(path))
+
+
 class Workflow(unittest.TestCase):
     def setUp(self):
         self.flow = workflow("app-autorelease.yml")

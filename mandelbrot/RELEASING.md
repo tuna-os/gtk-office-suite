@@ -150,9 +150,12 @@ Mandelbrot journeys yet.
   push is on: that rebuilds the tag and publishes it as `latest-<arch>`, which rolls users back.
 
 * **A release is broken and users must go back**: mark the broken GitHub Release as a pre-release
-  (or delete it), so the newest release that is not one is the last good version, and fix forward
-  with a new tag. Users who installed the broken bundle install the good release's `.flatpak`
-  over it. Never move or re-push an existing tag.
+  (or delete it), so the newest `mandelbrot-v*` release that is not one is the last good version,
+  and fix forward with a new tag. Users who installed the broken bundle run
+  `flatpak uninstall org.tunaos.mandelbrot` (their data stays) and install the good release's
+  `.flatpak`. Do not re-run the publish workflow on an older tag to roll back: it moves no
+  installed copy and replaces that release's downloads with a fresh build. Never move or re-push
+  an existing tag.
 
 ## Translations
 

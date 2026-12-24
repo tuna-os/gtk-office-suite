@@ -143,8 +143,22 @@ The signing key, the bundles and moving an older bundle install over to the
 repository are in
 [Lifafa's install instructions](https://github.com/tuna-os/lifafa#install).
 
-Mandelbrot has no remote to install from yet. Build the Flatpak from source
-(it needs the Flathub remote above for the GNOME runtime):
+Mandelbrot has no remote to install from yet. Download the `.flatpak` file for
+your architecture from the newest `mandelbrot-v*` release that is not marked
+**Pre-release** on the
+[Releases page](https://github.com/tuna-os/gtk-office-suite/releases) and install
+it (it needs the Flathub remote above for the GNOME runtime):
+
+```bash
+flatpak install --user ./org.tunaos.mandelbrot-$(uname -m).flatpak
+```
+
+An install from the file does not update itself. **Builds from the old `tuna-os`
+remote are out of date and lack security fixes: replace them**
+(`flatpak uninstall org.tunaos.mandelbrot` keeps your data, then install as
+above).
+
+Alternatively, build the Flatpak from source:
 
 ```bash
 git clone https://github.com/tuna-os/gtk-office-suite && cd gtk-office-suite/mandelbrot
