@@ -145,6 +145,8 @@ Its tests in `matrixrtc/tests/` are ported from matrix-js-sdk, plus Element Call
   `CallState` (participants, connection state, mute, camera and screen-share toggles),
   `CallParticipant` and `CallConnectionState`. It sits in the session layer, so `src/session/`
   never depends on `src/session_view/`.
+* `src/session/call/inhibit.rs` works out from the `CallState`s whether the session must not suspend
+  or go idle, and holds the `gtk_application_inhibit()` cookie for the `CallManager`.
 * `src/session_view/call/` renders `CallState`.
 
 ```text

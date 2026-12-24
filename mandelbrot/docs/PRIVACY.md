@@ -41,10 +41,11 @@ Your homeserver (and, for federated rooms, the other homeservers in the room) ca
 * the type and size of encrypted events and uploads, though not their content;
 * read receipts and typing notifications, if you send them.
 
-**Account Settings → Safety → Privacy** has two switches:
+**Account Settings → Safety → Privacy** has three switches:
 
 * **Send Read Receipts** — when off, other members cannot track which messages you have seen.
 * **Send Typing Notifications** — when off, other members do not see when you are typing.
+* **Show Link Previews** — when off, Mandelbrot never asks for [link previews](#link-previews).
 
 The same page has **Media Previews** (whether media is previewed in all rooms, only private rooms,
 or none) and **Show Avatars for Invites**. Media Previews also covers the preview that a sender can
@@ -55,6 +56,30 @@ image for the people in the room. The dialog shows the image before you send the
 turn off **Include Preview** to leave it out. The image can be older than the document. In an
 encrypted room it is encrypted like the document. The document that you send still contains its own
 preview image, also when the switch is off.
+
+## Link previews
+
+Mandelbrot never opens a link by itself to preview it. A preview comes from one of two places:
+
+* **The sender** (or their bridge) attached it to the message. It is shown in every room and needs
+  no preview request; its image is downloaded from your homeserver.
+* **Your homeserver** makes it, when Mandelbrot asks (`preview_url`). This only happens when a
+  message with an `http` or `https` link is displayed, in a room that is known not to be encrypted.
+
+Asking your homeserver has a cost:
+
+* It learns which link is in the conversation, and when you displayed the message. In an
+  unencrypted room it can already read the link. In an encrypted room it cannot, and asking would
+  leak a part of the message. So Mandelbrot **never** asks in an encrypted room, nor while it does
+  not know yet whether the room is encrypted. No setting changes this.
+* It opens the link, so the website sees a visit from your homeserver. It does not see your IP
+  address.
+
+Mandelbrot asks for at most three links per message, and never for links that contain a user name
+or a password. Previews are kept in memory until you quit. Turn off **Account Settings → Safety →
+Privacy → Show Link Previews** to never ask; previews attached by senders are still shown. The
+setting is on by default, and applies to this account on this device. When **Media Previews** hides
+media in a room, previews from your homeserver have no image.
 
 ## Local storage
 
