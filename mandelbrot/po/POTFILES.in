@@ -116,6 +116,7 @@ src/search_provider.rs
 src/secret/linux.rs
 src/session/bridges/bridge.rs
 src/session/bridges/mod.rs
+src/session/call/inhibit.rs
 src/session/mod.rs
 src/session/notifications/mod.rs
 src/session/room/imp/bridge_content.rs
