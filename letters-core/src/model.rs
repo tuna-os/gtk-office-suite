@@ -380,10 +380,17 @@ pub struct HfBoxHeight {
 }
 
 impl HfBoxHeight {
-    /// How far above the box's foot its text may start, in points; None
-    /// when its padding leaves no room.
-    pub fn reach_pt(self) -> Option<f64> {
-        Some(self.height_pt - self.pad_top_pt).filter(|r| r.is_finite() && *r > 0.0)
+    /// The least height Writer leaves a frame's text between its paddings
+    /// (its `MINLAY`, 23 twips), however little room they leave.
+    const MIN_TEXT_PT: f64 = 1.15;
+
+    /// How far above the box's foot its text may start, in points, over
+    /// `pad_bottom_pt` of padding: inside its top padding or, where the
+    /// paddings leave no room, the least text height over the bottom one.
+    /// None for a height or padding that is no number.
+    pub fn reach_pt(self, pad_bottom_pt: f64) -> Option<f64> {
+        let reach = self.height_pt - self.pad_top_pt;
+        reach.is_finite().then(|| reach.max(pad_bottom_pt + Self::MIN_TEXT_PT))
     }
 }
 
