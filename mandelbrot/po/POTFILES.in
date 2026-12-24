@@ -220,6 +220,7 @@ src/session_view/room_history/message_row/text/widgets.rs
 src/session_view/room_history/message_row/visual_media.blp
 src/session_view/room_history/message_row/visual_media.rs
 src/session_view/room_history/message_toolbar/attachment_dialog.blp
+src/session_view/room_history/message_toolbar/attachment_dialog.rs
 src/session_view/room_history/message_toolbar/completion/completion_popover.rs
 src/session_view/room_history/message_toolbar/create_poll_dialog.blp
 src/session_view/room_history/message_toolbar/create_poll_dialog.rs
