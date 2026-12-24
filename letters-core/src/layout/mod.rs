@@ -144,9 +144,11 @@ pub struct LineBox {
     /// layout text and left edge relative to the text box.
     #[serde(default)]
     pub objects: Vec<(usize, f64)>,
-    /// The height of the line's text alone, when an inline picture makes
-    /// the line taller than its font: what proportional line spacing
-    /// scales (`text_height`).
+    /// The height of the line's text alone, when an inline picture or a
+    /// list label in a taller face makes the line taller than its font:
+    /// what proportional line spacing scales (`text_height`). For a label
+    /// it is set only on the first line of an item that wraps, at
+    /// multiples over 100%; otherwise Writer scales the whole line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_pt: Option<f64>,
 }
@@ -157,8 +159,10 @@ impl LineBox {
     }
 
     /// The part of the line proportional line spacing scales: its text's
-    /// height, not a picture's. Writer adds half a line of text below a
-    /// chart at 150%, not half the chart.
+    /// height, not a picture's or a taller list label's. Writer adds half
+    /// a line of text below a chart at 150%, not half the chart. It still
+    /// scales the whole of a line its label made taller when that is the
+    /// item's only line, or the multiple is under 100%.
     pub fn text_height(&self) -> f64 {
         self.text_pt.map_or(self.natural_height(), |t| t.min(self.natural_height()))
     }
@@ -1066,7 +1070,15 @@ fn shape_paragraph(p: &Paragraph, avail_w: f64, opts: &LayoutOptions, shaper: &m
     // own ascent: the label's extra height goes below it.
     let mut marker_drop_pt = 0.0;
     if let Some(label) = label_line(p, opts, shaper) {
+        let wraps = lines.len() > 1;
         let first = &mut lines[0];
+        // On an item that wraps, spacing over 100% scales the first line's
+        // text height, not the label's; an inline picture's line already
+        // has its own (`LineBox::text_pt`). A paragraph's only line is
+        // scaled whole, label and all.
+        if wraps && spacing(p) > 1.0 && first.text_pt.is_none() {
+            first.text_pt = Some(first.natural_height());
+        }
         if p.style.text_align_top {
             marker_drop_pt = (label.ascent_pt - first.ascent_pt).max(0.0);
             first.descent_pt = first.descent_pt.max(label.ascent_pt + label.descent_pt - first.ascent_pt);
