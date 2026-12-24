@@ -29,7 +29,10 @@ use tracing::error;
 use crate::{
     gettext_f, ngettext_f,
     prelude::*,
-    session::{BridgeMediaRequest, Event, Room, SessionSettings, UrlPreviewRequest},
+    session::{
+        BridgeMediaRequest, Event, GlobalAccountData, JoinRule, Room, SessionSettings,
+        UrlPreviewRequest,
+    },
     session_view::room_details::disappearing_label,
     spawn, toast,
     utils::{
@@ -92,6 +95,11 @@ mod imp {
         room: BoundObjectWeakRef<Room>,
         /// The settings of the session, to know when link previews are allowed.
         settings: BoundObjectWeakRef<SessionSettings>,
+        /// The join rule of the room, to know when media previews are allowed.
+        join_rule: BoundObjectWeakRef<JoinRule>,
+        /// The account data of the session, to know when media previews are
+        /// allowed.
+        global_account_data: BoundObjectWeakRef<GlobalAccountData>,
         /// The task that waits for link previews from the homeserver.
         url_previews_handle: RefCell<Option<glib::JoinHandle<()>>>,
         /// The ID of the event that is presented.
@@ -141,7 +149,7 @@ mod imp {
             let event_id = event.event_id();
             self.event_id.replace(event_id.clone());
             let room = event.room();
-            self.watch_url_previews_allowed(&room);
+            self.watch_previews_allowed(&room);
 
             // Local echoes have nothing from a bridge.
             let extras = if event_id.is_some() {
@@ -325,9 +333,9 @@ mod imp {
             self.disappearing.set_tooltip_text(Some(&tooltip));
         }
 
-        /// Present the event again when link previews become allowed or
-        /// forbidden.
-        fn watch_url_previews_allowed(&self, room: &Room) {
+        /// Present the event again when link previews or their images become
+        /// allowed or forbidden.
+        fn watch_previews_allowed(&self, room: &Room) {
             if self.room.obj().as_ref() == Some(room) {
                 return;
             }
@@ -341,7 +349,18 @@ mod imp {
             ));
             self.room.set(room, vec![handler]);
 
+            let join_rule = room.join_rule();
+            let handler = join_rule.connect_value_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.refresh();
+                }
+            ));
+            self.join_rule.set(&join_rule, vec![handler]);
+
             self.settings.disconnect_signals();
+            self.global_account_data.disconnect_signals();
             if let Some(session) = room.session() {
                 let settings = session.settings();
                 let handler = settings.connect_url_previews_enabled_notify(clone!(
@@ -352,6 +371,17 @@ mod imp {
                     }
                 ));
                 self.settings.set(&settings, vec![handler]);
+
+                let global_account_data = session.global_account_data();
+                let handler = global_account_data.connect_media_previews_enabled_changed(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.refresh();
+                    }
+                ));
+                self.global_account_data
+                    .set(&global_account_data, vec![handler]);
             }
         }
 

@@ -3,6 +3,7 @@
 
 use std::{
     ffi::CString,
+    iter,
     ops::ControlFlow,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -18,7 +19,9 @@ use matrix_sdk::{
     config::SyncSettings, store::RoomLoadSettings,
 };
 use matrix_sdk_ui::timeline::TimelineEventItemId;
-use ruma::{RoomId, owned_device_id, owned_user_id, room_id};
+use ruma::{
+    RoomId, events::media_preview_config::MediaPreviews, owned_device_id, owned_user_id, room_id,
+};
 use serde_json::{Value as JsonValue, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -59,6 +62,8 @@ struct Homeserver {
     encryption: Encryption,
     /// The URLs that a preview was requested for.
     preview_requests: Arc<Mutex<Vec<String>>>,
+    /// The response to the next incremental sync.
+    update: Arc<Mutex<JsonValue>>,
 }
 
 impl Homeserver {
@@ -66,6 +71,7 @@ impl Homeserver {
         Self {
             encryption,
             preview_requests: Arc::default(),
+            update: Arc::default(),
         }
     }
 
@@ -85,16 +91,25 @@ impl Homeserver {
                 .unwrap()
                 .push(link.clone().into_owned());
 
-            return if link.contains("missing") {
-                (404, json!({ "errcode": "M_NOT_FOUND", "error": "" }))
-            } else {
-                (200, json!({ "og:title": format!("Title of {link}") }))
-            };
+            if link.contains("missing") {
+                return (404, json!({ "errcode": "M_NOT_FOUND", "error": "" }));
+            }
+            let mut preview = json!({ "og:title": format!("Title of {link}") });
+            if link.contains("image") {
+                preview["og:image"] = "mxc://matrix.example/image".into();
+            }
+            return (200, preview);
         }
         if path == "/_matrix/client/versions" {
             return (200, json!({ "versions": ["v1.11"] }));
         }
         if path == "/_matrix/client/v3/sync" {
+            if let Some((_, since)) = url.query_pairs().find(|(key, _)| key == "since") {
+                let mut update = self.update.lock().unwrap().clone();
+                // The SDK ignores a response with a token that it already knows.
+                update["next_batch"] = format!("{since}1").into();
+                return (200, update);
+            }
             return (
                 200,
                 json!({
@@ -114,6 +129,54 @@ impl Homeserver {
         }
 
         (404, json!({ "errcode": "M_NOT_FOUND", "error": "" }))
+    }
+
+    /// Send the given media previews setting to the session.
+    async fn sync_media_previews(&self, session: &Session, media_previews: MediaPreviews) {
+        self.sync(
+            session,
+            json!({
+                "account_data": { "events": [{
+                    "type": "m.media_preview_config",
+                    "content": { "media_previews": media_previews },
+                }]},
+            }),
+        )
+        .await;
+        wait_until("the setting is applied", || {
+            session.global_account_data().media_previews_enabled() == media_previews
+        })
+        .await;
+    }
+
+    /// Send the given join rule of the room to the session.
+    async fn sync_join_rule(&self, session: &Session, join_rule: &str) {
+        self.sync(
+            session,
+            json!({
+                "rooms": { "join": { test_room_id().as_str(): {
+                    "state": { "events": [{
+                        "event_id": format!("$join-rule-{join_rule}"),
+                        "origin_server_ts": 2,
+                        "sender": ALICE,
+                        "type": "m.room.join_rules",
+                        "state_key": "",
+                        "content": { "join_rule": join_rule },
+                    }]},
+                }}},
+            }),
+        )
+        .await;
+    }
+
+    /// Send the given update to the session.
+    async fn sync(&self, session: &Session, update: JsonValue) {
+        *self.update.lock().unwrap() = update;
+        let client = session.client();
+        spawn_tokio!(async move { client.sync_once(SyncSettings::default()).await })
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     /// The state of the room.
@@ -190,6 +253,10 @@ fn messages() -> Vec<JsonValue> {
         (
             "$missing",
             json!({ "msgtype": "m.text", "body": "https://example.org/missing" }),
+        ),
+        (
+            "$image",
+            json!({ "msgtype": "m.text", "body": "https://example.org/image" }),
         ),
         ("$plain", json!({ "msgtype": "m.text", "body": "Hello" })),
         (
@@ -366,6 +433,28 @@ fn cards(widget: &impl IsA<gtk::Widget>) -> Vec<gtk::Widget> {
     found
 }
 
+/// Whether the given widget contains the image of a preview, loaded or not.
+fn has_image(widget: &gtk::Widget) -> bool {
+    widget.has_css_class("link-preview-image")
+        || iter::successors(widget.first_child(), WidgetExt::next_sibling)
+            .any(|child| has_image(&child))
+}
+
+/// Wait until the only card below the given widget has an image or not, and
+/// check that it has its text in both cases.
+async fn wait_for_image(extras: &MessageBridgeExtras, expected: bool) {
+    wait_until(&format!("the card has an image: {expected}"), || {
+        cards(extras)
+            .first()
+            .is_some_and(|card| has_image(card) == expected)
+    })
+    .await;
+
+    let cards = cards(extras);
+    assert_eq!(cards.len(), 1);
+    assert_accessible_card(&cards[0], "Open Title of https://example.org/image");
+}
+
 /// Check the card as assistive technologies see it.
 fn assert_accessible_card(card: &gtk::Widget, name: &str) {
     assert!(gtk::test_accessible_has_role(
@@ -471,4 +560,45 @@ async fn setting_turns_previews_off() {
 
     settings.set_url_previews_enabled_for_tests(false);
     assert_eq!(cards(&extras).len(), 0);
+}
+
+#[gtk::test]
+async fn media_previews_setting_applies_to_shown_images() {
+    let homeserver = Homeserver::new(Encryption::Off);
+    let (session, room) = load_room(homeserver.clone()).await;
+
+    let extras = present(&room, "$image");
+    wait_for_image(&extras, true).await;
+
+    homeserver
+        .sync_media_previews(&session, MediaPreviews::Off)
+        .await;
+    wait_for_image(&extras, false).await;
+
+    homeserver
+        .sync_media_previews(&session, MediaPreviews::On)
+        .await;
+    wait_for_image(&extras, true).await;
+
+    assert_eq!(homeserver.preview_requests().len(), 1);
+}
+
+#[gtk::test]
+async fn join_rule_applies_to_shown_images() {
+    let homeserver = Homeserver::new(Encryption::Off);
+    let (session, room) = load_room(homeserver.clone()).await;
+    homeserver
+        .sync_media_previews(&session, MediaPreviews::Private)
+        .await;
+
+    let extras = present(&room, "$image");
+    wait_for_image(&extras, true).await;
+
+    homeserver.sync_join_rule(&session, "public").await;
+    wait_for_image(&extras, false).await;
+
+    homeserver.sync_join_rule(&session, "invite").await;
+    wait_for_image(&extras, true).await;
+
+    assert_eq!(homeserver.preview_requests().len(), 1);
 }

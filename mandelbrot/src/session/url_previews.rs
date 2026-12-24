@@ -114,12 +114,23 @@ async fn request_preview(
     match handle.await.expect("task was not aborted") {
         Ok(data) => parse_preview(url, data?.get()),
         Err(error) => {
-            // Do not log the URL, it is part of a message.
-            debug!("Could not get link preview: {error}");
+            debug!("Could not get link preview: {}", describe_error(&error));
             failed_at.set(Some(Instant::now()));
             None
         }
     }
+}
+
+/// Describe the given error of a preview request for the logs.
+///
+/// The error itself must not be logged: it can contain the URL of the request
+/// or a message of the homeserver, and both can contain the link, which is part
+/// of a message.
+fn describe_error(error: &matrix_sdk::Error) -> String {
+    error.as_client_api_error().map_or_else(
+        || "no valid response".to_owned(),
+        |error| format!("HTTP status {}", error.status_code),
+    )
 }
 
 /// Read the response of the homeserver for the given URL.
@@ -265,9 +276,23 @@ fn add_url(url: &str, urls: &mut Vec<String>) {
 
 #[cfg(test)]
 mod tests {
-    use ruma::events::room::message::RoomMessageEventContent;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+    };
+
+    use matrix_sdk::{
+        SessionMeta, SessionTokens, authentication::matrix::MatrixSession, config::RequestConfig,
+        store::RoomLoadSettings,
+    };
+    use ruma::{
+        api::MatrixVersion, events::room::message::RoomMessageEventContent, owned_device_id,
+        owned_user_id,
+    };
 
     use super::*;
+    use crate::RUNTIME;
 
     fn text_urls(body: &str) -> Vec<String> {
         message_urls(&RoomMessageEventContent::text_plain(body).msgtype)
@@ -346,5 +371,76 @@ mod tests {
         // Nothing to show.
         assert!(parse_preview(url.clone(), "{}").is_none());
         assert!(parse_preview(url, "null").is_none());
+    }
+
+    /// The error for a preview of the given link, when the homeserver sends the
+    /// given response and closes the connection.
+    fn preview_error(link: &str, response: String) -> matrix_sdk::Error {
+        // The app does this at startup.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let homeserver = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+
+        RUNTIME.block_on(async {
+            let client = Client::builder()
+                .homeserver_url(homeserver)
+                .server_versions([MatrixVersion::V1_11])
+                .request_config(RequestConfig::new().disable_retry())
+                .build()
+                .await
+                .unwrap();
+            let session = MatrixSession {
+                meta: SessionMeta {
+                    user_id: owned_user_id!("@user:matrix.example"),
+                    device_id: owned_device_id!("DEVICE"),
+                },
+                tokens: SessionTokens {
+                    access_token: "token".to_owned(),
+                    refresh_token: None,
+                },
+            };
+            client
+                .matrix_auth()
+                .restore_session(session, RoomLoadSettings::default())
+                .await
+                .unwrap();
+
+            client
+                .media()
+                .get_media_preview(link, None)
+                .await
+                .unwrap_err()
+        })
+    }
+
+    #[test]
+    fn logged_error_has_no_link() {
+        let link = "https://secret.example/";
+
+        // The URL of the request contains the link.
+        let error = preview_error(link, String::new());
+        assert!(error.to_string().contains("secret.example"), "{error}");
+        assert_eq!(describe_error(&error), "no valid response");
+
+        // The homeserver repeats the link.
+        let body = format!(r#"{{ "errcode": "M_UNKNOWN", "error": "Cannot open {link}" }}"#);
+        let error = preview_error(
+            link,
+            format!(
+                "HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(error.to_string().contains("secret.example"), "{error}");
+        assert_eq!(describe_error(&error), "HTTP status 502 Bad Gateway");
     }
 }
