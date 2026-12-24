@@ -1,6 +1,6 @@
 # Letters: the document model, field by field
 
-Every field of the Letters document model (`letters-core/src/model.rs`): where the editor keeps it while a document is open, and the test that carries it across the format boundary through LibreOffice Writer for each file format (#1205).
+Every field of the Letters document model (`letters-core/src/model.rs`, and `DocSection` in `letters-core/src/sections.rs`): where the editor keeps it while a document is open, and the test that carries it across the format boundary through LibreOffice Writer for each file format (#1205).
 
 A self round trip doesn't count, because our writer and reader share every convention. So each cited test either converts between formats in Writer (odt → docx or docx → odt), or has Writer rewrite the file in a directory of its own (a file it can't convert onto itself). Each cell names the test, or says `n/a` with the reason; a gap names its issue.
 
@@ -72,6 +72,13 @@ Building this map found five fields that didn't cross, all fixed with it:
 | `Document.table_valign` | none: the model only; the page view sets those cells content lower in the row | `letters-core/tests/soffice_oracle.rs::table_cell_edges_and_valign_survive_writer_both_ways` | `letters-core/tests/soffice_oracle.rs::table_cell_edges_and_valign_survive_writer_both_ways` |
 | `Document.sections` | none: the model only; the page view lays each section out on its own pages, Page Setup edits the caret's | `letters-core/tests/soffice_oracle.rs::multi_section_geometry_survives_writer_both_ways` | `letters-core/tests/soffice_oracle.rs::multi_section_geometry_survives_writer_both_ways` |
 | `Document.next_section_id` | none: the model only; Insert Section Break numbers a new section from it | `letters-core/tests/soffice_oracle.rs::multi_section_geometry_survives_writer_both_ways` (re-derived: a file's sections are numbered from 0) | `letters-core/tests/soffice_oracle.rs::multi_section_geometry_survives_writer_both_ways` (re-derived: a file's sections are numbered from 0) |
+| `DocSection.id` | none: the model only | `letters-core/tests/soffice_oracle.rs::multi_section_geometry_survives_writer_both_ways` (re-derived: a file's sections are numbered from 0) | `letters-core/tests/soffice_oracle.rs::multi_section_geometry_survives_writer_both_ways` (re-derived: a file's sections are numbered from 0) |
+| `DocSection.range` | none: the model only; Insert Section Break sets it | `letters-core/tests/soffice_oracle.rs::multi_section_geometry_survives_writer_both_ways` | `letters-core/tests/soffice_oracle.rs::multi_section_geometry_survives_writer_both_ways` |
+| `DocSection.geometry` | Page Setup, for the caret's section | `letters-core/tests/soffice_oracle.rs::multi_section_geometry_survives_writer_both_ways` | `letters-core/tests/soffice_oracle.rs::multi_section_geometry_survives_writer_both_ways` |
+| `DocSection.header` | none: the model only | `letters-core/tests/soffice_oracle.rs::a_sections_own_floating_labels_survive_writer` | `letters-core/tests/soffice_oracle.rs::a_sections_own_floating_labels_survive_writer` |
+| `DocSection.footer` | none: the model only | `letters-core/tests/soffice_oracle.rs::a_sections_own_floating_labels_survive_writer` | `letters-core/tests/soffice_oracle.rs::a_sections_own_floating_labels_survive_writer` |
+| `DocSection.header_lines` | none: the model only; the page view draws the section's header by it | n/a: the .docx path keeps a later section's text, not its lines (#3363) | `letters-core/tests/soffice_oracle.rs::a_sections_own_floating_labels_survive_writer` |
+| `DocSection.footer_lines` | none: the model only; the page view draws the section's footer by it | n/a: the .docx path keeps a later section's text, not its lines (#3363) | `letters-core/tests/soffice_oracle.rs::a_sections_own_floating_labels_survive_writer` |
 | `Paragraph.style` | the paragraph tags below | n/a: a container; its fields have their own rows | n/a: a container; its fields have their own rows |
 | `Paragraph.runs` | the paragraph's text and run tags | n/a: a container; its fields have their own rows | n/a: a container; its fields have their own rows |
 | `Run.text` | buffer text | `letters-core/tests/soffice_oracle.rs::oracle_reads_plain_paragraphs` | `letters-core/tests/soffice_oracle.rs::odt_oracle_reads_plain_paragraphs` |

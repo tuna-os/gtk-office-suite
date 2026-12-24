@@ -229,7 +229,7 @@ mod tests {
             let para = |t: &str| Paragraph { style: Default::default(), runs: vec![Run::plain(t)] };
             let frag = Fragment::Text(vec![para("one"), para("two")]);
             let page = letters_core::model::PageGeometry { width_pt: 612.0, height_pt: 792.0, ..Default::default() };
-            let breaks = [letters_core::sections::CarriedBreak { at: 1, geometry: page, header: None, footer: None }];
+            let breaks = [letters_core::sections::CarriedBreak { at: 1, geometry: page, header: None, footer: None, header_lines: Vec::new(), footer_lines: Vec::new() }];
             buf.place_cursor(&buf.start_iter());
 
             insert_fragment_with_breaks(&buf, &frag, &breaks, letters_core::model::PageGeometry::default());
