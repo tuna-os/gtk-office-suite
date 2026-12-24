@@ -11,8 +11,46 @@ To maintain rapid developer feedback without compromising test coverage or data 
 | Lane | Trigger | Scope & Targets | Target Budget | Release Blocking? |
 |---|---|---|---|---|
 | **Fast Lane** (`ci.yml`) | Every `push` & `pull_request` | `cargo check`, `cargo clippy`, `cargo nextest` (unit/property/headless controller tests), `interop/validate_corpus.py`, doc tests, Flatpak container build | **< 3 minutes** (warm cache) | **Yes** |
-| **GUI Lane** (`gui-tests.yml`) | PRs to `main`, `push` to `main`, scheduled daily | AT-SPI smoke tests filtered by affected app paths (`letters`, `tables`, `decks`), buffer-bridge roundtrip tests under `Xvfb`, visual golden matrix comparisons | **< 8 minutes** | **Yes** |
+| **GUI Lane** (`gui-tests.yml`) | PRs to `main`, `push` to `main`, scheduled daily | AT-SPI smoke tests (a pull request runs those of the apps its paths can affect; a push to `main` and the schedule run `letters`, `tables` and `decks`), buffer-bridge roundtrip tests under `Xvfb`, visual golden matrix comparisons | **< 8 minutes** | **Yes** |
 | **Nightly / Release Lane** (`nightly.yml`) | Scheduled daily, `workflow_dispatch` | Full LibreOffice interop oracle & parity corpus, bounded importer fuzzing (`cargo fuzz`), `cargo llvm-cov` code coverage, Flatpak installation and launch verification | **< 25 minutes** | **Yes** (conformance/loss-budget regressions) |
+
+### What runs when
+
+| Event | What runs | A newer one cancels it? |
+|---|---|---|
+| Pull request | The subset the change can reach: `scripts/ci_scope.py` (workspace tests, journeys, Flatpaks), `tests/gui/select_journeys.sh` (which apps' journeys) and `tools/render-lab/real_scope.py` (which apps render). A draft skips the Flatpak builds and journeys without the `full-ci` label, and the render labs without `render-ci`. | Yes |
+| Push to `main` | `ci.yml`, `gui-tests.yml`, `appearance.yml` and `render-parity.yml`, for every app, and the path-filtered lanes (`mandelbrot.yml`, `lifafa.yml`, `collab-*.yml`) when their paths change. | Yes for the first four; the path-filtered lanes finish |
+| Nightly schedule | The same journeys, appearance and render-parity lanes for every app, plus lanes a push to `main` does not start: `render-real.yml`, `nightly.yml` (LibreOffice oracle, fuzzing, coverage), `visual-matrix.yml` and `release-gate.yml`. | Not by a push |
+
+Cancelling a superseded push to `main` loses no coverage. A push runs every
+app rather than only the apps in its own diff, so the newest push covers what
+the cancelled one would have. The event name is part of the concurrency group,
+so a push cannot cancel the nightly, which finishes even on a day when every
+push is superseded. The cost is precision: when the newest run is red, the
+cause can be in any push since the last completed run.
+
+No gate was dropped or quarantined for this (#3135).
+`conformance/required-checks.json` lists the required checks. Quarantining a
+lane, or taking coverage out of one, needs an explicit decision recorded there
+with its reason.
+
+### Measuring a change to CI
+
+`ci-metrics.yml` (manual, read-only) reports job-minutes per day, jobs per run,
+failure rate, wall time, peak concurrency and the critical path per
+pull-request SHA. Run it twice: for the 7 full days before the merge, and for
+the 7 full days after it. Leave out the day of the merge.
+
+```bash
+gh workflow run ci-metrics.yml -f since=YYYY-MM-DD -f until=YYYY-MM-DD
+```
+
+Both days are included and are UTC. The report is in the run's summary. Job
+numbers are scaled from a sample, and the report prints its size.
+Pipelines-as-Code checks are not Actions runs and are not in it.
+
+The next candidate is skipping a scheduled run whose commit already has a full
+green run. It is not built; decide it on those numbers.
 
 ---
 
