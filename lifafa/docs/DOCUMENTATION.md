@@ -1176,6 +1176,7 @@ Making an event:
 Click an event for its details: when, how it repeats, where, the alerts,
 the people invited and where each stands, the notes, and **Join Meeting**
 when it links to Zoom, Google Meet, Teams, Webex, Jitsi or a similar
+service, or to a Matrix room. When an event links to both, it joins the
 service. A meeting someone else organized has **Accept**, **Maybe** and
 **Decline**, which mail the organizer the answer from your account and
 keep it in your copy. Double-click, or **Edit**, for the editor.
