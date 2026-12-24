@@ -70,7 +70,7 @@ pub(crate) fn verify_detached(gpg: &Gpg, data: &[u8], signature: &[u8]) -> Optio
 /// the verdict, the signed text, and whether the key was a found one.
 pub(crate) fn verify_cleartext(gpg: &Gpg, text: &[u8]) -> Option<(Outcome, Vec<u8>, bool)> {
     let block = cleartext_block(text)?;
-    let sig_start = find(block, b"-----BEGIN PGP SIGNATURE-----")?;
+    let sig_start = find_line(block, b"-----BEGIN PGP SIGNATURE-----")?;
     if !signature_needs_sequoia(&block[sig_start..]) {
         return None;
     }
@@ -101,14 +101,18 @@ fn read_with(gpg: &Gpg, message: &[u8]) -> Option<(Outcome, Vec<u8>, bool)> {
 /// The clear-signed block in a text body, from its first line to the end
 /// of the signature.
 fn cleartext_block(text: &[u8]) -> Option<&[u8]> {
-    let begin = find(text, b"-----BEGIN PGP SIGNED MESSAGE-----")?;
+    let begin = find_line(text, b"-----BEGIN PGP SIGNED MESSAGE-----")?;
     let end_marker = b"-----END PGP SIGNATURE-----";
-    let end = begin + find(&text[begin..], end_marker)? + end_marker.len();
+    let end = begin + find_line(&text[begin..], end_marker)? + end_marker.len();
     Some(&text[begin..end])
 }
 
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
+/// Where `marker` first starts a line: one inside the signed text is
+/// dash-escaped there, and one quoted in prose is not armor.
+fn find_line(hay: &[u8], marker: &[u8]) -> Option<usize> {
+    hay.windows(marker.len())
+        .enumerate()
+        .position(|(i, w)| w == marker && (i == 0 || hay[i - 1] == b'\n'))
 }
 
 /// Hands the verifier the keys from both stores and keeps its verdict.

@@ -92,53 +92,23 @@ pub(crate) struct KeyInfo {
     /// The user ids the keyring vouches for (full or ultimate validity).
     /// Validity is per user id: a key the user signed for one address can
     /// carry another, added later, that nobody checked.
-    vouched_uids: Vec<String>,
+    pub(super) vouched_uids: Vec<String>,
     /// The user ids nobody has vouched for yet and a local signature would
     /// cover: not the expired ones, and not those marked as never to be trusted.
-    unchecked_uids: Vec<String>,
+    pub(super) unchecked_uids: Vec<String>,
     /// Whether the secret half is in the keyring (one of the user's own).
     pub(super) secret: bool,
     /// Whether the key (some subkey) can encrypt.
     pub(crate) can_encrypt: bool,
     /// Whether the key can sign.
     pub(crate) can_sign: bool,
-    created: i64,
+    pub(super) created: i64,
     pub(crate) expires: Option<i64>,
     pub(crate) validity: KeyValidity,
     pub(super) disabled: bool,
 }
 
 impl KeyInfo {
-    /// A key from the certificate store for keys gpg cannot hold (#759),
-    /// which is never one of the user's own.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn from_store(
-        fingerprint: String,
-        key_id: String,
-        uids: Vec<String>,
-        vouched_uids: Vec<String>,
-        unchecked_uids: Vec<String>,
-        (can_encrypt, can_sign): (bool, bool),
-        created: i64,
-        expires: Option<i64>,
-        validity: KeyValidity,
-    ) -> KeyInfo {
-        KeyInfo {
-            fingerprint,
-            key_id,
-            uids,
-            vouched_uids,
-            unchecked_uids,
-            secret: false,
-            can_encrypt,
-            can_sign,
-            created,
-            expires,
-            validity,
-            disabled: false,
-        }
-    }
-
     pub(crate) fn primary_uid(&self) -> &str {
         self.uids.first().map(String::as_str).unwrap_or("")
     }

@@ -554,3 +554,45 @@ fn a_found_v6_key_keeps_only_its_address() {
     assert!(vc.keys().subkeys().count() > 0);
     assert!(vc.keys().subkeys().all(|k| k.for_transport_encryption()));
 }
+
+/// Armor marker lines inside the signed text are dash-escaped, and quoted
+/// ones above the block are prose: only a marker that starts its line ends
+/// or begins the block.
+#[test]
+fn marker_lines_in_a_v6_clear_signed_body_do_not_cut_it_short() {
+    let root = Root::new("markers");
+    let me = root.keyring("me");
+    let six = v6_cert(&[SIX]);
+    import_keys(&me, &public(&six)).unwrap();
+    let begin = "-----BEGIN PGP SIGNATURE-----";
+    let end = "-----END PGP SIGNATURE-----";
+    let signed = "-----BEGIN PGP SIGNED MESSAGE-----";
+    for (preamble, body) in [
+        (String::new(), format!("before\n{end}\nafter\n")),
+        (String::new(), format!("before\n{begin}\nafter\n")),
+        (
+            String::new(),
+            format!("before\n{begin}\n\nx\n{end}\nafter\n"),
+        ),
+        (String::new(), format!("before\n> {end}\nafter\n")),
+        (format!("> {signed}\n\n"), "before\nafter\n".to_string()),
+        (
+            format!("See {signed} below.\n"),
+            "before\nafter\n".to_string(),
+        ),
+    ] {
+        let block = clear_signed(&six, body.as_bytes());
+        let mail = format!(
+            "From: {SIX}\r\nSubject: x\r\nContent-Type: text/plain\r\n\r\n{preamble}{}",
+            String::from_utf8_lossy(&block)
+        );
+        let u = unwrap_message(mail.as_bytes(), &me).expect("signed");
+        assert!(
+            matches!(u.status.signature, PgpSignature::Good { .. }),
+            "{preamble:?} {body:?}: {:?}",
+            u.status
+        );
+        let inner = String::from_utf8_lossy(u.inner.as_deref().unwrap()).replace("\r\n", "\n");
+        assert!(inner.contains(body.trim_end()), "{body:?}: {inner:?}");
+    }
+}

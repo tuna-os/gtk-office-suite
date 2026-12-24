@@ -316,15 +316,19 @@ fn key_info(cert: &Cert, checked: &Checked) -> KeyInfo {
         // say): listed, so it can be removed, and never used.
         Err(_) => (KeyValidity::Revoked, None, false, false),
     };
-    KeyInfo::from_store(
-        hex(&cert.fingerprint()),
-        cert.keyid().to_hex().to_ascii_uppercase(),
+    // Never one of the user's own: the store holds public halves only.
+    KeyInfo {
+        fingerprint: hex(&cert.fingerprint()),
+        key_id: cert.keyid().to_hex().to_ascii_uppercase(),
         uids,
-        vouched,
-        unchecked,
-        (can_encrypt, can_sign),
+        vouched_uids: vouched,
+        unchecked_uids: unchecked,
+        secret: false,
+        can_encrypt,
+        can_sign,
         created,
         expires,
         validity,
-    )
+        disabled: false,
+    }
 }
