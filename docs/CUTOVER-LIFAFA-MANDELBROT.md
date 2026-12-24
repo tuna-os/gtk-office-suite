@@ -100,7 +100,9 @@ The questions those answer:
   `mandelbrot/org.tunaos.mandelbrot.json`, image path
   `ghcr.io/tuna-os/mandelbrot`), on its own `mandelbrot-v*` tags, with the
   GitHub Release notes it made in tuna-os/mandelbrot
-  (`build-aux/release-notes.py`, image digests).
+  (`build-aux/release-notes.py`, image digests). Since #2294 the GHCR push is
+  off (`publish: false`) and a release is its GitHub Release downloads, without
+  image digests, so it no longer waits on step 3's GHCR grant.
 - [ ] Lifafa: a publish job that runs `fork/rebrand.sh`, builds the manifest,
   and publishes to the channel decided in step 0 (both, during the
   transition). `.github/workflows/lifafa-flatpak.yml` builds both
@@ -160,6 +162,9 @@ The questions those answer:
   attempt 2), so grant `letters`, `tables`, `decks` and `mandelbrot`.
   `ghcr.io/tuna-os/lifafa` does not exist yet; the first push from here
   creates it with this repository's access.
+  Mandelbrot's release no longer waits on this grant (#2294): it ships as
+  GitHub Release downloads, and the grant is only needed to push its images
+  again.
 - [x] The two SDK submodules stay where they are; check that this
   repository's checkouts can fetch them (they are public today). The import
   had left out their gitlinks, so no checkout had them; #2254 pins them at

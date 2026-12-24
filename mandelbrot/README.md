@@ -49,8 +49,21 @@ Never post account credentials or API keys in issues or pull requests.
 ## Installation
 
 Mandelbrot is not on [FlatPark](https://flatpark.org) yet; its listing there is planned. TunaOS
-no longer uses its old `tuna-os` Flatpak remote (`tunaos.org/flatpak`), so this README no longer
-points at it. Until the FlatPark listing lands, build the Flatpak from source:
+no longer uses its old `tuna-os` Flatpak remote (`tunaos.org/flatpak`). Until the FlatPark
+listing lands, download the `.flatpak` file for your architecture from the newest `mandelbrot-v*`
+release on the [Releases page](https://github.com/tuna-os/gtk-office-suite/releases) and install
+it:
+
+```sh
+flatpak install --user ./org.tunaos.mandelbrot-$(uname -m).flatpak
+```
+
+An install from the file does not update itself, so check that page for newer releases.
+
+**Builds from the old `tuna-os` remote (14.1.1) are out of date and lack security fixes. Replace
+them:** see [below](#installation-troubleshooting).
+
+Alternatively, build the Flatpak from source:
 
 ```sh
 git clone https://github.com/tuna-os/gtk-office-suite && cd gtk-office-suite/mandelbrot
@@ -68,9 +81,10 @@ Builds work on **x86_64** and **aarch64** (64-bit ARM).
 
 ### Installation troubleshooting
 
-**Installed earlier from the `tuna-os` remote?** That install keeps its remote while the remote
-is still served. To move off it, uninstall (`flatpak uninstall --user org.tunaos.mandelbrot`;
-your data in `~/.var/app/org.tunaos.mandelbrot` stays), then install as above.
+**Installed earlier from the `tuna-os` remote?** That build is out of date, lacks security fixes,
+and `flatpak update` does not bring the new release. Uninstall it
+(`flatpak uninstall org.tunaos.mandelbrot`; your data in `~/.var/app/org.tunaos.mandelbrot`
+stays), then install as above.
 
 **The `org.gnome.Platform` runtime is not found.** Add Flathub to the same installation, then
 install again:
