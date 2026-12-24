@@ -162,6 +162,9 @@ fn run_style_props(st: &RunStyle, size_hp: Option<u16>) -> String {
     if let Some(pct) = st.text_scale_pct {
         props.push_str(&format!(" style:text-scale=\"{pct}%\""));
     }
+    if let Some(tw) = st.letter_spacing_tw {
+        props.push_str(&format!(" fo:letter-spacing=\"{}pt\"", f64::from(tw) / 20.0));
+    }
     if st.underline {
         props.push_str(" style:text-underline-style=\"solid\"");
     }
@@ -1571,6 +1574,10 @@ struct AutoStyles {
     /// width; resolved up the chain as `kerning` is, by `para_scale` and
     /// `text_scale`.
     scale: std::collections::HashMap<String, u16>,
+    /// Style → its own `fo:letter-spacing`, in twips, 0 for "normal";
+    /// resolved up the chain as `scale` is, by `para_letter_spacing` and
+    /// `text_letter_spacing`.
+    letter_spacing: std::collections::HashMap<String, i32>,
     /// A paragraph style's own `fo:text-align`, where it sets one:
     /// resolved up the chain by `para_align`, so a paragraph takes its
     /// named style's alignment where its own style says none.
@@ -1694,7 +1701,7 @@ const DEFAULT_PARA: &str = "\u{0}default-paragraph";
 
 #[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
 fn parse_auto_styles(xml: &str) -> AutoStyles {
-    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_parented: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), align: Default::default(), scale: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
+    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_parented: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), align: Default::default(), scale: Default::default(), letter_spacing: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
     let mut reader = Reader::from_str(xml);
     let mut cur_name: Option<String> = None;
     let mut cur_family = String::new();
@@ -1832,6 +1839,9 @@ fn parse_auto_styles(xml: &str) -> AutoStyles {
                                 if pct.is_finite() && pct > 0.0 {
                                     out.scale.insert(name.clone(), pct.round().clamp(1.0, 1000.0) as u16);
                                 }
+                            }
+                            if let Some(tw) = attr_val(&e, "fo:letter-spacing").and_then(|v| parse_letter_spacing(&v)) {
+                                out.letter_spacing.insert(name.clone(), tw);
                             }
                             let mut st = RunStyle::default();
                             match attr_val(&e, "fo:font-weight").as_deref() {
@@ -2095,6 +2105,15 @@ fn parse_length_pt(v: &str) -> Option<f64> {
     })
 }
 
+/// An `fo:letter-spacing` value in whole twips: a length, negative where
+/// it condenses, or "normal", which is none.
+fn parse_letter_spacing(v: &str) -> Option<i32> {
+    match v.trim() {
+        "normal" | "0" => Some(0),
+        v => parse_length_pt(v).filter(|pt| pt.is_finite()).map(|pt| (pt * 20.0).round() as i32),
+    }
+}
+
 /// One `fo:border-*` value ("0.75pt solid #000000") as a modelled
 /// border, if its look is one the model keeps. `none` (and anything
 /// else unmodelled: groove, ridge, inset, wave) reads as no border
@@ -2206,7 +2225,7 @@ fn blank(text: &Option<String>) -> bool {
 /// it is based on (`named`: styles.xml's, its automatic ones among them).
 fn hf_line(style: Option<&str>, named: &AutoStyles) -> crate::model::HfLine {
     let Some(name) = style else { return Default::default() };
-    let mut line = crate::model::HfLine { look: RunStyle { kerned: para_kerned(name, named, named), ..para_text_style(name, named, named) }, ..Default::default() };
+    let mut line = crate::model::HfLine { look: RunStyle { kerned: para_kerned(name, named, named), letter_spacing_tw: para_letter_spacing(name, named, named), ..para_text_style(name, named, named) }, ..Default::default() };
     let (mut aligned, mut tabbed) = (false, false);
     let mut cur = Some(name.to_string());
     for _ in 0..8 {
@@ -2333,6 +2352,9 @@ fn hf_box_place(style: Option<&str>, y: Option<&str>, named: &AutoStyles, aligne
 fn hf_span_look(look: &mut RunStyle, name: &str, named: &AutoStyles) {
     if let Some(face) = named.text_font_name.get(name) {
         look.font_family = Some(face.clone());
+    }
+    if let Some(tw) = text_letter_spacing(name, named, named) {
+        look.letter_spacing_tw = Some(tw).filter(|&tw| tw != 0);
     }
     let Some(span) = named.text.get(name) else { return };
     look.bold |= span.bold;
@@ -3673,6 +3695,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                     let text_base = RunStyle {
                         kerned: para_kerned(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named),
                         text_scale_pct: para_scale(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named),
+                        letter_spacing_tw: para_letter_spacing(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named),
                         ..text_base
                     };
                     let shift = para_shift(name.as_deref(), &auto, &named);
@@ -3690,6 +3713,10 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                     st.text_scale_pct = match name.as_deref().and_then(|n| text_scale(n, &auto, &named)) {
                         Some(pct) => (pct != 100).then_some(pct),
                         None => span_stack.last().and_then(|o| o.text_scale_pct),
+                    };
+                    st.letter_spacing_tw = match name.as_deref().and_then(|n| text_letter_spacing(n, &auto, &named)) {
+                        Some(tw) => (tw != 0).then_some(tw),
+                        None => span_stack.last().and_then(|o| o.letter_spacing_tw),
                     };
                     if let Some(Some(link)) = link_colors.last() {
                         let direct = name.as_deref().is_some_and(|n| auto.text.get(n).is_some_and(|t| t.color.is_some()));
@@ -6375,6 +6402,63 @@ mod tests {
         let back = round_trip(&d);
         let scales_back: Vec<Option<u16>> = back.paragraphs[1].runs.iter().map(|r| r.style.text_scale_pct).collect();
         assert_eq!(scales_back, [Some(105), None, Some(105), Some(80)], "written back");
+    }
+
+    /// The police pension questions' headings are an automatic style on
+    /// `Style2`, whose parent `Title` condenses its letters (#1616).
+    #[test]
+    fn letter_spacing_follows_the_style_chain() {
+        let styles = "<office:document-styles><office:styles>\
+             <style:style style:name=\"Normal\" style:family=\"paragraph\"/>\
+             <style:style style:name=\"Title\" style:family=\"paragraph\" style:parent-style-name=\"Normal\"><style:text-properties fo:letter-spacing=\"-0.0069in\"/></style:style>\
+             <style:style style:name=\"Style2\" style:family=\"paragraph\" style:parent-style-name=\"Title\"><style:text-properties fo:font-weight=\"bold\"/></style:style>\
+             <style:style style:name=\"WideChar\" style:family=\"text\"><style:text-properties fo:letter-spacing=\"0.0104in\"/></style:style>\
+             </office:styles><office:master-styles><style:master-page style:name=\"Standard\"><style:header>\
+             <text:p text:style-name=\"Style2\">Head</text:p></style:header></style:master-page></office:master-styles></office:document-styles>";
+        let content = "<office:document-content><office:automatic-styles>\
+             <style:style style:name=\"P50\" style:family=\"paragraph\" style:parent-style-name=\"Style2\"/>\
+             <style:style style:name=\"P51\" style:family=\"paragraph\" style:parent-style-name=\"Style2\"><style:text-properties fo:letter-spacing=\"1pt\"/></style:style>\
+             <style:style style:name=\"P52\" style:family=\"paragraph\" style:parent-style-name=\"Style2\"><style:text-properties fo:letter-spacing=\"normal\"/></style:style>\
+             <style:style style:name=\"P53\" style:family=\"paragraph\" style:parent-style-name=\"Style2\"><style:text-properties fo:letter-spacing=\"0in\"/></style:style>\
+             <style:style style:name=\"P54\" style:family=\"paragraph\" style:parent-style-name=\"Style2\"><style:text-properties fo:letter-spacing=\"tight\"/></style:style>\
+             <style:style style:name=\"T1\" style:family=\"text\"><style:text-properties fo:letter-spacing=\"0.1cm\"/></style:style>\
+             <style:style style:name=\"T2\" style:family=\"text\"><style:text-properties fo:letter-spacing=\"normal\"/></style:style>\
+             <style:style style:name=\"T3\" style:family=\"text\"><style:text-properties fo:font-style=\"italic\"/></style:style>\
+             <style:style style:name=\"T4\" style:family=\"text\" style:parent-style-name=\"WideChar\"/>\
+             </office:automatic-styles><office:body><office:text>\
+             <text:p text:style-name=\"Normal\">plain</text:p>\
+             <text:p text:style-name=\"Title\">named</text:p>\
+             <text:p text:style-name=\"P50\">inherited<text:span text:style-name=\"T1\">own</text:span><text:span text:style-name=\"T2\">normal</text:span><text:span text:style-name=\"T3\">italic</text:span><text:span text:style-name=\"T4\">parent</text:span></text:p>\
+             <text:p text:style-name=\"P51\">nearer</text:p>\
+             <text:p text:style-name=\"P52\">normal</text:p>\
+             <text:p text:style-name=\"P53\">zero</text:p>\
+             <text:p text:style-name=\"P54\">unparsed</text:p>\
+             </office:text></office:body></office:document-content>";
+        let d = read_package(content, styles);
+        let got: Vec<Vec<(&str, Option<i32>)>> = d.paragraphs.iter().map(|p| p.runs.iter().map(|r| (r.text.as_str(), r.style.letter_spacing_tw)).collect()).collect();
+        assert_eq!(
+            got,
+            [
+                vec![("plain", None)],
+                vec![("named", Some(-10))],
+                vec![("inherited", Some(-10)), ("own", Some(57)), ("normal", None), ("italic", Some(-10)), ("parent", Some(15))],
+                vec![("nearer", Some(20))],
+                vec![("normal", None)],
+                vec![("zero", None)],
+                vec![("unparsed", Some(-10))],
+            ]
+        );
+        assert_eq!(d.header_lines[0].look.letter_spacing_tw, Some(-10), "a header's line too");
+    }
+
+    #[test]
+    fn letter_spacing_is_written_back() {
+        // Runs that differ in nothing else keep a style each.
+        let spacings = [Some(-10), None, Some(3), Some(20)];
+        let runs = spacings.iter().map(|&tw| Run { text: "word".into(), style: RunStyle { letter_spacing_tw: tw, ..Default::default() } }).collect();
+        let d = Document { paragraphs: vec![Paragraph { style: ParaStyle::default(), runs }], ..Document::new() };
+        let back: Vec<Option<i32>> = round_trip(&d).paragraphs[0].runs.iter().map(|r| r.style.letter_spacing_tw).collect();
+        assert_eq!(back, spacings);
     }
 
     #[test]
