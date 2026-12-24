@@ -18,9 +18,12 @@ on:
     - cron: '45 5 * * *'
   workflow_dispatch:
 
+# A newer push to main supersedes the older one: every push runs the whole
+# journey (#3135). The group carries the event, so a push never cancels the
+# schedule or a dispatch.
 concurrency:
-  group: appearance-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: appearance-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -121,10 +124,15 @@ jobs:
         working-directory: lifafa
         run: cargo build --locked --bin hylki
 
+      # The release profile asks for full debug info and one codegen unit. rustc
+      # then outgrows the runner's memory on the fractal crate and is killed;
+      # the journey needs neither.
       - name: Build Mandelbrot
         if: steps.scope.outputs.run == 'true'
         env:
           CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_DEBUG: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: |
           command -v grass >/dev/null 2>&1 || cargo install --locked grass --version 0.13.4
           meson setup _build-mandelbrot mandelbrot \
