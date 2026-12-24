@@ -2607,6 +2607,30 @@ fn a_list_items_own_zero_indent_is_kept() {
     assert_eq!((rt.paragraphs[0].style.left_indent_pt, rt.paragraphs[0].style.list_hanging_pt), (st.left_indent_pt, st.list_hanging_pt));
 }
 
+/// A numbering level's own tab stop is read where it lies left of the
+/// item's text indent, in the body and in a table cell alike: a level with
+/// its `num` tab at 360 twips under paragraphs with `w:left="405"`
+/// (render-lab `letters/table-cell-numbered-list-indent`). At the indent,
+/// where an ordinary list has it, it says nothing new.
+#[test]
+fn a_list_levels_tab_left_of_the_items_indent_is_read() {
+    let mut d = Document::from_plain_text("over\nplain\ncell over\ncell plain");
+    for (i, p) in d.paragraphs.iter_mut().enumerate() {
+        p.style.list = ListKind::Numbered;
+        p.style.left_indent_pt = if i % 2 == 0 { 2.25 } else { 0.0 };
+        p.style.table_cell = (i >= 2).then_some(TableCell { table: 0, row: 0, col: 0 });
+    }
+    let read = doctor_parts(&d, |parts| {
+        assert!(parts["word/document.xml"].contains("w:left=\"405\""));
+        let numbering = parts.get_mut("word/numbering.xml").unwrap();
+        assert!(numbering.contains("<w:pPr>"), "{numbering}");
+        *numbering = numbering.replace("<w:pPr>", "<w:pPr><w:tabs><w:tab w:val=\"num\" w:pos=\"360\"/></w:tabs>");
+    });
+    let tab = |text: &str| read.paragraphs.iter().find(|p| p.text() == text).unwrap_or_else(|| panic!("{text}: {read:?}")).style.list_tab_pt;
+    assert_eq!((tab("over"), tab("cell over")), (Some(18.0), Some(18.0)));
+    assert_eq!((tab("plain"), tab("cell plain")), (None, None));
+}
+
 /// A table's indent survives a save and reopen, and `w:tblInd` reads by
 /// the file's rules: under Word 2013's (compatibility mode 15) it is the
 /// table's edge, its text a left padding further right; under older ones

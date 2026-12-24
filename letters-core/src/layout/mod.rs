@@ -884,7 +884,9 @@ pub fn paragraph_box_x(p: &Paragraph) -> f64 {
 /// is followed by a tab, as Word and Writer draw it, to the next tab stop
 /// past it: the business appointment rules' bullets hang 2 twips at the
 /// margin, and their text starts at the 0.5in default stop, with the
-/// lines below back at the margin.
+/// lines below back at the margin. One that fits is followed by the tab
+/// its list level sets, when that lies between its end and the text box:
+/// the first line then starts left of the others (a negative result).
 fn list_first_line_pt(p: &Paragraph, box_x: f64, opts: &LayoutOptions, ordinal: u32) -> f64 {
     let st = &p.style;
     // The item's own label: "10." is wider than "1.", and past a hanging
@@ -895,7 +897,8 @@ fn list_first_line_pt(p: &Paragraph, box_x: f64, opts: &LayoutOptions, ordinal: 
     let size = p.runs.first().and_then(|r| r.style.font_size_hp).map_or(opts.font_size_pt, |hp| f64::from(hp) / 2.0);
     let label_end = box_x - hanging + marker.chars().map(label_char_em).sum::<f64>() * size;
     if label_end <= box_x {
-        return 0.0;
+        // The list level's own tab stop, where it comes before the indent.
+        return st.list_tab_pt.filter(|&t| label_end < t && t < box_x).map_or(0.0, |t| t - box_x);
     }
     let stop = st
         .tab_stops_pt
@@ -1014,6 +1017,18 @@ pub fn paragraph_request<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOptio
 pub fn paragraph_request_at<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOptions, ordinal: u32) -> ShapeRequest<'a> {
     let st = &p.style;
     let box_x = paragraph_box_x(p);
+    // A list item's first line starts at its text indent; the marker
+    // hangs in front of it.
+    let first_line_indent_pt = if st.list == ListKind::None { st.first_line_indent_pt } else { list_first_line_pt(p, box_x, opts, ordinal) };
+    let mut tab_stops = if st.toc.is_some() { Vec::new() } else { request_tabs(st, box_x, box_w) };
+    // Pango measures a tab from its line's start. Where a list level's tab
+    // starts the item's first line left of its box, the stops are as much
+    // further along, so a tab in that line reaches the same place.
+    if st.list != ListKind::None && first_line_indent_pt < 0.0 {
+        for stop in &mut tab_stops {
+            stop.pos_pt -= first_line_indent_pt;
+        }
+    }
     ShapeRequest {
         runs: &p.runs,
         heading: st.heading,
@@ -1022,10 +1037,8 @@ pub fn paragraph_request_at<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOp
         look: if st.own_look { Look::Body } else { paragraph_look(st) },
         alignment: st.alignment,
         width_pt: box_w,
-        // A list item's first line starts at its text indent; the marker
-        // hangs in front of it.
-        first_line_indent_pt: if st.list == ListKind::None { st.first_line_indent_pt } else { list_first_line_pt(p, box_x, opts, ordinal) },
-        tab_stops: if st.toc.is_some() { Vec::new() } else { request_tabs(st, box_x, box_w) },
+        first_line_indent_pt,
+        tab_stops,
         right_tab: st.toc.is_some(),
         defaults: opts,
     }
