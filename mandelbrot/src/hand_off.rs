@@ -179,6 +179,18 @@ pub(crate) fn can_share_in(
         && !matches!(category, RoomCategory::Space | RoomCategory::Outdated)
 }
 
+/// Whether the room chosen in that dialog may be offered, given the session it
+/// belongs to and the one that the window shows now.
+///
+/// The window can switch to another account, or the account can log out, while
+/// the dialog is open.
+pub(crate) fn is_of_shown_session<S: PartialEq>(
+    room_session: Option<&S>,
+    shown_session: Option<&S>,
+) -> bool {
+    room_session.is_some() && room_session == shown_session
+}
+
 /// The order of two rooms in that dialog, given their latest activity: the most
 /// recent first.
 pub(crate) fn newest_first(a: u64, b: u64) -> Ordering {
@@ -402,6 +414,18 @@ mod tests {
     #[test]
     fn a_file_cannot_be_shared_without_the_permission_to_send_messages() {
         assert!(!can_share_in(RoomCategory::Normal, true, false, false));
+    }
+
+    #[test]
+    fn a_chosen_room_is_offered_only_while_its_session_is_shown() {
+        let (first, second) = ("first session", "second session");
+        assert!(is_of_shown_session(Some(&first), Some(&first)));
+        // The window switched to another account.
+        assert!(!is_of_shown_session(Some(&first), Some(&second)));
+        // No session is shown, or the room's one is gone.
+        assert!(!is_of_shown_session(Some(&first), None));
+        assert!(!is_of_shown_session(None, Some(&first)));
+        assert!(!is_of_shown_session::<&str>(None, None));
     }
 
     #[test]

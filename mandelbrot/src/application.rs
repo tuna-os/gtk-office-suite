@@ -673,15 +673,26 @@ mod imp {
                 #[weak]
                 window,
                 move |_, room| {
+                    // Selecting a room of another session would show it in this one.
+                    if !crate::hand_off::is_of_shown_session(
+                        room.session().as_ref(),
+                        window.shown_session().as_ref(),
+                    ) {
+                        warn!("Cannot share a file: the chosen room's session is not shown");
+                        toast!(window, gettext("Could not share this file"));
+                        return;
+                    }
+
                     let session_view = window.session_view().clone();
                     session_view.select_room(room.clone());
 
-                    // Never offer the file to another room, e.g. if the session changed while the
-                    // dialog was open.
-                    let is_shown = session_view.selected_room().as_ref() == Some(room);
+                    let room = room.clone();
                     let file = file.clone();
-
                     spawn!(async move {
+                        // Checked here, right before the composer takes the room, so that
+                        // nothing can show another one in between.
+                        let is_shown = session_view.selected_room() == Some(room);
+
                         if !is_shown || !session_view.send_file(file).await {
                             warn!("Cannot share a file: the chosen room is not shown");
                             toast!(window, gettext("Could not share this file"));
