@@ -47,6 +47,9 @@ requirements, limitations, and troubleshooting, is [CALLING.md](CALLING.md).
   while the toggle is on), and publishes it to the call. The same stream feeds
   the preview on the pre-join screen and the self-view during the call.
 
+* **Staying awake**: the computer does not suspend during a call, and the
+  screen stays on while a camera or a shared screen is part of it.
+
 * **Requirements**: the homeserver must advertise a LiveKit SFU
   (`org.matrix.msc4143.rtc_foci` in `.well-known`, e.g. matrix.org) and
   support MSC4140 delayed events (Synapse ≥ 1.114 with the feature enabled).

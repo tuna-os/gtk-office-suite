@@ -336,6 +336,12 @@ mod imp {
                 return;
             }
 
+            if state == SessionState::LoggedOut {
+                // The session list drops this session now, so the application
+                // does not reach its calls anymore when it shuts down.
+                self.call_manager.close_inhibitor();
+            }
+
             self.state.set(state);
             self.obj().notify_state();
         }
