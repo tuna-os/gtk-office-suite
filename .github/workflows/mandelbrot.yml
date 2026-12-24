@@ -140,7 +140,7 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
     name: Mandelbrot app (clippy, tests)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 105
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:78d969b18225ae107ca29497bf09c4a3f791e5f1838a9a912a529d0024fb6210
       options: --privileged
@@ -289,8 +289,9 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
     name: Mandelbrot Flatpak build
     runs-on: ubuntu-24.04
-    # 1.5x p95 55.6 min over 29 runs (30 days) (#3199).
-    timeout-minutes: 85
+    # 1.5x p95 55.6 min over 29 runs (30 days) (#3199), and the
+    # suite-convert module on top (#3288).
+    timeout-minutes: 105
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:78d969b18225ae107ca29497bf09c4a3f791e5f1838a9a912a529d0024fb6210
       options: --privileged

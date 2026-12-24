@@ -1665,8 +1665,8 @@ mod imp {
                 }
             };
 
-            if let Some(preview) = &document_preview {
-                dialog.set_document_preview(&preview.texture);
+            if let Some((preview, source)) = &document_preview {
+                dialog.set_document_preview(&preview.texture, *source);
             } else {
                 dialog.set_file(file.clone());
             }
@@ -1681,7 +1681,7 @@ mod imp {
             let thumbnail = thumbnail.or_else(|| {
                 document_preview
                     .filter(|_| dialog.includes_document_preview())
-                    .map(|preview| preview.thumbnail)
+                    .map(|(preview, _)| preview.thumbnail)
             });
 
             self.send_attachment(path.into(), file_info.mime, info, thumbnail)
