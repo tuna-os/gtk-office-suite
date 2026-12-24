@@ -82,7 +82,7 @@
       <description>
         <p>
           The first release of Mandelbrot from the TunaOS office suite's repository, where it is now
-          developed beside Letters, Tables, Decks and Lifafa. It is based on Fractal 14.3.
+          developed beside Letters, Tables, Decks and Lifafa. It is based on Fractal 14.4.
         </p>
         <ul>
           <li>Share your screen in a call: pick a window and it is published beside your camera. Your camera is captured and published in calls too.</li>
@@ -93,6 +93,9 @@
           <li>A Storage page shows the cache sizes, sets a limit for the media cache and clears it.</li>
           <li>Find rooms by name from the GNOME Shell overview search. The other suite apps can open a room, start a call or share a file to a room through Mandelbrot; a shared file waits in the composer for you to confirm.</li>
           <li>Mandelbrot can keep running in the background, so messages and calls still notify you after you close the window. Turn it on in the notification settings.</li>
+          <li>List a room's pinned messages, jump to one, and pin or unpin messages.</li>
+          <li>Messages show link previews in unencrypted rooms and the thumbnails attached to files, and New Direct Chat finds people from your desktop's contacts.</li>
+          <li>The computer no longer suspends during a call, and encrypted audio and video work with Element Call when it joins soon after you.</li>
           <li>Room details list the widgets of a room and can open one in its own window, after asking you first.</li>
           <li>The sidebar can filter chats by bridged network, and chats archived in Beeper are archived here too.</li>
           <li>About shows the suite's dialog with a filled-in problem report, and bugs and security reports go to the suite's tracker instead of Fractal's. Dark mode is remembered across restarts.</li>
