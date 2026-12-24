@@ -121,17 +121,20 @@ mod tests {
 
     #[test]
     fn the_copy_is_the_attachments_bytes_unchanged() {
-        let path = std::env::temp_dir().join(format!("hylki-save-copy-{}.pdf", std::process::id()));
+        let dir = suite_common_core::mail::staging_dir().unwrap();
+        let path = dir.join("signed.pdf");
         let bytes = b"%PDF-1.7\r\n\x00\xff\xfe not text\n%%EOF\n%%EOF";
         std::fs::write(&path, bytes).unwrap();
         let read = read_attachment(&path);
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(&*read.unwrap(), bytes);
     }
 
     #[test]
     fn a_missing_file_is_an_error_with_a_reason() {
-        let gone = std::env::temp_dir().join(format!("hylki-no-copy-{}.pdf", std::process::id()));
-        assert!(!read_attachment(&gone).unwrap_err().is_empty());
+        let dir = suite_common_core::mail::staging_dir().unwrap();
+        let read = read_attachment(&dir.join("gone.pdf"));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!read.unwrap_err().is_empty());
     }
 }
