@@ -1,5 +1,11 @@
 //! Tests of the replies from notifications, with a minimal homeserver.
 
+use std::{
+    env, fs,
+    process::{self, Command},
+    thread,
+};
+
 use futures_util::future::join;
 use gtk::glib::clone;
 use matrix_sdk::{ComposerDraft, ComposerDraftType};
@@ -14,7 +20,7 @@ use super::{
     *,
 };
 use crate::{
-    config::tests::BUILD_DIR,
+    config::{APP_ID, GETTEXT_PACKAGE, tests::BUILD_DIR},
     session::Timeline,
     session_view::{ComposerState, RelationInfo},
     utils::LoadingState,
@@ -135,13 +141,13 @@ fn text(composer: &ComposerState) -> glib::GString {
 
 /// Wait until the given condition is true.
 async fn wait_until(condition: impl AsyncFn() -> bool) {
-    for _ in 0..500 {
+    for _ in 0..1000 {
         if condition().await {
             return;
         }
         glib::timeout_future(Duration::from_millis(10)).await;
     }
-    panic!("condition is still false after 5 seconds");
+    panic!("condition is still false after 10 seconds");
 }
 
 /// Wait long enough for a composer to do what it should not do.
@@ -474,8 +480,78 @@ async fn reply_is_only_offered_where_we_can_send() {
     assert!(notification.reply_target.is_none());
 }
 
-/// The application, with its resources, for the tests that need our compiled
-/// `GSettings` schemas.
+/// The environment variable with the name of the test that a process is for.
+const OWN_PROCESS_ENV: &str = "MANDELBROT_TEST_PROCESS";
+
+/// The time after which a test in its own process has failed.
+const OWN_PROCESS_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Whether this process is only for the given test of this module.
+///
+/// If it is not, this runs the test in such a process, and panics if it fails
+/// there. The tests that need the `Application` use this, because:
+///
+/// - Without our compiled `GSettings` schemas, `GLib` aborts the process. It
+///   only looks for them once, where the environment says.
+/// - The default application would change what the other tests do.
+/// - The process has no session bus, settings or data of the user.
+fn is_own_process(test: &str) -> bool {
+    let started = format!("{test} has its own process");
+
+    if env::var_os(OWN_PROCESS_ENV).is_some_and(|value| value == test) {
+        println!("{started}");
+        thread::spawn(|| {
+            thread::sleep(OWN_PROCESS_TIMEOUT);
+            eprintln!("the test did not end in time");
+            process::exit(1);
+        });
+        return true;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let app_schema = include_str!("../../../data/org.tunaos.mandelbrot.gschema.xml.in")
+        .replace("@app-id@", APP_ID)
+        .replace("@profile@", "Test")
+        .replace("@gettext-package@", GETTEXT_PACKAGE);
+    fs::write(dir.path().join("app.gschema.xml"), app_schema).unwrap();
+    fs::write(
+        dir.path().join("suite.gschema.xml"),
+        include_str!("../../../data/org.tunaos.suite.gschema.xml"),
+    )
+    .unwrap();
+    let status = Command::new("glib-compile-schemas")
+        .arg("--strict")
+        .arg(dir.path())
+        .status()
+        .expect("glib-compile-schemas should run");
+    assert!(status.success());
+
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let output = Command::new(env::current_exe().unwrap())
+        .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
+        .env(OWN_PROCESS_ENV, test)
+        .env("GSETTINGS_SCHEMA_DIR", dir.path())
+        .env("GSETTINGS_BACKEND", "memory")
+        .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
+        // It is looked for in the cache when it is not set, and the display
+        // might be there.
+        .env("XDG_RUNTIME_DIR", glib::user_runtime_dir())
+        .env("XDG_CACHE_HOME", dir.path().join("cache"))
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("XDG_DATA_HOME", dir.path().join("data"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    println!("{stdout}");
+    eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+
+    assert!(output.status.success(), "{test}: {}", output.status);
+    // The process also succeeds when it does not find the test, or a display.
+    assert!(stdout.contains(&started), "{test} did not run");
+    false
+}
+
+/// The application, with its resources, for a test in its own process.
 fn application() -> Application {
     for resources in [
         "data/resources/resources.gresource",
@@ -492,14 +568,20 @@ fn application() -> Application {
 
 /// Without a reply field, the button of the notification shows the conversation
 /// with the composer focused.
-///
-/// Run it with `GSETTINGS_SCHEMA_DIR` set to a directory with our compiled
-/// schemas, after building the resources with Meson.
 #[gtk::test]
-#[ignore = "needs our compiled GSettings schemas, without them GLib aborts all the tests"]
 async fn fallback_focuses_the_composer() {
+    if !is_own_process("fallback_focuses_the_composer") {
+        return;
+    }
+
     let app = application();
     app.register(gio::Cancellable::NONE).unwrap();
+
+    // Without a secret service, this fails, and a window shows the error.
+    wait_until(async || app.session_list().state() > LoadingState::Loading).await;
+    for window in app.windows() {
+        window.destroy();
+    }
 
     // GTK disables them without a GPU.
     gtk::Settings::default()
@@ -512,6 +594,14 @@ async fn fallback_focuses_the_composer() {
             fallback_focuses_the_composer_in(&app, width, are_permissions_loaded).await;
         }
     }
+}
+
+/// The message toolbar whose composer has the focus in the given window.
+fn focused_toolbar(window: &Window) -> Option<gtk::Widget> {
+    gtk::prelude::GtkWindowExt::focus(window)?
+        .downcast::<gtk::TextView>()
+        .ok()?
+        .ancestor(glib::Type::from_name("MessageToolbar")?)
 }
 
 async fn fallback_focuses_the_composer_in(
@@ -548,16 +638,20 @@ async fn fallback_focuses_the_composer_in(
         window.process_session_intent("test", SessionIntent::ReplyToMessage(target.clone()));
         assert_eq!(window.session_view().selected_room().as_ref(), Some(&room));
 
-        glib::timeout_future(Duration::from_millis(1500)).await;
-        let focus = gtk::prelude::GtkWindowExt::focus(&window).unwrap();
-        let toolbar = focus
-            .ancestor(glib::Type::from_name("MessageToolbar").unwrap())
-            .unwrap();
-        assert!(focus.is::<gtk::TextView>(), "{focus:?}");
-        assert_eq!(
-            toolbar.property::<Timeline>("timeline").thread_root_id(),
-            target.thread_root_id
+        let has_focus = || {
+            focused_toolbar(&window).is_some_and(|toolbar| {
+                toolbar.property::<Timeline>("timeline").thread_root_id() == target.thread_root_id
+            })
+        };
+        wait_until(async || has_focus()).await;
+        // The end of the transitions does not move it.
+        glib::timeout_future(Duration::from_millis(1000)).await;
+        assert!(
+            has_focus(),
+            "{:?}",
+            gtk::prelude::GtkWindowExt::focus(&window)
         );
+        let toolbar = focused_toolbar(&window).unwrap();
         composers.push(toolbar.property::<ComposerState>("current-composer-state"));
 
         // This composer also gets the text of a reply that fails.
@@ -575,11 +669,12 @@ async fn fallback_focuses_the_composer_in(
 
 /// Closing the last window does not end the application while a reply is being
 /// sent.
-///
-/// Run it alone, like `fallback_focuses_the_composer`.
 #[gtk::test]
-#[ignore = "needs our compiled GSettings schemas, without them GLib aborts all the tests"]
 fn application_waits_for_the_reply() {
+    if !is_own_process("application_waits_for_the_reply") {
+        return;
+    }
+
     let app = application();
     let gate = Gate::new("/send/m.room.message/");
     let sent = SentMessages::default();

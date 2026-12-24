@@ -83,8 +83,10 @@ The portal emits `ActionInvoked` to every application, so a reply only counts wh
 has an ID that starts with the ID of one of our sessions. A reply typed after Mandelbrot has quit
 would be lost, so quitting withdraws the notifications with a reply field.
 
-`fallback_focuses_the_composer` tests the fallback in the real widgets. It is ignored by default,
-because it needs our compiled GSettings schemas (`GSETTINGS_SCHEMA_DIR`).
+`fallback_focuses_the_composer` tests the fallback in the real widgets, and
+`application_waits_for_the_reply` the end of the application. Each runs itself again in a process of
+its own, with our GSettings schemas, which it compiles, and without the session bus. Like other
+widget tests, they need the resources that Meson builds.
 
 ## Shared notification policy
 
