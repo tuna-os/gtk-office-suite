@@ -3209,7 +3209,8 @@ unread does not turn the marks green, and stays in the Inbox.
 
 A receipt that comes back also posts a desktop notification, "Read by" the
 person, with the message's subject; clicking it opens the message. **Settings →
-General → Read receipts** turns it off. With **Show sender and subject** off it
+General → Read receipts** turns it off, and so does **Notify about** set to
+**None**. With **Show sender and subject** off it
 says only that a receipt came back, and receipts more than a day old, read for
 the first time, post nothing.
 
@@ -3315,6 +3316,42 @@ desktop does not share with sandboxed apps. The desktop may play a sound of
 its own for the notification as well; GNOME Settings → Notifications → Hylki →
 Sound Alerts turns that one off.
 
+#### The suite's notification policy
+
+**Settings → General → Notify about** is one choice shared with the other
+apps of the suite: **All mail** (the default), **Only mail addressed to you**
+or **None**. It can only silence: it applies on top of the switches here, and
+never adds a notification they would not show. A change applies at once.
+
+| Notification | All mail (`all`) | Only mail addressed to you (`mentions`) | None (`none`) |
+|---|---|---|---|
+| New mail with one of your addresses or aliases in To | shown | shown | silenced |
+| New mail that has you only in Cc or Bcc, or came through a mailing list | shown | silenced | silenced |
+| Read receipt | shown | shown | silenced |
+| Mail with a verification code, **Always notify about codes** on | shown | shown | shown |
+| Calendar reminder, mail error, message or assistant ready | shown | shown | shown |
+
+- The new-mail sound follows the notification, also when it plays alone while
+  the window is in front.
+- An address counts in any case and with a `+tag`. Silenced mail is not
+  counted in a notification that sums up several messages.
+- Codes expire within minutes and have a switch of their own. A code notified
+  for mail the policy silences looks as it does with **Desktop notifications**
+  off (see [Verification codes](#verification-codes)). An account has one
+  notification at a time, so it replaces one for other mail that came in with
+  it. With **Always notify about codes** off, mail with a code follows the
+  policy like other mail.
+- Reminders, errors and ready notices do not ask the policy: they are not
+  incoming messages. Their own switches still apply.
+- Unread counts, the tray icon's count and the badge are not affected.
+- Proton and Tuta list only the first recipient of new mail. With **Only mail
+  addressed to you**, mail that names you further on in To is silenced there.
+
+The choice is the `notification-policy` key of the `org.tunaos.suite`
+GSettings schema, not a Hylki file. The row is greyed out when an
+administrator has locked the key, and hidden where the schema is not
+installed; nothing is silenced then.
+
 #### Verification codes
 
 A new message that delivers a one-time sign-in code ("Your verification code
@@ -3344,7 +3381,8 @@ default), mark it as read, or move it to Trash (with the usual undo in the
 window).
 
 **Always notify about codes**, on by default, keeps the notification for mail
-with a code when **Settings → General → Desktop notifications** is off. Only
+with a code when **Settings → General → Desktop notifications** is off, or
+**Notify about** silences the mail. Only
 mail with a code is notified then, with **Copy Code** as its only button and
 without the new-mail sound; **Show sender and subject** still applies. When
 the code is only in the body, the notification comes once the body is in,

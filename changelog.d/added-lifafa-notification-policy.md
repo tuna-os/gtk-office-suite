@@ -1,0 +1,1 @@
+- Lifafa: the suite's shared `notification-policy` setting now applies, and Settings → General → Notify about shows it. `mentions` notifies only about mail with one of your addresses in To, and about read receipts; `none` silences those too. Verification codes keep their own switch, and unread counts do not change (#3290).

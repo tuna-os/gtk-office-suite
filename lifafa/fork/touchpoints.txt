@@ -360,3 +360,9 @@ src/ui/thumbnails.rs
 # Whether Tuna's dictation input source is enabled, read beside the other
 # desktop settings, so a quick reply shows no second microphone (#3040).
 src/desktop/session.rs
+
+# The suite's shared notification policy (#3290): new mail and read receipts
+# ask it before they notify. The rules are in fork-only modules
+# (src/desktop/notification_policy.rs, src/app/new_mail_policy.rs).
+src/app/events_messages.rs
+src/app/receipts_returned.rs
