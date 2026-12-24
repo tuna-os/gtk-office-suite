@@ -1139,12 +1139,19 @@ impl Typeset {
         self.doc.paragraphs.get(para).map_or(1.0, |p| super::text_scale(&p.runs))
     }
 
+    /// A list label's width, as the engine measured it with `shape`.
+    fn label_width(&self, label: &ShapeRequest<'_>) -> f64 {
+        let shaped = self.shaper.layouts.get(&request_key(label)).cloned();
+        let layout = shaped.unwrap_or_else(|| self.shaper.layout(label));
+        line_boxes(&layout, 0.0, super::text_scale(label.runs)).first().map_or(0.0, |l| l.width_pt)
+    }
+
     fn paragraph_layout(&self, para: usize, box_w: f64) -> Option<pango::Layout> {
         let p = self.doc.paragraphs.get(para)?;
         // The item's own number, as the engine shaped it: a wide label
         // moves the first line.
         let ordinal = self.ordinals.get(para).copied().unwrap_or(1);
-        let req = super::paragraph_request_at(p, box_w, &self.opts, ordinal);
+        let req = super::paragraph_request_at(p, box_w, &self.opts, ordinal, &mut |label| self.label_width(label));
         let key = request_key(&req);
         if let Some(l) = self.shaper.layouts.get(&key) {
             return Some(l.clone());
@@ -1573,20 +1580,8 @@ impl Typeset {
                     show_layout(cr, &layout);
                 }
                 Item::Marker { para, text, x_pt, baseline_pt } => {
-                    // The marker takes the item's first-run font and size.
                     let Some(p) = self.doc.paragraphs.get(*para) else { continue };
-                    let first = p.runs.iter().find(|r| !r.text.is_empty());
-                    let mut run = crate::model::Run::plain(text.clone());
-                    if let Some(f) = first {
-                        run.style.font_family = f.style.font_family.clone();
-                        run.style.font_size_hp = f.style.font_size_hp;
-                        run.style.color = f.style.color.clone();
-                    }
-                    // A label in its list's own face, as Word and
-                    // LibreOffice draw it (an "o" in Courier New).
-                    if let Some(face) = &p.style.list_label_font {
-                        run.style.font_family = Some(face.clone());
-                    }
+                    let run = super::label_run(p, text.clone());
                     let size = run.style.font_size_hp.map_or_else(
                         || p.style.heading.map_or(self.opts.font_size_pt, |l| self.opts.heading_size_pt(l)),
                         |hp| f64::from(hp) / 2.0,
@@ -1606,11 +1601,7 @@ impl Typeset {
                         continue;
                     }
                     let runs = [run];
-                    let mut req = paragraph_request(p, 1000.0, &self.opts);
-                    req.runs = &runs;
-                    req.first_line_indent_pt = 0.0;
-                    req.alignment = Alignment::Left;
-                    let layout = self.shaper.layout(&req);
+                    let layout = self.shaper.layout(&super::label_request(p, &runs, &self.opts));
                     cr.move_to(*x_pt, *baseline_pt - to_pt(layout.baseline()));
                     show_layout(cr, &layout);
                 }
@@ -2140,6 +2131,30 @@ mod tests {
         assert_eq!(marker, plain_marker);
         let (plain, moved) = (lay(None, "a\tb").2.unwrap(), lay(Some(18.0), "a\tb").2.unwrap());
         assert!((plain - moved).abs() < 0.05, "the text after a tab: {plain} {moved}");
+    }
+
+    /// A number's width is its font's: "2.1" overruns a quarter-inch
+    /// hanging in a wide face and its text starts at the next tab stop, but
+    /// fits in a narrower one. The text is drawn on the lines placed.
+    #[test]
+    fn a_number_wider_than_its_hanging_in_its_own_font_tabs_its_text_on() {
+        for (family, start) in [("Liberation Mono", 36.0), ("Liberation Sans", 18.0)] {
+            let mut d = doc(1, &"word ".repeat(60));
+            d.paragraphs[0].runs[0].style.font_family = Some(family.into());
+            let st = &mut d.paragraphs[0].style;
+            st.list = crate::model::ListKind::Numbered;
+            st.list_label = Some(crate::model::ListLabel { prefix: "2.".into(), ..Default::default() });
+            let typeset = Typeset::new(d, LayoutOptions::default());
+            let left = typeset.tree().pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+            let lines = typeset.body_lines(0);
+            assert!(lines.len() >= 2, "{family}: wraps");
+            assert!((lines[0].x - left - start).abs() < 0.05, "{family}: {} {left}", lines[0].x);
+            assert!((lines[1].x - left - 18.0).abs() < 0.05, "{family}: {} {left}", lines[1].x);
+            // Drawing shapes the paragraph again; its lines are the same.
+            let drawn = typeset.paragraph_layout(0, lines[0].box_w).unwrap();
+            let breaks: Vec<usize> = drawn.lines_readonly().iter().map(|l| l.start_index() as usize).collect();
+            assert_eq!(breaks, lines.iter().map(|l| l.start).collect::<Vec<_>>(), "{family}");
+        }
     }
 
     /// Text lowered from its baseline (`w:position`) grows its line by as
