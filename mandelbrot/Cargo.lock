@@ -1379,6 +1379,7 @@ dependencies = [
  "sourceview5",
  "strass",
  "suite-common",
+ "suite-common-core",
  "tempfile",
  "thiserror 2.0.21",
  "tld",
@@ -1390,6 +1391,7 @@ dependencies = [
  "webkit6",
  "webp",
  "zeroize",
+ "zip",
 ]
 
 [[package]]
