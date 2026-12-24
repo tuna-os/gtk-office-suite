@@ -33,6 +33,9 @@ const OPEN_DOCUMENT_ENCRYPTION_ELEMENT: &[u8] = b"encryption-data";
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 /// The signature at the start of a JPEG image.
 const JPEG_SIGNATURE: &[u8] = b"\xff\xd8\xff";
+/// The signature at the start of an OLE compound file, the container of a
+/// password-protected Office Open XML document.
+const COMPOUND_FILE_SIGNATURE: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
 /// The kind of package of an office document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,8 +86,18 @@ impl DocumentPackage {
 
     /// Read the thumbnail in the given package.
     ///
-    /// Returns `Ok(None)` if there is no thumbnail that we can use.
-    fn read_thumbnail(self, reader: impl Read + Seek) -> Result<Option<Vec<u8>>, String> {
+    /// Returns an error if we could not tell whether the document is encrypted.
+    fn read_thumbnail(self, mut reader: impl Read + Seek) -> Result<EmbeddedThumbnail, String> {
+        let mut signature = Vec::new();
+        (&mut reader)
+            .take(COMPOUND_FILE_SIGNATURE.len() as u64)
+            .read_to_end(&mut signature)
+            .map_err(|error| error.to_string())?;
+        if self == Self::OfficeOpenXml && signature == COMPOUND_FILE_SIGNATURE {
+            return Ok(EmbeddedThumbnail::Encrypted);
+        }
+        reader.rewind().map_err(|error| error.to_string())?;
+
         let mut archive = ZipArchive::new(reader).map_err(|error| error.to_string())?;
         let mut budget = ZipBudget::new(THUMBNAIL_ZIP_LIMITS);
         budget.check_entry_count(archive.len())?;
@@ -98,7 +111,7 @@ impl DocumentPackage {
                         .windows(OPEN_DOCUMENT_ENCRYPTION_ELEMENT.len())
                         .any(|window| window == OPEN_DOCUMENT_ENCRYPTION_ELEMENT)
                     {
-                        return Ok(None);
+                        return Ok(EmbeddedThumbnail::Encrypted);
                     }
                 }
                 Err(PartError::Missing) => {}
@@ -111,47 +124,101 @@ impl DocumentPackage {
                 Ok(bytes) => {
                     let is_supported =
                         bytes.starts_with(PNG_SIGNATURE) || bytes.starts_with(JPEG_SIGNATURE);
-                    return Ok(is_supported.then_some(bytes));
+                    return Ok(if is_supported {
+                        EmbeddedThumbnail::Image(bytes)
+                    } else {
+                        EmbeddedThumbnail::Missing
+                    });
                 }
                 Err(PartError::Missing) => {}
-                Err(error) => return Err(error.into()),
+                Err(error) => {
+                    // The document is fine, only its thumbnail cannot be used.
+                    debug!(
+                        "Could not read thumbnail of document: {}",
+                        String::from(error)
+                    );
+                    break;
+                }
             }
         }
 
-        Ok(None)
+        Ok(EmbeddedThumbnail::Missing)
     }
+}
+
+/// The result of looking for the thumbnail embedded in a document.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EmbeddedThumbnail {
+    /// The thumbnail. The bytes are not decoded, they only start like a PNG or
+    /// JPEG image.
+    Image(Vec<u8>),
+    /// The document is not encrypted, and has no thumbnail that we can use.
+    Missing,
+    /// The document is encrypted.
+    Encrypted,
+    /// This is not a supported document, or it could not be read, so we do not
+    /// know whether it is encrypted.
+    Unavailable,
+}
+
+/// Where the preview of a document comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PreviewSource {
+    /// The thumbnail embedded in the document.
+    Embedded,
+    /// The first page, rendered by us.
+    Rendered,
+}
+
+/// Get the preview of a document from the first source that has one.
+///
+/// The embedded thumbnail comes first. `render` is only polled if the document
+/// is not encrypted and has no thumbnail that `decode` accepts.
+pub(crate) async fn preview_from_sources<T, D: Future<Output = Option<T>>>(
+    thumbnail: EmbeddedThumbnail,
+    decode: impl Fn(Vec<u8>) -> D,
+    render: impl Future<Output = Option<Vec<u8>>>,
+) -> Option<(T, PreviewSource)> {
+    match thumbnail {
+        EmbeddedThumbnail::Image(bytes) => {
+            if let Some(preview) = decode(bytes).await {
+                return Some((preview, PreviewSource::Embedded));
+            }
+        }
+        EmbeddedThumbnail::Missing => {}
+        EmbeddedThumbnail::Encrypted | EmbeddedThumbnail::Unavailable => return None,
+    }
+
+    let preview = decode(render.await?).await?;
+    Some((preview, PreviewSource::Rendered))
 }
 
 /// Load the thumbnail embedded in the document at the given path.
 ///
 /// This must only be used for a file that the user is about to send, never for
 /// a document that was received.
-///
-/// Returns `None` if the MIME type is not the one of a supported document, or
-/// if there is no thumbnail that we can use. The bytes are not decoded, they
-/// only start like a PNG or JPEG image.
-pub(crate) async fn load_embedded_thumbnail(path: PathBuf, mime: &Mime) -> Option<Vec<u8>> {
-    let package = DocumentPackage::from_mime(mime)?;
+pub(crate) async fn load_embedded_thumbnail(path: PathBuf, mime: &Mime) -> EmbeddedThumbnail {
+    let Some(package) = DocumentPackage::from_mime(mime) else {
+        return EmbeddedThumbnail::Unavailable;
+    };
 
     // Reading the file blocks, so use a separate thread.
     RUNTIME
         .spawn_blocking(move || read_embedded_thumbnail(package, &path))
         .await
         .inspect_err(|error| warn!("Could not read thumbnail of document: {error}"))
-        .ok()
-        .flatten()
+        .unwrap_or(EmbeddedThumbnail::Unavailable)
 }
 
 /// Read the thumbnail embedded in the document at the given path.
-fn read_embedded_thumbnail(package: DocumentPackage, path: &Path) -> Option<Vec<u8>> {
+fn read_embedded_thumbnail(package: DocumentPackage, path: &Path) -> EmbeddedThumbnail {
     File::open(path)
         .map_err(|error| error.to_string())
         .and_then(|file| package.read_thumbnail(BufReader::new(file)))
         // The error is not logged as a warning because it is expected for some files, like
-        // password-protected Office Open XML documents, which are not ZIP archives.
+        // documents that are not valid ZIP archives.
         .inspect_err(|error| debug!("Could not read thumbnail of document: {error}"))
-        .ok()
-        .flatten()
+        .unwrap_or(EmbeddedThumbnail::Unavailable)
 }
 
 #[cfg(test)]
@@ -186,10 +253,89 @@ mod tests {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(content).unwrap();
 
+        match lookup(file.path(), mime) {
+            EmbeddedThumbnail::Image(bytes) => Some(bytes),
+            _ => None,
+        }
+    }
+
+    fn lookup(path: &Path, mime: &str) -> EmbeddedThumbnail {
         RUNTIME.block_on(load_embedded_thumbnail(
-            file.path().to_owned(),
+            path.to_owned(),
             &mime.parse().unwrap(),
         ))
+    }
+
+    /// The result of the lookup in a file with the given content and MIME type.
+    fn lookup_content(content: &[u8], mime: &str) -> EmbeddedThumbnail {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(content).unwrap();
+        lookup(file.path(), mime)
+    }
+
+    /// Choose a preview, and tell whether the renderer was called.
+    fn choose(thumbnail: EmbeddedThumbnail) -> (Option<(Vec<u8>, PreviewSource)>, bool) {
+        let mut rendered = false;
+        let preview = RUNTIME.block_on(preview_from_sources(
+            thumbnail,
+            |bytes| async move { (bytes != b"broken").then_some(bytes) },
+            async {
+                rendered = true;
+                Some(b"page".to_vec())
+            },
+        ));
+        (preview, rendered)
+    }
+
+    #[test]
+    fn encrypted_document_is_not_rendered() {
+        let odt = package(&[(
+            OPEN_DOCUMENT_MANIFEST,
+            b"<manifest:file-entry><manifest:encryption-data/></manifest:file-entry>",
+        )]);
+        assert_eq!(lookup_content(&odt, ODT), EmbeddedThumbnail::Encrypted);
+
+        // A password-protected Office Open XML document is an OLE compound file.
+        let docx = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1encrypted";
+        assert_eq!(lookup_content(docx, DOCX), EmbeddedThumbnail::Encrypted);
+
+        for thumbnail in [EmbeddedThumbnail::Encrypted, EmbeddedThumbnail::Unavailable] {
+            assert_eq!(choose(thumbnail), (None, false));
+        }
+    }
+
+    #[test]
+    fn renderer_is_the_fallback() {
+        let content = package(&[("content.xml", b"<office:document-content/>")]);
+        assert_eq!(lookup_content(&content, ODT), EmbeddedThumbnail::Missing);
+        assert_eq!(
+            lookup_content(b"not a ZIP", DOCX),
+            EmbeddedThumbnail::Unavailable
+        );
+
+        let page = Some((b"page".to_vec(), PreviewSource::Rendered));
+        assert_eq!(choose(EmbeddedThumbnail::Missing), (page.clone(), true));
+        // A thumbnail that cannot be decoded.
+        assert_eq!(
+            choose(EmbeddedThumbnail::Image(b"broken".to_vec())),
+            (page, true)
+        );
+        assert_eq!(
+            choose(EmbeddedThumbnail::Image(b"image".to_vec())),
+            (Some((b"image".to_vec(), PreviewSource::Embedded)), false)
+        );
+    }
+
+    #[test]
+    fn unusable_thumbnail_is_rendered_instead() {
+        let mut image = PNG.to_vec();
+        image.resize(
+            usize::try_from(THUMBNAIL_ZIP_LIMITS.max_entry_bytes).unwrap() + 1,
+            0,
+        );
+        let content = package(&[("Thumbnails/thumbnail.png", &image)]);
+
+        assert_eq!(lookup_content(&content, ODT), EmbeddedThumbnail::Missing);
     }
 
     #[test]
