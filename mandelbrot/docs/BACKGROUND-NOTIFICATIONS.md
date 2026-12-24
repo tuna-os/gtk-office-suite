@@ -58,12 +58,12 @@ step. The body builders are already GTK-free and have tests.
 A notification about a message has a **Reply** button, unless our own user cannot send messages in
 the room (`src/session/notifications/reply.rs`, #3264).
 
-* **With a reply field.** When the shell lists the button purpose `im.reply-with-text` in the
+* **With a reply field.** When background running is on (`run-in-background`) and the shell lists the button purpose `im.reply-with-text` in the
   `SupportedOptions` of the notification portal (version 2), the notification goes through the portal
   directly, because `GNotification` cannot set a purpose. `suite_common::notification_portal` asks
   the shell once at startup, for Lifafa too. The typed text comes back with `ActionInvoked` and is
   sent without opening a window, as a reply to the message, in its thread if it has one.
-* **Without it.** The button activates `app.reply-to-message`, which shows the room, or the thread,
+* **Without it**, also when background running is off, which is the default. The button activates `app.reply-to-message`, which shows the room, or the thread,
   with the composer focused.
 * **When it cannot be sent**, the text goes to the composer of that conversation, after any draft
   that is already there, and a notification with the whole text says so.
@@ -80,9 +80,17 @@ Closing the last window does not end Mandelbrot while a reply is being sent. Qui
 got such a reply after all, sending the text in the composer would duplicate it.
 
 The portal emits `ActionInvoked` to every application, so a reply only counts when the notification
-has an ID that starts with the ID of one of our sessions. A reply typed after Mandelbrot has quit
-would be lost, so quitting replaces each notification with a reply field by one with the same ID and
-a plain Reply button, which opens Mandelbrot at the conversation. The notifications stay.
+has an ID that starts with the ID of one of our sessions.
+
+A reply typed after Mandelbrot has quit would be lost. The portal also does not say which
+notifications the user dismissed, and posting a dismissed one again shows it again. So there is only
+a reply field while background running is on, and closing the window does not end Mandelbrot. Without
+it, quitting posts nothing.
+
+With background running on, an explicit Quit, or turning it off and then closing the window, can
+still leave reply fields behind. Quitting then replaces each of them with a notification with the
+same ID and a plain Reply button, which opens Mandelbrot at the conversation. Known limit: this also
+shows again the ones that were dismissed.
 
 `fallback_focuses_the_composer` tests the fallback in the real widgets, and
 `application_waits_for_the_reply` the end of the application. Each runs itself again in a process of

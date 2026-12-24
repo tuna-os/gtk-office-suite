@@ -25,6 +25,7 @@ use super::{
     *,
 };
 use crate::{
+    SETTINGS_KEY_RUN_IN_BACKGROUND,
     config::{APP_ID, GETTEXT_PACKAGE, tests::BUILD_DIR},
     session::Timeline,
     session_view::{ComposerState, RelationInfo},
@@ -850,6 +851,14 @@ async fn start_application(session: &Session) -> (Application, Window) {
     (app, window)
 }
 
+/// Keep the application running when its window is closed, which is when the
+/// notifications have a reply field.
+fn run_in_background(app: &Application) {
+    app.settings()
+        .set_boolean(SETTINGS_KEY_RUN_IN_BACKGROUND, true)
+        .unwrap();
+}
+
 /// The notifications that the desktop gets for the event with the given ID,
 /// through each of the entry points.
 async fn show(desktop: &FakeDesktop, session: &Session, event_id: &str) -> [Shown; 2] {
@@ -954,6 +963,7 @@ async fn reply_typed_in_the_notification_is_sent() {
     let sent = SentMessages::default();
     let session = sending_session(GROUP, Some(sent.clone())).await;
     let (app, _window) = start_application(&session).await;
+    run_in_background(&app);
     let notifications = session.notifications();
     wait_until(async || notification_portal::shell_offers_inline_reply()).await;
 
@@ -1020,6 +1030,7 @@ async fn quitting_removes_the_reply_fields() {
     let gate = Gate::new("/send/m.room.message/");
     let session = session_with(GROUP, Some(gate.clone()), Some(SentMessages::default())).await;
     let (app, _window) = start_application(&session).await;
+    run_in_background(&app);
     wait_until(async || notification_portal::shell_offers_inline_reply()).await;
 
     let [_, notification] = show(&desktop, &session, "$plain").await;
@@ -1062,4 +1073,40 @@ async fn quitting_removes_the_reply_fields() {
     );
     assert_eq!(buttons[0].purpose, None);
     assert_eq!(buttons[0].target, button.target);
+}
+
+/// Without background running, closing the window ends the application, so
+/// there is no reply field, and quitting has nothing to post again: the desktop
+/// does not say which notifications the user dismissed, so those would come
+/// back.
+#[gtk::test]
+async fn quitting_does_not_bring_back_notifications() {
+    if !is_own_process_with_bus("quitting_does_not_bring_back_notifications") {
+        return;
+    }
+
+    let desktop = FakeDesktop::new(true);
+    let session = sending_session(GROUP, None).await;
+    let (app, _window) = start_application(&session).await;
+    wait_until(async || notification_portal::shell_offers_inline_reply()).await;
+
+    let notifications = show(&desktop, &session, "$plain").await;
+
+    app.emit_by_name::<()>("shutdown", &[]);
+    wait_for_nothing().await;
+
+    assert_eq!(desktop.take_shown().len(), 0);
+    for notification in &notifications {
+        assert!(!desktop.was_removed(&notification.id));
+    }
+
+    for notification in &notifications {
+        let buttons = notification.buttons();
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(
+            buttons[0].action,
+            SessionIntent::REPLY_TO_MESSAGE_APP_ACTION_NAME
+        );
+        assert_eq!(buttons[0].purpose, None);
+    }
 }

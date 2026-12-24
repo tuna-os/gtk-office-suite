@@ -1,10 +1,11 @@
 //! Replying to a message from its notification (#3264).
 //!
-//! Where the shell offers a reply field, the notification is sent through the
-//! notification portal, because a `GNotification` cannot ask for one. The text
-//! comes back with the portal's `ActionInvoked` signal and is sent without
-//! opening a window. Elsewhere, the notification has a button that opens the
-//! conversation with the composer focused.
+//! Where the shell offers a reply field and background running is on, the
+//! notification is sent through the notification portal, because a
+//! `GNotification` cannot ask for one. The text comes back with the portal's
+//! `ActionInvoked` signal and is sent without opening a window. Elsewhere, the
+//! notification has a button that opens the conversation with the composer
+//! focused.
 
 use std::time::Duration;
 
@@ -35,6 +36,7 @@ use super::{
     NotificationButtons, Notifications, ResolvedPushNotification, UnsentReply, truncate_body,
 };
 use crate::{
+    Application,
     intent::{ReplyTarget, SessionIntent},
     session::Room,
     spawn, spawn_tokio,
@@ -307,13 +309,22 @@ fn message_content(text: &str, markdown_enabled: bool) -> RoomMessageEventConten
 
 impl Notifications {
     /// Present the given notification through the portal, with a reply field.
+    ///
+    /// Without background running, the application might end while the
+    /// notification is still shown, and a reply typed then would be lost. So
+    /// the field is not offered: replacing it when the application quits would
+    /// bring back notifications that the user dismissed, which the portal does
+    /// not tell us about.
     pub(super) fn present_with_reply_field(
         &self,
         session_id: &str,
         resolved: ResolvedPushNotification,
         icon: Option<&gdk::Texture>,
     ) {
-        let connection = gio::Application::default().and_then(|app| app.dbus_connection());
+        let connection = gio::Application::default()
+            .and_downcast::<Application>()
+            .filter(Application::run_in_background)
+            .and_then(|app| app.dbus_connection());
         let (Some(connection), Some(target)) = (connection, &resolved.reply_target) else {
             resolved.send(session_id, icon);
             return;
@@ -375,7 +386,10 @@ impl Notifications {
     /// Replace the notifications with a reply field by ones without it, when
     /// the application quits: a reply that is typed after that would be lost.
     ///
-    /// Their button opens the conversation instead.
+    /// Their button opens the conversation instead. There are only such
+    /// notifications if background running was on when they were shown, so this
+    /// follows an explicit Quit, or turning the setting off. It also shows the
+    /// ones that the user dismissed again.
     pub(crate) fn remove_reply_fields(&self) {
         let notifications = self.imp().inline_reply.take();
         let Some(connection) = gio::Application::default().and_then(|app| app.dbus_connection())
