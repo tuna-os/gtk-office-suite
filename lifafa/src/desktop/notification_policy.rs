@@ -1,9 +1,15 @@
 //! The suite's shared notification policy, as mail follows it (#3290).
 //!
-//! `notification-policy` in the `org.tunaos.suite` schema is one choice for
+//! `notification-policy` in the `org.tunaos.suite` schema has one meaning for
 //! every app of the suite: `all` notifications, only `mentions`, or `none`.
 //! It can only silence: it is asked on top of Settings' own switches, and
 //! never adds a notification those would not show.
+//!
+//! The *value* is shared only where the settings are in dconf. A sandbox
+//! without dconf access, as in the suite's Flatpaks today, makes GLib keep
+//! them in a keyfile private to each app: a choice made in one app does not
+//! reach another there, and neither do the host's dconf defaults and locks.
+//! [`is_shared`] tells the two apart.
 //!
 //! | Notification | `all` | `mentions` | `none` |
 //! | --- | --- | --- | --- |
@@ -27,7 +33,7 @@ const SCHEMA: &str = "org.tunaos.suite";
 /// The key of the policy in the shared schema.
 pub(crate) const KEY: &str = "notification-policy";
 
-/// Which notifications the user wants to see, in all the apps of the suite.
+/// Which notifications the user wants to see.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotificationPolicy {
     /// All of them.
@@ -103,9 +109,30 @@ pub(crate) fn shared_settings() -> Option<gio::Settings> {
     schema.has_key(KEY).then(|| gio::Settings::new(SCHEMA))
 }
 
+/// Whether a value set in these settings reaches the suite's other apps, and
+/// theirs this one. Asked of the storage GLib chose, not of the sandbox, so
+/// that it also holds in a sandbox with dconf access.
+pub(crate) fn is_shared(settings: &gio::Settings) -> bool {
+    let backend = settings.property::<gio::SettingsBackend>("backend");
+    is_shared_backend(backend.type_().name())
+}
+
+/// Whether the backend of this type stores settings for every app. Only
+/// dconf does: a keyfile is in the app's own directory in a sandbox, and
+/// memory is gone with the process.
+fn is_shared_backend(type_name: &str) -> bool {
+    type_name == "DConfSettingsBackend"
+}
+
 /// The suite's own schema over a backend in memory.
 #[cfg(test)]
 pub(crate) fn memory_settings() -> gio::Settings {
+    settings_over(&gio::memory_settings_backend_new())
+}
+
+/// The suite's own schema over the given backend.
+#[cfg(test)]
+fn settings_over(backend: &gio::SettingsBackend) -> gio::Settings {
     let dir = suite_common_core::mail::staging_dir().unwrap();
     std::fs::write(
         dir.join("org.tunaos.suite.gschema.xml"),
@@ -122,7 +149,7 @@ pub(crate) fn memory_settings() -> gio::Settings {
         .lookup(SCHEMA, false)
         .expect("the schema should be found");
     let _ = std::fs::remove_dir_all(&dir);
-    gio::Settings::new_full(&schema, Some(&gio::memory_settings_backend_new()), None)
+    gio::Settings::new_full(&schema, Some(backend), None)
 }
 
 #[cfg(test)]
@@ -150,6 +177,20 @@ mod tests {
     #[test]
     fn missing_schema_silences_nothing() {
         assert_eq!(NotificationPolicy::read(None), NotificationPolicy::All);
+    }
+
+    #[test]
+    fn only_dconf_is_shared() {
+        assert!(is_shared_backend("DConfSettingsBackend"));
+
+        // What GLib uses in a sandbox without dconf access.
+        let dir = suite_common_core::mail::staging_dir().unwrap();
+        let file = dir.join("keyfile");
+        let keyfile = gio::keyfile_settings_backend_new(file.to_str().unwrap(), "/", None);
+        assert!(!is_shared(&settings_over(&keyfile)));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(!is_shared(&memory_settings()));
     }
 
     #[test]

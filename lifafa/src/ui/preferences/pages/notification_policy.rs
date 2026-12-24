@@ -1,19 +1,30 @@
 //! The row of Settings → General for the suite's shared notification policy
-//! (#3290). It is the shared setting itself, not a copy in Lifafa's own.
+//! (#3290). It is the suite's own key, not a copy in Lifafa's settings. Its
+//! value is private to the app in the Flatpak, and the row says which it is.
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use crate::desktop::notification_policy::{NotificationPolicy, KEY};
+use crate::desktop::notification_policy::{is_shared, NotificationPolicy, KEY};
 use crate::i18n::i18n;
 
+/// What the row says about the reach of the choice: promise the other apps
+/// only where the setting really is `shared` with them.
+fn subtitle(shared: bool) -> String {
+    if shared {
+        i18n("Shared with the other apps of the suite.")
+    } else {
+        i18n("For this app only. The other apps of the suite keep their own choice.")
+    }
+}
+
 /// The row, bound both ways to the policy in `settings`. The binding also
-/// greys it out while the key is locked by an administrator. Without
-/// settings (no schema installed) the row is hidden.
+/// greys it out while an administrator has locked the key, where the settings
+/// are in dconf. Without settings (no schema installed) the row is hidden.
 pub(super) fn policy_row(settings: Option<&gio::Settings>) -> adw::ComboRow {
     let row = adw::ComboRow::default();
     row.set_title(&i18n("Notify about"));
-    row.set_subtitle(&i18n("Shared with the other apps of the suite."));
+    row.set_subtitle(&subtitle(settings.is_some_and(is_shared)));
     super::super::rows::no_truncate(&row);
     let labels = NotificationPolicy::ALL.map(|policy| match policy {
         NotificationPolicy::All => i18n("All mail"),
@@ -63,6 +74,18 @@ mod tests {
 
             row.set_selected(0);
             assert_eq!(settings.string(KEY), "all");
+        });
+    }
+
+    #[test]
+    fn the_row_promises_the_other_apps_only_when_shared() {
+        assert!(subtitle(true).starts_with("Shared with the other apps"));
+        assert!(subtitle(false).starts_with("For this app only."));
+        suite_common::gtk_test::run(|| {
+            // A backend private to the process, as the Flatpak's keyfile is
+            // private to the app.
+            let row = policy_row(Some(&memory_settings()));
+            assert_eq!(row.subtitle().unwrap(), subtitle(false));
         });
     }
 

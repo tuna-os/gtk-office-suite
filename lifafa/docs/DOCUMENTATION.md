@@ -3318,10 +3318,15 @@ Sound Alerts turns that one off.
 
 #### The suite's notification policy
 
-**Settings → General → Notify about** is one choice shared with the other
-apps of the suite: **All mail** (the default), **Only mail addressed to you**
-or **None**. It can only silence: it applies on top of the switches here, and
-never adds a notification they would not show. A change applies at once.
+**Settings → General → Notify about** offers **All mail** (the default),
+**Only mail addressed to you** or **None**. It can only silence: it applies on
+top of the switches here, and never adds a notification they would not show. A
+change applies at once.
+
+In the Flatpak the choice is for this app only: each app of the suite keeps
+its own value, so make the choice in each of them. Outside the Flatpak, with
+the settings stored in dconf, it is one choice shared with the suite's other
+apps installed that way. The row says which of the two applies.
 
 | Notification | All mail (`all`) | Only mail addressed to you (`mentions`) | None (`none`) |
 |---|---|---|---|
@@ -3348,9 +3353,11 @@ never adds a notification they would not show. A change applies at once.
   addressed to you**, mail that names you further on in To is silenced there.
 
 The choice is the `notification-policy` key of the `org.tunaos.suite`
-GSettings schema, not a Hylki file. The row is greyed out when an
-administrator has locked the key, and hidden where the schema is not
-installed; nothing is silenced then.
+GSettings schema, not a Hylki file. Outside the Flatpak the row is greyed out
+when an administrator has locked the key in dconf; the Flatpak does not read
+the host's dconf settings, so neither a lock nor a default set there reaches
+it. The row is hidden where the schema is not installed; nothing is silenced
+then.
 
 #### Verification codes
 
