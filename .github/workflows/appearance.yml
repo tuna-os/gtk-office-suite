@@ -18,9 +18,12 @@ on:
     - cron: '45 5 * * *'
   workflow_dispatch:
 
+# A newer push to main supersedes the older one: every push runs the whole
+# journey (#3135). The group carries the event, so a push never cancels the
+# schedule or a dispatch.
 concurrency:
-  group: appearance-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: appearance-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
