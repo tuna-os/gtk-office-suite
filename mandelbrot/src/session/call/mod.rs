@@ -187,7 +187,7 @@ mod imp {
             }
             self.handler_guards.take();
             self.calls.take();
-            self.inhibitor.take();
+            self.inhibitor.borrow_mut().close();
         }
     }
 
@@ -488,9 +488,12 @@ impl CallManager {
             .update(imp.states.borrow().values());
     }
 
-    /// Stop keeping the computer awake, because the application quits.
-    pub(crate) fn release_inhibitor(&self) {
-        self.imp().inhibitor.borrow_mut().release();
+    /// Stop keeping the computer awake for good, because the application quits
+    /// or the session is logged out.
+    ///
+    /// Later changes of the calls no longer inhibit anything.
+    pub(crate) fn close_inhibitor(&self) {
+        self.imp().inhibitor.borrow_mut().close();
     }
 
     /// Turn the local camera of the given room on or off.
@@ -1301,5 +1304,37 @@ mod rtc_transport_tests {
                 "https://rtc.base.example/livekit/jwt"
             );
         });
+    }
+}
+
+#[cfg(test)]
+mod inhibitor_tests {
+    use gtk::ApplicationInhibitFlags;
+    use matrix_sdk::ruma::room_id;
+
+    use super::*;
+
+    /// A session that is logged out leaves the session list, so the shutdown of
+    /// the application cannot close its inhibitor.
+    #[gtk::test]
+    fn logout_closes_inhibitor() {
+        let session = Session::new_for_tests();
+        let call_manager = session.call_manager();
+        let state = CallState::new();
+        state.set_connection_state(CallConnectionState::Connected);
+        call_manager
+            .imp()
+            .states
+            .borrow_mut()
+            .insert(room_id!("!room:matrix.example").to_owned(), state);
+        let flags = || call_manager.imp().inhibitor.borrow().flags();
+
+        call_manager.update_inhibitor();
+        assert_eq!(flags(), ApplicationInhibitFlags::SUSPEND);
+
+        session.set_logged_out_for_tests();
+        assert_eq!(flags(), ApplicationInhibitFlags::empty());
+        call_manager.update_inhibitor();
+        assert_eq!(flags(), ApplicationInhibitFlags::empty());
     }
 }

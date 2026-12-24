@@ -157,8 +157,10 @@ mod imp {
         }
 
         fn shutdown(&self) {
+            // This must be final: pending events, like video frames, are still
+            // dispatched after the shutdown, when GTK can no longer inhibit.
             for call_manager in self.session_list.call_managers() {
-                call_manager.release_inhibitor();
+                call_manager.close_inhibitor();
             }
 
             self.parent_shutdown();

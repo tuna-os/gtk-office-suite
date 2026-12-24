@@ -60,9 +60,10 @@ retries it with a growing delay (up to 30 seconds) for as long as you are in the
 
 During a call, also while it connects or reconnects, Mandelbrot asks the desktop not to suspend the
 computer. While your camera, a participant's video or a shared screen is on, it also asks to keep
-the screen on. Both requests end when the call ends or fails, or when you quit Mandelbrot. If you
-close the window while [running in the background](BACKGROUND-NOTIFICATIONS.md) is on, the call goes
-on: the screen can then turn off, but the computer still does not suspend.
+the screen on. Both requests end when the call ends or fails, when you log out, or when you quit
+Mandelbrot. If you close the window while
+[running in the background](BACKGROUND-NOTIFICATIONS.md) is on, the call goes on: the screen can then
+turn off, but the computer still does not suspend.
 
 ### Incoming calls
 

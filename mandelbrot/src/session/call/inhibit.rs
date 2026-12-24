@@ -101,6 +101,8 @@ pub(super) struct CallInhibitor {
     flags: ApplicationInhibitFlags,
     /// The application and the cookie it returned, if it could inhibit.
     cookie: Option<(glib::WeakRef<gtk::Application>, u32)>,
+    /// Whether this must not inhibit anymore.
+    closed: bool,
 }
 
 impl Default for CallInhibitor {
@@ -108,6 +110,7 @@ impl Default for CallInhibitor {
         Self {
             flags: ApplicationInhibitFlags::empty(),
             cookie: None,
+            closed: false,
         }
     }
 }
@@ -115,7 +118,13 @@ impl Default for CallInhibitor {
 impl CallInhibitor {
     /// Hold an inhibitor for the given calls, or release it if they do not
     /// need one.
+    ///
+    /// Does nothing after [`Self::close()`].
     pub(super) fn update<'a>(&mut self, calls: impl IntoIterator<Item = &'a CallState>) {
+        if self.closed {
+            return;
+        }
+
         let app = gio::Application::default().and_downcast::<gtk::Application>();
         let window = app
             .as_ref()
@@ -143,8 +152,24 @@ impl CallInhibitor {
         self.cookie = cookie;
     }
 
+    /// Release the inhibitor for good: from now on, [`Self::update()`] does
+    /// nothing.
+    ///
+    /// The calls can still change after the application has shut down, and GTK
+    /// crashes when an application inhibits then.
+    pub(super) fn close(&mut self) {
+        self.closed = true;
+        self.release();
+    }
+
+    /// The current flags.
+    #[cfg(test)]
+    pub(super) fn flags(&self) -> ApplicationInhibitFlags {
+        self.flags
+    }
+
     /// Release the inhibitor, if there is one.
-    pub(super) fn release(&mut self) {
+    fn release(&mut self) {
         self.flags = ApplicationInhibitFlags::empty();
 
         if let Some((app, cookie)) = self.cookie.take()
@@ -163,7 +188,10 @@ impl Drop for CallInhibitor {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     use gtk::gdk;
 
@@ -281,6 +309,92 @@ mod tests {
         assert_eq!(inhibit_flags([&voice, &video], true), SUSPEND);
         voice.hang_up();
         assert_eq!(inhibit_flags([&voice, &video], true), NONE);
+    }
+
+    /// Assert that the given inhibitor is closed and holds nothing.
+    fn assert_closed(inhibitor: &CallInhibitor) {
+        assert_eq!(inhibitor.flags, NONE);
+        assert!(inhibitor.cookie.is_none());
+    }
+
+    #[gtk::test]
+    fn inhibitor_follows_calls() {
+        let state = call(CallConnectionState::Connected);
+        let mut inhibitor = CallInhibitor::default();
+        inhibitor.update([&state]);
+        assert_eq!(inhibitor.flags, SUSPEND);
+
+        state.hang_up();
+        inhibitor.update([&state]);
+        assert_eq!(inhibitor.flags, NONE);
+        assert!(inhibitor.cookie.is_none());
+
+        // Only closing it is final: the next call inhibits again.
+        state.set_connection_state(CallConnectionState::Connecting);
+        inhibitor.update([&state]);
+        assert_eq!(inhibitor.flags, SUSPEND);
+    }
+
+    #[gtk::test]
+    fn closed_inhibitor_ignores_updates() {
+        let state = call(CallConnectionState::Connected);
+        let mut inhibitor = CallInhibitor::default();
+        inhibitor.update([&state]);
+        assert_eq!(inhibitor.flags, SUSPEND);
+
+        inhibitor.close();
+        assert_closed(&inhibitor);
+        inhibitor.update([&state]);
+        assert_closed(&inhibitor);
+    }
+
+    /// `GApplication` still dispatches pending events after its shutdown, for
+    /// example a video frame. GTK crashes if one of them inhibits.
+    #[gtk::test]
+    fn call_changes_after_shutdown() {
+        let state = call(CallConnectionState::Connected);
+        let inhibitor = Rc::new(RefCell::new(CallInhibitor::default()));
+        let updated_after_shutdown = Rc::new(Cell::new(false));
+
+        let app = gtk::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+        app.set_default();
+        // Without a window, the application quits after its activation.
+        app.connect_activate(clone!(
+            #[strong]
+            state,
+            #[strong]
+            inhibitor,
+            move |_| {
+                inhibitor.borrow_mut().update([&state]);
+                assert_eq!(inhibitor.borrow().flags, SUSPEND);
+            }
+        ));
+        app.connect_shutdown(clone!(
+            #[strong]
+            inhibitor,
+            #[strong]
+            updated_after_shutdown,
+            move |_| {
+                inhibitor.borrow_mut().close();
+
+                glib::idle_add_local_once(clone!(
+                    #[strong]
+                    state,
+                    #[strong]
+                    inhibitor,
+                    #[strong]
+                    updated_after_shutdown,
+                    move || {
+                        inhibitor.borrow_mut().update([&state]);
+                        updated_after_shutdown.set(true);
+                    }
+                ));
+            }
+        ));
+        app.run_with_args::<&str>(&[]);
+
+        assert!(updated_after_shutdown.get());
+        assert_closed(&inhibitor.borrow());
     }
 
     /// Every change the flags depend on is reported.
