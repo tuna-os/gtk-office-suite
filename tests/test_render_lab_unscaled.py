@@ -3,6 +3,7 @@ an xlsx sheet's print scale and fit to page, and an ods page layout's
 scale-to, come out of the copy LibreOffice prints."""
 
 import importlib.util
+import subprocess
 
 import pytest
 import zipfile
@@ -78,3 +79,35 @@ def test_only_the_screen_tiers_print_unscaled(tmp_path, monkeypatch):
         lo.to_pdf(src, str(tmp_path), str(tmp_path / "profile"), "tables", unscale=False)
     assert printed == [], "the export lab's printout keeps its print scale"
     assert "--keep-print-scale" in (ROOT / "tools/render-lab/run-export.sh").read_text()
+
+
+def _run_main(tmp_path, monkeypatch, version_run):
+    mod = _lo_render()
+    (tmp_path / "manifest.json").write_text("[]")
+    monkeypatch.setattr(mod, "soffice", lambda: "soffice")
+    monkeypatch.setattr(mod.subprocess, "run", version_run)
+    monkeypatch.setattr("sys.argv", ["lo_render.py", str(tmp_path), str(tmp_path / "out")])
+    with pytest.raises(SystemExit) as exit_:
+        mod.main()
+    assert exit_.value.code == 0
+
+
+def test_the_log_says_which_libreoffice_drew_the_references(tmp_path, monkeypatch, capsys):
+    def run(cmd, **kwargs):
+        assert cmd == ["soffice", "--version"]
+        return mod_result(cmd, "LibreOffice 1.2.3.4 abc\n")
+
+    _run_main(tmp_path, monkeypatch, run)
+    assert capsys.readouterr().out.count("LibreOffice 1.2.3.4 abc") == 1
+
+
+def test_an_unreadable_version_is_noted_and_the_render_goes_on(tmp_path, monkeypatch, capsys):
+    def run(cmd, **kwargs):
+        raise OSError("boom")
+
+    _run_main(tmp_path, monkeypatch, run)
+    assert "version unknown" in capsys.readouterr().out
+
+
+def mod_result(cmd, stdout):
+    return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
