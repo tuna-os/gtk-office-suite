@@ -6,6 +6,7 @@
 // flattened (see read()). Fidelity is measured by tests/docx.rs and the
 // LO-authored corpus in tests/lo_parity.rs.
 
+use crate::docx_numbering::LevelTabs;
 use crate::model::{Alignment, BorderStyle, Document, LineHeight, ListKind, ListLabel, NumberFormat, PageBorder, PageGeometry, Paragraph, ParaBorder, ParaBorders, ParaStyle, Run, RunStyle, TabAlign, TabLeader, TabStop};
 use rdocx_oxml::shared::ST_Jc;
 
@@ -1194,6 +1195,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
     // list item (`WordCounter`), for the pass after the tables go in.
     let mut word_numbers: Vec<Option<u32>> = Vec::new();
     let mut counter = WordCounter::default();
+    let level_tabs = LevelTabs::read(path);
     for (i, p) in body.iter().enumerate() {
         kept_before.push(paragraphs.len());
         // The paragraph the writer puts after a table that meets another
@@ -1252,7 +1254,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         let direct_contextual = raw.as_ref().and_then(|s| s.get(i)).is_some_and(|r| r.contextual);
         let is_contextual = direct_contextual || style_id.as_deref().is_some_and(|id| contextual_ids.contains(id));
         contextual.push((style_id, is_contextual));
-        list_indent_from_declared(&doc, p, &mut para.style);
+        list_indent_from_declared(&doc, &level_tabs, p, &mut para.style);
         word_numbers.push(counter.number(&doc, p, &mut para.style));
         paragraphs.push(para);
         carried_break = pending_break;
@@ -1367,7 +1369,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
                             // kept the raw left, and the layout added the
                             // list's indent on top: the outside-appointments
                             // decision's numbers stood 24 px right of Word's.
-                            list_indent_from_declared(&doc, &cp, &mut para.style);
+                            list_indent_from_declared(&doc, &level_tabs, &cp, &mut para.style);
                             drop_cell_page_breaks(&mut para, &cp);
                             let n = counter.number(&doc, &cp, &mut para.style);
                             keep(para, n);
@@ -3395,7 +3397,7 @@ fn paragraph_numbering(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>) -> Op
 /// Paragraphs numbered through a built-in list style ("List Bullet") are
 /// left alone: those styles' 0.25in levels are what the layout already
 /// draws, and their level is the style's, not the numbering's.
-fn list_indent_from_declared(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, style: &mut ParaStyle) {
+fn list_indent_from_declared(doc: &rdocx::Document, tabs: &LevelTabs, p: &rdocx::ParagraphRef<'_>, style: &mut ParaStyle) {
     if style.list == ListKind::None {
         return;
     }
@@ -3420,6 +3422,9 @@ fn list_indent_from_declared(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>,
     };
     // Left of the list's own indent as far as the margin.
     style.left_indent_pt = (declared - text).max(-text);
+    // The level's own tab stop after the label, where it comes before the
+    // text's indent: an ordinary list's is at the indent and adds nothing.
+    style.list_tab_pt = tabs.stop_pt(num_id, level).filter(|t| t.is_finite() && *t > 0.0 && *t < declared - 0.05);
     // The marker hangs as far as the paragraph says, else its level.
     let hanging = if style.first_line_indent_pt < 0.0 {
         Some(-style.first_line_indent_pt)

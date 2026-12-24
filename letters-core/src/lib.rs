@@ -13,6 +13,7 @@ mod docx_anchors;
 mod docx_chips;
 mod docx_comments;
 mod docx_controls;
+mod docx_numbering;
 mod docx_toc;
 mod docx_revisions;
 mod docx_fields;

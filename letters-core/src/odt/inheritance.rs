@@ -251,6 +251,37 @@ pub(super) fn text_scale(name: &str, auto: &AutoStyles, named: &AutoStyles) -> O
     None
 }
 
+/// A paragraph style's `fo:letter-spacing` in twips: the nearest up its
+/// chain, then the default style's. None is normal.
+pub(super) fn para_letter_spacing(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Option<i32> {
+    let own = |n: &str| auto.letter_spacing.get(n).or_else(|| named.letter_spacing.get(n)).copied();
+    let mut cur = Some(name.to_string());
+    let mut found = None;
+    for _ in 0..16 {
+        let Some(n) = cur else { break };
+        if let Some(tw) = own(&n) {
+            found = Some(tw);
+            break;
+        }
+        cur = auto.para_parent.get(&n).or_else(|| named.para_parent.get(&n)).cloned();
+    }
+    found.or_else(|| own(DEFAULT_PARA)).filter(|&tw| tw != 0)
+}
+
+/// A text style's own `fo:letter-spacing` in twips, the nearest up its
+/// chain, 0 for normal; None leaves its paragraph's.
+pub(super) fn text_letter_spacing(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Option<i32> {
+    let mut cur = Some(name.to_string());
+    for _ in 0..16 {
+        let n = cur?;
+        if let Some(&tw) = auto.letter_spacing.get(&n).or_else(|| named.letter_spacing.get(&n)) {
+            return Some(tw);
+        }
+        cur = auto.text_parent.get(&n).or_else(|| named.text_parent.get(&n)).cloned();
+    }
+    None
+}
+
 /// A paragraph style's alignment: the nearest `fo:text-align` up its
 /// chain, then the default style's; left where none sets one.
 pub(super) fn para_align(name: &str, auto: &AutoStyles, named: &AutoStyles) -> Alignment {
