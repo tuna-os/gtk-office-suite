@@ -1858,33 +1858,72 @@ mod tests {
         assert!(tall[0].1 >= plain[0].1, "the first item's baseline moved up: {plain:?} {tall:?}");
     }
 
-    /// The first line of a wrapping list item at a line spacing of
+    /// The lines of a list item reading `text` at a line spacing of
     /// `multiple`, its label in `face` (the body's when `None`), and how
-    /// tall that line stands.
-    fn item_first_line(face: Option<&str>, multiple: f32, top: bool) -> (LineBox, f64) {
-        let mut p = Paragraph { style: Default::default(), runs: vec![Run::plain("words that wrap ".repeat(20))] };
+    /// tall its first line stands.
+    fn item_lines(text: &str, face: Option<&str>, multiple: f32, top: bool) -> (Vec<LineBox>, f64) {
+        let mut p = Paragraph { style: Default::default(), runs: vec![Run::plain(text)] };
         p.style.list = crate::model::ListKind::Bullet;
         p.style.list_label = Some(crate::model::ListLabel { prefix: "o".into(), format: crate::model::NumberFormat::None, suffix: String::new() });
         p.style.list_label_font = face.map(str::to_string);
         p.style.line_spacing = multiple;
         p.style.text_align_top = top;
         let lines = super::super::shape_paragraph(&p, 400.0, &LayoutOptions::default(), &mut PangoShaper::new(), 1).lines;
-        assert!(lines.len() >= 2, "the item did not wrap");
         let height = super::super::line_height(&p, &lines[0]);
+        (lines, height)
+    }
+
+    /// The first line of an item that wraps, and how tall it stands.
+    fn item_first_line(face: Option<&str>, multiple: f32, top: bool) -> (LineBox, f64) {
+        let (lines, height) = item_lines(&"words that wrap ".repeat(20), face, multiple, top);
+        assert!(lines.len() >= 2, "the item did not wrap");
         (lines[0].clone(), height)
     }
 
-    /// Line spacing over 100% adds a share of the height of the line's
-    /// text, not of the line as a taller label grew it, as Writer does
-    /// (`letters/bullet-symbol-font-line-height`): a labelled line grows
-    /// by as much as an unlabelled one, wherever the label's extra goes.
+    /// How tall an item that fits on one line stands.
+    fn one_line_item(face: Option<&str>, multiple: f32, top: bool) -> f64 {
+        let (lines, height) = item_lines("one line", face, multiple, top);
+        assert_eq!(lines.len(), 1, "the item wrapped");
+        height
+    }
+
+    /// Writer scales the whole of a paragraph's only line, a taller
+    /// label's extra height with it: the space after a paragraph's last
+    /// line follows that line's full height.
+    #[test]
+    fn line_spacing_scales_a_one_line_labelled_item_whole() {
+        let mut wrong = Vec::new();
+        for top in [false, true] {
+            let full = one_line_item(Some("DejaVu Sans"), 1.0, top);
+            assert!(full > one_line_item(None, 1.0, top) + 0.1, "top {top}: the label added nothing");
+            for multiple in [0.8f32, 1.15, 2.0] {
+                let got = one_line_item(Some("DejaVu Sans"), multiple, top);
+                if (got - f64::from(multiple) * full).abs() >= 0.06 {
+                    wrong.push(format!("top {top}: {multiple} of a {full}pt line is {got}pt"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// On an item that wraps, line spacing over 100% adds a share of the
+    /// height of the first line's text, not of the line as a taller label
+    /// grew it, as Writer does (`letters/bullet-symbol-font-line-height`):
+    /// a labelled line grows by as much as an unlabelled one, wherever the
+    /// label's extra goes.
     #[test]
     fn line_spacing_does_not_scale_a_taller_labels_extra_height() {
+        let mut wrong = Vec::new();
         for top in [false, true] {
-            let grown = |face| item_first_line(face, 2.0, top).1 - item_first_line(face, 1.0, top).1;
-            let (plain, tall) = (grown(None), grown(Some("DejaVu Sans")));
-            assert!((tall - plain).abs() < 0.06, "top {top}: 200% adds {tall}pt to a labelled line, {plain}pt to a plain one");
+            for multiple in [1.15, 2.0] {
+                let grown = |face| item_first_line(face, multiple, top).1 - item_first_line(face, 1.0, top).1;
+                let (plain, tall) = (grown(None), grown(Some("DejaVu Sans")));
+                if (tall - plain).abs() >= 0.06 {
+                    wrong.push(format!("top {top}: {multiple} adds {tall}pt to a labelled line, {plain}pt to a plain one"));
+                }
+            }
         }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// Below 100% Writer scales the whole line, a taller label's extra
