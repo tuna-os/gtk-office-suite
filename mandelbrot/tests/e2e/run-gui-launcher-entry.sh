@@ -68,7 +68,9 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     RING_ROOM=$(create_room "$GUI_TOKEN" "{\"name\":\"$RING_ROOM_NAME\"}")
     [ -n "$RING_ROOM" ] && [ "$RING_ROOM" != null ] || die "creating the ringing room"
     join_room "$BOT_TOKEN" "$RING_ROOM" || die "the bot joining the ringing room"
-    UPLOAD_ROOM=$(create_room "$GUI_TOKEN" "{\"name\":\"$UPLOAD_ROOM_NAME\"}")
+    # Version 11: `share-file` wants a room ID that names a server, and those
+    # of version 12, the default of Synapse, don't.
+    UPLOAD_ROOM=$(create_room "$GUI_TOKEN" "{\"name\":\"$UPLOAD_ROOM_NAME\",\"room_version\":\"11\"}")
     [ -n "$UPLOAD_ROOM" ] && [ "$UPLOAD_ROOM" != null ] || die "creating the upload room"
 
     export DOCKER_CONFIG=${DOCKER_CONFIG:-$HOME/.docker}
@@ -152,21 +154,31 @@ wait_signal() { # seq filter timeout_s
 # --- what other clients do ---------------------------------------------------
 
 send_event() { # access_token room_id type content -> event id
-    curl -sf -X PUT \
+    local response status
+    response=$(curl -sS -w '\n%{http_code}' -X PUT \
         "$HS/_matrix/client/v3/rooms/$2/send/$3/txn-$RANDOM-$(date +%s%N)" \
         -H "Authorization: Bearer $1" -H 'Content-Type: application/json' \
-        -d "$4" | jq -r .event_id
+        -d "$4") || return 1
+    status=${response##*$'\n'}
+    response=${response%$'\n'*}
+    if [[ $status != 2?? ]]; then
+        printf 'sending %s: HTTP %s: %s\n' "$3" "$status" "$response" >&2
+        return 1
+    fi
+    jq -r .event_id <<<"$response"
 }
 
-# Ring as Element Call does (MSC4075).
-send_ring() { # sender_ts lifetime_ms -> event id
+# Ring as Element Call does (MSC4075). The notification must relate to an event
+# that the homeserver knows. No call is needed for the app to ring.
+send_ring() { # related_event_id sender_ts lifetime_ms -> event id
     send_event "$BOT_TOKEN" "$RING_ROOM" m.rtc.notification "$(
-        jq -cn --argjson ts "$1" --argjson lifetime "$2" --arg user "$GUI_MXID" '{
+        jq -cn --arg related "$1" --argjson ts "$2" --argjson lifetime "$3" \
+            --arg user "$GUI_MXID" '{
             notification_type: "ring",
             sender_ts: $ts,
             lifetime: $lifetime,
             "m.mentions": {user_ids: [$user]},
-            "m.relates_to": {rel_type: "m.reference", event_id: "$call-member-event"}
+            "m.relates_to": {rel_type: "m.reference", event_id: $related}
         }'
     )"
 }
@@ -215,10 +227,12 @@ wait_log "$APP_LOG" 'First sliding sync completed' 60 ||
 # Recorded, not asserted: the count is the homeserver's, and Synapse's sliding
 # sync reports none, so here there is none to show.
 SEQ=$(last_signal)
-send_event "$BOT_TOKEN" "$RING_ROOM" m.room.message "$(
+# The rings relate to this message.
+MENTION=$(send_event "$BOT_TOKEN" "$RING_ROOM" m.room.message "$(
     jq -cn --arg user "$GUI_MXID" \
         '{msgtype: "m.text", body: "are you there?", "m.mentions": {user_ids: [$user]}}'
-)" >/dev/null || die "sending a mention"
+)") || die "sending a mention"
+[ -n "$MENTION" ] && [ "$MENTION" != null ] || die "the mention has no event id"
 if wait_signal "$SEQ" '."count-visible" and .count > 0' 10 >/dev/null; then
     result INFO unread-count "the dock is told about an unread mention"
 else
@@ -230,7 +244,7 @@ fi
 LIFETIME=60000
 SEQ=$(last_signal)
 START=$(date +%s%3N)
-RING=$(send_ring "$START" "$LIFETIME") || die "sending the ring to decline"
+RING=$(send_ring "$MENTION" "$START" "$LIFETIME") || die "sending the ring to decline"
 if ON=$(wait_signal "$SEQ" '.urgent' 30); then
     result PASS ring-urgent "urgent $(($(jq .time <<<"$ON") - START)) ms after the ring"
     # The type ruma gives `SyncRtcDeclineEvent` (MSC4310).
@@ -254,7 +268,7 @@ fi
 LIFETIME=10000
 SEQ=$(last_signal)
 START=$(date +%s%3N)
-send_ring "$START" "$LIFETIME" >/dev/null || die "sending the ring to miss"
+send_ring "$MENTION" "$START" "$LIFETIME" >/dev/null || die "sending the ring to miss"
 if ON=$(wait_signal "$SEQ" '.urgent' 30); then
     result PASS short-ring-urgent "urgent $(($(jq .time <<<"$ON") - START)) ms after the ring"
     if OFF=$(wait_signal "$(jq .seq <<<"$ON")" '.urgent | not' 30) &&

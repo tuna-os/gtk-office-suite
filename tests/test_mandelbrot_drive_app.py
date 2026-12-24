@@ -9,6 +9,7 @@ first run against a real accessibility tree ended in a TypeError.
 """
 
 import importlib.util
+import json
 import os
 import pathlib
 import subprocess
@@ -21,6 +22,7 @@ from unittest import mock
 TESTS = pathlib.Path(__file__).resolve().parents[1] / "mandelbrot" / "tests"
 DRIVER = TESTS / "gui" / "drive_app.py"
 HARNESS_LIB = TESTS / "e2e" / "harness-lib.sh"
+LAUNCHER_E2E = TESTS / "e2e" / "run-gui-launcher-entry.sh"
 SHOWING = ("showing", "visible")
 
 
@@ -255,6 +257,64 @@ class Annotations(unittest.TestCase):
 
     def test_nothing_outside_github(self):
         self.assertEqual(self.annotations("result FAIL gui-login", github=""), [])
+
+
+class LauncherEntryRequests(unittest.TestCase):
+    """What the dock icon e2e asks of the homeserver."""
+
+    # `curl` for a homeserver that answers every request with $STATUS and
+    # $BODY. It writes the request's `-d` to the file $1.
+    CURL = r"""curl() {
+        local fail="" write=""
+        while [ $# -gt 0 ]; do
+            case $1 in
+            -d) printf '%s' "$2" >"$SENT"; shift ;;
+            -w) write=1; shift ;;
+            -*f*) fail=1 ;;
+            esac
+            shift
+        done
+        if [ -n "$fail" ] && [ "$STATUS" -ge 400 ]; then return 22; fi
+        printf '%s' "$BODY"
+        if [ -n "$write" ]; then printf '\n%s' "$STATUS"; fi
+    }"""
+
+    def bash(self, script, status=200, body='{"event_id": "$sent"}'):
+        with tempfile.TemporaryDirectory() as directory:
+            sent = pathlib.Path(directory, "sent.json")
+            load = r'''eval "$(sed -n '/^send_event()/,/^}/p; /^send_ring()/,/^}/p' "$1")"'''
+            run = subprocess.run(
+                ["bash", "-uc", f"set -o pipefail; {self.CURL}; {load}; {script}", "test", LAUNCHER_E2E],
+                env={**os.environ, "SENT": str(sent), "STATUS": str(status), "BODY": body},
+                capture_output=True,
+                text=True,
+            )
+            return run, json.loads(sent.read_text()) if sent.exists() else None
+
+    def test_a_ring_relates_to_an_event_of_the_room(self):
+        # Synapse rejects a relation to an event that it does not know.
+        run, sent = self.bash(
+            "HS=hs BOT_TOKEN=token RING_ROOM=room GUI_MXID=@gui:hs; send_ring '$mention' 1000 5000"
+        )
+        self.assertEqual((run.returncode, run.stdout), (0, "$sent\n"), run.stderr)
+        self.assertEqual(sent["m.relates_to"], {"rel_type": "m.reference", "event_id": "$mention"})
+        self.assertEqual((sent["sender_ts"], sent["lifetime"]), (1000, 5000))
+
+    def test_a_rejected_event_says_why(self):
+        body = '{"errcode": "M_UNKNOWN", "error": "Can\'t send relation to unknown event"}'
+        run, _ = self.bash("HS=hs; send_event syt_secret room m.room.message '{}'", status=400, body=body)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(run.stdout, "")
+        self.assertIn("m.room.message: HTTP 400: " + body, run.stderr)
+        self.assertNotIn("syt_secret", run.stderr)
+
+    def test_the_upload_room_has_an_id_that_share_file_accepts(self):
+        # `share-file` wants `!local:server`; the IDs of room version 12, the
+        # default of Synapse, name no server.
+        script = r'''create_room() { printf '%s' "$2"; }; UPLOAD_ROOM_NAME=uploads GUI_TOKEN=token
+            eval "$(grep '^ *UPLOAD_ROOM=' "$1")"; printf '%s' "$UPLOAD_ROOM"'''
+        run, _ = self.bash(script)
+        self.assertEqual(json.loads(run.stdout), {"name": "uploads", "room_version": "11"}, run.stderr)
 
 
 if __name__ == "__main__":
