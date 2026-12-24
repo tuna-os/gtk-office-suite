@@ -209,7 +209,7 @@ build_deb() {
             build-essential pkg-config dpkg-dev gettext git python3 golang-go \
             libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev libpoppler-glib-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            libssl-dev libwayland-dev >/dev/null
+            libssl-dev libclang-dev libwayland-dev >/dev/null
     fi
 
     echo "==> Building release binary ($(. /etc/os-release && echo "$PRETTY_NAME"))"

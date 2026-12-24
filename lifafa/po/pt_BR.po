@@ -2441,6 +2441,16 @@ msgstr "Assinada com a chave {id}."
 msgid "Import the sender’s public key to verify it."
 msgstr "Importe a chave pública do remetente para verificá-la."
 
+msgid "no OpenPGP key for {addr}"
+msgstr "não existe uma chave OpenPGP para {addr}"
+
+msgid "Key {id} cannot encrypt."
+msgstr ""
+
+#, fuzzy
+msgid "That key is not in your keyring."
+msgstr "Essa chave não está mais no seu chaveiro."
+
 msgid "Labeled"
 msgstr "Classificada"
 
@@ -4165,31 +4175,31 @@ msgid "Deleted “{title}”"
 msgstr "Excluir “{name}”?"
 
 msgid "Change a Repeating Event?"
-msgstr ""
+msgstr "Alterar evento recorrente?"
 
 msgid ""
 "Change only this event, this and the ones after it, or every event in the "
 "series."
 msgstr ""
+"Altere apenas este evento, este e os próximos ou todos os eventos da série."
 
-#, fuzzy
 msgid "Delete a Repeating Event?"
-msgstr "Excluir permanentemente"
+msgstr "Excluir evento recorrente?"
 
 msgid ""
 "Delete only this event, this and the ones after it, or every event in the "
 "series."
 msgstr ""
+"Exclua apenas este evento, este e os próximos ou todos os eventos da série."
 
 msgid "Only This Event"
-msgstr ""
+msgstr "Apenas este evento"
 
 msgid "This and Following"
-msgstr ""
+msgstr "Este e os próximos"
 
-#, fuzzy
 msgid "All Events"
-msgstr "Todas as chaves"
+msgstr "Todos os eventos"
 
 #, fuzzy
 msgid "Edit…"
@@ -4400,6 +4410,13 @@ msgid "fourth"
 msgstr ""
 
 msgid "fifth"
+msgstr ""
+
+#, fuzzy
+msgid "Calendar color"
+msgstr "Calendário"
+
+msgid "Not supported by {provider}"
 msgstr ""
 
 msgid "all-day"
@@ -9153,9 +9170,6 @@ msgstr "O rascunho não é uma mensagem OpenPGP."
 
 msgid "The draft could not be decrypted."
 msgstr "Não foi possível descriptografar o rascunho."
-
-msgid "no OpenPGP key for {addr}"
-msgstr "não existe uma chave OpenPGP para {addr}"
 
 #, fuzzy
 msgid ""

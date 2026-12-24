@@ -132,7 +132,7 @@ echo "==> Installing build and runtime dependencies"
 # bundling the plugins installed here: gst-plugins-good has autoaudiosrc and
 # the PulseAudio source, gst-plugins-base the converters and the app sink.
 pacman -Syu --noconfirm --needed \
-    base-devel git rust go pkgconf patchelf wget strace file xorg-server-xvfb \
+    base-devel git rust go pkgconf clang patchelf wget strace file xorg-server-xvfb \
     gtk4 libadwaita webkitgtk-6.0 poppler-glib poppler-data \
     gstreamer gst-plugins-base gst-plugins-good \
     enchant hunspell \

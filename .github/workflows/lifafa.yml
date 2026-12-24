@@ -75,7 +75,7 @@ jobs:
             gcc gcc-c++ make git pkgconf-pkg-config glib2-devel \
             gtk4-devel libadwaita-devel webkitgtk6.0-devel poppler-glib-devel \
             gstreamer1-devel gstreamer1-plugins-base-devel \
-            cairo-devel pango-devel openssl-devel dbus-devel gettext \
+            cairo-devel pango-devel openssl-devel clang-devel dbus-devel gettext \
             xorg-x11-server-Xvfb mesa-dri-drivers \
             dbus-daemon gnome-keyring libsecret util-linux-core
       - uses: actions/checkout@v7.0.1

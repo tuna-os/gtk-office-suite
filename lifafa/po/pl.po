@@ -2636,6 +2636,16 @@ msgstr "Podpisano kluczem {id}."
 msgid "Import the sender’s public key to verify it."
 msgstr "Aby zweryfikować podpis, zaimportuj klucz publiczny nadawcy."
 
+msgid "no OpenPGP key for {addr}"
+msgstr "brak klucza OpenPGP dla adresu {addr}"
+
+msgid "Key {id} cannot encrypt."
+msgstr ""
+
+#, fuzzy
+msgid "That key is not in your keyring."
+msgstr "Tego klucza nie ma już w bazie kluczy."
+
 msgid "Labeled"
 msgstr ""
 
@@ -4646,6 +4656,13 @@ msgid "fourth"
 msgstr ""
 
 msgid "fifth"
+msgstr ""
+
+#, fuzzy
+msgid "Calendar color"
+msgstr "Dodaj do kalendarza"
+
+msgid "Not supported by {provider}"
 msgstr ""
 
 msgid "all-day"
@@ -9590,9 +9607,6 @@ msgstr "Nie udało się podpisać wiadomości za pomocą programu gpg."
 #, fuzzy
 msgid "The draft could not be decrypted."
 msgstr "Nie udało się otworzyć pliku"
-
-msgid "no OpenPGP key for {addr}"
-msgstr "brak klucza OpenPGP dla adresu {addr}"
 
 #, fuzzy
 msgid ""
