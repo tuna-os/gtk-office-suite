@@ -11,8 +11,8 @@ process for synchronizing upstream changes and security fixes.
 * **Initial Fork Baseline Commit**: `a262c7d656cc4c3a87656370e10cd279cf6e081a`
 * **Initial Fork Baseline Tag**: Fractal 14.1 (released July 19, 2026)
 * **First Mandelbrot Tag**: v14.1.1 (released July 24, 2026)
-* **Current Sync Point**: upstream `fractal-14` @ `561b073e` (Fractal 14.3), merged
-  2026-11-07, plus the `main` cherry-picks listed in [Sync History](#sync-history). The
+* **Current Sync Point**: upstream `fractal-14` @ `f7c10498` (Fractal 14.4), merged
+  2026-12-23, plus the `main` cherry-picks listed in [Sync History](#sync-history). The
   commit is recorded in `build-aux/UPSTREAM_BASE`, which the sync script reads and moves.
 
 ## Divergence Boundaries
@@ -61,7 +61,12 @@ around it. The suite's first-run welcome and toasts are not adopted yet.
 | Shared About | `src/application.rs` (`show_about_dialog`) | `suite_common::about::dialog`: name, summary, developer and version from our metainfo, and a filled-in problem report, as in Letters, Tables and Decks. Fractal's credits and our homepage are added on top. |
 | Saved light/dark style | `src/application.rs` (`constructed`), `data/org.tunaos.mandelbrot.gschema.xml.in` (`style` key), `src/session_view/sidebar/mod.blp` (Toggle Dark Mode item) | `suite_common::install_style_action`: `app.toggle-dark-mode`, saved in `style` and restored at startup. |
 | Suite settings schema | `data/org.tunaos.suite.gschema.xml`, `data/meson.build` | Installs `org.tunaos.suite`, a byte-for-byte copy of `flatpak/org.tunaos.suite.gschema.xml` (`tests/test_suite_schema.py`). |
-| Build | `Cargo.toml`, `Cargo.lock`, `deny.toml`, `org.tunaos.mandelbrot.json`, `build-aux/org.tunaos.mandelbrot.Devel.json`, `hooks/checks/src/main.rs` | The path dependency; the Flatpak builds the whole repository from `subdir: mandelbrot` so `../suite-common` exists; `cargo fmt` checks only Mandelbrot's own packages. |
+| Shared notification policy | `src/session/notifications/mod.rs` (`is_allowed_by_policy` and its two callers), `src/session/notifications/notification_policy.rs`, `src/session/notifications/policy_tests.rs`, `src/account_settings/notifications_page.blp` and `notifications_page.rs` (the "Notify About" row), `src/components/avatar/data.rs` (`as_notification_icon`) | `notification-policy` of `org.tunaos.suite` can silence message notifications (#3290). Showing a notification and its icon no longer panics without a running `Application`, so that the tests can go through both callers. See `docs/BACKGROUND-NOTIFICATIONS.md`. |
+| Bounded ZIP reads | `src/utils/media/document.rs`, `Cargo.toml` (`zip`, `suite-common-core`) | `suite_common_core::zip_guard`: reads the thumbnail embedded in a document to send, within limits (#3288). See `docs/design/file-previews.md`. |
+| Rendered document previews | `src/utils/media/document_render.rs` (ours), `src/session_view/room_history/message_toolbar/` (`attachment_info.rs`, `attachment_dialog.rs`, `attachment_dialog.blp`, `mod.rs`), `Cargo.toml` (tokio `process`), `po/POTFILES.in`, both Flatpak manifests (`suite-convert` module) | Renders the first page of a document to send that has no thumbnail, with `suite-convert` in a `flatpak-spawn` sandbox without network (#3288). Never for a received file. See `docs/design/file-previews.md`. |
+| Contacts in New Direct Chat | `src/session_view/create_direct_chat_dialog/`: `search_results.rs` and `tests.rs` (ours), `user_list.rs`, `user.rs` (`DirectChatUser::new`), `mod.rs` (`ChatCreation`, `bind_user_list`) | `suite_common::contacts::read_matrix_contacts`: contacts with a Matrix ID are listed before the server's results (#3286). Never call `load_profile()` or request anything else for them before they are picked. `DirectChatUser::new` sets the display name after the user ID, which resets it. The manifests grant no access to the address book, see `PRIVACY.md`. |
+| Link previews | `src/session/url_previews.rs`, `src/session_view/room_history/message_row/bridge_extras.rs`, `src/session_view/room_history/message_row/url_preview_tests.rs`, `src/session/room/mod.rs` (`is_unencrypted`), `src/session/session_settings.rs` and `src/account_settings/safety_page/` (`url_previews_enabled`) | Previews made by the homeserver, only in rooms known not to be encrypted (#3267). See `docs/PRIVACY.md`. |
+| Build | `Cargo.toml`, `Cargo.lock`, `deny.toml`, `org.tunaos.mandelbrot.json`, `build-aux/org.tunaos.mandelbrot.Devel.json`, `hooks/checks/src/main.rs` | The path dependencies; the Flatpak builds the whole repository from `subdir: mandelbrot` so `../suite-common` and `../suite-common-core` exist; `cargo fmt` checks only Mandelbrot's own packages. |
 
 ## Synchronization Process
 
@@ -70,7 +75,7 @@ around it. The suite's first-run welcome and toasts are not adopted yet.
 Upstream has two kinds of branches:
 
 * **Stable branches (`fractal-N`)** only carry Fractal releases (e.g. `fractal-14` → 14.1, 14.2,
-  14.3). They build against released `matrix-sdk`/`ruma` crates. These are **synced** whole:
+  14.3, 14.4). They build against released `matrix-sdk`/`ruma` crates. These are **synced** whole:
   `build-aux/UPSTREAM_BASE` records the upstream commit `mandelbrot/` is on, and a sync applies
   upstream's diff from that commit, so later syncs only bring in what is new.
 * **`main`** is Fractal's development branch. It regularly pins `matrix-sdk` and `ruma` to
@@ -144,6 +149,19 @@ When resolving conflicts during an upstream sync:
   maintenance the old file's own text told every agent not to do.
 
 ## Sync History
+
+### 2026-12-23
+
+* **Merged** `upstream/fractal-14` @ `f7c10498` (Fractal 14.4), a dependency release "to get new
+  security fixes". `Cargo.lock` was already on its matrix-sdk 0.20.1, ruma 0.18.0, vodozemac 0.11.2
+  and libsqlite3-sys 0.39.1, and `cargo deny check` reports no advisory against it, so our
+  dependencies were kept.
+* **Source changes** are upstream's adaptation to matrix-sdk 0.20, which this fork had already
+  made; the cross-signing reset and reaction list code now matches upstream's. The removed
+  `EventCache::subscribe()` call was already gone here.
+* **Not taken**: the tight list spacing rule in `.rumdl.toml` (this fork's docs use loose lists, and
+  pass without it), the `CARGO_BUILD_RUSTFLAGS` rename in the Flatpak manifest (ours set
+  `CARGO_ENCODED_RUSTFLAGS`), the GitLab CI changes, and Fractal's version and release notes.
 
 ### 2026-11-07
 

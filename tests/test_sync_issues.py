@@ -122,3 +122,117 @@ class RealDocumentIssues(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def a_summary(*docs):
+    """A real-corpus summary: (app, feature, verdicts) per document."""
+    return {"fixtures": [
+        {"fixture": f"{app}/{feature}", "app": app, "feature": feature, "file": f"{feature}.x",
+         "expect": feature, "verdicts": verdicts,
+         "metrics": {t: {"verdict": v, "words": 0.8, "ssim": 0.6} for t, v in verdicts.items()}}
+        for app, feature, verdicts in docs
+    ]}
+
+
+class RealDocumentTrackers(unittest.TestCase):
+    """One tracker issue per app for the real documents (#3099)."""
+
+    def run_sync(self, summary, existing):
+        calls = []
+
+        def gh(*args, input=None):
+            calls.append((args, input))
+            return "https://github.com/o/r/issues/900\n" if args[:2] == ("issue", "create") else ""
+
+        original = si.gh
+        si.gh = gh
+        try:
+            si.sync_real(summary, existing, [], "https://example.invalid/run", False)
+        finally:
+            si.gh = original
+        return calls
+
+    def test_one_tracker_per_app_lists_its_documents_worst_first(self):
+        summary = a_summary(("tables", "b-sheet", {"A": "amber", "B": "amber"}),
+                            ("tables", "a-sheet", {"A": "red", "B": "amber"}),
+                            ("tables", "c-sheet", {"A": "green", "B": "green"}),
+                            ("decks", "deck", {"A": "amber"}))
+        calls = self.run_sync(summary, [])
+        created = [(a, body) for a, body in calls if a[:2] == ("issue", "create")]
+        self.assertEqual(len(created), 2)
+        tables = next(body for a, body in created if "tables: 2 real documents" in " ".join(a))
+        self.assertIn(si.MARK_REAL_TRACKER.format("tables"), tables)
+        self.assertLess(tables.index("`a-sheet`"), tables.index("`b-sheet`"))
+        self.assertNotIn("`c-sheet`", tables)
+
+    def test_per_document_issues_close_into_the_trackers(self):
+        summary = a_summary(("tables", "sheet", {"A": "amber"}))
+        existing = [{"number": 7, "body": si.MARK_REAL_TRACKER.format("tables")},
+                    {"number": 12, "body": si.MARK_REAL.format("tables/sheet")}]
+        calls = self.run_sync(summary, existing)
+        self.assertEqual(calls[0][0][:3], ("issue", "edit", "7"))
+        close = [a for a, _ in calls if a[:3] == ("issue", "close", "12")]
+        self.assertEqual(len(close), 1)
+        self.assertIn("#7", close[0][-1])
+
+    def test_a_tracker_closes_when_its_app_is_all_green(self):
+        summary = a_summary(("decks", "deck", {"A": "green", "B": "green"}))
+        calls = self.run_sync(summary, [{"number": 5, "body": si.MARK_REAL_TRACKER.format("decks")}])
+        self.assertEqual([a[:3] for a, _ in calls], [("issue", "close", "5")])
+
+    def test_a_fixture_issue_is_neither_tracker_nor_per_document(self):
+        summary = a_summary(("tables", "sheet", {"A": "green"}))
+        calls = self.run_sync(summary, [{"number": 3, "body": si.MARK.format("tables/sheet")}])
+        self.assertEqual(calls, [])
+
+    def test_a_tier_a_loss_names_the_document_the_line_and_the_missed_words(self):
+        summary = a_summary(("decks", "b-deck", {"A": "amber"}), ("decks", "a-deck", {"A": "amber"}),
+                            ("decks", "no-loss", {"A": "amber"}))
+        for fx in summary["fixtures"][:2]:
+            fx["metrics"]["A"].update(
+                lost_lines=1, missed_words=["a|b`c"],
+                lost_line_words=[[{"text": fx["feature"], "found": True}, {"text": "a|b`c", "found": False}]])
+        text = si.tracker_body("decks", summary["fixtures"], "https://example.invalid/run")
+        table, lost = text.split("### What tier A lost\n")
+        self.assertIn("| `a-deck` |", table)
+        lost = lost.split("###")[0]
+        self.assertIn("`a-deck`\n\n- Tier A: lost 1 line(s): [a-deck ~~a bc~~]. Missed words: a bc", lost)
+        self.assertLess(lost.index("`a-deck`"), lost.index("`b-deck`"), "the table's order")
+        self.assertNotIn("`no-loss`", lost)
+        self.assertNotIn("What was lost", text)
+
+    def test_a_tier_b_loss_is_not_listed(self):
+        summary = a_summary(("decks", "a-deck", {"A": "amber", "B": "amber"}),
+                            ("decks", "b-deck", {"A": "amber", "B": "amber"}))
+        a, b = summary["fixtures"]
+        a["metrics"]["A"].update(page_count_match=False, pages_ours=5, pages_lo=6)
+        for fx in (a, b):
+            fx["metrics"]["B"].update(lost_lines=1, missed_words=["onlyinb"])
+        lost = si.tracker_body("decks", [a, b], None).split("### What tier A lost\n")[1].split("###")[0]
+        self.assertIn("`a-deck`", lost)
+        self.assertNotIn("`b-deck`", lost)
+        self.assertNotIn("Tier B", lost)
+        self.assertNotIn("onlyinb", lost)
+
+    def test_no_section_without_a_tier_a_loss(self):
+        summary = a_summary(("decks", "a-deck", {"A": "amber", "B": "amber"}), ("decks", "b-deck", {"B": "red"}))
+        summary["fixtures"][0]["metrics"]["B"].update(lost_lines=1, missed_words=["w"])
+        self.assertNotIn("What tier A lost", si.tracker_body("decks", summary["fixtures"], None))
+
+    def test_an_oversized_tracker_drops_whole_entries_and_says_how_many(self):
+        n = 100
+        summary = a_summary(*[("decks", f"deck-{i:03}", {"A": "amber"}) for i in range(n)])
+        for fx in summary["fixtures"]:
+            fx["metrics"]["A"].update(lost_lines=1, missed_words=["w" * 1000, "end"])
+        text = si.tracker_body("decks", summary["fixtures"], "https://example.invalid/run")
+        self.assertLessEqual(len(text), si.MAX_TRACKER_CHARS)
+        self.assertLess(si.MAX_TRACKER_CHARS, 65536)
+        self.assertEqual(text.count("| `deck-"), n)
+        self.assertIn("https://example.invalid/run", text)
+        self.assertIn("### How to move a document", text)
+        self.assertIn("### Reproduce", text)
+        kept = text.count("- Tier A: lost")
+        self.assertGreater(kept, 0)
+        self.assertEqual(text.count("w, end\n"), kept, "entries are kept whole")
+        self.assertIn(f"`deck-{kept - 1:03}`\n\n- Tier A", text)
+        self.assertIn(f"{n - kept} more document(s) left out", text)

@@ -323,6 +323,45 @@ fn a_marker_wider_than_its_hanging_tabs_its_text_to_the_next_stop() {
     assert!((lines[0] - margin - DEFAULT_TAB_PT).abs() < 1e-6, "the first line at the first stop: {lines:?}");
 }
 
+/// A numbered item 20.25pt in whose list has its label's tab at `tab`:
+/// the marker's x, then each line's x and end.
+fn item_with_label_tab(tab: Option<f64>) -> (f64, Vec<(f64, usize)>) {
+    let mut d = doc_of(1, &"word ".repeat(60));
+    let st = &mut d.paragraphs[0].style;
+    st.list = crate::model::ListKind::Numbered;
+    st.left_indent_pt = 2.25;
+    st.list_tab_pt = tab;
+    let t = lay(&d);
+    let marker = t.pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+    let lines = t.pages[0].items.iter().filter_map(|i| match i { Item::Line { x_pt, end, .. } => Some((*x_pt, *end)), _ => None }).collect();
+    (marker, lines)
+}
+
+/// A list level's own tab stop between the label and the text indent is
+/// where the first line's text starts, as Writer draws it; the lines below
+/// stay at the indent and the marker where it was (render-lab
+/// `letters/table-cell-numbered-list-indent`).
+#[test]
+fn a_list_levels_tab_before_the_indent_starts_the_first_line() {
+    let (plain_marker, plain) = item_with_label_tab(None);
+    let (marker, lines) = item_with_label_tab(Some(18.0));
+    assert!(lines.len() > 1, "{lines:?}");
+    assert!((lines[1].0 - lines[0].0 - 2.25).abs() < 1e-6, "the first line at the stop: {lines:?}");
+    assert!((lines[1].0 - plain[1].0).abs() < 1e-6, "the others at the indent: {lines:?} {plain:?}");
+    assert!((marker - plain_marker).abs() < 1e-6, "the marker stays: {marker} {plain_marker}");
+}
+
+/// A level's tab the label runs past, or one past the text indent, moves
+/// nothing.
+#[test]
+fn a_list_levels_tab_elsewhere_changes_nothing() {
+    let plain = item_with_label_tab(None);
+    assert!((plain.1[0].0 - plain.1[1].0).abs() < 1e-6, "{plain:?}");
+    for tab in [5.0, 25.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(item_with_label_tab(Some(tab)), plain, "a tab at {tab}");
+    }
+}
+
 /// The label measured is the item's own: "10." overruns a hanging that
 /// "1." fits, so item 10's text tabs to the next stop where item 1's
 /// starts at its indent (the explanatory note's items 10 to 12, drawn
@@ -343,6 +382,35 @@ fn a_tenth_items_wider_label_tabs_its_text_on() {
     assert_eq!(firsts.len(), 10, "{firsts:?}");
     assert!(firsts[..9].iter().all(|&x| (x - firsts[0]).abs() < 1e-6), "\"1.\" to \"9.\" fit their hanging: {firsts:?}");
     assert!(firsts[9] > firsts[0] + 1.0, "\"10.\" doesn't, and its text moves on: {firsts:?}");
+}
+
+/// Whether a number fits its hanging is a matter of its own font: this
+/// shaper's "iii." is 24pt, past the 18pt hanging that an average face's
+/// narrow letters would fit, so that item's text tabs on; its "C." is 12pt
+/// and fits a hanging an average face's would not. In a table cell too.
+#[test]
+fn a_number_is_measured_in_its_own_font() {
+    let item = |format, n, hanging: f64, in_cell: bool| {
+        let mut d = doc_of(1, "item");
+        let st = &mut d.paragraphs[0].style;
+        st.list = crate::model::ListKind::Numbered;
+        st.list_start = Some(n);
+        st.list_label = Some(crate::model::ListLabel { format, suffix: ".".into(), ..Default::default() });
+        st.list_hanging_pt = Some(hanging);
+        st.table_cell = in_cell.then_some(TableCell { table: 0, row: 0, col: 0 });
+        let t = lay(&d);
+        let marker = t.pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, text, .. } => Some((*x_pt, text.clone())), _ => None }).unwrap();
+        let line = t.pages[0].items.iter().find_map(|i| match i { Item::Line { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+        (marker.1, line - marker.0)
+    };
+    for in_cell in [false, true] {
+        let (label, gap) = item(crate::model::NumberFormat::LowerRoman, 3, 18.0, in_cell);
+        assert_eq!(label, "iii.");
+        assert!((gap - DEFAULT_TAB_PT).abs() < 1e-6, "24pt overruns 18pt: the text is at the next stop, not {gap} (cell: {in_cell})");
+        let (label, gap) = item(crate::model::NumberFormat::UpperLetter, 3, 12.5, in_cell);
+        assert_eq!(label, "C.");
+        assert!((gap - 12.5).abs() < 1e-6, "12pt fits 12.5pt: the text is at its indent, not {gap} (cell: {in_cell})");
+    }
 }
 
 /// A header's or footer's paragraph padding (its border gaps) is inside
@@ -481,6 +549,77 @@ fn a_table_takes_the_files_column_widths() {
     assert!(got.iter().all(|(_, w)| (w - box_w / 2.0).abs() < 1e-9), "three widths for two columns: equal columns, {got:?}");
 }
 
+/// A Word file's column edges are cut as Writer cuts them on import (#1616);
+/// other tables, and widths that are not used as the file has them, are not.
+#[test]
+fn a_word_tables_column_edges_are_rounded_as_writer_does() {
+    let twips = |d: &Document| -> Vec<f64> {
+        lay(d).pages[0]
+            .items
+            .iter()
+            .filter_map(|i| match i { Item::Cell { row: 0, width_pt, .. } => Some(width_pt * 20.0), _ => None })
+            .collect()
+    };
+    let near = |got: &[f64], want: &[f64]| got.len() == want.len() && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6);
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 1, 2);
+    d.table_columns.insert(table, vec![211.0, 240.8]);
+    assert!(near(&twips(&d), &[4220.0, 4816.0]), "exact without the flag: {:?}", twips(&d));
+    d.table_edges_rounded = true;
+    assert!(near(&twips(&d), &[4219.0, 4817.0]), "rounded with it: {:?}", twips(&d));
+
+    // A share of the text, widths scaled to the page, and equal columns.
+    let same_either_way = |d: &mut Document, what: &str| {
+        d.table_edges_rounded = false;
+        let exact = twips(d);
+        d.table_edges_rounded = true;
+        assert_eq!(twips(d), exact, "{what}");
+    };
+    d.table_relative.insert(table);
+    same_either_way(&mut d, "relative");
+    d.table_relative.clear();
+    d.table_columns.insert(table, vec![422.0, 481.6]);
+    same_either_way(&mut d, "scaled");
+    d.table_columns.clear();
+    same_either_way(&mut d, "equal columns");
+}
+
+/// The widths LibreOffice 24.2 and 26.2 lay the same grids out in.
+/// `soffice_oracle.rs::docx_column_edges_are_writers` asks Writer itself.
+#[test]
+fn rounded_edges_are_writers_over_many_grids() {
+    let same: [&[u64]; 7] = [
+        // Equal and nearly equal columns, which Writer leaves alone.
+        &[3009, 3009, 3009],
+        &[3005, 3005, 3005],
+        &[4508, 4509],
+        &[2254, 2254, 2254, 2255],
+        &[2254, 2254, 2260, 2249],
+        &[1803, 1803, 1803, 1803, 1804],
+        &[9036],
+    ];
+    for grid in same {
+        for kind in [TableWidth::Auto, TableWidth::Stated] {
+            assert_eq!(rounded_edges(grid, kind).as_deref(), Some(grid), "{kind:?}");
+        }
+    }
+    let cut: [(&[u64], &[u64]); 2] = [
+        (&[4220, 4816], &[4219, 4817]),
+        (&[2254, 2254, 2255, 2254], &[2254, 2254, 2254, 2255]),
+    ];
+    for (grid, writer) in cut {
+        for kind in [TableWidth::Auto, TableWidth::Stated] {
+            assert_eq!(rounded_edges(grid, kind).as_deref(), Some(writer), "{grid:?} {kind:?}");
+        }
+    }
+    // 8716 twips are 15374.06 in 1/100 mm: rounded up, a twip more.
+    assert_eq!(rounded_edges(&[2900, 3116, 2700], TableWidth::Stated), Some(vec![2899, 3116, 2701]));
+    assert_eq!(rounded_edges(&[2900, 3116, 2700], TableWidth::Auto), Some(vec![2900, 3116, 2701]));
+    assert_eq!(rounded_edges(&[], TableWidth::Auto), None);
+    assert_eq!(rounded_edges(&[0, 0], TableWidth::Auto), None, "no width to share");
+    assert_eq!(rounded_edges(&[1, 100_000], TableWidth::Stated), None, "a column is never rounded away");
+}
+
 /// A row with a height from the file is at least that tall (Word's
 /// `atLeast`), or exactly that tall (`exact`) whatever it holds; rows
 /// without one size to their content.
@@ -574,6 +713,52 @@ fn a_tall_row_splits_across_pages() {
     let n = a.iter().filter(|l| l.starts_with("line ")).count();
     assert!(n > 10 && n < 80, "{n} lines on the first page");
     assert_eq!(b.first().map(String::as_str), Some(format!("line {n}").as_str()), "the next line, not a repeat or a gap");
+}
+
+/// A row whose last line is an empty paragraph's, and only that line does
+/// not fit what is left of the page, ends on the page: LibreOffice does
+/// not carry the empty paragraph that closes a cell onto the next page as
+/// a bordered row of its own. The DCMS appointment-rules form's last row
+/// ended 0.26pt short of its final empty line, and the carried line
+/// opened an empty bordered row at the top of page 3 and pushed the next
+/// table a line lower (#1616).
+#[test]
+fn a_row_ends_where_its_last_line_is_an_empty_paragraphs() {
+    let mut d = doc_of(1, "after");
+    let table = d.insert_table_at(0, 2, 1);
+    for p in d.paragraphs.iter_mut() {
+        if p.style.table_cell == Some(TableCell { table, row: 0, col: 0 }) {
+            p.runs = vec![Run::plain("first")];
+        }
+    }
+    let at = d.paragraphs.iter().position(|p| p.style.table_cell == Some(TableCell { table, row: 1, col: 0 })).unwrap();
+    let mut cell: Vec<Paragraph> = (0..3)
+        .map(|n| Paragraph {
+            style: ParaStyle { table_cell: Some(TableCell { table, row: 1, col: 0 }), ..Default::default() },
+            runs: vec![Run::plain(format!("line {n}"))],
+        })
+        .collect();
+    cell.push(Paragraph { style: ParaStyle { table_cell: Some(TableCell { table, row: 1, col: 0 }), ..Default::default() }, runs: vec![] });
+    d.paragraphs.splice(at..=at, cell);
+    // Row 0 leaves 52.5pt of the page: three 15pt lines and 7.5pt, so the
+    // cell's fourth line, its closing empty paragraph's, does not fit.
+    // (The 8.5pt is that 7.5pt plus the table's top rule and the row's.)
+    let room = 841.9 - 144.0;
+    d.table_rows.insert(table, vec![Some(RowHeight { pt: room - 3.0 * LINE - 8.5, exact: false }), None]);
+    let t = lay(&d);
+    let cells = |page: usize| -> Vec<(u32, f64, f64)> {
+        t.pages[page].items.iter().filter_map(|i| match i { Item::Cell { row, y_pt, height_pt, .. } => Some((*row, *y_pt, *height_pt)), _ => None }).collect()
+    };
+    let first = cells(0);
+    assert_eq!(first.len(), 2, "both rows start on the first page: {first:?}");
+    assert!((first[1].1 + first[1].2 - (841.9 - 72.0 - 7.5)).abs() < 1e-6, "the row ends after its last line with text, not at the foot: {first:?}");
+    assert!(cells(1).is_empty(), "no continuation cell opens on the next page: {:?}", cells(1));
+    let second_texts: Vec<String> = t.pages[1]
+        .items
+        .iter()
+        .filter_map(|i| match i { Item::Line { text, .. } => Some(text.clone()), _ => None })
+        .collect();
+    assert_eq!(second_texts, vec!["after"], "only the paragraph after the table is on the next page");
 }
 
 /// A row whose declared minimum height does not fit what is left of the
@@ -2208,6 +2393,38 @@ fn a_floating_label_wraps_in_a_box_that_keeps_its_width() {
     let t = lay(&d);
     let one: Vec<&str> = t.pages[0].items.iter().filter_map(|i| match i { Item::Line { source: Source::Footer, text, .. } => Some(text.as_str()), _ => None }).collect();
     assert_eq!(one[0].trim(), "AB CDEF");
+}
+
+/// Text too tall for a floating box that keeps its height starts at the
+/// box's top and runs down past its padding, as Writer sets it (the
+/// explanatory notes' "OFFICIAL" footers); text that fits stands on the
+/// padding.
+#[test]
+fn a_floating_label_too_tall_for_its_box_starts_at_the_boxs_top() {
+    use crate::model::{HfBoxHeight, HfFloat, HfLine};
+    let mut d = doc_of(1, "x");
+    d.footer = Some("AB CDEF\n{page}".into());
+    let tops = |d: &mut Document, height: Option<(f64, f64)>| -> Vec<f64> {
+        let box_height = height.map(|(height_pt, pad_top_pt)| HfBoxHeight { height_pt, pad_top_pt });
+        d.footer_lines = vec![HfLine { float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(30.0), float_height: box_height, ..Default::default() }];
+        let page = &lay(d).pages[0];
+        page.items
+            .iter()
+            .filter_map(|i| match i { Item::Line { source: Source::Footer, top_pt, .. } => Some(page.height_pt - top_pt), _ => None })
+            .take(2)
+            .collect()
+    };
+    // Two 15pt lines over 15pt of padding need 45pt.
+    assert_eq!(tops(&mut d, Some((35.0, 0.0))), [35.0, 35.0 - LINE], "too tall: from the box's top");
+    assert_eq!(tops(&mut d, Some((35.0, 2.0))), [33.0, 33.0 - LINE], "too tall: from inside its top padding");
+    assert_eq!(tops(&mut d, Some((60.0, 2.0))), [45.0, 45.0 - LINE], "it fits: on the padding");
+    assert_eq!(tops(&mut d, None), [45.0, 45.0 - LINE], "a box that grows");
+    // Padding that leaves no room, less than a line's worth of it, all the
+    // height or more: Writer keeps 23 twips over the bottom padding.
+    for (height, pad_top) in [(36.0, 20.5), (36.0, 36.0), (36.0, 40.0), (10.0, 0.0)] {
+        let tops = tops(&mut d, Some((height, pad_top)));
+        assert!((tops[0] - 16.15).abs() < 1e-6 && (tops[1] - 16.15 + LINE).abs() < 1e-6, "{pad_top}pt of padding in {height}pt: {tops:?}");
+    }
 }
 
 /// A header line set in a table cell (`HfLine::cell`) is laid out in the

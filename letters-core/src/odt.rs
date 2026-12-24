@@ -162,6 +162,9 @@ fn run_style_props(st: &RunStyle, size_hp: Option<u16>) -> String {
     if let Some(pct) = st.text_scale_pct {
         props.push_str(&format!(" style:text-scale=\"{pct}%\""));
     }
+    if let Some(tw) = st.letter_spacing_tw {
+        props.push_str(&format!(" fo:letter-spacing=\"{}pt\"", f64::from(tw) / 20.0));
+    }
     if st.underline {
         props.push_str(" style:text-underline-style=\"solid\"");
     }
@@ -1004,6 +1007,10 @@ fn toc_open() -> String {
     )
 }
 
+/// The parent of a header's or footer's text frame that keeps its height:
+/// Writer grows a frame whose style has none.
+const GRAPHICS_PARENT: &str = " style:parent-style-name=\"Graphics\"";
+
 /// The "Contents 1".."Contents 10" paragraph styles a table of contents'
 /// entries name: each level indented one step more, with a dotted right
 /// tab at the text column's edge for the page number.
@@ -1293,19 +1300,23 @@ fn styles_xml(doc: &Document) -> String {
                     run_style_props(&line.look, Some(written_size_hp(line.look.font_size_hp, None, doc)))
                 ));
                 let frame = line.float.map(|f| {
-                    let (v_pos, top, bottom) = match f {
-                        crate::model::HfFloat::Top(d) => ("top", d, 0.0),
-                        crate::model::HfFloat::Bottom(d) => ("bottom", 0.0, d),
+                    let kept = line.float_height.filter(|b| b.height_pt.is_finite() && b.height_pt > 0.0 && b.pad_top_pt.is_finite());
+                    let (v_pos, top, bottom, kept) = match f {
+                        crate::model::HfFloat::Top(d) => ("top", d, 0.0, None),
+                        crate::model::HfFloat::Bottom(d) => ("bottom", kept.map_or(0.0, |b| b.pad_top_pt), d, kept),
                     };
                     let h_pos = match line.alignment {
                         Alignment::Center => "center",
                         Alignment::Right => "right",
                         _ => "left",
                     };
+                    // A style with a parent keeps the frame's height.
+                    let parent = if kept.is_some() { GRAPHICS_PARENT } else { "" };
                     styles.push_str(&format!(
-                        "<style:style style:name=\"{name}Box\" style:family=\"graphic\"><style:graphic-properties style:vertical-pos=\"{v_pos}\" style:vertical-rel=\"page\" style:horizontal-pos=\"{h_pos}\" style:horizontal-rel=\"page\" fo:padding-top=\"{top:.2}pt\" fo:padding-bottom=\"{bottom:.2}pt\" fo:padding-left=\"0pt\" fo:padding-right=\"0pt\" fo:border=\"none\" draw:stroke=\"none\" draw:fill=\"none\" draw:textarea-vertical-align=\"{v_pos}\" style:wrap=\"run-through\" style:run-through=\"foreground\"/></style:style>"
+                        "<style:style style:name=\"{name}Box\" style:family=\"graphic\"{parent}><style:graphic-properties style:vertical-pos=\"{v_pos}\" style:vertical-rel=\"page\" style:horizontal-pos=\"{h_pos}\" style:horizontal-rel=\"page\" fo:padding-top=\"{top:.2}pt\" fo:padding-bottom=\"{bottom:.2}pt\" fo:padding-left=\"0pt\" fo:padding-right=\"0pt\" fo:border=\"none\" draw:stroke=\"none\" draw:fill=\"none\" draw:textarea-vertical-align=\"{v_pos}\" style:wrap=\"run-through\" style:run-through=\"foreground\"/></style:style>"
                     ));
                     let height = line.look.font_size_hp.map_or(12.0, |hp| f64::from(hp) / 2.0) * 1.25 + top + bottom;
+                    let height = kept.map_or(height, |b| b.height_pt);
                     // A box that keeps its width is that wide; any other
                     // spans the page and grows (`fo:min-width`).
                     match boxed {
@@ -1403,6 +1414,7 @@ fn styles_xml(doc: &Document) -> String {
          </office:document-styles>",
         contents = default_style
             + CODE_STYLES
+            + if para_styles.contains(GRAPHICS_PARENT) { "<style:style style:name=\"Graphics\" style:family=\"graphic\"/>" } else { "" }
             + &heading_styles(doc)
             + &if doc.paragraphs.iter().any(|p| p.style.toc.is_some()) { contents_styles(doc) } else { String::new() }
     )
@@ -1562,6 +1574,10 @@ struct AutoStyles {
     /// width; resolved up the chain as `kerning` is, by `para_scale` and
     /// `text_scale`.
     scale: std::collections::HashMap<String, u16>,
+    /// Style → its own `fo:letter-spacing`, in twips, 0 for "normal";
+    /// resolved up the chain as `scale` is, by `para_letter_spacing` and
+    /// `text_letter_spacing`.
+    letter_spacing: std::collections::HashMap<String, i32>,
     /// A paragraph style's own `fo:text-align`, where it sets one:
     /// resolved up the chain by `para_align`, so a paragraph takes its
     /// named style's alignment where its own style says none.
@@ -1611,6 +1627,9 @@ struct AutoStyles {
     graphic_padding: std::collections::HashMap<String, (f64, f64)>,
     /// A graphic style's left and right padding, in points.
     graphic_padding_x: std::collections::HashMap<String, (f64, f64)>,
+    /// The graphic styles with a parent style: a text frame of one keeps
+    /// its `svg:height`, where Writer grows a frame of a style without.
+    graphic_parented: std::collections::HashSet<String>,
     /// A graphic style's room left and right of its frame, in points
     /// (`fo:margin-left`, `fo:margin-right`).
     graphic_sides: std::collections::HashMap<String, (f64, f64)>,
@@ -1682,7 +1701,7 @@ const DEFAULT_PARA: &str = "\u{0}default-paragraph";
 
 #[expect(clippy::too_many_lines)] // baseline (#2269): remove when split
 fn parse_auto_styles(xml: &str) -> AutoStyles {
-    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), align: Default::default(), scale: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
+    let mut out = AutoStyles { text: Default::default(), para: Default::default(), para_parent: Default::default(), text_parent: Default::default(), contextual: Default::default(), text_font_name: Default::default(), graphic_padding: Default::default(), graphic_padding_x: Default::default(), graphic_parented: Default::default(), graphic_sides: Default::default(), graphic_box: Default::default(), table_relative: Default::default(), table_margin: Default::default(), table_off_left: Default::default(), para_text: Default::default(), kerning: Default::default(), align: Default::default(), scale: Default::default(), letter_spacing: Default::default(), text_shift: Default::default(), para_shift: Default::default(), column: Default::default(), row: Default::default(), cell_fill: Default::default(), cell_ruled: Default::default(), cell_rule_color: Default::default(), cell_rule_width: Default::default(), cell_rule_double: Default::default(), cell_open: Default::default(), cell_valign: Default::default(), graphic: Default::default(), master: Default::default(), cell_padding: Default::default(), row_whole: Default::default() };
     let mut reader = Reader::from_str(xml);
     let mut cur_name: Option<String> = None;
     let mut cur_family = String::new();
@@ -1701,6 +1720,7 @@ fn parse_auto_styles(xml: &str) -> AutoStyles {
                             match cur_family.as_str() {
                                 "paragraph" => { out.para_parent.insert(n, parent); }
                                 "text" => { out.text_parent.insert(n, parent); }
+                                "graphic" => { out.graphic_parented.insert(n); }
                                 _ => {}
                             }
                         }
@@ -1819,6 +1839,9 @@ fn parse_auto_styles(xml: &str) -> AutoStyles {
                                 if pct.is_finite() && pct > 0.0 {
                                     out.scale.insert(name.clone(), pct.round().clamp(1.0, 1000.0) as u16);
                                 }
+                            }
+                            if let Some(tw) = attr_val(&e, "fo:letter-spacing").and_then(|v| parse_letter_spacing(&v)) {
+                                out.letter_spacing.insert(name.clone(), tw);
                             }
                             let mut st = RunStyle::default();
                             match attr_val(&e, "fo:font-weight").as_deref() {
@@ -2082,6 +2105,15 @@ fn parse_length_pt(v: &str) -> Option<f64> {
     })
 }
 
+/// An `fo:letter-spacing` value in whole twips: a length, negative where
+/// it condenses, or "normal", which is none.
+fn parse_letter_spacing(v: &str) -> Option<i32> {
+    match v.trim() {
+        "normal" | "0" => Some(0),
+        v => parse_length_pt(v).filter(|pt| pt.is_finite()).map(|pt| (pt * 20.0).round() as i32),
+    }
+}
+
 /// One `fo:border-*` value ("0.75pt solid #000000") as a modelled
 /// border, if its look is one the model keeps. `none` (and anything
 /// else unmodelled: groove, ridge, inset, wave) reads as no border
@@ -2193,7 +2225,7 @@ fn blank(text: &Option<String>) -> bool {
 /// it is based on (`named`: styles.xml's, its automatic ones among them).
 fn hf_line(style: Option<&str>, named: &AutoStyles) -> crate::model::HfLine {
     let Some(name) = style else { return Default::default() };
-    let mut line = crate::model::HfLine { look: RunStyle { kerned: para_kerned(name, named, named), ..para_text_style(name, named, named) }, ..Default::default() };
+    let mut line = crate::model::HfLine { look: RunStyle { kerned: para_kerned(name, named, named), letter_spacing_tw: para_letter_spacing(name, named, named), ..para_text_style(name, named, named) }, ..Default::default() };
     let (mut aligned, mut tabbed) = (false, false);
     let mut cur = Some(name.to_string());
     for _ in 0..8 {
@@ -2224,6 +2256,8 @@ struct HfBox {
     across: Option<Alignment>,
     /// The width its text has, when the box keeps its width.
     width: Option<f64>,
+    /// Its height (`HfLine::float_height`), when the box keeps it.
+    height: Option<crate::model::HfBoxHeight>,
 }
 
 /// Text of a header's or footer's text box added to its last line (a
@@ -2254,6 +2288,7 @@ fn finish_hf_box(b: HfBox, text: &mut Option<String>, lines: &mut Vec<crate::mod
         .filter(|(t, ..)| !t.trim().is_empty())
         .map(|(t, mut line, _)| {
             line.float = b.float;
+            line.float_height = b.height.filter(|_| matches!(b.float, Some(crate::model::HfFloat::Bottom(_))));
             // A box that keeps its width sets its text inside it by the
             // paragraph's own alignment; the box goes across the page.
             if let Some(w) = b.width.filter(|_| b.float.is_some()) {
@@ -2317,6 +2352,9 @@ fn hf_box_place(style: Option<&str>, y: Option<&str>, named: &AutoStyles, aligne
 fn hf_span_look(look: &mut RunStyle, name: &str, named: &AutoStyles) {
     if let Some(face) = named.text_font_name.get(name) {
         look.font_family = Some(face.clone());
+    }
+    if let Some(tw) = text_letter_spacing(name, named, named) {
+        look.letter_spacing_tw = Some(tw).filter(|&tw| tw != 0);
     }
     let Some(span) = named.text.get(name) else { return };
     look.bold |= span.bold;
@@ -2946,7 +2984,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         };
         kept_label_face(face_families.get(&face).cloned().unwrap_or(face))
     };
-    let mut doc = Document { paragraphs: Vec::new(), footnotes: Vec::new(), header: None, footer: None, header_pictures: Vec::new(), footer_pictures: Vec::new(), header_alignment: Default::default(), footer_alignment: Default::default(), header_lines: Vec::new(), footer_lines: Vec::new(), page: None, base_font: read_base_font(&styles), heading_styles: read_heading_styles(&styles), comments: Vec::new(), table_columns: Default::default(), table_rows: Default::default(), table_spans: Default::default(), table_fills: Default::default(), sections: Vec::new(), next_section_id: 0, table_padding: Default::default(), table_unruled: Default::default(), table_rule_colors: Default::default(), table_rule_widths: Default::default(), table_rule_double: Default::default(), table_relative: Default::default(), table_open_edges: Default::default(), table_valign: Default::default(), table_whole_rows: Default::default(), table_header_rows: Default::default(), table_indent: Default::default(), first_header: None, first_footer: None, space_adds: true, justify_shrinks: false };
+    let mut doc = Document { paragraphs: Vec::new(), footnotes: Vec::new(), header: None, footer: None, header_pictures: Vec::new(), footer_pictures: Vec::new(), header_alignment: Default::default(), footer_alignment: Default::default(), header_lines: Vec::new(), footer_lines: Vec::new(), page: None, base_font: read_base_font(&styles), heading_styles: read_heading_styles(&styles), comments: Vec::new(), table_columns: Default::default(), table_rows: Default::default(), table_spans: Default::default(), table_fills: Default::default(), sections: Vec::new(), next_section_id: 0, table_padding: Default::default(), table_unruled: Default::default(), table_rule_colors: Default::default(), table_rule_widths: Default::default(), table_rule_double: Default::default(), table_relative: Default::default(), table_open_edges: Default::default(), table_valign: Default::default(), table_whole_rows: Default::default(), table_header_rows: Default::default(), table_indent: Default::default(), first_header: None, first_footer: None, space_adds: true, justify_shrinks: false, table_edges_rounded: false, table_auto_width: Default::default() };
     doc.justify_shrinks = config_flag(&settings, "JustifyLinesWithShrinking");
     // Writer's "Add spacing between paragraphs and tables": on unless a
     // document turns it off, and off the larger of the space after one
@@ -3657,6 +3695,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                     let text_base = RunStyle {
                         kerned: para_kerned(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named),
                         text_scale_pct: para_scale(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named),
+                        letter_spacing_tw: para_letter_spacing(name.as_deref().unwrap_or(DEFAULT_PARA), &auto, &named),
                         ..text_base
                     };
                     let shift = para_shift(name.as_deref(), &auto, &named);
@@ -3674,6 +3713,10 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                     st.text_scale_pct = match name.as_deref().and_then(|n| text_scale(n, &auto, &named)) {
                         Some(pct) => (pct != 100).then_some(pct),
                         None => span_stack.last().and_then(|o| o.text_scale_pct),
+                    };
+                    st.letter_spacing_tw = match name.as_deref().and_then(|n| text_letter_spacing(n, &auto, &named)) {
+                        Some(tw) => (tw != 0).then_some(tw),
+                        None => span_stack.last().and_then(|o| o.letter_spacing_tw),
                     };
                     if let Some(Some(link)) = link_colors.last() {
                         let direct = name.as_deref().is_some_and(|n| auto.text.get(n).is_some_and(|t| t.color.is_some()));
@@ -4177,6 +4220,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         // its `svg:width` less its side padding (Writer keeps a text
         // frame that wide unless its text box sets a minimum width).
         let mut hf_frame_width: Option<f64> = None;
+        let mut hf_frame_height: Option<crate::model::HfBoxHeight> = None;
         let para_alignment = |name: &str| -> Alignment {
             let mut cur = Some(name.to_string());
             for _ in 0..8 {
@@ -4370,6 +4414,13 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                     hf_frame_place = hf_box_place(attr_val(&e, "draw:style-name").as_deref(), attr_val(&e, "svg:y").as_deref(), &named, 0.0);
                     let (pad_l, pad_r) = attr_val(&e, "draw:style-name").and_then(|n| named.graphic_padding_x.get(&n).copied()).unwrap_or((0.0, 0.0));
                     hf_frame_width = attr_val(&e, "svg:width").and_then(|w| parse_length_pt(&w)).map(|w| w - pad_l - pad_r).filter(|w| w.is_finite() && *w > 0.0);
+                    hf_frame_height = attr_val(&e, "draw:style-name")
+                        .filter(|n| named.graphic_parented.contains(n))
+                        .and_then(|n| {
+                            let height_pt = attr_val(&e, "svg:height").and_then(|h| parse_length_pt(&h))?;
+                            Some(crate::model::HfBoxHeight { height_pt, pad_top_pt: named.graphic_padding.get(&n).map_or(0.0, |p| p.0) })
+                        })
+                        .filter(|b| b.height_pt.is_finite() && b.height_pt > 0.0 && b.pad_top_pt.is_finite());
                 }
                 Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.name().as_ref() == "draw:image" => {
                     if let Some((_, f)) = hf_frame.as_mut().filter(|(_, f)| f.href.is_none()) {
@@ -4486,7 +4537,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         hf_box_depth += 1;
                         if hf_box.is_none() {
                             let grows = attr_val(&e, "fo:min-width").is_some();
-                            hf_box = Some(HfBox { lines: Vec::new(), float: hf_frame_place.0, across: hf_frame_place.1, width: hf_frame_width.filter(|_| !grows) });
+                            hf_box = Some(HfBox { lines: Vec::new(), float: hf_frame_place.0, across: hf_frame_place.1, width: hf_frame_width.filter(|_| !grows), height: hf_frame_height.filter(|_| attr_val(&e, "fo:min-height").is_none()) });
                         }
                     }
                     // Writer's own text box: its paragraphs are inside it.
@@ -4494,7 +4545,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         hf_box_depth += 1;
                         if hf_box.is_none() {
                             let (float, across) = hf_box_place(attr_val(&e, "draw:style-name").as_deref(), attr_val(&e, "svg:y").as_deref(), &named, crate::docx_fields::ALIGNED_BOX_TEXT_PT);
-                            hf_box = Some(HfBox { lines: Vec::new(), float, across, width: None });
+                            hf_box = Some(HfBox { lines: Vec::new(), float, across, width: None, height: None });
                         }
                     }
                     "svg:title" | "svg:desc" => in_alt = true,
@@ -5080,6 +5131,54 @@ mod tests {
             HfLine::default(),
         ];
         assert_eq!(round_trip(&d).footer_lines, d.footer_lines);
+    }
+
+    /// styles.xml with an "OFFICIAL" footer label in a text frame half an
+    /// inch square, 15pt of padding under its text and `pad_top` over it:
+    /// `parent` is its style's parent attribute, `text_box` its text box.
+    fn footer_frame_styles(parent: &str, pad_top: &str, text_box: &str) -> String {
+        format!(
+            "<office:document-styles><office:styles><style:style style:family=\"graphic\" style:name=\"Graphics\"/></office:styles><office:automatic-styles>\
+             <style:style style:family=\"graphic\" style:name=\"a0\"{parent}><style:graphic-properties \
+             fo:padding-top=\"{pad_top}\" fo:padding-bottom=\"15pt\" fo:padding-left=\"0in\" fo:padding-right=\"0in\" \
+             style:horizontal-rel=\"page\" style:vertical-rel=\"page\" style:horizontal-pos=\"center\" style:vertical-pos=\"bottom\"/></style:style>\
+             </office:automatic-styles><office:master-styles><style:master-page style:name=\"Standard\"><style:footer><text:p>\
+             <draw:frame draw:style-name=\"a0\" text:anchor-type=\"paragraph\" svg:width=\"0.5in\" svg:height=\"0.5in\">{text_box}\
+             <text:p>OFFICIAL</text:p></draw:text-box></draw:frame></text:p></style:footer></style:master-page></office:master-styles></office:document-styles>"
+        )
+    }
+
+    const BODY_ONLY: &str = "<office:document-content><office:body><office:text><text:p>body</text:p></office:text></office:body></office:document-content>";
+
+    /// A footer label's text frame whose style has a parent keeps its
+    /// height too, as Word saves it and Writer reads it, unless its text
+    /// box sets a minimum height; without a parent Writer grows the frame.
+    #[test]
+    fn a_footer_frame_keeps_its_height() {
+        let height = |parent: &str, text_box: &str| read_package(BODY_ONLY, &footer_frame_styles(parent, "2pt", text_box)).footer_lines[0].float_height;
+        let parent = " style:parent-style-name=\"Graphics\"";
+        assert_eq!(height(parent, "<draw:text-box>"), Some(crate::model::HfBoxHeight { height_pt: 36.0, pad_top_pt: 2.0 }));
+        assert_eq!(height(parent, "<draw:text-box fo:min-height=\"0.5in\">"), None, "a minimum height grows");
+        assert_eq!(height("", "<draw:text-box>"), None, "no parent style: it grows");
+    }
+
+    /// Saving a footer label's frame that keeps its height writes the
+    /// frame's own `svg:height` and top padding, not the height less the
+    /// padding, and so does saving what was saved.
+    #[test]
+    fn a_saved_footer_frame_has_its_own_height_and_top_padding() {
+        // The last has more padding than height.
+        for (pad_top, saved) in [("0pt", "0.00pt"), ("2pt", "2.00pt"), ("40pt", "40.00pt")] {
+            let mut d = read_package(BODY_ONLY, &footer_frame_styles(" style:parent-style-name=\"Graphics\"", pad_top, "<draw:text-box>"));
+            for save in ["first", "second"] {
+                let xml = styles_xml(&d);
+                assert!(xml.contains("svg:height=\"36.00pt\""), "{save} save, {pad_top} of padding: {xml}");
+                assert!(xml.contains(&format!("fo:padding-top=\"{saved}\"")), "{save} save, {pad_top} of padding: {xml}");
+                let again = round_trip(&d);
+                assert_eq!(again.footer_lines, d.footer_lines, "{save} save, {pad_top} of padding");
+                d = again;
+            }
+        }
     }
 
     /// A floating picture is a frame anchored to its paragraph, placed by
@@ -6303,6 +6402,63 @@ mod tests {
         let back = round_trip(&d);
         let scales_back: Vec<Option<u16>> = back.paragraphs[1].runs.iter().map(|r| r.style.text_scale_pct).collect();
         assert_eq!(scales_back, [Some(105), None, Some(105), Some(80)], "written back");
+    }
+
+    /// The police pension questions' headings are an automatic style on
+    /// `Style2`, whose parent `Title` condenses its letters (#1616).
+    #[test]
+    fn letter_spacing_follows_the_style_chain() {
+        let styles = "<office:document-styles><office:styles>\
+             <style:style style:name=\"Normal\" style:family=\"paragraph\"/>\
+             <style:style style:name=\"Title\" style:family=\"paragraph\" style:parent-style-name=\"Normal\"><style:text-properties fo:letter-spacing=\"-0.0069in\"/></style:style>\
+             <style:style style:name=\"Style2\" style:family=\"paragraph\" style:parent-style-name=\"Title\"><style:text-properties fo:font-weight=\"bold\"/></style:style>\
+             <style:style style:name=\"WideChar\" style:family=\"text\"><style:text-properties fo:letter-spacing=\"0.0104in\"/></style:style>\
+             </office:styles><office:master-styles><style:master-page style:name=\"Standard\"><style:header>\
+             <text:p text:style-name=\"Style2\">Head</text:p></style:header></style:master-page></office:master-styles></office:document-styles>";
+        let content = "<office:document-content><office:automatic-styles>\
+             <style:style style:name=\"P50\" style:family=\"paragraph\" style:parent-style-name=\"Style2\"/>\
+             <style:style style:name=\"P51\" style:family=\"paragraph\" style:parent-style-name=\"Style2\"><style:text-properties fo:letter-spacing=\"1pt\"/></style:style>\
+             <style:style style:name=\"P52\" style:family=\"paragraph\" style:parent-style-name=\"Style2\"><style:text-properties fo:letter-spacing=\"normal\"/></style:style>\
+             <style:style style:name=\"P53\" style:family=\"paragraph\" style:parent-style-name=\"Style2\"><style:text-properties fo:letter-spacing=\"0in\"/></style:style>\
+             <style:style style:name=\"P54\" style:family=\"paragraph\" style:parent-style-name=\"Style2\"><style:text-properties fo:letter-spacing=\"tight\"/></style:style>\
+             <style:style style:name=\"T1\" style:family=\"text\"><style:text-properties fo:letter-spacing=\"0.1cm\"/></style:style>\
+             <style:style style:name=\"T2\" style:family=\"text\"><style:text-properties fo:letter-spacing=\"normal\"/></style:style>\
+             <style:style style:name=\"T3\" style:family=\"text\"><style:text-properties fo:font-style=\"italic\"/></style:style>\
+             <style:style style:name=\"T4\" style:family=\"text\" style:parent-style-name=\"WideChar\"/>\
+             </office:automatic-styles><office:body><office:text>\
+             <text:p text:style-name=\"Normal\">plain</text:p>\
+             <text:p text:style-name=\"Title\">named</text:p>\
+             <text:p text:style-name=\"P50\">inherited<text:span text:style-name=\"T1\">own</text:span><text:span text:style-name=\"T2\">normal</text:span><text:span text:style-name=\"T3\">italic</text:span><text:span text:style-name=\"T4\">parent</text:span></text:p>\
+             <text:p text:style-name=\"P51\">nearer</text:p>\
+             <text:p text:style-name=\"P52\">normal</text:p>\
+             <text:p text:style-name=\"P53\">zero</text:p>\
+             <text:p text:style-name=\"P54\">unparsed</text:p>\
+             </office:text></office:body></office:document-content>";
+        let d = read_package(content, styles);
+        let got: Vec<Vec<(&str, Option<i32>)>> = d.paragraphs.iter().map(|p| p.runs.iter().map(|r| (r.text.as_str(), r.style.letter_spacing_tw)).collect()).collect();
+        assert_eq!(
+            got,
+            [
+                vec![("plain", None)],
+                vec![("named", Some(-10))],
+                vec![("inherited", Some(-10)), ("own", Some(57)), ("normal", None), ("italic", Some(-10)), ("parent", Some(15))],
+                vec![("nearer", Some(20))],
+                vec![("normal", None)],
+                vec![("zero", None)],
+                vec![("unparsed", Some(-10))],
+            ]
+        );
+        assert_eq!(d.header_lines[0].look.letter_spacing_tw, Some(-10), "a header's line too");
+    }
+
+    #[test]
+    fn letter_spacing_is_written_back() {
+        // Runs that differ in nothing else keep a style each.
+        let spacings = [Some(-10), None, Some(3), Some(20)];
+        let runs = spacings.iter().map(|&tw| Run { text: "word".into(), style: RunStyle { letter_spacing_tw: tw, ..Default::default() } }).collect();
+        let d = Document { paragraphs: vec![Paragraph { style: ParaStyle::default(), runs }], ..Document::new() };
+        let back: Vec<Option<i32>> = round_trip(&d).paragraphs[0].runs.iter().map(|r| r.style.letter_spacing_tw).collect();
+        assert_eq!(back, spacings);
     }
 
     #[test]

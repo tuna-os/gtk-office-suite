@@ -113,8 +113,9 @@ directory to free space: it holds your sessions and their encryption state, and 
 access to encrypted history unless you have key backup or a recovery key set up (**Account
 Settings → Encryption**).
 
-**Account Settings → Safety → Media Previews** controls whether media previews are shown in all
-rooms, only in private rooms, or in no rooms.
+**Account Settings → Safety → Media Previews** controls whether previews of images, videos and files
+are shown in all rooms, only in private rooms, or in no rooms. Click on a hidden image or video to
+show it. A file whose preview is hidden shows only its name.
 
 ## Desktop integration
 

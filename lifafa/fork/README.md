@@ -162,8 +162,8 @@ publishes it three ways:
 
 A manual run builds both architectures and keeps the bundles and the Pages
 repository as workflow artifacts, signed with a key made for that run and not
-with the release key; it publishes the OCI images only with
-`publish` ticked, and never pushes the Pages site. The workflow also runs every
+with the release key; it publishes the OCI images only when run on a
+`lifafa-v*` tag with `publish` ticked, and never pushes the Pages site. The workflow also runs every
 week, so that a change elsewhere in the suite (to `suite-common`, say) that
 breaks Lifafa's Flatpak build is found before a release needs it.
 

@@ -56,6 +56,7 @@ from PIL import Image, ImageOps
 # Sibling modules: this file is also loaded by path (tests, export_compare).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from capture import PAGED_DUMP
 from compare_ocr import (  # noqa: F401  (re-exported: tests and export_compare use compare.<name>)
     LOST_LINE_MIN_WORDS,
     PX_TO_PT,
@@ -71,6 +72,7 @@ from compare_ocr import (  # noqa: F401  (re-exported: tests and export_compare 
     ocr_words,
     printed_words,
     rescue_unread,
+    same_glyphs,
     union_words,
 )
 from compare_pixels import (  # noqa: F401
@@ -195,6 +197,116 @@ def page_in_capture(ref, ours):
     return tx, ty, tx + k * ref.width, ty + k * ref.height, k
 
 
+# How far (our pixels) an edge of a page window placed from word offsets may
+# move to meet the edge of our ink, as the page's own edges meet its ink.
+WINDOW_SNAP_PX = 6
+# Words place the window to within a pixel, more closely than an edge of
+# antialiased ink does: a nearer edge is left where they put it.
+WINDOW_SNAP_MIN_PX = 2
+# Blank pixels beside an edge of ink: fewer is a gap between two letters,
+# which near a column's end only one long heading may reach.
+WINDOW_EDGE_GAP = 3
+
+
+def snap_window_to_ink(ref, ours, found):
+    """`found` (page_in_capture) with both edges of an axis moved to where
+    our ink starts and ends, where the page's own edges are text.
+
+    The words both read place the window with one scale for both axes, but
+    a screen grid need not match the page in both: ukhsa's rows are 3%
+    shorter on screen than printed while its columns match. The window cut
+    5 px into column A, so every word there lost its first glyph ("JKHSA",
+    ")5-08-2026"), and its rows drifted against the page's (words 0.89,
+    SSIM 0.71, where the same render scored whole gets 1.00 and 0.96).
+
+    A page cropped to its ink starts and ends with it. So when both edges
+    of an axis are WINDOW_SNAP_MIN_PX to WINDOW_SNAP_PX off our nearest ink
+    edges, both move there: the start of a run of inked columns (rows) for
+    the left (top), its end for the right (bottom). Ink is counted over the
+    whole window, with WINDOW_EDGE_GAP blank pixels beside an edge, so a
+    gap between letters is not one; a line unbroken along half the window
+    is a rule, not text; and no edge moves into our heading bands
+    (our_cell_origin). One edge off alone is left as the words put it."""
+    left, top, right, bottom, k = found
+    ref_ink = ink_mask(np.asarray(ref))
+    ink = ink_mask(np.asarray(ours))
+    ox, oy = our_cell_origin(ours)
+
+    def edges(band, axis):
+        # Columns (axis=0) or rows (axis=1) holding ink that is not a rule,
+        # with rules across the other way cleared first.
+        band = band & ~(longest_run(band, 1 - axis) >= 0.5 * band.shape[1 - axis])[
+            (slice(None), None) if axis == 0 else (None, slice(None))
+        ]
+        rule = longest_run(band, axis) >= 0.5 * band.shape[axis]
+        text = band.any(axis=axis) & ~rule
+        n = len(text)
+
+        def clear(i, j):
+            return not text[max(0, i) : max(0, min(n, j))].any()
+
+        starts = [i for i in range(n) if text[i] and clear(i - WINDOW_EDGE_GAP, i)]
+        ends = [i + 1 for i in range(n) if text[i] and clear(i + 1, i + 1 + WINDOW_EDGE_GAP)]
+        return starts, ends
+
+    def nearest(edge, candidates, floor):
+        near = [c for c in candidates if c >= floor and abs(c - edge) <= WINDOW_SNAP_PX]
+        best = min(near, key=lambda c: abs(c - edge)) if near else edge
+        return float(best) if abs(best - edge) >= WINDOW_SNAP_MIN_PX else edge
+
+    rows = slice(max(0, int(round(top))), max(0, int(round(bottom))))
+    cols = slice(max(0, int(round(left))), max(0, int(round(right))))
+    x_starts, x_ends = edges(ink[rows], 0)
+    y_starts, y_ends = edges(ink[:, cols], 1)
+
+    def axis(lo, hi, starts, ends, floor, page_starts, page_ends, size):
+        # The page's own edges: text there, not a printed gridline or frame.
+        new_lo = nearest(lo, starts, floor) if 0 in page_starts else lo
+        new_hi = nearest(hi, ends, floor) if size in page_ends else hi
+        # One edge off alone is no evidence the words misplaced the window:
+        # our first ink there need not be what the page's first ink is, and
+        # moving it stretches everything inside (supervising-panel-engineers
+        # lost 0.05 SSIM). Both off, our grid is sized differently on this
+        # axis than the words' scale says.
+        return (new_lo, new_hi) if new_lo != lo and new_hi != hi else (lo, hi)
+
+    left, right = axis(left, right, x_starts, x_ends, ox, *edges(ref_ink, 0), ref_ink.shape[1])
+    top, bottom = axis(top, bottom, y_starts, y_ends, oy, *edges(ref_ink, 1), ref_ink.shape[0])
+    return left, top, right, bottom, k
+
+
+def text_past_window(ours, right, bottom):
+    """Whether our capture shows a whole line (column) of cell text right
+    of or below a page window: cells the printed page does not show.
+
+    A ratio of sizes misses a page a row or two short of our capture:
+    paginated-ods-header-margin prints rows 1-48 on page 1 and our grid
+    shows all 50, 4% more, under PAGE_WINDOW_OVERFLOW_SAME_SIZE, so the
+    50 rows were squeezed onto the page's 48 (Tier B SSIM 0.47). Text the
+    window's edge cuts through is the page's own last line, drawn a little
+    lower in ours (otsi-annual-review's rows are 2% taller), so a run of
+    text starting at the edge does not count. Gridlines run on past the
+    last cell, so lines unbroken along half the band are rules, not text."""
+    ink = ink_mask(np.asarray(ours))
+
+    def whole_line(band, axis):
+        # Rows (axis=1) or columns (axis=0) of the band holding text.
+        if not band.size:
+            return False
+        rules = (longest_run(band, 1) >= 0.5 * band.shape[1])[:, None] | (
+            longest_run(band, 0) >= 0.5 * band.shape[0]
+        )[None, :]
+        text = (band & ~rules).any(axis=axis)
+        # Skip the run the edge cuts through, and the blank after it.
+        i = 0
+        while i < len(text) and text[i]:
+            i += 1
+        return bool(text[i:].any())
+
+    bottom, right = int(round(bottom)), int(round(right))
+    return whole_line(ink[bottom:, :right], 1) or whole_line(ink[:bottom, right:], 0)
+
+
 def window_to_page(ref, ours, scale):
     """Cut our capture to the part of the sheet one printed page shows.
 
@@ -209,18 +321,22 @@ def window_to_page(ref, ours, scale):
     (fit to page, a print scale) and need not start at A1. So the page is
     found in our capture from the words both read (page_in_capture), and
     `scale` becomes the size ratio those words give. Only when our capture
-    holds clearly more than that region (PAGE_WINDOW_OVERFLOW); otherwise,
+    holds clearly more than that region (PAGE_WINDOW_OVERFLOW), or a whole
+    line or column of text past it (text_past_window); otherwise,
     or when too few words pair, the capture is scored whole, as before."""
     found = page_in_capture(ref, ours)
     if not found:
         return ref, ours, scale
+    found = snap_window_to_ink(ref, ours, found)
     left, top, right, bottom, k = found
     left, top = max(0, int(round(left))), max(0, int(round(top)))
     right, bottom = min(ours.width, int(round(right))), min(ours.height, int(round(bottom)))
     if right - left < 16 or bottom - top < 16:
         return ref, ours, scale
-    overflow = PAGE_WINDOW_OVERFLOW_SAME_SIZE if abs(k - 1.0) <= GREEN_SCALE else PAGE_WINDOW_OVERFLOW
-    if ours.width <= (right - left) * overflow and ours.height <= (bottom - top) * overflow:
+    same_size = abs(k - 1.0) <= GREEN_SCALE
+    overflow = PAGE_WINDOW_OVERFLOW_SAME_SIZE if same_size else PAGE_WINDOW_OVERFLOW
+    holds_more = ours.width > (right - left) * overflow or ours.height > (bottom - top) * overflow
+    if not holds_more and not (same_size and text_past_window(ours, right, bottom)):
         return ref, ours, scale
     # Where the page runs past our capture (a capture cut at the screen's
     # height, a page holding more rows), the window keeps the page's size
@@ -243,13 +359,18 @@ def window_to_page(ref, ours, scale):
 # FURNITURE_GAP px separates from the rest of the page's ink is whitened.
 FURNITURE_BAND = 60
 FURNITURE_GAP = 12
+# Only a whole printed page has margins to hold furniture. The smallest
+# paper Calc prints, A5 landscape, is 559 px tall at 96 dpi; anything
+# shorter is a crop or a synthetic image whose first row of cells would
+# otherwise be taken for a header.
+FURNITURE_MIN_PAGE_HEIGHT = 500
 
 
 def strip_page_furniture(img):
     """`img` (a printed Tables page) with its header and footer ink erased."""
     mask = ink_mask(np.asarray(img))
     rows = np.flatnonzero(mask.any(axis=1))
-    if len(rows) < 2:
+    if len(rows) < 2 or mask.shape[0] < FURNITURE_MIN_PAGE_HEIGHT:
         return img
     h = mask.shape[0]
     lo, hi = 0, h
@@ -269,6 +390,23 @@ def strip_page_furniture(img):
     if lo:
         out.paste((255, 255, 255), (0, 0, img.width, lo))
     return out
+
+
+def clear_bottom_gridline(ours, ox, oy):
+    """Blank the bottom gridline of a capture whose cells, from (ox, oy), end
+    at a gridline on both their right and bottom edges; else change nothing.
+
+    The two share the corner pixel, which stays with the right one, so each
+    can be told from the other. A gridline is one pixel wide: when the column
+    (row) before the edge is all ink too, the viewport cut a fill short."""
+    cells = np.asarray(ours.crop((ox, oy, ours.width, ours.height)))
+    ink = ink_mask(cells)
+    if min(ink.shape) < 2 or not (ink[:, -1].all() and ink[-1, :].all()):
+        return
+    if ink[:, -2].all() or ink[-2, :].all():
+        return
+    blank = tuple(int(v) for v in background(cells))
+    ours.paste(blank, (ox, ours.height - 1, ours.width - 1, ours.height))
 
 
 def align(app, lo_path, ours_path, page_window=False):
@@ -310,8 +448,21 @@ def align(app, lo_path, ours_path, page_window=False):
         # then an ink bounding box, not a framed used range. Remove our
         # screen headings and crop to ink too, or their labels and the
         # unused cell padding get stretched into the document (#1348).
+        # With a gridline on both edges, clearing the right one below would
+        # take the corner from the bottom one, which would then read as cut ink.
+        clear_bottom_gridline(ours, ox, oy)
         cells = ours.crop((ox, oy, ours.width, ours.height))
-        ys, xs = np.nonzero(ink_mask(np.asarray(cells)))
+        ink = ink_mask(np.asarray(cells))
+        # A paged capture ends at its used range's last gridline: a line the
+        # whole height of our right edge (or width of our bottom edge) is
+        # that edge, not ink cut by the viewport. Counted, it made a whole
+        # page incomplete, and its headings were squeezed into the page
+        # (paginated-ods-header-margin, scale 1.30).
+        if ink.size and ink[:, -1].all():
+            ink[:, -1] = False
+        if ink.size and ink[-1, :].all():
+            ink[-1, :] = False
+        ys, xs = np.nonzero(ink)
         dark = np.asarray(ref.convert("L")) < 128
         ruled = long_lines(dark, axis=1) or long_lines(dark, axis=0)
         # Partial borders are not a heading frame, and a viewport cut
@@ -395,11 +546,13 @@ def compare_page(app, ref, ours, ref_words):
     ref_ink = ink_mask(np.asarray(ref)).sum()
     ink = float(ink_mask(np.asarray(ours)).sum() / ref_ink) if ref_ink else None
     ours_words = ocr_words(ours, app == "tables") if ref_words is not None else None
-    reread = None
+    reread = glyphs_agree = None
     if ref_words is not None and ours_words is not None:
-        reread = functools.partial(rescue_unread, ref.convert("L"), ours.convert("L"))
+        greys = ref.convert("L"), ours.convert("L")
+        reread = functools.partial(rescue_unread, *greys)
+        glyphs_agree = functools.partial(same_glyphs, *greys)
     detail = {}
-    words, disp, lost = match_words(ref_words, ours_words, reread=reread, detail=detail)
+    words, disp, lost = match_words(ref_words, ours_words, reread=reread, detail=detail, glyphs_agree=glyphs_agree)
     return {
         "missed_words": detail.get("missed_words", [])[:MISSED_WORDS_CAP],
         "lost_line_words": detail.get("lost_line_words", []),
@@ -658,45 +811,56 @@ def pick_sheet_page(lo_pages, ours_path):
     return best
 
 
+def sheet_reference(d, lo_pages, ours_path):
+    """What a sheet we captured in one image, and LibreOffice printed on
+    several pages (`lo_pages`, in order), is scored against: (path, page
+    number), the number None for the column strips stitched into
+    `d`/lo-strips.png. score_fixture and pixel_diff.py both choose here.
+
+    Tables opens the workbook's active sheet (as Excel and Calc do), but
+    LibreOffice prints every sheet from the first: a workbook that opens on
+    its third sheet was scored against its cover page (#1512). Score the
+    opening sheet against the printed page that shows it: the one, among
+    the first pages, that shares the most words with it (then the most
+    structure)."""
+    candidates = lo_pages[:SHEET_CANDIDATES]
+    best = pick_sheet_page(candidates, ours_path)
+    # The stitched strips stand in only when they share at least
+    # STRIPS_WORD_GAIN times the words the page picked alone does: a
+    # sheet's first strip of one column holds a sliver of what we draw
+    # (BICS: 0.11 against 0.73 joined), while a form printed over many
+    # pages also stitches into strips that share a little more (0.33
+    # against 0.49) and picture nothing we draw (#1343).
+    try:
+        edges = our_column_edges(load(ours_path))
+    except OSError:  # an unreadable capture: strips are set apart as before
+        edges = []
+    stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"), edges)
+    if stitched and word_overlap(stitched, ours_path) >= STRIPS_WORD_GAIN * word_overlap(best, ours_path):
+        return stitched, None
+    return best, page_no(best)
+
+
 def score_fixture(app, d, tier, ref_words_cache, feature=None):
     lo_pages = sorted(glob.glob(os.path.join(d, "lo-[0-9]*.png")), key=page_no)
     ours_pages = sorted(glob.glob(os.path.join(d, f"{tier}-[0-9]*.png")), key=page_no)
     if not lo_pages or not ours_pages:
         return None
+    n_printed = len(lo_pages)
     # Tier B can only see the pages on screen (capture.py stops at the
     # viewport), so it is scored on those; Tier A judges the rest. Tables
     # has no pages on screen: its Tier A dump is the grid's viewport too
-    # (tables/src/window.rs writes A-1 only), so a sheet LibreOffice prints
-    # on nine pages scored eight of them as missing. The real corpus showed
+    # (tables/src/window.rs writes A-1 only, except for PAGED_DUMP
+    # fixtures, whose page count is checked below), so a sheet LibreOffice
+    # prints on nine pages scored eight of them as missing. The real corpus showed
     # it (#1200): every Tables document red in A, amber in B, from the same
     # picture.
     partial = tier == "B" or app == "tables"
     lo_page = None
     page_window = False
     if app == "tables" and len(ours_pages) == 1 and len(lo_pages) > 1:
-        # Tables opens the workbook's active sheet (as Excel and Calc do),
-        # but LibreOffice prints every sheet from the first: a workbook
-        # that opens on its third sheet was scored against its cover page
-        # (#1512). Score the opening sheet against the printed page that
-        # shows it: the one, among the first pages, that shares the most
-        # words with it (then the most structure).
         page_window = True
-        candidates = lo_pages[:SHEET_CANDIDATES]
-        best = pick_sheet_page(candidates, ours_pages[0])
-        lo_page = page_no(best)
-        # The stitched strips stand in only when they share at least
-        # STRIPS_WORD_GAIN times the words the page picked alone does: a
-        # sheet's first strip of one column holds a sliver of what we draw
-        # (BICS: 0.11 against 0.73 joined), while a form printed over many
-        # pages also stitches into strips that share a little more (0.33
-        # against 0.49) and picture nothing we draw (#1343).
-        try:
-            edges = our_column_edges(load(ours_pages[0]))
-        except OSError:  # an unreadable capture: strips are set apart as before
-            edges = []
-        stitched = stitch_sheet_strips(candidates, os.path.join(d, "lo-strips.png"), edges)
-        if stitched and word_overlap(stitched, ours_pages[0]) >= STRIPS_WORD_GAIN * word_overlap(best, ours_pages[0]):
-            best, lo_page = stitched, None
+        best, lo_page = sheet_reference(d, lo_pages, ours_pages[0])
         lo_pages = [best]
     if partial:
         lo_pages = lo_pages[: len(ours_pages)]
@@ -728,6 +892,14 @@ def score_fixture(app, d, tier, ref_words_cache, feature=None):
     m["lost_line_words"] = [ln for p in per_page for ln in p.get("lost_line_words", [])]
     m["pages_lo"], m["pages_ours"] = len(lo_pages), len(ours_pages)
     m["page_count_match"] = partial or len(lo_pages) == len(ours_pages)
+    if tier == "A" and f"{app}/{feature}" in PAGED_DUMP:
+        # Here Tier A does write one image per printed page, so another
+        # number of images is our pagination differing from LibreOffice's.
+        # One image alone is a lost page break: Tables then writes the whole
+        # sheet, and window_to_page cuts a page 1 out of it that scores
+        # green (#3244).
+        m["pages_lo"] = n_printed
+        m["page_count_match"] = n_printed == len(ours_pages)
     if lo_page is not None:
         m["lo_page"] = lo_page
     if app == "tables" and feature == "wrap-text":
@@ -808,12 +980,24 @@ def format_lost_lines(m):
     return f"lost: {' '.join(lines)} missed: {', '.join(m.get('missed_words') or [])}"
 
 
+def tier_a_losses(card):
+    """Tier A's lost lines, one line per document that is not green there."""
+    return "".join(
+        f"{key} A:{tiers['A']['verdict']} {format_lost_lines(tiers['A']) or 'no lost lines'}\n"
+        for key, tiers in sorted(card.items())
+        if tiers.get("A") and tiers["A"]["verdict"] != "green"
+    )
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("fixtures")
     ap.add_argument("out")
     ap.add_argument("--baseline")
     ap.add_argument("--update-baseline", action="store_true")
+    ap.add_argument("--propose", metavar="PATH",
+                    help="also write the baseline this run would lock in (the committed "
+                         "one with this run's verdicts merged in) to PATH")
     # Repeatable: the combine job in render-parity.yml compares only the apps
     # a pull request reaches (`--app letters --app decks`).
     ap.add_argument("--app", action="append")
@@ -866,6 +1050,9 @@ def main():
     }
     with open(os.path.join(args.out, "scorecard.json"), "w") as f:
         json.dump(card, f, indent=2, sort_keys=True)
+    # run.sh prints it beside the ratchet's verdict for the real documents.
+    with open(os.path.join(args.out, "lost-lines.txt"), "w") as f:
+        f.write(tier_a_losses(card))
     for t in TIERS:
         if any(totals[t][k] for k in ("green", "amber", "red")):
             print(f"Tier {t}: " + ", ".join(f"{totals[t][k]} {k}" for k in VERDICT_RANK))

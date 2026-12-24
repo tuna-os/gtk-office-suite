@@ -130,6 +130,27 @@ How the reference lines up with each app:
 | Decks | slide canvas scaled to the slide size | PDF page = slide | Exact: same aspect, resampled |
 | Tables | column/row headers plus the used range, as drawn at 100% zoom with "Show gridlines" off | PDF of the sheet with headings on and gridlines off, cropped to its ink (the same headers + used range) | The size ratio of the two is reported as `scale`. Then both are cut to their cells: Calc prints headings boxed in black and we shade them, so headings are left out. Ours is resampled onto LibreOffice's cells. Gridlines are off on both sides because they are view furniture (Calc prints them black, screens draw them faint) and a printed gridline hides a thin cell border. |
 
+### Second reference: the Craft engines
+
+LibreOffice is a second implementation of the Office formats, with its own
+choices; most visibly it substitutes fonts, so a Calibri deck set in a
+wider face wraps every line differently from PowerPoint. WordCraft,
+GridCraft and DeckCraft ([storytold](https://github.com/storytold);
+MIT/Apache, pure Rust) aim at what Office shows and convert headlessly.
+`tools/render-lab/craft_render.py FIXTURES OUT [--craft-bin DIR]` renders
+the Office Open XML fixtures with them as `craft-N.png` beside `lo-N.png`;
+`pixel_diff.py OUT --ref craft` scores ours against them and
+`--ref craft --tier lo` scores LibreOffice against them. Where both
+references agree, a difference from both is ours; where they disagree,
+check the page before chasing either.
+
+It is a second opinion, not the gate: the ratchet still scores against
+LibreOffice. OpenDocument files have no Craft reference (GridCraft imports
+an .ods as data alone). For spreadsheets, Craft prints like Excel: each
+sheet's own page setup and only the active sheet. So it is comparable with
+the export lab's printouts (`lo_render.py --keep-print-scale`), not with
+the screen tiers' unscaled whole-workbook reference.
+
 ### Capture tiers: what each one proves
 
 | Tier | How | Proves | Cost | Runs |
@@ -199,7 +220,7 @@ The same rule applies to the existing oracle corpora.
 
 #### Known metric artifacts (left amber on purpose)
 
-Two scoring rules keep tesseract's misreads out of the word score without
+Three scoring rules keep tesseract's misreads out of the word score without
 loosening any budget (`compare.match_words`, `compare.reference_words`):
 
 - Same-text words pair nearest first over the whole page. Pairing in
@@ -213,6 +234,12 @@ loosening any budget (`compare.match_words`, `compare.reference_words`):
   text inside a picture (a deck's "Government of Canada" logo) is in no
   text layer but is on both pages. A misread of ours still counts against
   us.
+- A printed word also counts as found when ours matched an *alternate read*
+  of it: an unprinted reference read of the same length over the same box
+  (the 4x and 6x passes can read one cell as both "r9c2" and "ric2"), paired
+  within 6 px, where the pixels of both pages show the same glyphs
+  (`same_glyphs`). Text alone cannot tell a shared misread from a page of
+  ours that really shows "ric2" (`tables/fit-to-width`, #1937).
 
 That turned `letters/font-sizes` and `tables/number-formats` (render), and
 `letters/nested-list`, `letters/super-subscript` and `tables/chart-pie`
@@ -372,7 +399,7 @@ PR made rendering better or worse.
 
 The verdicts above lean on OCR, which misreads small or unhinted text on
 either side (see "Known metric artifacts"). The pixel scoreboard
-(`tools/render-lab/pixel_diff.py`) does not read anything: it compares each
+(`tools/render-lab/pixel_diff.py`) scores no words: it compares each
 page with LibreOffice's pixel by pixel and ranks every document, worst
 first.
 
@@ -385,6 +412,16 @@ first.
   high on pixel miss but low here is drifting (spacing, line heights,
   borders); one high on both differs inside its lines (fonts, wrapping,
   indents, tables).
+- **Tables is compared on aligned cells.** Its capture is the grid on
+  screen, not a printed page, so both sides are first cut to their cells
+  and ours is resampled onto LibreOffice's, by the same code as the tier
+  verdicts (`compare.align`). Headings are left out. An overall size
+  difference is not in this number but in the tier verdict's `scale`
+  metric. When LibreOffice printed several pages and we captured one
+  image, only the page that shows our sheet is scored (found with OCR, as
+  for the verdicts); the fixtures Tables writes page by page (`PAGED_DUMP`
+  in `capture.py`) still count each missing or extra page 1.0. A sheet
+  that cannot be aligned scores 1.0 and is named in the log.
 - Each page gets `pixel-N.png` beside its captures: red where only
   LibreOffice has ink, blue where only we do.
 

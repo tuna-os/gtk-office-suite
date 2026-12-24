@@ -229,7 +229,7 @@ mod imp {
             let item = Arc::new(item);
             let prev_item = self.item.replace(Some(item.clone()));
 
-            self.reactions.update(Some(item.reactions()));
+            self.reactions.update(item.reactions());
             self.update_read_receipts(item.read_receipts());
 
             let prev_source = prev_item.as_ref().and_then(|i| i.original_json());
@@ -1028,6 +1028,17 @@ impl Event {
     /// if any.
     pub(crate) fn thread_root_id(&self) -> Option<OwnedEventId> {
         self.item().content().thread_root()
+    }
+
+    /// The ID of the root of the thread where a reply in thread to this event
+    /// must be sent.
+    ///
+    /// It is the thread that contains this event, or a new thread with this
+    /// event as its root.
+    ///
+    /// Returns `None` if this event was not sent yet.
+    pub(crate) fn reply_thread_root_id(&self) -> Option<OwnedEventId> {
+        self.thread_root_id().or_else(|| self.event_id())
     }
 
     /// The number of replies in the thread with this event as its root.

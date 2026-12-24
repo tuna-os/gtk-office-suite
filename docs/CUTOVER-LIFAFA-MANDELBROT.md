@@ -3,8 +3,9 @@
 Lifafa (`lifafa/`, imported in #1957) and Mandelbrot (`mandelbrot/`, #1961)
 now live in this repository, but their standalone repositories,
 [tuna-os/lifafa](https://github.com/tuna-os/lifafa) and
-[tuna-os/mandelbrot](https://github.com/tuna-os/mandelbrot), still publish
-the apps, host their issue trackers and track upstream. This is the list of
+[tuna-os/mandelbrot](https://github.com/tuna-os/mandelbrot), still exist:
+they hold the earlier releases and issue trackers, and Lifafa's still publishes
+its signed Flatpak repository. This is the list of
 what has to move before either repository can be archived, in the order it
 has to happen. Archive a repository only when every box above its own
 "Archive" step is ticked.
@@ -15,16 +16,17 @@ What the two apps do today, for reference:
 |---|---|---|
 | Upstream | [hyprlab/hylki](https://github.com/hyprlab/hylki), merged continuously (`lifafa/fork/MAINTAINING.md`) | Fractal (GNOME), no remote (`mandelbrot/RELEASING.md`) |
 | App ID shipped | `org.tunaos.lifafa`, rewritten from `co.hyprlab.Hylki` at build time by `lifafa/fork/rebrand.sh` | `org.tunaos.mandelbrot` |
-| How users get updates | A signed OSTree repository on GitHub Pages: `https://tuna-os.github.io/lifafa/org.tunaos.lifafa.flatpakref` (`lifafa/fork/flatpak-repo.sh`, key `lifafa/fork/flatpak-repo.asc`) | OCI images on `ghcr.io/tuna-os/mandelbrot`, indexed in the TunaOS remote `oci+https://tunaos.org/flatpak` |
+| How users get updates | A signed OSTree repository on GitHub Pages: `https://tuna-os.github.io/lifafa/org.tunaos.lifafa.flatpakref` (`lifafa/fork/flatpak-repo.sh`, key `lifafa/fork/flatpak-repo.asc`) | `.flatpak` downloads on `mandelbrot-v*` GitHub Releases of this repository (#2294); the TunaOS remote that served the older builds is retired |
 | Versions | Upstream's plus a suffix, e.g. `1.47.1-tuna6` | Its own, e.g. `v14.1.1` |
 | Licence | AGPL-3.0-or-later | GPL-3.0-or-later |
 | Workflows in its own repo, not imported | `upstream-sync`, `fork-release`, `tuta-helper`, `proton-helper` | `publish-flatpak` (the org's reusable workflow), CI |
 | What this repository runs | `.github/workflows/lifafa.yml`: build, tests, RustSec and licences | `.github/workflows/mandelbrot.yml`: `matrixrtc` tests and the Flatpak build |
 | Separate repositories it needs that stay | [tuta-unofficial-sdk](https://github.com/tuna-os/tuta-unofficial-sdk), [proton-unofficial-sdk](https://github.com/tuna-os/proton-unofficial-sdk) (submodules) | none |
 
-The suite's own apps publish the way Mandelbrot does: `publish-flatpak.yml`
-calls `tuna-os/.github`'s reusable workflow per app, to GHCR and the TunaOS
-remote, behind the evidence and soak gates.
+The suite's own apps use the same reusable workflow of `tuna-os/.github` as
+Mandelbrot: `publish-flatpak.yml` calls it per app, behind the evidence and soak
+gates. Mandelbrot currently skips its registry push (#2294), and the TunaOS
+remote is retired.
 
 ## 0. Decisions
 
@@ -100,15 +102,17 @@ The questions those answer:
   `mandelbrot/org.tunaos.mandelbrot.json`, image path
   `ghcr.io/tuna-os/mandelbrot`), on its own `mandelbrot-v*` tags, with the
   GitHub Release notes it made in tuna-os/mandelbrot
-  (`build-aux/release-notes.py`, image digests).
+  (`build-aux/release-notes.py`, image digests). Since #2294 the GHCR push is
+  off (`publish: false`) and a release is its GitHub Release downloads, without
+  image digests, so it no longer waits on step 3's GHCR grant.
 - [ ] Lifafa: a publish job that runs `fork/rebrand.sh`, builds the manifest,
   and publishes to the channel decided in step 0 (both, during the
   transition). `.github/workflows/lifafa-flatpak.yml` builds both
   architectures (`lifafa/fork/with-suite-common.py` brings `../suite-common`
   and `../suite-common-core` into the tree first, since flatpak-builder
-  copies only `lifafa/` into the sandbox). On a `lifafa-v*` tag, or a manual
-  run with `publish` on, it also pushes the OCI images to
-  `ghcr.io/tuna-os/lifafa` (no index: the TunaOS remote is retired) and
+  copies only `lifafa/` into the sandbox). Only a `lifafa-v*` tag can publish
+  OCI images; a manual dispatch must target that tag prefix and have
+  `publish` on. Images go to `ghcr.io/tuna-os/lifafa` (no index: the TunaOS remote is retired), and
   `lifafa-release.yml` then attaches the bundles and `lifafa-<arch>.tar.gz`
   for FlatPark to the tag's release. None of it needs a signing key, only the
   GHCR grant in step 3. Decided 2026-12-17: there is no Pages OSTree
@@ -129,7 +133,8 @@ The questions those answer:
   `mandelbrot-x86_64.tar.gz`).
 - [ ] One dry run of each from a branch, publishing nothing, then one real
   release of each from here, installed and updated on a clean machine with
-  `flatpak update`.
+  `flatpak update` (Mandelbrot: from the release's `.flatpak`, as no remote
+  delivers it yet).
 - [ ] The standalone repositories' publish workflows disabled after that
   release, so nothing publishes from two places.
 
@@ -160,6 +165,9 @@ The questions those answer:
   attempt 2), so grant `letters`, `tables`, `decks` and `mandelbrot`.
   `ghcr.io/tuna-os/lifafa` does not exist yet; the first push from here
   creates it with this repository's access.
+  Mandelbrot's release no longer waits on this grant (#2294): it ships as
+  GitHub Release downloads, and the grant is only needed to push its images
+  again.
 - [x] The two SDK submodules stay where they are; check that this
   repository's checkouts can fetch them (they are public today). The import
   had left out their gitlinks, so no checkout had them; #2254 pins them at

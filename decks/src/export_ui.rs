@@ -27,6 +27,9 @@ fn menu_section() -> gio::Menu {
     section.append(Some("Export Slide as P_NG…"), Some("app.export-png"));
     section.append(Some("Send by _Email…"), Some("app.send-by-email"));
     section.append(Some("Send as _PDF by Email…"), Some("app.send-as-pdf-by-email"));
+    let chat = gio::MenuItem::new(Some("Share to _Chat…"), Some("app.share-to-chat"));
+    chat.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+    section.append_item(&chat);
     section
 }
 
@@ -112,6 +115,14 @@ pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, 
         act.connect_activate(send_by_email(ctl, window, "pdf", true));
         app.add_action(&act);
     }
+    // Share to Chat: a copy of the deck, as Save would write it, offered to
+    // a room chosen in Mandelbrot, which asks before it sends (A3, #3279).
+    {
+        let act = gio::SimpleAction::new("share-to-chat", None);
+        act.connect_activate(share_to_chat(ctl, window));
+        suite_common::chat_share::enable_while_running(&act);
+        app.add_action(&act);
+    }
     {
         let (ctl, win) = (ctl.clone(), window.clone());
         let act = gio::SimpleAction::new("export-png", None);
@@ -124,6 +135,33 @@ pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, 
             });
         });
         app.add_action(&act);
+    }
+}
+
+/// The handler for Share to Chat: write the deck to a private copy and hand
+/// that to Mandelbrot.
+fn share_to_chat(ctl: &Rc<DecksController>, window: &adw::ApplicationWindow) -> impl Fn(&gio::SimpleAction, Option<&glib::Variant>) + 'static {
+    let (ctl, win) = (ctl.clone(), window.clone());
+    move |_, _| {
+        let failed = |win: &adw::ApplicationWindow, e: &str| {
+            suite_common::show_error_dialog(Some(win), &suite_common::i18n("Could Not Share to Chat"), e);
+        };
+        let name = suite_common::mail::attachment_name(&stem(&ctl), "pptx");
+        let written = suite_common::chat_share::staging_dir().map_err(|e| e.to_string()).and_then(|dir| {
+            let path = dir.join(&name);
+            decks_core::write_deck_with_context(&path.to_string_lossy(), &ctl.deck(), &ctl.carried_for_save()).map(|()| path)
+        });
+        match written {
+            Ok(path) => {
+                let win = win.clone();
+                suite_common::chat_share::share_file(path, None, move |result| {
+                    if let Err(e) = result {
+                        failed(&win, &e);
+                    }
+                });
+            }
+            Err(e) => failed(&win, &e),
+        }
     }
 }
 
@@ -174,14 +212,20 @@ mod tests {
     }
 
     #[test]
-    fn the_export_section_offers_pdf_handouts_png_and_email() {
+    fn the_export_section_offers_pdf_handouts_png_email_and_chat() {
         let section = menu_section();
         let m: &gio::MenuModel = section.upcast_ref();
-        assert_eq!(m.n_items(), 5);
+        assert_eq!(m.n_items(), 6);
         assert_eq!(action_of(m, 0), Some(("app.export-pdf".into(), None)));
         assert_eq!(action_of(m, 2), Some(("app.export-png".into(), None)));
         assert_eq!(action_of(m, 3), Some(("app.send-by-email".into(), None)));
         assert_eq!(action_of(m, 4), Some(("app.send-as-pdf-by-email".into(), None)));
+        assert_eq!(action_of(m, 5), Some(("app.share-to-chat".into(), None)));
+        assert_eq!(
+            m.item_attribute_value(5, "hidden-when", None).and_then(|v| v.get::<String>()).as_deref(),
+            Some("action-disabled"),
+            "Share to Chat is not offered while Mandelbrot is not running"
+        );
         let handouts = m.item_link(1, "submenu").expect("a handouts submenu");
         let targets: Vec<Option<(String, Option<u32>)>> = (0..handouts.n_items()).map(|i| action_of(&handouts, i)).collect();
         assert_eq!(

@@ -22,7 +22,7 @@ Letters adds `--filesystem=xdg-run/gvfs` and `--talk-name=org.gnome.evolution.da
 | `--filesystem=xdg-documents` (read-write) | Documents are saved in place with a temporary file beside the target and a rename (`suite-common-core/src/atomic_save.rs`), and autosave and recovery copies live beside the document. | The one real candidate. Files chosen through the file dialog already arrive through the Documents portal, but a portal path is a FUSE view that does not let an app create a sibling file or rename over the original, which is what the crash-safe save needs. Dropping it means either saving through the portal's own write path (losing the sibling temp file) or accepting a weaker save. That trade is a decision, not a cleanup, and needs the crash-stress suite to say what it costs before anyone removes the grant. |
 | `--filesystem=xdg-run/gvfs` (Letters only) | Opening documents from `dav://`, `smb://` and similar locations, which GIO reports as FUSE paths under `/run/user/<uid>/gvfs` (`docs/rfc/0003-spike-results.md`). It was `/run/user` until #1996. | Already narrowed to the one directory it needs. Tables and Decks do not offer it; if they should open network locations, it is a feature request, not a hole. |
 | `--talk-name=org.gnome.evolution.dataserver.*` (Letters only) | The desktop's address book for the "@" person chips (INTEGRATION-PLAN A7): `suite-common/src/contacts.rs` lists the enabled address books in the EDS source registry and reads their cards with an address, over D-Bus, read-only. Lifafa has the same grant. | The interface names carry a version that changes between EDS releases (`AddressBook10`, `Sources5`), so the wildcard. Read over D-Bus, it needs none of Lifafa's `xdg-*/evolution:ro` filesystem grants. Tables and Decks get it when they have a person picker. |
-| `--talk-name=org.tunaos.mandelbrot` (Decks only) | "Present in Call…" (INTEGRATION-PLAN A5, ADR 0016): `decks/src/call_ui.rs` watches whether Mandelbrot is running, to show the item, and calls its `app.share-screen` action through `org.freedesktop.Application.ActivateAction`. | One application's own name, and only that action is called. Nothing is captured or sent through it: the screen share is Mandelbrot's, through the ScreenCast portal and the desktop's picker. |
+| `--talk-name=org.tunaos.mandelbrot` (Decks only) | "Present in Call…" (INTEGRATION-PLAN A5, ADR 0016): `decks/src/call_ui.rs` watches whether Mandelbrot is running, to show the item, and calls its `app.share-screen` action through `org.freedesktop.Application.ActivateAction`. "Share to Chat…" (A3, #3279) is shown the same way and calls `app.share-file` with the path of a copy of the deck. | One application's own name, and only those two actions are called. The screen share is Mandelbrot's, through the ScreenCast portal and the desktop's picker. A shared deck is granted to Mandelbrot alone, read-only and until the session ends, through the Documents portal (`suite-common/src/chat_share.rs`), so neither app needs a filesystem grant for it; Mandelbrot asks before it sends. |
 
 Apart from Letters' address book and Decks' call to Mandelbrot, no `--talk-name`, no `--share=network` and no home-directory access are
 requested by the office apps; `docs/rfc/0005-collaboration-in-the-apps.md`
@@ -35,7 +35,7 @@ its own comments:
 
 | Grant | Why it is there | Narrowing |
 |---|---|---|
-| `--socket=pulseaudio` | The new-mail sound, and the microphone for dictating a quick reply (#3040, `lifafa/src/app/audio_recorder.rs`). Dictation is off by default, records only while its button is on, and sends the recording to a server on this machine unless a remote one is allowed. | The socket covers playback and recording together, so the sandbox itself does not stop Lifafa from recording. Recording through a portal would put the desktop's own prompt in front of the microphone; it is still to do in #3040. |
+| `--socket=pulseaudio` | The new-mail sound, and the microphone for dictating a quick reply (#3040, `lifafa/src/app/audio_recorder.rs`). Dictation is off by default, records only while its button is on, and sends the recording to a server on this machine unless a remote one is allowed. | The socket covers playback and recording together, so the sandbox itself does not stop Lifafa from recording. Recording cannot go through a portal: xdg-desktop-portal has no microphone portal an app can use. The Camera portal carries no audio, and the old Device portal's `AccessDevice` refused sandboxed callers and has since been removed ([discussion](https://github.com/flatpak/xdg-desktop-portal/discussions/1142)). Revisit when upstream ships a microphone portal. |
 | `--talk-name=org.freedesktop.secrets` | Keyring: passwords and OAuth tokens. | Could move to the Secret portal (`org.freedesktop.portal.Secret`), which gives one app-private secret rather than the whole keyring service. A real narrowing, but a migration of stored credentials. |
 | `--talk-name=org.gnome.OnlineAccounts`, `org.gnome.Settings`, `org.gnome.evolution.dataserver.*`, `org.gnome.Contacts` | Import accounts from GNOME Online Accounts; "Open Online Accounts"; read contacts and calendars; "Open GNOME Contacts". | The EDS and GOA names are the integration (INTEGRATION-PLAN A7, B7). `org.gnome.Settings` and `org.gnome.Contacts` exist only for two buttons and are the cheapest to drop if the buttons go through `xdg-open`/portal launching instead. |
 | `--talk-name=org.kde.StatusNotifierWatcher`, `com.canonical.Unity`, `org.gnome.Nautilus`, `com.microsoft.identity.broker1` | Tray icon, dock badge, "Restart Files" after the extension install, Microsoft sign-in on managed devices. | Each serves one optional feature. |
@@ -53,6 +53,36 @@ variables. No filesystem access: attachments and uploads go through the file
 chooser portal. A call also needs the camera, which it reaches through the
 Camera portal (`src/components/camera`), not a device grant. Nothing to narrow
 here; the release manifest, when it lands, should be diffed against this one.
+
+### Decided: the address book is opt-in (#3286)
+
+"New Direct Chat" offers the desktop's contacts that have a Matrix ID, when
+Mandelbrot can reach Evolution Data Server. **The manifests do not grant that
+access.** A person who wants it gives it to their own installation:
+
+```bash
+flatpak override --user --talk-name='org.gnome.evolution.dataserver.*' org.tunaos.mandelbrot
+```
+
+and takes it back with:
+
+```bash
+flatpak override --user --no-talk-name='org.gnome.evolution.dataserver.*' org.tunaos.mandelbrot
+```
+
+Restart Mandelbrot after either. A build outside Flatpak has no filtered
+session bus and needs neither.
+
+The reason: the name covers every address book, and calendars too, for reading
+and writing, and Flatpak cannot narrow it to reading contacts. Mandelbrot has
+network access and shows other people's content, so a compromised Mandelbrot
+could send the address book away.
+
+Contacts are matched on this machine and never uploaded: nothing is requested
+about a contact that is only suggested, and picking one uses that one ID to
+start the chat. The text typed in the search field goes to the homeserver, with
+or without contacts. Without the access, or without contacts, the dialog lists
+the server's results only.
 
 ## Order of work
 

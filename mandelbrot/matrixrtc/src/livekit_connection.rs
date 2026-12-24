@@ -10,11 +10,13 @@
 //!
 //! [`RtcEncryptionManager`]: crate::encryption_manager::RtcEncryptionManager
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use livekit::{
     Room, RoomEvent, RoomOptions,
     e2ee::{
         E2eeOptions, EncryptionType,
-        key_provider::{KeyProvider, KeyProviderOptions},
+        key_provider::{KeyDerivationAlgorithm, KeyProvider, KeyProviderOptions},
     },
     id::{ParticipantIdentity, TrackSid},
     options::TrackPublishOptions,
@@ -23,7 +25,7 @@ use livekit::{
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::{encryption_manager::KeyRingEntry, key_transport::CallMembershipIdentity};
 
@@ -117,6 +119,66 @@ pub async fn fetch_sfu_config(
     Ok(response.json().await?)
 }
 
+/// The options of the key provider that holds the media keys of a call.
+///
+/// They must match the ones of Element Call, or neither client can decrypt
+/// the media of the other.
+fn media_key_provider_options() -> KeyProviderOptions {
+    KeyProviderOptions {
+        // MatrixRTC keys are full encryption keys, not ratcheting material.
+        ratchet_window_size: 0,
+        // Element Call derives the frame keys with HKDF. The default of
+        // LiveKit is PBKDF2.
+        key_derivation_algorithm: KeyDerivationAlgorithm::HKDF,
+        // The encryption manager rotates the key index modulo 256. With the
+        // default ring of 16 keys, the key provider refuses higher indices.
+        key_ring_size: 256,
+        ..Default::default()
+    }
+}
+
+/// Set the media key of a participant in the key provider.
+///
+/// Returns whether the provider accepted the key. A key that the provider
+/// cannot hold is dropped with a warning, which never contains the key.
+fn set_media_key(
+    key_provider: &KeyProvider,
+    rtc_backend_identity: &str,
+    key_index: u32,
+    key: Vec<u8>,
+) -> bool {
+    let Ok(index) = i32::try_from(key_index) else {
+        warn!("Ignoring the media key of {rtc_backend_identity}: invalid index {key_index}");
+        return false;
+    };
+
+    let identity = ParticipantIdentity(rtc_backend_identity.to_owned());
+    let accepted = key_provider.set_key(&identity, index, key);
+    if !accepted {
+        warn!("The media key of {rtc_backend_identity} at index {key_index} was refused");
+    }
+    accepted
+}
+
+/// The key index that our own tracks must encrypt with after a media key was
+/// handed to the key provider, or `None` if that key does not change it.
+///
+/// Only a key of our own that the provider accepted counts. The latest one
+/// wins, whatever its index: the index wraps from 255 to 0, and restarts at 0
+/// in a new session.
+fn new_sender_key_index(
+    local_identity: &str,
+    key_identity: &str,
+    key_index: u32,
+    accepted: bool,
+) -> Option<i32> {
+    if !accepted || key_identity != local_identity {
+        return None;
+    }
+
+    i32::try_from(key_index).ok()
+}
+
 /// A connection to a LiveKit SFU for a MatrixRTC call.
 ///
 /// The connection owns the LiveKit room and the per-participant key
@@ -127,6 +189,12 @@ pub async fn fetch_sfu_config(
 pub struct LivekitCallConnection {
     room: Room,
     key_provider: KeyProvider,
+    /// The key index that our own tracks must encrypt with, `None` until our
+    /// own key is set.
+    ///
+    /// The lock is held while the index is applied to the frame cryptors, so
+    /// that a concurrent call cannot apply an older index last.
+    sender_key_index: Mutex<Option<i32>>,
 }
 
 impl LivekitCallConnection {
@@ -139,12 +207,7 @@ impl LivekitCallConnection {
     pub async fn connect(
         sfu_config: &SfuConfig,
     ) -> Result<(Self, mpsc::UnboundedReceiver<RoomEvent>), LivekitError> {
-        // MatrixRTC keys are full encryption keys, not ratcheting material:
-        // match Element Call's external key provider configuration.
-        let key_provider = KeyProvider::new(KeyProviderOptions {
-            ratchet_window_size: 0,
-            ..Default::default()
-        });
+        let key_provider = KeyProvider::new(media_key_provider_options());
 
         // `RoomOptions` is non-exhaustive, so it cannot be built with a
         // struct expression.
@@ -157,7 +220,12 @@ impl LivekitCallConnection {
         let (room, events) = Room::connect(&sfu_config.url, &sfu_config.jwt, options).await?;
         info!("Connected to LiveKit room {}", room.name());
 
-        Ok((Self { room, key_provider }, events))
+        let connection = Self {
+            room,
+            key_provider,
+            sender_key_index: Mutex::new(None),
+        };
+        Ok((connection, events))
     }
 
     /// The underlying LiveKit room.
@@ -175,13 +243,52 @@ impl LivekitCallConnection {
     ///
     /// Call this for every
     /// [`EncryptionKeyChanged`](crate::call_session::RtcCallSessionEvent::EncryptionKeyChanged)
-    /// event of the session, including our own keys.
+    /// event of the session, including our own keys. Our own tracks encrypt
+    /// with our key that was set last.
     pub fn set_participant_key(&self, rtc_backend_identity: &str, key_index: u32, key: Vec<u8>) {
-        self.key_provider.set_key(
-            &ParticipantIdentity(rtc_backend_identity.to_owned()),
-            i32::try_from(key_index).unwrap_or(0),
-            key,
-        );
+        let accepted = set_media_key(&self.key_provider, rtc_backend_identity, key_index, key);
+
+        if let Some(index) = new_sender_key_index(
+            &self.local_identity(),
+            rtc_backend_identity,
+            key_index,
+            accepted,
+        ) {
+            *self.lock_sender_key_index() = Some(index);
+            self.apply_sender_key_index();
+        }
+    }
+
+    /// Make the frame cryptors of our own tracks encrypt with our current key.
+    ///
+    /// LiveKit creates the frame cryptor of every published track at key index
+    /// 0. The methods of this type that set a key or publish a track already
+    /// call this. LiveKit also publishes the tracks again by itself after it
+    /// restarted its connection, so call this for every
+    /// [`RoomEvent::LocalTrackPublished`] too.
+    ///
+    /// This does nothing until our own key is set, and never changes the frame
+    /// cryptors of other participants.
+    pub fn apply_sender_key_index(&self) {
+        let sender_key_index = self.lock_sender_key_index();
+        let Some(index) = *sender_key_index else {
+            return;
+        };
+
+        let local_identity = self.room.local_participant().identity();
+        for ((identity, _), cryptor) in self.room.e2ee_manager().frame_cryptors() {
+            if identity == local_identity {
+                cryptor.set_key_index(index);
+            }
+        }
+    }
+
+    /// Lock the key index of our own tracks.
+    fn lock_sender_key_index(&self) -> MutexGuard<'_, Option<i32>> {
+        // The index is always valid, even if a thread panicked with the lock.
+        self.sender_key_index
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Apply a whole key ring (e.g. from
@@ -217,6 +324,7 @@ impl LivekitCallConnection {
                 },
             )
             .await?;
+        self.apply_sender_key_index();
         Ok(())
     }
 
@@ -243,6 +351,7 @@ impl LivekitCallConnection {
                 },
             )
             .await?;
+        self.apply_sender_key_index();
         Ok(publication.sid())
     }
 
@@ -272,6 +381,7 @@ impl LivekitCallConnection {
                 },
             )
             .await?;
+        self.apply_sender_key_index();
         Ok(publication.sid())
     }
 
@@ -295,4 +405,127 @@ impl LivekitCallConnection {
 /// participant identity (`{user_id}:{device_id}`).
 pub fn legacy_participant_identity(membership: &CallMembershipIdentity) -> String {
     format!("{}:{}", membership.user_id, membership.device_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_keys_are_derived_with_hkdf() {
+        assert!(matches!(
+            media_key_provider_options().key_derivation_algorithm,
+            KeyDerivationAlgorithm::HKDF
+        ));
+    }
+
+    #[test]
+    fn media_keys_are_not_ratcheted() {
+        assert_eq!(media_key_provider_options().ratchet_window_size, 0);
+    }
+
+    #[test]
+    fn key_ring_holds_every_key_index() {
+        assert_eq!(media_key_provider_options().key_ring_size, 256);
+    }
+
+    #[test]
+    fn key_provider_keeps_keys_up_to_the_last_index() {
+        let key_provider = KeyProvider::new(media_key_provider_options());
+        let identity = ParticipantIdentity("@alice:example.org:DEVICE".to_owned());
+
+        for (key_index, byte) in [(0, 1), (16, 2), (255, 3)] {
+            let key = vec![byte; 16];
+            assert!(
+                key_provider.set_key(&identity, key_index, key.clone()),
+                "the key at index {key_index} was refused"
+            );
+            assert_eq!(
+                key_provider.get_key(&identity, key_index),
+                Some(key),
+                "wrong key at index {key_index}"
+            );
+        }
+    }
+
+    #[test]
+    fn out_of_range_key_index_does_not_replace_another_key() {
+        let key_provider = KeyProvider::new(media_key_provider_options());
+        let identity = ParticipantIdentity("@alice:example.org:DEVICE".to_owned());
+        let key = vec![1; 16];
+        assert!(set_media_key(
+            &key_provider,
+            identity.as_str(),
+            0,
+            key.clone()
+        ));
+
+        for key_index in [256, u32::MAX] {
+            assert!(!set_media_key(
+                &key_provider,
+                identity.as_str(),
+                key_index,
+                vec![2; 16]
+            ));
+        }
+
+        assert_eq!(key_provider.get_key(&identity, 0), Some(key));
+        assert_eq!(key_provider.get_latest_key_index(), 0);
+    }
+
+    const ALICE: &str = "@alice:example.org:DEVICE";
+    const BOB: &str = "@bob:example.org:DEVICE";
+
+    /// The key index Alice's own tracks end on after the given keys, as
+    /// `(identity, key index)`, went through a real key provider.
+    fn sender_key_index_after(keys: &[(&str, u32)]) -> Option<i32> {
+        let key_provider = KeyProvider::new(media_key_provider_options());
+        let mut sender_key_index = None;
+
+        for &(identity, key_index) in keys {
+            let accepted = set_media_key(&key_provider, identity, key_index, vec![1; 16]);
+            if let Some(index) = new_sender_key_index(ALICE, identity, key_index, accepted) {
+                sender_key_index = Some(index);
+            }
+        }
+
+        sender_key_index
+    }
+
+    #[test]
+    fn own_key_moves_the_sender_key_index() {
+        assert_eq!(sender_key_index_after(&[(ALICE, 0)]), Some(0));
+        assert_eq!(sender_key_index_after(&[(ALICE, 0), (ALICE, 1)]), Some(1));
+    }
+
+    #[test]
+    fn key_of_another_participant_does_not_move_the_sender_key_index() {
+        assert_eq!(sender_key_index_after(&[(BOB, 3)]), None);
+        assert_eq!(sender_key_index_after(&[(ALICE, 1), (BOB, 3)]), Some(1));
+    }
+
+    #[test]
+    fn refused_own_key_does_not_move_the_sender_key_index() {
+        assert_eq!(new_sender_key_index(ALICE, ALICE, 2, false), None);
+        // The provider refuses 256, and the other index does not fit `i32`.
+        for key_index in [256, u32::MAX] {
+            assert_eq!(
+                sender_key_index_after(&[(ALICE, 1), (ALICE, key_index)]),
+                Some(1)
+            );
+        }
+    }
+
+    #[test]
+    fn sender_key_index_follows_a_wrap_to_zero() {
+        assert_eq!(sender_key_index_after(&[(ALICE, 255), (ALICE, 0)]), Some(0));
+    }
+
+    #[test]
+    fn sender_key_index_ends_on_the_last_own_key_of_a_ring() {
+        assert_eq!(
+            sender_key_index_after(&[(ALICE, 4), (ALICE, 5), (BOB, 9), (ALICE, 6)]),
+            Some(6)
+        );
+    }
 }

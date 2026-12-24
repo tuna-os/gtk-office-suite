@@ -2,8 +2,8 @@
 
 Mandelbrot has native MatrixRTC voice and video calling: calls run inside the app, with a GNOME
 call UI, and no embedded browser. Calling is **experimental** — it works against live
-homeservers and interoperates with Element Call, but it is new code and still has the gaps listed
-under [Known limitations](#known-limitations). Please
+homeservers, but it is new code. Audio and video with Element Call work only in part; see
+[Interoperability](#interoperability) and [Known limitations](#known-limitations). Please
 [file issues](https://github.com/tuna-os/gtk-office-suite/issues?q=is%3Aissue+label%3Amandelbrot) for anything that does not work.
 
 For the implementation side, see [ARCHITECTURE.md](ARCHITECTURE.md#matrixrtc-calling).
@@ -56,6 +56,15 @@ publishes your call membership after it has connected to the SFU, so other parti
 you "in" a call whose media you could not reach. If the SFU connection drops mid-call, Mandelbrot
 retries it with a growing delay (up to 30 seconds) for as long as you are in the call.
 
+### Staying awake
+
+During a call, also while it connects or reconnects, Mandelbrot asks the desktop not to suspend the
+computer. While your camera, a participant's video or a shared screen is on, it also asks to keep
+the screen on. Both requests end when the call ends or fails, when you log out, or when you quit
+Mandelbrot. If you close the window while
+[running in the background](BACKGROUND-NOTIFICATIONS.md) is on, the call goes on: the screen can then
+turn off, but the computer still does not suspend.
+
 ### Incoming calls
 
 When someone starts a call and their client sends a call notification (MSC4075
@@ -67,6 +76,11 @@ Shell releases, and shown as a normal notification with action buttons elsewhere
 Whether the notification arrives at all depends on your homeserver's push rules matching the
 `m.rtc.notification` event. Mandelbrot does not ring through its own system; if the server does not
 flag the event as notifying, there is nothing to show.
+
+Calls ring under every value of the suite's shared notification policy (`notification-policy` in
+`org.tunaos.suite`), `none` included: that policy silences messages, which can be read later, while
+a call that does not ring is missed. See
+[Shared notification policy](BACKGROUND-NOTIFICATIONS.md#shared-notification-policy).
 
 ## Audio and video
 
@@ -93,8 +107,10 @@ Call media is end-to-end encrypted:
 * Each participant has its own media key. Mandelbrot sends its key to the other participants'
   devices as `io.element.call.encryption_keys` to-device messages, Olm-encrypted with the same
   device encryption used for messages.
-* The existing key is shared with new joiners, and a new key is rotated in when someone leaves, so
-  a participant who left cannot decrypt what follows.
+* The existing key is shared with someone who joins soon after it was made. A new key is handed out
+  for later joiners and when someone leaves. Mandelbrot switches its own media to the new key about
+  a second after sending it, so that the others have it by then. A participant who left cannot
+  decrypt what follows.
 * The LiveKit SFU forwards media it cannot decrypt.
 
 The call servers are reached over TLS only. The `lk-jwt-service` of a call is named in a call
@@ -120,10 +136,13 @@ it. Against **Element Call v0.22.0** on a live stack (see
 * calls connect in either direction,
 * crash cleanup through delayed events works across the two implementations.
 
+Encrypted audio and video work in both directions against **Element Call v0.30.2**, also when it
+joins late and while others join and leave. This was measured with a test client that uses
+Mandelbrot's calling engine, not the app's UI or capture code; see
+[tests/e2e/CONFORMANCE.md](../tests/e2e/CONFORMANCE.md#our-sender-stays-on-key-index-0-fixed).
+
 Known interop gaps:
 
-* End-to-end encrypted _media_ with Element Call is expected to work but has not yet been proven
-  end to end.
 * Element Call's experimental MSC4354 "matrix 2.0" mode (sticky timeline memberships) is not
   supported: Mandelbrot cannot see Element Call participants running in that mode.
 
@@ -132,6 +151,9 @@ Other MatrixRTC clients have not been tested.
 ## Known limitations
 
 * **Experimental status**: calling is marked experimental in [FEATURES.md](FEATURES.md).
+* **Both Mandelbrot users need a recent build**: builds from before the switch to Element Call's key
+  derivation (HKDF) derive different media keys. Both users must run a build with this change to
+  hear and see each other.
 * **Mandelbrot does not ring**: starting a call does not send an `m.rtc.notification`, so the
   other side is not alerted. Tell them, or start the call from a client that rings.
 * **No device pickers**: input and output follow the system defaults (see

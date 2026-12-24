@@ -7,16 +7,23 @@
 //! `application.rs`.
 //!
 //! * `open-room(target)` shows a room, user or event.
-//! * `start-call(target)` shows the call view of a room.
+//! * `start-call(target)` shows the call view of a room, or the room itself
+//!   when the account cannot call in it, see [`StartCallView`].
 //! * `share-file(path, room)` shows the confirmation for sending a file in a
-//!   room (the current one when `room` is empty), see [`ShareRequest`].
+//!   room, see [`ShareRequest`]. When `room` is empty, a dialog first asks
+//!   which room, see [`can_share_in`].
 //!
 //! `target` is anything a person might paste: a room ID (`!abc:example.org`, or
 //! `!` and a 43-character hash without a server name since room version 12), a
 //! room alias (`#room:example.org`), a user ID (`@alice:example.org`), a
 //! `matrix:` URI or a `https://matrix.to/#/…` link.
 
-use std::fmt;
+use std::{cmp::Ordering, fmt};
+
+use matrix_sdk::RoomState;
+use secular::normalized_lower_lay_string;
+
+use crate::session::RoomCategory;
 
 /// Why a `target` could not be understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +82,31 @@ pub(crate) fn target_to_uri(target: &str) -> Result<String, TargetError> {
     Ok(format!("matrix:{kind}/{rest}"))
 }
 
+/// What `start-call` shows for a room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartCallView {
+    /// The preview of a room the account does not know, which offers to join
+    /// it.
+    Preview,
+    /// The room's own page: the invitation, the request for one, the room that
+    /// was left with its menu to rejoin, or the overview of a space.
+    Room,
+    /// The room with its call view, where the person can join the call.
+    Call,
+}
+
+impl StartCallView {
+    /// The view for a room, given the account's state in it and whether it is
+    /// a space, or `None` if the account does not know the room.
+    pub(crate) fn new(room: Option<(RoomState, bool)>) -> Self {
+        match room {
+            None => Self::Preview,
+            Some((RoomState::Joined, false)) => Self::Call,
+            Some(_) => Self::Room,
+        }
+    }
+}
+
 /// Why a `share-file` request was refused before anything was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ShareError {
@@ -97,8 +129,8 @@ impl fmt::Display for ShareError {
 }
 
 /// A `share-file(path, room)` request, checked. `room` is a room ID
-/// (`!id:server`, or `!hash` since room version 12) or alias (`#alias:server`),
-/// or `None` for the room that is open.
+/// (`!id:server`, or `!hash` since room version 12) or an alias
+/// (`#alias:server`), or `None` to ask the person which room.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShareRequest {
     pub(crate) path: std::path::PathBuf,
@@ -147,6 +179,52 @@ fn is_room_id(rest: &str) -> bool {
             && rest
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+}
+
+/// Whether the dialog that asks which room to share a file in offers a room.
+///
+/// Those are the rooms where the composer is available, so who else can join or
+/// read the room does not matter. A tombstoned room is one that was upgraded,
+/// which has no composer even when its successor is not known yet.
+pub(crate) fn can_share_in(
+    category: RoomCategory,
+    is_joined: bool,
+    is_tombstoned: bool,
+    can_send_message: bool,
+) -> bool {
+    is_joined
+        && !is_tombstoned
+        && can_send_message
+        && !matches!(category, RoomCategory::Space | RoomCategory::Outdated)
+}
+
+/// Whether the room chosen in that dialog may be offered, given the session it
+/// belongs to and the one that the window shows now.
+///
+/// The window can switch to another account, or the account can log out, while
+/// the dialog is open.
+pub(crate) fn is_of_shown_session<S: PartialEq>(
+    room_session: Option<&S>,
+    shown_session: Option<&S>,
+) -> bool {
+    room_session.is_some() && room_session == shown_session
+}
+
+/// The order of two rooms in that dialog, given their latest activity: the most
+/// recent first.
+pub(crate) fn newest_first(a: u64, b: u64) -> Ordering {
+    b.cmp(&a)
+}
+
+/// Whether a room matches what was typed in the search entry of that dialog, by
+/// its name or its alias, whatever the case and the diacritics.
+pub(crate) fn matches_search(display_name: &str, alias: Option<&str>, search: &str) -> bool {
+    let search = normalized_lower_lay_string(search.trim());
+
+    [Some(display_name), alias]
+        .into_iter()
+        .flatten()
+        .any(|text| normalized_lower_lay_string(text).contains(&search))
 }
 
 /// Whether `rest` is `localpart:server`, both present, with nothing that could
@@ -231,6 +309,36 @@ mod tests {
         assert!(target_to_uri("!abc:example.org/../x").is_err());
         assert!(target_to_uri("#a:example.org?via=evil").is_err());
     }
+
+    #[test]
+    fn a_call_is_offered_only_in_a_joined_room() {
+        assert_eq!(StartCallView::new(None), StartCallView::Preview);
+        assert_eq!(
+            StartCallView::new(Some((RoomState::Joined, false))),
+            StartCallView::Call
+        );
+        for state in [
+            RoomState::Invited,
+            RoomState::Knocked,
+            RoomState::Left,
+            RoomState::Banned,
+        ] {
+            assert_eq!(
+                StartCallView::new(Some((state, false))),
+                StartCallView::Room,
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_space_has_no_call() {
+        assert_eq!(
+            StartCallView::new(Some((RoomState::Joined, true))),
+            StartCallView::Room
+        );
+    }
+
     #[test]
     fn a_share_request_needs_an_absolute_path() {
         assert_eq!(ShareRequest::parse("", ""), Err(ShareError::NoFile));
@@ -242,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn a_share_request_without_a_room_means_the_open_room() {
+    fn a_share_request_without_a_room_asks_which_room() {
         let request = ShareRequest::parse("/home/a/report.pdf", "").unwrap();
         assert_eq!(
             request,
@@ -326,6 +434,80 @@ mod tests {
         ] {
             assert!(target_to_uri(&bad).is_err(), "{bad}");
             assert!(ShareRequest::parse("/x/a.pdf", &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_file_can_be_shared_in_any_joined_room_with_a_composer() {
+        // Nothing is asked about who can join: private rooms and direct chats
+        // are in these categories too.
+        for category in [
+            RoomCategory::Favorite,
+            RoomCategory::Normal,
+            RoomCategory::Bridges,
+            RoomCategory::LowPriority,
+        ] {
+            assert!(can_share_in(category, true, false, true), "{category:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_cannot_be_shared_in_a_space_or_an_upgraded_room() {
+        assert!(!can_share_in(RoomCategory::Space, true, false, true));
+        assert!(!can_share_in(RoomCategory::Outdated, true, false, true));
+        assert!(!can_share_in(RoomCategory::Normal, true, true, true));
+    }
+
+    #[test]
+    fn a_file_cannot_be_shared_in_a_room_that_is_not_joined() {
+        for category in [
+            RoomCategory::Invited,
+            RoomCategory::Knocked,
+            RoomCategory::Left,
+            RoomCategory::Ignored,
+        ] {
+            assert!(!can_share_in(category, false, false, true), "{category:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_cannot_be_shared_without_the_permission_to_send_messages() {
+        assert!(!can_share_in(RoomCategory::Normal, true, false, false));
+    }
+
+    #[test]
+    fn a_chosen_room_is_offered_only_while_its_session_is_shown() {
+        let (first, second) = ("first session", "second session");
+        assert!(is_of_shown_session(Some(&first), Some(&first)));
+        // The window switched to another account.
+        assert!(!is_of_shown_session(Some(&first), Some(&second)));
+        // No session is shown, or the room's one is gone.
+        assert!(!is_of_shown_session(Some(&first), None));
+        assert!(!is_of_shown_session(None, Some(&first)));
+        assert!(!is_of_shown_session::<&str>(None, None));
+    }
+
+    #[test]
+    fn the_most_recent_rooms_come_first() {
+        let mut activity = [20, 0, 30, 10];
+        activity.sort_by(|a, b| newest_first(*a, *b));
+        assert_eq!(activity, [30, 20, 10, 0]);
+    }
+
+    #[test]
+    fn a_room_is_found_by_name_or_alias() {
+        let alias = Some("#cafe-team:example.org");
+        assert!(matches_search("Équipe du Café", alias, "equipe"));
+        assert!(matches_search("Équipe du Café", None, " CAFÉ "));
+        assert!(matches_search("Équipe du Café", alias, "#cafe-team"));
+        assert!(!matches_search("Équipe du Café", None, "#cafe-team"));
+        assert!(!matches_search("Équipe du Café", alias, "budget"));
+    }
+
+    #[test]
+    fn an_empty_search_finds_every_room() {
+        for search in ["", "  "] {
+            assert!(matches_search("Suite", None, search), "{search:?}");
         }
     }
 }

@@ -74,6 +74,7 @@ then updates GObject properties, which the Blueprint UI binds to.
 | Simplified sliding sync (MSC4186) | `src/session/sync.rs`, `is_sliding_sync_unsupported_error` in `src/session/mod.rs` |
 | QR code login (MSC4108) | `src/login/qr_code_page.rs`, `src/components/camera/`, `src/account_settings/user_session/link_device_subpage.rs` |
 | Threads (MSC3440) | `src/session_view/room_history/thread_panel.rs` |
+| Pinned messages | `src/session_view/room_history/pinned_panel.rs` |
 | Polls (MSC3381) | `src/session_view/room_history/message_toolbar/create_poll_dialog.rs`, `src/session_view/room_history/message_row/poll.rs` |
 | Voice message recording (MSC3245) | `src/utils/media/audio_recorder.rs` |
 | Spaces navigation and hierarchy | `src/session/sidebar_data/space_{graph,list,item}.rs` (space graph, switcher, per-space filters), `src/session_view/sidebar/space_row.rs`, `src/session/space_hierarchy/`, `src/session_view/space_overview/`; design in [design/spaces-navigation.md](design/spaces-navigation.md) |
@@ -145,6 +146,8 @@ Its tests in `matrixrtc/tests/` are ported from matrix-js-sdk, plus Element Call
   `CallState` (participants, connection state, mute, camera and screen-share toggles),
   `CallParticipant` and `CallConnectionState`. It sits in the session layer, so `src/session/`
   never depends on `src/session_view/`.
+* `src/session/call/inhibit.rs` works out from the `CallState`s whether the session must not suspend
+  or go idle, and holds the `gtk_application_inhibit()` cookie for the `CallManager`.
 * `src/session_view/call/` renders `CallState`.
 
 ```text

@@ -134,10 +134,13 @@ impl Compose {
                 ComposeStep::Insert { at, paths }
             }
             ComposeStep::Replace { at, path } => match self.attachments.get_mut(at) {
-                Some(slot) => ComposeStep::Replace {
-                    at,
-                    path: std::mem::replace(slot, path),
-                },
+                Some(slot) => {
+                    self.signing.replaced(slot, &path);
+                    ComposeStep::Replace {
+                        at,
+                        path: std::mem::replace(slot, path),
+                    }
+                }
                 // Nothing at `at` any more: put the file back at the end.
                 None => {
                     let at = self.attachments.len();

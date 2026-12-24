@@ -17,7 +17,7 @@ def letters(img):
     from docx.enum.section import WD_ORIENT
     from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
     from docx.oxml import parse_xml
-    from docx.shared import Inches, Pt, RGBColor
+    from docx.shared import Inches, Pt, RGBColor, Twips
 
     d = os.path.join(core.OUT, "letters")
     os.makedirs(d, exist_ok=True)
@@ -492,6 +492,43 @@ def letters(img):
     save(x, "table-row-split", "A table row near the bottom of a page moves whole to the next page when its text lines do not fit")
 
     x = doc()
+    # Reduced from real-dcms-business-appointment-rules-between-october
+    # (#1616): Writer moves the columns of a .docx table by up to a twip or
+    # so on import, and a line that only just fits its cell then breaks at
+    # another word. The first table's second column (4816 twips in the file)
+    # is 4817 there: its lines are 4600 to 4601 twips wide, in 4817 less 216
+    # of cell margins, and stay on one line. The second table's equal columns
+    # stay 3009 each: its lines, 2792 to 2793 twips, need all of that.
+    def edge_table(widths, rows):
+        t = x.add_table(rows=len(rows), cols=len(widths))
+        t.style = "Table Grid"
+        for column, width in zip(t.columns, widths):
+            column.width = Twips(width)
+        for row, texts in zip(t.rows, rows):
+            for cell, width, text in zip(row.cells, widths, texts):
+                cell.width = Twips(width)
+                cell.text = text
+
+    x.add_paragraph("Two columns, 4220 and 4816 twips:")
+    edge_table(
+        [4220, 4816],
+        [
+            ("First", "this must in sum or moss with noon time line us"),
+            ("Second", "this and room soon moss limits months by noon"),
+            ("Third", "months must limits month us this moss old with"),
+        ],
+    )
+    x.add_paragraph("Three equal columns of 3009 twips:")
+    edge_table(
+        [3009, 3009, 3009],
+        [
+            ("any on report done nine been", "First", "Second"),
+            ("us been zone nine post house", "Third", "Fourth"),
+        ],
+    )
+    save(x, "table-column-edges", "Two tables whose tight lines each stay on one line, as Writer's column widths allow")
+
+    x = doc()
     x.add_paragraph("Image below:")
     x.add_picture(img, width=Inches(2))
     save(x, "image", "A 2in-wide four-colour image under the caption")
@@ -959,3 +996,90 @@ def letters_odt_list_hanging():
         package.writestr("styles.xml", styles)
     core.add("letters", "odt-list-hanging", path,
         "Two numbered items whose numbers sit at the left margin, their text and wrapped lines 0.5in in")
+
+
+def letters_odt_footer_box_height():
+    """One page, three footer labels in text frames that keep their height (#1616).
+
+    Reduced from the explanatory notes' "OFFICIAL" footers. Each frame's
+    style has a parent, so Writer keeps its svg:height: text too tall for it
+    starts at its top, inside the top padding, and text that fits stands on
+    the bottom padding. Writer clips the text at that padding, so the labels
+    are capitals that overflow by less than their descent, and are whole.
+    """
+    from zipfile import ZIP_STORED, ZipFile
+
+    directory = os.path.join(core.OUT, "letters")
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, "odt-footer-box-height.odt")
+    namespaces = (
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+        'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+        'office:version="1.3"'
+    )
+    # All three frames hang from the one footer paragraph: height and top
+    # padding in points, where it goes across the page, and its text.
+    frames = [
+        (83, 0, "left", "OFFICIAL RECORD"),
+        (103, 20, "center", "MINISTRY PAPERS"),
+        (103, 20, "right", "COUNCIL"),
+    ]
+    graphics = "".join(f'''
+    <style:style style:name="Box{n}" style:family="graphic" style:parent-style-name="Graphics">
+      <style:graphic-properties fo:border="none" fo:padding-top="{pad_top}pt" fo:padding-bottom="24pt"
+        fo:padding-left="0pt" fo:padding-right="0pt" draw:textarea-vertical-align="bottom"
+        style:wrap="run-through" style:run-through="foreground"
+        style:horizontal-rel="page" style:horizontal-pos="{across}"
+        style:vertical-rel="page" style:vertical-pos="bottom"/>
+    </style:style>''' for n, (_, pad_top, across, _) in enumerate(frames))
+    labels = "".join(f'''<draw:frame draw:style-name="Box{n}"
+        text:anchor-type="paragraph" svg:width="2.5in" svg:height="{height}pt"><draw:text-box><text:p
+        text:style-name="Label">{label}</text:p></draw:text-box></draw:frame>''' for n, (height, _, _, label) in enumerate(frames))
+    content = f'''<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {namespaces}>
+  <office:body><office:text><text:p text:style-name="Body">Three frames at the foot.</text:p></office:text></office:body>
+</office:document-content>'''
+    styles = f'''<?xml version="1.0" encoding="UTF-8"?>
+<office:document-styles {namespaces}>
+  <office:font-face-decls>
+    <style:font-face style:name="Liberation Serif" svg:font-family="Liberation Serif"/>
+  </office:font-face-decls>
+  <office:styles>
+    <style:style style:name="Body" style:family="paragraph">
+      <style:paragraph-properties fo:margin-top="0pt" fo:margin-bottom="0pt"/>
+      <style:text-properties style:font-name="Liberation Serif" fo:font-size="12pt"/>
+    </style:style>
+    <style:style style:name="Label" style:family="paragraph" style:parent-style-name="Body">
+      <style:text-properties style:font-name="Liberation Serif" fo:font-size="28pt"/>
+    </style:style>
+    <style:style style:name="Graphics" style:family="graphic"/>
+  </office:styles>
+  <office:automatic-styles>
+    <style:page-layout style:name="Page">
+      <style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" fo:margin="1in"/>
+    </style:page-layout>{graphics}
+  </office:automatic-styles>
+  <office:master-styles>
+    <style:master-page style:name="Standard" style:page-layout-name="Page">
+      <style:footer><text:p text:style-name="Body">{labels}</text:p></style:footer>
+    </style:master-page>
+  </office:master-styles>
+</office:document-styles>'''
+    manifest = '''<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+                   manifest:version="1.3">
+  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>
+  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+  <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>'''
+    with ZipFile(path, "w") as package:
+        package.writestr("mimetype", "application/vnd.oasis.opendocument.text", compress_type=ZIP_STORED)
+        package.writestr("META-INF/manifest.xml", manifest)
+        package.writestr("content.xml", content)
+        package.writestr("styles.xml", styles)
+    core.add("letters", "odt-footer-box-height", path,
+        "One page with three labels in capitals near the foot: two lines at the left, two in the middle, one at the right")

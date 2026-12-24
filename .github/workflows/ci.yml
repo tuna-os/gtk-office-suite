@@ -151,6 +151,7 @@ jobs:
             tests/test_render_lab_page_window.py \
             tests/test_render_lab_unscaled.py \
             tests/test_render_lab_unprinted_headings.py \
+            tests/test_render_lab_edge_gridlines.py \
             tests/test_render_lab_wrap.py \
             tests/test_pixel_scoreboard.py \
             tests/test_render_lab_locate.py \
@@ -172,6 +173,7 @@ jobs:
             tests/test_feature_docs.py \
             tests/test_keep_changed_screenshots.py \
             tests/test_required_checks.py \
+            tests/test_restore_checkout_mtimes.py \
             tests/test_publisher_pdfs.py \
             tests/test_tables_window_split.py \
             tests/test_scheduled_check_report.py \
@@ -269,6 +271,7 @@ jobs:
             tests/test_render_lab_page_window.py \
             tests/test_render_lab_unscaled.py \
             tests/test_render_lab_unprinted_headings.py \
+            tests/test_render_lab_edge_gridlines.py \
             tests/test_render_lab_wrap.py \
             tests/test_pixel_scoreboard.py \
             tests/test_render_lab_locate.py \
@@ -290,6 +293,7 @@ jobs:
             tests/test_feature_docs.py \
             tests/test_keep_changed_screenshots.py \
             tests/test_required_checks.py \
+            tests/test_restore_checkout_mtimes.py \
             tests/test_publisher_pdfs.py \
             tests/test_tables_window_split.py \
             tests/test_scheduled_check_report.py \

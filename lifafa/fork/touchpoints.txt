@@ -349,3 +349,24 @@ src/worker/tls.rs
 docs/BUILDING.md
 resources/hylki.gresource.xml
 src/ui/print_preview/attachment.rs
+
+# Signing an attached PDF (#2537): the user guide's Signing a PDF section and
+# the Import Certificate… button, and the feature list's line on it.
+docs/DOCUMENTATION.md
+docs/FEATURES.md
+# pdf_page_texture takes a page number, for the page the stamp is placed on.
+src/ui/thumbnails.rs
+
+# Whether Tuna's dictation input source is enabled, read beside the other
+# desktop settings, so a quick reply shows no second microphone (#3040).
+src/desktop/session.rs
+
+# The suite's shared notification policy (#3290): new mail and read receipts
+# ask it before they notify. The rules are in fork-only modules
+# (src/desktop/notification_policy.rs, src/app/new_mail_policy.rs).
+src/app/events_messages.rs
+src/app/receipts_returned.rs
+
+# Join Meeting on a Matrix room link opens the room's call screen in
+# Mandelbrot (#3283); the hand-over itself is src/desktop/mandelbrot.rs.
+src/ui/calendar_page/inspect.rs

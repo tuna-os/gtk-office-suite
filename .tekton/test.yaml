@@ -173,8 +173,14 @@ spec:
                 - {name: RUSTUP_HOME, value: /workspace/cache/rustup}
                 - {name: CARGO_HOME, value: /workspace/cache/cargo}
                 - {name: CARGO_TERM_COLOR, value: always}
-                - {name: CARGO_PROFILE_DEV_DEBUG, value: line-tables-only}
-                - {name: CARGO_PROFILE_TEST_DEBUG, value: line-tables-only}
+                - {name: CARGO_PROFILE_DEV_DEBUG, value: "0"}
+                - {name: CARGO_PROFILE_TEST_DEBUG, value: "0"}
+                # Link test binaries without their symbol tables: linking is
+                # most of what a run writes once sccache hits (#3295). For
+                # tables-core's tests this is 550 MB of binaries, not 856.
+                # Panics still name their file and line.
+                - {name: CARGO_PROFILE_DEV_STRIP, value: symbols}
+                - {name: CARGO_PROFILE_TEST_STRIP, value: symbols}
                 - {name: CARGO_INCREMENTAL, value: "0"}
                 # Shared Rust compile cache (sccache over WebDAV, namespace
                 # build-cache). CARGO_INCREMENTAL stays 0: sccache cannot
@@ -195,6 +201,16 @@ spec:
                 #!/usr/bin/env bash
                 set -euo pipefail
                 export PATH="$CARGO_HOME/bin:$PATH"
+
+                # Bytes this pod's cgroup has read and written, summed over its
+                # devices (cgroup v2 io.stat), so the disk load a run puts on
+                # its node shows in the log (#3295).
+                io_bytes() {
+                  awk '{for (i = 2; i <= NF; i++) {split($i, kv, "="); t[kv[1]] += kv[2]}}
+                       END {printf "rbytes=%d MB wbytes=%d MB", t["rbytes"] / 1048576, t["wbytes"] / 1048576}' \
+                    /sys/fs/cgroup/io.stat 2>/dev/null || echo "io.stat unavailable"
+                }
+                echo "==> disk I/O at start: $(io_bytes)"
 
                 echo "==> GTK4 + libadwaita dev libraries and Xvfb"
                 # The container is thrown away: no flush to disk per unpacked file.
@@ -263,8 +279,22 @@ spec:
                   echo "all target slots busy; building in a private target directory"
                 fi
 
+                # Which sources the target directory was last built from. Kept
+                # among the reports so that every run removes it, also one
+                # whose checkout has no script to write a new one.
+                mtimes=$(mktemp)
+                mv target/nextest/ci/checkout-mtimes.json "$mtimes" 2>/dev/null || true
+
                 # A previous run's reports must not be read as this run's.
                 rm -rf target/nextest/ci target/nextest/collab
+
+                # The clone made every file new, so cargo would relink every
+                # test binary of the workspace even in a warm slot (#3295).
+                # Files unchanged since the last build get their old time back.
+                if [ -f scripts/restore_checkout_mtimes.py ]; then
+                  python3 scripts/restore_checkout_mtimes.py \
+                    --previous "$mtimes" --record target/nextest/ci/checkout-mtimes.json
+                fi
 
                 # `set -e` does not apply inside a subshell whose status is
                 # tested (`( ... ) || rc=$?`), so take the status afterwards.
@@ -313,6 +343,10 @@ spec:
                 skip_rc=$?
 
                 "$RUSTC_WRAPPER" --show-stats || true
+
+                # What the run wrote and where it lives (#3295).
+                echo "==> disk I/O at end: $(io_bytes)"
+                du -sm --exclude=target . target/ target/debug/deps target/nextest 2>/dev/null || true
 
                 # Last, because the check on the pull request shows only the
                 # log's tail (#3216). The skip report above names the tests.
