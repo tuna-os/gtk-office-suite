@@ -12030,6 +12030,71 @@ class DecksSendAsPdfByEmailSmoke(DecksSendByEmailSmoke):
     magic = b"%PDF-"
 
 
+FAKE_MANDELBROT = """
+import shutil, sys
+from gi.repository import Gio, GLib
+app = Gio.Application(application_id="org.tunaos.mandelbrot", flags=Gio.ApplicationFlags.IS_SERVICE)
+def share(_action, parameter):
+    path, room = parameter.unpack()
+    shutil.copy(path, sys.argv[1] + "/shared")
+    with open(sys.argv[1] + "/request.tmp", "w", encoding="utf-8") as f:
+        f.write(path + "\\n" + room)
+    shutil.move(sys.argv[1] + "/request.tmp", sys.argv[1] + "/request")
+action = Gio.SimpleAction.new("share-file", GLib.VariantType.new("(ss)"))
+action.connect("activate", share)
+app.add_action(action)
+app.hold()
+app.run([])
+"""
+
+
+class DecksShareToChatSmoke(BaseGUITestCase):
+    """Share to Chat (#3279): offered only while Mandelbrot is on the session
+    bus, and handing its `share-file` action a copy of the deck it can read. A
+    stand-in owns Mandelbrot's name here; confirming the room is Mandelbrot's
+    own composer."""
+
+    app_name = "decks"
+    aid = "org.tunaos.decks"
+
+    def setUp(self):
+        self._out = self.temp_dir(prefix="decks-chat-")
+        super().setUp()
+
+    def _enabled(self):
+        import subprocess
+
+        reply = subprocess.run(
+            ["gdbus", "call", "--session", "--dest", self.aid, "--object-path", "/org/tunaos/decks",
+             "--method", "org.gtk.Actions.Describe", "share-to-chat"],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        return reply.stdout.startswith("((true")
+
+    def test_share_to_chat_hands_the_deck_to_a_running_mandelbrot(self):
+        import subprocess
+        import sys
+
+        self.assertFalse(self._enabled(), "offered although Mandelbrot is not running")
+        fake = subprocess.Popen([sys.executable, "-c", FAKE_MANDELBROT, self._out])
+        self.addCleanup(fake.wait)
+        self.addCleanup(fake.kill)
+        self.wait_until(self._enabled, bool, description="Share to Chat to be offered")
+        self.gapplication_action(self.aid, "share-to-chat")
+        request = os.path.join(self._out, "request")
+        self.wait_until(lambda: os.path.exists(request), bool, description="Mandelbrot to be asked to share")
+        with open(request, encoding="utf-8") as f:
+            path, room = f.read().split("\n")
+        self.assertEqual(os.path.basename(path), "Presentation.pptx")
+        self.assertEqual(room, "", "no room named: Mandelbrot asks which one")
+        with open(os.path.join(self._out, "shared"), "rb") as f:
+            self.assertTrue(f.read().startswith(b"PK"), "the shared file is a real deck")
+        fake.kill()
+        self.wait_until(lambda: not self._enabled(), bool, description="Share to Chat to go away with Mandelbrot")
+        self.assertIsNone(self.process.poll(), "Decks crashed sharing to a chat")
+
+
 class PrintSpoolMixin:
     """Print in Tables and Decks (#2839): the document as Export as PDF lays
     it out, handed to GtkPrintDialog. SUITE_PRINT_SPOOL points the hand-over

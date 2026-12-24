@@ -2,8 +2,9 @@
 
 ## Status (Current)
 
-* **Published**: repo github.com/tuna-os/mandelbrot · flatpak
-  `org.tunaos.mandelbrot` on the tuna-os remote (install verified end-to-end)
+* **Published**: source in github.com/tuna-os/gtk-office-suite (`mandelbrot/`) ·
+  flatpak `org.tunaos.mandelbrot` as GitHub Release downloads
+  ([RELEASING.md](RELEASING.md); the old `tuna-os` remote is retired)
   · landing page live at tunaos.org/mandelbrot · docs at
   tunaos.org/docs/mandelbrot.
 
@@ -25,11 +26,9 @@
   delayed-leave cleanup crosses implementations.
   See [tests/e2e/CONFORMANCE.md](tests/e2e/CONFORMANCE.md)
   and [tests/e2e/README.md](tests/e2e/README.md).
-  Media E2EE with EC v0.30.2 works both ways since we derive frame keys with
-  HKDF, if EC joins within about 10 s of us (test client, not the app's UI).
-  Open: our sender stays on key index 0 after a key rotation, so EC cannot
-  decrypt us when it joins later; and MSC4354 sticky events (EC's matrix_2_0
-  mode).
+  Media E2EE with EC v0.30.2 works both ways, also when EC joins late and
+  after key rotations (test client, not the app's UI).
+  Open: MSC4354 sticky events (EC's matrix_2_0 mode).
 
 * **Done also**: spaces hierarchy browsing.
 
@@ -260,6 +259,8 @@ follows the Cinny model (native chrome) and GNOME Calls/libcall-ui/Dino design
 language; notifications via portal v2 call categories. No browser engine.
 
 ## Flatpak distribution + CI (tuna-os pattern, researched 2026-07-23)
+
+Historical research: this is not how Mandelbrot ships now. See [RELEASING.md](RELEASING.md).
 
 Org convention (from Tavern / gtk-office-suite / flatpak-index clones): flatpaks
 ship as **OCI images on GHCR** + static JSON index in `tuna-os/docs` served at

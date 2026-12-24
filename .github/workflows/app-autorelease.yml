@@ -8,7 +8,7 @@ name: App autorelease
 #   lifafa      when lifafa/ changed (not just its Markdown) since its last tag, the next
 #               `lifafa-v<version>-tuna<n>`.
 #   mandelbrot  when mandelbrot/Cargo.toml names a version newer than its last
-#               tag, `mandelbrot-v<version>`. The bump stays a pull request
+#               tag, or it has none yet, `mandelbrot-v<version>`. The bump stays a pull request
 #               (mandelbrot/RELEASING.md): it carries the metainfo <release>
 #               entry the release notes are written from.
 #
@@ -24,9 +24,10 @@ name: App autorelease
 #
 # Neither runs a tag's copy of a workflow with write scopes (#1690).
 #
-# An app is left alone until its first release has been tagged by hand: that
+# Lifafa is left alone until its first release has been tagged by hand: that
 # release proves its GHCR package takes pushes from this repository
-# (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 3).
+# (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 3). Mandelbrot's first release is
+# tagged here too: it ships as GitHub Release downloads, with no GHCR push.
 #
 # Scheduled only, never dispatched: a manual run could pick any branch, and
 # this job pushes tags (tests/test_workflow_credentials.py). To release

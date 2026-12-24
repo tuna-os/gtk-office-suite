@@ -47,5 +47,6 @@ impl Room {
         self.join_rule.update(room_info.join_rule());
         self.update_guests_allowed();
         self.update_history_visibility();
+        self.set_pinned_event_ids(room_info.pinned_event_ids().unwrap_or_default());
     }
 }

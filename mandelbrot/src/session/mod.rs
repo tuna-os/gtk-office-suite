@@ -32,10 +32,13 @@ mod sidebar_data;
 mod space_hierarchy;
 mod storage;
 mod sync;
+mod url_previews;
 mod user;
 mod user_sessions_list;
 mod verification;
 
+#[cfg(test)]
+pub(crate) use self::room::pinned_events_tests;
 pub(crate) use self::{
     bridges::{Bridge, BridgeHealth, BridgeLogin, BridgeManager},
     call::*,
@@ -54,6 +57,7 @@ pub(crate) use self::{
         MEDIA_CACHE_LIMIT_CHOICES_MIB, choice_index as media_cache_limit_choice_index,
         choice_limit as media_cache_limit_choice_mib,
     },
+    url_previews::*,
     user::*,
     user_sessions_list::*,
     verification::*,
@@ -193,6 +197,8 @@ mod imp {
         pub(super) bridge_state_follower: RefCell<Option<super::sync::AbortOnDrop>>,
         /// The cache for remote data.
         remote_cache: OnceCell<RemoteCache>,
+        /// The previews of links that the homeserver made.
+        pub(super) url_previews: UrlPreviews,
         pub(super) session_changes_handle: RefCell<Option<AbortHandle>>,
         pub(super) sync_handle: RefCell<Option<AbortHandle>>,
         /// The method used to synchronize this session with the homeserver.
@@ -275,6 +281,18 @@ mod imp {
             self.network_monitor_handler_id.replace(Some(handler_id));
         }
 
+        /// Set the Matrix client for this session, and only initialize the
+        /// notifications with it.
+        ///
+        /// The list of user sessions needs a running `Application`.
+        #[cfg(test)]
+        pub(super) fn set_client_for_tests(&self, client: Client) {
+            self.client
+                .set(TokioDrop::new(client))
+                .expect("client should be uninitialized");
+            self.notifications.set_session(Some(self.obj().clone()));
+        }
+
         /// The Matrix client for this session.
         pub(super) fn client(&self) -> &Client {
             self.client.get().expect("client should be initialized")
@@ -320,6 +338,12 @@ mod imp {
                 // The session should be dismissed when it has been logged out, so
                 // we do not accept anymore state changes.
                 return;
+            }
+
+            if state == SessionState::LoggedOut {
+                // The session list drops this session now, so the application
+                // does not reach its calls anymore when it shuts down.
+                self.call_manager.close_inhibitor();
             }
 
             self.state.set(state);
@@ -517,6 +541,14 @@ impl Session {
             .property("info", info)
             .property("settings", SessionSettings::new("test"))
             .build()
+    }
+
+    /// Construct a session with the given Matrix client, for tests of the
+    /// notifications.
+    pub(crate) fn with_client_for_tests(client: Client) -> Self {
+        let obj = Self::new_for_tests();
+        obj.imp().set_client_for_tests(client);
+        obj
     }
 
     /// Change the state of this session as a logout does, without the cleanup

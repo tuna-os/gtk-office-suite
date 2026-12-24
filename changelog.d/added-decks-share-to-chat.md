@@ -1,0 +1,1 @@
+- Decks: **Share to Chat…** in the main menu, shown while Mandelbrot is running, offers a copy of the open presentation to a room you choose in Mandelbrot, which asks before it sends (#3279).

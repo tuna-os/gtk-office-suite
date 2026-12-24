@@ -92,6 +92,9 @@ mod imp {
         /// around one event instead of the live end of the room, as a string.
         #[property(get = Self::focus_event_id_string, set = Self::set_focus_event_id_string, construct_only, nullable, type = Option<String>)]
         focus_event_id_string: OnceCell<Option<OwnedEventId>>,
+        /// Whether this timeline only shows the pinned events of the room.
+        #[property(get, set, construct_only)]
+        is_pinned_events: Cell<bool>,
         /// The underlying SDK timeline.
         matrix_timeline: OnceCell<Arc<SdkTimeline>>,
         /// Items added at the start of the timeline.
@@ -154,7 +157,10 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
 
-            if self.thread_root_id().is_none() && self.focus_event_id().is_none() {
+            if self.thread_root_id().is_none()
+                && self.focus_event_id().is_none()
+                && !self.is_pinned_events.get()
+            {
                 self.room().typing_list().connect_is_empty_notify(clone!(
                     #[weak(rename_to = imp)]
                     self,
@@ -269,6 +275,7 @@ mod imp {
             let matrix_room = room.matrix_room().clone();
             let utd_hook = crate::utils::matrix::utd::hook_manager(matrix_room.client());
             let focus = match (self.thread_root_id(), self.focus_event_id()) {
+                _ if self.is_pinned_events.get() => TimelineFocus::PinnedEvents,
                 (Some(root_event_id), _) => TimelineFocus::Thread {
                     thread_id: root_event_id.to_owned(),
                 },
@@ -304,6 +311,12 @@ mod imp {
                 Ok(timeline) => timeline,
                 Err(error) => {
                     error!("Could not create timeline: {error}");
+
+                    if self.focus_event_id().is_some() {
+                        // The event might not exist or we might not have access to it.
+                        self.set_state(LoadingState::Error);
+                    }
+
                     return;
                 }
             };
@@ -789,6 +802,7 @@ mod imp {
             // load more history before the timeline is ready or if we have
             // reached the start of the timeline.
             self.state.get() != LoadingState::Initial
+                && self.matrix_timeline.get().is_some()
                 && !self.is_loading_start.get()
                 && !self.has_reached_start.get()
         }
@@ -1116,10 +1130,46 @@ impl Timeline {
         obj
     }
 
+    /// Construct a `Timeline` showing only the pinned events of `room`.
+    ///
+    /// It follows the changes of the pinned events, and it cannot be
+    /// paginated.
+    pub(crate) fn pinned_events(room: &Room) -> Self {
+        let obj = glib::Object::builder::<Self>()
+            .property("room", room)
+            .property("is-pinned-events", true)
+            .build();
+
+        let imp = obj.imp();
+        spawn!(clone!(
+            #[weak]
+            imp,
+            async move {
+                imp.init_matrix_timeline().await;
+            }
+        ));
+
+        obj
+    }
+
     /// Whether this timeline shows the history around one event instead of
     /// the live end of the room.
     pub(crate) fn is_focused(&self) -> bool {
         self.imp().focus_event_id().is_some()
+    }
+
+    /// The timeline used to send the messages that are composed while this one
+    /// is displayed.
+    ///
+    /// The history around one event never shows new messages, can't send
+    /// anything until the homeserver answered, and would send everything in a
+    /// thread if the event is in one. So it uses the live timeline instead.
+    pub(crate) fn composer_timeline(&self) -> Self {
+        if self.is_focused() {
+            self.room().live_timeline()
+        } else {
+            self.clone()
+        }
     }
 
     /// The ID of the oldest event loaded in this timeline, if any.

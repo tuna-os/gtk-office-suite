@@ -7,6 +7,14 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Added: join a Matrix call from the calendar** (#3283). An event with a
+  link to a Matrix room (`matrix:` or matrix.to) has **Join Meeting**. It
+  opens the room's call screen in Mandelbrot, where you choose the camera
+  and microphone before joining. If you are only invited to the room, it
+  opens the invitation instead. Without Mandelbrot the link opens as any
+  other. An event that also links to Zoom, Meet or a similar service still
+  joins there.
+
 - **Added: dictate a quick reply** (#3040). With **Dictate quick replies**
   on in Settings → Privacy (it is off by default), the Quick Reply window
   has a microphone button. The recording goes to an OpenAI-compatible

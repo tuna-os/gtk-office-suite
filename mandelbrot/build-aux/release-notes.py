@@ -4,13 +4,14 @@
 Usage:
   release-notes.py type VERSION
       Print the AppStream release type (`stable`, `development`, ...).
-  release-notes.py notes VERSION TAG ARCH=DIGEST [ARCH=DIGEST ...]
+  release-notes.py notes VERSION TAG [ARCH=DIGEST ...]
       Print the release notes as Markdown.
 
 Both read the matching <release> entry of the AppStream metainfo, which
 RELEASING.md requires for every release, so the GitHub Release and the app's
-own release notes cannot drift apart. The notes list the OCI images published
-for TAG with their immutable digests. A missing entry is an error.
+own release notes cannot drift apart. Given digests, the notes also list the OCI
+images published for TAG with them; without any, as while the registry push is
+off, they have no such section. A missing entry is an error.
 """
 
 import sys
@@ -43,7 +44,11 @@ NOTES = textwrap.dedent(
     stays), then install the file above.
 
     An install from the file does not update itself.
+    """
+)
 
+OCI_IMAGES = textwrap.dedent(
+    """\
     ## OCI images
 
     The Flatpak is also published as OCI images; each digest identifies the exact image built
@@ -84,7 +89,7 @@ def description_markdown(release: ET.Element) -> str:
 def main(args: list[str]) -> None:
     if len(args) == 2 and args[0] == "type":
         print(find_release(args[1]).get("type", "stable"))
-    elif len(args) >= 4 and args[0] == "notes":
+    elif len(args) >= 3 and args[0] == "notes":
         version, tag, *pairs = args[1:]
         rows = []
         for pair in pairs:
@@ -93,7 +98,10 @@ def main(args: list[str]) -> None:
                 sys.exit(f"error: expected ARCH=sha256:..., got {pair!r}")
             rows.append(f"| {arch} | `{IMAGE}:{tag}-{arch}` | `{IMAGE}@{digest}` |")
         description = description_markdown(find_release(version))
-        print(NOTES.format(description=description, rows="\n".join(rows)))
+        notes = NOTES.format(description=description)
+        if rows:
+            notes += "\n" + OCI_IMAGES.format(rows="\n".join(rows))
+        print(notes)
     else:
         sys.exit(__doc__)
 

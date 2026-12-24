@@ -13,6 +13,12 @@ template $ContentMessageFile: Adw.Bin {
       icon-name: "document-symbolic";
     }
 
+    Gtk.Image thumbnail {
+      visible: false;
+      pixel-size: 96;
+      accessible-role: presentation;
+    }
+
     Gtk.Label {
       ellipsize: end;
       label: bind template.filename;
@@ -20,6 +26,7 @@ template $ContentMessageFile: Adw.Bin {
 
     Gtk.Button save {
       visible: bind template.compact inverted;
+      valign: center;
       icon-name: "save-symbolic";
       tooltip-text: _("Save File");
       action-name: "event.file-save";

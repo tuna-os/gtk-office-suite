@@ -31,12 +31,20 @@ template $SafetyPage: Adw.PreferencesPage {
       title: _("Send Typing Notifications");
       subtitle: _("Allow other members of the rooms you participate in to see when you are typing a message");
     }
+
+    Adw.SwitchRow url_previews_row {
+      selectable: false;
+      title: _("Show Link Previews");
+      subtitle: _(
+        "Ask your homeserver for previews of the links in unencrypted rooms. This is never done in encrypted rooms, because it would tell your homeserver which links are in your messages."
+      );
+    }
   }
 
   Adw.PreferencesGroup media_previews {
     title: _("Media Previews");
     description: _(
-      "Which rooms automatically show previews for images and videos. Hidden previews can always be shown by clicking on the media."
+      "Which rooms automatically show previews for images, videos and files. Hidden images and videos can always be shown by clicking on them."
     );
 
     $CheckLoadingRow media_previews_on_row {

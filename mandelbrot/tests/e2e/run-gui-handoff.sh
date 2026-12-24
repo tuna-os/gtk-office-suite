@@ -9,6 +9,8 @@
 #   - `open-room` with a room ID shows that room,
 #   - `share-file` with a file and that room shows the file in the composer's
 #     confirmation (nothing is sent until a person confirms),
+#   - `share-file` with a file and no room asks which room, then shows the file
+#     in the confirmation of the room chosen there,
 #   - `open-room` with something that is not a room shows the "Not a Matrix
 #     room" toast instead of doing nothing.
 #
@@ -44,13 +46,16 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     SHARE_DIR=$(mktemp -d)
     SHARE_FILE=$SHARE_DIR/handoff-report.txt
     echo "shared from another suite app" >"$SHARE_FILE"
+    # Another name, so that it is not taken for the file of the step before.
+    PICKER_FILE=$SHARE_DIR/handoff-picker.txt
+    cp "$SHARE_FILE" "$PICKER_FILE"
 
     export DOCKER_CONFIG=${DOCKER_CONFIG:-$HOME/.docker}
     isolate_env "$(mktemp -d)"
     install_bundle "$BUNDLE" >"$LOG_DIR/install.log" 2>&1 ||
         { cat "$LOG_DIR/install.log"; die "installing the bundle"; }
 
-    export LOG_DIR GUI_USER ROOM SHARE_FILE COMPOSE
+    export LOG_DIR GUI_USER ROOM SHARE_FILE PICKER_FILE COMPOSE
     trap - EXIT
 fi
 in_dbus_session "$0" "$@"
@@ -101,6 +106,23 @@ if action share-file "('$SHARE_FILE', '$ROOM')" >"$LOG_DIR/share-file.log" 2>&1 
     result PASS share-file "share-file shows the file in the room's composer"
 else
     result FAIL share-file "see share-file.log and drive-share-file.log"
+fi
+
+# The confirmation of the step before is still open: the composer shows one at
+# a time. The dialog that asks for a room names the file too, so also wait for
+# the Cancel button, which only the confirmation has.
+if python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 15 press Cancel \
+    >"$LOG_DIR/drive-share-picker.log" 2>&1 &&
+    action share-file "('$PICKER_FILE', '')" >"$LOG_DIR/share-picker.log" 2>&1 &&
+    python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 choose-room "$ROOM_NAME" \
+        >>"$LOG_DIR/drive-share-picker.log" 2>&1 &&
+    python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 wait-name Cancel \
+        >>"$LOG_DIR/drive-share-picker.log" 2>&1 &&
+    python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 wait-name "$(basename "$PICKER_FILE")" \
+        >>"$LOG_DIR/drive-share-picker.log" 2>&1; then
+    result PASS share-file-picker "share-file without a room shows the file in the chosen room's composer"
+else
+    result FAIL share-file-picker "see share-picker.log and drive-share-picker.log"
 fi
 
 if action open-room "'not a room'" >"$LOG_DIR/bad-target.log" 2>&1 &&

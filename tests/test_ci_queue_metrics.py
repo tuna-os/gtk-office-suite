@@ -1,9 +1,14 @@
 """scripts/ci_queue_metrics.py: pure metric functions, no network."""
 
+import io
 import json
 import sys
 import unittest
+import urllib.error
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -47,6 +52,210 @@ class QueueMetrics(unittest.TestCase):
         out = m.render_report(JOBS, org_total=44, threshold_report=True)
         self.assertIn("25.0%", out)
         self.assertIn("not met", out)
+
+
+T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def at(minute):
+    return (T0 + timedelta(minutes=minute)).isoformat().replace("+00:00", "Z")
+
+
+def run(id, start, end, conclusion="success", workflow="gui-tests", event="push", sha="a"):
+    """A workflow run; end=None is still running."""
+    return {"id": id, "path": f".github/workflows/{workflow}.yml", "event": event, "head_sha": sha,
+            "status": "completed" if end is not None else "in_progress",
+            "conclusion": conclusion if end is not None else None,
+            "created_at": at(start), "run_started_at": at(start),
+            "updated_at": at(end if end is not None else start)}
+
+
+def job(start, end, conclusion="success", runner_id=7):
+    return {"started_at": at(start), "completed_at": at(end), "conclusion": conclusion, "runner_id": runner_id}
+
+
+NOW = T0 + timedelta(minutes=1000)
+
+
+class RunOutcomes(unittest.TestCase):
+    def test_cancelled_and_skipped_runs_are_counted_apart_from_the_failure_rate(self):
+        runs = [run(1, 0, 10), run(2, 0, 10, "failure"), run(3, 0, 10, "timed_out"), run(4, 0, 10),
+                run(5, 0, 1, "cancelled"), run(6, 0, 1, "cancelled"), run(7, 0, 0, "skipped"), run(8, 0, None)]
+        o = m.outcomes(runs)
+        self.assertEqual((o["failed"], o["counted"], o["cancelled"], o["skipped"], o["unfinished"]),
+                         (2, 4, 2, 1, 1))
+        self.assertEqual(o["failure_rate"], 0.5)
+
+    def test_no_verdict_is_no_rate(self):
+        self.assertIsNone(m.outcomes([run(1, 0, 1, "cancelled")])["failure_rate"])
+
+    def test_a_cancelled_run_does_not_shorten_the_wall_time(self):
+        self.assertEqual(m.run_walls([run(1, 0, 10), run(2, 0, 1, "cancelled"), run(3, 0, None)]), [600])
+
+
+class CriticalPath(unittest.TestCase):
+    def test_first_created_to_last_completed_per_pull_request_sha(self):
+        runs = [run(1, 0, 10, event="pull_request"), run(2, 5, 40, event="pull_request"),
+                run(3, 0, 20, event="pull_request", sha="b"),
+                run(4, 0, 500, event="push")]
+        self.assertEqual(m.critical_paths(runs), {"a": 2400, "b": 1200})
+
+    def test_a_sha_with_an_unfinished_run_has_no_path_yet(self):
+        runs = [run(1, 0, 10, event="pull_request"), run(2, 0, None, event="pull_request")]
+        self.assertEqual(m.critical_paths(runs), {})
+
+
+class PeakOverlap(unittest.TestCase):
+    def test_overlap(self):
+        t = [T0 + timedelta(minutes=i) for i in range(5)]
+        self.assertEqual(m.peak_overlap([]), 0)
+        self.assertEqual(m.peak_overlap([(t[0], t[3]), (t[1], t[2]), (t[2], t[4])]), 2)
+        self.assertEqual(m.peak_overlap([(t[0], t[1]), (t[1], t[2])]), 1, "back to back is not overlap")
+
+    def test_an_unfinished_run_still_holds_its_slot(self):
+        self.assertEqual(m.peak_overlap(m.run_intervals([run(1, 0, None), run(2, 30, 40)], NOW)), 2)
+
+
+class Sampling(unittest.TestCase):
+    RUNS = [run(i, i, i + 1) for i in range(90)] + \
+           [run(100 + i, i, i + 1, workflow="nightly", event="schedule") for i in range(10)]
+
+    def test_everything_is_taken_when_it_fits(self):
+        self.assertEqual(len(m.sample_runs(self.RUNS, 100)), 100)
+
+    def test_the_budget_is_shared_and_every_group_is_seen(self):
+        picked = m.sample_runs(self.RUNS, 20)
+        self.assertEqual(len(picked), 20)
+        by_event = [r["event"] for r in picked]
+        self.assertEqual((by_event.count("push"), by_event.count("schedule")), (17, 3))
+
+    def test_the_sample_is_even_and_does_not_depend_on_the_listing_order(self):
+        picked = sorted(r["id"] for r in m.sample_runs(self.RUNS[:90], 3))
+        self.assertEqual(picked, [15, 45, 75])
+        self.assertEqual(sorted(r["id"] for r in m.sample_runs(self.RUNS[89::-1], 3)), picked)
+
+    def test_never_over_budget(self):
+        runs = [run(i, i, i + 1, workflow=f"w{i % 7}") for i in range(50)]
+        for budget in range(0, 60):
+            self.assertEqual(len(m.sample_runs(runs, budget)), min(budget, 50), budget)
+
+    def test_job_requests_stay_within_the_budget(self):
+        calls = []
+
+        def get_page(run_id, page):
+            calls.append((run_id, page))
+            size = 100 if page == 1 else 50
+            return {"total_count": 150, "jobs": [job(0, 1)] * size}
+
+        fetched = m.fetch_sampled_jobs(self.RUNS[:3], get_page, 4)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual([len(f["jobs"]) for f in fetched.values()], [150, 100, 100])
+        self.assertEqual([f["total"] for f in fetched.values()], [150, 150, 150])
+
+
+class CostSummary(unittest.TestCase):
+    def test_sampled_minutes_are_scaled_per_group(self):
+        runs = [run(i, i, i + 1) for i in range(4)] + [run(9, 0, 1, workflow="nightly", event="schedule")]
+        jobs = {0: {"jobs": [job(0, 10), job(0, 20)], "total": 2},
+                9: {"jobs": [job(0, 100)], "total": 1}}
+        s = m.cost_summary(runs, jobs, days=2, now=NOW)
+        self.assertEqual(s["minutes_per_day"], (30 * 4 + 100) / 2)
+        self.assertEqual(s["jobs_per_run"], (2 * 4 + 1) / 5)
+        self.assertEqual((s["sampled"], s["runs"]), (2, 5))
+        self.assertIsNone(s["peak_jobs"])
+
+    def test_peak_jobs_only_when_every_job_was_fetched(self):
+        runs = [run(1, 0, 10)]
+        whole = {1: {"jobs": [job(0, 5), job(2, 9), job(6, 9)], "total": 3}}
+        self.assertEqual(m.cost_summary(runs, whole, 1, NOW)["peak_jobs"], 2)
+        whole[1]["total"] = 6
+        cut = m.cost_summary(runs, whole, 1, NOW)
+        self.assertIsNone(cut["peak_jobs"])
+        self.assertEqual(cut["jobs_per_run"], 6, "scaled to the run's own job count")
+
+    def test_a_job_that_never_got_a_runner_costs_nothing(self):
+        jobs = {1: {"jobs": [job(0, 10), job(0, 60, "skipped"), job(0, 60, "cancelled", None),
+                             job(0, 5, "cancelled")], "total": 4}}
+        s = m.cost_summary([run(1, 0, 10)], jobs, 1, NOW)
+        self.assertEqual((s["minutes_per_day"], s["jobs_per_run"], s["peak_jobs"]), (15, 2, 2))
+
+    def test_a_group_without_a_sample_makes_the_minutes_unknown(self):
+        self.assertIsNone(m.cost_summary([run(1, 0, 10)], {}, 1, NOW)["minutes_per_day"])
+
+
+class WindowSplit(unittest.TestCase):
+    def test_one_slice_per_day_both_ends_included(self):
+        slices = m.day_slices(date(2026, 12, 1), date(2026, 12, 3))
+        self.assertEqual(len(slices), 3)
+        self.assertEqual(slices[0], (T0, T0 + timedelta(hours=23, minutes=59, seconds=59)))
+
+    def test_a_split_leaves_no_gap_and_no_overlap(self):
+        (a, b), (c, d) = m.split_window(T0, T0 + timedelta(seconds=9))
+        self.assertEqual((a, d, c - b), (T0, T0 + timedelta(seconds=9), timedelta(seconds=1)))
+        with self.assertRaises(ValueError):
+            m.split_window(T0, T0)
+
+    def test_a_full_slice_is_split_until_it_is_below_the_search_limit(self):
+        # One run a minute for a day: 1440, over the 1000 a query returns.
+        everything = [run(i, i, i + 1) for i in range(1440)]
+
+        def get_page(start, end, page):
+            hits = [r for r in everything if start <= m.parse_ts(r["created_at"]) <= end]
+            shown = hits[:1000][(page - 1) * 100:page * 100]
+            # The same run on two pages, as when the list moves under us.
+            return {"total_count": len(hits), "workflow_runs": shown + shown[:1]}
+
+        runs = m.list_runs(m.day_slices(date(2026, 12, 1), date(2026, 12, 1)), get_page)
+        self.assertEqual(sorted(r["id"] for r in runs), list(range(1440)))
+
+
+class CostReport(unittest.TestCase):
+    def test_report_names_what_it_leaves_out(self):
+        runs = [run(1, 0, 10), run(2, 0, 5, "cancelled"), run(3, 0, 30, event="pull_request")]
+        jobs = {1: {"jobs": [job(0, 10)], "total": 1}, 3: {"jobs": [job(0, 30)], "total": 1}}
+        out = m.render_cost_report(runs, jobs, date(2026, 12, 1), date(2026, 12, 7), NOW)
+        self.assertIn("Pipelines-as-Code", out)
+        self.assertIn("n/a (sampled)", out)
+        self.assertIn("2 of 3 runs", out)
+        self.assertIn("| `gui-tests` | push | 2 |", out)
+        self.assertIn("| **all** | pull_request | 1 |", out)
+        self.assertIn("| **all** | **all** | 3 |", out)
+
+    def main(self, *extra, get):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict("os.environ", {"GITHUB_TOKEN": "x"}), \
+                mock.patch.object(m.urllib.request, "urlopen", get), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = m.main(["--repo", "o/r", "--since", "2026-12-01", "--until", "2026-12-02",
+                           "--cost-report", *extra])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_rate_limit_prints_no_partial_report(self):
+        def limited(req, timeout):
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {"x-ratelimit-remaining": "0"}, None)
+
+        code, out, err = self.main(get=limited)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertIn("rate limit", err)
+
+    def test_another_refusal_is_not_called_a_rate_limit(self):
+        def forbidden(req, timeout):
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {"x-ratelimit-remaining": "9"},
+                                         io.BytesIO(b"Resource not accessible by integration"))
+
+        with self.assertRaises(urllib.error.HTTPError):
+            self.main(get=forbidden)
+
+    def test_an_empty_window_still_reports(self):
+        code, out, _ = self.main(get=lambda req, timeout: io.BytesIO(b'{"total_count": 0, "workflow_runs": []}'))
+        self.assertEqual(code, 0)
+        self.assertIn("| **all** | **all** | 0 |", out)
+
+    def test_bad_dates_are_refused(self):
+        for extra in (("--since", "2026-13-01"), ("--since", "2026-12-03"), ("--max-job-requests", "-1")):
+            with self.assertRaises(SystemExit):
+                self.main(*extra, get=None)
 
 
 if __name__ == "__main__":

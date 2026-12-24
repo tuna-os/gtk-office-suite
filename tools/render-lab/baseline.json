@@ -161,7 +161,7 @@
     "C": "green"
   },
   "decks/small-caption-text": {
-    "A": "amber",
+    "A": "green",
     "B": "green"
   },
   "decks/table": {
@@ -178,8 +178,8 @@
     "B": "green"
   },
   "decks/table-numeric-cells": {
-    "A": "amber",
-    "B": "amber"
+    "A": "green",
+    "B": "green"
   },
   "decks/table-text-panel": {
     "A": "green",
@@ -344,6 +344,11 @@
     "C": "green"
   },
   "letters/numbered-list": {
+    "A": "green",
+    "B": "green",
+    "C": "green"
+  },
+  "letters/odt-footer-box-height": {
     "A": "green",
     "B": "green",
     "C": "green"
@@ -537,8 +542,8 @@
     "C": "green"
   },
   "tables/fit-to-width": {
-    "A": "amber",
-    "B": "amber",
+    "A": "green",
+    "B": "green",
     "C": "amber"
   },
   "tables/frozen": {

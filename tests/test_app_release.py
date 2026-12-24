@@ -2,8 +2,8 @@
 tools/release/app_release.py).
 
 Each app is tagged when what it ships changed (Lifafa) or its version was
-raised (Mandelbrot), never before its first hand-made tag, and only once its
-own CI passed on everything the tagged head ships.
+raised (Mandelbrot, its first version included; Lifafa never before its first
+hand-made tag), and only once its own CI passed on everything the tagged head ships.
 """
 
 import os
@@ -155,9 +155,25 @@ class Mandelbrot(Repo):
                                '<release version="14.3.0" type="stable"/>\n')
         return self.commit(f"release(mandelbrot): {version}", **files)
 
-    def test_nothing_before_the_first_hand_made_tag(self):
-        self.bump("14.4.0")
-        self.assertIn("first release is tagged by hand", str(self.skip("mandelbrot")))
+    def test_the_first_version_is_tagged_on_the_head_once_ci_passed(self):
+        tested = self.touch("mandelbrot/main.rs")
+        head = self.touch("letters/main.rs")
+        self.assertEqual(self.plan("mandelbrot"), ("mandelbrot-v14.3.0", head))
+        self.assertEqual(self.asked, [("mandelbrot.yml", tested)])
+
+    def test_the_first_version_waits_for_ci(self):
+        head = self.touch("mandelbrot/main.rs")
+        for state in ("failure", "in_progress", None):
+            self.ci[head] = state
+            reason = self.skip("mandelbrot")
+            self.assertFalse(reason.error)
+            self.assertIn("waits for it to pass", str(reason))
+
+    def test_a_first_version_without_release_notes_is_an_error(self):
+        self.commit("drop the notes", **{METAINFO: "<releases/>\n"})
+        reason = self.skip("mandelbrot")
+        self.assertTrue(reason.error)
+        self.assertIn("<release> entry", str(reason))
 
     def test_changes_without_a_version_bump_are_not_released(self):
         self.git("tag", "mandelbrot-v14.3.0")
@@ -187,11 +203,24 @@ class Mandelbrot(Repo):
 class MandelbrotReleaseNotes(unittest.TestCase):
     """What mandelbrot/build-aux/release-notes.py tells people to install."""
 
-    def notes(self):
+    def notes(self, *digests):
         return subprocess.run(
             [sys.executable, os.path.join(REPO_ROOT, "mandelbrot/build-aux/release-notes.py"),
-             "notes", "14.3.0", "mandelbrot-v14.3.0", "x86_64=sha256:0"],
+             "notes", "14.3.0", "mandelbrot-v14.3.0", *digests],
             check=True, capture_output=True, text=True).stdout
+
+    def test_without_digests_there_is_no_oci_section(self):
+        notes = self.notes()
+        self.assertNotIn("OCI images", notes)
+        self.assertNotIn("ghcr.io", notes)
+        self.assertIn("## Install", notes)
+        self.assertIn("flatpak install --user", notes)
+
+    def test_digests_are_listed_when_given(self):
+        notes = self.notes("x86_64=sha256:0", "aarch64=sha256:1")
+        self.assertIn("## OCI images", notes)
+        self.assertIn("`ghcr.io/tuna-os/mandelbrot:mandelbrot-v14.3.0-aarch64`", notes)
+        self.assertIn("`ghcr.io/tuna-os/mandelbrot@sha256:0`", notes)
 
     def test_name_the_bundle_the_publish_workflow_attaches(self):
         build = workflow("publish-mandelbrot.yml")["jobs"]["build"]
@@ -201,6 +230,92 @@ class MandelbrotReleaseNotes(unittest.TestCase):
 
     def test_say_how_to_leave_the_retired_remote(self):
         self.assertIn("flatpak uninstall org.tunaos.mandelbrot", self.notes())
+
+
+class MandelbrotPublishWorkflow(unittest.TestCase):
+    def test_ships_downloads_without_the_registry_push(self):
+        flow = workflow("publish-mandelbrot.yml")
+        for name, job in flow["jobs"].items():
+            with self.subTest(job=name):
+                permissions = job.get("permissions", flow["permissions"])
+                self.assertNotEqual(permissions.get("packages"), "write")
+                self.assertNotIn("uses", job)
+                self.assertNotIn("skopeo", yaml.safe_dump(job))
+
+    def test_the_downloads_are_checked_before_the_release_leaves_draft(self):
+        steps = workflow("publish-mandelbrot.yml")["jobs"]["github-release"]["steps"]
+        script = "\n".join(s.get("run", "") for s in steps)
+        check = script.index("--json assets")
+        self.assertLess(script.index("gh release upload"), check)
+        self.assertLess(check, script.index("--draft=false"))
+
+    def release_assets_check(self, assets):
+        """Run the release job's asset check against a fake `gh`."""
+        steps = workflow("publish-mandelbrot.yml")["jobs"]["github-release"]["steps"]
+        script = next(s["run"] for s in steps if "--json assets" in s.get("run", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = os.path.join(tmp, "gh")
+            with open(gh, "w", encoding="utf-8") as handle:
+                handle.write('#!/bin/sh\nprintf "%s\\n" $ASSETS\n')
+            os.chmod(gh, 0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                       TAG="mandelbrot-v14.3.0", ASSETS=" ".join(assets))
+            return subprocess.run(["bash", "-c", script], env=env,
+                                  capture_output=True, text=True)
+
+    def test_a_release_needs_every_download_of_both_architectures(self):
+        assets = [name for arch in ("x86_64", "aarch64")
+                  for name in (f"org.tunaos.mandelbrot-{arch}.flatpak",
+                               f"mandelbrot-{arch}.tar.gz")]
+        self.assertEqual(self.release_assets_check(assets).returncode, 0)
+        for missing in assets:
+            with self.subTest(missing=missing):
+                # The checksum file must not stand in for the tarball.
+                others = [a for a in assets if a != missing] + [missing + ".sha256"]
+                result = self.release_assets_check(others)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"::error::mandelbrot-v14.3.0 has no {missing}",
+                              result.stdout)
+
+
+class MandelbrotReleaseDocs(unittest.TestCase):
+    """The documents describe a release of downloads: no registry, no remote."""
+
+    def read(self, path):
+        with open(os.path.join(REPO_ROOT, path)) as f:
+            return " ".join(f.read().split())
+
+    def test_rollback_installs_an_older_release_instead_of_republishing(self):
+        runbook = self.read("mandelbrot/runbooks/matrixrtc-operations.md")
+        rollback = runbook.split("### Release Rollback Procedure")[1].split(" ## ")[0]
+        self.assertNotIn("re-publish", rollback)
+        self.assertIn("pre-release", rollback)
+        self.assertIn("last good", rollback)
+
+    def test_users_are_pointed_past_a_pre_release(self):
+        for path in ("README.md", "mandelbrot/README.md", "mandelbrot/SECURITY.md"):
+            with self.subTest(path=path):
+                text = self.read(path)
+                self.assertIn("`mandelbrot-v*`", text)
+                self.assertIn("not marked **Pre-release**", text)
+
+    def test_the_suite_readme_installs_from_the_release(self):
+        text = self.read("README.md")
+        self.assertNotIn("Mandelbrot has no remote to install from yet. Build", text)
+        self.assertIn("./org.tunaos.mandelbrot-$(uname -m).flatpak", text)
+        self.assertIn("lack security fixes", text)
+
+    def test_nothing_says_a_release_still_reaches_the_old_remote(self):
+        stale = {
+            "docs/CUTOVER-LIFAFA-MANDELBROT.md": "publish the way Mandelbrot does",
+            "docs/SUITE-INTEGRATION.md": "Both are still published from their standalone",
+            "mandelbrot/docs/PRIVACY.md": "new build to the TunaOS Flatpak remote",
+            "mandelbrot/ROADMAP.md": "on the tuna-os remote",
+            "mandelbrot/MANDELBROT.md": "on the tuna-os remote",
+        }
+        for path, phrase in stale.items():
+            with self.subTest(path=path):
+                self.assertNotIn(phrase, self.read(path))
 
 
 class Workflow(unittest.TestCase):

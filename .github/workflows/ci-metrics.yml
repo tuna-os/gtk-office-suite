@@ -1,0 +1,49 @@
+name: CI metrics
+
+# What CI cost over a window of days, per workflow and event: job-minutes,
+# failure rate, wall time and peak concurrency (#3135). Read-only and by hand:
+# run it once for the days before a change to CI and once for the days after.
+# How to compare: docs/CI-QUALITY-GATES.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: First day, YYYY-MM-DD (UTC)
+        type: string
+        required: true
+      until:
+        description: Last day, YYYY-MM-DD (UTC, included)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read  # lists workflow runs and their jobs
+
+jobs:
+  report:
+    name: CI cost report
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Report
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
+        # pipefail: without it, tee's success would hide a failed report.
+        run: |
+          set -euo pipefail
+          for day in "$SINCE" "$UNTIL"; do
+            if ! [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! date -d "$day" > /dev/null; then
+              echo "::error::since and until must be dates, YYYY-MM-DD"
+              exit 1
+            fi
+          done
+          python3 scripts/ci_queue_metrics.py --repo "$GITHUB_REPOSITORY" \
+            --since "$SINCE" --until "$UNTIL" --cost-report | tee -a "$GITHUB_STEP_SUMMARY"

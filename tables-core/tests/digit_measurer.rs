@@ -49,7 +49,7 @@ fn widths(family: &str, size: f64) -> (f64, f64) {
 /// Noto Sans's "0" at 11 pt, the face LibreOffice draws Futura Bk BT in
 /// when it has neither: 1172/2048 em.
 fn noto_sans(family: &str, size: f64) -> Option<f64> {
-    (family == "Futura Bk BT").then(|| size * 20.0 * 1172.0 / 2048.0)
+    (family == "Futura Bk BT").then_some(size * 20.0 * 1172.0 / 2048.0)
 }
 
 #[test]
