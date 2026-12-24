@@ -53,8 +53,10 @@ The configs are adapted from element-call's `docker-compose-dev.yml` +
 * Rootless podman works; no ports below 1024 are published.
 
 * **Images are pinned by digest** in the two compose files, because CI runs
-  them; Renovate proposes the updates. `bridges/stack.sh` uses the synapse pin
-  from `compose.yml` (set `SYNAPSE_IMAGE` to try another).
+  them; Renovate proposes the updates, and a person merges them. For that,
+  `ignorePaths` in the root `renovate.json` replaces the preset's
+  `**/tests/**` with `tests/**`. `bridges/stack.sh` uses the synapse pin from
+  `compose.yml` (set `SYNAPSE_IMAGE` to try another).
 
 ## Running
 

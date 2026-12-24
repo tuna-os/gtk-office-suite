@@ -8,6 +8,7 @@ AT-SPI and imaging dependencies.
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import re
 import shutil
@@ -945,6 +946,32 @@ class MandelbrotStackImages(MandelbrotGuiScripts):
         for name, image in self._compose_images():
             with self.subTest(file=name, image=image):
                 self.assertRegex(image, self.PINNED)
+
+    def test_renovate_reads_the_pins_it_is_to_update(self):
+        # The org preset's config:recommended ignores "**/tests/**", where both
+        # compose files are. An `ignorePaths` here replaces that list.
+        with open(os.path.join(ROOT, "renovate.json"), encoding="utf-8") as handle:
+            ignored = json.load(handle).get("ignorePaths")
+        self.assertIsNotNone(ignored, "renovate.json keeps the preset's ignorePaths")
+
+        def is_ignored(path):
+            # Renovate takes an entry as part of the path or as a glob.
+            for entry in ignored:
+                glob = re.escape(entry).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+                if entry in path or re.fullmatch(glob, path):
+                    return True
+            return False
+
+        for name, _ in self._compose_images():
+            path = f"mandelbrot/tests/e2e/{name}"
+            with self.subTest(read=path):
+                self.assertFalse(is_ignored(path))
+        # What the preset kept Renovate away from stays ignored.
+        for path in ("tests/gui/container/Containerfile", "tests/gui/requirements-capture.txt",
+                     "third_party/x/examples/Cargo.toml", "web/node_modules/x/package.json",
+                     "lifafa/vendor/x/Cargo.toml"):
+            with self.subTest(ignored=path):
+                self.assertTrue(is_ignored(path))
 
     def test_both_sites_of_the_federated_stack_run_the_same_images(self):
         versions = {}
