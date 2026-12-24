@@ -341,7 +341,8 @@ fn people(c: &Comp, me: &[String]) -> gtk::Box {
 }
 
 /// The address of an online meeting: the event's URL, or the first link
-/// to a meeting service or Matrix room in its location or notes.
+/// to a meeting service in its location or notes. A Matrix room counts only
+/// when there is none, as it is often the chat beside a video meeting.
 pub(crate) fn meeting_link(c: &Comp) -> Option<String> {
     const HOSTS: [&str; 10] = [
         "zoom.us/",
@@ -362,21 +363,27 @@ pub(crate) fn meeting_link(c: &Comp) -> Option<String> {
             .map(str::to_string)
             .collect()
     };
-    let is_meeting = |l: &str| HOSTS.iter().any(|h| l.contains(h)) || mandelbrot::is_room_link(l);
-    if !c.url.is_empty() && is_meeting(&c.url) {
+    let in_text = || [&c.location, &c.description].into_iter().flat_map(|t| links(t));
+    // Some servers put it in an X- property of their own.
+    let in_properties = || {
+        ["X-GOOGLE-CONFERENCE", "X-MICROSOFT-ONLINEMEETINGCONFLINK", "CONFERENCE"]
+            .into_iter()
+            .flat_map(|name| c.node.all(name))
+            .map(|p| p.value.trim().to_string())
+    };
+    let is_service = |l: &str| HOSTS.iter().any(|h| l.contains(h));
+    if is_service(&c.url) {
         return Some(c.url.clone());
     }
-    // Some servers put it in an X- property of their own.
-    for name in ["X-GOOGLE-CONFERENCE", "X-MICROSOFT-ONLINEMEETINGCONFLINK", "CONFERENCE"] {
-        let v = c.node.text(name);
-        if v.starts_with("https://") || mandelbrot::is_room_link(&v) {
-            return Some(v);
-        }
-    }
-    [c.location.as_str(), c.description.as_str()]
-        .iter()
-        .flat_map(|t| links(t))
-        .find(|l| is_meeting(l))
+    in_properties()
+        .find(|l| l.starts_with("https://"))
+        .or_else(|| in_text().find(|l| is_service(l)))
+        .or_else(|| {
+            std::iter::once(c.url.clone())
+                .chain(in_properties())
+                .chain(in_text())
+                .find(|l| mandelbrot::is_room_link(l))
+        })
 }
 
 #[cfg(test)]
@@ -402,6 +409,45 @@ mod tests {
             Some("https://meet.google.com/abc-defg-hij")
         );
         assert_eq!(meeting_link(&comp("DESCRIPTION:see https://example.org\n")), None);
+    }
+
+    #[test]
+    fn a_meeting_service_link_wins_over_a_matrix_room() {
+        let link = |fields: &str| {
+            let text = format!("BEGIN:VEVENT\nUID:1\nDTSTART:20261102T090000Z\n{fields}\nEND:VEVENT\n");
+            meeting_link(&Comp::read(&Node::parse(&text).unwrap()).unwrap())
+        };
+        const ZOOM: &str = "https://zoom.us/j/1";
+        for room in ["https://matrix.to/#/#team:example.org", "matrix:r/team:example.org"] {
+            for fields in [
+                format!("DESCRIPTION:Chat: {room} Video: {ZOOM}"),
+                format!("LOCATION:{room}\nDESCRIPTION:{ZOOM}"),
+                format!("URL:{room}\nCONFERENCE:{ZOOM}"),
+                format!("URL:{room}\nX-GOOGLE-CONFERENCE:{ZOOM}"),
+                format!("URL:{room}\nLOCATION:{ZOOM}"),
+                format!("URL:{room}\nDESCRIPTION:{ZOOM}"),
+            ] {
+                assert_eq!(link(&fields).as_deref(), Some(ZOOM), "{fields}");
+            }
+            // A chat room beside other links is still where to meet.
+            let fields = format!("URL:https://example.org/agenda\nDESCRIPTION:https://example.org {room}");
+            assert_eq!(link(&fields).as_deref(), Some(room), "{fields}");
+        }
+        // An event can have several CONFERENCE properties, such as a chat and
+        // a video call.
+        assert_eq!(
+            link(&format!("CONFERENCE:matrix:r/team:example.org\nCONFERENCE:{ZOOM}")).as_deref(),
+            Some(ZOOM)
+        );
+        assert_eq!(
+            link("CONFERENCE:tel:+1-555-0100\nCONFERENCE:matrix:r/team:example.org").as_deref(),
+            Some("matrix:r/team:example.org")
+        );
+        // Any web address in CONFERENCE is the meeting's own, matrix.to too.
+        assert_eq!(
+            link(&format!("CONFERENCE:https://matrix.to/#/#team:example.org\nDESCRIPTION:{ZOOM}")).as_deref(),
+            Some("https://matrix.to/#/#team:example.org")
+        );
     }
 
     #[test]
