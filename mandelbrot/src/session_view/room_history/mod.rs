@@ -20,6 +20,7 @@ mod event_timestamp;
 mod member_timestamp;
 mod message_row;
 mod message_toolbar;
+mod pinned_panel;
 mod read_receipts_list;
 mod state;
 mod thread_panel;
@@ -35,6 +36,7 @@ use self::{
     event_timestamp::EventTimestamp,
     message_row::MessageRow,
     message_toolbar::MessageToolbar,
+    pinned_panel::PinnedPanel,
     read_receipts_list::ReadReceiptsList,
     state::{StateGroupRow, StateRow},
     thread_panel::ThreadPanel,
@@ -93,7 +95,7 @@ mod imp {
         #[template_child]
         pending_knocks_banner: TemplateChild<adw::Banner>,
         #[template_child]
-        network_history_banner: TemplateChild<adw::Banner>,
+        pub(super) network_history_banner: TemplateChild<adw::Banner>,
         /// Whether older messages are being fetched from the bridged network.
         network_history_loading: Cell<bool>,
         #[template_child]
@@ -117,9 +119,16 @@ mod imp {
         #[template_child]
         drag_overlay: TemplateChild<DragOverlay>,
         #[template_child]
-        thread_split_view: TemplateChild<adw::OverlaySplitView>,
+        pub(super) thread_split_view: TemplateChild<adw::OverlaySplitView>,
+        #[template_child]
+        side_stack: TemplateChild<gtk::Stack>,
         #[template_child]
         thread_panel: TemplateChild<ThreadPanel>,
+        #[template_child]
+        pub(super) pinned_panel: TemplateChild<PinnedPanel>,
+        /// The event to scroll to when the timeline that contains it is
+        /// loaded.
+        pub(super) event_to_show: RefCell<Option<(Timeline, OwnedEventId)>>,
         /// The context menu for rows presenting an [`Event`].
         event_context_menu: OnceCell<EventActionsContextMenu>,
         /// The timeline currently displayed.
@@ -321,6 +330,29 @@ mod imp {
             klass.install_action("room-history.close-thread", None, |obj, _, _| {
                 obj.imp().close_thread();
             });
+
+            klass.install_action("room-history.toggle-pinned", None, |obj, _, _| {
+                obj.imp().toggle_pinned();
+            });
+            klass.install_action("room-history.close-pinned", None, |obj, _, _| {
+                obj.imp().close_pinned();
+            });
+
+            klass.install_action(
+                "room-history.show-event",
+                Some(&String::static_variant_type()),
+                |obj, _, v| {
+                    let Some(event_id) = v
+                        .and_then(String::from_variant)
+                        .and_then(|s| EventId::parse(s).ok())
+                    else {
+                        error!("Could not parse event ID to show");
+                        return;
+                    };
+
+                    obj.imp().show_event(event_id);
+                },
+            );
         }
 
         fn instance_init(obj: &InitializingObject<Self>) {
@@ -337,6 +369,7 @@ mod imp {
             self.init_drop_target();
 
             self.thread_panel.set_room_history(Some(&*self.obj()));
+            self.pinned_panel.set_room_history(Some(&*self.obj()));
 
             self.call_bar.connect_return_requested(clone!(
                 #[weak(rename_to = imp)]
@@ -544,8 +577,20 @@ mod imp {
                 return;
             }
 
+            // The event to show is not in the new timeline.
+            self.event_to_show
+                .borrow_mut()
+                .take_if(|(event_timeline, _)| timeline.as_ref() != Some(event_timeline));
+
             // The thread panel content is only valid for the current room.
             self.close_thread();
+            if self
+                .pinned_panel
+                .timeline()
+                .is_some_and(|pinned| timeline.as_ref().map(Timeline::room) != Some(pinned.room()))
+            {
+                self.close_pinned();
+            }
 
             self.disconnect_all();
             if let Some(source_id) = self.scroll_timeout.take() {
@@ -650,6 +695,7 @@ mod imp {
                     self,
                     move |timeline| {
                         imp.update_view();
+                        imp.show_pending_event();
 
                         // Always test if we need to load more when the timeline is ready.
                         // This is mostly to make sure that we load events if the timeline was not
@@ -666,7 +712,10 @@ mod imp {
                     move |timeline| {
                         // While showing network history, keep fetching as the
                         // user scrolls back.
-                        if timeline.is_focused() && timeline.has_reached_start() {
+                        if timeline.is_focused()
+                            && timeline.has_reached_start()
+                            && can_have_network_history(&timeline.room())
+                        {
                             imp.load_network_history();
                         }
                         imp.update_network_history_banner();
@@ -682,7 +731,14 @@ mod imp {
                 self.grouping_model().set_model(Some(timeline.items()));
 
                 self.trigger_read_receipts_update();
-                self.scroll_down();
+                if self.event_to_show.borrow().is_some() {
+                    // Stay where the event is.
+                    self.set_is_auto_scrolling(false);
+                    self.set_sticky(false);
+                    self.show_pending_event();
+                } else {
+                    self.scroll_down();
+                }
             } else {
                 self.grouping_model().set_model(None::<gio::ListModel>);
             }
@@ -738,7 +794,7 @@ mod imp {
         }
 
         /// The `GroupingListModel` used in the list view.
-        fn grouping_model(&self) -> &GroupingListModel {
+        pub(super) fn grouping_model(&self) -> &GroupingListModel {
             self.grouping_model.get_or_init(|| {
                 GroupingListModel::new(|lhs, rhs| {
                     lhs.downcast_ref::<Event>()
@@ -986,7 +1042,13 @@ mod imp {
             };
             let room = timeline.room();
             let Some(bridge) = room.bridge() else {
-                banner.set_revealed(false);
+                // The history around one message, e.g. a pinned one.
+                let is_focused = timeline.is_focused();
+                if is_focused {
+                    banner.set_title(&gettext("Showing older messages"));
+                    banner.set_button_label(Some(&gettext("Back to Latest")));
+                }
+                banner.set_revealed(is_focused);
                 return;
             };
             let network = bridge.network_name();
@@ -1010,17 +1072,9 @@ mod imp {
                 banner.set_button_label(Some(&gettext("Back to Latest")));
                 banner.set_revealed(true);
             } else {
-                // Only homeservers that can insert history support this, which
-                // in practice is Beeper's.
-                let is_beeper = room.session().is_some_and(|session| {
-                    session
-                        .client()
-                        .homeserver()
-                        .host_str()
-                        .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
-                });
-                let offer =
-                    is_beeper && timeline.has_reached_start() && !room.network_history_done();
+                let offer = can_have_network_history(&room)
+                    && timeline.has_reached_start()
+                    && !room.network_history_done();
                 if offer {
                     banner.set_title(&gettext_f(
                         // Translators: Do NOT translate the content between '{' and '}',
@@ -1144,6 +1198,87 @@ mod imp {
             }
         }
 
+        /// Show the event with the given ID in the history of the room.
+        ///
+        /// If the event is not in the history that is already loaded, this
+        /// shows the history around it.
+        fn show_event(&self, event_id: OwnedEventId) {
+            let Some(timeline) = self.timeline.obj() else {
+                return;
+            };
+
+            if self.thread_split_view.is_collapsed() {
+                // The side panel is above the history.
+                self.thread_split_view.set_show_sidebar(false);
+            }
+
+            let room = timeline.room();
+            let live_timeline = room.live_timeline();
+            let key = TimelineEventItemId::EventId(event_id.clone());
+
+            let target = if timeline.find_event_position(&key).is_some() {
+                timeline.clone()
+            } else if live_timeline.find_event_position(&key).is_some() {
+                live_timeline
+            } else {
+                Timeline::focused_on(&room, &event_id)
+            };
+
+            self.event_to_show.replace(Some((target.clone(), event_id)));
+
+            if target == timeline {
+                self.show_pending_event();
+            } else {
+                self.obj().set_timeline(Some(target));
+            }
+        }
+
+        /// Scroll to the event that must be shown, if the current timeline is
+        /// loaded.
+        fn show_pending_event(&self) {
+            let Some((timeline, event_id)) = self.event_to_show.borrow().clone() else {
+                return;
+            };
+            if self.timeline.obj().as_ref() != Some(&timeline) {
+                return;
+            }
+
+            let key = TimelineEventItemId::EventId(event_id);
+            if row_position(self.grouping_model(), &key).is_some() {
+                self.event_to_show.take();
+                self.set_is_auto_scrolling(false);
+                self.set_sticky(false);
+
+                // Wait until the next tick, to make sure that the GtkListView has created the
+                // item before focusing it.
+                glib::idle_add_local_once(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    #[weak]
+                    timeline,
+                    move || {
+                        if imp.timeline.obj().as_ref() != Some(&timeline) {
+                            return;
+                        }
+                        // Items might have been added in the meantime.
+                        if let Some(pos) = row_position(imp.grouping_model(), &key) {
+                            imp.listview
+                                .scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+                        }
+                    }
+                ));
+            } else if matches!(timeline.state(), LoadingState::Ready | LoadingState::Error) {
+                // The event is not available.
+                self.event_to_show.take();
+
+                if timeline.is_focused() {
+                    self.obj()
+                        .set_timeline(Some(timeline.room().live_timeline()));
+                }
+                toast!(self.obj(), gettext("Could not find message"));
+            }
+        }
+
         /// The ancestor window of the room history.
         fn parent_window(&self) -> Option<Window> {
             self.obj().root().and_downcast()
@@ -1164,6 +1299,12 @@ mod imp {
             let Some(timeline) = self.timeline.obj() else {
                 return;
             };
+
+            if timeline.is_focused() {
+                // Older history says nothing about what was read in the room, and
+                // its end is not the latest message.
+                return;
+            }
 
             if !timeline.is_empty() {
                 if let Some(source_id) = self.scroll_timeout.take() {
@@ -1441,6 +1582,8 @@ mod imp {
                 self.thread_panel.set_timeline(Some(timeline));
             }
 
+            self.close_pinned();
+            self.side_stack.set_visible_child_name("thread");
             self.thread_split_view.set_show_sidebar(true);
 
             if focus_composer {
@@ -1467,8 +1610,41 @@ mod imp {
 
         /// Close the thread panel.
         fn close_thread(&self) {
+            if self.thread_panel.timeline().is_none() {
+                return;
+            }
+
             self.thread_split_view.set_show_sidebar(false);
             self.thread_panel.set_timeline(None::<Timeline>);
+        }
+
+        /// Show the pinned messages of the current room, or hide them if they
+        /// are visible.
+        fn toggle_pinned(&self) {
+            let Some(room) = self.room() else {
+                return;
+            };
+
+            if self.pinned_panel.timeline().is_some() && self.thread_split_view.shows_sidebar() {
+                self.close_pinned();
+                return;
+            }
+
+            self.close_thread();
+            self.pinned_panel
+                .set_timeline(Some(Timeline::pinned_events(&room)));
+            self.side_stack.set_visible_child_name("pinned");
+            self.thread_split_view.set_show_sidebar(true);
+        }
+
+        /// Close the panel with the pinned messages.
+        fn close_pinned(&self) {
+            if self.pinned_panel.timeline().is_none() {
+                return;
+            }
+
+            self.thread_split_view.set_show_sidebar(false);
+            self.pinned_panel.set_timeline(None::<Timeline>);
         }
 
         /// Opens the room details with the given initial view.
@@ -1543,6 +1719,43 @@ impl RoomHistory {
     }
 }
 
+/// Whether older messages of the given room might be on a bridged network, and
+/// can be fetched from it.
+///
+/// Only homeservers that can insert history support this, which in practice is
+/// Beeper's.
+fn can_have_network_history(room: &Room) -> bool {
+    room.bridge().is_some()
+        && room.session().is_some_and(|session| {
+            session
+                .client()
+                .homeserver()
+                .host_str()
+                .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+        })
+}
+
+/// The position in the given model of the row presenting the event with the
+/// given identifier.
+///
+/// It can be different from the position in the timeline, because a group of
+/// state events is a single row.
+fn row_position(model: &GroupingListModel, key: &TimelineEventItemId) -> Option<u32> {
+    let is_event = |item: &glib::Object| {
+        item.downcast_ref::<Event>()
+            .is_some_and(|event| event.matches_identifier(key))
+    };
+
+    (0..model.n_items()).find(|pos| {
+        model.item(*pos).is_some_and(|item| {
+            item.downcast_ref::<GroupingListGroup>().map_or_else(
+                || is_event(&item),
+                |group| group.iter::<glib::Object>().flatten().any(|i| is_event(&i)),
+            )
+        })
+    })
+}
+
 /// Set the proper child of the given `GtkListItem` for the given
 /// [`VirtualItem`].
 ///
@@ -1578,5 +1791,55 @@ fn set_virtual_item_child(list_item: &gtk::ListItem, virtual_item: &VirtualItem)
             let divider = list_item.child_or_default::<DividerRow>();
             divider.set_virtual_item(Some(virtual_item));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ruma::event_id;
+
+    use super::*;
+    use crate::session::pinned_events_tests::{Server, event_ids, session_and_room, wait_until};
+
+    #[gtk::test]
+    async fn history_around_a_pinned_message() {
+        let server = Server::default();
+        server.set_pinned(&["$rules", "$gone"]);
+        let (_session, room) = session_and_room(&server).await;
+
+        // The messages are not loaded in the live timeline.
+        let rules = event_id!("$rules");
+        let key = TimelineEventItemId::EventId(rules.to_owned());
+        assert_eq!(room.live_timeline().find_event_position(&key), None);
+
+        let timeline = Timeline::focused_on(&room, rules);
+        wait_until("the history is loaded", || {
+            timeline.state() == LoadingState::Ready
+        })
+        .await;
+        assert_eq!(event_ids(&timeline), ["$before", "$rules", "$after"]);
+
+        // Group everything before the message in a single row, like state events.
+        let model = GroupingListModel::new(|lhs, rhs| {
+            let is_after = |item: &glib::Object| {
+                item.downcast_ref::<Event>()
+                    .is_some_and(|event| event.event_id().is_some_and(|id| id != "$before"))
+            };
+            !is_after(lhs) && !is_after(rhs)
+        });
+        model.set_model(Some(timeline.items()));
+        let timeline_position = timeline.find_event_position(&key).unwrap();
+        let position = row_position(&model, &key).unwrap();
+        assert!((position as usize) < timeline_position);
+        let event = model.item(position).and_downcast::<Event>().unwrap();
+        assert_eq!(event.event_id().as_deref(), Some(rules));
+
+        // A message that is not available anymore is an error, rather than
+        // loading forever.
+        let timeline = Timeline::focused_on(&room, event_id!("$gone"));
+        wait_until("the history failed to load", || {
+            timeline.state() == LoadingState::Error
+        })
+        .await;
     }
 }
