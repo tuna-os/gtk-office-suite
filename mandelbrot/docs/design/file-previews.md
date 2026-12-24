@@ -43,7 +43,7 @@ added.
 1. When the user picks a file, `load_document_preview` looks for the thumbnail. The dialog is already
    open, **Cancel** works, and **Send** becomes available when the lookup has finished.
 2. `utils/media/document.rs` reads the ZIP member on a separate thread, within the limits of
-   `suite_common::zip_guard` (4 MiB for the thumbnail). It supports the text, spreadsheet and
+   `suite_common_core::zip_guard` (4 MiB for the thumbnail). It supports the text, spreadsheet and
    presentation formats of OpenDocument and Office Open XML, and their templates. It accepts only
    data that starts like a PNG or JPEG image.
 3. `ImagePreview` decodes the image with glycin and encodes it again as WebP. The embedded bytes are

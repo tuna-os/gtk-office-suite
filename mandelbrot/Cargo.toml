@@ -78,7 +78,7 @@ url = "2"
 webp = { version = "0.3", default-features = false }
 zeroize = "1"
 # The thumbnail embedded in a document to send. The reads are bounded by
-# `suite_common::zip_guard`, which has the same dependency.
+# `suite_common_core::zip_guard`, which has the same dependency.
 zip = { version = "9", default-features = false }
 
 # gtk-rs project and dependents. These usually need to be updated together.
@@ -176,6 +176,11 @@ features = [
 # deliberate upstream touchpoint, listed in docs/UPSTREAM.md.
 [dependencies.suite-common]
 path = "../suite-common"
+
+# The bounded ZIP reader (`zip_guard`), used directly because `suite-common`
+# does not re-export it.
+[dependencies.suite-common-core]
+path = "../suite-common-core"
 
 # Linux-only dependencies.
 [target.'cfg(target_os = "linux")'.dependencies]

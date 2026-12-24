@@ -7,7 +7,7 @@ use std::{
 };
 
 use mime::Mime;
-use suite_common::zip_guard::{BoundedArchive, PartError, ZipBudget, ZipLimits};
+use suite_common_core::zip_guard::{BoundedArchive, PartError, ZipBudget, ZipLimits};
 use tracing::{debug, warn};
 use zip::ZipArchive;
 
