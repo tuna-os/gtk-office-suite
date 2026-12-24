@@ -120,6 +120,7 @@ Every field is therefore explicitly categorized into one of three tiers:
 | `ParaStyle` | `list_start` | `Option<u32>` | Tier 2 | Letters numbered list sequence override |
 | `ParaStyle` | `list_label` | `Option<ListLabel>` | Tier 2 | Letters numbered prefix/suffix formatting |
 | `ParaStyle` | `list_hanging_pt`| `Option<f64>` | Tier 2 | Letters list marker hanging indent |
+| `ParaStyle` | `list_tab_pt`| `Option<f64>` | Tier 2 | Letters list label tab stop |
 | `ParaStyle` | `line_height` | `Option<LineHeight>`| Tier 2 | Letters exact/minimum line height constraints |
 | `ParaStyle` | `left_indent_pt` | `f64` | Tier 2 | Letters left margin indent |
 | `ParaStyle` | `right_indent_pt`| `f64` | Tier 2 | Letters right margin indent |
