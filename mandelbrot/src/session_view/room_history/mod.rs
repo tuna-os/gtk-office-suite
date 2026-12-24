@@ -235,7 +235,7 @@ mod imp {
                         return;
                     };
 
-                    obj.imp().message_toolbar.set_reply_to(event);
+                    obj.imp().reply_to(event);
                 },
             );
 
@@ -263,7 +263,8 @@ mod imp {
             );
 
             klass.install_action("room-history.edit-latest-message", None, |obj, _, _| {
-                let Some(timeline) = obj.timeline() else {
+                // The history around one event doesn't have the latest message.
+                let Some(timeline) = obj.imp().message_toolbar.timeline() else {
                     return;
                 };
 
@@ -323,7 +324,14 @@ mod imp {
                         return;
                     };
 
-                    obj.imp().reply_in_thread(event_id);
+                    let Some(event) = obj.timeline().and_then(|timeline| {
+                        timeline.event_by_identifier(&TimelineEventItemId::EventId(event_id))
+                    }) else {
+                        warn!("Could not find event to reply to in thread");
+                        return;
+                    };
+
+                    obj.imp().reply_in_thread(&event);
                 },
             );
 
@@ -370,6 +378,19 @@ mod imp {
 
             self.thread_panel.set_room_history(Some(&*self.obj()));
             self.pinned_panel.set_room_history(Some(&*self.obj()));
+
+            self.message_toolbar.connect_message_sent(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_, sent_to, has_new_message| {
+                    if has_new_message
+                        && let Some(timeline) = imp.timeline.obj()
+                        && must_show_sent_message(&timeline, sent_to)
+                    {
+                        imp.obj().set_timeline(Some(sent_to.clone()));
+                    }
+                }
+            ));
 
             self.call_bar.connect_return_requested(clone!(
                 #[weak(rename_to = imp)]
@@ -750,6 +771,12 @@ mod imp {
             self.update_invite_action();
             self.update_pending_knocks();
             self.update_call_ui();
+
+            self.message_toolbar.set_timeline(
+                self.timeline
+                    .obj()
+                    .map(|timeline| timeline.composer_timeline()),
+            );
 
             self.obj().notify_timeline();
         }
@@ -1591,19 +1618,28 @@ mod imp {
             }
         }
 
+        /// Reply to the given event.
+        ///
+        /// A reply to an event in a thread is sent in that thread, which the
+        /// live history doesn't show, so this opens the thread.
+        pub(super) fn reply_to(&self, event: Event) {
+            if let Some(root_event_id) = event.thread_root_id() {
+                self.show_thread(&root_event_id, false);
+                self.thread_panel.message_toolbar().set_reply_to(event);
+            } else {
+                self.message_toolbar.set_reply_to(event);
+            }
+        }
+
         /// Reply to the given event in a thread.
         ///
         /// If the event is already in a thread, this opens that thread,
         /// otherwise this starts a new thread with the event as its root.
-        fn reply_in_thread(&self, event_id: OwnedEventId) {
-            let root_event_id = self
-                .timeline
-                .obj()
-                .and_then(|timeline| {
-                    timeline.event_by_identifier(&TimelineEventItemId::EventId(event_id.clone()))
-                })
-                .and_then(|event| event.thread_root_id())
-                .unwrap_or(event_id);
+        pub(super) fn reply_in_thread(&self, event: &Event) {
+            let Some(root_event_id) = event.reply_thread_root_id() else {
+                warn!("Cannot reply in thread to event that is not sent yet");
+                return;
+            };
 
             self.show_thread(&root_event_id, true);
         }
@@ -1717,6 +1753,14 @@ impl RoomHistory {
     fn event_context_menu(&self) -> &EventActionsContextMenu {
         self.imp().event_context_menu()
     }
+}
+
+/// Whether to go from the displayed timeline to the one where a new message was
+/// just sent, because the displayed one will not show it.
+///
+/// The user might have opened another room while the message was being sent.
+fn must_show_sent_message(displayed: &Timeline, sent_to: &Timeline) -> bool {
+    displayed != sent_to && displayed.composer_timeline() == *sent_to
 }
 
 /// Whether older messages of the given room might be on a bridged network, and

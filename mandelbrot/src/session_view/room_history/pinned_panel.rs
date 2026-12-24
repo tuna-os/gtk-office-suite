@@ -106,7 +106,19 @@ mod imp {
                     if let Some(event) = imp.event_for_action_target(v)
                         && let Some(room_history) = imp.room_history.upgrade()
                     {
-                        room_history.message_toolbar().set_reply_to(event);
+                        room_history.imp().reply_to(event);
+                    }
+                },
+            );
+            klass.install_action(
+                "room-history.reply-in-thread",
+                Some(&String::static_variant_type()),
+                |obj, _, v| {
+                    let imp = obj.imp();
+                    if let Some(event) = imp.event_for_action_target(v)
+                        && let Some(room_history) = imp.room_history.upgrade()
+                    {
+                        room_history.imp().reply_in_thread(&event);
                     }
                 },
             );

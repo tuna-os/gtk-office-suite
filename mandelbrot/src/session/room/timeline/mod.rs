@@ -1158,6 +1158,20 @@ impl Timeline {
         self.imp().focus_event_id().is_some()
     }
 
+    /// The timeline used to send the messages that are composed while this one
+    /// is displayed.
+    ///
+    /// The history around one event never shows new messages, can't send
+    /// anything until the homeserver answered, and would send everything in a
+    /// thread if the event is in one. So it uses the live timeline instead.
+    pub(crate) fn composer_timeline(&self) -> Self {
+        if self.is_focused() {
+            self.room().live_timeline()
+        } else {
+            self.clone()
+        }
+    }
+
     /// The ID of the oldest event loaded in this timeline, if any.
     pub(crate) fn oldest_event_id(&self) -> Option<OwnedEventId> {
         let items = self.items();

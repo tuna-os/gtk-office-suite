@@ -121,7 +121,7 @@ mod imp {
             self.message_toolbar.connect_message_sent(clone!(
                 #[weak(rename_to = imp)]
                 self,
-                move |_| {
+                move |_, _, _| {
                     imp.refresh_root_thread_indicator();
                 }
             ));
@@ -605,6 +605,11 @@ glib::wrapper! {
 impl ThreadPanel {
     pub fn new() -> Self {
         glib::Object::new()
+    }
+
+    /// The message toolbar of the thread panel.
+    pub(super) fn message_toolbar(&self) -> &MessageToolbar {
+        &self.imp().message_toolbar
     }
 }
 

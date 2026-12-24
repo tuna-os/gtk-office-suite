@@ -10,7 +10,8 @@ use matrix_sdk::{
     Client, SessionMeta, SessionTokens, authentication::matrix::MatrixSession,
     config::SyncSettings, store::RoomLoadSettings,
 };
-use ruma::{RoomId, event_id, owned_device_id, owned_user_id, room_id};
+use matrix_sdk_ui::timeline::TimelineEventItemId;
+use ruma::{EventId, RoomId, event_id, owned_device_id, owned_user_id, room_id};
 use serde_json::{Value as JsonValue, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -37,6 +38,8 @@ struct ServerState {
     own_power_level: i64,
     /// The number of sync responses that were sent.
     syncs: u32,
+    /// The content of the messages that were sent by our own user.
+    sent: Vec<JsonValue>,
 }
 
 /// The homeserver, that other clients can use too.
@@ -93,6 +96,11 @@ impl Server {
             // There is no such state in a room until something is pinned.
             return (!state.pinned.is_empty()).then(|| json!({ "pinned": state.pinned }));
         }
+        if path.contains("/send/m.room.message/") {
+            let mut state = self.0.lock().unwrap();
+            state.sent.push(serde_json::from_slice(body).unwrap());
+            return Some(json!({ "event_id": format!("$sent-{}", state.sent.len()) }));
+        }
         if path.contains("/relations/") {
             return Some(json!({ "chunk": [] }));
         }
@@ -103,13 +111,18 @@ impl Server {
 
         let message = |event_id: &str| {
             let event_id = event_id.replace("%24", "$");
+            let mut content = json!({ "msgtype": "m.text", "body": event_id });
+            if event_id == "$thread-reply" {
+                content["m.relates_to"] =
+                    json!({ "rel_type": "m.thread", "event_id": "$thread-root" });
+            }
             json!({
                 "event_id": event_id,
                 "room_id": test_room_id(),
                 "origin_server_ts": 1000,
                 "sender": ALICE,
                 "type": "m.room.message",
-                "content": { "msgtype": "m.text", "body": event_id },
+                "content": content,
             })
         };
         if let Some((_, event_id)) = path.split_once("/context/") {
@@ -155,6 +168,10 @@ impl Server {
         let mut words = head.split_whitespace();
         let method = words.next()?;
         let path = words.next()?.split('?').next()?;
+        if path.contains("/context/") && path.ends_with("slow") {
+            // The client never gets an answer.
+            std::future::pending::<()>().await;
+        }
         let (status, body) = match self.respond(method, path, &request[body_start..]) {
             Some(body) => ("200 OK", body),
             None => (
@@ -190,6 +207,11 @@ impl Server {
 
     pub(crate) fn set_pinned(&self, event_ids: &[&str]) {
         self.0.lock().unwrap().pinned = event_ids.iter().map(ToString::to_string).collect();
+    }
+
+    /// The content of the messages that were sent by our own user.
+    pub(crate) fn sent(&self) -> Vec<JsonValue> {
+        self.0.lock().unwrap().sent.clone()
     }
 
     fn pinned(&self) -> Vec<String> {
@@ -312,6 +334,36 @@ async fn pinned_events_are_listed_and_follow_other_clients() {
     sync(&session.client()).await;
     wait_until("the list is empty", || event_ids(&timeline).is_empty()).await;
     assert!(!room.has_pinned_events());
+}
+
+#[gtk::test]
+async fn replies_in_thread_to_pinned_events_use_the_right_thread() {
+    let server = Server::default();
+    server.set_pinned(&["$rules", "$thread-reply"]);
+    let (_session, room) = session_and_room(&server).await;
+
+    let timeline = Timeline::pinned_events(&room);
+    wait_until("the events are listed", || event_ids(&timeline).len() == 2).await;
+    let thread_root_id = |event_id: &EventId| {
+        timeline
+            .event_by_identifier(&TimelineEventItemId::EventId(event_id.to_owned()))
+            .unwrap()
+            .reply_thread_root_id()
+    };
+
+    // This one is already in a thread, although the live timeline doesn't know
+    // it.
+    let thread_reply = event_id!("$thread-reply");
+    let key = TimelineEventItemId::EventId(thread_reply.to_owned());
+    assert!(room.live_timeline().event_by_identifier(&key).is_none());
+    assert_eq!(
+        thread_root_id(thread_reply).as_deref(),
+        Some(event_id!("$thread-root"))
+    );
+
+    // This one starts a new thread.
+    let rules = event_id!("$rules");
+    assert_eq!(thread_root_id(rules).as_deref(), Some(rules));
 }
 
 #[gtk::test]

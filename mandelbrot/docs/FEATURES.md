@@ -111,6 +111,9 @@ matrix-authentication-service):
   lists them in a side panel. It follows changes made with other clients.
 * Activating a message, or its "Show in Conversation" button, scrolls to it.
   If it is not loaded yet, the history around it is opened, with a "Back to Latest" button.
+* A message sent from the history around a pinned message goes to the room, and
+  leads back to the latest messages. A reply to a pinned message that is in a
+  thread opens that thread.
 * "Pin" and "Unpin" in a message's context menu, only when the room's power
   levels allow changing its pinned messages.
 
