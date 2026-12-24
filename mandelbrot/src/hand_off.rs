@@ -7,7 +7,8 @@
 //! `application.rs`.
 //!
 //! * `open-room(target)` shows a room, user or event.
-//! * `start-call(target)` shows the call view of a room.
+//! * `start-call(target)` shows the call view of a room, or the room itself
+//!   when the account cannot call in it, see [`StartCallView`].
 //! * `share-file(path, room)` shows the confirmation for sending a file in a
 //!   room (the current one when `room` is empty), see [`ShareRequest`].
 //!
@@ -16,6 +17,8 @@
 //! `matrix:` URI or a `https://matrix.to/#/…` link.
 
 use std::fmt;
+
+use matrix_sdk::RoomState;
 
 /// Why a `target` could not be understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +70,31 @@ pub(crate) fn target_to_uri(target: &str) -> Result<String, TargetError> {
     }
 
     Ok(format!("matrix:{kind}/{rest}"))
+}
+
+/// What `start-call` shows for a room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartCallView {
+    /// The preview of a room the account does not know, which offers to join
+    /// it.
+    Preview,
+    /// The room's own page: the invitation, the request for one, the room that
+    /// was left with its menu to rejoin, or the overview of a space.
+    Room,
+    /// The room with its call view, where the person can join the call.
+    Call,
+}
+
+impl StartCallView {
+    /// The view for a room, given the account's state in it and whether it is
+    /// a space, or `None` if the account does not know the room.
+    pub(crate) fn new(room: Option<(RoomState, bool)>) -> Self {
+        match room {
+            None => Self::Preview,
+            Some((RoomState::Joined, false)) => Self::Call,
+            Some(_) => Self::Room,
+        }
+    }
 }
 
 /// Why a `share-file` request was refused before anything was sent.
@@ -212,6 +240,36 @@ mod tests {
         assert!(target_to_uri("!abc:example.org/../x").is_err());
         assert!(target_to_uri("#a:example.org?via=evil").is_err());
     }
+
+    #[test]
+    fn a_call_is_offered_only_in_a_joined_room() {
+        assert_eq!(StartCallView::new(None), StartCallView::Preview);
+        assert_eq!(
+            StartCallView::new(Some((RoomState::Joined, false))),
+            StartCallView::Call
+        );
+        for state in [
+            RoomState::Invited,
+            RoomState::Knocked,
+            RoomState::Left,
+            RoomState::Banned,
+        ] {
+            assert_eq!(
+                StartCallView::new(Some((state, false))),
+                StartCallView::Room,
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_space_has_no_call() {
+        assert_eq!(
+            StartCallView::new(Some((RoomState::Joined, true))),
+            StartCallView::Room
+        );
+    }
+
     #[test]
     fn a_share_request_needs_an_absolute_path() {
         assert_eq!(ShareRequest::parse("", ""), Err(ShareError::NoFile));

@@ -59,7 +59,10 @@ work from `gapplication action org.tunaos.mandelbrot …`:
   a room. Decks' **Share to Chat…**, in its main menu while Mandelbrot is
   running, uses it with a copy of the open presentation, for the room that is
   open in Mandelbrot. Nothing is sent before you confirm it there.
-- **`start-call`** opens a room's call view. No office app calls it yet.
+- **`start-call`** opens a room's call view. Lifafa's **Join Meeting** uses it
+  for calendar events with a Matrix room link. In a room you have not joined
+  there is no call to show: it opens the invitation, the room you left, or a
+  preview that offers to join.
 - **`share-screen`** shares a screen or window into the call that is going
   on. Decks' **Present in Call…** uses it (ADR 0016).
 - **`new-room`** opens Create Room. It is the launcher's **New Room**
