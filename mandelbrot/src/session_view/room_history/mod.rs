@@ -27,6 +27,8 @@ mod title;
 mod typing_row;
 mod verification_info_bar;
 
+#[cfg(test)]
+pub(crate) use self::message_toolbar::{ComposerState, RelationInfo};
 use self::{
     call_row::CallRow,
     divider_row::DividerRow,
@@ -50,9 +52,7 @@ use super::{
 use crate::{
     Window,
     components::{DragOverlay, confirm_leave_room_dialog},
-    gettext_f,
-    intent::ReplyTarget,
-    ngettext_f,
+    gettext_f, ngettext_f,
     prelude::*,
     session::{
         CallManager, Event, MemberList, Membership, MembershipListKind, ReceiptPosition, Room,
@@ -121,7 +121,7 @@ mod imp {
         #[template_child]
         thread_split_view: TemplateChild<adw::OverlaySplitView>,
         #[template_child]
-        pub(super) thread_panel: TemplateChild<ThreadPanel>,
+        thread_panel: TemplateChild<ThreadPanel>,
         /// The context menu for rows presenting an [`Event`].
         event_context_menu: OnceCell<EventActionsContextMenu>,
         /// The timeline currently displayed.
@@ -1446,7 +1446,7 @@ mod imp {
             self.thread_split_view.set_show_sidebar(true);
 
             if focus_composer {
-                self.thread_panel.grab_focus();
+                self.thread_panel.focus_composer();
             }
         }
 
@@ -1548,28 +1548,8 @@ impl RoomHistory {
         } else {
             // On a narrow window, the thread would cover the composer.
             imp.close_thread();
-            imp.message_toolbar.grab_focus();
+            imp.message_toolbar.focus_composer();
         }
-    }
-
-    /// Keep the text of a reply that could not be sent in the composer of its
-    /// conversation.
-    ///
-    /// Returns `false` if the conversation was not shown yet.
-    pub(crate) fn keep_unsent_reply(
-        &self,
-        session_id: &str,
-        target: &ReplyTarget,
-        text: &str,
-    ) -> bool {
-        let imp = self.imp();
-        let toolbar = if target.thread_root_id.is_some() {
-            imp.thread_panel.message_toolbar()
-        } else {
-            &*imp.message_toolbar
-        };
-
-        toolbar.keep_unsent_reply(session_id, target, text)
     }
 
     /// The context menu for rows presenting an [`Event`].

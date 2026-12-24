@@ -1,4 +1,7 @@
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use adw::{prelude::*, subclass::prelude::*};
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
@@ -7,14 +10,11 @@ use gtk::{gdk, gio, glib, glib::clone};
 use mandelbrot_bridges::gate::{FeatureGate, TextLength};
 use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, Thumbnail};
 use matrix_sdk_ui::timeline::{AttachmentSource, TimelineEventItemId, TimelineItemContent};
-use ruma::{
-    EventId, RoomId,
-    events::{
-        AnyMessageLikeEventContent, Mentions,
-        room::{
-            message::{LocationMessageEventContent, MessageType, RoomMessageEventContent},
-            tombstone::RoomTombstoneEventContent,
-        },
+use ruma::events::{
+    AnyMessageLikeEventContent, Mentions,
+    room::{
+        message::{LocationMessageEventContent, MessageType, RoomMessageEventContent},
+        tombstone::RoomTombstoneEventContent,
     },
 };
 use tracing::{debug, error, warn};
@@ -37,9 +37,7 @@ use super::message_row::MessageContent;
 use crate::{
     Application, Window,
     components::{AvatarImageSafetySetting, CustomEntry, LabelWithWidgets, LoadingButton},
-    gettext_f,
-    intent::ReplyTarget,
-    ngettext_f,
+    gettext_f, ngettext_f,
     prelude::*,
     session::{Event, Member, Room, RoomListRoomInfo, Timeline},
     spawn, spawn_tokio, toast,
@@ -60,18 +58,9 @@ use crate::{
 /// event ID.
 type ComposerStatesMap = HashMap<Option<String>, HashMap<Option<String>, ComposerState>>;
 
-/// The key of the composer state for the given room, or for the thread with the
-/// given root.
-fn composer_state_key(room_id: &RoomId, thread_root_id: Option<&EventId>) -> String {
-    let mut key = room_id.to_string();
-
-    if let Some(thread_root_id) = thread_root_id {
-        key.push('#');
-        key.push_str(thread_root_id.as_str());
-    }
-
-    key
-}
+/// How long the composer can take the focus after it was asked to, so that it
+/// does not take it by surprise.
+const FOCUS_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The available stack pages of the [`MessageToolbar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +166,9 @@ mod imp {
         ///
         /// The fallback composer state has the `None` key.
         composer_states: RefCell<ComposerStatesMap>,
+        /// When the composer was asked to take the focus, if it could not be
+        /// shown yet.
+        focus_requested: Cell<Option<Instant>>,
         /// A guard to avoid sending several messages at once.
         send_guard: Mutex<()>,
         /// The recorder of the ongoing voice message recording, if any.
@@ -313,6 +305,7 @@ mod imp {
             let obj = self.obj();
 
             self.disconnect_signals();
+            self.focus_requested.take();
 
             // Discard any ongoing voice message recording, it belongs to the
             // previous timeline.
@@ -439,6 +432,25 @@ mod imp {
             }
 
             self.main_stack.set_visible_child_name(page.name());
+
+            if page == MessageToolbarPage::Composer
+                && self
+                    .focus_requested
+                    .take()
+                    .is_some_and(|requested| requested.elapsed() < FOCUS_REQUEST_TIMEOUT)
+            {
+                self.message_entry.grab_focus();
+            }
+        }
+
+        /// Focus the composer, now or when the permission to send messages is
+        /// loaded.
+        pub(super) fn focus_composer(&self) {
+            if self.can_compose_message() {
+                self.message_entry.grab_focus();
+            } else {
+                self.focus_requested.set(Some(Instant::now()));
+            }
         }
 
         /// Update the identifier to watch for the successor of the current
@@ -593,10 +605,14 @@ mod imp {
             let room = timeline.as_ref().map(Timeline::room);
 
             let timeline_key = timeline.as_ref().map(|timeline| {
-                composer_state_key(
-                    timeline.room().room_id(),
-                    timeline.thread_root_id().as_deref(),
-                )
+                let mut key = timeline.room().room_id().to_string();
+
+                if let Some(thread_root_id) = timeline.thread_root_id() {
+                    key.push('#');
+                    key.push_str(thread_root_id.as_str());
+                }
+
+                key
             });
 
             self.composer_states
@@ -610,31 +626,6 @@ mod imp {
                 .entry(timeline_key)
                 .or_insert_with(|| ComposerState::new(timeline))
                 .clone()
-        }
-
-        /// Keep the text of a reply that could not be sent in the composer
-        /// state of its conversation.
-        ///
-        /// Returns `false` if there is no such state yet.
-        pub(super) fn keep_unsent_reply(
-            &self,
-            session_id: &str,
-            target: &ReplyTarget,
-            text: &str,
-        ) -> bool {
-            let key = composer_state_key(&target.room_id, target.thread_root_id.as_deref());
-            let composer_state = self
-                .composer_states
-                .borrow()
-                .get(&Some(session_id.to_owned()))
-                .and_then(|states| states.get(&Some(key)))
-                .cloned();
-
-            let Some(composer_state) = composer_state else {
-                return false;
-            };
-            composer_state.keep_unsent_reply(target.event_id.clone(), text);
-            true
         }
 
         /// Update the current composer state.
@@ -1076,6 +1067,8 @@ mod imp {
             };
 
             let composer_state = self.current_composer_state();
+            // The state is cleared after the message is sent.
+            let _hold = composer_state.hold_unsent_replies();
             let markdown_enabled = self.markdown_enabled.get();
 
             let Some(content) = ComposerParser::new(&composer_state, None)
@@ -1882,17 +1875,10 @@ impl MessageToolbar {
         self.imp().set_edit(event);
     }
 
-    /// Keep the text of a reply that could not be sent in the composer of its
-    /// conversation.
-    ///
-    /// Returns `false` if this toolbar has not shown the conversation yet.
-    pub(crate) fn keep_unsent_reply(
-        &self,
-        session_id: &str,
-        target: &ReplyTarget,
-        text: &str,
-    ) -> bool {
-        self.imp().keep_unsent_reply(session_id, target, text)
+    /// Focus the composer, now or when the permission to send messages is
+    /// loaded.
+    pub(crate) fn focus_composer(&self) {
+        self.imp().focus_composer();
     }
 
     /// Send the given file.

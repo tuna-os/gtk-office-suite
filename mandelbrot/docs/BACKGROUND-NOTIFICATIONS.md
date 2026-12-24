@@ -66,7 +66,18 @@ the room (`src/session/notifications/reply.rs`, #3264).
 * **Without it.** The button activates `app.reply-to-message`, which shows the room, or the thread,
   with the composer focused.
 * **When it cannot be sent**, the text goes to the composer of that conversation, after any draft
-  that is already there, and a notification says so.
+  that is already there, and a notification with the whole text says so.
+
+The text is never only in memory while the reply is being sent. It is first written to the store of
+the session (`src/session/notifications/unsent_replies.rs`), and it is removed from there when the
+reply was sent, or when the draft of the composer that has it was saved. A composer takes the unsent
+replies of its conversation when it is opened and when a new one fails, but not while its text is
+about to be replaced: it waits until its draft is restored, its message is sent, and the edit in
+progress is done or cancelled.
+
+Closing the last window does not end Mandelbrot while a reply is being sent. Quitting does; then the
+"Could not send reply" notification is shown for the replies that were on their way. If the server
+got such a reply after all, sending the text in the composer would duplicate it.
 
 The portal emits `ActionInvoked` to every application, so a reply only counts when the notification
 has an ID that starts with the ID of one of our sessions. A reply typed after Mandelbrot has quit

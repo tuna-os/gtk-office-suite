@@ -1,15 +1,24 @@
 //! Tests of the replies from notifications, with a minimal homeserver.
 
+use futures_util::future::join;
+use gtk::glib::clone;
 use matrix_sdk::{ComposerDraft, ComposerDraftType};
 use ruma::{OwnedEventId, event_id, room_id, user_id};
 use serde_json::{Value as JsonValue, json};
 
 use super::{
-    policy_tests::{ALICE, GROUP, SentMessages, sending_session, test_room_id, timeline},
+    policy_tests::{
+        ALICE, GROUP, Gate, SentMessages, sending_session, session_with, test_room_id, timeline,
+    },
     reply::portal_parameters,
     *,
 };
-use crate::{config::tests::BUILD_DIR, session::Timeline, session_view::SessionView};
+use crate::{
+    config::tests::BUILD_DIR,
+    session::Timeline,
+    session_view::{ComposerState, RelationInfo},
+    utils::LoadingState,
+};
 
 /// The notification for the event of the timeline with the given ID.
 fn resolved(event_id: &str) -> ResolvedPushNotification {
@@ -79,6 +88,69 @@ async fn draft(session: &Session, thread_root_id: Option<&EventId>) -> Option<Co
         .await
         .unwrap()
         .unwrap()
+}
+
+/// Save the given draft for the room, as an earlier run of the application.
+async fn save_draft(session: &Session, plain_text: &str, draft_type: ComposerDraftType) {
+    let room = session.client().get_room(test_room_id()).unwrap();
+    let draft = ComposerDraft {
+        plain_text: plain_text.to_owned(),
+        html_text: None,
+        draft_type,
+        attachments: Vec::new(),
+    };
+    spawn_tokio!(async move { room.save_composer_draft(draft, None).await })
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+/// The text of the unsent replies in the store for the room, or for the thread
+/// with the given root.
+async fn stored(session: &Session, thread_root_id: Option<&EventId>) -> Vec<String> {
+    session
+        .notifications()
+        .unsent_replies(test_room_id(), thread_root_id)
+        .await
+        .into_iter()
+        .map(|reply| reply.text)
+        .collect()
+}
+
+/// The composer of the room, or of the thread with the given root.
+fn composer(session: &Session, thread_root_id: Option<&EventId>) -> ComposerState {
+    let room = session.room_list().get(test_room_id()).unwrap();
+    let timeline = thread_root_id.map_or_else(
+        || room.live_timeline(),
+        |thread_root_id| Timeline::with_thread_root(&room, thread_root_id),
+    );
+    ComposerState::new(Some(timeline))
+}
+
+fn text(composer: &ComposerState) -> glib::GString {
+    let buffer = composer.buffer();
+    let (start, end) = buffer.bounds();
+    buffer.text(&start, &end, false)
+}
+
+/// Wait until the given condition is true.
+async fn wait_until(condition: impl AsyncFn() -> bool) {
+    for _ in 0..500 {
+        if condition().await {
+            return;
+        }
+        glib::timeout_future(Duration::from_millis(10)).await;
+    }
+    panic!("condition is still false after 5 seconds");
+}
+
+/// Wait long enough for a composer to do what it should not do.
+async fn wait_for_nothing() {
+    glib::timeout_future(Duration::from_millis(300)).await;
+}
+
+fn edit() -> RelationInfo {
+    RelationInfo::Edit(event_id!("$own").to_owned())
 }
 
 fn reply_draft_type(event_id: &str) -> ComposerDraftType {
@@ -176,10 +248,10 @@ async fn reply_is_sent_to_its_account_room_and_thread() {
     let notifications = session.notifications();
 
     notifications
-        .send_inline_reply(reply("$plain", "On *my* way"), true)
+        .send_inline_reply(&reply("$plain", "On *my* way"), true)
         .await;
     notifications
-        .send_inline_reply(reply("$threaded", "On *my* way"), false)
+        .send_inline_reply(&reply("$threaded", "On *my* way"), false)
         .await;
 
     let sent = sent.lock().unwrap().clone();
@@ -211,40 +283,176 @@ async fn reply_is_sent_to_its_account_room_and_thread() {
     );
 
     assert!(other_sent.lock().unwrap().is_empty());
-    assert_eq!(draft(&session, None).await, None);
+    for thread_root_id in [None, Some(event_id!("$root"))] {
+        assert_eq!(stored(&session, thread_root_id).await, Vec::<String>::new());
+        assert_eq!(draft(&session, thread_root_id).await, None);
+    }
+}
+
+/// The application might end while the reply is being sent.
+#[gtk::test]
+async fn reply_is_stored_while_it_is_sent() {
+    let gate = Gate::new("/send/m.room.message/");
+    let sent = SentMessages::default();
+    let session = session_with(GROUP, Some(gate.clone()), Some(sent.clone())).await;
+    let notifications = session.notifications();
+    let composer = composer(&session, None);
+    let reply = reply("$plain", "On my way");
+
+    join(notifications.send_inline_reply(&reply, true), async {
+        gate.requested.notified().await;
+
+        // The composer does not get it as long as it might be sent.
+        wait_for_nothing().await;
+        assert_eq!(text(&composer), "");
+        assert_eq!(stored(&session, None).await, Vec::<String>::new());
+
+        // The next run of the application does not know that it was being sent.
+        let sending = notifications.imp().sending_replies.take();
+        assert_eq!(stored(&session, None).await, ["On my way"]);
+        notifications.imp().sending_replies.replace(sending);
+
+        gate.released.notify_one();
+    })
+    .await;
+
+    assert_eq!(sent.lock().unwrap().len(), 1);
+    notifications.imp().sending_replies.take();
+    assert_eq!(stored(&session, None).await, Vec::<String>::new());
 }
 
 #[gtk::test]
 async fn reply_that_fails_is_kept_in_the_composer() {
     let session = sending_session(GROUP, None).await;
     let notifications = session.notifications();
+    let root = event_id!("$root");
 
-    notifications
-        .send_inline_reply(reply("$plain", "On my way"), true)
-        .await;
+    // The conversations were not shown yet.
+    for reply in [
+        reply("$plain", "On my way"),
+        reply("$threaded", "In the thread"),
+    ] {
+        notifications.send_inline_reply(&reply, true).await;
+    }
+    assert_eq!(stored(&session, None).await, ["On my way"]);
+    assert_eq!(stored(&session, Some(root)).await, ["In the thread"]);
+    // The user is told, about each of them.
+    assert_eq!(notifications.imp().push.borrow()[test_room_id()].len(), 2);
+
+    let room_composer = composer(&session, None);
+    wait_until(async || room_composer.has_relation()).await;
+    assert_eq!(text(&room_composer), "On my way");
+    assert_eq!(room_composer.related_to().unwrap().event_id(), "$plain");
+
+    // It is only removed from the store when it is in the draft.
+    wait_until(async || stored(&session, None).await.is_empty()).await;
     let room_draft = draft(&session, None).await.unwrap();
     assert_eq!(room_draft.plain_text, "On my way");
     assert_eq!(room_draft.draft_type, reply_draft_type("$plain"));
-    // The user is told.
-    assert_eq!(notifications.imp().push.borrow()[test_room_id()].len(), 1);
 
-    // A second one does not replace the first.
+    // A second one does not replace the first, and does not change its relation.
     notifications
-        .send_inline_reply(reply("$mention", "Almost there"), true)
+        .send_inline_reply(&reply("$mention", "Almost there"), true)
         .await;
-    let room_draft = draft(&session, None).await.unwrap();
-    assert_eq!(room_draft.plain_text, "On my way\nAlmost there");
-    assert_eq!(room_draft.draft_type, reply_draft_type("$plain"));
+    wait_until(async || text(&room_composer) == "On my way\nAlmost there").await;
+    assert_eq!(room_composer.related_to().unwrap().event_id(), "$plain");
 
     // A thread has its own composer.
-    let root = event_id!("$root");
-    assert_eq!(draft(&session, Some(root)).await, None);
+    let thread_composer = composer(&session, Some(root));
+    wait_until(async || thread_composer.has_relation()).await;
+    assert_eq!(text(&thread_composer), "In the thread");
+    assert_eq!(
+        thread_composer.related_to().unwrap().event_id(),
+        "$threaded"
+    );
+    wait_until(async || stored(&session, Some(root)).await.is_empty()).await;
+    assert_eq!(
+        draft(&session, Some(root)).await.unwrap().draft_type,
+        reply_draft_type("$threaded")
+    );
+}
+
+/// The text of an edit is for another message, and is dropped when the edit is
+/// cancelled.
+#[gtk::test]
+async fn reply_that_fails_waits_for_the_end_of_an_edit() {
+    let session = sending_session(GROUP, None).await;
+    let notifications = session.notifications();
+    let composer = composer(&session, None);
+    wait_for_nothing().await;
+
+    composer.set_related_to(Some(edit()));
+    composer.buffer().set_text("Old message");
     notifications
-        .send_inline_reply(reply("$threaded", "In the thread"), true)
+        .send_inline_reply(&reply("$plain", "On my way"), true)
         .await;
-    let thread_draft = draft(&session, Some(root)).await.unwrap();
-    assert_eq!(thread_draft.plain_text, "In the thread");
-    assert_eq!(thread_draft.draft_type, reply_draft_type("$threaded"));
+    wait_for_nothing().await;
+    assert_eq!(text(&composer), "Old message");
+    // The application might end before the end of the edit.
+    assert_eq!(stored(&session, None).await, ["On my way"]);
+
+    composer.set_related_to(None);
+    wait_until(async || composer.has_relation()).await;
+    assert_eq!(text(&composer), "On my way");
+    assert_eq!(composer.related_to().unwrap().event_id(), "$plain");
+    wait_until(async || stored(&session, None).await.is_empty()).await;
+
+    // Another edit replaces the text, so the reply has to come back after it.
+    composer.set_related_to(Some(edit()));
+    composer.buffer().set_text("Old message");
+    wait_until(async || stored(&session, None).await == ["On my way"]).await;
+    assert_eq!(text(&composer), "Old message");
+    composer.clear();
+    wait_until(async || text(&composer) == "On my way").await;
+
+    // It is sent now.
+    wait_until(async || stored(&session, None).await.is_empty()).await;
+    composer.clear();
+    wait_for_nothing().await;
+    assert_eq!(text(&composer), "");
+}
+
+/// The same when the edit is in the draft of an earlier run.
+#[gtk::test]
+async fn reply_that_fails_waits_for_the_end_of_a_restored_edit() {
+    let session = sending_session(GROUP, None).await;
+    let edit_type = edit().as_draft_type();
+    save_draft(&session, "Old message", edit_type.clone()).await;
+
+    session
+        .notifications()
+        .send_inline_reply(&reply("$plain", "On my way"), true)
+        .await;
+
+    let composer = composer(&session, None);
+    wait_until(async || text(&composer) == "Old message").await;
+    wait_for_nothing().await;
+    assert_eq!(text(&composer), "Old message");
+    assert_eq!(composer.related_to().unwrap().as_draft_type(), edit_type);
+
+    composer.set_related_to(None);
+    wait_until(async || text(&composer) == "On my way").await;
+}
+
+/// The composer is cleared once its message is sent.
+#[gtk::test]
+async fn reply_that_fails_waits_for_the_message_being_sent() {
+    let session = sending_session(GROUP, None).await;
+    save_draft(&session, "Draft", ComposerDraftType::NewMessage).await;
+    let composer = composer(&session, None);
+    wait_until(async || text(&composer) == "Draft").await;
+
+    let hold = composer.hold_unsent_replies();
+    session
+        .notifications()
+        .send_inline_reply(&reply("$plain", "On my way"), true)
+        .await;
+    wait_for_nothing().await;
+    assert_eq!(text(&composer), "Draft");
+
+    composer.clear();
+    drop(hold);
+    wait_until(async || text(&composer) == "On my way").await;
 }
 
 #[gtk::test]
@@ -266,67 +474,150 @@ async fn reply_is_only_offered_where_we_can_send() {
     assert!(notification.reply_target.is_none());
 }
 
+/// The application, with its resources, for the tests that need our compiled
+/// `GSettings` schemas.
+fn application() -> Application {
+    for resources in [
+        "data/resources/resources.gresource",
+        "src/ui-resources.gresource",
+    ] {
+        let resources = gio::Resource::load(format!("{BUILD_DIR}/{resources}")).unwrap();
+        gio::resources_register(&resources);
+    }
+    let app = Application::new();
+    app.set_flags(gio::ApplicationFlags::NON_UNIQUE);
+    app.set_default();
+    app
+}
+
 /// Without a reply field, the button of the notification shows the conversation
 /// with the composer focused.
 ///
 /// Run it with `GSETTINGS_SCHEMA_DIR` set to a directory with our compiled
-/// schemas, after building `src/ui-resources.gresource` with Meson.
+/// schemas, after building the resources with Meson.
 #[gtk::test]
 #[ignore = "needs our compiled GSettings schemas, without them GLib aborts all the tests"]
 async fn fallback_focuses_the_composer() {
-    let ui = gio::Resource::load(format!("{BUILD_DIR}/src/ui-resources.gresource")).unwrap();
-    gio::resources_register(&ui);
-    let app = Application::new();
-    app.set_flags(gio::ApplicationFlags::NON_UNIQUE);
+    let app = application();
     app.register(gio::Cancellable::NONE).unwrap();
-    app.set_default();
 
+    // GTK disables them without a GPU.
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_enable_animations(true);
+
+    // In a narrow window, the thread covers the room.
+    for width in [600, 1600] {
+        for are_permissions_loaded in [false, true] {
+            fallback_focuses_the_composer_in(&app, width, are_permissions_loaded).await;
+        }
+    }
+}
+
+async fn fallback_focuses_the_composer_in(
+    app: &Application,
+    width: i32,
+    are_permissions_loaded: bool,
+) {
+    println!("width: {width}, permissions are loaded: {are_permissions_loaded}");
     let session = sending_session(GROUP, None).await;
-    let view = SessionView::new();
-    let window = gtk::Window::builder().child(&view).build();
-    view.set_session(Some(&session));
+    let window = Window::new(app);
+    window.set_default_size(width, 800);
     window.present();
 
     let room = session.room_list().get(test_room_id()).unwrap();
-    while !room.permissions().can_send_message() {
-        glib::timeout_future(Duration::from_millis(10)).await;
+    if are_permissions_loaded {
+        wait_until(async || room.permissions().can_send_message()).await;
+    }
+    window.add_session(session.clone());
+    // Wait for the end of the transition to the loading page.
+    if are_permissions_loaded {
+        glib::timeout_future(Duration::from_millis(1000)).await;
     }
 
+    // As with a notification that starts the application: the session page is
+    // still fading in when the intent is processed.
+    assert_eq!(
+        room.permissions().can_send_message(),
+        are_permissions_loaded
+    );
+    session.set_ready_for_tests();
     let mut composers = Vec::new();
-    for event_id in ["$plain", "$threaded"] {
+    for event_id in ["$threaded", "$plain"] {
         let target = resolved(event_id).reply_target.unwrap();
-        view.process_intent(SessionIntent::ReplyToMessage(target.clone()));
+        window.process_session_intent("test", SessionIntent::ReplyToMessage(target.clone()));
+        assert_eq!(window.session_view().selected_room().as_ref(), Some(&room));
 
-        assert_eq!(view.selected_room().as_ref(), Some(&room));
+        glib::timeout_future(Duration::from_millis(1500)).await;
         let focus = gtk::prelude::GtkWindowExt::focus(&window).unwrap();
         let toolbar = focus
             .ancestor(glib::Type::from_name("MessageToolbar").unwrap())
             .unwrap();
+        assert!(focus.is::<gtk::TextView>(), "{focus:?}");
         assert_eq!(
             toolbar.property::<Timeline>("timeline").thread_root_id(),
             target.thread_root_id
         );
+        composers.push(toolbar.property::<ComposerState>("current-composer-state"));
 
         // This composer also gets the text of a reply that fails.
-        assert!(view.keep_unsent_reply("test", &target, event_id));
-        composers.push((toolbar, event_id));
+        session
+            .notifications()
+            .send_inline_reply(&reply(event_id, event_id), true)
+            .await;
     }
 
-    // Restoring the draft must not drop it.
-    glib::timeout_future(Duration::from_millis(500)).await;
-    for (toolbar, text) in &composers {
-        let buffer = toolbar
-            .property::<glib::Object>("current-composer-state")
-            .property::<gtk::TextBuffer>("buffer");
-        let (start, end) = buffer.bounds();
-        assert_eq!(buffer.text(&start, &end, false), *text);
-    }
-
-    // The room is already shown and its thread has the focus.
-    let target = resolved("$plain").reply_target.unwrap();
-    view.process_intent(SessionIntent::ReplyToMessage(target));
-    let focus = gtk::prelude::GtkWindowExt::focus(&window).unwrap();
-    assert!(focus.is_ancestor(&composers[0].0));
+    wait_until(async || text(&composers[0]) == "$threaded" && text(&composers[1]) == "$plain")
+        .await;
 
     window.destroy();
+}
+
+/// Closing the last window does not end the application while a reply is being
+/// sent.
+///
+/// Run it alone, like `fallback_focuses_the_composer`.
+#[gtk::test]
+#[ignore = "needs our compiled GSettings schemas, without them GLib aborts all the tests"]
+fn application_waits_for_the_reply() {
+    let app = application();
+    let gate = Gate::new("/send/m.room.message/");
+    let sent = SentMessages::default();
+
+    let session = glib::MainContext::default().block_on(session_with(
+        GROUP,
+        Some(gate.clone()),
+        Some(sent.clone()),
+    ));
+    session.set_ready_for_tests();
+
+    app.connect_activate(move |app| {
+        let session = session.clone();
+        let gate = gate.clone();
+        spawn!(clone!(
+            #[strong]
+            app,
+            async move {
+                // Without a secret service, this fails.
+                wait_until(async || app.session_list().state() > LoadingState::Loading).await;
+                app.session_list().set_ready_for_tests();
+                app.session_list().insert(session);
+                join(
+                    app.imp().handle_inline_reply(reply("$plain", "On my way")),
+                    async {
+                        gate.requested.notified().await;
+                        for window in app.windows() {
+                            window.destroy();
+                        }
+                        glib::timeout_future(Duration::from_millis(500)).await;
+                        gate.released.notify_one();
+                    },
+                )
+                .await;
+            }
+        ));
+    });
+    app.run_with_args::<&str>(&[]);
+
+    assert_eq!(sent.lock().unwrap().len(), 1);
 }

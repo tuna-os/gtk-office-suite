@@ -16,7 +16,7 @@ pub(crate) use self::{
 use crate::{
     prelude::*,
     secret::{Secret, StoredSession},
-    session::{Session, SessionState},
+    session::{CallManager, Session, SessionState},
     spawn, spawn_tokio,
     utils::{DataType, LoadingState},
 };
@@ -82,7 +82,7 @@ mod imp {
         }
 
         /// Set the loading state of this list.
-        fn set_state(&self, state: LoadingState) {
+        pub(super) fn set_state(&self, state: LoadingState) {
             if self.state.get() == state {
                 return;
             }
@@ -313,16 +313,20 @@ impl SessionList {
     /// the application's `share-screen` action (INTEGRATION-PLAN A5, ADR
     /// 0016). Returns whether there was a call to share into.
     pub(crate) fn share_screen_in_active_call(&self) -> bool {
-        let sessions: Vec<Session> = self
-            .imp()
+        self.call_managers()
+            .iter()
+            .any(CallManager::share_screen_in_active_call)
+    }
+
+    /// The native calls API of every session.
+    pub(crate) fn call_managers(&self) -> Vec<CallManager> {
+        self.imp()
             .list
             .borrow()
             .values()
-            .filter_map(|s| s.downcast_ref::<Session>().cloned())
-            .collect();
-        sessions
-            .iter()
-            .any(|session| session.call_manager().share_screen_in_active_call())
+            .filter_map(|s| s.downcast_ref::<Session>())
+            .map(Session::call_manager)
+            .collect()
     }
 
     /// The session with the given ID, if any.
@@ -347,6 +351,13 @@ impl SessionList {
     /// Returns the index of the session.
     pub(crate) fn insert(&self, session: impl IsA<SessionInfo>) -> usize {
         self.imp().insert(session)
+    }
+
+    /// Mark this list as ready, for tests that cannot restore the logged-in
+    /// sessions.
+    #[cfg(test)]
+    pub(crate) fn set_ready_for_tests(&self) {
+        self.imp().set_state(LoadingState::Ready);
     }
 
     /// Restore the logged-in sessions.

@@ -5,7 +5,6 @@ use ruma::EventId;
 use super::{Explore, Invite, InviteRequest, RoomHistory, SpaceOverview};
 use crate::{
     identity_verification_view::IdentityVerificationView,
-    intent::ReplyTarget,
     session::{
         IdentityVerification, Room, RoomCategory, Session, SidebarIconItem, SidebarIconItemType,
     },
@@ -354,21 +353,6 @@ impl Content {
         if imp.visible_page() == ContentPage::RoomHistory {
             imp.room_history.focus_composer(thread_root_id);
         }
-    }
-
-    /// Keep the text of a reply that could not be sent in the composer of its
-    /// conversation.
-    ///
-    /// Returns `false` if the conversation was not shown yet.
-    pub(crate) fn keep_unsent_reply(
-        &self,
-        session_id: &str,
-        target: &ReplyTarget,
-        text: &str,
-    ) -> bool {
-        self.imp()
-            .room_history
-            .keep_unsent_reply(session_id, target, text)
     }
 
     /// All the header bars of the children of the content.

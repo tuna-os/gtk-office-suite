@@ -12,12 +12,12 @@ use gettextrs::gettext;
 use gtk::{gdk, gio, glib, prelude::*, subclass::prelude::*};
 use mandelbrot_bridges::gate::{FeatureGate, TextLength};
 use matrix_sdk::{
-    ComposerDraft, ComposerDraftType, Room as MatrixRoom,
+    Room as MatrixRoom,
     config::RequestConfig,
     room::reply::{EnforceThread, Reply},
 };
 use ruma::{
-    OwnedEventId, OwnedRoomId,
+    OwnedRoomId,
     events::{
         AnySyncTimelineEvent, Mentions, MessageLikeEventType,
         room::{
@@ -31,9 +31,10 @@ use ruma::{
 use suite_common::notification_portal;
 use tracing::{debug, error, warn};
 
-use super::{NotificationButtons, Notifications, ResolvedPushNotification, truncate_body};
+use super::{
+    NotificationButtons, Notifications, ResolvedPushNotification, UnsentReply, truncate_body,
+};
 use crate::{
-    Window,
     intent::{ReplyTarget, SessionIntent},
     session::Room,
     spawn, spawn_tokio,
@@ -197,9 +198,17 @@ impl InlineReply {
     /// Tell the user that this could not be sent, with a notification that
     /// shows the text and opens the conversation.
     ///
+    /// This might be the only copy of the text if the session is gone, so it is
+    /// not truncated, and it does not replace the notification of another
+    /// reply.
+    ///
     /// Returns the ID of the notification.
     pub(crate) fn notify_unsent(&self) -> String {
-        let id = format!("{}//unsent//{}", self.session_id, self.target.event_id);
+        let id = format!(
+            "{}//unsent//{}",
+            self.session_id,
+            glib::uuid_string_random()
+        );
 
         Notifications::send_notification(
             &id,
@@ -212,6 +221,11 @@ impl InlineReply {
         );
 
         id
+    }
+
+    /// This reply, to keep it until it is sent.
+    pub(crate) fn to_unsent(&self) -> UnsentReply {
+        UnsentReply::new(self.target.clone(), self.text.clone())
     }
 
     /// Send this in the given room.
@@ -278,30 +292,6 @@ fn message_content(text: &str, markdown_enabled: bool) -> RoomMessageEventConten
 
     // To avoid triggering legacy push rules, always include the mentions.
     content.add_mentions(Mentions::new())
-}
-
-/// Add the text of a reply that could not be sent to the draft of its
-/// conversation.
-fn draft_with_unsent_reply(
-    draft: Option<ComposerDraft>,
-    event_id: OwnedEventId,
-    text: &str,
-) -> ComposerDraft {
-    match draft {
-        // Do not change what the text that is already there is for.
-        Some(mut draft) if !draft.plain_text.is_empty() => {
-            draft.plain_text.push('\n');
-            draft.plain_text.push_str(text);
-            draft.html_text = None;
-            draft
-        }
-        draft => ComposerDraft {
-            plain_text: text.to_owned(),
-            html_text: None,
-            draft_type: ComposerDraftType::Reply { event_id },
-            attachments: draft.map(|draft| draft.attachments).unwrap_or_default(),
-        },
-    }
 }
 
 impl Notifications {
@@ -386,30 +376,42 @@ impl Notifications {
 
     /// Send a reply that was typed in a notification.
     ///
-    /// If it cannot be sent, the text is kept in the composer of the
-    /// conversation and the user is told.
-    pub(crate) async fn send_inline_reply(&self, reply: InlineReply, markdown_enabled: bool) {
+    /// If it cannot be sent, the text goes to the composer of the conversation
+    /// and the user is told. It is in the store before it is sent, in case the
+    /// application ends in the meantime.
+    pub(crate) async fn send_inline_reply(&self, reply: &InlineReply, markdown_enabled: bool) {
+        let unsent = reply.to_unsent();
+        let id = unsent.id.clone();
+        // It must not get into the composer while it is being sent.
+        self.imp().sending_replies.borrow_mut().insert(id.clone());
+        self.store_unsent_replies(vec![unsent]).await;
+
         let room_id = &reply.target.room_id;
         let room = self
             .session()
             .and_then(|session| session.room_list().get(room_id));
 
-        if let Some(room) = room {
-            if reply.send(&room, markdown_enabled).await.is_ok() {
-                self.withdraw_push(&reply.notification_id);
-                return;
-            }
-
-            keep_unsent_reply(&reply, &room).await;
+        let is_sent = if let Some(room) = room {
+            reply.send(&room, markdown_enabled).await.is_ok()
         } else {
             warn!("Could not find room {room_id} for inline reply");
+            false
+        };
+
+        if is_sent {
+            self.remove_unsent_replies(vec![id]).await;
+            self.withdraw_push(&reply.notification_id);
+            return;
         }
+
+        self.imp().sending_replies.borrow_mut().remove(&id);
+        self.emit_unsent_replies_changed();
 
         let id = reply.notify_unsent();
         self.imp()
             .push
             .borrow_mut()
-            .entry(reply.target.room_id)
+            .entry(room_id.clone())
             .or_default()
             .insert(id);
     }
@@ -438,40 +440,4 @@ fn withdraw_from_portal(app: &gio::Application, id: &str) {
             }
         },
     );
-}
-
-/// Keep the text of a reply that could not be sent in the composer of its
-/// conversation.
-async fn keep_unsent_reply(reply: &InlineReply, room: &Room) {
-    // If the conversation was shown before, its composer has the current draft.
-    let is_in_composer = gio::Application::default()
-        .and_downcast::<gtk::Application>()
-        .into_iter()
-        .flat_map(|app| app.windows())
-        .filter_map(|window| window.downcast::<Window>().ok())
-        .any(|window| {
-            window
-                .session_view()
-                .keep_unsent_reply(&reply.session_id, &reply.target, &reply.text)
-        });
-    if is_in_composer {
-        return;
-    }
-
-    let matrix_room = room.matrix_room().clone();
-    let InlineReply { target, text, .. } = reply.clone();
-    let handle = spawn_tokio!(async move {
-        let thread_root_id = target.thread_root_id.as_deref();
-        let draft = matrix_room.load_composer_draft(thread_root_id).await?;
-        matrix_room
-            .save_composer_draft(
-                draft_with_unsent_reply(draft, target.event_id, &text),
-                thread_root_id,
-            )
-            .await
-    });
-
-    if let Err(error) = handle.await.expect("task was not aborted") {
-        error!("Could not keep the text of an inline reply: {error}");
-    }
 }

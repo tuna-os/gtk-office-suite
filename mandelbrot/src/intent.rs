@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use gtk::{glib, prelude::*};
 use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
+use serde::{Deserialize, Serialize};
 
 use crate::{session::VerificationKey, utils::matrix::MatrixIdUri};
 
@@ -181,7 +182,7 @@ impl From<VerificationKey> for SessionIntent {
 }
 
 /// The message that a reply is for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ReplyTarget {
     /// The room of the message.
     pub(crate) room_id: OwnedRoomId,

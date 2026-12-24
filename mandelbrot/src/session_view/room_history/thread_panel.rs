@@ -607,9 +607,9 @@ impl ThreadPanel {
         glib::Object::new()
     }
 
-    /// The message toolbar of the thread.
-    pub(super) fn message_toolbar(&self) -> &MessageToolbar {
-        &self.imp().message_toolbar
+    /// Focus the composer of the thread.
+    pub(super) fn focus_composer(&self) {
+        self.imp().message_toolbar.focus_composer();
     }
 }
 

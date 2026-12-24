@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cell::RefCell, fmt, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, fmt, rc::Rc, time::Duration};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -22,6 +22,8 @@ use crate::{
 pub(crate) const SETTINGS_KEY_CURRENT_SESSION: &str = "current-session";
 /// The key for running in the background when the window is closed.
 pub(crate) const SETTINGS_KEY_RUN_IN_BACKGROUND: &str = "run-in-background";
+/// The time to wait for the session of a reply typed in a notification.
+const INLINE_REPLY_SESSION_TIMEOUT: Duration = Duration::from_secs(60);
 /// The name of the application.
 pub(crate) const APP_NAME: &str = "Mandelbrot";
 /// The URL of the homepage of the application.
@@ -50,6 +52,8 @@ mod imp {
         pub(super) background_hold: RefCell<Option<gio::ApplicationHoldGuard>>,
         /// The subscription to the replies typed in notifications.
         inline_replies: RefCell<Option<gio::SignalSubscription>>,
+        /// The replies typed in notifications that were not sent yet.
+        pub(super) pending_inline_replies: RefCell<Vec<InlineReply>>,
     }
 
     impl Default for Application {
@@ -62,6 +66,7 @@ mod imp {
                 last_network_state: Default::default(),
                 background_hold: Default::default(),
                 inline_replies: Default::default(),
+                pending_inline_replies: Default::default(),
             }
         }
     }
@@ -167,6 +172,17 @@ mod imp {
                 if let Some(session) = info.downcast_ref::<Session>() {
                     session.notifications().withdraw_inline_replies();
                 }
+            }
+
+            // The user would not know that these were not sent.
+            for reply in self.pending_inline_replies.take() {
+                reply.notify_unsent();
+            }
+
+            // This must be final: pending events, like video frames, are still
+            // dispatched after the shutdown, when GTK can no longer inhibit.
+            for call_manager in self.session_list.call_managers() {
+                call_manager.close_inhibitor();
             }
 
             self.parent_shutdown();
@@ -393,20 +409,53 @@ mod imp {
         }
 
         /// Send a reply that was typed in a notification.
-        async fn handle_inline_reply(&self, reply: InlineReply) {
-            let Some(session) = self.resolve_ready_session(&reply.session_id).await else {
-                warn!(
-                    session = reply.session_id,
-                    "Could not find ready session for inline reply"
-                );
-                reply.notify_unsent();
-                return;
-            };
+        pub(crate) async fn handle_inline_reply(&self, reply: InlineReply) {
+            // Closing the last window must not end the application meanwhile.
+            let _hold = self.obj().hold();
+            self.pending_inline_replies.borrow_mut().push(reply.clone());
 
-            session
-                .notifications()
-                .send_inline_reply(reply, self.settings.boolean("markdown-enabled"))
-                .await;
+            self.send_inline_reply(&reply).await;
+
+            let mut pending = self.pending_inline_replies.borrow_mut();
+            if let Some(index) = pending.iter().position(|pending| *pending == reply) {
+                pending.remove(index);
+            }
+        }
+
+        /// Send a reply that was typed in a notification, when its session is
+        /// ready.
+        async fn send_inline_reply(&self, reply: &InlineReply) {
+            let session = glib::future_with_timeout(
+                INLINE_REPLY_SESSION_TIMEOUT,
+                self.resolve_ready_session(&reply.session_id),
+            )
+            .await;
+
+            if let Ok(Some(session)) = session {
+                session
+                    .notifications()
+                    .send_inline_reply(reply, self.settings.boolean("markdown-enabled"))
+                    .await;
+                return;
+            }
+
+            warn!(
+                session = reply.session_id,
+                "Could not find ready session for inline reply"
+            );
+            if let Some(session) = self
+                .session_list
+                .get(&reply.session_id)
+                .and_downcast::<Session>()
+                .filter(|session| session.state() != SessionState::LoggedOut)
+            {
+                // It might be ready later.
+                session
+                    .notifications()
+                    .keep_unsent_replies(vec![reply.to_unsent()])
+                    .await;
+            }
+            reply.notify_unsent();
         }
 
         /// Set up the actions that the other suite apps and the desktop file

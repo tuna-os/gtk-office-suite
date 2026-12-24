@@ -27,6 +27,7 @@ mod policy_tests;
 mod reply;
 #[cfg(test)]
 mod reply_tests;
+mod unsent_replies;
 
 use self::notification_policy::{NotificationKind, NotificationPolicySetting, replied_to_event_id};
 pub(crate) use self::{
@@ -34,6 +35,7 @@ pub(crate) use self::{
         NotificationsGlobalSetting, NotificationsRoomSetting, NotificationsSettings,
     },
     reply::InlineReply,
+    unsent_replies::UnsentReply,
 };
 use super::{IdentityVerification, Room, Session, VerificationKey};
 use crate::{
@@ -61,7 +63,11 @@ mod imp {
     use std::{
         cell::RefCell,
         collections::{HashMap, HashSet},
+        sync::LazyLock,
     };
+
+    use futures_util::lock::Mutex;
+    use glib::subclass::Signal;
 
     use super::*;
 
@@ -82,6 +88,10 @@ mod imp {
         /// The IDs of the notifications with a reply field, that were
         /// presented through the portal.
         pub(super) inline_reply: RefCell<HashSet<String>>,
+        /// The IDs of the unsent replies that are being sent.
+        pub(super) sending_replies: RefCell<HashSet<String>>,
+        /// The lock to change the unsent replies in the store.
+        pub(super) unsent_replies_lock: Mutex<()>,
         /// The notifications settings for this session.
         #[property(get)]
         settings: NotificationsSettings,
@@ -96,7 +106,13 @@ mod imp {
     }
 
     #[glib::derived_properties]
-    impl ObjectImpl for Notifications {}
+    impl ObjectImpl for Notifications {
+        fn signals() -> &'static [Signal] {
+            static SIGNALS: LazyLock<Vec<Signal>> =
+                LazyLock::new(|| vec![Signal::builder("unsent-replies-changed").build()]);
+            SIGNALS.as_ref()
+        }
+    }
 
     impl Notifications {
         /// Set the current session.
@@ -200,7 +216,7 @@ impl Notifications {
             );
         }
 
-        notification.set_body(Some(&truncate_body(body)));
+        notification.set_body(Some(body));
 
         let action = intent.app_action_name();
         let target_value = intent.to_variant_with_session_id(session_id.to_owned());
@@ -598,7 +614,7 @@ impl Notifications {
         Self::send_notification(
             &id,
             &title,
-            &body,
+            &truncate_body(&body),
             session_id,
             &SessionIntent::ShowIdentityVerification(verification.key()),
             icon.as_ref(),
@@ -660,7 +676,7 @@ impl Notifications {
         Self::send_notification(
             &id,
             &title,
-            &body,
+            &truncate_body(&body),
             session_id,
             &SessionIntent::ShowIdentityVerification(verification.key()),
             None,
@@ -764,7 +780,7 @@ impl ResolvedPushNotification {
         Notifications::send_notification(
             &self.id,
             &self.title,
-            &self.body,
+            &truncate_body(&self.body),
             session_id,
             &self.intent,
             icon,

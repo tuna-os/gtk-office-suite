@@ -275,17 +275,17 @@ async fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
 }
 
 /// Holds back the responses of the homeserver to some requests.
-struct Gate {
+pub(super) struct Gate {
     /// The requests to hold back are those whose path contains this.
     path: &'static str,
     /// Notified when such a request arrives.
-    requested: Notify,
+    pub(super) requested: Notify,
     /// Notified to let the response go.
-    released: Notify,
+    pub(super) released: Notify,
 }
 
 impl Gate {
-    fn new(path: &'static str) -> Arc<Self> {
+    pub(super) fn new(path: &'static str) -> Arc<Self> {
         Arc::new(Self {
             path,
             requested: Notify::new(),
@@ -359,7 +359,7 @@ async fn gated_session(room: TestRoom, gate: Option<Arc<Gate>>) -> Session {
     session_with(room, gate, None).await
 }
 
-async fn session_with(
+pub(super) async fn session_with(
     room: TestRoom,
     gate: Option<Arc<Gate>>,
     sent: Option<SentMessages>,

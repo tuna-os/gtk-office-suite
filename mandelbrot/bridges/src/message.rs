@@ -48,6 +48,9 @@ pub struct MessageExtras {
     /// Link previews the bridge bundled (`com.beeper.linkpreviews`, MSC4095).
     /// Only previews with something to show are kept.
     pub link_previews: Vec<LinkPreview>,
+    /// Whether the sender said which link previews the message has, even if
+    /// it is none. A client must not look for others then (MSC4095).
+    pub has_bundled_link_previews: bool,
     /// Media the bridge didn't download (`com.beeper.unresolved_media`).
     pub unresolved_media: Option<UnresolvedMedia>,
     /// The view limit of view-once media (`com.beeper.view_limited`).
@@ -77,6 +80,7 @@ impl MessageExtras {
                         .collect()
                 })
                 .unwrap_or_default(),
+            has_bundled_link_previews: content.get(LINK_PREVIEWS_KEY).is_some_and(Value::is_array),
             unresolved_media: content
                 .get(UNRESOLVED_MEDIA_KEY)
                 .filter(|v| v.is_object())
@@ -103,6 +107,7 @@ impl MessageExtras {
     pub fn kept_from_any_sender(self) -> Self {
         Self {
             link_previews: self.link_previews,
+            has_bundled_link_previews: self.has_bundled_link_previews,
             ..Self::default()
         }
     }
@@ -738,6 +743,25 @@ mod tests {
         assert_eq!(b.url(), Some("https://example.org/b"));
         assert!(matches!(b.image(), Some(BridgedImage::Encrypted(_))));
         assert!(b.image_blurhash.is_some());
+    }
+
+    #[test]
+    fn an_empty_list_of_link_previews_is_bundled() {
+        for (content, bundled) in [
+            (json!({ "body": "https://example.org" }), false),
+            (json!({ "com.beeper.linkpreviews": null }), false),
+            (json!({ "com.beeper.linkpreviews": [] }), true),
+            // A preview without content is not shown, but it is still what
+            // the sender chose.
+            (
+                json!({ "com.beeper.linkpreviews": [{ "matched_url": "https://example.org" }] }),
+                true,
+            ),
+        ] {
+            let extras = MessageExtras::from_content(&content).kept_from_any_sender();
+            assert_eq!(extras.has_bundled_link_previews, bundled, "{content}");
+            assert_eq!(extras.link_previews.len(), 0);
+        }
     }
 
     #[test]

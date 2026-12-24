@@ -22,6 +22,8 @@ mod sidebar;
 mod space_overview;
 
 pub(crate) use self::create_direct_chat_dialog::CreateDirectChatDialog;
+#[cfg(test)]
+pub(crate) use self::room_history::{ComposerState, RelationInfo};
 use self::{
     content::Content, create_room_dialog::CreateRoomDialog, explore::Explore, invite::Invite,
     invite_request::InviteRequest, media_viewer::MediaViewer, room_details::RoomDetails,
@@ -30,7 +32,8 @@ use self::{
 use crate::{
     Window,
     components::{RoomPreviewDialog, UserProfileDialog},
-    intent::{ReplyTarget, SessionIntent},
+    hand_off::StartCallView,
+    intent::SessionIntent,
     prelude::*,
     session::{
         IdentityVerification, Room, RoomCategory, RoomList, Session, SidebarItemList,
@@ -76,7 +79,7 @@ mod imp {
         #[template_child]
         sidebar: TemplateChild<Sidebar>,
         #[template_child]
-        pub(super) content: TemplateChild<Content>,
+        content: TemplateChild<Content>,
         #[template_child]
         media_viewer: TemplateChild<MediaViewer>,
         /// The current session.
@@ -672,7 +675,8 @@ mod imp {
             }
         }
 
-        /// Show the call view of the room with the given URI.
+        /// Show the call view of the room with the given URI, or only the room
+        /// if this account cannot call in it.
         pub(super) fn show_room_call(&self, uri: &MatrixIdUri) {
             let (MatrixIdUri::Room(room_uri)
             | MatrixIdUri::Event(MatrixEventIdUri { room_uri, .. })) = uri
@@ -682,14 +686,27 @@ mod imp {
             let Some(session) = self.session.upgrade() else {
                 return;
             };
-            if !self.select_room_if_exists(&room_uri.id) {
-                return;
-            }
-            let Some(room) = self.selected_room() else {
-                return;
-            };
 
-            present_call_dialog(&*self.obj(), &session, &room);
+            let room = session.room_list().get_by_identifier(&room_uri.id);
+            // Ask the SDK for the state: `Room::is_joined()` is not loaded yet when a link
+            // has just started the application.
+            let view = StartCallView::new(room.as_ref().map(|room| {
+                let matrix_room = room.matrix_room();
+                (matrix_room.state(), matrix_room.is_space())
+            }));
+
+            match (view, room) {
+                // A link can name a room this account is not in: offer the
+                // room, as opening the link does, rather than nothing.
+                (StartCallView::Preview, _) | (_, None) => {
+                    self.preview_room(Some(room_uri.clone()));
+                }
+                (StartCallView::Room, Some(room)) => self.select_room(room),
+                (StartCallView::Call, Some(room)) => {
+                    self.select_room(room.clone());
+                    present_call_dialog(&*self.obj(), &session, &room);
+                }
+            }
         }
 
         /// Show the given `MatrixIdUri`.
@@ -769,21 +786,6 @@ impl SessionView {
     /// Show the given `MatrixIdUri`.
     pub(crate) fn show_matrix_uri(&self, uri: MatrixIdUri) {
         self.imp().show_matrix_uri(uri);
-    }
-
-    /// Keep the text of a reply that could not be sent in the composer of its
-    /// conversation.
-    ///
-    /// Returns `false` if this view has not shown the conversation yet.
-    pub(crate) fn keep_unsent_reply(
-        &self,
-        session_id: &str,
-        target: &ReplyTarget,
-        text: &str,
-    ) -> bool {
-        self.imp()
-            .content
-            .keep_unsent_reply(session_id, target, text)
     }
 
     /// Process the given intent.
