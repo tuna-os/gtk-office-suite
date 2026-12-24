@@ -156,6 +156,14 @@ mod imp {
             crate::search_provider::export(&self.obj(), crate::APP_ID);
         }
 
+        fn shutdown(&self) {
+            for call_manager in self.session_list.call_managers() {
+                call_manager.release_inhibitor();
+            }
+
+            self.parent_shutdown();
+        }
+
         fn open(&self, files: &[gio::File], _hint: &str) {
             debug!("Application::open");
 

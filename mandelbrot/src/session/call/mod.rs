@@ -31,6 +31,7 @@ use tracing::{debug, error, warn};
 #[cfg(feature = "calls-media")]
 mod camera;
 mod client_api;
+mod inhibit;
 #[cfg(feature = "calls-media")]
 mod media;
 #[cfg(feature = "calls-media")]
@@ -144,6 +145,8 @@ mod imp {
         pub(super) calls: RefCell<HashMap<OwnedRoomId, super::ActiveCall>>,
         /// The call states driving the call UI, per room.
         pub(super) states: RefCell<HashMap<OwnedRoomId, CallState>>,
+        /// Keeps the computer awake during the calls.
+        pub(super) inhibitor: RefCell<super::inhibit::CallInhibitor>,
         /// The local camera, per room.
         #[cfg(feature = "calls-media")]
         pub(super) cameras: RefCell<HashMap<OwnedRoomId, super::CameraSlot>>,
@@ -184,6 +187,7 @@ mod imp {
             }
             self.handler_guards.take();
             self.calls.take();
+            self.inhibitor.take();
         }
     }
 
@@ -455,11 +459,38 @@ impl CallManager {
             ));
         }
 
+        inhibit::connect_activity_changed(
+            &state,
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move || {
+                    obj.update_inhibitor();
+                }
+            ),
+        );
+
         self.imp()
             .states
             .borrow_mut()
             .insert(room_id.to_owned(), state.clone());
         Some(state)
+    }
+
+    /// Keep the computer awake as the ongoing calls need it.
+    ///
+    /// Call this when the visibility of the window changed. Changes of the
+    /// calls themselves are already watched.
+    pub(crate) fn update_inhibitor(&self) {
+        let imp = self.imp();
+        imp.inhibitor
+            .borrow_mut()
+            .update(imp.states.borrow().values());
+    }
+
+    /// Stop keeping the computer awake, because the application quits.
+    pub(crate) fn release_inhibitor(&self) {
+        self.imp().inhibitor.borrow_mut().release();
     }
 
     /// Turn the local camera of the given room on or off.
