@@ -104,7 +104,9 @@ async fn answer(mut stream: TcpStream, sent_to: SentTo) -> Option<()> {
         Some(json!({ "versions": ["v1.11"] }))
     } else if path.ends_with("/v3/sync") {
         Some(sync_response())
-    } else if path.ends_with("/upload") {
+    } else if path.ends_with("/media/config") {
+        Some(json!({ "m.upload.size": 50_000_000 }))
+    } else if path.ends_with("/media/v3/upload") {
         Some(json!({ "content_uri": "mxc://matrix.example/file" }))
     } else if path.ends_with("/messages") {
         Some(json!({ "chunk": [], "start": "start" }))
