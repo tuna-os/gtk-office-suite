@@ -360,3 +360,7 @@ src/ui/thumbnails.rs
 # Whether Tuna's dictation input source is enabled, read beside the other
 # desktop settings, so a quick reply shows no second microphone (#3040).
 src/desktop/session.rs
+
+# Join Meeting on a Matrix room link opens the room's call screen in
+# Mandelbrot (#3283); the hand-over itself is src/desktop/mandelbrot.rs.
+src/ui/calendar_page/inspect.rs

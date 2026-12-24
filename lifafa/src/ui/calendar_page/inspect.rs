@@ -7,6 +7,7 @@ use adw::prelude::*;
 use super::ctx::{long_day, Anchor, Shared};
 use crate::calendar::model::{Comp, Occ};
 use crate::calendar::store::CalInfo;
+use crate::desktop::mandelbrot;
 use crate::i18n::{i18n, i18n_f};
 
 /// What the popover's buttons ask for.
@@ -95,9 +96,12 @@ pub(crate) fn show(
         join.set_halign(gtk::Align::Start);
         join.set_tooltip_text(Some(&link));
         join.connect_clicked(move |b| {
-            let launcher = gtk::UriLauncher::new(&link);
             let window = b.root().and_downcast::<gtk::Window>();
-            launcher.launch(window.as_ref(), gtk::gio::Cancellable::NONE, |_| {});
+            if mandelbrot::is_room_link(&link) {
+                mandelbrot::show_call(&link, window.as_ref());
+            } else {
+                mandelbrot::open(&link, window.as_ref());
+            }
         });
         bx.append(&join);
     } else if !c.url.is_empty() {
@@ -337,7 +341,7 @@ fn people(c: &Comp, me: &[String]) -> gtk::Box {
 }
 
 /// The address of an online meeting: the event's URL, or the first link
-/// to a meeting service in its location or notes.
+/// to a meeting service or Matrix room in its location or notes.
 pub(crate) fn meeting_link(c: &Comp) -> Option<String> {
     const HOSTS: [&str; 10] = [
         "zoom.us/",
@@ -353,18 +357,18 @@ pub(crate) fn meeting_link(c: &Comp) -> Option<String> {
     ];
     let links = |text: &str| -> Vec<String> {
         text.split(|ch: char| ch.is_whitespace() || ch == '<' || ch == '>' || ch == '"')
-            .filter(|w| w.starts_with("https://"))
+            .filter(|w| w.starts_with("https://") || mandelbrot::is_room_link(w))
             .map(|w| w.trim_end_matches(['.', ',', ')', ';']).to_string())
             .collect()
     };
-    let is_meeting = |l: &str| HOSTS.iter().any(|h| l.contains(h));
+    let is_meeting = |l: &str| HOSTS.iter().any(|h| l.contains(h)) || mandelbrot::is_room_link(l);
     if !c.url.is_empty() && is_meeting(&c.url) {
         return Some(c.url.clone());
     }
     // Some servers put it in an X- property of their own.
     for name in ["X-GOOGLE-CONFERENCE", "X-MICROSOFT-ONLINEMEETINGCONFLINK", "CONFERENCE"] {
         let v = c.node.text(name);
-        if v.starts_with("https://") {
+        if v.starts_with("https://") || mandelbrot::is_room_link(&v) {
             return Some(v);
         }
     }
@@ -397,5 +401,38 @@ mod tests {
             Some("https://meet.google.com/abc-defg-hij")
         );
         assert_eq!(meeting_link(&comp("DESCRIPTION:see https://example.org\n")), None);
+    }
+
+    #[test]
+    fn a_matrix_room_link_is_a_meeting_wherever_it_was_put() {
+        let link = |field: &str, value: &str| {
+            let text = format!("BEGIN:VEVENT\nUID:1\nDTSTART:20261102T090000Z\n{field}:{value}\nEND:VEVENT\n");
+            meeting_link(&Comp::read(&Node::parse(&text).unwrap()).unwrap())
+        };
+        for room in [
+            "matrix:r/suite:example.org",
+            "matrix:roomid/abc:example.org?via=example.org",
+            "https://matrix.to/#/!abc:example.org?via=example.org",
+            "https://matrix.to/#/#suite:example.org",
+        ] {
+            for field in ["URL", "CONFERENCE", "LOCATION", "DESCRIPTION"] {
+                assert_eq!(link(field, room).as_deref(), Some(room), "{field}");
+            }
+            assert_eq!(
+                link("DESCRIPTION", &format!("Call: <{room}>.")).as_deref(),
+                Some(room)
+            );
+        }
+        for other in [
+            "matrix:u/alice:example.org",
+            "https://matrix.to/#/@alice:example.org",
+            "https://matrix.to/",
+            "matrix: the room is #suite:example.org",
+            "the matrix:reloaded screening",
+        ] {
+            for field in ["URL", "LOCATION", "DESCRIPTION"] {
+                assert_eq!(link(field, other), None, "{field}: {other}");
+            }
+        }
     }
 }

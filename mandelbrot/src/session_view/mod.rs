@@ -675,6 +675,9 @@ mod imp {
                 return;
             };
             if !self.select_room_if_exists(&room_uri.id) {
+                // A link can name a room this account is not in: offer the
+                // room, as opening the link does, rather than nothing.
+                self.preview_room(Some(room_uri.clone()));
                 return;
             }
             let Some(room) = self.selected_room() else {

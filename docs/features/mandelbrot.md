@@ -57,7 +57,8 @@ work from `gapplication action org.tunaos.mandelbrot …`:
   `matrix:` URI or a matrix.to link.
 - **`share-file`** shows the composer's confirmation for sending a file into
   a room. No office app calls it yet.
-- **`start-call`** opens a room's call view. No office app calls it yet.
+- **`start-call`** opens a room's call view. Lifafa's **Join Meeting** uses it
+  for calendar events with a Matrix room link.
 - **`share-screen`** shares a screen or window into the call that is going
   on. Decks' **Present in Call…** uses it (ADR 0016).
 - **`new-room`** opens Create Room. It is the launcher's **New Room**
