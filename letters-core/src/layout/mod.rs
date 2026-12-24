@@ -891,15 +891,22 @@ pub fn paragraph_box_x(p: &Paragraph) -> f64 {
 /// lines below back at the margin. One that fits is followed by the tab
 /// its list level sets, when that lies between its end and the text box:
 /// the first line then starts left of the others (a negative result).
-fn list_first_line_pt(p: &Paragraph, box_x: f64, opts: &LayoutOptions, ordinal: u32) -> f64 {
+/// `label_width` is how wide a number is, in its own font.
+fn list_first_line_pt(p: &Paragraph, box_x: f64, opts: &LayoutOptions, ordinal: u32, label_width: LabelWidth<'_>) -> f64 {
     let st = &p.style;
     // The item's own label: "10." is wider than "1.", and past a hanging
     // indent that "1." fits (the explanatory note's items 10 to 12).
     let Some(marker) = lists::marker_for(st, ordinal.max(1)) else { return 0.0 };
     let hanging = st.list_hanging_pt.unwrap_or(lists::HANGING_PT).max(0.0).min(box_x);
-    // Measured without a shaper, as every renderer rebuilds this request.
-    let size = p.runs.first().and_then(|r| r.style.font_size_hp).map_or(opts.font_size_pt, |hp| f64::from(hp) / 2.0);
-    let label_end = box_x - hanging + marker.chars().map(label_char_em).sum::<f64>() * size;
+    let width = if st.list == ListKind::Numbered {
+        let runs = [label_run(p, marker)];
+        label_width(&label_request(p, &runs, opts))
+    } else {
+        // A bullet may be drawn as a disc, not from a font: estimated.
+        let size = p.runs.first().and_then(|r| r.style.font_size_hp).map_or(opts.font_size_pt, |hp| f64::from(hp) / 2.0);
+        marker.chars().map(label_char_em).sum::<f64>() * size
+    };
+    let label_end = box_x - hanging + width;
     if label_end <= box_x {
         // The list level's own tab stop, where it comes before the indent.
         return st.list_tab_pt.filter(|&t| label_end < t && t < box_x).map_or(0.0, |t| t - box_x);
@@ -914,7 +921,51 @@ fn list_first_line_pt(p: &Paragraph, box_x: f64, opts: &LayoutOptions, ordinal: 
     stop - box_x
 }
 
-/// About how wide a list label's character is, in ems: a sans body face's
+/// Measures the label a `label_request` asks for, in points. The engine and
+/// the renderer both measure with their shaper, so they agree on where an
+/// item's first line starts.
+type LabelWidth<'a> = &'a mut dyn FnMut(&ShapeRequest<'_>) -> f64;
+
+/// The run a list item's label `text` is drawn as: in the item's first
+/// run's font, size and colour, or its list's own face, as Word and
+/// LibreOffice draw it (an "o" in Courier New).
+fn label_run(p: &Paragraph, text: String) -> Run {
+    let mut run = Run::plain(text);
+    if let Some(first) = p.runs.iter().find(|r| !r.text.is_empty()) {
+        run.style.font_family.clone_from(&first.style.font_family);
+        run.style.font_size_hp = first.style.font_size_hp;
+        run.style.color.clone_from(&first.style.color);
+    }
+    if let Some(face) = &p.style.list_label_font {
+        run.style.font_family = Some(face.clone());
+    }
+    run
+}
+
+/// The request that shapes paragraph `p`'s label, `runs`, on its own.
+fn label_request<'a>(p: &Paragraph, runs: &'a [Run], opts: &'a LayoutOptions) -> ShapeRequest<'a> {
+    ShapeRequest {
+        runs,
+        heading: p.style.heading,
+        code: p.style.code_block.is_some(),
+        look: request_look(&p.style),
+        alignment: crate::model::Alignment::Left,
+        width_pt: 1000.0,
+        first_line_indent_pt: 0.0,
+        tab_stops: Vec::new(),
+        right_tab: false,
+        defaults: opts,
+    }
+}
+
+/// The look a paragraph is shaped with: a file's own Title is drawn as its
+/// runs say, not ours.
+fn request_look(st: &crate::model::ParaStyle) -> Look {
+    if st.own_look { Look::Body } else { paragraph_look(st) }
+}
+
+/// About how wide a list label's character is, in ems, where no shaper
+/// measures it (a bullet, `paragraph_request`): a sans body face's
 /// (Arial's and its metric twins') advances. A "2.1" label is 15pt at
 /// 11pt and fits a quarter-inch hanging, as the Ofsted minutes' do; a
 /// flat 0.6em made it 20pt and pushed the text a tab stop on.
@@ -1011,19 +1062,24 @@ fn request_tabs(
 
 /// The shaping request for paragraph `p` in a text box `box_w` wide. The
 /// engine and every renderer build it here, so a renderer re-shaping a
-/// paragraph to draw it gets exactly the lines the engine placed.
+/// paragraph to draw it gets exactly the lines the engine placed. For a
+/// numbered item use `paragraph_request_at`: with no shaper to measure its
+/// number, this one estimates it from an average face.
 pub fn paragraph_request<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOptions) -> ShapeRequest<'a> {
-    paragraph_request_at(p, box_w, opts, 1)
+    paragraph_request_at(p, box_w, opts, 1, &mut |label| {
+        label.runs.iter().map(|r| r.text.chars().map(label_char_em).sum::<f64>() * r.style.font_size_hp.map_or(opts.font_size_pt, |hp| f64::from(hp) / 2.0)).sum()
+    })
 }
 
 /// `paragraph_request` for a list item numbered `ordinal` in its document
-/// (`lists::ordinals`), whose label decides where its first line starts.
-pub fn paragraph_request_at<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOptions, ordinal: u32) -> ShapeRequest<'a> {
+/// (`lists::ordinals`), whose label, as wide as `label_width` measures it,
+/// decides where its first line starts.
+fn paragraph_request_at<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOptions, ordinal: u32, label_width: LabelWidth<'_>) -> ShapeRequest<'a> {
     let st = &p.style;
     let box_x = paragraph_box_x(p);
     // A list item's first line starts at its text indent; the marker
     // hangs in front of it.
-    let first_line_indent_pt = if st.list == ListKind::None { st.first_line_indent_pt } else { list_first_line_pt(p, box_x, opts, ordinal) };
+    let first_line_indent_pt = if st.list == ListKind::None { st.first_line_indent_pt } else { list_first_line_pt(p, box_x, opts, ordinal, label_width) };
     let mut tab_stops = if st.toc.is_some() { Vec::new() } else { request_tabs(st, box_x, box_w) };
     // Pango measures a tab from its line's start. Where a list level's tab
     // starts the item's first line left of its box, the stops are as much
@@ -1037,8 +1093,7 @@ pub fn paragraph_request_at<'a>(p: &'a Paragraph, box_w: f64, opts: &'a LayoutOp
         runs: &p.runs,
         heading: st.heading,
         code: st.code_block.is_some(),
-        // A file's own Title is drawn as its runs say, not ours.
-        look: if st.own_look { Look::Body } else { paragraph_look(st) },
+        look: request_look(st),
         alignment: st.alignment,
         width_pt: box_w,
         first_line_indent_pt,
@@ -1057,7 +1112,8 @@ pub fn heading_scale(level: u8) -> f64 {
 fn shape_paragraph(p: &Paragraph, avail_w: f64, opts: &LayoutOptions, shaper: &mut dyn Shaper, ordinal: u32) -> Shaped {
     let box_x = paragraph_box_x(p);
     let box_w = (avail_w - box_x - p.style.right_indent_pt.max(0.0)).max(1.0);
-    let mut lines = shaper.shape(&paragraph_request_at(p, box_w, opts, ordinal));
+    let req = paragraph_request_at(p, box_w, opts, ordinal, &mut |label| shaper.shape(label).first().map_or(0.0, |l| l.width_pt));
+    let mut lines = shaper.shape(&req);
     if lines.is_empty() {
         let size = opts.font_size_pt;
         lines.push(LineBox { start: 0, end: 0, x_pt: 0.0, width_pt: 0.0, ascent_pt: size * 0.9, descent_pt: size * 0.25, objects: Vec::new(), text_pt: None });

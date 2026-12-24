@@ -384,6 +384,35 @@ fn a_tenth_items_wider_label_tabs_its_text_on() {
     assert!(firsts[9] > firsts[0] + 1.0, "\"10.\" doesn't, and its text moves on: {firsts:?}");
 }
 
+/// Whether a number fits its hanging is a matter of its own font: this
+/// shaper's "iii." is 24pt, past the 18pt hanging that an average face's
+/// narrow letters would fit, so that item's text tabs on; its "C." is 12pt
+/// and fits a hanging an average face's would not. In a table cell too.
+#[test]
+fn a_number_is_measured_in_its_own_font() {
+    let item = |format, n, hanging: f64, in_cell: bool| {
+        let mut d = doc_of(1, "item");
+        let st = &mut d.paragraphs[0].style;
+        st.list = crate::model::ListKind::Numbered;
+        st.list_start = Some(n);
+        st.list_label = Some(crate::model::ListLabel { format, suffix: ".".into(), ..Default::default() });
+        st.list_hanging_pt = Some(hanging);
+        st.table_cell = in_cell.then_some(TableCell { table: 0, row: 0, col: 0 });
+        let t = lay(&d);
+        let marker = t.pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, text, .. } => Some((*x_pt, text.clone())), _ => None }).unwrap();
+        let line = t.pages[0].items.iter().find_map(|i| match i { Item::Line { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+        (marker.1, line - marker.0)
+    };
+    for in_cell in [false, true] {
+        let (label, gap) = item(crate::model::NumberFormat::LowerRoman, 3, 18.0, in_cell);
+        assert_eq!(label, "iii.");
+        assert!((gap - DEFAULT_TAB_PT).abs() < 1e-6, "24pt overruns 18pt: the text is at the next stop, not {gap} (cell: {in_cell})");
+        let (label, gap) = item(crate::model::NumberFormat::UpperLetter, 3, 12.5, in_cell);
+        assert_eq!(label, "C.");
+        assert!((gap - 12.5).abs() < 1e-6, "12pt fits 12.5pt: the text is at its indent, not {gap} (cell: {in_cell})");
+    }
+}
+
 /// A header's or footer's paragraph padding (its border gaps) is inside
 /// the part, the last paragraph's below too, unlike its space after.
 #[test]
