@@ -83,6 +83,9 @@ impl GeneralPage {
             });
         }
         preferences_group_2.add(&notifications_row);
+        preferences_group_2.add(&super::notification_policy::policy_row(
+            crate::desktop::notification_policy::shared_settings().as_ref(),
+        ));
         let notification_content_row = adw::SwitchRow::default();
         notification_content_row.set_title(&i18n("Show sender and subject"));
         {

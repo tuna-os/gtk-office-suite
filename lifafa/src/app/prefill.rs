@@ -158,7 +158,7 @@ fn bare_address(recipient: &str) -> String {
 
 /// Whether `recipient` is one of `own` (the account's address and its
 /// send-as aliases), a `+tag` form of one included.
-fn is_own_address(recipient: &str, own: &[String]) -> bool {
+pub(super) fn is_own_address(recipient: &str, own: &[String]) -> bool {
     let addr = bare_address(recipient);
     if addr.is_empty() {
         return false;
