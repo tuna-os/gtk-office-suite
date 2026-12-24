@@ -1,0 +1,1 @@
+- Letters: a list item whose number is wider than its hanging indent starts its text at the next tab stop, as LibreOffice draws it, whatever font the number is in. The number's width was estimated from an average typeface, so in a wide one such as Tahoma's stand-in the text started too far left and its lines broke at other words. (#1616)

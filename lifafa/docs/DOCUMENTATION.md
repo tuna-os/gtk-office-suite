@@ -2356,14 +2356,19 @@ for its passphrase.
   attachment's place under the same name, and Undo brings the unsigned one
   back. Your own file is not changed. While it is being signed the attachment
   says *Signing…*, and the message cannot be sent, saved or closed: wait, or
-  remove the PDF first.
+  remove the PDF first. To keep the signed PDF as a file, right-click it again
+  and choose *Save a Copy…*. Every attachment has this, except a PDF while it
+  is being signed.
 - **In a reply:** open a PDF from a message you received, edit it in another
   app and save it there. Hylki then offers *Sign and Reply*, which attaches the
   signed copy to the reply. The stamp goes in the bottom right corner of the
   last page; to choose the place, reply with the changed file and sign it in
   the message instead.
 - **A document from Letters:** in Letters, choose *Send as PDF by Email…*, then
-  *Sign PDF…* on the attachment in the message that opens.
+  *Sign PDF…* on the attachment in the message that opens. Once it is signed,
+  you can right-click the attachment and choose *Save a Copy…* to keep the
+  signed PDF as a file, and then discard the message if you do not want to
+  send it.
 
 If the PDF cannot be signed, Hylki says so and the attachment stays as it was.
 In a message you are writing it also says why; [S/MIME](#smime-signed-mail)

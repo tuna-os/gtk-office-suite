@@ -1,0 +1,1 @@
+- Lifafa: right-click an attachment in a message you are writing and choose “Save a Copy…” to keep it as a file. After “Sign PDF…” that is the signed PDF, so a document from Letters can be signed and kept without sending it (#2537).
