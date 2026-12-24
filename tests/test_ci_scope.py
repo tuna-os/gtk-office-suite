@@ -9,6 +9,7 @@ gated per step, none by a job-level `if:` or a `paths:` filter, so the
 required checks keep reporting (conformance/required_checks.py).
 """
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -234,6 +235,51 @@ class TheHeavyStepsAreGated(unittest.TestCase):
         for workflow, job in (("ci.yml", "test"), ("ci.yml", "flatpak"), ("gui-tests.yml", "smoke")):
             with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
                 self.assertNotIn("if", yaml.safe_load(handle)["jobs"][job], f"{workflow} {job}")
+
+
+class ANewerPushToMainSupersedesTheOlderOne(unittest.TestCase):
+    """A superseded main push is cancelled (#3135). That loses no coverage
+    only while the newer push runs everything the cancelled one would have,
+    and while a push can cancel neither the nightly nor a dispatch."""
+
+    def test_only_a_pull_request_or_a_push_is_cancelled_by_its_own_kind(self):
+        for workflow in ("gui-tests.yml", "appearance.yml"):
+            with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
+                concurrency = yaml.safe_load(handle)["concurrency"]
+            self.assertTrue(concurrency["group"].endswith("-${{ github.event_name }}"), workflow)
+            self.assertEqual(
+                concurrency["cancel-in-progress"],
+                "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}", workflow)
+
+    def selected(self, event):
+        """The journey filter the real step writes for `event`, for a change
+        to Letters alone."""
+        step = next(step for step in steps("gui-tests.yml", "smoke") if step.get("id") == "affected")
+        root = repo_with({"letters/a.rs": "1\n", "tests/gui/select_journeys.sh":
+                          (REPO_ROOT / "tests/gui/select_journeys.sh").read_text()})
+        (root / "tests/gui/select_journeys.sh").chmod(0o755)
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                                  cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        (root / "letters/a.rs").write_text("2\n")
+        git("commit", "-qm", "change", "letters/a.rs")
+        values = {"github.event_name": event, "github.sha": git("rev-parse", "HEAD"),
+                  "github.event.pull_request.base.sha": base if event == "pull_request" else "",
+                  "github.event.before": base if event == "push" else ""}
+        env = {name: values[value.strip("${} ")] for name, value in step["env"].items()}
+        output = root / "output"
+        subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root, check=True, capture_output=True,
+                       env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(output), **env})
+        return output.read_text().strip()
+
+    def test_only_a_pull_request_filters_the_journeys(self):
+        self.assertEqual(self.selected("pull_request"), "filter=Letters")
+        for event in ("push", "schedule", "workflow_dispatch"):
+            self.assertEqual(self.selected(event), "filter=", event)
 
 
 if __name__ == "__main__":
