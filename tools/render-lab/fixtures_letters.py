@@ -1090,6 +1090,8 @@ def letters_odt_footer_master_switch():
 
     The first master's 28pt label is centred at the foot, the second's set
     right: a later section's footer keeps its own frame, alignment and font.
+    Each frame's style has a parent: without one, Writer draws the box as a
+    drawing shape, filled, its text not in the label's style.
     """
     from zipfile import ZIP_STORED, ZipFile
 
@@ -1107,7 +1109,7 @@ def letters_odt_footer_master_switch():
     )
     masters = [("One", "center", "OFFICIAL"), ("Two", "right", "RESTRICTED")]
     graphics = "".join(f'''
-    <style:style style:name="Box{name}" style:family="graphic">
+    <style:style style:name="Box{name}" style:family="graphic" style:parent-style-name="Graphics">
       <style:graphic-properties fo:border="none" fo:padding="0pt" fo:padding-bottom="24pt"
         draw:textarea-vertical-align="bottom" style:wrap="run-through" style:run-through="foreground"
         style:horizontal-rel="page" style:horizontal-pos="{across}"
@@ -1145,6 +1147,7 @@ def letters_odt_footer_master_switch():
     <style:style style:name="Label" style:family="paragraph" style:parent-style-name="Body">
       <style:text-properties style:font-name="Liberation Serif" fo:font-size="28pt"/>
     </style:style>
+    <style:style style:name="Graphics" style:family="graphic"/>
   </office:styles>
   <office:automatic-styles>
     <style:page-layout style:name="Page">
