@@ -30,6 +30,22 @@ menu event-actions-menu {
       action: "event.forward";
       hidden-when: "action-missing";
     }
+
+    item {
+      // Translators: In this string, 'Pin' is a verb, this is to add the
+      // message to the pinned messages of the room.
+      label: _("P_in");
+      action: "event.pin";
+      hidden-when: "action-missing";
+    }
+
+    item {
+      // Translators: In this string, 'Unpin' is a verb, this is to remove the
+      // message from the pinned messages of the room.
+      label: _("Unp_in");
+      action: "event.unpin";
+      hidden-when: "action-missing";
+    }
   }
 
   section {
