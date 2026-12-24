@@ -6,7 +6,8 @@
 //! where the stamp goes (`place_stamp`), and the swap is one step Undo takes
 //! back. The file the attachment came from is never written to. This is also
 //! how a document from Letters is signed: its Send as PDF by Email… puts the
-//! export in a message here.
+//! export in a message here, and Save a Copy… (`save_copy`) keeps the signed
+//! file.
 //!
 //! Fork-only: upstream Hylki does not sign PDFs.
 

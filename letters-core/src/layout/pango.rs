@@ -1139,12 +1139,19 @@ impl Typeset {
         self.doc.paragraphs.get(para).map_or(1.0, |p| super::text_scale(&p.runs))
     }
 
+    /// A list label's width, as the engine measured it with `shape`.
+    fn label_width(&self, label: &ShapeRequest<'_>) -> f64 {
+        let shaped = self.shaper.layouts.get(&request_key(label)).cloned();
+        let layout = shaped.unwrap_or_else(|| self.shaper.layout(label));
+        line_boxes(&layout, 0.0, super::text_scale(label.runs)).first().map_or(0.0, |l| l.width_pt)
+    }
+
     fn paragraph_layout(&self, para: usize, box_w: f64) -> Option<pango::Layout> {
         let p = self.doc.paragraphs.get(para)?;
         // The item's own number, as the engine shaped it: a wide label
         // moves the first line.
         let ordinal = self.ordinals.get(para).copied().unwrap_or(1);
-        let req = super::paragraph_request_at(p, box_w, &self.opts, ordinal);
+        let req = super::paragraph_request_at(p, box_w, &self.opts, ordinal, &mut |label| self.label_width(label));
         let key = request_key(&req);
         if let Some(l) = self.shaper.layouts.get(&key) {
             return Some(l.clone());
@@ -1573,20 +1580,8 @@ impl Typeset {
                     show_layout(cr, &layout);
                 }
                 Item::Marker { para, text, x_pt, baseline_pt } => {
-                    // The marker takes the item's first-run font and size.
                     let Some(p) = self.doc.paragraphs.get(*para) else { continue };
-                    let first = p.runs.iter().find(|r| !r.text.is_empty());
-                    let mut run = crate::model::Run::plain(text.clone());
-                    if let Some(f) = first {
-                        run.style.font_family = f.style.font_family.clone();
-                        run.style.font_size_hp = f.style.font_size_hp;
-                        run.style.color = f.style.color.clone();
-                    }
-                    // A label in its list's own face, as Word and
-                    // LibreOffice draw it (an "o" in Courier New).
-                    if let Some(face) = &p.style.list_label_font {
-                        run.style.font_family = Some(face.clone());
-                    }
+                    let run = super::label_run(p, text.clone());
                     let size = run.style.font_size_hp.map_or_else(
                         || p.style.heading.map_or(self.opts.font_size_pt, |l| self.opts.heading_size_pt(l)),
                         |hp| f64::from(hp) / 2.0,
@@ -1606,11 +1601,7 @@ impl Typeset {
                         continue;
                     }
                     let runs = [run];
-                    let mut req = paragraph_request(p, 1000.0, &self.opts);
-                    req.runs = &runs;
-                    req.first_line_indent_pt = 0.0;
-                    req.alignment = Alignment::Left;
-                    let layout = self.shaper.layout(&req);
+                    let layout = self.shaper.layout(&super::label_request(p, &runs, &self.opts));
                     cr.move_to(*x_pt, *baseline_pt - to_pt(layout.baseline()));
                     show_layout(cr, &layout);
                 }
@@ -1856,6 +1847,98 @@ mod tests {
         assert!(gap(&tall) > gap(&plain) + 0.05, "a DejaVu Sans label did not make its line taller: {plain:?} {tall:?}");
         assert!(tall[2].1 > plain[2].1 + 0.1, "the paragraph after the list did not move down: {plain:?} {tall:?}");
         assert!(tall[0].1 >= plain[0].1, "the first item's baseline moved up: {plain:?} {tall:?}");
+    }
+
+    /// The lines of a list item reading `text` at a line spacing of
+    /// `multiple`, its label in `face` (the body's when `None`), and how
+    /// tall its first line stands.
+    fn item_lines(text: &str, face: Option<&str>, multiple: f32, top: bool) -> (Vec<LineBox>, f64) {
+        let mut p = Paragraph { style: Default::default(), runs: vec![Run::plain(text)] };
+        p.style.list = crate::model::ListKind::Bullet;
+        p.style.list_label = Some(crate::model::ListLabel { prefix: "o".into(), format: crate::model::NumberFormat::None, suffix: String::new() });
+        p.style.list_label_font = face.map(str::to_string);
+        p.style.line_spacing = multiple;
+        p.style.text_align_top = top;
+        let lines = super::super::shape_paragraph(&p, 400.0, &LayoutOptions::default(), &mut PangoShaper::new(), 1).lines;
+        let height = super::super::line_height(&p, &lines[0]);
+        (lines, height)
+    }
+
+    /// The first line of an item that wraps, and how tall it stands.
+    fn item_first_line(face: Option<&str>, multiple: f32, top: bool) -> (LineBox, f64) {
+        let (lines, height) = item_lines(&"words that wrap ".repeat(20), face, multiple, top);
+        assert!(lines.len() >= 2, "the item did not wrap");
+        (lines[0].clone(), height)
+    }
+
+    /// How tall an item that fits on one line stands.
+    fn one_line_item(face: Option<&str>, multiple: f32, top: bool) -> f64 {
+        let (lines, height) = item_lines("one line", face, multiple, top);
+        assert_eq!(lines.len(), 1, "the item wrapped");
+        height
+    }
+
+    /// Writer scales the whole of a paragraph's only line, a taller
+    /// label's extra height with it: the space after a paragraph's last
+    /// line follows that line's full height.
+    #[test]
+    fn line_spacing_scales_a_one_line_labelled_item_whole() {
+        let mut wrong = Vec::new();
+        for top in [false, true] {
+            let full = one_line_item(Some("DejaVu Sans"), 1.0, top);
+            assert!(full > one_line_item(None, 1.0, top) + 0.1, "top {top}: the label added nothing");
+            for multiple in [0.8f32, 1.15, 2.0] {
+                let got = one_line_item(Some("DejaVu Sans"), multiple, top);
+                if (got - f64::from(multiple) * full).abs() >= 0.06 {
+                    wrong.push(format!("top {top}: {multiple} of a {full}pt line is {got}pt"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// On an item that wraps, line spacing over 100% adds a share of the
+    /// height of the first line's text, not of the line as a taller label
+    /// grew it, as Writer does (`letters/bullet-symbol-font-line-height`):
+    /// a labelled line grows by as much as an unlabelled one, wherever the
+    /// label's extra goes.
+    #[test]
+    fn line_spacing_does_not_scale_a_taller_labels_extra_height() {
+        let mut wrong = Vec::new();
+        for top in [false, true] {
+            for multiple in [1.15, 2.0] {
+                let grown = |face| item_first_line(face, multiple, top).1 - item_first_line(face, 1.0, top).1;
+                let (plain, tall) = (grown(None), grown(Some("DejaVu Sans")));
+                if (tall - plain).abs() >= 0.06 {
+                    wrong.push(format!("top {top}: {multiple} adds {tall}pt to a labelled line, {plain}pt to a plain one"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Below 100% Writer scales the whole line, a taller label's extra
+    /// height with it.
+    #[test]
+    fn line_spacing_below_100_percent_scales_a_labelled_line_whole() {
+        for top in [false, true] {
+            let (_, full) = item_first_line(Some("DejaVu Sans"), 1.0, top);
+            let (_, tight) = item_first_line(Some("DejaVu Sans"), 0.8, top);
+            assert!((tight - 0.8 * full).abs() < 0.06, "top {top}: 80% of a {full}pt line is {tight}pt");
+        }
+    }
+
+    /// At 100% a taller label adds its own extra height and no more.
+    #[test]
+    fn a_label_adds_only_its_own_extra_height_at_single_spacing() {
+        let (up, down) = face_metrics_pt("DejaVu Sans", LayoutOptions::default().font_size_pt).unwrap();
+        for top in [false, true] {
+            let (text, plain) = item_first_line(None, 1.0, top);
+            let (_, tall) = item_first_line(Some("DejaVu Sans"), 1.0, top);
+            let want = if top { text.natural_height().max(up + down) } else { text.ascent_pt.max(up) + text.descent_pt.max(down) };
+            assert!(tall > plain + 0.1, "top {top}: the label added nothing: {plain} {tall}");
+            assert!((tall - want).abs() < 0.01, "top {top}: the labelled line is {tall}pt, not {want}pt");
+        }
     }
 
     /// Text set to the top of its line (`w:textAlignment top`) keeps the
@@ -2140,6 +2223,30 @@ mod tests {
         assert_eq!(marker, plain_marker);
         let (plain, moved) = (lay(None, "a\tb").2.unwrap(), lay(Some(18.0), "a\tb").2.unwrap());
         assert!((plain - moved).abs() < 0.05, "the text after a tab: {plain} {moved}");
+    }
+
+    /// A number's width is its font's: "2.1" overruns a quarter-inch
+    /// hanging in a wide face and its text starts at the next tab stop, but
+    /// fits in a narrower one. The text is drawn on the lines placed.
+    #[test]
+    fn a_number_wider_than_its_hanging_in_its_own_font_tabs_its_text_on() {
+        for (family, start) in [("Liberation Mono", 36.0), ("Liberation Sans", 18.0)] {
+            let mut d = doc(1, &"word ".repeat(60));
+            d.paragraphs[0].runs[0].style.font_family = Some(family.into());
+            let st = &mut d.paragraphs[0].style;
+            st.list = crate::model::ListKind::Numbered;
+            st.list_label = Some(crate::model::ListLabel { prefix: "2.".into(), ..Default::default() });
+            let typeset = Typeset::new(d, LayoutOptions::default());
+            let left = typeset.tree().pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+            let lines = typeset.body_lines(0);
+            assert!(lines.len() >= 2, "{family}: wraps");
+            assert!((lines[0].x - left - start).abs() < 0.05, "{family}: {} {left}", lines[0].x);
+            assert!((lines[1].x - left - 18.0).abs() < 0.05, "{family}: {} {left}", lines[1].x);
+            // Drawing shapes the paragraph again; its lines are the same.
+            let drawn = typeset.paragraph_layout(0, lines[0].box_w).unwrap();
+            let breaks: Vec<usize> = drawn.lines_readonly().iter().map(|l| l.start_index() as usize).collect();
+            assert_eq!(breaks, lines.iter().map(|l| l.start).collect::<Vec<_>>(), "{family}");
+        }
     }
 
     /// Text lowered from its baseline (`w:position`) grows its line by as

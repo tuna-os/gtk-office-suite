@@ -25,9 +25,16 @@ mod notifications_settings;
 #[cfg(test)]
 mod policy_tests;
 
+#[cfg(test)]
+pub(crate) use self::notification_policy::memory_settings;
 use self::notification_policy::{NotificationKind, NotificationPolicySetting, replied_to_event_id};
-pub(crate) use self::notifications_settings::{
-    NotificationsGlobalSetting, NotificationsRoomSetting, NotificationsSettings,
+pub(crate) use self::{
+    notification_policy::{
+        KEY as NOTIFICATION_POLICY_KEY, NotificationPolicy, is_shared, shared_settings,
+    },
+    notifications_settings::{
+        NotificationsGlobalSetting, NotificationsRoomSetting, NotificationsSettings,
+    },
 };
 use super::{IdentityVerification, Room, Session, VerificationKey};
 use crate::{

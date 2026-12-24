@@ -25,6 +25,7 @@ mod messages;
 mod model;
 mod pgp_check;
 mod place_stamp;
+mod save_copy;
 mod send;
 mod send_menu;
 mod setup;
