@@ -26,6 +26,7 @@ pub mod window_actions;
 pub mod icons;
 pub mod about;
 pub mod mail;
+pub mod chat_share;
 pub mod shell_search;
 pub mod welcome;
 pub mod contacts;
