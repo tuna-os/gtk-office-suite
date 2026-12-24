@@ -261,13 +261,21 @@ fn list_with_late_contacts(
     (list, sender)
 }
 
-/// Search for the given term, until the homeserver has the request.
-async fn search(list: &DirectChatUserList, homeserver: &Homeserver, search_term: &str) {
-    list.set_search_term(Some(search_term.to_owned()));
+/// Wait until the homeserver has the request to search for the given term.
+///
+/// A new search term aborts the previous search, whose request might then never
+/// be received.
+async fn wait_for_search_request(homeserver: &Homeserver, search_term: &str) {
     wait_until("the search is requested", || {
         homeserver.has_request(&format!(r#""search_term":"{search_term}""#))
     })
     .await;
+}
+
+/// Search for the given term, until the homeserver has the request.
+async fn search(list: &DirectChatUserList, homeserver: &Homeserver, search_term: &str) {
+    list.set_search_term(Some(search_term.to_owned()));
+    wait_for_search_request(homeserver, search_term).await;
 }
 
 fn user(list: &DirectChatUserList, position: u32) -> DirectChatUser {
@@ -446,6 +454,8 @@ async fn nothing_is_requested_for_a_contact_before_they_are_picked() {
 
     search_entry.set_text("lovelace");
     wait_until("the contact is presented", || page(&dialog) == "results").await;
+    // The contact is presented without waiting for this request.
+    wait_for_search_request(&homeserver, "lovelace").await;
     homeserver.release("lovelace");
 
     // The profile of the user whose ID is typed is requested, after anything that
@@ -457,7 +467,6 @@ async fn nothing_is_requested_for_a_contact_before_they_are_picked() {
         homeserver.has_request(&format!("/profile/{typed}"))
     })
     .await;
-    assert!(homeserver.has_request("lovelace"));
     assert!(!homeserver.has_request(ADA));
 
     search_entry.set_text("lovelace");
