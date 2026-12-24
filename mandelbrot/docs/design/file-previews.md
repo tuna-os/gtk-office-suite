@@ -66,7 +66,7 @@ received document.
 The Flatpak contains `suite-convert`, built from this repository, without the thumbnailer entry.
 Mandelbrot runs it as
 
-```
+```sh
 flatpak-spawn --sandbox --no-network --watch-bus /app/bin/suite-convert \
     --from <format> --to png --page 1 --size 800 - -
 ```
