@@ -1,7 +1,12 @@
 use adw::{prelude::*, subclass::prelude::*};
+use gettextrs::gettext;
 use gtk::{gdk, gio, glib, glib::clone};
 
-use crate::{components::MediaContentViewer, spawn, utils::OneshotNotifier};
+use crate::{
+    components::MediaContentViewer,
+    spawn,
+    utils::{OneshotNotifier, media::document::PreviewSource},
+};
 
 mod imp {
     use std::cell::OnceCell;
@@ -97,7 +102,16 @@ mod imp {
         }
 
         /// Set the preview of the document to send.
-        pub(super) fn set_document_preview(&self, preview: &gdk::Texture) {
+        pub(super) fn set_document_preview(&self, preview: &gdk::Texture, source: PreviewSource) {
+            let subtitle = match source {
+                PreviewSource::Embedded => gettext(
+                    "People in this room will see this image. It may be older than the document.",
+                ),
+                PreviewSource::Rendered => gettext(
+                    "People in this room will see this image of the first page. It may look different from the document.",
+                ),
+            };
+            self.include_preview_row.set_subtitle(&subtitle);
             self.document_preview_list.set_visible(true);
             self.set_image(preview);
         }
@@ -176,8 +190,8 @@ impl AttachmentDialog {
     /// Set the preview of the document to send.
     ///
     /// This shows a switch to choose whether to send the preview.
-    pub(crate) fn set_document_preview(&self, preview: &gdk::Texture) {
-        self.imp().set_document_preview(preview);
+    pub(crate) fn set_document_preview(&self, preview: &gdk::Texture, source: PreviewSource) {
+        self.imp().set_document_preview(preview, source);
     }
 
     /// Whether the user wants to send the preview of the document.
@@ -231,7 +245,10 @@ mod tests {
             &glib::Bytes::from_static(&[0; 4]),
             4,
         );
-        dialog.set_document_preview(texture.upcast_ref());
+        dialog.set_document_preview(texture.upcast_ref(), PreviewSource::Rendered);
+
+        let subtitle = imp.include_preview_row.subtitle().unwrap();
+        assert!(subtitle.contains("first page"), "{subtitle}");
 
         assert!(imp.send_button.is_sensitive());
         assert_eq!(imp.media.texture().as_ref(), Some(texture.upcast_ref()));
