@@ -87,6 +87,31 @@ session.
 * Your location is only sent when you choose to share it from the composer, and is read through
   the location portal.
 
+## Contacts
+
+**New Direct Chat** can offer the contacts of the desktop's address book that have a Matrix ID. The
+Flatpak has no access to the address book unless you give it:
+
+```sh
+flatpak override --user --talk-name='org.gnome.evolution.dataserver.*' org.tunaos.mandelbrot
+```
+
+Flatpak cannot limit this to reading contacts: it lets Mandelbrot read and change all your address
+books and calendars. To take the access back, run:
+
+```sh
+flatpak override --user --no-talk-name='org.gnome.evolution.dataserver.*' org.tunaos.mandelbrot
+```
+
+Restart Mandelbrot after either command. Outside the Flatpak, no permission is needed.
+
+* Contacts are read the first time you open New Direct Chat, kept in memory until Mandelbrot quits,
+  and matched on your computer. They are never uploaded.
+* Nothing is requested about a contact that is only suggested, so its row has no avatar. When you
+  pick a contact, their Matrix ID is used to start the chat.
+* The text you type in the search field is sent to your homeserver, which searches its user
+  directory. This does not depend on the contacts.
+
 ## Calls
 
 Call media is end-to-end encrypted with per-participant keys, sent as Olm-encrypted to-device
@@ -112,7 +137,8 @@ messages and rotated when someone leaves. Details and limits are in
 | `--socket=pulseaudio` | Playing audio and recording voice messages and call audio. This socket also gives microphone access without a portal prompt. |
 | `--device=dri` | GPU-accelerated rendering. |
 
-It does not get home-directory or device access beyond that. The camera, location, files, secrets,
+It does not get home-directory or device access beyond that, nor access to your
+[contacts](#contacts). The camera, location, files, secrets,
 notifications, and desktop settings go through XDG portals, which ask you or your desktop for
 permission. `flatpak info --show-permissions org.tunaos.mandelbrot` lists the permissions of your
 installed copy, and `flatpak override --user --show org.tunaos.mandelbrot` shows any local

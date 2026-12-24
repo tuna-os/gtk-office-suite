@@ -3,6 +3,7 @@ use gtk::{glib, glib::clone};
 
 mod group_page;
 mod network_page;
+mod search_results;
 mod user;
 mod user_list;
 
@@ -45,7 +46,7 @@ impl CreateDirectChatDialogPage {
 }
 
 mod imp {
-    use std::sync::LazyLock;
+    use std::{cell::Cell, sync::LazyLock};
 
     use glib::subclass::{InitializingObject, Signal};
 
@@ -75,6 +76,8 @@ mod imp {
         /// The current session.
         #[property(get, set = Self::set_session, explicit_notify, nullable)]
         session: glib::WeakRef<Session>,
+        /// Whether a direct chat is being created.
+        is_creating_chat: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -206,6 +209,11 @@ mod imp {
 
         /// Update the view for the current state of the user list.
         fn update_view(&self, user_list: &DirectChatUserList) {
+            if self.is_creating_chat.get() {
+                // Results can still arrive, but another user must not be picked now.
+                return;
+            }
+
             let page = match user_list.loading_state() {
                 LoadingState::Initial => CreateDirectChatDialogPage::NoSearchTerm,
                 LoadingState::Loading => CreateDirectChatDialogPage::Loading,
@@ -242,12 +250,14 @@ mod imp {
                 return;
             };
 
+            self.is_creating_chat.set(true);
             self.set_visible_page(CreateDirectChatDialogPage::Loading);
             self.search_entry.set_sensitive(false);
 
             if let Ok(room) = user.get_or_create_direct_chat().await {
                 self.obj().open_room(room, None);
             } else {
+                self.is_creating_chat.set(false);
                 self.show_error(&gettext("Could not create a new Direct Chat"));
                 self.search_entry.set_sensitive(true);
             }

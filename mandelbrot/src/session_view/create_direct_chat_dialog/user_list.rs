@@ -1,9 +1,65 @@
 use gtk::{gio, glib, glib::clone, prelude::*, subclass::prelude::*};
-use ruma::UserId;
+use suite_common::contacts::{MatrixContact, read_matrix_contacts};
+use tokio::sync::OnceCell as AsyncOnceCell;
 use tracing::error;
 
-use super::DirectChatUser;
+use super::{
+    DirectChatUser,
+    search_results::{SearchResult, SearchResultSource, merge_search_results},
+};
 use crate::{prelude::*, session::Session, spawn, spawn_tokio, utils::LoadingState};
+
+/// The contacts of the desktop's address book with a Matrix ID.
+///
+/// They are read once, the first time that this is called. The list is empty
+/// if there is no address book, or no access to it.
+async fn matrix_contacts() -> &'static [MatrixContact] {
+    static CONTACTS: AsyncOnceCell<Vec<MatrixContact>> = AsyncOnceCell::const_new();
+
+    CONTACTS
+        .get_or_init(|| async {
+            gio::spawn_blocking(read_matrix_contacts)
+                .await
+                .unwrap_or_default()
+        })
+        .await
+}
+
+/// Construct the user to present for the given search result.
+fn new_user(session: &Session, result: &SearchResult) -> DirectChatUser {
+    let user = DirectChatUser::new(
+        session,
+        result.user_id.clone(),
+        result.display_name.as_deref(),
+        result.avatar_url.clone(),
+    );
+
+    // Fetch the avatar and display name of the user whose ID was typed. This must
+    // never be done for a contact, see `SearchResultSource::Contacts`.
+    if result.source == SearchResultSource::SearchTerm {
+        spawn!(clone!(
+            #[weak]
+            user,
+            async move {
+                let _ = user.load_profile().await;
+            }
+        ));
+    }
+
+    user
+}
+
+/// The state of the search on the server.
+#[derive(Debug, Default)]
+enum ServerSearch {
+    /// The server has not answered yet.
+    #[default]
+    Pending,
+    /// The server answered with these results.
+    Done(Vec<SearchResult>),
+    /// The search failed.
+    Failed,
+}
 
 mod imp {
     use std::cell::{Cell, RefCell};
@@ -15,8 +71,12 @@ mod imp {
     #[derive(Debug, Default, glib::Properties)]
     #[properties(wrapper_type = super::DirectChatUserList)]
     pub struct DirectChatUserList {
-        /// The current list of results.
-        list: RefCell<Vec<DirectChatUser>>,
+        /// The current list of results, and the users to present them.
+        list: RefCell<Vec<(SearchResult, DirectChatUser)>>,
+        /// The contacts of the desktop's address book.
+        contacts: Cell<&'static [MatrixContact]>,
+        /// The state of the search on the server for the current search term.
+        server_search: RefCell<ServerSearch>,
         /// The current session.
         #[property(get, construct_only)]
         session: glib::WeakRef<Session>,
@@ -52,7 +112,7 @@ mod imp {
             self.list
                 .borrow()
                 .get(position as usize)
-                .cloned()
+                .map(|(_, user)| user.clone())
                 .and_upcast()
         }
     }
@@ -67,6 +127,8 @@ mod imp {
             }
 
             self.search_term.replace(search_term.clone());
+            // The results for the previous search term must not be used for this one.
+            self.server_search.replace(ServerSearch::Pending);
 
             spawn!(clone!(
                 #[weak(rename_to = imp)]
@@ -89,21 +151,91 @@ mod imp {
             self.obj().notify_loading_state();
         }
 
-        /// Replace the list of results.
-        fn set_list(&self, users: Vec<DirectChatUser>) {
-            let removed = self.n_items();
-            self.list.replace(users);
-            let added = self.n_items();
+        /// Load the desktop's contacts, and show those that match the current
+        /// search term.
+        pub(super) async fn load_contacts(&self) {
+            let contacts = matrix_contacts().await;
 
-            self.obj().items_changed(0, removed, added);
+            if contacts.is_empty() {
+                return;
+            }
+
+            self.contacts.set(contacts);
+
+            if self.search_term.borrow().is_some() {
+                self.update_results();
+            }
         }
 
-        /// Clear the list of results.
-        fn clear_list(&self) {
-            let removed = self.n_items();
-            self.list.borrow_mut().clear();
+        /// Update the list and its loading state for the current search term,
+        /// from the contacts and the state of the server search.
+        fn update_results(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
 
-            self.obj().items_changed(0, removed, 0);
+            let results = {
+                let search_term = self.search_term.borrow();
+                let server_search = self.server_search.borrow();
+                let server_results = match &*server_search {
+                    ServerSearch::Done(results) => Some(results.as_slice()),
+                    ServerSearch::Pending | ServerSearch::Failed => None,
+                };
+
+                merge_search_results(
+                    search_term.as_deref().unwrap_or_default(),
+                    session.user_id(),
+                    self.contacts.get(),
+                    server_results,
+                )
+            };
+
+            // Contacts are shown without waiting for the server, and even if it
+            // fails.
+            let state = match &*self.server_search.borrow() {
+                ServerSearch::Pending if results.is_empty() => LoadingState::Loading,
+                ServerSearch::Failed if results.is_empty() => LoadingState::Error,
+                _ => LoadingState::Ready,
+            };
+
+            self.loading_state.set(state);
+            self.set_results(&session, results);
+            // Always notify, so the view leaves the page of a chat that could not
+            // be created even if the results are the same.
+            self.obj().notify_loading_state();
+        }
+
+        /// Replace the list of results.
+        ///
+        /// The users that are already in the list are kept, so that the rows of
+        /// the contacts do not change when the server answers.
+        fn set_results(&self, session: &Session, results: Vec<SearchResult>) {
+            let old_list = self.list.take();
+            let new_list = results
+                .into_iter()
+                .map(|result| {
+                    let user = old_list
+                        .iter()
+                        .find(|(old_result, _)| *old_result == result)
+                        .map_or_else(|| new_user(session, &result), |(_, user)| user.clone());
+                    (result, user)
+                })
+                .collect::<Vec<_>>();
+
+            let unchanged = old_list
+                .iter()
+                .zip(&new_list)
+                .take_while(|((_, old_user), (_, new_user))| old_user == new_user)
+                .count();
+            let removed = old_list.len() - unchanged;
+            let added = new_list.len() - unchanged;
+
+            self.list.replace(new_list);
+
+            if removed != 0 || added != 0 {
+                self.obj()
+                    .items_changed(unchanged as u32, removed as u32, added as u32);
+            }
         }
 
         /// Update the list of users for the given search term.
@@ -118,8 +250,7 @@ mod imp {
             };
             let client = session.client();
 
-            self.set_loading_state(LoadingState::Loading);
-            self.clear_list();
+            self.update_results();
 
             let search_term_clone = search_term.clone();
             let handle =
@@ -148,59 +279,50 @@ mod imp {
 
             self.abort_handle.take();
 
-            let response = match result {
-                Ok(response) => response,
+            let server_search = match result {
+                Ok(response) => ServerSearch::Done(
+                    response
+                        .results
+                        .into_iter()
+                        .map(|user| SearchResult {
+                            source: SearchResultSource::Server,
+                            user_id: user.user_id,
+                            display_name: user.display_name,
+                            avatar_url: user.avatar_url,
+                        })
+                        .collect(),
+                ),
                 Err(error) => {
                     error!("Could not search users: {error}");
-                    self.set_loading_state(LoadingState::Error);
-                    return;
+                    ServerSearch::Failed
                 }
             };
 
-            let mut list = Vec::with_capacity(response.results.len());
-
-            // If the search term looks like a UserId and is not already in the response,
-            // insert it.
-            if let Ok(user_id) = UserId::parse(&search_term)
-                && !response.results.iter().any(|item| item.user_id == user_id)
-            {
-                let user = DirectChatUser::new(&session, user_id, None, None);
-
-                // Fetch the avatar and display name.
-                spawn!(clone!(
-                    #[weak]
-                    user,
-                    async move {
-                        let _ = user.load_profile().await;
-                    }
-                ));
-
-                list.push(user);
-            }
-
-            list.extend(response.results.into_iter().map(|user| {
-                DirectChatUser::new(
-                    &session,
-                    user.user_id,
-                    user.display_name.as_deref(),
-                    user.avatar_url,
-                )
-            }));
-
-            self.set_list(list);
-            self.set_loading_state(LoadingState::Ready);
+            self.server_search.replace(server_search);
+            self.update_results();
         }
     }
 }
 
 glib::wrapper! {
-    /// List of users in the server's user directory matching a search term.
+    /// List of the desktop's contacts and of the users in the server's user
+    /// directory matching a search term.
     pub struct DirectChatUserList(ObjectSubclass<imp::DirectChatUserList>)
         @implements gio::ListModel;
 }
 
 impl DirectChatUserList {
     pub fn new(session: &Session) -> Self {
-        glib::Object::builder().property("session", session).build()
+        let obj: Self = glib::Object::builder().property("session", session).build();
+
+        spawn!(clone!(
+            #[weak]
+            obj,
+            async move {
+                obj.imp().load_contacts().await;
+            }
+        ));
+
+        obj
     }
 }
