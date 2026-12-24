@@ -227,6 +227,8 @@ src/session_view/room_history/message_toolbar/mod.blp
 src/session_view/room_history/message_toolbar/mod.rs
 src/session_view/room_history/mod.blp
 src/session_view/room_history/mod.rs
+src/session_view/room_history/pinned_panel.blp
+src/session_view/room_history/pinned_panel.rs
 src/session_view/room_history/read_receipts_list/mod.rs
 src/session_view/room_history/state/content.rs
 src/session_view/room_history/state/creation.blp

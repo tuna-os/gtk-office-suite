@@ -25,6 +25,7 @@
     <file preprocess="xml-stripblanks">icons/scalable/actions/microphone-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/more-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/pause-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/pin-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/play-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/refresh-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/remove-symbolic.svg</file>

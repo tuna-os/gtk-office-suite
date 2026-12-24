@@ -29,6 +29,7 @@ New in Mandelbrot (see [docs/FEATURES.md](docs/FEATURES.md) for details):
 * **Simplified sliding sync** (MSC4186) with automatic classic-sync fallback
 * **QR code login** (MSC4108) — sign in by scanning, or link a new device
 * **Threads** (MSC3440) with an adaptive thread panel
+* **Pinned messages** — list them, jump to one, pin and unpin
 * **Polls** (MSC3381) — create, vote, end
 * **Voice messages** (MSC3245) — record and send
 
