@@ -159,6 +159,23 @@ matrix-authentication-service):
   with other clients:
   [design/spaces-navigation.md](design/spaces-navigation.md).
 
+## People from the desktop's contacts
+
+* **New Direct Chat** offers the contacts of the desktop's address book
+  (Evolution Data Server, which GNOME Contacts uses) that have a Matrix ID.
+  Type a part of their name or ID; they are listed before the homeserver's
+  results, also when the homeserver cannot be reached.
+
+* Contacts are matched on your computer and never uploaded, see
+  [PRIVACY.md](PRIVACY.md#contacts).
+
+* The Flatpak has no access to the address book by default. To turn this on,
+  run this command and restart Mandelbrot:
+
+  ```sh
+  flatpak override --user --talk-name='org.gnome.evolution.dataserver.*' org.tunaos.mandelbrot
+  ```
+
 ## Under the hood
 
 * `matrixrtc/` — the MatrixRTC engine crate (membership state machine, E2EE
