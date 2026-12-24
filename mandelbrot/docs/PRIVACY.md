@@ -47,7 +47,8 @@ Your homeserver (and, for federated rooms, the other homeservers in the room) ca
 * **Send Typing Notifications** — when off, other members do not see when you are typing.
 
 The same page has **Media Previews** (whether media is previewed in all rooms, only private rooms,
-or none) and **Show Avatars for Invites**.
+or none) and **Show Avatars for Invites**. Media Previews also covers the preview that a sender can
+attach to a file. Mandelbrot never downloads or renders the file itself to make a preview.
 
 ## Local storage
 

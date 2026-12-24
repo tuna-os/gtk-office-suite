@@ -1,12 +1,18 @@
 use gettextrs::gettext;
 use gtk::{gio, glib, prelude::*};
 use matrix_sdk::Client;
-use ruma::events::{
-    room::message::{
-        AudioMessageEventContent, FileMessageEventContent, FormattedBody, ImageMessageEventContent,
-        MessageType, VideoMessageEventContent,
+use ruma::{
+    MxcUri,
+    events::{
+        room::{
+            MediaSource as CommonMediaSource,
+            message::{
+                AudioMessageEventContent, FileMessageEventContent, FormattedBody,
+                ImageMessageEventContent, MessageType, VideoMessageEventContent,
+            },
+        },
+        sticker::StickerEventContent,
     },
-    sticker::StickerEventContent,
 };
 use tracing::{debug, error};
 
@@ -511,5 +517,125 @@ impl AudioMessageExt for AudioMessageEventContent {
                 .map(|amplitude| u64::from(amplitude.get()) as f64)
                 .collect(),
         ))
+    }
+}
+
+/// Extension trait for file messages.
+pub(crate) trait FileMessageExt {
+    /// The image that the sender attached to this file message as a preview of
+    /// the file, if any.
+    ///
+    /// Returns `None` if the source of the preview is the file itself, so that
+    /// the file is never downloaded to make a preview.
+    fn thumbnail_source(&self) -> Option<ImageSource<'_>>;
+}
+
+impl FileMessageExt for FileMessageEventContent {
+    fn thumbnail_source(&self) -> Option<ImageSource<'_>> {
+        let info = self.info.as_deref()?;
+        let source = info.thumbnail_source.as_ref()?;
+
+        if media_source_uri(source) == media_source_uri(&self.source) {
+            return None;
+        }
+
+        Some(ImageSource {
+            source: source.into(),
+            info: info.thumbnail_info.as_deref().map(Into::into),
+        })
+    }
+}
+
+/// The URI of the given media source.
+fn media_source_uri(source: &CommonMediaSource) -> &MxcUri {
+    match source {
+        CommonMediaSource::Plain(uri) => uri,
+        CommonMediaSource::Encrypted(file) => &file.url,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value as JsonValue, json};
+
+    use super::*;
+    use crate::utils::media::image::MediaSource;
+
+    /// Construct an encrypted file with the given URI, as found in an event.
+    fn encrypted_file(uri: &str) -> JsonValue {
+        json!({
+            "url": uri,
+            "key": {
+                "kty": "oct",
+                "key_ops": ["encrypt", "decrypt"],
+                "alg": "A256CTR",
+                "k": "aWF6-32KGYaC3A_FEUCk1Bt0JA37zP0wrStgmdCaW-0",
+                "ext": true,
+            },
+            "iv": "w+sE15fzSc0AAAAAAAAAAA",
+            "hashes": { "sha256": "fdSLu/YkRx3Wyh3KQabP3rd6+SFiKg5lsJZQHtkSAYA" },
+            "v": "v2",
+        })
+    }
+
+    /// Construct the content of an `m.file` event with the given info.
+    fn file_message(info: &JsonValue) -> FileMessageEventContent {
+        let content = json!({
+            "msgtype": "m.file",
+            "body": "report.odt",
+            "url": "mxc://localhost/document",
+            "info": info,
+        });
+
+        match serde_json::from_value(content).expect("content should be valid") {
+            MessageType::File(content) => content,
+            msgtype => panic!("unexpected message type: {msgtype:?}"),
+        }
+    }
+
+    #[test]
+    fn file_plain_thumbnail() {
+        let message = file_message(&json!({
+            "thumbnail_url": "mxc://localhost/thumbnail",
+            "thumbnail_info": { "mimetype": "image/png", "w": 181, "h": 256 },
+        }));
+
+        let thumbnail = message.thumbnail_source().expect("thumbnail should be set");
+        assert!(thumbnail.info.is_some());
+        let MediaSource::Common(CommonMediaSource::Plain(uri)) = thumbnail.source else {
+            panic!("unexpected source: {:?}", thumbnail.source);
+        };
+        assert_eq!(uri, "mxc://localhost/thumbnail");
+    }
+
+    #[test]
+    fn file_encrypted_thumbnail() {
+        let message = file_message(&json!({
+            "thumbnail_file": encrypted_file("mxc://localhost/thumbnail"),
+        }));
+
+        let thumbnail = message.thumbnail_source().expect("thumbnail should be set");
+        assert!(thumbnail.info.is_none());
+        let MediaSource::Common(CommonMediaSource::Encrypted(file)) = thumbnail.source else {
+            panic!("unexpected source: {:?}", thumbnail.source);
+        };
+        assert_eq!(file.url, "mxc://localhost/thumbnail");
+    }
+
+    #[test]
+    fn file_no_thumbnail() {
+        let message = file_message(&json!({ "mimetype": "application/pdf", "size": 1024 }));
+        assert!(message.thumbnail_source().is_none());
+    }
+
+    #[test]
+    fn file_thumbnail_is_not_the_document() {
+        let message = file_message(&json!({ "thumbnail_url": "mxc://localhost/document" }));
+        assert!(message.thumbnail_source().is_none());
+
+        let message = file_message(&json!({
+            "thumbnail_file": encrypted_file("mxc://localhost/document"),
+        }));
+        assert!(message.thumbnail_source().is_none());
     }
 }
