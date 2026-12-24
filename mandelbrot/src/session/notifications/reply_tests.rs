@@ -1,6 +1,7 @@
 //! Tests of the replies from notifications, with a minimal homeserver.
 
 use std::{
+    cell::RefCell,
     env, fs,
     process::{self, Command},
     thread,
@@ -59,7 +60,7 @@ fn resolved_event(event: JsonValue) -> ResolvedPushNotification {
 /// the reply field of the given notification, as the portal emits it.
 fn signal(resolved: &ResolvedPushNotification, id: &str, text: &str) -> glib::Variant {
     let target = resolved.reply_target.as_ref().unwrap();
-    let parameters = portal_parameters("test", resolved, target, None);
+    let parameters = portal_parameters("test", resolved, target, None, true);
     let notification = glib::VariantDict::new(Some(&parameters.child_value(1)));
     let button = notification
         .lookup_value("buttons", None)
@@ -527,10 +528,17 @@ async fn reply_follows_the_limits_of_the_bridge() {
     notifications
         .send_inline_reply(&reply("$plain", "Short"), true)
         .await;
+    // As in the composer, the `/me ` of an emote does not count.
+    notifications
+        .send_inline_reply(&reply("$plain", "/me waves"), true)
+        .await;
+
     let sent = sent.lock().unwrap().clone();
-    assert_eq!(sent.len(), 1);
+    assert_eq!(sent.len(), 2);
     assert_eq!(sent[0].1["body"], "Short");
     assert_eq!(sent[0].1.get("m.relates_to"), None);
+    assert_eq!(sent[1].1["msgtype"], "m.emote");
+    assert_eq!(sent[1].1["body"], "waves");
 }
 
 #[gtk::test]
@@ -1000,11 +1008,11 @@ async fn reply_typed_in_the_notification_is_sent() {
     .await;
 }
 
-/// When the application quits, the reply fields are withdrawn, and the user is
-/// told about the replies that were not sent yet.
+/// When the application quits, the notifications stay without their reply
+/// field, and the user is told about the replies that were not sent yet.
 #[gtk::test]
-async fn quitting_withdraws_the_reply_fields() {
-    if !is_own_process_with_bus("quitting_withdraws_the_reply_fields") {
+async fn quitting_removes_the_reply_fields() {
+    if !is_own_process_with_bus("quitting_removes_the_reply_fields") {
         return;
     }
 
@@ -1015,18 +1023,43 @@ async fn quitting_withdraws_the_reply_fields() {
     wait_until(async || notification_portal::shell_offers_inline_reply()).await;
 
     let [_, notification] = show(&desktop, &session, "$plain").await;
-    desktop.type_reply(&notification.id, &notification.buttons()[0], "On my way");
+    let button = notification.buttons().remove(0);
+    desktop.type_reply(&notification.id, &button, "On my way");
     gate.requested.notified().await;
 
     desktop.take_shown();
     app.emit_by_name::<()>("shutdown", &[]);
 
-    wait_until(async || desktop.was_removed(&notification.id)).await;
+    let shown = RefCell::new(Vec::new());
     wait_until(async || {
-        desktop.take_shown().iter().any(|notification| {
-            notification.id.contains("//unsent//")
-                && notification.string("body").as_deref() == Some("On my way")
-        })
+        shown.borrow_mut().extend(desktop.take_shown());
+        let shown = shown.borrow();
+        shown.iter().any(|other| other.id == notification.id)
+            && shown.iter().any(|other| {
+                other.id.contains("//unsent//")
+                    && other.string("body").as_deref() == Some("On my way")
+            })
     })
     .await;
+    assert!(!desktop.was_removed(&notification.id));
+
+    let shown = shown.into_inner();
+    let replacement = shown
+        .iter()
+        .find(|other| other.id == notification.id)
+        .unwrap();
+    for key in ["title", "body", "category", "priority", "default-action"] {
+        assert_eq!(replacement.string(key), notification.string(key), "{key}");
+    }
+    assert_eq!(replacement.default_target(), notification.default_target());
+
+    let buttons = replacement.buttons();
+    assert_eq!(buttons.len(), 1);
+    assert_eq!(buttons[0].label, button.label);
+    assert_eq!(
+        buttons[0].action,
+        SessionIntent::REPLY_TO_MESSAGE_APP_ACTION_NAME
+    );
+    assert_eq!(buttons[0].purpose, None);
+    assert_eq!(buttons[0].target, button.target);
 }

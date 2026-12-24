@@ -170,7 +170,7 @@ mod imp {
             // Nothing would receive a reply typed after this.
             for info in self.session_list.iter::<SessionInfo>().flatten() {
                 if let Some(session) = info.downcast_ref::<Session>() {
-                    session.notifications().withdraw_inline_replies();
+                    session.notifications().remove_reply_fields();
                 }
             }
 

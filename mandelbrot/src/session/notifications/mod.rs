@@ -92,9 +92,12 @@ mod imp {
         ///
         /// A map of verification key to notification ID.
         pub(super) identity_verifications: RefCell<HashMap<VerificationKey, String>>,
-        /// The IDs of the notifications with a reply field, that were
-        /// presented through the portal.
-        pub(super) inline_reply: RefCell<HashSet<String>>,
+        /// The notifications with a reply field, that were presented through
+        /// the portal.
+        ///
+        /// A map of notification ID to the parameters of the portal's
+        /// `AddNotification` for the same notification without the field.
+        pub(super) inline_reply: RefCell<HashMap<String, glib::Variant>>,
         /// The IDs of the unsent replies that are being sent.
         pub(super) sending_replies: RefCell<HashSet<String>>,
         /// The lock to change the unsent replies in the store.

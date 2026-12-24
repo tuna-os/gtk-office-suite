@@ -146,6 +146,7 @@ impl Shown {
                 };
 
                 Button {
+                    label: string("label").unwrap(),
                     action: string("action").unwrap(),
                     purpose: string("purpose"),
                     target: button.lookup_value("target", None),
@@ -158,6 +159,7 @@ impl Shown {
 /// A button of a notification.
 #[derive(Debug, Clone)]
 pub(super) struct Button {
+    pub(super) label: String,
     pub(super) action: String,
     pub(super) purpose: Option<String>,
     pub(super) target: Option<glib::Variant>,

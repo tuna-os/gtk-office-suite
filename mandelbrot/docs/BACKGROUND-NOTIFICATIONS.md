@@ -81,7 +81,8 @@ got such a reply after all, sending the text in the composer would duplicate it.
 
 The portal emits `ActionInvoked` to every application, so a reply only counts when the notification
 has an ID that starts with the ID of one of our sessions. A reply typed after Mandelbrot has quit
-would be lost, so quitting withdraws the notifications with a reply field.
+would be lost, so quitting replaces each notification with a reply field by one with the same ID and
+a plain Reply button, which opens Mandelbrot at the conversation. The notifications stay.
 
 `fallback_focuses_the_composer` tests the fallback in the real widgets, and
 `application_waits_for_the_reply` the end of the application. Each runs itself again in a process of

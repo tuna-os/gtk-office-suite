@@ -109,21 +109,28 @@ impl ResolvedPushNotification {
 }
 
 /// The parameters of the portal's `AddNotification` for the given notification,
-/// with a reply field.
+/// with a reply field, or with a button that opens the conversation instead.
 pub(super) fn portal_parameters(
     session_id: &str,
     resolved: &ResolvedPushNotification,
     target: &ReplyTarget,
     icon: Option<&gdk::Texture>,
+    with_reply_field: bool,
 ) -> glib::Variant {
-    let reply_target =
-        SessionIntent::ReplyToMessage(target.clone()).to_variant_with_session_id(session_id.into());
+    let reply_intent = SessionIntent::ReplyToMessage(target.clone());
 
     let button = glib::VariantDict::new(None);
     button.insert("label", gettext("Reply"));
-    button.insert("action", INLINE_REPLY_ACTION);
-    button.insert_value("target", &reply_target);
-    button.insert("purpose", notification_portal::REPLY_PURPOSE);
+    button.insert_value(
+        "target",
+        &reply_intent.to_variant_with_session_id(session_id.into()),
+    );
+    if with_reply_field {
+        button.insert("action", INLINE_REPLY_ACTION);
+        button.insert("purpose", notification_portal::REPLY_PURPOSE);
+    } else {
+        button.insert("action", reply_intent.app_action_name());
+    }
 
     let notification = glib::VariantDict::new(None);
     notification.insert("title", &resolved.title);
@@ -235,12 +242,16 @@ impl InlineReply {
         let features = room.bridge_features();
         let features = features.as_ref();
 
-        if let TextLength::Over { .. } = features.text_length(self.text.chars().count()) {
+        let content = message_content(&self.text, markdown_enabled);
+
+        // As the composer does, so without the `/me ` of an emote.
+        if let TextLength::Over { .. } =
+            features.text_length(content.msgtype.body().chars().count())
+        {
             warn!("Could not send inline reply: too long for the bridged network");
             return Err(());
         }
 
-        let content = message_content(&self.text, markdown_enabled);
         let matrix_room = room.matrix_room().clone();
 
         let content: RoomMessageEventContent =
@@ -308,17 +319,20 @@ impl Notifications {
             return;
         };
 
-        self.imp()
-            .inline_reply
-            .borrow_mut()
-            .insert(resolved.id.clone());
+        // What replaces the notification if the application quits.
+        self.imp().inline_reply.borrow_mut().insert(
+            resolved.id.clone(),
+            portal_parameters(session_id, &resolved, target, icon, false),
+        );
 
         let call = connection.call_future(
             Some(notification_portal::BUS_NAME),
             notification_portal::OBJECT_PATH,
             notification_portal::INTERFACE,
             "AddNotification",
-            Some(&portal_parameters(session_id, &resolved, target, icon)),
+            Some(&portal_parameters(
+                session_id, &resolved, target, icon, true,
+            )),
             None,
             gio::DBusCallFlags::NONE,
             -1,
@@ -332,7 +346,13 @@ impl Notifications {
                 debug!("Could not send notification with a reply field: {error}");
 
                 // Unless it was withdrawn in the meantime.
-                if obj.imp().inline_reply.borrow_mut().remove(&resolved.id) {
+                if obj
+                    .imp()
+                    .inline_reply
+                    .borrow_mut()
+                    .remove(&resolved.id)
+                    .is_some()
+                {
                     resolved.send(&session_id, icon.as_ref());
                 }
             }
@@ -345,32 +365,49 @@ impl Notifications {
             return;
         };
 
-        if self.imp().inline_reply.borrow_mut().remove(id) {
+        if self.imp().inline_reply.borrow_mut().remove(id).is_some() {
             withdraw_from_portal(&app, id);
         } else {
             app.withdraw_notification(id);
         }
     }
 
-    /// Withdraw the notifications with a reply field, when the application
-    /// quits: a reply that is typed after that would be lost.
-    pub(crate) fn withdraw_inline_replies(&self) {
-        let ids = self.imp().inline_reply.take();
-        let Some(app) = gio::Application::default() else {
+    /// Replace the notifications with a reply field by ones without it, when
+    /// the application quits: a reply that is typed after that would be lost.
+    ///
+    /// Their button opens the conversation instead.
+    pub(crate) fn remove_reply_fields(&self) {
+        let notifications = self.imp().inline_reply.take();
+        let Some(connection) = gio::Application::default().and_then(|app| app.dbus_connection())
+        else {
             return;
         };
-        if ids.is_empty() {
+        if notifications.is_empty() {
             return;
         }
 
-        for id in ids {
-            withdraw_from_portal(&app, &id);
+        // With the same ID, each one replaces the one with the reply field.
+        for parameters in notifications.values() {
+            connection.call(
+                Some(notification_portal::BUS_NAME),
+                notification_portal::OBJECT_PATH,
+                notification_portal::INTERFACE,
+                "AddNotification",
+                Some(parameters),
+                None,
+                gio::DBusCallFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+                |result| {
+                    if let Err(error) = result {
+                        debug!("Could not replace notification: {error}");
+                    }
+                },
+            );
         }
 
-        if let Some(connection) = app.dbus_connection()
-            && let Err(error) = connection.flush_sync(gio::Cancellable::NONE)
-        {
-            debug!("Could not withdraw notifications: {error}");
+        if let Err(error) = connection.flush_sync(gio::Cancellable::NONE) {
+            debug!("Could not replace notifications: {error}");
         }
     }
 
