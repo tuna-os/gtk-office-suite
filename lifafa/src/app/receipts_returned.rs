@@ -5,6 +5,7 @@
 use relm4::prelude::*;
 
 use crate::config::{self, ReturnedReceipts};
+use crate::desktop::notification_policy::{NotificationKind, NotificationPolicy};
 use crate::i18n::{i18n, i18n_f};
 use crate::mail::receipt::ReadReport;
 use crate::models::{FolderKind, Message, ReceiptMarks, SenderCheck};
@@ -158,6 +159,7 @@ impl AppModel {
     fn announce_receipt(&self, r: &ReadReport, key: Option<BodyKey>) {
         if !self.notifications_enabled
             || !self.notify_receipts
+            || !NotificationPolicy::current().allows(NotificationKind::Receipt)
             || (r.at > 0 && crate::datefmt::now() - r.at > RECEIPT_NEWS_SECS)
         {
             return;
