@@ -77,6 +77,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 webp = { version = "0.3", default-features = false }
 zeroize = "1"
+# The thumbnail embedded in a document to send. The reads are bounded by
+# `suite_common::zip_guard`, which has the same dependency.
+zip = { version = "9", default-features = false }
 
 # gtk-rs project and dependents. These usually need to be updated together.
 # libadwaita 0.9.2 put a `#[cfg(feature = "gtk_v4_10")]` gate on the widget

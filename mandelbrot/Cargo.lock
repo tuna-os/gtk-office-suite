@@ -1390,6 +1390,7 @@ dependencies = [
  "webkit6",
  "webp",
  "zeroize",
+ "zip",
 ]
 
 [[package]]

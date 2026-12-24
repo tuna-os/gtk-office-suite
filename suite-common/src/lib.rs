@@ -37,7 +37,7 @@ pub mod recent_files;
 pub mod new_document;
 pub mod print_file;
 pub use recent_files::{clear_recent_files, get_recent_files, push_recent_file};
-pub use suite_common_core::{actions, palette, perf_budget, format, undo, events, string_pool, units, props, style, search, print, atomic_save, autosave, interop, carry, recent, templates, session, report};
+pub use suite_common_core::{actions, palette, perf_budget, format, undo, events, string_pool, units, props, style, search, print, atomic_save, autosave, interop, carry, recent, templates, session, report, zip_guard};
 
 pub use file_dialogs::FileDialogHelper;
 pub use toast_manager::ToastManager;

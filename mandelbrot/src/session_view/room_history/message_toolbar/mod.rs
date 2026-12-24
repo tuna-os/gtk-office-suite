@@ -1596,15 +1596,44 @@ mod imp {
                 }
             };
 
+            // Show the dialog as loading.
             let dialog = AttachmentDialog::new(&file_info.filename);
-            dialog.set_file(file.clone());
+            let response_fut = dialog.response_future(&*obj);
+            pin_mut!(response_fut);
 
-            if dialog.response_future(&*obj).await != gtk::ResponseType::Ok {
+            // Listen whether the user cancels before the document preview is ready.
+            let (document_preview, response_fut) = {
+                let document_preview_fut =
+                    attachment_info::load_document_preview(&file, &file_info, &*obj);
+                pin_mut!(document_preview_fut);
+
+                match future::select(document_preview_fut, response_fut).await {
+                    future::Either::Left(result) => result,
+                    future::Either::Right(_) => {
+                        // The only possible response at this stage should be cancel.
+                        return;
+                    }
+                }
+            };
+
+            if let Some(preview) = &document_preview {
+                dialog.set_document_preview(&preview.texture);
+            } else {
+                dialog.set_file(file.clone());
+            }
+
+            if response_fut.await != gtk::ResponseType::Ok {
                 return;
             }
 
             let (info, thumbnail) =
                 attachment_info::load_attachment_info(&file, &file_info, &*obj).await;
+            // Send the thumbnail that was shown to the user, unless they turned it off.
+            let thumbnail = thumbnail.or_else(|| {
+                document_preview
+                    .filter(|_| dialog.includes_document_preview())
+                    .map(|preview| preview.thumbnail)
+            });
 
             self.send_attachment(path.into(), file_info.mime, info, thumbnail)
                 .await;

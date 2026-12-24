@@ -50,6 +50,12 @@ The same page has **Media Previews** (whether media is previewed in all rooms, o
 or none) and **Show Avatars for Invites**. Media Previews also covers the preview that a sender can
 attach to a file. Mandelbrot never downloads or renders the file itself to make a preview.
 
+When you send an office document that contains a preview image of its own, Mandelbrot attaches that
+image for the people in the room. The dialog shows the image before you send the document, and you can
+turn off **Include Preview** to leave it out. The image can be older than the document. In an
+encrypted room it is encrypted like the document. The document that you send still contains its own
+preview image, also when the switch is off.
+
 ## Local storage
 
 For each session, Mandelbrot creates a random passphrase and stores it, together with the session's

@@ -11,6 +11,7 @@ use crate::utils::OneshotNotifier;
 
 pub(crate) mod audio;
 pub(crate) mod audio_recorder;
+pub(crate) mod document;
 pub(crate) mod image;
 pub(crate) mod video;
 
