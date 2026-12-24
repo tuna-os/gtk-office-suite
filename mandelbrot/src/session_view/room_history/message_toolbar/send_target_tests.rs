@@ -220,13 +220,19 @@ impl Fixture {
         let session = Session::with_client_for_tests(client);
         session.room_list().handle_room_updates(rooms);
 
-        let mut timelines = Vec::new();
-        for id in [FIRST_ROOM, SECOND_ROOM, READ_ONLY_ROOM] {
+        // Timelines are preloaded one at a time, so don't wait for the rooms of
+        // other tests. A room asks for its preload as soon as it is loaded, so
+        // all of them must be told before we wait for any.
+        let rooms = [FIRST_ROOM, SECOND_ROOM, READ_ONLY_ROOM].map(|id| {
             let room = session.room_list().get(id.try_into().unwrap()).unwrap();
+            room.live_timeline()
+                .connect_preload_notify(|timeline| timeline.set_preload(false));
+            (id, room)
+        });
+
+        let mut timelines = Vec::new();
+        for (id, room) in rooms {
             let timeline = room.live_timeline();
-            // Timelines are preloaded one at a time, so don't wait for the rooms
-            // of other tests.
-            timeline.connect_preload_notify(|timeline| timeline.set_preload(false));
             wait_until("the timeline is loaded", || {
                 timeline.state() == LoadingState::Ready
             })
