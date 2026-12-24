@@ -357,8 +357,9 @@ pub(crate) fn meeting_link(c: &Comp) -> Option<String> {
     ];
     let links = |text: &str| -> Vec<String> {
         text.split(|ch: char| ch.is_whitespace() || ch == '<' || ch == '>' || ch == '"')
+            .map(|w| w.trim_end_matches(['.', ',', ')', ';']))
             .filter(|w| w.starts_with("https://") || mandelbrot::is_room_link(w))
-            .map(|w| w.trim_end_matches(['.', ',', ')', ';']).to_string())
+            .map(str::to_string)
             .collect()
     };
     let is_meeting = |l: &str| HOSTS.iter().any(|h| l.contains(h)) || mandelbrot::is_room_link(l);
@@ -414,12 +415,19 @@ mod tests {
             "matrix:roomid/abc:example.org?via=example.org",
             "https://matrix.to/#/!abc:example.org?via=example.org",
             "https://matrix.to/#/#suite:example.org",
+            "https://matrix.to/#/!abc:example.org/",
+            "matrix:r/suite:example.org/",
+            "https://matrix.to/#/#suite:example.org?web-instance[element.io]=app.element.io",
         ] {
             for field in ["URL", "CONFERENCE", "LOCATION", "DESCRIPTION"] {
                 assert_eq!(link(field, room).as_deref(), Some(room), "{field}");
             }
             assert_eq!(
                 link("DESCRIPTION", &format!("Call: <{room}>.")).as_deref(),
+                Some(room)
+            );
+            assert_eq!(
+                link("DESCRIPTION", &format!("(on Matrix: {room}).")).as_deref(),
                 Some(room)
             );
         }

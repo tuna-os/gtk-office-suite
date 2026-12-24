@@ -10,7 +10,8 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 - **Added: join a Matrix call from the calendar** (#3283). An event with a
   link to a Matrix room (`matrix:` or matrix.to) has **Join Meeting**. It
   opens the room's call screen in Mandelbrot, where you choose the camera
-  and microphone before joining. Without Mandelbrot the link opens as any
+  and microphone before joining. If you are only invited to the room, it
+  opens the invitation instead. Without Mandelbrot the link opens as any
   other.
 
 - **Added: dictate a quick reply** (#3040). With **Dictate quick replies**
