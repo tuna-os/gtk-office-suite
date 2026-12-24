@@ -50,7 +50,8 @@ Building the trace found one path writing around the boundary: **the Decks close
 | decks | Print: the deck's PDF export, handed to the print dialog | `decks/src/export_ui.rs` | `export_pdf` | 2 | export | `tests/gui/test_smoke.py::DecksPrintSmoke` |
 | decks | Export Handouts | `decks/src/export_ui.rs` | `export_pdf` | 3 | export | `tests/gui/test_smoke.py::DecksExportSmoke` |
 | decks | Export Slide as PNG | `decks/src/export_ui.rs` | `export_png` | 1 | export | `tests/gui/test_smoke.py::DecksExportSmoke` |
-| decks | Send by Email: the deck, as a temporary attachment | `decks/src/export_ui.rs` | `write_deck` | 1 | export | `tests/gui/test_smoke.py::DecksSendByEmailSmoke` |
+| decks | Share to Chat: a copy of the deck, handed to Mandelbrot | `decks/src/export_ui.rs` | `write_deck` | 1 | export | `tests/gui/test_smoke.py::DecksShareToChatSmoke` |
+| decks | Send by Email: the deck, as a temporary attachment | `decks/src/export_ui.rs` | `write_deck` | 2 | export | `tests/gui/test_smoke.py::DecksSendByEmailSmoke` |
 | decks | Send as PDF by Email: the deck's PDF export, as a temporary attachment | `decks/src/export_ui.rs` | `export_pdf` | 4 | export | `tests/gui/test_smoke.py::DecksSendAsPdfByEmailSmoke` |
 | letters | Send by Email: the tab as a temporary .docx attachment | `letters/src/mail_ui.rs` | `save_buffer_to_file` | 1 | export | `tests/gui/test_smoke.py::LettersSendByEmailSmoke` |
 | letters | Send as PDF by Email: the tab's PDF export, as a temporary attachment | `letters/src/mail_ui.rs` | `engine::export_pdf` | 1 | export | `tests/gui/test_smoke.py::LettersSendAsPdfByEmailSmoke` |
