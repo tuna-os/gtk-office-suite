@@ -1,12 +1,15 @@
 //! What a bridge adds to a message, below its content
 //! (`mandelbrot_bridges::message`): view-once and unresolved media cards, a
-//! voice message transcript and bundled link previews.
+//! voice message transcript and link previews.
 //!
-//! Nothing here is fetched from the web: link previews come with the message,
-//! and transcripts are only shown when the bridge sends them. Asking for a
-//! transcript is a Beeper Plus feature, so Mandelbrot never does.
+//! Nothing here is fetched from the web by the app. Link previews come with the
+//! message or, in rooms that are not encrypted, from the homeserver
+//! (`Event::url_previews`). Transcripts are only shown when the bridge sends
+//! them. Asking for a transcript is a Beeper Plus feature, so Mandelbrot never
+//! does.
 
 use adw::{prelude::*, subclass::prelude::*};
+use futures_util::future::select_all;
 use gettextrs::gettext;
 use gtk::{gdk, glib, glib::clone};
 use mandelbrot_bridges::{
@@ -26,7 +29,7 @@ use tracing::error;
 use crate::{
     gettext_f, ngettext_f,
     prelude::*,
-    session::{BridgeMediaRequest, Event, Room},
+    session::{BridgeMediaRequest, Event, Room, SessionSettings, UrlPreviewRequest},
     session_view::room_details::disappearing_label,
     spawn, toast,
     utils::{
@@ -85,6 +88,12 @@ mod imp {
         link_previews: TemplateChild<gtk::Box>,
         /// The event that is presented.
         event: BoundObjectWeakRef<Event>,
+        /// The room of the event, to know when link previews are allowed.
+        room: BoundObjectWeakRef<Room>,
+        /// The settings of the session, to know when link previews are allowed.
+        settings: BoundObjectWeakRef<SessionSettings>,
+        /// The task that waits for link previews from the homeserver.
+        url_previews_handle: RefCell<Option<glib::JoinHandle<()>>>,
         /// The ID of the event that is presented.
         event_id: RefCell<Option<OwnedEventId>>,
         /// The unresolved media of the event, to send back to the bridge.
@@ -113,7 +122,14 @@ mod imp {
         }
     }
 
-    impl ObjectImpl for MessageBridgeExtras {}
+    impl ObjectImpl for MessageBridgeExtras {
+        fn dispose(&self) {
+            if let Some(handle) = self.url_previews_handle.take() {
+                handle.abort();
+            }
+        }
+    }
+
     impl WidgetImpl for MessageBridgeExtras {}
     impl BinImpl for MessageBridgeExtras {}
 
@@ -125,6 +141,7 @@ mod imp {
             let event_id = event.event_id();
             self.event_id.replace(event_id.clone());
             let room = event.room();
+            self.watch_url_previews_allowed(&room);
 
             // Local echoes have nothing from a bridge.
             let extras = if event_id.is_some() {
@@ -146,7 +163,13 @@ mod imp {
                     .and_then(|id| room.transcript(id))
                     .as_deref(),
             );
-            self.update_link_previews(&room, extras.link_previews);
+            let link_previews = if extras.has_bundled_link_previews {
+                self.wait_for_url_previews(vec![]);
+                extras.link_previews
+            } else {
+                self.homeserver_link_previews(event, &room)
+            };
+            self.update_link_previews(&room, link_previews);
 
             // `get_visible`, not `is_visible`: this widget itself may be
             // hidden, and `is_visible` is false for children of hidden widgets.
@@ -302,7 +325,95 @@ mod imp {
             self.disappearing.set_tooltip_text(Some(&tooltip));
         }
 
-        /// Show the link previews the bridge bundled with the message.
+        /// Present the event again when link previews become allowed or
+        /// forbidden.
+        fn watch_url_previews_allowed(&self, room: &Room) {
+            if self.room.obj().as_ref() == Some(room) {
+                return;
+            }
+
+            let handler = room.connect_is_unencrypted_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.refresh();
+                }
+            ));
+            self.room.set(room, vec![handler]);
+
+            self.settings.disconnect_signals();
+            if let Some(session) = room.session() {
+                let settings = session.settings();
+                let handler = settings.connect_url_previews_enabled_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.refresh();
+                    }
+                ));
+                self.settings.set(&settings, vec![handler]);
+            }
+        }
+
+        /// Present the current event again.
+        fn refresh(&self) {
+            if let Some(event) = self.event.obj() {
+                self.update_for_event(&event);
+            }
+        }
+
+        /// The link previews that the homeserver made for the event.
+        ///
+        /// Those that are not loaded yet are added when they are.
+        fn homeserver_link_previews(&self, event: &Event, room: &Room) -> Vec<LinkPreview> {
+            let (ready, pending): (Vec<_>, Vec<_>) = event
+                .url_previews()
+                .into_iter()
+                .partition(|request| request.peek().is_some());
+            self.wait_for_url_previews(pending);
+
+            let show_images = room.session().is_some_and(|session| {
+                session
+                    .global_account_data()
+                    .should_room_show_media_previews(room)
+            });
+            ready
+                .iter()
+                .filter_map(|request| request.peek().cloned().flatten())
+                .map(|mut preview| {
+                    if !show_images {
+                        preview.image_url = None;
+                    }
+                    preview
+                })
+                .filter(LinkPreview::has_content)
+                .collect()
+        }
+
+        /// Present the event again when one of the given requests is done,
+        /// instead of waiting for the previous ones.
+        fn wait_for_url_previews(&self, requests: Vec<UrlPreviewRequest>) {
+            if let Some(handle) = self.url_previews_handle.take() {
+                handle.abort();
+            }
+            if requests.is_empty() {
+                return;
+            }
+
+            let handle = spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    select_all(requests).await;
+                    // This task is done, it must not be aborted.
+                    imp.url_previews_handle.take();
+                    imp.refresh();
+                }
+            ));
+            self.url_previews_handle.replace(Some(handle));
+        }
+
+        /// Show the given link previews.
         fn update_link_previews(&self, room: &Room, mut previews: Vec<LinkPreview>) {
             previews.truncate(MAX_LINK_PREVIEWS);
             let keys: Vec<String> = previews
@@ -403,8 +514,7 @@ impl Default for MessageBridgeExtras {
     }
 }
 
-/// A card for a link preview the bridge bundled. Opens the link when it is a
-/// web link.
+/// A card for a link preview. Opens the link when it is a web link.
 fn link_preview_card(
     preview: &LinkPreview,
     room: &Room,
