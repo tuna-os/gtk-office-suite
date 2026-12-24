@@ -10,7 +10,7 @@ use crate::{
     GETTEXT_PACKAGE, Window, config,
     intent::SessionIntent,
     prelude::*,
-    session::{Session, SessionState},
+    session::{InlineReply, Session, SessionState},
     session_list::{FailedSession, SessionInfo, SessionList},
     spawn,
     system_settings::SystemSettings,
@@ -48,6 +48,8 @@ mod imp {
         /// Keeps the application alive with no window open when background
         /// running is enabled (INTEGRATION-PLAN B5).
         pub(super) background_hold: RefCell<Option<gio::ApplicationHoldGuard>>,
+        /// The subscription to the replies typed in notifications.
+        inline_replies: RefCell<Option<gio::SignalSubscription>>,
     }
 
     impl Default for Application {
@@ -59,6 +61,7 @@ mod imp {
                 intent_handler: Default::default(),
                 last_network_state: Default::default(),
                 background_hold: Default::default(),
+                inline_replies: Default::default(),
             }
         }
     }
@@ -154,6 +157,19 @@ mod imp {
 
             // Rooms in GNOME Shell's overview search (INTEGRATION-PLAN B1).
             crate::search_provider::export(&self.obj(), crate::APP_ID);
+
+            self.listen_for_inline_replies();
+        }
+
+        fn shutdown(&self) {
+            // Nothing would receive a reply typed after this.
+            for info in self.session_list.iter::<SessionInfo>().flatten() {
+                if let Some(session) = info.downcast_ref::<Session>() {
+                    session.notifications().withdraw_inline_replies();
+                }
+            }
+
+            self.parent_shutdown();
         }
 
         fn open(&self, files: &[gio::File], _hint: &str) {
@@ -318,6 +334,79 @@ mod imp {
 
             self.set_up_matrix_account_action();
             self.set_up_push_notification_action();
+            self.set_up_reply_action();
+        }
+
+        /// Register `app.reply-to-message`, the action of the reply button of
+        /// a message notification where the shell has no reply field: it shows
+        /// the conversation with the composer focused.
+        fn set_up_reply_action(&self) {
+            self.obj().add_action_entries([gio::ActionEntry::builder(
+                SessionIntent::REPLY_TO_MESSAGE_ACTION_NAME,
+            )
+            .parameter_type(Some(&SessionIntent::static_variant_type()))
+            .activate(|obj: &super::Application, _, variant| {
+                let Some((session_id, target)) =
+                    variant.and_then(SessionIntent::reply_target_from_variant)
+                else {
+                    error!(
+                        "Activated `{}` action without the proper payload",
+                        SessionIntent::REPLY_TO_MESSAGE_APP_ACTION_NAME
+                    );
+                    return;
+                };
+
+                obj.imp()
+                    .process_session_intent(session_id, SessionIntent::ReplyToMessage(target));
+            })
+            .build()]);
+        }
+
+        /// Listen for the replies typed in the shell's notifications.
+        fn listen_for_inline_replies(&self) {
+            // Ask the shell now, so that the first notification already knows.
+            suite_common::notification_portal::shell_offers_inline_reply();
+
+            let Some(connection) = self.obj().dbus_connection() else {
+                return;
+            };
+            let subscription = connection.subscribe_to_signal(
+                Some(suite_common::notification_portal::BUS_NAME),
+                Some(suite_common::notification_portal::INTERFACE),
+                Some("ActionInvoked"),
+                Some(suite_common::notification_portal::OBJECT_PATH),
+                None,
+                gio::DBusSignalFlags::NONE,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |signal| {
+                        if let Some(reply) = InlineReply::from_signal(signal.parameters) {
+                            spawn!(async move {
+                                imp.handle_inline_reply(reply).await;
+                            });
+                        }
+                    }
+                ),
+            );
+            self.inline_replies.replace(Some(subscription));
+        }
+
+        /// Send a reply that was typed in a notification.
+        async fn handle_inline_reply(&self, reply: InlineReply) {
+            let Some(session) = self.resolve_ready_session(&reply.session_id).await else {
+                warn!(
+                    session = reply.session_id,
+                    "Could not find ready session for inline reply"
+                );
+                reply.notify_unsent();
+                return;
+            };
+
+            session
+                .notifications()
+                .send_inline_reply(reply, self.settings.boolean("markdown-enabled"))
+                .await;
         }
 
         /// Set up the actions that the other suite apps and the desktop file

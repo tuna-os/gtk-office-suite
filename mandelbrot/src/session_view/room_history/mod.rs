@@ -50,7 +50,9 @@ use super::{
 use crate::{
     Window,
     components::{DragOverlay, confirm_leave_room_dialog},
-    gettext_f, ngettext_f,
+    gettext_f,
+    intent::ReplyTarget,
+    ngettext_f,
     prelude::*,
     session::{
         CallManager, Event, MemberList, Membership, MembershipListKind, ReceiptPosition, Room,
@@ -119,7 +121,7 @@ mod imp {
         #[template_child]
         thread_split_view: TemplateChild<adw::OverlaySplitView>,
         #[template_child]
-        thread_panel: TemplateChild<ThreadPanel>,
+        pub(super) thread_panel: TemplateChild<ThreadPanel>,
         /// The context menu for rows presenting an [`Event`].
         event_context_menu: OnceCell<EventActionsContextMenu>,
         /// The timeline currently displayed.
@@ -1426,7 +1428,7 @@ mod imp {
         ///
         /// If `focus_composer` is `true`, the composer of the thread panel
         /// grabs the focus.
-        fn show_thread(&self, root_event_id: &EventId, focus_composer: bool) {
+        pub(super) fn show_thread(&self, root_event_id: &EventId, focus_composer: bool) {
             let Some(room) = self.room() else {
                 return;
             };
@@ -1466,7 +1468,7 @@ mod imp {
         }
 
         /// Close the thread panel.
-        fn close_thread(&self) {
+        pub(super) fn close_thread(&self) {
             self.thread_split_view.set_show_sidebar(false);
             self.thread_panel.set_timeline(None::<Timeline>);
         }
@@ -1535,6 +1537,39 @@ impl RoomHistory {
     /// composer's preview.
     pub(crate) async fn send_file(&self, file: gio::File) {
         self.imp().message_toolbar.send_file(file).await;
+    }
+
+    /// Focus the composer of the room, or of the thread with the given root.
+    pub(crate) fn focus_composer(&self, thread_root_id: Option<&EventId>) {
+        let imp = self.imp();
+
+        if let Some(thread_root_id) = thread_root_id {
+            imp.show_thread(thread_root_id, true);
+        } else {
+            // On a narrow window, the thread would cover the composer.
+            imp.close_thread();
+            imp.message_toolbar.grab_focus();
+        }
+    }
+
+    /// Keep the text of a reply that could not be sent in the composer of its
+    /// conversation.
+    ///
+    /// Returns `false` if the conversation was not shown yet.
+    pub(crate) fn keep_unsent_reply(
+        &self,
+        session_id: &str,
+        target: &ReplyTarget,
+        text: &str,
+    ) -> bool {
+        let imp = self.imp();
+        let toolbar = if target.thread_root_id.is_some() {
+            imp.thread_panel.message_toolbar()
+        } else {
+            &*imp.message_toolbar
+        };
+
+        toolbar.keep_unsent_reply(session_id, target, text)
     }
 
     /// The context menu for rows presenting an [`Event`].

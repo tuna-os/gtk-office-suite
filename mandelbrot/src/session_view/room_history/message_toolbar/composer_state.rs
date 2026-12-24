@@ -32,7 +32,11 @@ pub(super) const MENTION_START_TAG: &str = "<org.gnome.fractal.mention>";
 pub(super) const MENTION_END_TAG: &str = "</org.gnome.fractal.mention>";
 
 mod imp {
-    use std::{cell::RefCell, marker::PhantomData, sync::LazyLock};
+    use std::{
+        cell::{Cell, RefCell},
+        marker::PhantomData,
+        sync::LazyLock,
+    };
 
     use futures_util::lock::Mutex;
     use glib::subclass::Signal;
@@ -69,6 +73,11 @@ mod imp {
         /// The lock to prevent multiple draft saving operations at the same
         /// time.
         draft_lock: Mutex<()>,
+        /// Whether the persisted draft is being restored.
+        pub(super) is_restoring: Cell<bool>,
+        /// The replies to keep once the persisted draft is restored, because
+        /// restoring it replaces the text.
+        pub(super) unsent_replies: RefCell<Vec<(OwnedEventId, String)>>,
     }
 
     #[glib::object_subclass]
@@ -271,8 +280,57 @@ mod imp {
                 .map(|(w, _)| w.clone())
         }
 
-        /// Restore the state from the persisted draft.
+        /// Restore the state from the persisted draft, once
+        /// [`Self::is_restoring`] is set.
         pub(super) async fn restore_draft(&self, timeline: &Timeline) {
+            self.restore_persisted_draft(timeline).await;
+            self.is_restoring.set(false);
+
+            for (event_id, text) in self.unsent_replies.take() {
+                self.keep_unsent_reply(event_id, &text);
+            }
+        }
+
+        /// Keep the text of a reply that could not be sent, after the text
+        /// that is already here.
+        pub(super) fn keep_unsent_reply(&self, event_id: OwnedEventId, text: &str) {
+            if self.is_restoring.get() {
+                self.unsent_replies
+                    .borrow_mut()
+                    .push((event_id, text.to_owned()));
+                return;
+            }
+
+            let mut end = self.buffer.end_iter();
+            if end.offset() > 0 {
+                // Do not change what the text that is already here is for.
+                self.buffer.insert(&mut end, &format!("\n{text}"));
+                return;
+            }
+            self.buffer.insert(&mut end, text);
+
+            if self.has_relation() {
+                return;
+            }
+            let Some(room) = self.room.upgrade() else {
+                return;
+            };
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    let relation =
+                        RelationInfo::from_draft(&room, ComposerDraftType::Reply { event_id })
+                            .await;
+                    if relation.is_some() && !imp.has_relation() {
+                        imp.set_related_to(relation);
+                    }
+                }
+            ));
+        }
+
+        /// Load the persisted draft and restore the state from it.
+        async fn restore_persisted_draft(&self, timeline: &Timeline) {
             let matrix_room = timeline.room().matrix_room().clone();
             let thread_root_id = self.thread_root_id.borrow().clone();
             let handle = spawn_tokio!(async move {
@@ -473,6 +531,8 @@ impl ComposerState {
 
         if let Some(timeline) = timeline {
             let imp = obj.imp();
+            // Already now, the task only starts later.
+            imp.is_restoring.set(true);
             spawn!(clone!(
                 #[weak]
                 imp,
@@ -508,6 +568,12 @@ impl ComposerState {
     /// Update the buffer for the given edit source.
     pub(crate) fn set_edit_source(&self, event_id: OwnedEventId, message: &Message) {
         self.imp().set_edit_source(event_id, message);
+    }
+
+    /// Keep the text of a reply to the given event that could not be sent,
+    /// after the text that is already here.
+    pub(crate) fn keep_unsent_reply(&self, event_id: OwnedEventId, text: &str) {
+        self.imp().keep_unsent_reply(event_id, text);
     }
 
     /// Add the given widget at the position of the given iter to this state.
@@ -744,5 +810,40 @@ impl MessageEventSource {
                 .is_none_or(|mentions| mentions.room),
             Self::Event(event) => event.can_contain_at_room(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ruma::event_id;
+
+    use super::*;
+
+    fn text(state: &ComposerState) -> glib::GString {
+        let buffer = state.buffer();
+        let (start, end) = buffer.bounds();
+        buffer.text(&start, &end, false)
+    }
+
+    #[gtk::test]
+    fn unsent_replies_are_added_to_the_text() {
+        let state = ComposerState::new(None);
+
+        state.keep_unsent_reply(event_id!("$first").to_owned(), "On my way");
+        assert_eq!(text(&state), "On my way");
+
+        state.keep_unsent_reply(event_id!("$second").to_owned(), "Almost there");
+        assert_eq!(text(&state), "On my way\nAlmost there");
+    }
+
+    /// Restoring the draft replaces the text, so the reply has to wait.
+    #[gtk::test]
+    fn unsent_reply_waits_for_the_draft() {
+        let state = ComposerState::new(None);
+        state.imp().is_restoring.set(true);
+
+        state.keep_unsent_reply(event_id!("$first").to_owned(), "On my way");
+        assert_eq!(text(&state), "");
+        assert_eq!(state.imp().unsent_replies.borrow().len(), 1);
     }
 }

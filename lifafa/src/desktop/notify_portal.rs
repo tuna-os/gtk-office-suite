@@ -3,20 +3,19 @@
 //! `purpose` `im.reply-with-text` gets a reply field in the shell, and the
 //! text comes back with `ActionInvoked`.
 //!
-//! The pure parts (what the shell offers, where the text is in the signal)
-//! are plain functions, tested below. Posting and the listener are D-Bus
-//! wiring and are not.
+//! What the shell offers is asked in `suite_common::notification_portal`,
+//! shared with Mandelbrot (#3264). Where the text is in the signal is in plain
+//! functions, tested below. Posting and the listener are D-Bus wiring and are
+//! not.
 
 use std::collections::HashMap;
 
+use suite_common::notification_portal::{
+    BUS_NAME as DEST, INTERFACE as IFACE, OBJECT_PATH as PATH,
+};
+pub(crate) use suite_common::notification_portal::{shell_offers_inline_reply, REPLY_PURPOSE};
 use zbus::{OwnedVariant as OwnedValue, Variant as Value};
 
-const DEST: &str = "org.freedesktop.portal.Desktop";
-const PATH: &str = "/org/freedesktop/portal/desktop";
-const IFACE: &str = "org.freedesktop.portal.Notification";
-
-/// The button purpose that asks the shell for a reply field.
-pub(crate) const REPLY_PURPOSE: &str = "im.reply-with-text";
 /// The action the inline-reply button names. It has no `app.` prefix, so it
 /// is not an exported action: the portal does not activate it on the app but
 /// emits `ActionInvoked` for it (see [`reply_text_from_params`]).
@@ -28,28 +27,6 @@ fn peel<'a, 'b>(mut v: &'a Value<'b>) -> &'a Value<'b> {
         v = inner;
     }
     v
-}
-
-/// The `button-purpose` (`as`) of the portal's `SupportedOptions`
-/// (org.freedesktop.portal.Notification.xml, flatpak/xdg-desktop-portal):
-/// the purposes a button may name. Missing or malformed gives none.
-pub(crate) fn reply_purposes(opts: &HashMap<String, OwnedValue>) -> Vec<String> {
-    let Some(Value::Array(items)) = opts.get("button-purpose").map(|v| peel(v)) else {
-        return Vec::new();
-    };
-    items
-        .iter()
-        .filter_map(|i| match peel(i) {
-            Value::Str(s) => Some(s.to_string()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Whether the shell draws a reply field: interface version 2 or later, and
-/// it lists the reply purpose.
-pub(crate) fn inline_reply_offered(version: u32, purposes: &[String]) -> bool {
-    version >= 2 && purposes.iter().any(|p| p == REPLY_PURPOSE)
 }
 
 /// The payload contract of `ActionInvoked`, from the portal's
@@ -105,39 +82,6 @@ pub(crate) fn target_from_params(params: &[OwnedValue]) -> Option<(u32, u32, u32
     params
         .iter()
         .find_map(|p| <(u32, u32, u32)>::try_from(peel(p).try_clone().ok()?).ok())
-}
-
-/// Whether the session's shell offers an inline reply field. Never blocks:
-/// the first call starts the D-Bus probe on its own thread and answers false
-/// (the Quick Reply window); later calls give the probe's answer.
-pub(crate) fn shell_offers_inline_reply() -> bool {
-    static OFFERED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if let Some(offered) = OFFERED.get() {
-        return *offered;
-    }
-    if !STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        let _ = std::thread::Builder::new()
-            .name("notify-portal-probe".into())
-            .spawn(|| {
-                let offered = query_offered().unwrap_or_else(|e| {
-                    tracing::debug!("notification portal: no inline reply ({e})");
-                    false
-                });
-                let _ = OFFERED.set(offered);
-            });
-    }
-    false
-}
-
-fn query_offered() -> zbus::Result<bool> {
-    zbus::block_on(async {
-        let conn = zbus::Connection::session().await?;
-        let proxy = zbus::Proxy::new(&conn, DEST, PATH, IFACE).await?;
-        let version: u32 = proxy.get_property("version").await?;
-        let opts: HashMap<String, OwnedValue> = proxy.get_property("SupportedOptions").await?;
-        Ok(inline_reply_offered(version, &reply_purposes(&opts)))
-    })
 }
 
 /// A button of a portal notification.
@@ -375,44 +319,6 @@ mod tests {
 
     fn ov(v: Value) -> OwnedValue {
         OwnedValue::try_from(v).unwrap()
-    }
-
-    fn opts(purposes: &[&str]) -> HashMap<String, OwnedValue> {
-        let mut m = HashMap::new();
-        m.insert(
-            "button-purpose".to_string(),
-            ov(Value::new(purposes.to_vec())),
-        );
-        m
-    }
-
-    #[test]
-    fn purposes_are_read_from_the_supported_options() {
-        assert_eq!(
-            reply_purposes(&opts(&["call-back", REPLY_PURPOSE])),
-            vec!["call-back".to_string(), REPLY_PURPOSE.to_string()]
-        );
-    }
-
-    #[test]
-    fn missing_or_malformed_purposes_are_none() {
-        assert!(reply_purposes(&HashMap::new()).is_empty());
-        let mut m = HashMap::new();
-        m.insert(
-            "button-purpose".to_string(),
-            ov(Value::from("im.reply-with-text")),
-        );
-        assert!(reply_purposes(&m).is_empty());
-    }
-
-    #[test]
-    fn inline_reply_needs_version_2_and_the_purpose() {
-        let with = vec![REPLY_PURPOSE.to_string()];
-        assert!(inline_reply_offered(2, &with));
-        assert!(inline_reply_offered(3, &with));
-        assert!(!inline_reply_offered(1, &with));
-        assert!(!inline_reply_offered(2, &["call-back".to_string()]));
-        assert!(!inline_reply_offered(2, &[]));
     }
 
     #[test]

@@ -30,7 +30,7 @@ use self::{
 use crate::{
     Window,
     components::{RoomPreviewDialog, UserProfileDialog},
-    intent::SessionIntent,
+    intent::{ReplyTarget, SessionIntent},
     prelude::*,
     session::{
         IdentityVerification, Room, RoomCategory, RoomList, Session, SidebarItemList,
@@ -76,7 +76,7 @@ mod imp {
         #[template_child]
         sidebar: TemplateChild<Sidebar>,
         #[template_child]
-        content: TemplateChild<Content>,
+        pub(super) content: TemplateChild<Content>,
         #[template_child]
         media_viewer: TemplateChild<MediaViewer>,
         /// The current session.
@@ -658,6 +658,14 @@ mod imp {
                 SessionIntent::ShowRoomCall(room_uri) => {
                     self.show_room_call(&room_uri);
                 }
+                SessionIntent::ReplyToMessage(target) => {
+                    if self.select_room_if_exists((*target.room_id).into()) {
+                        self.content
+                            .focus_composer(target.thread_root_id.as_deref());
+                    } else {
+                        warn!("Could not find room {} to reply in", target.room_id);
+                    }
+                }
                 SessionIntent::CreateRoom => {
                     self.create_room();
                 }
@@ -761,6 +769,21 @@ impl SessionView {
     /// Show the given `MatrixIdUri`.
     pub(crate) fn show_matrix_uri(&self, uri: MatrixIdUri) {
         self.imp().show_matrix_uri(uri);
+    }
+
+    /// Keep the text of a reply that could not be sent in the composer of its
+    /// conversation.
+    ///
+    /// Returns `false` if this view has not shown the conversation yet.
+    pub(crate) fn keep_unsent_reply(
+        &self,
+        session_id: &str,
+        target: &ReplyTarget,
+        text: &str,
+    ) -> bool {
+        self.imp()
+            .content
+            .keep_unsent_reply(session_id, target, text)
     }
 
     /// Process the given intent.

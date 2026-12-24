@@ -24,15 +24,21 @@ mod notification_policy;
 mod notifications_settings;
 #[cfg(test)]
 mod policy_tests;
+mod reply;
+#[cfg(test)]
+mod reply_tests;
 
 use self::notification_policy::{NotificationKind, NotificationPolicySetting, replied_to_event_id};
-pub(crate) use self::notifications_settings::{
-    NotificationsGlobalSetting, NotificationsRoomSetting, NotificationsSettings,
+pub(crate) use self::{
+    notifications_settings::{
+        NotificationsGlobalSetting, NotificationsRoomSetting, NotificationsSettings,
+    },
+    reply::InlineReply,
 };
 use super::{IdentityVerification, Room, Session, VerificationKey};
 use crate::{
     Application, Window, gettext_f,
-    intent::SessionIntent,
+    intent::{ReplyTarget, SessionIntent},
     prelude::*,
     spawn, spawn_tokio,
     utils::{
@@ -73,6 +79,9 @@ mod imp {
         ///
         /// A map of verification key to notification ID.
         pub(super) identity_verifications: RefCell<HashMap<VerificationKey, String>>,
+        /// The IDs of the notifications with a reply field, that were
+        /// presented through the portal.
+        pub(super) inline_reply: RefCell<HashSet<String>>,
         /// The notifications settings for this session.
         #[property(get)]
         settings: NotificationsSettings,
@@ -154,11 +163,11 @@ impl Notifications {
         session_id: &str,
         intent: &SessionIntent,
         icon: Option<&gdk::Texture>,
-        accept_call_intent: Option<&SessionIntent>,
+        buttons: NotificationButtons<'_>,
     ) {
         let notification = gio::Notification::new(title);
 
-        if let Some(accept_call_intent) = accept_call_intent {
+        if let NotificationButtons::Call(accept_call_intent) = buttons {
             // An incoming call. Not all notification servers know the
             // category or the extra actions, this degrades gracefully to a
             // regular notification.
@@ -182,18 +191,16 @@ impl Notifications {
             notification.set_priority(gio::NotificationPriority::High);
         }
 
-        // Truncate the body if necessary.
-        let body = if let Some((end, _)) = body.char_indices().nth(MAX_BODY_CHARS) {
-            let mut body = body[..end].trim_end().to_owned();
-            if !body.ends_with('…') {
-                body.push('…');
-            }
-            Cow::Owned(body)
-        } else {
-            Cow::Borrowed(body)
-        };
+        if let NotificationButtons::Reply(target) = buttons {
+            let reply_intent = SessionIntent::ReplyToMessage(target.clone());
+            notification.add_button_with_target_value(
+                &gettext("Reply"),
+                reply_intent.app_action_name(),
+                Some(&reply_intent.to_variant_with_session_id(session_id.to_owned())),
+            );
+        }
 
-        notification.set_body(Some(&body));
+        notification.set_body(Some(&truncate_body(body)));
 
         let action = intent.app_action_name();
         let target_value = intent.to_variant_with_session_id(session_id.to_owned());
@@ -295,22 +302,20 @@ impl Notifications {
         resolved: ResolvedPushNotification,
         icon: Option<&gdk::Texture>,
     ) {
-        Self::send_notification(
-            &resolved.id,
-            &resolved.title,
-            &resolved.body,
-            session_id,
-            &resolved.intent,
-            icon,
-            resolved.accept_call_intent.as_ref(),
-        );
-
         self.imp()
             .push
             .borrow_mut()
-            .entry(resolved.room_id)
+            .entry(resolved.room_id.clone())
             .or_default()
-            .insert(resolved.id);
+            .insert(resolved.id.clone());
+
+        if resolved.reply_target.is_some()
+            && suite_common::notification_portal::shell_offers_inline_reply()
+        {
+            self.present_with_reply_field(session_id, resolved, icon);
+        } else {
+            resolved.send(session_id, icon);
+        }
     }
 
     /// Ask the system to show the given push notification, if applicable.
@@ -399,7 +404,7 @@ impl Notifications {
             },
         );
 
-        let Some(resolved) = resolve_push_notification(PushNotificationInput {
+        let Some(mut resolved) = resolve_push_notification(PushNotificationInput {
             session_id,
             own_user_id: session.user_id(),
             room_id: room.room_id(),
@@ -415,6 +420,8 @@ impl Notifications {
         let inhibit_image =
             resolved.is_invite && !session.global_account_data().invite_avatars_enabled();
         let icon = room.avatar_data().as_notification_icon(inhibit_image).await;
+
+        resolved.check_can_reply(Some(&matrix_room)).await;
 
         // Ask the policy last, it might change while the icon is loading.
         //
@@ -511,7 +518,7 @@ impl Notifications {
             PillSourceExt::display_name,
         );
 
-        let Some(resolved) = resolve_push_notification(PushNotificationInput {
+        let Some(mut resolved) = resolve_push_notification(PushNotificationInput {
             session_id,
             own_user_id: session.user_id(),
             room_id,
@@ -532,6 +539,9 @@ impl Notifications {
             None
         };
 
+        let matrix_room = session.client().get_room(room_id);
+        resolved.check_can_reply(matrix_room.as_ref()).await;
+
         // Ask the policy last, it might change while the icon is loading.
         //
         // Without push actions, this cannot be recognized as a mention, so it is not
@@ -540,12 +550,7 @@ impl Notifications {
             || room.as_ref().is_some_and(Room::is_direct)
             || item.has_mention.unwrap_or(false);
         if !self
-            .is_allowed_by_policy(
-                &resolved,
-                &event,
-                is_addressed,
-                session.client().get_room(room_id),
-            )
+            .is_allowed_by_policy(&resolved, &event, is_addressed, matrix_room)
             .await
         {
             return;
@@ -597,7 +602,7 @@ impl Notifications {
             session_id,
             &SessionIntent::ShowIdentityVerification(verification.key()),
             icon.as_ref(),
-            None,
+            NotificationButtons::None,
         );
 
         self.imp()
@@ -659,7 +664,7 @@ impl Notifications {
             session_id,
             &SessionIntent::ShowIdentityVerification(verification.key()),
             None,
-            None,
+            NotificationButtons::None,
         );
 
         self.imp()
@@ -675,10 +680,8 @@ impl Notifications {
     /// are known, older ones might still be present.
     pub(crate) fn withdraw_all_for_room(&self, room_id: &RoomId) {
         if let Some(notifications) = self.imp().push.borrow_mut().remove(room_id) {
-            let app = Application::default();
-
             for id in notifications {
-                app.withdraw_notification(&id);
+                self.withdraw_push(&id);
             }
         }
     }
@@ -700,7 +703,7 @@ impl Notifications {
         let app = Application::default();
 
         for id in self.imp().push.take().values().flatten() {
-            app.withdraw_notification(id);
+            self.withdraw_push(id);
         }
         for id in self.imp().identity_verifications.take().values() {
             app.withdraw_notification(id);
@@ -740,6 +743,58 @@ pub(crate) struct ResolvedPushNotification {
     pub(crate) is_invite: bool,
     pub(crate) intent: SessionIntent,
     pub(crate) accept_call_intent: Option<SessionIntent>,
+    /// What a reply from the notification is for, if it is about a message.
+    pub(crate) reply_target: Option<ReplyTarget>,
+}
+
+impl ResolvedPushNotification {
+    /// The buttons of the notification.
+    fn buttons(&self) -> NotificationButtons<'_> {
+        if let Some(accept_call_intent) = &self.accept_call_intent {
+            NotificationButtons::Call(accept_call_intent)
+        } else if let Some(target) = &self.reply_target {
+            NotificationButtons::Reply(target)
+        } else {
+            NotificationButtons::None
+        }
+    }
+
+    /// Send this as a `gio::Notification`.
+    fn send(&self, session_id: &str, icon: Option<&gdk::Texture>) {
+        Notifications::send_notification(
+            &self.id,
+            &self.title,
+            &self.body,
+            session_id,
+            &self.intent,
+            icon,
+            self.buttons(),
+        );
+    }
+}
+
+/// The buttons of a notification.
+#[derive(Debug, Clone, Copy)]
+enum NotificationButtons<'a> {
+    /// No button.
+    None,
+    /// The buttons to answer a call, with the intent to accept it.
+    Call(&'a SessionIntent),
+    /// The button to reply to a message.
+    Reply(&'a ReplyTarget),
+}
+
+/// Truncate the body of a notification if necessary.
+fn truncate_body(body: &str) -> Cow<'_, str> {
+    if let Some((end, _)) = body.char_indices().nth(MAX_BODY_CHARS) {
+        let mut body = body[..end].trim_end().to_owned();
+        if !body.ends_with('…') {
+            body.push('…');
+        }
+        Cow::Owned(body)
+    } else {
+        Cow::Borrowed(body)
+    }
 }
 
 /// Resolve a Matrix notification event into plain notification fields.
@@ -806,6 +861,10 @@ pub(crate) fn resolve_push_notification(
         }))
     });
 
+    let reply_target = (!is_invite && !is_call)
+        .then(|| ReplyTarget::for_event(input.event, room_id.clone()))
+        .flatten();
+
     Some(ResolvedPushNotification {
         id,
         room_id,
@@ -814,6 +873,7 @@ pub(crate) fn resolve_push_notification(
         is_invite,
         intent: SessionIntent::ShowMatrixId(matrix_uri),
         accept_call_intent,
+        reply_target,
     })
 }
 

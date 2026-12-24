@@ -606,6 +606,11 @@ impl ThreadPanel {
     pub fn new() -> Self {
         glib::Object::new()
     }
+
+    /// The message toolbar of the thread.
+    pub(super) fn message_toolbar(&self) -> &MessageToolbar {
+        &self.imp().message_toolbar
+    }
 }
 
 impl Default for ThreadPanel {

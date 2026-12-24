@@ -1,7 +1,7 @@
 //! Tests of the notification policy through the two entry points for push
 //! notifications, with a minimal homeserver.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use futures_util::{
     future::{Either, select},
@@ -29,7 +29,7 @@ use crate::components::{AvatarImage, AvatarUriSource};
 
 /// The user of `Session::new_for_tests()`.
 const OWN_USER: &str = "@user:matrix.example";
-const ALICE: &str = "@alice:matrix.example";
+pub(super) const ALICE: &str = "@alice:matrix.example";
 const CAROL: &str = "@carol:matrix.example";
 
 /// The policies, in the order of the results in the tests.
@@ -46,13 +46,13 @@ const ADDRESSED: [bool; 3] = [true, true, false];
 /// Only shown when the policy is `all`.
 const OTHER: [bool; 3] = [true, false, false];
 
-fn test_room_id() -> &'static RoomId {
+pub(super) fn test_room_id() -> &'static RoomId {
     room_id!("!room:matrix.example")
 }
 
 /// A room as the homeserver describes it.
 #[derive(Debug, Clone, Copy)]
-struct TestRoom {
+pub(super) struct TestRoom {
     /// Whether the room is a direct chat with Alice.
     is_direct: bool,
     /// Whether the homeserver sends our own member. The SDK cannot determine
@@ -60,7 +60,11 @@ struct TestRoom {
     has_own_member: bool,
 }
 
-const GROUP: TestRoom = TestRoom {
+/// The messages that a homeserver received, as pairs of the path of the request
+/// and the content of the event.
+pub(super) type SentMessages = Arc<Mutex<Vec<(String, JsonValue)>>>;
+
+pub(super) const GROUP: TestRoom = TestRoom {
     is_direct: false,
     has_own_member: true,
 };
@@ -188,8 +192,18 @@ impl TestRoom {
     }
 }
 
+/// The content that puts a message in the thread with the given root.
+fn thread_message(root_id: &str) -> JsonValue {
+    json!({ "m.relates_to": {
+        "rel_type": "m.thread",
+        "event_id": root_id,
+        "is_falling_back": true,
+        "m.in_reply_to": { "event_id": root_id },
+    }})
+}
+
 /// The events of the room.
-fn timeline() -> Vec<JsonValue> {
+pub(super) fn timeline() -> Vec<JsonValue> {
     let event = |id: &str, sender: &str, event_type: &str, content: JsonValue| {
         json!({
             "event_id": id,
@@ -220,6 +234,7 @@ fn timeline() -> Vec<JsonValue> {
         text("$reply-to-own", ALICE, reply_to("$own")),
         text("$reply-to-carol", ALICE, reply_to("$carols")),
         text("$reply-to-missing", ALICE, reply_to("$missing")),
+        text("$threaded", ALICE, thread_message("$root")),
         event(
             "$call",
             ALICE,
@@ -229,8 +244,8 @@ fn timeline() -> Vec<JsonValue> {
     ]
 }
 
-/// Read an HTTP request, and return its path without the query.
-async fn read_request(stream: &mut TcpStream) -> Option<String> {
+/// Read an HTTP request, and return its path without the query, and its body.
+async fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     let mut request = Vec::new();
     loop {
         let mut buf = [0; 4096];
@@ -254,7 +269,8 @@ async fn read_request(stream: &mut TcpStream) -> Option<String> {
 
         let head = String::from_utf8_lossy(&request[..head_len]);
         let target = head.split_whitespace().nth(1)?;
-        return Some(target.split('?').next()?.to_owned());
+        let path = target.split('?').next()?.to_owned();
+        return Some((path, request[head_len + 4..].to_vec()));
     }
 }
 
@@ -279,22 +295,33 @@ impl Gate {
 }
 
 /// Serve the given room, and return the URL of the homeserver.
-async fn serve(room: TestRoom, gate: Option<Arc<Gate>>) -> String {
+///
+/// Messages are refused if there is nowhere to record them.
+async fn serve(room: TestRoom, gate: Option<Arc<Gate>>, sent: Option<SentMessages>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
 
     tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let gate = gate.clone();
+            let sent = sent.clone();
             tokio::spawn(async move {
-                let Some(path) = read_request(&mut stream).await else {
+                let Some((path, body)) = read_request(&mut stream).await else {
                     return;
                 };
                 if let Some(gate) = gate.filter(|gate| path.contains(gate.path)) {
                     gate.requested.notify_one();
                     gate.released.notified().await;
                 }
-                let (status, body) = match room.respond(&path) {
+                let response = match sent.filter(|_| path.contains("/send/m.room.message/")) {
+                    Some(sent) => {
+                        let content = serde_json::from_slice(&body).unwrap();
+                        sent.lock().unwrap().push((path, content));
+                        Some(json!({ "event_id": "$sent" }))
+                    }
+                    None => room.respond(&path),
+                };
+                let (status, body) = match response {
                     Some(body) => ("200 OK", body),
                     None => (
                         "404 Not Found",
@@ -321,14 +348,28 @@ async fn session(room: TestRoom) -> Session {
     gated_session(room, None).await
 }
 
+/// A session that synced the given room, from a homeserver that records the
+/// messages it receives, or refuses them.
+pub(super) async fn sending_session(room: TestRoom, sent: Option<SentMessages>) -> Session {
+    session_with(room, None, sent).await
+}
+
 /// A session that synced the given room, from a homeserver with the given gate.
 async fn gated_session(room: TestRoom, gate: Option<Arc<Gate>>) -> Session {
+    session_with(room, gate, None).await
+}
+
+async fn session_with(
+    room: TestRoom,
+    gate: Option<Arc<Gate>>,
+    sent: Option<SentMessages>,
+) -> Session {
     // The app does this at startup.
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     let (client, rooms) = spawn_tokio!(async move {
         let client = Client::builder()
-            .homeserver_url(serve(room, gate).await)
+            .homeserver_url(serve(room, gate, sent).await)
             .build()
             .await
             .unwrap();

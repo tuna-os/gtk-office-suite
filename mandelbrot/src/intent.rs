@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 
 use gtk::{glib, prelude::*};
+use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
 
 use crate::{session::VerificationKey, utils::matrix::MatrixIdUri};
 
@@ -16,6 +17,8 @@ pub(crate) enum SessionIntent {
     ShowIdentityVerification(VerificationKey),
     /// Show the call view of a room.
     ShowRoomCall(MatrixIdUri),
+    /// Show the conversation of a message, ready to type a reply.
+    ReplyToMessage(ReplyTarget),
     /// Show the dialog to create a room.
     CreateRoom,
 }
@@ -51,6 +54,15 @@ impl SessionIntent {
     pub(crate) const SHOW_ROOM_CALL_ACTION_NAME: &str =
         Self::SHOW_ROOM_CALL_APP_ACTION_NAME.split_at(4).1;
 
+    /// The application action name for the [`SessionIntent::ReplyToMessage`]
+    /// variant.
+    pub(crate) const REPLY_TO_MESSAGE_APP_ACTION_NAME: &str = "app.reply-to-message";
+
+    /// The action name without the `app.` prefix for the
+    /// [`SessionIntent::ReplyToMessage`] variant.
+    pub(crate) const REPLY_TO_MESSAGE_ACTION_NAME: &str =
+        Self::REPLY_TO_MESSAGE_APP_ACTION_NAME.split_at(4).1;
+
     /// The application action name for the [`SessionIntent::CreateRoom`]
     /// variant. It is the desktop file's "New Room" action, which a
     /// `DBusActivatable` launcher calls over `ActivateAction` (#2837).
@@ -69,6 +81,7 @@ impl SessionIntent {
                 Self::SHOW_IDENTITY_VERIFICATION_APP_ACTION_NAME
             }
             SessionIntent::ShowRoomCall(_) => Self::SHOW_ROOM_CALL_APP_ACTION_NAME,
+            SessionIntent::ReplyToMessage(_) => Self::REPLY_TO_MESSAGE_APP_ACTION_NAME,
             SessionIntent::CreateRoom => Self::CREATE_ROOM_APP_ACTION_NAME,
         }
     }
@@ -118,11 +131,26 @@ impl SessionIntent {
         Some((session_id, Self::ShowRoomCall(payload.get()?)))
     }
 
+    /// Convert the given `GVariant` to a [`ReplyTarget`] and session ID.
+    ///
+    /// Returns `None` if the `GVariant` could not be parsed successfully.
+    pub(crate) fn reply_target_from_variant(
+        variant: &glib::Variant,
+    ) -> Option<(String, ReplyTarget)> {
+        let SessionIntentActionParameter {
+            session_id,
+            payload,
+        } = variant.get()?;
+
+        Some((session_id, payload.get()?))
+    }
+
     /// Convert this intent to a `GVariant` with the given session ID.
     pub(crate) fn to_variant_with_session_id(&self, session_id: String) -> glib::Variant {
         let payload = match self {
             Self::ShowMatrixId(uri) | Self::ShowRoomCall(uri) => uri.to_variant(),
             Self::ShowIdentityVerification(key) => key.to_variant(),
+            Self::ReplyToMessage(target) => target.to_variant(),
             Self::CreateRoom => ().to_variant(),
         };
 
@@ -149,6 +177,51 @@ impl From<MatrixIdUri> for SessionIntent {
 impl From<VerificationKey> for SessionIntent {
     fn from(value: VerificationKey) -> Self {
         Self::ShowIdentityVerification(value)
+    }
+}
+
+/// The message that a reply is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReplyTarget {
+    /// The room of the message.
+    pub(crate) room_id: OwnedRoomId,
+    /// The message.
+    pub(crate) event_id: OwnedEventId,
+    /// The root of the thread of the message, if it is in a thread.
+    pub(crate) thread_root_id: Option<OwnedEventId>,
+}
+
+impl StaticVariantType for ReplyTarget {
+    fn static_variant_type() -> Cow<'static, glib::VariantTy> {
+        <(String, String, String)>::static_variant_type()
+    }
+}
+
+impl ToVariant for ReplyTarget {
+    fn to_variant(&self) -> glib::Variant {
+        // D-Bus has no optional type, so no thread is an empty string.
+        (
+            self.room_id.as_str(),
+            self.event_id.as_str(),
+            self.thread_root_id.as_deref().map_or("", EventId::as_str),
+        )
+            .to_variant()
+    }
+}
+
+impl FromVariant for ReplyTarget {
+    fn from_variant(variant: &glib::Variant) -> Option<Self> {
+        let (room_id, event_id, thread_root_id) = variant.get::<(String, String, String)>()?;
+
+        Some(Self {
+            room_id: RoomId::parse(room_id).ok()?,
+            event_id: EventId::parse(event_id).ok()?,
+            thread_root_id: if thread_root_id.is_empty() {
+                None
+            } else {
+                Some(EventId::parse(thread_root_id).ok()?)
+            },
+        })
     }
 }
 

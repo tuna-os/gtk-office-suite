@@ -53,6 +53,28 @@ and a draw step that takes plain data (title, body, room uri, event id,
 is_call). Both the sync handler and the `NotificationClient` path call the draw
 step. The body builders are already GTK-free and have tests.
 
+## Reply from a notification
+
+A notification about a message has a **Reply** button, unless our own user cannot send messages in
+the room (`src/session/notifications/reply.rs`, #3264).
+
+* **With a reply field.** When the shell lists the button purpose `im.reply-with-text` in the
+  `SupportedOptions` of the notification portal (version 2), the notification goes through the portal
+  directly, because `GNotification` cannot set a purpose. `suite_common::notification_portal` asks
+  the shell once at startup, for Lifafa too. The typed text comes back with `ActionInvoked` and is
+  sent without opening a window, as a reply to the message, in its thread if it has one.
+* **Without it.** The button activates `app.reply-to-message`, which shows the room, or the thread,
+  with the composer focused.
+* **When it cannot be sent**, the text goes to the composer of that conversation, after any draft
+  that is already there, and a notification says so.
+
+The portal emits `ActionInvoked` to every application, so a reply only counts when the notification
+has an ID that starts with the ID of one of our sessions. A reply typed after Mandelbrot has quit
+would be lost, so quitting withdraws the notifications with a reply field.
+
+`fallback_focuses_the_composer` tests the fallback in the real widgets. It is ignored by default,
+because it needs our compiled GSettings schemas (`GSETTINGS_SCHEMA_DIR`).
+
 ## Shared notification policy
 
 `notification-policy` in the suite's shared GSettings schema, `org.tunaos.suite`, is one choice for

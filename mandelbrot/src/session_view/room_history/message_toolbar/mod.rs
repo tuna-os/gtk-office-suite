@@ -7,11 +7,14 @@ use gtk::{gdk, gio, glib, glib::clone};
 use mandelbrot_bridges::gate::{FeatureGate, TextLength};
 use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, Thumbnail};
 use matrix_sdk_ui::timeline::{AttachmentSource, TimelineEventItemId, TimelineItemContent};
-use ruma::events::{
-    AnyMessageLikeEventContent, Mentions,
-    room::{
-        message::{LocationMessageEventContent, MessageType, RoomMessageEventContent},
-        tombstone::RoomTombstoneEventContent,
+use ruma::{
+    EventId, RoomId,
+    events::{
+        AnyMessageLikeEventContent, Mentions,
+        room::{
+            message::{LocationMessageEventContent, MessageType, RoomMessageEventContent},
+            tombstone::RoomTombstoneEventContent,
+        },
     },
 };
 use tracing::{debug, error, warn};
@@ -34,7 +37,9 @@ use super::message_row::MessageContent;
 use crate::{
     Application, Window,
     components::{AvatarImageSafetySetting, CustomEntry, LabelWithWidgets, LoadingButton},
-    gettext_f, ngettext_f,
+    gettext_f,
+    intent::ReplyTarget,
+    ngettext_f,
     prelude::*,
     session::{Event, Member, Room, RoomListRoomInfo, Timeline},
     spawn, spawn_tokio, toast,
@@ -54,6 +59,19 @@ use crate::{
 /// The timeline key is built from the room ID and the optional thread root
 /// event ID.
 type ComposerStatesMap = HashMap<Option<String>, HashMap<Option<String>, ComposerState>>;
+
+/// The key of the composer state for the given room, or for the thread with the
+/// given root.
+fn composer_state_key(room_id: &RoomId, thread_root_id: Option<&EventId>) -> String {
+    let mut key = room_id.to_string();
+
+    if let Some(thread_root_id) = thread_root_id {
+        key.push('#');
+        key.push_str(thread_root_id.as_str());
+    }
+
+    key
+}
 
 /// The available stack pages of the [`MessageToolbar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -575,14 +593,10 @@ mod imp {
             let room = timeline.as_ref().map(Timeline::room);
 
             let timeline_key = timeline.as_ref().map(|timeline| {
-                let mut key = timeline.room().room_id().to_string();
-
-                if let Some(thread_root_id) = timeline.thread_root_id() {
-                    key.push('#');
-                    key.push_str(thread_root_id.as_str());
-                }
-
-                key
+                composer_state_key(
+                    timeline.room().room_id(),
+                    timeline.thread_root_id().as_deref(),
+                )
             });
 
             self.composer_states
@@ -596,6 +610,31 @@ mod imp {
                 .entry(timeline_key)
                 .or_insert_with(|| ComposerState::new(timeline))
                 .clone()
+        }
+
+        /// Keep the text of a reply that could not be sent in the composer
+        /// state of its conversation.
+        ///
+        /// Returns `false` if there is no such state yet.
+        pub(super) fn keep_unsent_reply(
+            &self,
+            session_id: &str,
+            target: &ReplyTarget,
+            text: &str,
+        ) -> bool {
+            let key = composer_state_key(&target.room_id, target.thread_root_id.as_deref());
+            let composer_state = self
+                .composer_states
+                .borrow()
+                .get(&Some(session_id.to_owned()))
+                .and_then(|states| states.get(&Some(key)))
+                .cloned();
+
+            let Some(composer_state) = composer_state else {
+                return false;
+            };
+            composer_state.keep_unsent_reply(target.event_id.clone(), text);
+            true
         }
 
         /// Update the current composer state.
@@ -1841,6 +1880,19 @@ impl MessageToolbar {
     /// Set the event to edit.
     pub(crate) fn set_edit(&self, event: &Event) {
         self.imp().set_edit(event);
+    }
+
+    /// Keep the text of a reply that could not be sent in the composer of its
+    /// conversation.
+    ///
+    /// Returns `false` if this toolbar has not shown the conversation yet.
+    pub(crate) fn keep_unsent_reply(
+        &self,
+        session_id: &str,
+        target: &ReplyTarget,
+        text: &str,
+    ) -> bool {
+        self.imp().keep_unsent_reply(session_id, target, text)
     }
 
     /// Send the given file.
