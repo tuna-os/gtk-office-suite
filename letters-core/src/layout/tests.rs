@@ -2327,6 +2327,38 @@ fn a_floating_label_wraps_in_a_box_that_keeps_its_width() {
     assert_eq!(one[0].trim(), "AB CDEF");
 }
 
+/// Text too tall for a floating box that keeps its height starts at the
+/// box's top and runs down past its padding, as Writer sets it (the
+/// explanatory notes' "OFFICIAL" footers); text that fits stands on the
+/// padding.
+#[test]
+fn a_floating_label_too_tall_for_its_box_starts_at_the_boxs_top() {
+    use crate::model::{HfBoxHeight, HfFloat, HfLine};
+    let mut d = doc_of(1, "x");
+    d.footer = Some("AB CDEF\n{page}".into());
+    let tops = |d: &mut Document, height: Option<(f64, f64)>| -> Vec<f64> {
+        let box_height = height.map(|(height_pt, pad_top_pt)| HfBoxHeight { height_pt, pad_top_pt });
+        d.footer_lines = vec![HfLine { float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(30.0), float_height: box_height, ..Default::default() }];
+        let page = &lay(d).pages[0];
+        page.items
+            .iter()
+            .filter_map(|i| match i { Item::Line { source: Source::Footer, top_pt, .. } => Some(page.height_pt - top_pt), _ => None })
+            .take(2)
+            .collect()
+    };
+    // Two 15pt lines over 15pt of padding need 45pt.
+    assert_eq!(tops(&mut d, Some((35.0, 0.0))), [35.0, 35.0 - LINE], "too tall: from the box's top");
+    assert_eq!(tops(&mut d, Some((35.0, 2.0))), [33.0, 33.0 - LINE], "too tall: from inside its top padding");
+    assert_eq!(tops(&mut d, Some((60.0, 2.0))), [45.0, 45.0 - LINE], "it fits: on the padding");
+    assert_eq!(tops(&mut d, None), [45.0, 45.0 - LINE], "a box that grows");
+    // Padding that leaves no room, less than a line's worth of it, all the
+    // height or more: Writer keeps 23 twips over the bottom padding.
+    for (height, pad_top) in [(36.0, 20.5), (36.0, 36.0), (36.0, 40.0), (10.0, 0.0)] {
+        let tops = tops(&mut d, Some((height, pad_top)));
+        assert!((tops[0] - 16.15).abs() < 1e-6 && (tops[1] - 16.15 + LINE).abs() < 1e-6, "{pad_top}pt of padding in {height}pt: {tops:?}");
+    }
+}
+
 /// A header line set in a table cell (`HfLine::cell`) is laid out in the
 /// cell's box from the left margin: right-aligned text ends at the cell's
 /// edge, whatever the page's text width.

@@ -996,3 +996,90 @@ def letters_odt_list_hanging():
         package.writestr("styles.xml", styles)
     core.add("letters", "odt-list-hanging", path,
         "Two numbered items whose numbers sit at the left margin, their text and wrapped lines 0.5in in")
+
+
+def letters_odt_footer_box_height():
+    """One page, three footer labels in text frames that keep their height (#1616).
+
+    Reduced from the explanatory notes' "OFFICIAL" footers. Each frame's
+    style has a parent, so Writer keeps its svg:height: text too tall for it
+    starts at its top, inside the top padding, and text that fits stands on
+    the bottom padding. Writer clips the text at that padding, so the labels
+    are capitals that overflow by less than their descent, and are whole.
+    """
+    from zipfile import ZIP_STORED, ZipFile
+
+    directory = os.path.join(core.OUT, "letters")
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, "odt-footer-box-height.odt")
+    namespaces = (
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+        'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+        'office:version="1.3"'
+    )
+    # All three frames hang from the one footer paragraph: height and top
+    # padding in points, where it goes across the page, and its text.
+    frames = [
+        (83, 0, "left", "OFFICIAL RECORD"),
+        (103, 20, "center", "MINISTRY PAPERS"),
+        (103, 20, "right", "COUNCIL"),
+    ]
+    graphics = "".join(f'''
+    <style:style style:name="Box{n}" style:family="graphic" style:parent-style-name="Graphics">
+      <style:graphic-properties fo:border="none" fo:padding-top="{pad_top}pt" fo:padding-bottom="24pt"
+        fo:padding-left="0pt" fo:padding-right="0pt" draw:textarea-vertical-align="bottom"
+        style:wrap="run-through" style:run-through="foreground"
+        style:horizontal-rel="page" style:horizontal-pos="{across}"
+        style:vertical-rel="page" style:vertical-pos="bottom"/>
+    </style:style>''' for n, (_, pad_top, across, _) in enumerate(frames))
+    labels = "".join(f'''<draw:frame draw:style-name="Box{n}"
+        text:anchor-type="paragraph" svg:width="2.5in" svg:height="{height}pt"><draw:text-box><text:p
+        text:style-name="Label">{label}</text:p></draw:text-box></draw:frame>''' for n, (height, _, _, label) in enumerate(frames))
+    content = f'''<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {namespaces}>
+  <office:body><office:text><text:p text:style-name="Body">Three frames at the foot.</text:p></office:text></office:body>
+</office:document-content>'''
+    styles = f'''<?xml version="1.0" encoding="UTF-8"?>
+<office:document-styles {namespaces}>
+  <office:font-face-decls>
+    <style:font-face style:name="Liberation Serif" svg:font-family="Liberation Serif"/>
+  </office:font-face-decls>
+  <office:styles>
+    <style:style style:name="Body" style:family="paragraph">
+      <style:paragraph-properties fo:margin-top="0pt" fo:margin-bottom="0pt"/>
+      <style:text-properties style:font-name="Liberation Serif" fo:font-size="12pt"/>
+    </style:style>
+    <style:style style:name="Label" style:family="paragraph" style:parent-style-name="Body">
+      <style:text-properties style:font-name="Liberation Serif" fo:font-size="28pt"/>
+    </style:style>
+    <style:style style:name="Graphics" style:family="graphic"/>
+  </office:styles>
+  <office:automatic-styles>
+    <style:page-layout style:name="Page">
+      <style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" fo:margin="1in"/>
+    </style:page-layout>{graphics}
+  </office:automatic-styles>
+  <office:master-styles>
+    <style:master-page style:name="Standard" style:page-layout-name="Page">
+      <style:footer><text:p text:style-name="Body">{labels}</text:p></style:footer>
+    </style:master-page>
+  </office:master-styles>
+</office:document-styles>'''
+    manifest = '''<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+                   manifest:version="1.3">
+  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>
+  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+  <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>'''
+    with ZipFile(path, "w") as package:
+        package.writestr("mimetype", "application/vnd.oasis.opendocument.text", compress_type=ZIP_STORED)
+        package.writestr("META-INF/manifest.xml", manifest)
+        package.writestr("content.xml", content)
+        package.writestr("styles.xml", styles)
+    core.add("letters", "odt-footer-box-height", path,
+        "One page with three labels in capitals near the foot: two lines at the left, two in the middle, one at the right")
