@@ -1083,3 +1083,88 @@ def letters_odt_footer_box_height():
         package.writestr("styles.xml", styles)
     core.add("letters", "odt-footer-box-height", path,
         "One page with three labels in capitals near the foot: two lines at the left, two in the middle, one at the right")
+
+
+def letters_odt_footer_master_switch():
+    """Two pages whose master pages each frame their own footer label (#3363).
+
+    The first master's 28pt label is centred at the foot, the second's set
+    right: a later section's footer keeps its own frame, alignment and font.
+    """
+    from zipfile import ZIP_STORED, ZipFile
+
+    directory = os.path.join(core.OUT, "letters")
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, "odt-footer-master-switch.odt")
+    namespaces = (
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+        'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+        'office:version="1.3"'
+    )
+    masters = [("One", "center", "OFFICIAL"), ("Two", "right", "RESTRICTED")]
+    graphics = "".join(f'''
+    <style:style style:name="Box{name}" style:family="graphic">
+      <style:graphic-properties fo:border="none" fo:padding="0pt" fo:padding-bottom="24pt"
+        draw:textarea-vertical-align="bottom" style:wrap="run-through" style:run-through="foreground"
+        style:horizontal-rel="page" style:horizontal-pos="{across}"
+        style:vertical-rel="page" style:vertical-pos="bottom"/>
+    </style:style>''' for name, across, _ in masters)
+    pages = "".join(f'''
+    <style:master-page style:name="{name}" style:page-layout-name="Page">
+      <style:footer><text:p text:style-name="Body"><draw:frame draw:style-name="Box{name}"
+        text:anchor-type="paragraph" svg:width="2.5in" svg:height="60pt"><draw:text-box><text:p
+        text:style-name="Label">{label}</text:p></draw:text-box></draw:frame></text:p></style:footer>
+    </style:master-page>''' for name, _, label in masters)
+    content = f'''<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {namespaces}>
+  <office:automatic-styles>
+    <style:style style:name="First" style:family="paragraph" style:parent-style-name="Body"
+                 style:master-page-name="One"/>
+    <style:style style:name="Switch" style:family="paragraph" style:parent-style-name="Body"
+                 style:master-page-name="Two"/>
+  </office:automatic-styles>
+  <office:body><office:text>
+    <text:p text:style-name="First">First page style: its label is centred.</text:p>
+    <text:p text:style-name="Switch">Second page style: its label is at the right.</text:p>
+  </office:text></office:body>
+</office:document-content>'''
+    styles = f'''<?xml version="1.0" encoding="UTF-8"?>
+<office:document-styles {namespaces}>
+  <office:font-face-decls>
+    <style:font-face style:name="Liberation Serif" svg:font-family="Liberation Serif"/>
+  </office:font-face-decls>
+  <office:styles>
+    <style:style style:name="Body" style:family="paragraph">
+      <style:paragraph-properties fo:margin-top="0pt" fo:margin-bottom="0pt"/>
+      <style:text-properties style:font-name="Liberation Serif" fo:font-size="12pt"/>
+    </style:style>
+    <style:style style:name="Label" style:family="paragraph" style:parent-style-name="Body">
+      <style:text-properties style:font-name="Liberation Serif" fo:font-size="28pt"/>
+    </style:style>
+  </office:styles>
+  <office:automatic-styles>
+    <style:page-layout style:name="Page">
+      <style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" fo:margin="1in"/>
+    </style:page-layout>{graphics}
+  </office:automatic-styles>
+  <office:master-styles>{pages}
+  </office:master-styles>
+</office:document-styles>'''
+    manifest = '''<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+                   manifest:version="1.3">
+  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>
+  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+  <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>'''
+    with ZipFile(path, "w") as package:
+        package.writestr("mimetype", "application/vnd.oasis.opendocument.text", compress_type=ZIP_STORED)
+        package.writestr("META-INF/manifest.xml", manifest)
+        package.writestr("content.xml", content)
+        package.writestr("styles.xml", styles)
+    core.add("letters", "odt-footer-master-switch", path,
+        "Two pages, each with a large label near the foot: centred on the first, at the right on the second")

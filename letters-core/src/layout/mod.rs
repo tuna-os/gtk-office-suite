@@ -768,19 +768,19 @@ struct PageStory<'d> {
 
 /// The header (`header`) or footer on section `k`'s pages, or on the
 /// document's first page (`first`) when that has its own. A section's
-/// own header or footer has its text alone: the document's lines and
-/// pictures go with the document's.
+/// own header or footer has its text and lines; the document's pictures
+/// go with the document's.
 fn page_story(doc: &Document, k: usize, first: bool, header: bool) -> PageStory<'_> {
     let own = if header { &doc.first_header } else { &doc.first_footer };
     if let Some(s) = own.as_ref().filter(|_| first && k == 0) {
         return PageStory { text: Some(&s.text), pictures: &s.pictures, alignment: s.alignment, lines: &s.lines };
     }
-    let ((text, doc_own), pictures, alignment, lines) = if header {
-        (crate::sections::header(doc, k), &doc.header_pictures, doc.header_alignment, &doc.header_lines)
+    let ((text, doc_own), pictures, alignment) = if header {
+        (crate::sections::header(doc, k), &doc.header_pictures, doc.header_alignment)
     } else {
-        (crate::sections::footer(doc, k), &doc.footer_pictures, doc.footer_alignment, &doc.footer_lines)
+        (crate::sections::footer(doc, k), &doc.footer_pictures, doc.footer_alignment)
     };
-    PageStory { text, pictures: if doc_own { pictures } else { &[] }, alignment, lines: if doc_own { lines } else { &[] } }
+    PageStory { text, pictures: if doc_own { pictures } else { &[] }, alignment, lines: crate::sections::lines(doc, k, header) }
 }
 
 /// The width between a page's side margins.
