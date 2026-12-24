@@ -57,11 +57,18 @@ step. The body builders are already GTK-free and have tests.
 
 `notification-policy` in the suite's shared GSettings schema, `org.tunaos.suite`, is one choice for
 every app of the suite. Mandelbrot reads it in `src/session/notifications/notification_policy.rs`,
-for both paths above. There is no switch for it in the app yet:
+for both paths above. The "Notify About" row of the Notifications page in the account settings sets
+it, for the whole app rather than for one account, and it can also be set from a terminal:
 
 ```sh
 gsettings set org.tunaos.suite notification-policy mentions
 ```
+
+The choice is shared with the other apps of the suite only where the settings are in dconf. The
+Flatpak has no dconf access, so GLib keeps the value in a keyfile private to Mandelbrot: the choice
+applies to Mandelbrot only, and the other apps keep their own. The row's subtitle says which of the
+two applies. The row is insensitive while the key is not writable, and hidden when the schema is not
+installed.
 
 It can only silence. It is asked after the push rules and the account and session switches said yes,
 so it never adds a notification.

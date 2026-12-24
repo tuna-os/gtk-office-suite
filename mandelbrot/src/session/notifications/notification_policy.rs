@@ -43,11 +43,11 @@ use crate::utils::matrix::AnySyncOrStrippedTimelineEvent;
 /// The schema shared by the apps of the suite.
 const SCHEMA: &str = "org.tunaos.suite";
 /// The key of the policy in the shared schema.
-const KEY: &str = "notification-policy";
+pub(crate) const KEY: &str = "notification-policy";
 
 /// Which notifications the user wants to see, in all the apps of the suite.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) enum NotificationPolicy {
+pub(crate) enum NotificationPolicy {
     /// All of them.
     #[default]
     All,
@@ -58,14 +58,26 @@ pub(super) enum NotificationPolicy {
 }
 
 impl NotificationPolicy {
+    /// The choices, in the order the settings list them.
+    pub(crate) const ALL: [Self; 3] = [Self::All, Self::Mentions, Self::None];
+
     /// The policy for the given value of the setting.
     ///
     /// An unknown value silences nothing.
-    fn from_setting(value: &str) -> Self {
+    pub(crate) fn from_setting(value: &str) -> Self {
         match value {
             "mentions" => Self::Mentions,
             "none" => Self::None,
             _ => Self::All,
+        }
+    }
+
+    /// The value of the setting for this policy.
+    pub(crate) fn as_setting(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Mentions => "mentions",
+            Self::None => "none",
         }
     }
 
@@ -137,14 +149,25 @@ impl NotificationPolicySetting {
 
 impl Default for NotificationPolicySetting {
     fn default() -> Self {
-        // `gio::Settings::new()` aborts when the schema is not installed.
-        let settings = gio::SettingsSchemaSource::default()
-            .and_then(|source| source.lookup(SCHEMA, true))
-            .filter(|schema| schema.has_key(KEY))
-            .map(|_| gio::Settings::new(SCHEMA));
-
-        Self::new(settings)
+        Self::new(shared_settings())
     }
+}
+
+/// The shared settings, or `None` where the schema or the key is not installed:
+/// `gio::Settings::new()` aborts then.
+pub(crate) fn shared_settings() -> Option<gio::Settings> {
+    let schema = gio::SettingsSchemaSource::default()?.lookup(SCHEMA, true)?;
+    schema.has_key(KEY).then(|| gio::Settings::new(SCHEMA))
+}
+
+/// Whether a value set in these settings reaches the other apps of the suite,
+/// and theirs this one. Asked of the storage that `GLib` chose, not of the
+/// sandbox, so that it also holds in a sandbox with dconf access.
+pub(crate) fn is_shared(settings: &gio::Settings) -> bool {
+    let backend = settings.property::<gio::SettingsBackend>("backend");
+    // Only dconf stores settings for every app: a keyfile is in the app's own
+    // directory in a sandbox, and memory is gone with the process.
+    backend.type_().name() == "DConfSettingsBackend"
 }
 
 /// The ID of the event that the given event replies to, if any.
@@ -177,36 +200,35 @@ fn reply_target<C>(relation: Relation<C>) -> Option<OwnedEventId> {
     }
 }
 
+/// The shared settings, in memory.
+#[cfg(test)]
+pub(crate) fn memory_settings() -> gio::Settings {
+    let dir = tempfile::tempdir().expect("temporary directory should be created");
+    std::fs::write(
+        dir.path().join("org.tunaos.suite.gschema.xml"),
+        include_str!("../../../data/org.tunaos.suite.gschema.xml"),
+    )
+    .expect("schema should be written");
+    let status = std::process::Command::new("glib-compile-schemas")
+        .arg(dir.path())
+        .status()
+        .expect("glib-compile-schemas should run");
+    assert!(status.success());
+
+    let schema = gio::SettingsSchemaSource::from_directory(dir.path(), None, false)
+        .expect("compiled schema should load")
+        .lookup(SCHEMA, false)
+        .expect("schema should be found");
+    gio::Settings::new_full(&schema, Some(&gio::memory_settings_backend_new()), None)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
-
     use gtk::glib;
     use ruma::{event_id, serde::Raw};
     use serde_json::json;
 
     use super::*;
-
-    /// The shared settings, in memory.
-    fn memory_settings() -> gio::Settings {
-        let dir = tempfile::tempdir().expect("temporary directory should be created");
-        std::fs::write(
-            dir.path().join("org.tunaos.suite.gschema.xml"),
-            include_str!("../../../data/org.tunaos.suite.gschema.xml"),
-        )
-        .expect("schema should be written");
-        let status = Command::new("glib-compile-schemas")
-            .arg(dir.path())
-            .status()
-            .expect("glib-compile-schemas should run");
-        assert!(status.success());
-
-        let schema = gio::SettingsSchemaSource::from_directory(dir.path(), None, false)
-            .expect("compiled schema should load")
-            .lookup(SCHEMA, false)
-            .expect("schema should be found");
-        gio::Settings::new_full(&schema, Some(&gio::memory_settings_backend_new()), None)
-    }
 
     fn message(relates_to: &serde_json::Value) -> AnySyncOrStrippedTimelineEvent {
         let raw: Raw<AnySyncTimelineEvent> = serde_json::from_value(json!({
