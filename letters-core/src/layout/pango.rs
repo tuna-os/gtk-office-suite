@@ -1858,6 +1858,59 @@ mod tests {
         assert!(tall[0].1 >= plain[0].1, "the first item's baseline moved up: {plain:?} {tall:?}");
     }
 
+    /// The first line of a wrapping list item at a line spacing of
+    /// `multiple`, its label in `face` (the body's when `None`), and how
+    /// tall that line stands.
+    fn item_first_line(face: Option<&str>, multiple: f32, top: bool) -> (LineBox, f64) {
+        let mut p = Paragraph { style: Default::default(), runs: vec![Run::plain("words that wrap ".repeat(20))] };
+        p.style.list = crate::model::ListKind::Bullet;
+        p.style.list_label = Some(crate::model::ListLabel { prefix: "o".into(), format: crate::model::NumberFormat::None, suffix: String::new() });
+        p.style.list_label_font = face.map(str::to_string);
+        p.style.line_spacing = multiple;
+        p.style.text_align_top = top;
+        let lines = super::super::shape_paragraph(&p, 400.0, &LayoutOptions::default(), &mut PangoShaper::new(), 1).lines;
+        assert!(lines.len() >= 2, "the item did not wrap");
+        let height = super::super::line_height(&p, &lines[0]);
+        (lines[0].clone(), height)
+    }
+
+    /// Line spacing over 100% adds a share of the height of the line's
+    /// text, not of the line as a taller label grew it, as Writer does
+    /// (`letters/bullet-symbol-font-line-height`): a labelled line grows
+    /// by as much as an unlabelled one, wherever the label's extra goes.
+    #[test]
+    fn line_spacing_does_not_scale_a_taller_labels_extra_height() {
+        for top in [false, true] {
+            let grown = |face| item_first_line(face, 2.0, top).1 - item_first_line(face, 1.0, top).1;
+            let (plain, tall) = (grown(None), grown(Some("DejaVu Sans")));
+            assert!((tall - plain).abs() < 0.06, "top {top}: 200% adds {tall}pt to a labelled line, {plain}pt to a plain one");
+        }
+    }
+
+    /// Below 100% Writer scales the whole line, a taller label's extra
+    /// height with it.
+    #[test]
+    fn line_spacing_below_100_percent_scales_a_labelled_line_whole() {
+        for top in [false, true] {
+            let (_, full) = item_first_line(Some("DejaVu Sans"), 1.0, top);
+            let (_, tight) = item_first_line(Some("DejaVu Sans"), 0.8, top);
+            assert!((tight - 0.8 * full).abs() < 0.06, "top {top}: 80% of a {full}pt line is {tight}pt");
+        }
+    }
+
+    /// At 100% a taller label adds its own extra height and no more.
+    #[test]
+    fn a_label_adds_only_its_own_extra_height_at_single_spacing() {
+        let (up, down) = face_metrics_pt("DejaVu Sans", LayoutOptions::default().font_size_pt).unwrap();
+        for top in [false, true] {
+            let (text, plain) = item_first_line(None, 1.0, top);
+            let (_, tall) = item_first_line(Some("DejaVu Sans"), 1.0, top);
+            let want = if top { text.natural_height().max(up + down) } else { text.ascent_pt.max(up) + text.descent_pt.max(down) };
+            assert!(tall > plain + 0.1, "top {top}: the label added nothing: {plain} {tall}");
+            assert!((tall - want).abs() < 0.01, "top {top}: the labelled line is {tall}pt, not {want}pt");
+        }
+    }
+
     /// Text set to the top of its line (`w:textAlignment top`) keeps the
     /// body's ascent when a taller label grows the line: the first item's
     /// baseline stays where an unlabelled one would be, and the extra

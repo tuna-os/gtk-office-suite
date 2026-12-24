@@ -144,9 +144,11 @@ pub struct LineBox {
     /// layout text and left edge relative to the text box.
     #[serde(default)]
     pub objects: Vec<(usize, f64)>,
-    /// The height of the line's text alone, when an inline picture makes
-    /// the line taller than its font: what proportional line spacing
-    /// scales (`text_height`).
+    /// The height of the line's text alone, when an inline picture or a
+    /// list label in a taller face makes the line taller than its font:
+    /// what proportional line spacing scales (`text_height`). For a label
+    /// it is set only for multiples over 100%; under that, Writer scales
+    /// the whole line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_pt: Option<f64>,
 }
@@ -157,8 +159,9 @@ impl LineBox {
     }
 
     /// The part of the line proportional line spacing scales: its text's
-    /// height, not a picture's. Writer adds half a line of text below a
-    /// chart at 150%, not half the chart.
+    /// height, not a picture's or a taller list label's. Writer adds half
+    /// a line of text below a chart at 150%, not half the chart. A multiple
+    /// under 100% still scales the whole of a line its label made taller.
     pub fn text_height(&self) -> f64 {
         self.text_pt.map_or(self.natural_height(), |t| t.min(self.natural_height()))
     }
@@ -1067,6 +1070,11 @@ fn shape_paragraph(p: &Paragraph, avail_w: f64, opts: &LayoutOptions, shaper: &m
     let mut marker_drop_pt = 0.0;
     if let Some(label) = label_line(p, opts, shaper) {
         let first = &mut lines[0];
+        // Spacing over 100% scales the text's height, not the label's; an
+        // inline picture's line already has its own (`LineBox::text_pt`).
+        if spacing(p) > 1.0 && first.text_pt.is_none() {
+            first.text_pt = Some(first.natural_height());
+        }
         if p.style.text_align_top {
             marker_drop_pt = (label.ascent_pt - first.ascent_pt).max(0.0);
             first.descent_pt = first.descent_pt.max(label.ascent_pt + label.descent_pt - first.ascent_pt);

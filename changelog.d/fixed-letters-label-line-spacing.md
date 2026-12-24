@@ -1,0 +1,1 @@
+- Letters: in a list with line spacing over 100%, a bullet or number in a taller font no longer makes its line grow too much: the spacing scales the height of the line's text, as in Writer, so long lists no longer drift down the page (#1620).
