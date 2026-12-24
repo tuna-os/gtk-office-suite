@@ -2,11 +2,12 @@ name: Publish Mandelbrot
 
 # Mandelbrot, the suite's Matrix client, published from this repository
 # (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 2). It ships the way it did from
-# tuna-os/mandelbrot (mandelbrot/RELEASING.md): an OCI Flatpak per
-# architecture on ghcr.io/tuna-os/mandelbrot and a /app tarball per
-# architecture on the tag's release for FlatPark, through the same reusable workflow
-# publish-flatpak.yml used for Letters, Tables and Decks (one app per run, so
-# its per-architecture artifact names cannot collide here).
+# (mandelbrot/RELEASING.md) as downloads on the tag's GitHub Release: a
+# .flatpak bundle per architecture, and a /app tarball per architecture for
+# FlatPark, through the same reusable workflow publish-flatpak.yml uses for
+# Letters, Tables and Decks (one app per run, so its per-architecture artifact
+# names cannot collide here). The push of OCI images to GHCR is off for now
+# (see the `publish` job).
 #
 # Its own tags, `mandelbrot-v<version>`, because it keeps its own version;
 # the suite's `v*` tags publish the three office apps and do not start this.
@@ -42,6 +43,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/mandelbrot-v') && (github.event_name != 'workflow_dispatch' || inputs.publish)
     permissions:
       contents: write
+      # Needed although `publish: false` skips the push: the called workflow's
+      # skipped `publish` job still declares it, and GitHub refuses to start a
+      # run whose caller grants less.
       packages: write
     # Pinned to the same reviewed commit as publish-flatpak.yml (#286, #1007).
     uses: tuna-os/.github/.github/workflows/publish-flatpak.yml@daff24a06ffa233d22b1882cc3bf0ecf8ce73b4b # main  # zizmor: ignore[ref-version-mismatch] pinned to a reviewed main commit; Renovate bumps the digest, so main may be ahead
@@ -57,13 +61,16 @@ jobs:
       # (extra-data), as it does Letters, Tables and Decks.
       app-tarball: mandelbrot
       app-tarball-command: fractal
-      publish: true
+      # GHCR is off until ghcr.io/tuna-os/mandelbrot grants this repository
+      # write (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 3). The retired remote
+      # was the images' only consumer; `true` restores the push.
+      publish: false
 
   # The GitHub Release for a tag, as tuna-os/mandelbrot's publish workflow
   # wrote it (mandelbrot/RELEASING.md): "Mandelbrot <version>", the notes of
-  # the matching <release> in the metainfo, the install instructions, and
-  # each architecture's image digest read back from GHCR. A pre-release when
-  # the metainfo says the release is not stable.
+  # the matching <release> in the metainfo and the install instructions, once
+  # every architecture's downloads are on it. A pre-release when the metainfo
+  # says the release is not stable.
   #
   # Never `releases/latest`, which FlatPark's resolvers for Letters, Tables
   # and Decks read their tarballs from. The reusable workflow creates the
@@ -83,27 +90,30 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
-      # The architectures the reusable workflow builds by default (its `archs`
-      # input, not overridden above). Keep in sync if that changes.
-      ARCHS: x86_64 aarch64
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+
+      # The architectures are the reusable workflow's default `archs`, not
+      # overridden above. Keep in sync if that changes.
+      - name: Check the release's downloads
+        if: needs.publish.result == 'success'
+        run: |
+          set -euo pipefail
+          assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          for arch in x86_64 aarch64; do
+            for name in "org.tunaos.mandelbrot-${arch}.flatpak" "mandelbrot-${arch}.tar.gz"; do
+              grep -qxF -- "$name" <<<"$assets" || { echo "::error::$TAG has no $name"; exit 1; }
+            done
+          done
 
       - name: Write release notes
         if: needs.publish.result == 'success'
         run: |
           set -euo pipefail
           version="${TAG#mandelbrot-v}"
-          pairs=()
-          for arch in $ARCHS; do
-            # The package is public; an anonymous pull token is enough.
-            digest=$(skopeo inspect --format '{{.Digest}}' \
-              "docker://ghcr.io/tuna-os/mandelbrot:${TAG}-${arch}")
-            pairs+=("${arch}=${digest}")
-          done
-          python3 mandelbrot/build-aux/release-notes.py notes "$version" "$TAG" "${pairs[@]}" > notes.md
+          python3 mandelbrot/build-aux/release-notes.py notes "$version" "$TAG" > notes.md
           echo "RELEASE_TYPE=$(python3 mandelbrot/build-aux/release-notes.py type "$version")" >> "$GITHUB_ENV"
 
       - name: Create or update the release

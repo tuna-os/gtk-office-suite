@@ -177,8 +177,10 @@ overrides you added.
 
 ## Security updates
 
-* Fixes ship by publishing a new build to the TunaOS Flatpak remote (see
-  [RELEASING.md](../RELEASING.md)); `flatpak update` picks it up.
+* Fixes ship as a new `mandelbrot-v*`
+  [GitHub Release](https://github.com/tuna-os/gtk-office-suite/releases) (see
+  [RELEASING.md](../RELEASING.md)). `flatpak update` does not deliver it: install the release's
+  `.flatpak` file.
 * Dependency updates come from Renovate pull requests. `cargo-deny` checks every pull request
   against the RustSec advisory database.
 * Upstream Fractal security fixes are merged through the upstream sync process in
