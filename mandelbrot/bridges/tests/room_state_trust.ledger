@@ -66,6 +66,7 @@ own-send  session/notifications/notifications_settings.rs  sync_bridge_mute  .is
 
 shows  session_view/sidebar/room_row.rs  accessible_label  .bridge()  # the network's name in the row's label for screen readers
 shows  session_view/room_history/mod.rs  update_network_history_banner  .bridge()  # the network's name in the history banner
+shows  session_view/room_history/mod.rs  can_have_network_history  .bridge()  # whether the history view offers or continues loading older messages; the request itself goes through backfill_room, which only asks a managed bridge
 shows  session_view/room_history/mod.rs  load_network_history  .bridge()  # the network's name in a toast
 shows  session_view/room_history/event_actions/group.rs  toggle_reaction  .bridge()  # the network's name in a toast
 shows  session_view/room_history/message_toolbar/mod.rs  set_edit  .bridge()  # the network's name in a toast

@@ -274,6 +274,11 @@ fn valid_user_id(id: &str) -> Option<String> {
 /// read without them.
 pub const EDS_QUERY_WITH_EMAIL: &str = "(exists \"email\")";
 
+/// The Evolution Data Server query for every contact, the form its own
+/// `e_book_query_any_field_contains ("")` gives. EDS has no query for "has a
+/// Matrix ID" that covers every form `matrix_from_vcard` reads.
+pub const EDS_QUERY_ALL: &str = "(contains \"x-evolution-any-field\" \"\")";
+
 /// The newest of the versioned bus names `names` holds for `prefix`: EDS
 /// suffixes its interfaces with a number that grows across releases
 /// (`org.gnome.evolution.dataserver.AddressBook10`, `…Sources5`), so the

@@ -37,6 +37,8 @@ mod user;
 mod user_sessions_list;
 mod verification;
 
+#[cfg(test)]
+pub(crate) use self::room::pinned_events_tests;
 pub(crate) use self::{
     bridges::{Bridge, BridgeHealth, BridgeLogin, BridgeManager},
     call::*,

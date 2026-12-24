@@ -634,6 +634,15 @@ async fn fallback_focuses_the_composer_in(
     session.set_ready_for_tests();
     let mut composers = Vec::new();
     for event_id in ["$threaded", "$plain"] {
+        if event_id == "$plain" {
+            // In a narrow window, the pinned messages also cover the room.
+            focused_toolbar(&window)
+                .unwrap()
+                .activate_action("room-history.toggle-pinned", None)
+                .unwrap();
+            glib::timeout_future(Duration::from_millis(1000)).await;
+        }
+
         let target = resolved(event_id).reply_target.unwrap();
         window.process_session_intent("test", SessionIntent::ReplyToMessage(target.clone()));
         assert_eq!(window.session_view().selected_room().as_ref(), Some(&room));
