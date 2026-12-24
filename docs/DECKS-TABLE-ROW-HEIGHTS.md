@@ -150,13 +150,24 @@ follows C; one that stops short follows A.
 | `table-height-sweep-tall-slide` | 720 pt | 15, 16, 18, 20, 22, 24 | 1 | 360 to 576 pt | An absolute height from a share of the slide |
 | `table-height-sweep-two-line` | 540 pt | 7 to 11 | 2 | 285.6 to 448.8 pt | A cut-off in height from one in row count |
 
-How to read the result:
+How to read the result. A sweep only places a cut-off between two
+neighbouring heights: its tallest table that fills and its shortest that
+stops short. The rows of the two one-line sweeps are equally tall, and they
+share 15, 16 and 18 rows. The two-line sweep has fewer rows than any one-line
+table, so it cannot repeat a one-line row count. It tests whether height
+alone stops a table that has few rows.
 
-- The same cut-off height in all three supports an absolute height.
-- A cut-off that moves with the slide's height supports a share of the slide
-  height.
-- A cut-off at the same row count with one and two lines a row supports a
-  row-count cause.
-- No cut-off means the split comes from something else in the real decks.
+- An absolute height: both one-line sweeps stop filling between the same
+  heights, and the two-line tables above that height stop short too.
+- A share of the slide height: the tall slide's cut-off is higher than the
+  540 pt slide's, by about 720/540, and the two-line sweep agrees with the
+  540 pt one.
+- A row count: both one-line sweeps stop filling after the same number of
+  rows, but every two-line table fills, including 10 and 11 rows (408.0 and
+  448.8 pt).
+- No cut-off: if every table fills, or every one stops short, the split comes
+  from something else in the real decks.
+
+Any other pattern supports none of these causes on its own.
 
 There are no results yet. Where the 1.2 comes from is also still unknown.
