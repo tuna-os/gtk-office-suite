@@ -2114,6 +2114,34 @@ mod tests {
         }
     }
 
+    /// A list item whose level's tab comes before its indent starts its
+    /// first line there, and that line is as much wider. Its marker, and a
+    /// tab in its text, stay where they are without one.
+    #[test]
+    fn a_list_levels_tab_before_the_indent_moves_only_the_first_lines_start() {
+        let lay = |tab: Option<f64>, text: &str| {
+            let mut d = doc(1, text);
+            let st = &mut d.paragraphs[0].style;
+            st.list = crate::model::ListKind::Numbered;
+            st.left_indent_pt = 2.25;
+            st.list_tab_pt = tab;
+            let typeset = Typeset::new(d, LayoutOptions::default());
+            let t = typeset.tree();
+            let marker = t.pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+            let xs: Vec<f64> = t.pages[0].lines().map(|l| match l { Item::Line { x_pt, .. } => *x_pt, _ => unreachable!() }).collect();
+            let after_tab = text.find('\t').map(|at| typeset.caret(TextPos { para: 0, offset: at + 1 }).unwrap().x_pt);
+            (marker, xs, after_tab)
+        };
+        let text = "word ".repeat(60);
+        let ((plain_marker, plain, _), (marker, xs, _)) = (lay(None, &text), lay(Some(18.0), &text));
+        assert!(xs.len() >= 2, "{xs:?}");
+        assert!((plain[0] - xs[0] - 2.25).abs() < 0.05, "{plain:?} {xs:?}");
+        assert!((plain[1] - xs[1]).abs() < 0.05, "{plain:?} {xs:?}");
+        assert_eq!(marker, plain_marker);
+        let (plain, moved) = (lay(None, "a\tb").2.unwrap(), lay(Some(18.0), "a\tb").2.unwrap());
+        assert!((plain - moved).abs() < 0.05, "the text after a tab: {plain} {moved}");
+    }
+
     /// Text lowered from its baseline (`w:position`) grows its line by as
     /// much, as LibreOffice draws it: the business appointment rules'
     /// Normal lowers every run half a point, and its lines stand 14.35pt

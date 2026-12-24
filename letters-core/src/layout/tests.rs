@@ -323,6 +323,45 @@ fn a_marker_wider_than_its_hanging_tabs_its_text_to_the_next_stop() {
     assert!((lines[0] - margin - DEFAULT_TAB_PT).abs() < 1e-6, "the first line at the first stop: {lines:?}");
 }
 
+/// A numbered item 20.25pt in whose list has its label's tab at `tab`:
+/// the marker's x, then each line's x and end.
+fn item_with_label_tab(tab: Option<f64>) -> (f64, Vec<(f64, usize)>) {
+    let mut d = doc_of(1, &"word ".repeat(60));
+    let st = &mut d.paragraphs[0].style;
+    st.list = crate::model::ListKind::Numbered;
+    st.left_indent_pt = 2.25;
+    st.list_tab_pt = tab;
+    let t = lay(&d);
+    let marker = t.pages[0].items.iter().find_map(|i| match i { Item::Marker { x_pt, .. } => Some(*x_pt), _ => None }).unwrap();
+    let lines = t.pages[0].items.iter().filter_map(|i| match i { Item::Line { x_pt, end, .. } => Some((*x_pt, *end)), _ => None }).collect();
+    (marker, lines)
+}
+
+/// A list level's own tab stop between the label and the text indent is
+/// where the first line's text starts, as Writer draws it; the lines below
+/// stay at the indent and the marker where it was (render-lab
+/// `letters/table-cell-numbered-list-indent`).
+#[test]
+fn a_list_levels_tab_before_the_indent_starts_the_first_line() {
+    let (plain_marker, plain) = item_with_label_tab(None);
+    let (marker, lines) = item_with_label_tab(Some(18.0));
+    assert!(lines.len() > 1, "{lines:?}");
+    assert!((lines[1].0 - lines[0].0 - 2.25).abs() < 1e-6, "the first line at the stop: {lines:?}");
+    assert!((lines[1].0 - plain[1].0).abs() < 1e-6, "the others at the indent: {lines:?} {plain:?}");
+    assert!((marker - plain_marker).abs() < 1e-6, "the marker stays: {marker} {plain_marker}");
+}
+
+/// A level's tab the label runs past, or one past the text indent, moves
+/// nothing.
+#[test]
+fn a_list_levels_tab_elsewhere_changes_nothing() {
+    let plain = item_with_label_tab(None);
+    assert!((plain.1[0].0 - plain.1[1].0).abs() < 1e-6, "{plain:?}");
+    for tab in [5.0, 25.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(item_with_label_tab(Some(tab)), plain, "a tab at {tab}");
+    }
+}
+
 /// The label measured is the item's own: "10." overruns a hanging that
 /// "1." fits, so item 10's text tabs to the next stop where item 1's
 /// starts at its indent (the explanatory note's items 10 to 12, drawn
