@@ -533,13 +533,11 @@ async fn handle_room_event(
                 })
                 .await;
         }
-        livekit::RoomEvent::ActiveSpeakersChanged { mut speakers } => {
-            // LiveKit sorts them the other way around.
-            speakers.sort_by(|a, b| b.audio_level().total_cmp(&a.audio_level()));
-            let identities = speakers
-                .iter()
-                .map(|speaker| speaker.identity().to_string())
-                .collect();
+        // The event only lists the speakers that changed, so read who speaks
+        // from the room. Someone who leaves is not always reported as stopped.
+        livekit::RoomEvent::ActiveSpeakersChanged { .. }
+        | livekit::RoomEvent::ParticipantDisconnected(_) => {
+            let identities = connection.speakers();
             let _ = tx.send(MediaEvent::SpeakersChanged { identities }).await;
         }
         // LiveKit also publishes our tracks again by itself, after it restarted

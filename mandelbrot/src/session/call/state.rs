@@ -162,6 +162,10 @@ mod imp_state {
         /// last one who spoke.
         #[property(get, nullable)]
         active_speaker: RefCell<Option<CallParticipant>>,
+        /// The identities of those who speak, loudest first.
+        ///
+        /// Kept because someone can be heard before they are listed.
+        pub(super) speakers: RefCell<Vec<String>>,
         /// The name of the room this call takes place in.
         #[property(get, set = Self::set_room_name, explicit_notify)]
         room_name: RefCell<String>,
@@ -189,6 +193,7 @@ mod imp_state {
                 duration: Cell::default(),
                 participants: gio::ListStore::new::<CallParticipant>(),
                 active_speaker: RefCell::default(),
+                speakers: RefCell::default(),
                 room_name: RefCell::default(),
                 encrypted: Cell::default(),
                 self_paintable: RefCell::default(),
@@ -217,7 +222,18 @@ mod imp_state {
             self.participants.connect_items_changed(glib::clone!(
                 #[weak(rename_to = imp)]
                 self,
-                move |_, _, _, _| imp.update_active_speaker(&[])
+                move |participants, position, _, added| {
+                    // Not the others: theirs is already set.
+                    for i in position..position + added {
+                        if let Some(participant) =
+                            participants.item(i).and_downcast::<CallParticipant>()
+                            && imp.speakers.borrow().contains(&participant.identity())
+                        {
+                            participant.set_speaking(true);
+                        }
+                    }
+                    imp.update_active_speaker();
+                }
             ));
         }
 
@@ -275,9 +291,8 @@ mod imp_state {
             self.obj().notify_screen_shared();
         }
 
-        /// Update the active speaker, given the identities of the participants
-        /// who speak, loudest first.
-        pub(super) fn update_active_speaker(&self, speaking: &[String]) {
+        /// Update the active speaker.
+        pub(super) fn update_active_speaker(&self) {
             let participants = self
                 .participants
                 .iter::<CallParticipant>()
@@ -285,7 +300,9 @@ mod imp_state {
                 .collect::<Vec<_>>();
             let previous = self.active_speaker.borrow().clone();
 
-            let active_speaker = speaking
+            let active_speaker = self
+                .speakers
+                .borrow()
                 .iter()
                 .find_map(|identity| {
                     participants
@@ -356,7 +373,8 @@ impl CallState {
             participant.set_speaking(identities.contains(&participant.identity()));
         }
 
-        self.imp().update_active_speaker(identities);
+        self.imp().speakers.replace(identities.to_vec());
+        self.imp().update_active_speaker();
     }
 
     /// Populate this state with demo data and start a duration timer.
@@ -506,5 +524,21 @@ mod tests {
         assert_eq!(active().as_deref(), Some("alice"));
         state.participants().remove_all();
         assert_eq!(active(), None);
+    }
+
+    #[test]
+    fn a_participant_listed_after_they_spoke_is_highlighted() {
+        let state = CallState::new();
+        state
+            .participants()
+            .append(&CallParticipant::with_identity("alice", "Alice", false));
+
+        // Bob is heard before their membership arrives.
+        state.set_speakers(&["bob".to_owned()]);
+        let bob = CallParticipant::with_identity("bob", "Bob", false);
+        state.participants().append(&bob);
+
+        assert!(bob.speaking());
+        assert_eq!(state.active_speaker(), Some(bob));
     }
 }
