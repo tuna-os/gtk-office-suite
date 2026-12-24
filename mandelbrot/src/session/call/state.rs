@@ -435,6 +435,8 @@ impl CallState {
         }
 
         self.set_connection_state(CallConnectionState::Disconnected);
+        // This state is used again for the next call in the room.
+        imp.speakers.borrow_mut().clear();
         self.participants().remove_all();
         self.set_duration(0);
         self.emit_by_name::<()>("ended", &[]);
@@ -540,5 +542,25 @@ mod tests {
 
         assert!(bob.speaking());
         assert_eq!(state.active_speaker(), Some(bob));
+    }
+
+    #[test]
+    fn speakers_are_forgotten_when_leaving_the_call() {
+        // The state of a room is used again for the next call there.
+        let state = CallState::new();
+        state
+            .participants()
+            .append(&CallParticipant::with_identity("bob", "Bob", false));
+        state.set_speakers(&["bob".to_owned()]);
+        state.hang_up();
+
+        // Bob is still in the call when we rejoin, but silent.
+        let alice = CallParticipant::with_identity("alice", "Alice", false);
+        let bob = CallParticipant::with_identity("bob", "Bob", false);
+        state.participants().append(&alice);
+        state.participants().append(&bob);
+
+        assert!(!bob.speaking());
+        assert_eq!(state.active_speaker(), Some(alice));
     }
 }
