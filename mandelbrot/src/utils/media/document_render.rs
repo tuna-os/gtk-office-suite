@@ -444,6 +444,22 @@ mod tests {
     }
 
     #[test]
+    fn tokio_features_are_not_only_for_tests() {
+        // `cargo test` and `clippy --all-targets` also enable the features of the
+        // dev-dependencies, so they cannot tell when the app does not build.
+        let manifest = include_str!("../../../Cargo.toml");
+        let (dependencies, _) = manifest.split_once("[dev-dependencies]").unwrap();
+        let tokio = dependencies
+            .lines()
+            .find(|line| line.starts_with("tokio = "))
+            .unwrap();
+
+        for feature in ["io-util", "process", "rt", "time"] {
+            assert!(tokio.contains(&format!("\"{feature}\"")), "{feature}");
+        }
+    }
+
+    #[test]
     fn manifests_ship_the_renderer_without_new_permissions() {
         const PERMISSIONS: [&str; 6] = [
             "--socket=fallback-x11",
