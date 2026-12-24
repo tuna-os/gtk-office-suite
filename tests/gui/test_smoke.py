@@ -12087,7 +12087,7 @@ class DecksShareToChatSmoke(BaseGUITestCase):
         with open(request, encoding="utf-8") as f:
             path, room = f.read().split("\n")
         self.assertEqual(os.path.basename(path), "Presentation.pptx")
-        self.assertEqual(room, "", "no room named: the one open in Mandelbrot")
+        self.assertEqual(room, "", "no room named: Mandelbrot asks which one")
         with open(os.path.join(self._out, "shared"), "rb") as f:
             self.assertTrue(f.read().startswith(b"PK"), "the shared file is a real deck")
         fake.kill()
