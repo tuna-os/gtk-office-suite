@@ -372,11 +372,13 @@ async fn load_room(homeserver: Homeserver) -> (Session, Room) {
     let room = session.room_list().get(test_room_id()).unwrap();
 
     let timeline = room.live_timeline();
+    // Timelines are preloaded one at a time, so this one could have to wait for
+    // the rooms of all the tests that ran before.
+    timeline.connect_preload_notify(|timeline| timeline.set_preload(false));
     wait_until("the room is loaded", || {
         room.is_room_info_initialized() && timeline.state() == LoadingState::Ready
     })
     .await;
-    // The timeline is not always preloaded.
     timeline.paginate_backwards(|| ControlFlow::Break(())).await;
     wait_until("the messages are loaded", || {
         find_event(&room, "$bundled-none").is_some()

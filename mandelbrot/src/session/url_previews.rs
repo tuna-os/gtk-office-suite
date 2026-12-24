@@ -27,7 +27,8 @@ use ruma::{
         matrix::{AnchorUri, MatrixElement},
     },
 };
-use tracing::debug;
+use serde_json::value::RawValue as RawJsonValue;
+use tracing::{debug, instrument::WithSubscriber, subscriber::NoSubscriber};
 use url::Url;
 
 use super::{Event, Room};
@@ -108,17 +109,34 @@ async fn request_preview(
     failed_at: Rc<Cell<Option<Instant>>>,
 ) -> Option<LinkPreview> {
     let requested_url = url.clone();
-    let handle =
-        spawn_tokio!(async move { client.media().get_media_preview(&requested_url, None).await });
+    let handle = spawn_tokio!(async move { fetch_preview(&client, &requested_url).await });
 
-    match handle.await.expect("task was not aborted") {
-        Ok(data) => parse_preview(url, data?.get()),
-        Err(error) => {
-            debug!("Could not get link preview: {}", describe_error(&error));
-            failed_at.set(Some(Instant::now()));
-            None
-        }
-    }
+    // The error is already logged.
+    let Ok(data) = handle.await.expect("task was not aborted") else {
+        failed_at.set(Some(Instant::now()));
+        return None;
+    };
+    parse_preview(url, data?.get())
+}
+
+/// Fetch the preview of the given URL from the homeserver.
+///
+/// The link is part of a message, so it must not reach the logs. The SDK logs
+/// the errors of its requests as warnings and errors, and they can contain the
+/// link. So its logs are dropped during the request, and only a description of
+/// the error is logged.
+async fn fetch_preview(
+    client: &Client,
+    url: &str,
+) -> matrix_sdk::Result<Option<Box<RawJsonValue>>> {
+    client
+        .media()
+        .get_media_preview(url, None)
+        .with_subscriber(NoSubscriber::default())
+        .await
+        .inspect_err(|error| {
+            debug!("Could not get link preview: {}", describe_error(error));
+        })
 }
 
 /// Describe the given error of a preview request for the logs.
@@ -277,8 +295,9 @@ fn add_url(url: &str, urls: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use std::{
-        io::{Read, Write},
+        io::{self, Read, Write},
         net::TcpListener,
+        sync::{Arc, Mutex},
         thread,
     };
 
@@ -292,7 +311,6 @@ mod tests {
     };
 
     use super::*;
-    use crate::RUNTIME;
 
     fn text_urls(body: &str) -> Vec<String> {
         message_urls(&RoomMessageEventContent::text_plain(body).msgtype)
@@ -373,9 +391,28 @@ mod tests {
         assert!(parse_preview(url, "null").is_none());
     }
 
-    /// The error for a preview of the given link, when the homeserver sends the
-    /// given response and closes the connection.
-    fn preview_error(link: &str, response: String) -> matrix_sdk::Error {
+    /// A writer that keeps the logs in memory.
+    #[derive(Clone, Default)]
+    struct LogWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for LogWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Fetch the preview of the given link, when the homeserver answers with
+    /// the given response and closes the connection.
+    ///
+    /// Returns the result, and everything that was logged during the request.
+    fn fetch_with_logs(
+        link: &str,
+        response: String,
+    ) -> (matrix_sdk::Result<Option<Box<RawJsonValue>>>, String) {
         // The app does this at startup.
         let _ = rustls::crypto::ring::default_provider().install_default();
 
@@ -384,16 +421,32 @@ mod tests {
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                let _ = stream.read(&mut [0; 4096]);
+                let mut request = [0; 4096];
+                let len = stream.read(&mut request).unwrap_or_default();
+                // The SDK also makes requests in the background. Their logs are
+                // captured too, so they must not get a response with the link.
+                let response = if String::from_utf8_lossy(&request[..len]).contains("/preview_url?")
+                {
+                    response.as_str()
+                } else {
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                };
                 let _ = stream.write_all(response.as_bytes());
             }
         });
 
-        RUNTIME.block_on(async {
+        // Everything runs on this thread, including the tasks that the request
+        // spawns, so that the subscriber of this thread gets all the logs.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
             let client = Client::builder()
                 .homeserver_url(homeserver)
                 .server_versions([MatrixVersion::V1_11])
-                .request_config(RequestConfig::new().disable_retry())
+                // The same as in the app: the SDK also logs before it retries.
+                .request_config(RequestConfig::new().retry_limit(2).force_auth())
                 .build()
                 .await
                 .unwrap();
@@ -413,26 +466,41 @@ mod tests {
                 .await
                 .unwrap();
 
-            client
-                .media()
-                .get_media_preview(link, None)
-                .await
-                .unwrap_err()
+            let logs = LogWriter::default();
+            let writer = logs.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::TRACE)
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .finish();
+            let guard = tracing::subscriber::set_default(subscriber);
+            let result = fetch_preview(&client, link).await;
+            drop(guard);
+
+            let logs = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+            (result, logs)
         })
     }
 
     #[test]
-    fn logged_error_has_no_link() {
-        let link = "https://secret.example/";
+    fn link_is_not_logged_when_the_connection_fails() {
+        let (result, logs) = fetch_with_logs("https://secret.example/", String::new());
 
         // The URL of the request contains the link.
-        let error = preview_error(link, String::new());
-        assert!(error.to_string().contains("secret.example"), "{error}");
-        assert_eq!(describe_error(&error), "no valid response");
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("secret.example"), "{error}");
+        assert!(!logs.contains("secret.example"), "{logs}");
+        assert!(
+            logs.contains("Could not get link preview: no valid response"),
+            "{logs}"
+        );
+    }
 
-        // The homeserver repeats the link.
+    #[test]
+    fn link_is_not_logged_when_the_homeserver_repeats_it() {
+        let link = "https://secret.example/";
         let body = format!(r#"{{ "errcode": "M_UNKNOWN", "error": "Cannot open {link}" }}"#);
-        let error = preview_error(
+        let (result, logs) = fetch_with_logs(
             link,
             format!(
                 "HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\n\
@@ -440,7 +508,13 @@ mod tests {
                 body.len()
             ),
         );
-        assert!(error.to_string().contains("secret.example"), "{error}");
-        assert_eq!(describe_error(&error), "HTTP status 502 Bad Gateway");
+
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("secret.example"), "{error}");
+        assert!(!logs.contains("secret.example"), "{logs}");
+        assert!(
+            logs.contains("Could not get link preview: HTTP status 502 Bad Gateway"),
+            "{logs}"
+        );
     }
 }
