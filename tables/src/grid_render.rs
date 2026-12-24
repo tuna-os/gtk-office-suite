@@ -105,7 +105,7 @@ pub fn digit_twips(family: &str, size: f64) -> Option<f64> {
     // Pango's cairo font map lays out at 96 dpi, so the width is in pixels;
     // a pixel is 15 twips.
     let (width, _) = layout.size();
-    (width > 0).then(|| width as f64 / pango::SCALE as f64 * 15.0 / 100.0)
+    (width > 0).then_some(width as f64 / pango::SCALE as f64 * 15.0 / 100.0)
 }
 
 /// A header label (column letter or row number) in the UI font at 9 pt,
@@ -486,7 +486,7 @@ fn face_line_px(layout: &pango::Layout) -> Option<f64> {
     let desc = layout.font_description().or_else(|| ctx.font_description())?;
     let m = ctx.metrics(Some(&desc), None);
     let units = if m.height() > 0 { m.height() } else { m.ascent() + m.descent() };
-    (units > 0).then(|| units as f64 / pango::SCALE as f64)
+    (units > 0).then_some(units as f64 / pango::SCALE as f64)
 }
 
 /// The height a grown wrapped row needs when its face's line matches

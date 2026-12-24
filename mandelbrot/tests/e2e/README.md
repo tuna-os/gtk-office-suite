@@ -28,6 +28,7 @@ sessions (MSC4143 memberships, MSC4140 delayed leave, MSC4195 SFU auth,
 | `run-federation.sh`     | TEST 6: EC's `widget/federation-oldest-membership-bug.spec.ts` and `widget/federated-call.test.ts`, across two homeservers |
 | `run-gui-call.sh`       | Real Flatpak app in a call, driven through AT-SPI and checked by a native bot |
 | `run-gui-handoff.sh`    | Real Flatpak app, `open-room` and `share-file` called with `gapplication` the way the other suite apps do |
+| `run-gui-url-preview.sh` | Real Flatpak app: a message with a link in an unencrypted room shows the preview made by synapse |
 | `run-gui-background-notification.sh` | Real Flatpak app with its window closed (run in background): one notification per message sent to a DM and a group mention, and the target opens the room |
 
 The configs are adapted from element-call's `docker-compose-dev.yml` +

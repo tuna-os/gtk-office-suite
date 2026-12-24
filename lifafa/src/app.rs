@@ -92,6 +92,7 @@ mod model_new;
 mod move_tag;
 mod msg;
 mod navigation;
+mod new_mail_policy;
 mod notifications;
 mod outbox;
 mod outgoing;

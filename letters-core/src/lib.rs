@@ -13,6 +13,7 @@ mod docx_anchors;
 mod docx_chips;
 mod docx_comments;
 mod docx_controls;
+mod docx_numbering;
 mod docx_toc;
 mod docx_revisions;
 mod docx_fields;
@@ -38,7 +39,7 @@ pub mod toc;
 pub mod track;
 pub mod word_count;
 
-pub use model::{Alignment, BorderStyle, CellEdges, CellFill, CellSpan, CellVAlign, VAlign, DocSection, Document, HfCell, HfFloat, HfLine, HfStory, LineHeight, ListKind, ListLabel, NumberFormat, OpenEdges, PageGeometry, Paragraph, ParagraphLayout, ParagraphRange, ParaBorder, ParaBorders, ParaStyle, Comment, Revision, RevisionKind, RowHeight, Run, RunStyle, StylePatch, TabAlign, TabLeader, TabStop, TableCell, style_readout, CellPadding};
+pub use model::{Alignment, BorderStyle, CellEdges, CellFill, CellSpan, CellVAlign, VAlign, DocSection, Document, HfBoxHeight, HfCell, HfFloat, HfLine, HfStory, LineHeight, ListKind, ListLabel, NumberFormat, OpenEdges, PageGeometry, Paragraph, ParagraphLayout, ParagraphRange, ParaBorder, ParaBorders, ParaStyle, Comment, Revision, RevisionKind, RowHeight, Run, RunStyle, StylePatch, TabAlign, TabLeader, TabStop, TableCell, style_readout, CellPadding};
 pub use review::{base_direction, table_of_contents, BidiDirection, TocEntry};
 pub use session::DocumentSession;
 pub use structured::StructuredEditor;

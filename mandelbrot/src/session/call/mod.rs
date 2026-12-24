@@ -31,6 +31,7 @@ use tracing::{debug, error, warn};
 #[cfg(feature = "calls-media")]
 mod camera;
 mod client_api;
+mod inhibit;
 #[cfg(feature = "calls-media")]
 mod media;
 #[cfg(feature = "calls-media")]
@@ -144,6 +145,8 @@ mod imp {
         pub(super) calls: RefCell<HashMap<OwnedRoomId, super::ActiveCall>>,
         /// The call states driving the call UI, per room.
         pub(super) states: RefCell<HashMap<OwnedRoomId, CallState>>,
+        /// Keeps the computer awake during the calls.
+        pub(super) inhibitor: RefCell<super::inhibit::CallInhibitor>,
         /// The local camera, per room.
         #[cfg(feature = "calls-media")]
         pub(super) cameras: RefCell<HashMap<OwnedRoomId, super::CameraSlot>>,
@@ -184,6 +187,7 @@ mod imp {
             }
             self.handler_guards.take();
             self.calls.take();
+            self.inhibitor.borrow_mut().close();
         }
     }
 
@@ -455,11 +459,41 @@ impl CallManager {
             ));
         }
 
+        inhibit::connect_activity_changed(
+            &state,
+            clone!(
+                #[weak(rename_to = obj)]
+                self,
+                move || {
+                    obj.update_inhibitor();
+                }
+            ),
+        );
+
         self.imp()
             .states
             .borrow_mut()
             .insert(room_id.to_owned(), state.clone());
         Some(state)
+    }
+
+    /// Keep the computer awake as the ongoing calls need it.
+    ///
+    /// Call this when the visibility of the window changed. Changes of the
+    /// calls themselves are already watched.
+    pub(crate) fn update_inhibitor(&self) {
+        let imp = self.imp();
+        imp.inhibitor
+            .borrow_mut()
+            .update(imp.states.borrow().values());
+    }
+
+    /// Stop keeping the computer awake for good, because the application quits
+    /// or the session is logged out.
+    ///
+    /// Later changes of the calls no longer inhibit anything.
+    pub(crate) fn close_inhibitor(&self) {
+        self.imp().inhibitor.borrow_mut().close();
     }
 
     /// Turn the local camera of the given room on or off.
@@ -1273,5 +1307,37 @@ mod rtc_transport_tests {
                 "https://rtc.base.example/livekit/jwt"
             );
         });
+    }
+}
+
+#[cfg(test)]
+mod inhibitor_tests {
+    use gtk::ApplicationInhibitFlags;
+    use matrix_sdk::ruma::room_id;
+
+    use super::*;
+
+    /// A session that is logged out leaves the session list, so the shutdown of
+    /// the application cannot close its inhibitor.
+    #[gtk::test]
+    fn logout_closes_inhibitor() {
+        let session = Session::new_for_tests();
+        let call_manager = session.call_manager();
+        let state = CallState::new();
+        state.set_connection_state(CallConnectionState::Connected);
+        call_manager
+            .imp()
+            .states
+            .borrow_mut()
+            .insert(room_id!("!room:matrix.example").to_owned(), state);
+        let flags = || call_manager.imp().inhibitor.borrow().flags();
+
+        call_manager.update_inhibitor();
+        assert_eq!(flags(), ApplicationInhibitFlags::SUSPEND);
+
+        session.set_logged_out_for_tests();
+        assert_eq!(flags(), ApplicationInhibitFlags::empty());
+        call_manager.update_inhibitor();
+        assert_eq!(flags(), ApplicationInhibitFlags::empty());
     }
 }

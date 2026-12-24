@@ -303,7 +303,10 @@ async fn run(
                         // The LiveKit room event stream ended.
                         break;
                     };
-                    if handle_room_event(event, tx, &mut video_tasks).await.is_break() {
+                    if handle_room_event(&connection, event, tx, &mut video_tasks)
+                        .await
+                        .is_break()
+                    {
                         // Disconnected from the SFU.
                         break;
                     }
@@ -502,6 +505,7 @@ impl CameraTrack {
 /// Apply an event of the `LiveKit` room, and tell whether the connection is
 /// over.
 async fn handle_room_event(
+    connection: &LivekitCallConnection,
     event: livekit::RoomEvent,
     tx: &mpsc::Sender<MediaEvent>,
     video_tasks: &mut Vec<JoinHandle<()>>,
@@ -538,6 +542,9 @@ async fn handle_room_event(
                 .collect();
             let _ = tx.send(MediaEvent::SpeakersChanged { identities }).await;
         }
+        // LiveKit also publishes our tracks again by itself, after it restarted
+        // its connection, with frame cryptors at key index 0.
+        livekit::RoomEvent::LocalTrackPublished { .. } => connection.apply_sender_key_index(),
         livekit::RoomEvent::Disconnected { reason } => {
             debug!("Disconnected from LiveKit: {reason:?}");
             // Nobody is heard until the connection is back.

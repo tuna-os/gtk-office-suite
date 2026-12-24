@@ -53,6 +53,46 @@ and a draw step that takes plain data (title, body, room uri, event id,
 is_call). Both the sync handler and the `NotificationClient` path call the draw
 step. The body builders are already GTK-free and have tests.
 
+## Shared notification policy
+
+`notification-policy` in the suite's shared GSettings schema, `org.tunaos.suite`, is one choice for
+every app of the suite. Mandelbrot reads it in `src/session/notifications/notification_policy.rs`,
+for both paths above. The "Notify About" row of the Notifications page in the account settings sets
+it, for the whole app rather than for one account, and it can also be set from a terminal:
+
+```sh
+gsettings set org.tunaos.suite notification-policy mentions
+```
+
+The choice is shared with the other apps of the suite only where the settings are in dconf. The
+Flatpak has no dconf access, so GLib keeps the value in a keyfile private to Mandelbrot: the choice
+applies to Mandelbrot only, and the other apps keep their own. The row's subtitle says which of the
+two applies. The row is insensitive while the key is not writable, and hidden when the schema is not
+installed.
+
+It can only silence. It is asked after the push rules and the account and session switches said yes,
+so it never adds a notification.
+
+| Notification | `all` (default) | `mentions` | `none` |
+|---|---|---|---|
+| Message in a direct chat | shown | shown | silenced |
+| Message that mentions you, or matches a keyword | shown | shown | silenced |
+| Reply to one of your messages | shown | shown | silenced |
+| Any other message | shown | silenced | silenced |
+| Invite for you | shown | shown | silenced |
+| Incoming call | shown | shown | shown |
+
+* **Calls ring under every policy.** A message can be read later; a call that does not ring is
+  missed. To silence calls too, turn notifications off for the account or the session, or use the
+  desktop's Do Not Disturb.
+* Identity verification requests do not ask the policy either: they are part of account security.
+* A mention is what the push rules highlight, so keywords count. A message that could not be
+  decrypted cannot be recognised as a mention, nor can one whose push actions the SDK could not
+  determine: outside direct chats, `mentions` silences them, unless they reply to you.
+* A change applies without a restart, to every notification that is not on screen yet: the policy is
+  asked last, right before a notification is shown. Notifications already on screen stay.
+* Unread and highlight counts come from the SDK and do not depend on the policy.
+
 ## Keeping keys current
 
 `NotificationProcessSetup::SingleProcess { sync_service }` is the right mode:

@@ -74,6 +74,8 @@ def pages_cell(m):
 
 MAX_LOST_LINES = 10
 MAX_MISSED_WORDS = 30
+# GitHub rejects an issue body over 65,536 characters.
+MAX_TRACKER_CHARS = 60_000
 # Mirrors compare.GREEN_WORDS (not imported: compare pulls in numpy and PIL).
 GREEN_WORDS = 0.90
 
@@ -83,10 +85,9 @@ def clean(text):
     return " ".join(str(text).replace("|", " ").replace("`", "").split())
 
 
-def lost_section(metrics):
-    """A short "What was lost" section naming the text each tier lost and any
-    page-count mismatch, so a tracker issue is actionable without the CI
-    artifact. "" when nothing was lost or the keys are absent."""
+def lost_bullets(metrics):
+    """Markdown bullets naming the text each tier lost and any page-count
+    mismatch. Empty when nothing was lost or the keys are absent."""
     bullets = []
     for tier, m in sorted((metrics or {}).items()):
         if (m.get("lost_lines") or 0) > 0:
@@ -111,7 +112,33 @@ def lost_section(metrics):
             bullets.append(f"- Tier {tier}: found {m['words']:.0%} of LibreOffice's words. Missed words: {missed}")
         if not m.get("page_count_match", True) and m.get("pages_ours") is not None and m.get("pages_lo") is not None:
             bullets.append(f"- Tier {tier}: ours {m['pages_ours']} slides/pages vs LibreOffice {m['pages_lo']}")
+    return bullets
+
+
+def lost_section(metrics):
+    """A short "What was lost" section, so a fixture's issue is actionable
+    without the CI artifact. "" when there is nothing to report."""
+    bullets = lost_bullets(metrics)
     return "\n### What was lost\n\n" + "\n".join(bullets) + "\n" if bullets else ""
+
+
+def tracker_lost_section(fixtures, room):
+    """What tier A lost in each document, in the order given. Whole entries
+    are dropped from the end to keep the section within `room` characters."""
+    entries = []
+    for fx in fixtures:
+        bullets = lost_bullets({"A": fx["metrics"].get("A") or {}})
+        if bullets:
+            entries.append(f"\n`{fx['feature']}`\n\n" + "\n".join(bullets) + "\n")
+    if not entries:
+        return ""
+    for kept in range(len(entries), -1, -1):
+        left_out = len(entries) - kept
+        note = f"\n{left_out} more document(s) left out to fit GitHub's issue size limit; the CI report has them.\n" if left_out else ""
+        section = "\n### What tier A lost\n" + "".join(entries[:kept]) + note
+        if len(section) <= room:
+            break
+    return section
 
 
 def body(fx, run_url, mode="render"):
@@ -253,7 +280,8 @@ def tracker_title(app, n):
 
 def tracker_body(app, fixtures, run_url):
     """One app's tracker: a row per real document that is not green, worst
-    first, with what each tier measured."""
+    first, with what each tier measured, then the text tier A lost."""
+    fixtures = sorted(fixtures, key=lambda f: (RANK[worst(f["verdicts"])], f["feature"]))
 
     def cell(fx, tier, key, spec):
         return fmt((fx["metrics"].get(tier) or {}).get(key), spec)
@@ -263,10 +291,10 @@ def tracker_body(app, fixtures, run_url):
         f"{fx['verdicts'].get('A', '–')} | {fx['verdicts'].get('B', '–')} | "
         f"{cell(fx, 'A', 'words', '{:.0%}')} | {cell(fx, 'A', 'ssim', '{:.2f}')} | "
         f"{cell(fx, 'A', 'scale', '{:.2f}×')} | {pages_cell(fx['metrics'].get('A') or {})} |"
-        for fx in sorted(fixtures, key=lambda f: (RANK[worst(f["verdicts"])], f["feature"]))
+        for fx in fixtures
     )
     run = f"\nLatest CI run with the side-by-side report: {run_url}\n" if run_url else ""
-    return f"""{MARK_REAL_TRACKER.format(app)}
+    head = f"""{MARK_REAL_TRACKER.format(app)}
 Published documents from the real-document corpus that {app.capitalize()} does not yet render like
 LibreOffice. This issue is kept up to date by `Render parity (real documents)` on `main`: rows leave
 the table as documents turn green, and it closes when none is left.
@@ -274,7 +302,8 @@ the table as documents turn green, and it closes when none is left.
 | document | source | worst | A | B | words (A) | SSIM (A) | scale (A) | pages (A) |
 |---|---|---|---|---|---|---|---|---|
 {rows}
-{run}
+{run}"""
+    tail = f"""
 ### How to move a document
 
 A real document mixes many features, so first find which one is wrong in the side-by-side report and
@@ -290,6 +319,7 @@ RENDER_LAB_CORPUS=real tools/render-lab/run.sh --app {app}
 xdg-open render-lab-out/report.html
 ```
 """
+    return head + tracker_lost_section(fixtures, MAX_TRACKER_CHARS - len(head) - len(tail)) + tail
 
 
 def sync_real(summary, existing, repo, run_url, dry_run):

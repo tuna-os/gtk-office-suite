@@ -74,6 +74,15 @@ publishes your call membership after it has connected to the SFU, so other parti
 you "in" a call whose media you could not reach. If the SFU connection drops mid-call, Mandelbrot
 retries it with a growing delay (up to 30 seconds) for as long as you are in the call.
 
+### Staying awake
+
+During a call, also while it connects or reconnects, Mandelbrot asks the desktop not to suspend the
+computer. While your camera, a participant's video or a shared screen is on, it also asks to keep
+the screen on. Both requests end when the call ends or fails, when you log out, or when you quit
+Mandelbrot. If you close the window while
+[running in the background](BACKGROUND-NOTIFICATIONS.md) is on, the call goes on: the screen can then
+turn off, but the computer still does not suspend.
+
 ### Incoming calls
 
 When someone starts a call and their client sends a call notification (MSC4075
@@ -85,6 +94,11 @@ Shell releases, and shown as a normal notification with action buttons elsewhere
 Whether the notification arrives at all depends on your homeserver's push rules matching the
 `m.rtc.notification` event. Mandelbrot does not ring through its own system; if the server does not
 flag the event as notifying, there is nothing to show.
+
+Calls ring under every value of the suite's shared notification policy (`notification-policy` in
+`org.tunaos.suite`), `none` included: that policy silences messages, which can be read later, while
+a call that does not ring is missed. See
+[Shared notification policy](BACKGROUND-NOTIFICATIONS.md#shared-notification-policy).
 
 ## Audio and video
 
@@ -112,9 +126,9 @@ Call media is end-to-end encrypted:
   devices as `io.element.call.encryption_keys` to-device messages, Olm-encrypted with the same
   device encryption used for messages.
 * The existing key is shared with someone who joins soon after it was made. A new key is handed out
-  for later joiners and when someone leaves, so that a participant who left cannot decrypt what
-  follows. Mandelbrot does not switch its own media to the new key yet; see
-  [Known limitations](#known-limitations).
+  for later joiners and when someone leaves. Mandelbrot switches its own media to the new key about
+  a second after sending it, so that the others have it by then. A participant who left cannot
+  decrypt what follows.
 * The LiveKit SFU forwards media it cannot decrypt.
 
 The call servers are reached over TLS only. The `lk-jwt-service` of a call is named in a call
@@ -140,13 +154,13 @@ it. Against **Element Call v0.22.0** on a live stack (see
 * calls connect in either direction,
 * crash cleanup through delayed events works across the two implementations.
 
+Encrypted audio and video work in both directions against **Element Call v0.30.2**, also when it
+joins late and while others join and leave. This was measured with a test client that uses
+Mandelbrot's calling engine, not the app's UI or capture code; see
+[tests/e2e/CONFORMANCE.md](../tests/e2e/CONFORMANCE.md#our-sender-stays-on-key-index-0-fixed).
+
 Known interop gaps:
 
-* Encrypted audio and video with Element Call work in both directions only when Element Call joins
-  within about 10 seconds of Mandelbrot. If it joins later, Mandelbrot plays its audio and video,
-  but Element Call cannot decrypt Mandelbrot's. Measured against Element Call v0.30.2 with a test
-  client that uses Mandelbrot's calling engine, not the app's UI or capture code; see
-  [tests/e2e/CONFORMANCE.md](../tests/e2e/CONFORMANCE.md#media-e2ee-key-derivation).
 * Element Call's experimental MSC4354 "matrix 2.0" mode (sticky timeline memberships) is not
   supported: Mandelbrot cannot see Element Call participants running in that mode.
 
@@ -158,11 +172,6 @@ Other MatrixRTC clients have not been tested.
 * **Both Mandelbrot users need a recent build**: builds from before the switch to Element Call's key
   derivation (HKDF) derive different media keys. Both users must run a build with this change to
   hear and see each other.
-* **Mandelbrot keeps sending with its first media key**: it hands out a new key when someone joins
-  more than 10 seconds after the current key was made, or leaves, but goes on encrypting with the
-  first one. A participant who only got the new key cannot hear or see you, and one who left can
-  still decrypt your media if they can still get it from the SFU. See
-  [tests/e2e/CONFORMANCE.md](../tests/e2e/CONFORMANCE.md#our-sender-stays-on-key-index-0).
 * **Mandelbrot does not ring**: starting a call does not send an `m.rtc.notification`, so the
   other side is not alerted. Tell them, or start the call from a client that rings.
 * **No device pickers**: input and output follow the system defaults (see

@@ -12,9 +12,12 @@ use gtk::{
     subclass::prelude::*,
 };
 use indexmap::IndexMap;
-use matrix_sdk::sync::RoomUpdates;
+use matrix_sdk::{RoomState, sync::RoomUpdates};
 use matrix_sdk_ui::eyeball_im::VectorDiff;
-use ruma::{OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName, RoomId, RoomOrAliasId, UserId};
+use ruma::{
+    OwnedRoomAliasId, OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName, RoomAliasId, RoomId,
+    RoomOrAliasId, UserId,
+};
 use tracing::{error, warn};
 
 mod metainfo;
@@ -573,15 +576,15 @@ impl RoomList {
             .borrow()
             .iter()
             .filter(|(_, room)| {
-                // We don't want a room that is not joined, it might not be the proper room for
-                // the given alias anymore.
-                if !room.is_joined() {
-                    return false;
-                }
-
                 let matrix_room = room.matrix_room();
-                matrix_room.canonical_alias().as_deref() == Some(room_alias)
-                    || matrix_room.alt_aliases().iter().any(|a| a == room_alias)
+                // Ask the SDK for the state: `Room::is_joined()` is only right once our own
+                // member is loaded, some time after the room was added to the list.
+                alias_names_room(
+                    room_alias,
+                    matrix_room.state(),
+                    matrix_room.canonical_alias().as_deref(),
+                    &matrix_room.alt_aliases(),
+                )
             })
             .map(|(room_id, room)| (room_id.clone(), room.clone()))
             .collect::<HashMap<_, _>>();
@@ -736,5 +739,64 @@ impl RoomList {
                 f(&obj);
             }),
         )
+    }
+}
+
+/// Whether `alias` names a room with the given state and aliases.
+///
+/// A room that is not joined is never named: it might not be the proper room
+/// for the alias anymore.
+fn alias_names_room(
+    alias: &RoomAliasId,
+    state: RoomState,
+    canonical_alias: Option<&RoomAliasId>,
+    alt_aliases: &[OwnedRoomAliasId],
+) -> bool {
+    state == RoomState::Joined
+        && (canonical_alias == Some(alias) || alt_aliases.iter().any(|a| a == alias))
+}
+
+#[cfg(test)]
+mod tests {
+    use ruma::{owned_room_alias_id, room_alias_id};
+
+    use super::*;
+
+    #[test]
+    fn an_alias_names_a_room_the_sdk_says_is_joined() {
+        let alias = room_alias_id!("#suite:example.org");
+        let other = room_alias_id!("#other:example.org");
+        let alt = [owned_room_alias_id!("#suite:example.org")];
+
+        assert!(alias_names_room(alias, RoomState::Joined, Some(alias), &[]));
+        assert!(alias_names_room(
+            alias,
+            RoomState::Joined,
+            Some(other),
+            &alt
+        ));
+        assert!(!alias_names_room(
+            alias,
+            RoomState::Joined,
+            Some(other),
+            &[]
+        ));
+        assert!(!alias_names_room(alias, RoomState::Joined, None, &[]));
+    }
+
+    #[test]
+    fn an_alias_does_not_name_a_room_that_is_not_joined() {
+        let alias = room_alias_id!("#suite:example.org");
+        for state in [
+            RoomState::Invited,
+            RoomState::Knocked,
+            RoomState::Left,
+            RoomState::Banned,
+        ] {
+            assert!(
+                !alias_names_room(alias, state, Some(alias), &[]),
+                "{state:?}"
+            );
+        }
     }
 }

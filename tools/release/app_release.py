@@ -14,14 +14,17 @@ When an app is released:
               and <n> counts this fork's releases of that version
               (lifafa-flatpak.yml refuses any other shape).
   mandelbrot  mandelbrot/Cargo.toml names a version that has no tag yet and is
-              newer than the last one. The tag is `mandelbrot-v<version>`. Its
+              newer than the last one, if there is one. The tag is
+              `mandelbrot-v<version>`. Its
               version bump stays a pull request (mandelbrot/RELEASING.md), since
               it needs a metainfo <release> entry, which publish-mandelbrot.yml's
               release job requires; without one nothing is tagged.
 
-Neither app is released before it has a tag of its own: the first release of
-each is tagged by hand, once the GHCR package it publishes to accepts pushes
-from this repository (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 3).
+Lifafa is not released before it has a tag of its own: its first release is
+tagged by hand, once the GHCR package it publishes to accepts pushes from this
+repository (docs/CUTOVER-LIFAFA-MANDELBROT.md, step 3). Mandelbrot's first
+release is planned like any later one: it ships as downloads on its GitHub
+Release and pushes nothing to GHCR.
 
 The tag goes on main's head, so the release runs the newest publish workflow.
 The evidence is the app's own CI: its push run on main at the newest commit
@@ -120,14 +123,12 @@ def plan_lifafa(head: str) -> str:
 def plan_mandelbrot(head: str) -> str:
     app = APPS["mandelbrot"]
     known = tags(app["prefix"])
-    if not known:
-        raise Skip("no mandelbrot-v* tag yet: the first release is tagged by hand")
     version = cargo_version(head, app["cargo"])
     tag = f"{app['prefix']}{version}"
     if tag in known:
         raise Skip(f"{tag} exists: Mandelbrot is released when its version is raised")
-    last = max(known, key=lambda t: version_key(t[len(app["prefix"]):]))
-    if version_key(version) <= version_key(last[len(app["prefix"]):]):
+    last = max(known, key=lambda t: version_key(t[len(app["prefix"]):]), default=None)
+    if last and version_key(version) <= version_key(last[len(app["prefix"]):]):
         raise Skip(f"mandelbrot/Cargo.toml names {version}, not newer than {last}")
     metainfo = git("show", f"{head}:{app['metainfo']}")
     if f'<release version="{version}"' not in metainfo:

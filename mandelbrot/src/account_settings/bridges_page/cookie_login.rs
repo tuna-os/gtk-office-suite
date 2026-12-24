@@ -4,30 +4,73 @@
 //!
 //! Every login gets an ephemeral `NetworkSession`: nothing the website stores
 //! is written to disk or shared with any other web view, and it is gone when
-//! the window closes.
+//! the login ends.
+//!
+//! What a step means (which values are acceptable, which are missing) is
+//! decided in `mandelbrot_bridges::provisioning`. Nothing here logs a value, a
+//! URL or what a script returned.
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use adw::prelude::*;
 use gettextrs::gettext;
 use gtk::glib::{self, clone};
-use mandelbrot_bridges::provisioning::{CookieField, CookieSourceType, Cookies};
+use mandelbrot_bridges::provisioning::{Cookie, CookieCollector, CookieSourceType, Cookies};
 use regex::Regex;
 use tracing::{debug, warn};
-use webkit6::{CookieManager, NetworkSession, WebView, prelude::*};
+use webkit6::{
+    CookieManager, LoadEvent, NetworkSession, URIRequest, UserContentInjectedFrames, UserScript,
+    UserScriptInjectionTime, WebView, prelude::*,
+};
 
 use super::login_dialog::BridgeLoginDialog;
 use crate::spawn;
 
-/// What the window has found so far, by field ID.
-type Found = Rc<RefCell<BTreeMap<String, String>>>;
+/// How long a hidden step may take. The user sees only a spinner, so it must
+/// end by itself.
+const HIDDEN_TIMEOUT: Duration = Duration::from_mins(1);
 
-/// A window running one cookie login.
-pub(crate) struct CookieLoginWindow;
+/// How long a failed script waits before it fails the login: leaving the page
+/// also makes its script fail, and that is no error.
+const SCRIPT_ERROR_DELAY: Duration = Duration::from_millis(500);
 
-impl CookieLoginWindow {
-    /// Open the sign-in window for `params`; on success, submit the values
-    /// through `dialog`.
+/// One cookie login.
+///
+/// Kept alive by its one-second timer, which stops once the login is over;
+/// every signal handler only holds a weak reference.
+pub(crate) struct CookieLogin {
+    dialog: glib::WeakRef<BridgeLoginDialog>,
+    params: Cookies,
+    wait_for: Option<Regex>,
+    collector: RefCell<CookieCollector>,
+    /// The web view, until the login is over.
+    web_view: RefCell<Option<WebView>>,
+    /// The window showing the web view, unless the step is hidden.
+    window: RefCell<Option<adw::Window>>,
+    started: Instant,
+    /// Counts the main-frame documents; 0 until the first one arrives.
+    document: Cell<u64>,
+    /// The document `extract_js` was last started in.
+    script_document: Cell<u64>,
+    /// Whether `extract_js` finished in the current document.
+    script_done: Cell<bool>,
+    /// The running `extract_js`. Its promise may stay pending for as long as
+    /// the page is open.
+    script_task: RefCell<Option<glib::JoinHandle<()>>>,
+    /// The running look at the cookies and local storage, so that two never
+    /// overlap.
+    poll_task: RefCell<Option<glib::JoinHandle<()>>>,
+    /// Whether the login is over: submitted, failed or closed.
+    done: Cell<bool>,
+}
+
+impl CookieLogin {
+    /// Run the login step `params`; on success, submit the values through
+    /// `dialog`. Opens the sign-in window, unless the step is hidden.
     pub(crate) fn run(dialog: &BridgeLoginDialog, params: Cookies) {
         // Only an https page. The bridge's `extract_js` runs in whatever
         // opens here, and its result goes to the bridge: a `file:` URL would
@@ -42,166 +85,457 @@ impl CookieLoginWindow {
                 return;
             }
         };
-
-        let session = NetworkSession::new_ephemeral();
-        let web_view = WebView::builder().network_session(&session).build();
-        if let Some(settings) = WebViewExt::settings(&web_view) {
-            if let Some(ua) = params.user_agent.as_deref() {
-                settings.set_user_agent(Some(ua));
+        let wait_for = match params.wait_for_url() {
+            Ok(wait_for) => wait_for,
+            Err(error) => {
+                warn!("The bridge sent an invalid wait_for_url_pattern: {error}");
+                dialog.fail(&gettext(
+                    "The bridge did not say correctly when the sign-in is finished",
+                ));
+                return;
             }
-            settings.set_enable_developer_extras(false);
+        };
+        let collector = CookieCollector::new(&params);
+        for field in collector.invalid_patterns() {
+            warn!(field, "The bridge sent an invalid pattern for a field");
+        }
+        for field in params.fields_without_source() {
+            // Notably `request_body`, which is not implemented.
+            warn!(
+                field,
+                "The bridge requires a field from a source that is not supported"
+            );
         }
 
-        let window = sign_in_window(dialog, &web_view);
+        let session = NetworkSession::new_ephemeral();
+        let web_view = web_view(&session, &params);
+        let login = Rc::new(Self {
+            dialog: dialog.downgrade(),
+            wait_for,
+            collector: RefCell::new(collector),
+            web_view: RefCell::new(Some(web_view.clone())),
+            window: RefCell::default(),
+            started: Instant::now(),
+            document: Cell::default(),
+            script_document: Cell::default(),
+            script_done: Cell::default(),
+            script_task: RefCell::default(),
+            poll_task: RefCell::default(),
+            done: Cell::default(),
+            params,
+        });
+        login.watch_web_view(&web_view);
 
-        let found: Found = Rc::default();
-        let done = Rc::new(std::cell::Cell::new(false));
-        watch_requests(&web_view, &params, &found);
-
-        let check = completion_check(dialog, &window, &web_view, &params, &found, &done);
-
-        web_view.connect_load_changed(clone!(
-            #[strong]
-            check,
-            move |_, event| {
-                if event == webkit6::LoadEvent::Finished {
-                    check();
-                }
-            }
-        ));
-        web_view.connect_uri_notify(clone!(
-            #[strong]
-            check,
-            move |_| check()
-        ));
-
-        window.connect_close_request(clone!(
+        // Closing the dialog cancels the login.
+        dialog.connect_closed(clone!(
             #[weak]
-            dialog,
-            #[strong]
-            done,
-            #[upgrade_or]
-            glib::Propagation::Proceed,
+            login,
             move |_| {
-                if !done.get() {
-                    dialog.fail(&gettext("The sign-in window was closed before finishing"));
-                }
-                glib::Propagation::Proceed
+                login.end();
             }
         ));
 
-        let cookie_manager = session.cookie_manager();
+        if login.params.hidden {
+            // WebKit loads pages and runs their scripts in a web view that is
+            // not in any window, so holding on to it is enough. The page is
+            // told that it is not visible.
+            dialog.show_loading(&gettext("Signing in…"));
+        } else {
+            let window = sign_in_window(dialog, &web_view);
+            window.connect_close_request(clone!(
+                #[weak]
+                login,
+                #[upgrade_or]
+                glib::Propagation::Proceed,
+                move |_| {
+                    // Already closing.
+                    login.window.take();
+                    login.fail(&gettext("The sign-in window was closed before finishing"));
+                    glib::Propagation::Proceed
+                }
+            ));
+            login.window.replace(Some(window));
+        }
+
+        // Sites also store sign-in data without navigating (a script sets a
+        // cookie or local storage), so look again every second.
+        glib::timeout_add_seconds_local(
+            1,
+            clone!(
+                #[strong]
+                login,
+                move || login.tick()
+            ),
+        );
+
         spawn!(clone!(
             #[weak]
-            web_view,
+            login,
             #[weak]
-            window,
-            #[strong]
-            check,
-            #[strong]
-            done,
+            web_view,
             async move {
-                if let Some(manager) = cookie_manager {
-                    for cookie in &params.initial_cookies {
+                if let Some(manager) = session.cookie_manager() {
+                    for cookie in &login.params.initial_cookies {
                         set_cookie(&manager, cookie).await;
                     }
                 }
+                if login.done.get() {
+                    return;
+                }
                 web_view.load_uri(url.as_str());
-                window.present();
-                // Sites also store sign-in data without navigating (a script sets
-                // a cookie or local storage), so look again every second while the
-                // window is open.
-                glib::timeout_add_seconds_local(
-                    1,
-                    clone!(
-                        #[weak]
-                        window,
-                        #[strong]
-                        check,
-                        #[strong]
-                        done,
-                        #[upgrade_or]
-                        glib::ControlFlow::Break,
-                        move || {
-                            if done.get() || !window.is_visible() {
-                                return glib::ControlFlow::Break;
-                            }
-                            check();
-                            glib::ControlFlow::Continue
-                        }
-                    ),
-                );
+                let window = login.window.borrow().clone();
+                if let Some(window) = window {
+                    window.present();
+                }
             }
         ));
     }
+
+    fn watch_web_view(self: &Rc<Self>, web_view: &WebView) {
+        web_view.connect_load_changed(clone!(
+            #[weak(rename_to = login)]
+            self,
+            move |_, event| match event {
+                LoadEvent::Committed => login.document_changed(),
+                LoadEvent::Finished => {
+                    login.run_extract_script();
+                    login.poll();
+                }
+                _ => {}
+            }
+        ));
+        web_view.connect_uri_notify(clone!(
+            #[weak(rename_to = login)]
+            self,
+            move |_| login.finish_if_complete()
+        ));
+        // Request headers and redirect targets are only seen while loading.
+        web_view.connect_resource_load_started(clone!(
+            #[weak(rename_to = login)]
+            self,
+            move |_, _, request| login.request_started(request)
+        ));
+    }
+
+    /// The one-second timer.
+    fn tick(self: &Rc<Self>) -> glib::ControlFlow {
+        if self.done.get() {
+            return glib::ControlFlow::Break;
+        }
+        if self.params.hidden && self.started.elapsed() >= HIDDEN_TIMEOUT {
+            self.fail(&gettext("The network’s website did not answer in time"));
+            return glib::ControlFlow::Break;
+        }
+        self.poll();
+        glib::ControlFlow::Continue
+    }
+
+    /// The main frame shows a new document: whatever still runs belongs to
+    /// the old one.
+    fn document_changed(&self) {
+        self.document.set(self.document.get() + 1);
+        self.script_done.set(false);
+        self.abort_tasks();
+    }
+
+    fn abort_tasks(&self) {
+        for task in [self.script_task.take(), self.poll_task.take()]
+            .into_iter()
+            .flatten()
+        {
+            task.abort();
+        }
+    }
+
+    /// Start `extract_js`, once per document. It runs as its own task, so a
+    /// promise that stays pending holds up nothing else.
+    fn run_extract_script(self: &Rc<Self>) {
+        let document = self.document.get();
+        if self.done.get() || self.script_document.replace(document) == document {
+            return;
+        }
+        let Some(js) = self.params.extract_script() else {
+            return;
+        };
+        let Some(web_view) = self.web_view.borrow().clone() else {
+            return;
+        };
+        let body = format!("return JSON.stringify(await ({js}));");
+        let task = spawn!(clone!(
+            #[weak(rename_to = login)]
+            self,
+            async move {
+                let result = web_view
+                    .call_async_javascript_function_future(&body, None, None, None)
+                    .await;
+                if login.done.get() || login.document.get() != document {
+                    return;
+                }
+                if let Ok(value) = result {
+                    // Not a string when the script returned nothing.
+                    if value.is_string()
+                        && !login
+                            .collector
+                            .borrow_mut()
+                            .accept_script_result(&value.to_str())
+                    {
+                        warn!("The bridge's extract script did not return an object");
+                    }
+                    login.script_done.set(true);
+                    // This task is over; don't let the end of the login abort
+                    // it while it runs.
+                    login.script_task.take();
+                    login.finish_if_complete();
+                    return;
+                }
+
+                // Don't log the error: it has the text of whatever the script
+                // threw.
+                warn!("The bridge's extract script failed");
+                if !login.params.js_required {
+                    return;
+                }
+                // A new document aborts this task while it waits.
+                glib::timeout_future(SCRIPT_ERROR_DELAY).await;
+                if web_view.is_loading() {
+                    return;
+                }
+                login.script_task.take();
+                login.fail(&gettext(
+                    "The bridge’s script did not work on the network’s website",
+                ));
+            }
+        ));
+        self.script_task.replace(Some(task));
+    }
+
+    /// Look at the cookies and local storage, unless that is still going on.
+    fn poll(self: &Rc<Self>) {
+        // Before the first document there is nothing but the initial cookies.
+        if self.done.get() || self.document.get() == 0 || self.poll_task.borrow().is_some() {
+            return;
+        }
+        let Some(web_view) = self.web_view.borrow().clone() else {
+            return;
+        };
+        let task = spawn!(clone!(
+            #[weak(rename_to = login)]
+            self,
+            async move {
+                login.collect_stored(&web_view).await;
+                login.poll_task.take();
+                login.finish_if_complete();
+            }
+        ));
+        self.poll_task.replace(Some(task));
+    }
+
+    /// Fill in the missing fields from the cookie jar and local storage.
+    async fn collect_stored(&self, web_view: &WebView) {
+        let mut cookies = match cookie_manager(web_view) {
+            Some(manager) => manager.all_cookies_future().await.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        // (name, domain, value) of every cookie; soup's getters take `&mut self`.
+        let cookies: Vec<(String, String, String)> = cookies
+            .iter_mut()
+            .map(|c| {
+                (
+                    c.name().map(|v| v.to_string()).unwrap_or_default(),
+                    c.domain().map(|v| v.to_string()).unwrap_or_default(),
+                    c.value().map(|v| v.to_string()).unwrap_or_default(),
+                )
+            })
+            .collect();
+
+        for field in &self.params.fields {
+            if self.collector.borrow().found().contains_key(&field.id) {
+                continue;
+            }
+            for source in &field.sources {
+                let accepted = match source.kind {
+                    CookieSourceType::Cookie => cookies
+                        .iter()
+                        .filter(|(name, domain, _)| {
+                            *name == source.name
+                                && source.cookie_domain.as_deref().is_none_or(|d| {
+                                    let d = d.trim_start_matches('.');
+                                    let cd = domain.trim_start_matches('.');
+                                    cd == d || cd.ends_with(&format!(".{d}"))
+                                })
+                        })
+                        .any(|(_, _, value)| self.accept(&field.id, value)),
+                    CookieSourceType::LocalStorage => {
+                        let script = format!(
+                            "localStorage.getItem({})",
+                            serde_json::to_string(&source.name).unwrap_or_default()
+                        );
+                        web_view
+                            .evaluate_javascript_future(&script, None, None)
+                            .await
+                            .ok()
+                            .filter(|v| !v.is_null() && !v.is_undefined())
+                            .is_some_and(|v| self.accept(&field.id, &v.to_str()))
+                    }
+                    // Headers and redirects are seen while pages load, in
+                    // `request_started`, and only `extract_js` returns special
+                    // values. `request_body` is not implemented; `run` warned
+                    // if the login needs it.
+                    CookieSourceType::RequestHeader
+                    | CookieSourceType::RedirectUrl
+                    | CookieSourceType::Special
+                    | CookieSourceType::RequestBody
+                    | CookieSourceType::Other(_) => false,
+                };
+                if accepted {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Take the fields that come from request headers and redirect targets.
+    fn request_started(self: &Rc<Self>, request: &URIRequest) {
+        if self.done.get() {
+            return;
+        }
+        let Some(uri) = request.uri() else {
+            return;
+        };
+        let sources = self.collector.borrow().request_sources(&uri);
+        for (field, source) in sources {
+            if source.kind == CookieSourceType::RedirectUrl {
+                self.accept(&field, &uri);
+                continue;
+            }
+            let header = request
+                .http_headers()
+                .and_then(|headers| headers.one(&source.name));
+            if let Some(value) = header {
+                self.accept(&field, &value);
+            } else if source.name.eq_ignore_ascii_case("cookie") {
+                self.accept_cookie_header(field, uri.to_string());
+            }
+        }
+        self.finish_if_complete();
+    }
+
+    /// `WebKit` adds the `Cookie` header in its network process, after the
+    /// request is announced here, so build it from this login's own cookies.
+    fn accept_cookie_header(self: &Rc<Self>, field: String, uri: String) {
+        let Some(manager) = self.web_view.borrow().as_ref().and_then(cookie_manager) else {
+            return;
+        };
+        spawn!(clone!(
+            #[weak(rename_to = login)]
+            self,
+            async move {
+                let mut cookies = manager.cookies_future(&uri).await.unwrap_or_default();
+                if login.done.get() {
+                    return;
+                }
+                let header = cookies
+                    .iter_mut()
+                    .map(|c| {
+                        format!(
+                            "{}={}",
+                            c.name().unwrap_or_default(),
+                            c.value().unwrap_or_default()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                login.accept(&field, &header);
+                login.finish_if_complete();
+            }
+        ));
+    }
+
+    fn accept(&self, field: &str, value: &str) -> bool {
+        self.collector.borrow_mut().accept(field, value)
+    }
+
+    /// Submit the values once they are all there and the page is where the
+    /// bridge wants it.
+    fn finish_if_complete(&self) {
+        // Without required fields, only the script can say what to submit.
+        let needs_script = self.params.extract_script().is_some()
+            && !self.params.fields.iter().any(|field| field.required);
+        if self.done.get()
+            || !self.collector.borrow().has_required()
+            || (needs_script && !self.script_done.get())
+        {
+            return;
+        }
+        let uri = self.web_view.borrow().as_ref().and_then(WebView::uri);
+        let url_ok = self
+            .wait_for
+            .as_ref()
+            .is_none_or(|re| uri.is_some_and(|uri| re.is_match(&uri)));
+        if !url_ok || !self.end() {
+            return;
+        }
+        let values = self.collector.borrow().found().clone();
+        debug!(fields = values.len(), "Cookie login collected its fields");
+        if let Some(dialog) = self.dialog.upgrade() {
+            dialog.submit_cookies(values);
+        }
+    }
+
+    /// End the login with an error, unless it is over already.
+    fn fail(&self, message: &str) {
+        if self.end()
+            && let Some(dialog) = self.dialog.upgrade()
+        {
+            dialog.fail(message);
+        }
+    }
+
+    /// End the login: close the window and let go of the web view, and with it
+    /// the session. Returns whether it was still going on.
+    fn end(&self) -> bool {
+        if self.done.replace(true) {
+            return false;
+        }
+        self.abort_tasks();
+        if let Some(web_view) = self.web_view.take() {
+            // Calls into the page keep the web view alive until they return,
+            // which a pending promise never does.
+            web_view.terminate_web_process();
+        }
+        if let Some(window) = self.window.take() {
+            window.close();
+        }
+        true
+    }
 }
 
-/// A callback that collects the fields so far and, once they are all there
-/// (and the page is where the bridge wants it), closes the window and
-/// submits them.
-fn completion_check(
-    dialog: &BridgeLoginDialog,
-    window: &adw::Window,
-    web_view: &WebView,
-    params: &Cookies,
-    found: &Found,
-    done: &Rc<std::cell::Cell<bool>>,
-) -> Rc<dyn Fn()> {
-    let params = params.clone();
-    let found = found.clone();
-    let done = done.clone();
-    let wait_for = params
-        .wait_for_url_pattern
-        .as_deref()
-        .and_then(|p| Regex::new(p).ok());
-    Rc::new(clone!(
-        #[weak]
-        dialog,
-        #[weak]
-        window,
-        #[weak]
-        web_view,
-        #[strong]
-        found,
-        #[strong]
-        done,
-        #[strong]
-        params,
-        move || {
-            spawn!(clone!(
-                #[weak]
-                dialog,
-                #[weak]
-                window,
-                #[weak]
-                web_view,
-                #[strong]
-                found,
-                #[strong]
-                done,
-                #[strong]
-                params,
-                #[strong]
-                wait_for,
-                async move {
-                    if done.get() {
-                        return;
-                    }
-                    collect(&web_view, &params, &found).await;
-                    let url_ok = wait_for
-                        .as_ref()
-                        .is_none_or(|re| web_view.uri().is_some_and(|uri| re.is_match(&uri)));
-                    if url_ok && has_required(&params.fields, &found.borrow()) {
-                        done.set(true);
-                        let values = found.borrow().clone();
-                        debug!(fields = values.len(), "Cookie login collected its fields");
-                        window.close();
-                        dialog.submit_cookies(values);
-                    }
-                }
-            ));
+/// The web view for a login, set up as the bridge asked.
+fn web_view(session: &NetworkSession, params: &Cookies) -> WebView {
+    let web_view = WebView::builder().network_session(session).build();
+    if let Some(settings) = WebViewExt::settings(&web_view) {
+        if let Some(ua) = params.web_view_user_agent() {
+            settings.set_user_agent(Some(ua));
         }
-    ))
+        settings.set_enable_developer_extras(false);
+    }
+    if let Some(js) = params.init_js.as_deref().filter(|js| !js.is_empty())
+        && let Some(manager) = web_view.user_content_manager()
+    {
+        manager.add_script(&UserScript::new(
+            js,
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        ));
+    }
+    web_view
+}
+
+/// The cookies of the web view's own, ephemeral session.
+fn cookie_manager(web_view: &WebView) -> Option<CookieManager> {
+    web_view.network_session()?.cookie_manager()
 }
 
 /// The window around the sign-in web view, showing the site's host.
@@ -240,177 +574,16 @@ fn sign_in_window(dialog: &BridgeLoginDialog, web_view: &WebView) -> adw::Window
     window
 }
 
-/// Collect the fields that come from request headers and redirect targets,
-/// which are only seen while pages load.
-fn watch_requests(web_view: &WebView, params: &Cookies, found: &Found) {
-    let found = found.clone();
-    // Request headers and redirect targets are only seen while loading.
-    let header_sources: Vec<(String, String, Option<Regex>)> = params
-        .fields
-        .iter()
-        .flat_map(|field| {
-            field
-                .sources
-                .iter()
-                .filter(|source| {
-                    matches!(
-                        source.kind,
-                        CookieSourceType::RequestHeader | CookieSourceType::RedirectUrl
-                    )
-                })
-                .map(|source| {
-                    (
-                        field.id.clone(),
-                        if source.kind == CookieSourceType::RedirectUrl {
-                            String::new()
-                        } else {
-                            source.name.clone()
-                        },
-                        source
-                            .request_url_regex
-                            .as_deref()
-                            .and_then(|r| Regex::new(r).ok()),
-                    )
-                })
-        })
-        .collect();
-    web_view.connect_resource_load_started(clone!(
-        #[strong]
-        found,
-        move |_, _resource, request| {
-            let Some(uri) = request.uri() else {
-                return;
-            };
-            for (field_id, header, url_regex) in &header_sources {
-                if url_regex.as_ref().is_some_and(|r| !r.is_match(&uri)) {
-                    continue;
-                }
-                let value = if header.is_empty() {
-                    Some(uri.to_string())
-                } else {
-                    request
-                        .http_headers()
-                        .and_then(|headers| headers.one(header))
-                        .map(|v| v.to_string())
-                };
-                if let Some(value) = value.filter(|v| !v.is_empty()) {
-                    found.borrow_mut().insert(field_id.clone(), value);
-                }
-            }
-        }
-    ));
-}
-
-async fn set_cookie(manager: &CookieManager, cookie: &mandelbrot_bridges::provisioning::Cookie) {
+async fn set_cookie(manager: &CookieManager, cookie: &Cookie) {
     let path = cookie
         .path
         .as_deref()
         .filter(|p| !p.is_empty())
         .unwrap_or("/");
     let mut soup_cookie = soup::Cookie::new(&cookie.name, &cookie.value, &cookie.domain, path, -1);
-    soup_cookie.set_secure(true);
+    soup_cookie.set_secure(cookie.is_secure());
+    soup_cookie.set_http_only(cookie.http_only);
     if let Err(error) = manager.add_cookie_future(&soup_cookie).await {
         warn!("Could not set initial cookie: {error}");
     }
-}
-
-/// Fill `found` from the cookie jar, local storage and `extract_js`.
-async fn collect(web_view: &WebView, params: &Cookies, found: &Found) {
-    let session = web_view.network_session();
-    let mut cookies = match session.as_ref().and_then(NetworkSession::cookie_manager) {
-        Some(manager) => manager.all_cookies_future().await.unwrap_or_default(),
-        None => Vec::new(),
-    };
-    // (name, domain, value) of every cookie; soup's getters take `&mut self`.
-    let cookies: Vec<(String, String, String)> = cookies
-        .iter_mut()
-        .map(|c| {
-            (
-                c.name().map(|v| v.to_string()).unwrap_or_default(),
-                c.domain().map(|v| v.to_string()).unwrap_or_default(),
-                c.value().map(|v| v.to_string()).unwrap_or_default(),
-            )
-        })
-        .collect();
-
-    for field in &params.fields {
-        if found.borrow().contains_key(&field.id) {
-            continue;
-        }
-        for source in &field.sources {
-            let value = match source.kind {
-                CookieSourceType::Cookie => cookies
-                    .iter()
-                    .find(|(name, domain, _)| {
-                        *name == source.name
-                            && source.cookie_domain.as_deref().is_none_or(|d| {
-                                let d = d.trim_start_matches('.');
-                                let cd = domain.trim_start_matches('.');
-                                cd == d || cd.ends_with(&format!(".{d}"))
-                            })
-                    })
-                    .map(|(_, _, value)| value.clone()),
-                CookieSourceType::LocalStorage => {
-                    let script = format!(
-                        "localStorage.getItem({})",
-                        serde_json::to_string(&source.name).unwrap_or_default()
-                    );
-                    web_view
-                        .evaluate_javascript_future(&script, None, None)
-                        .await
-                        .ok()
-                        .filter(|v| !v.is_null() && !v.is_undefined())
-                        .map(|v| v.to_str().to_string())
-                }
-                _ => None,
-            };
-            if let Some(value) = value.filter(|v| !v.is_empty()) {
-                if field
-                    .pattern
-                    .as_deref()
-                    .and_then(|p| Regex::new(p).ok())
-                    .is_some_and(|re| !re.is_match(&value))
-                {
-                    continue;
-                }
-                found.borrow_mut().insert(field.id.clone(), value);
-                break;
-            }
-        }
-    }
-
-    if let Some(js) = params.extract_js.as_deref().filter(|js| !js.is_empty()) {
-        let body = format!("return JSON.stringify(await ({js}));");
-        match web_view
-            .call_async_javascript_function_future(&body, None, None, None)
-            .await
-        {
-            Ok(value) if value.is_string() => {
-                let json = value.to_str().to_string();
-                if let Ok(map) = serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&json)
-                {
-                    let mut found = found.borrow_mut();
-                    for (key, value) in map {
-                        let value = match value {
-                            serde_json::Value::String(s) => s,
-                            serde_json::Value::Null => continue,
-                            other => other.to_string(),
-                        };
-                        if !value.is_empty() {
-                            found.insert(key, value);
-                        }
-                    }
-                }
-            }
-            Ok(_) => {}
-            Err(error) => debug!("Cookie login extract script failed: {error}"),
-        }
-    }
-}
-
-fn has_required(fields: &[CookieField], found: &BTreeMap<String, String>) -> bool {
-    fields
-        .iter()
-        .filter(|f| f.required)
-        .all(|f| found.contains_key(&f.id))
 }

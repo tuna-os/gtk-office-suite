@@ -72,6 +72,7 @@ from compare_ocr import (  # noqa: F401  (re-exported: tests and export_compare 
     ocr_words,
     printed_words,
     rescue_unread,
+    same_glyphs,
     union_words,
 )
 from compare_pixels import (  # noqa: F401
@@ -545,11 +546,13 @@ def compare_page(app, ref, ours, ref_words):
     ref_ink = ink_mask(np.asarray(ref)).sum()
     ink = float(ink_mask(np.asarray(ours)).sum() / ref_ink) if ref_ink else None
     ours_words = ocr_words(ours, app == "tables") if ref_words is not None else None
-    reread = None
+    reread = glyphs_agree = None
     if ref_words is not None and ours_words is not None:
-        reread = functools.partial(rescue_unread, ref.convert("L"), ours.convert("L"))
+        greys = ref.convert("L"), ours.convert("L")
+        reread = functools.partial(rescue_unread, *greys)
+        glyphs_agree = functools.partial(same_glyphs, *greys)
     detail = {}
-    words, disp, lost = match_words(ref_words, ours_words, reread=reread, detail=detail)
+    words, disp, lost = match_words(ref_words, ours_words, reread=reread, detail=detail, glyphs_agree=glyphs_agree)
     return {
         "missed_words": detail.get("missed_words", [])[:MISSED_WORDS_CAP],
         "lost_line_words": detail.get("lost_line_words", []),

@@ -1666,6 +1666,7 @@ letters = fixtures_letters.letters
 letters_floating_image_gap = fixtures_letters.letters_floating_image_gap
 letters_odt_page_break_spacing = fixtures_letters.letters_odt_page_break_spacing
 letters_odt_list_hanging = fixtures_letters.letters_odt_list_hanging
+letters_odt_footer_box_height = fixtures_letters.letters_odt_footer_box_height
 decks = fixtures_decks.decks
 
 
@@ -1675,6 +1676,7 @@ def main():
     letters(img)
     letters_odt_page_break_spacing()
     letters_odt_list_hanging()
+    letters_odt_footer_box_height()
     letters_floating_image_gap(img)
     tables(img)
     decks(img)

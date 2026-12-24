@@ -1176,6 +1176,7 @@ Making an event:
 Click an event for its details: when, how it repeats, where, the alerts,
 the people invited and where each stands, the notes, and **Join Meeting**
 when it links to Zoom, Google Meet, Teams, Webex, Jitsi or a similar
+service, or to a Matrix room. When an event links to both, it joins the
 service. A meeting someone else organized has **Accept**, **Maybe** and
 **Decline**, which mail the organizer the answer from your account and
 keep it in your copy. Double-click, or **Edit**, for the editor.
@@ -2355,14 +2356,19 @@ for its passphrase.
   attachment's place under the same name, and Undo brings the unsigned one
   back. Your own file is not changed. While it is being signed the attachment
   says *Signing…*, and the message cannot be sent, saved or closed: wait, or
-  remove the PDF first.
+  remove the PDF first. To keep the signed PDF as a file, right-click it again
+  and choose *Save a Copy…*. Every attachment has this, except a PDF while it
+  is being signed.
 - **In a reply:** open a PDF from a message you received, edit it in another
   app and save it there. Hylki then offers *Sign and Reply*, which attaches the
   signed copy to the reply. The stamp goes in the bottom right corner of the
   last page; to choose the place, reply with the changed file and sign it in
   the message instead.
 - **A document from Letters:** in Letters, choose *Send as PDF by Email…*, then
-  *Sign PDF…* on the attachment in the message that opens.
+  *Sign PDF…* on the attachment in the message that opens. Once it is signed,
+  you can right-click the attachment and choose *Save a Copy…* to keep the
+  signed PDF as a file, and then discard the message if you do not want to
+  send it.
 
 If the PDF cannot be signed, Hylki says so and the attachment stays as it was.
 In a message you are writing it also says why; [S/MIME](#smime-signed-mail)
@@ -3209,7 +3215,8 @@ unread does not turn the marks green, and stays in the Inbox.
 
 A receipt that comes back also posts a desktop notification, "Read by" the
 person, with the message's subject; clicking it opens the message. **Settings →
-General → Read receipts** turns it off. With **Show sender and subject** off it
+General → Read receipts** turns it off, and so does **Notify about** set to
+**None**. With **Show sender and subject** off it
 says only that a receipt came back, and receipts more than a day old, read for
 the first time, post nothing.
 
@@ -3315,6 +3322,49 @@ desktop does not share with sandboxed apps. The desktop may play a sound of
 its own for the notification as well; GNOME Settings → Notifications → Hylki →
 Sound Alerts turns that one off.
 
+#### The suite's notification policy
+
+**Settings → General → Notify about** offers **All mail** (the default),
+**Only mail addressed to you** or **None**. It can only silence: it applies on
+top of the switches here, and never adds a notification they would not show. A
+change applies at once.
+
+In the Flatpak the choice is for this app only: each app of the suite keeps
+its own value, so make the choice in each of them. Outside the Flatpak, with
+the settings stored in dconf, it is one choice shared with the suite's other
+apps installed that way. The row says which of the two applies.
+
+| Notification | All mail (`all`) | Only mail addressed to you (`mentions`) | None (`none`) |
+|---|---|---|---|
+| New mail with one of your addresses or aliases in To | shown | shown | silenced |
+| New mail that has you only in Cc or Bcc, or came through a mailing list | shown | silenced | silenced |
+| Read receipt | shown | shown | silenced |
+| Mail with a verification code, **Always notify about codes** on | shown | shown | shown |
+| Calendar reminder, mail error, message or assistant ready | shown | shown | shown |
+
+- The new-mail sound follows the notification, also when it plays alone while
+  the window is in front.
+- An address counts in any case and with a `+tag`. Silenced mail is not
+  counted in a notification that sums up several messages.
+- Codes expire within minutes and have a switch of their own. A code notified
+  for mail the policy silences looks as it does with **Desktop notifications**
+  off (see [Verification codes](#verification-codes)). An account has one
+  notification at a time, so it replaces one for other mail that came in with
+  it. With **Always notify about codes** off, mail with a code follows the
+  policy like other mail.
+- Reminders, errors and ready notices do not ask the policy: they are not
+  incoming messages. Their own switches still apply.
+- Unread counts, the tray icon's count and the badge are not affected.
+- Proton and Tuta list only the first recipient of new mail. With **Only mail
+  addressed to you**, mail that names you further on in To is silenced there.
+
+The choice is the `notification-policy` key of the `org.tunaos.suite`
+GSettings schema, not a Hylki file. Outside the Flatpak the row is greyed out
+when an administrator has locked the key in dconf; the Flatpak does not read
+the host's dconf settings, so neither a lock nor a default set there reaches
+it. The row is hidden where the schema is not installed; nothing is silenced
+then.
+
 #### Verification codes
 
 A new message that delivers a one-time sign-in code ("Your verification code
@@ -3344,7 +3394,8 @@ default), mark it as read, or move it to Trash (with the usual undo in the
 window).
 
 **Always notify about codes**, on by default, keeps the notification for mail
-with a code when **Settings → General → Desktop notifications** is off. Only
+with a code when **Settings → General → Desktop notifications** is off, or
+**Notify about** silences the mail. Only
 mail with a code is notified then, with **Copy Code** as its only button and
 without the new-mail sound; **Show sender and subject** still applies. When
 the code is only in the body, the notification comes once the body is in,

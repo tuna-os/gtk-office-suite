@@ -269,8 +269,8 @@ def step_login(driver, args):
 
     # Session setup for a brand-new account: create the crypto identity, then
     # account recovery, then acknowledge the recovery key. Each page is
-    # optional (the app skips what is already done), so loop until the main
-    # view shows up.
+    # optional (the app skips what is already done), and the "Login Complete"
+    # page waits for "Start Chatting", so loop until the main view shows up.
     deadline = time.monotonic() + args.timeout
     while time.monotonic() < deadline:
         label, node = driver.wait_for_any(
@@ -278,6 +278,7 @@ def step_login(driver, args):
                 ("main-view", named(*args.done_names)),
                 ("set-up", named("Set Up", roles=BUTTON)),
                 ("done", named("Done", roles=BUTTON)),
+                ("start-chatting", named("Start Chatting", roles=BUTTON)),
             ],
             max(1, deadline - time.monotonic()),
         )

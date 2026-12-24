@@ -1,6 +1,7 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashSet},
+    sync::Arc,
 };
 
 use futures_util::StreamExt;
@@ -12,7 +13,7 @@ use gtk::{
     subclass::prelude::*,
 };
 use matrix_sdk::{
-    Result as MatrixResult, RoomDisplayName, RoomMemberships, RoomState,
+    EncryptionState, Result as MatrixResult, RoomDisplayName, RoomMemberships, RoomState,
     deserialized_responses::{AmbiguityChange, RawAnySyncOrStrippedState, RawSyncOrStrippedState},
     event_handler::EventHandlerDropGuard,
     room::Room as MatrixRoom,
@@ -31,6 +32,8 @@ use ruma::{
             guest_access::GuestAccess,
             history_visibility::HistoryVisibility,
             member::{MembershipState, RoomMemberEventContent, SyncRoomMemberEvent},
+            pinned_events::RoomPinnedEventsEventContent,
+            power_levels::PowerLevelAction,
         },
     },
     room_version_rules::RoomVersionRules,
@@ -49,6 +52,8 @@ mod member;
 mod member_list;
 mod moderation;
 mod permissions;
+#[cfg(test)]
+pub(crate) mod pinned_events_tests;
 mod timeline;
 mod typing_list;
 mod widgets;
@@ -180,6 +185,17 @@ mod imp {
         /// homeserver.
         #[property(get)]
         joined_members_count: Cell<u64>,
+        /// The IDs of the pinned events of this room, in the order of the room
+        /// state.
+        pub(super) pinned_event_ids: RefCell<Vec<OwnedEventId>>,
+        /// Whether this room has pinned events.
+        #[property(get = Self::has_pinned_events)]
+        has_pinned_events: PhantomData<bool>,
+        /// Lock for changing the pinned events.
+        ///
+        /// A change replaces the whole list, so two at the same time would lose
+        /// one of them.
+        pub(super) pinned_events_lock: Arc<tokio::sync::Mutex<()>>,
         /// The member corresponding to our own user.
         #[property(get)]
         own_member: OnceCell<Member>,
@@ -227,6 +243,12 @@ mod imp {
         /// Whether this room is encrypted.
         #[property(get)]
         is_encrypted: Cell<bool>,
+        /// Whether this room is known not to be encrypted.
+        ///
+        /// This is not the opposite of `is-encrypted`: both are `false` while
+        /// the encryption state is unknown.
+        #[property(get)]
+        is_unencrypted: Cell<bool>,
         /// The join rule of this room.
         #[property(get)]
         join_rule: JoinRule,
@@ -340,8 +362,12 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for Room {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("room-forgotten").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    Signal::builder("room-forgotten").build(),
+                    Signal::builder("pinned-events-changed").build(),
+                ]
+            });
             SIGNALS.as_ref()
         }
 
@@ -1384,6 +1410,27 @@ mod imp {
             ));
         }
 
+        /// Whether this room has pinned events.
+        fn has_pinned_events(&self) -> bool {
+            !self.pinned_event_ids.borrow().is_empty()
+        }
+
+        /// Set the IDs of the pinned events of this room.
+        fn set_pinned_event_ids(&self, event_ids: Vec<OwnedEventId>) {
+            if *self.pinned_event_ids.borrow() == event_ids {
+                return;
+            }
+
+            let had_pinned_events = self.has_pinned_events();
+            self.pinned_event_ids.replace(event_ids);
+
+            let obj = self.obj();
+            obj.emit_by_name::<()>("pinned-events-changed", &[]);
+            if self.has_pinned_events() != had_pinned_events {
+                obj.notify_has_pinned_events();
+            }
+        }
+
         /// The live timeline of this room.
         fn live_timeline(&self) -> &Timeline {
             self.live_timeline
@@ -1572,6 +1619,12 @@ mod imp {
                         error!("Could not load room encryption state: {error}");
                     }
                 }
+            }
+
+            let is_unencrypted = matrix_room.encryption_state() == EncryptionState::NotEncrypted;
+            if self.is_unencrypted.get() != is_unencrypted {
+                self.is_unencrypted.set(is_unencrypted);
+                self.obj().notify_is_unencrypted();
             }
         }
 
@@ -2096,6 +2149,72 @@ impl Room {
             .map_err(|error| {
                 error!("Could not change thread subscription: {error}");
             })
+    }
+
+    /// Whether the event with the given ID is pinned in this room.
+    pub(crate) fn is_pinned(&self, event_id: &EventId) -> bool {
+        self.imp()
+            .pinned_event_ids
+            .borrow()
+            .iter()
+            .any(|id| id == event_id)
+    }
+
+    /// Whether our own user is allowed to change the pinned events of this
+    /// room.
+    pub(crate) fn can_pin(&self) -> bool {
+        self.permissions()
+            .is_allowed_to(PowerLevelAction::SendState(
+                StateEventType::RoomPinnedEvents,
+            ))
+    }
+
+    /// Pin or unpin the event with the given ID.
+    pub(crate) async fn set_pinned(&self, event_id: OwnedEventId, pinned: bool) -> Result<(), ()> {
+        let matrix_room = self.matrix_room().clone();
+        let lock = self.imp().pinned_events_lock.clone();
+        let handle = spawn_tokio!(async move {
+            let _guard = lock.lock().await;
+
+            // Change the list that the homeserver has now: the one we got from
+            // sync might miss the latest change, and sending it would undo it.
+            let mut event_ids = matrix_room.load_pinned_events().await?.unwrap_or_default();
+            if event_ids.contains(&event_id) == pinned {
+                return Ok(());
+            }
+
+            if pinned {
+                event_ids.push(event_id);
+            } else {
+                event_ids.retain(|id| *id != event_id);
+            }
+
+            matrix_room
+                .send_state_event(RoomPinnedEventsEventContent::new(event_ids))
+                .await
+                .map(|_| ())
+        });
+
+        handle
+            .await
+            .expect("task was not aborted")
+            .map_err(|error: matrix_sdk::Error| {
+                error!("Could not change pinned events: {error}");
+            })
+    }
+
+    /// Connect to the signal emitted when the pinned events changed.
+    pub(crate) fn connect_pinned_events_changed<F: Fn(&Self) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "pinned-events-changed",
+            true,
+            closure_local!(move |obj: Self| {
+                f(&obj);
+            }),
+        )
     }
 
     /// Send a threaded read receipt for the given thread timeline.
