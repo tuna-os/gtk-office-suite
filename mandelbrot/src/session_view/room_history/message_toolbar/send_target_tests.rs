@@ -31,12 +31,14 @@ use crate::{
 const OWN_USER: &str = "@user:matrix.example";
 const FIRST_ROOM: &str = "!first:matrix.example";
 const SECOND_ROOM: &str = "!second:matrix.example";
+/// A room where we may not send messages.
+const READ_ONLY_ROOM: &str = "!read-only:matrix.example";
 
 /// The rooms where a message was sent, as they appear in the request paths.
 type SentTo = Arc<Mutex<Vec<String>>>;
 
 fn sync_response() -> JsonValue {
-    let room = || {
+    let room = |power_levels: JsonValue| {
         let events = [
             (
                 "m.room.create",
@@ -48,11 +50,7 @@ fn sync_response() -> JsonValue {
                 OWN_USER.to_owned(),
                 json!({ "membership": "join" }),
             ),
-            (
-                "m.room.power_levels",
-                String::new(),
-                json!({ "users": { OWN_USER: 100 } }),
-            ),
+            ("m.room.power_levels", String::new(), power_levels),
         ]
         .into_iter()
         .enumerate()
@@ -72,7 +70,11 @@ fn sync_response() -> JsonValue {
 
     json!({
         "next_batch": "1",
-        "rooms": { "join": { FIRST_ROOM: room(), SECOND_ROOM: room() } },
+        "rooms": { "join": {
+            FIRST_ROOM: room(json!({ "users": { OWN_USER: 100 } })),
+            SECOND_ROOM: room(json!({ "users": { OWN_USER: 100 } })),
+            READ_ONLY_ROOM: room(json!({ "events_default": 50 })),
+        } },
     })
 }
 
@@ -161,6 +163,7 @@ struct Fixture {
     toolbar: MessageToolbar,
     window: adw::Window,
     second_timeline: Timeline,
+    read_only_timeline: Timeline,
     sent_to: SentTo,
     // The rooms only hold weak references to their session.
     _session: Session,
@@ -206,7 +209,6 @@ impl Fixture {
                 )
                 .await
                 .unwrap();
-            client.event_cache().subscribe().unwrap();
             let response = client.sync_once(SyncSettings::default()).await.unwrap();
             (client, response.rooms)
         })
@@ -217,7 +219,7 @@ impl Fixture {
         session.room_list().handle_room_updates(rooms);
 
         let mut timelines = Vec::new();
-        for id in [FIRST_ROOM, SECOND_ROOM] {
+        for id in [FIRST_ROOM, SECOND_ROOM, READ_ONLY_ROOM] {
             let room = session.room_list().get(id.try_into().unwrap()).unwrap();
             let timeline = room.live_timeline();
             // Timelines are preloaded one at a time, so don't wait for the rooms
@@ -227,8 +229,17 @@ impl Fixture {
                 timeline.state() == LoadingState::Ready
             })
             .await;
+            // The permissions are loaded on their own, and nothing can be sent
+            // before that.
+            if id != READ_ONLY_ROOM {
+                wait_until("we may send messages", || {
+                    room.permissions().can_send_message()
+                })
+                .await;
+            }
             timelines.push(timeline);
         }
+        let read_only_timeline = timelines.pop().unwrap();
         let second_timeline = timelines.pop().unwrap();
 
         let toolbar = glib::Object::new::<MessageToolbar>();
@@ -240,6 +251,7 @@ impl Fixture {
             toolbar,
             window,
             second_timeline,
+            read_only_timeline,
             sent_to,
             _session: session,
         }
@@ -248,6 +260,12 @@ impl Fixture {
     /// Show the other room, like another app can make us do.
     fn show_second_room(&self) {
         self.toolbar.set_timeline(Some(&self.second_timeline));
+    }
+
+    /// Show a room where we may not send messages.
+    fn show_read_only_room(&self) {
+        self.toolbar.set_timeline(Some(&self.read_only_timeline));
+        assert!(!self.toolbar.imp().can_compose_message());
     }
 
     /// Wait for the preview of an attachment, and confirm it.
@@ -354,12 +372,12 @@ async fn a_chosen_file_goes_to_the_room_where_it_was_asked_for() {
     fixture.assert_sent_to_the_first_room().await;
 }
 
-/// Paste what is in the clipboard, and show the other room before it was read.
-async fn paste_and_show_second_room(fixture: &Fixture) {
+/// Paste what is in the clipboard, and show another room before it was read.
+async fn paste_and_show(fixture: &Fixture, show_other_room: fn(&Fixture)) {
     let toolbar = fixture.toolbar.clone();
     let mut paste = pin!(async move { toolbar.imp().read_clipboard_file().await });
     assert!(futures_util::poll!(paste.as_mut()).is_pending());
-    fixture.show_second_room();
+    show_other_room(fixture);
 
     let confirm = pin!(fixture.confirm_preview());
     futures_util::future::join(paste, confirm).await;
@@ -370,7 +388,7 @@ async fn a_pasted_image_goes_to_the_room_where_it_was_pasted() {
     let fixture = Fixture::new().await;
     fixture.toolbar.clipboard().set_texture(&texture());
 
-    paste_and_show_second_room(&fixture).await;
+    paste_and_show(&fixture, Fixture::show_second_room).await;
 
     fixture.assert_sent_to_the_first_room().await;
 }
@@ -379,9 +397,30 @@ async fn a_pasted_image_goes_to_the_room_where_it_was_pasted() {
 async fn a_pasted_file_goes_to_the_room_where_it_was_pasted() {
     let fixture = Fixture::new().await;
     let (file, _stream) = text_file();
-    fixture.toolbar.clipboard().set_value(&file.to_value());
+    fixture.toolbar.clipboard().set(&file);
 
-    paste_and_show_second_room(&fixture).await;
+    paste_and_show(&fixture, Fixture::show_second_room).await;
+
+    fixture.assert_sent_to_the_first_room().await;
+}
+
+#[gtk::test]
+async fn a_pasted_image_is_kept_when_a_read_only_room_is_shown() {
+    let fixture = Fixture::new().await;
+    fixture.toolbar.clipboard().set_texture(&texture());
+
+    paste_and_show(&fixture, Fixture::show_read_only_room).await;
+
+    fixture.assert_sent_to_the_first_room().await;
+}
+
+#[gtk::test]
+async fn a_pasted_file_is_kept_when_a_read_only_room_is_shown() {
+    let fixture = Fixture::new().await;
+    let (file, _stream) = text_file();
+    fixture.toolbar.clipboard().set(&file);
+
+    paste_and_show(&fixture, Fixture::show_read_only_room).await;
 
     fixture.assert_sent_to_the_first_room().await;
 }

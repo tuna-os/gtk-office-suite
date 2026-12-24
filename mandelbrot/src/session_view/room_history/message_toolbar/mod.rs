@@ -174,7 +174,12 @@ mod imp {
         type ParentType = adw::Bin;
 
         fn class_init(klass: &mut Self::Class) {
+            // The template uses these, and `TemplateChild` doesn't register
+            // them.
             CustomEntry::ensure_type();
+            LabelWithWidgets::ensure_type();
+            LoadingButton::ensure_type();
+            MessageContent::ensure_type();
 
             Self::bind_template(klass);
             Self::bind_template_callbacks(klass);
@@ -1503,9 +1508,6 @@ mod imp {
             let Some(_send_guard) = self.send_guard.try_lock() else {
                 return;
             };
-            if !self.can_compose_message() {
-                return;
-            }
 
             let obj = self.obj();
             let filename = filename_for_mime(Some(mime::IMAGE_PNG.as_ref()), None);
@@ -1585,6 +1587,9 @@ mod imp {
         /// Shows a preview of the file first, if possible, and asks the user to
         /// confirm the action.
         pub(super) async fn send_file(&self, file: gio::File) {
+            if !self.can_compose_message() {
+                return;
+            }
             let Some(timeline) = self.timeline.upgrade() else {
                 return;
             };
@@ -1593,13 +1598,13 @@ mod imp {
         }
 
         /// Like [`Self::send_file()`], for the given timeline.
+        ///
+        /// The caller checks that we can send a message there, before anything
+        /// is awaited.
         async fn send_file_to(&self, timeline: &Timeline, file: gio::File) {
             let Some(_send_guard) = self.send_guard.try_lock() else {
                 return;
             };
-            if !self.can_compose_message() {
-                return;
-            }
 
             self.send_file_inner(timeline, file).await;
         }
@@ -1672,7 +1677,11 @@ mod imp {
 
         /// Read the file data from the clipboard and send it.
         pub(super) async fn read_clipboard_file(&self) {
-            // What is pasted is for this room, even if reading it takes a while.
+            // What is pasted is for this room, even if reading it takes a while,
+            // so check now that we can send it there.
+            if !self.can_compose_message() {
+                return;
+            }
             let Some(timeline) = self.timeline.upgrade() else {
                 return;
             };
