@@ -31,6 +31,7 @@ pub(crate) mod matrix;
 pub(crate) mod media;
 pub(crate) mod notifications;
 mod placeholder_object;
+pub(crate) mod received_file;
 mod single_item_list_model;
 pub(crate) mod sourceview;
 pub(crate) mod string;

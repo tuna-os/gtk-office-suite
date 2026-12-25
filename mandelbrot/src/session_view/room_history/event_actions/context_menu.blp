@@ -86,6 +86,12 @@ menu event-actions-menu {
     }
 
     item {
+      label: _("_Open");
+      action: "event.file-open";
+      hidden-when: "action-missing";
+    }
+
+    item {
       label: _("S_ave Image");
       action: "event.save-image";
       hidden-when: "action-missing";

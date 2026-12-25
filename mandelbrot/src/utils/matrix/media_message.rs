@@ -1,3 +1,6 @@
+use std::path::PathBuf;
+
+use adw::prelude::{AlertDialogExt, AlertDialogExtManual};
 use gettextrs::gettext;
 use gtk::{gio, glib, prelude::*};
 use matrix_sdk::Client;
@@ -17,10 +20,11 @@ use ruma::{
 use tracing::{debug, error};
 
 use crate::{
+    PROFILE,
     components::ContentType,
     gettext_f,
     prelude::*,
-    toast,
+    spawn_tokio, toast,
     utils::{
         File,
         media::{
@@ -31,7 +35,7 @@ use crate::{
                 ThumbnailDownloader, ThumbnailSettings,
             },
         },
-        save_data_to_tmp_file,
+        received_file, save_data_to_tmp_file,
     },
 };
 
@@ -212,6 +216,57 @@ impl MediaMessage {
         Ok(save_data_to_tmp_file(data).await?)
     }
 
+    /// Open a decrypted, read-only copy of the media in the default app.
+    ///
+    /// Asks first if the file could run code.
+    pub(crate) async fn open(
+        self,
+        timestamp: &glib::DateTime,
+        client: &Client,
+        parent: &impl IsA<gtk::Widget>,
+    ) {
+        let filename = self.filename(timestamp);
+
+        let data = match self.into_content(client).await {
+            Ok(data) => data,
+            Err(error) => {
+                error!("Could not retrieve media file: {error}");
+                toast!(parent, error.to_user_facing());
+
+                return;
+            }
+        };
+
+        if received_file::needs_warning(&filename, &data) && !confirm_open(&filename, parent).await
+        {
+            return;
+        }
+
+        let path = match received_file::stage(&opened_files_dir(), &filename, &data) {
+            Ok(path) => path,
+            Err(error) => {
+                error!("Could not write file to open: {error}");
+                toast!(parent, gettext("Could not open file"));
+
+                return;
+            }
+        };
+
+        if let Err(error) = open_with_default_app(path.clone()).await {
+            received_file::unstage(&path);
+
+            if matches!(
+                error,
+                ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)
+            ) {
+                debug!("App chooser dismissed by user");
+            } else {
+                error!("Could not open file: {error}");
+                toast!(parent, gettext("Could not open file"));
+            }
+        }
+    }
+
     /// Save the content of the media to a file selected by the user.
     ///
     /// Shows a dialog to the user to select a file on the system.
@@ -266,6 +321,54 @@ impl MediaMessage {
             }
         }
     }
+}
+
+/// The directory of the decrypted copies that other apps were given.
+fn opened_files_dir() -> PathBuf {
+    received_file::staging_root(
+        std::env::var("FLATPAK_ID").ok().as_deref(),
+        &glib::user_runtime_dir(),
+        PROFILE.dir_name().as_ref(),
+    )
+}
+
+/// Remove the decrypted copies that other apps were given.
+pub(crate) fn remove_opened_files() {
+    received_file::purge(&opened_files_dir());
+}
+
+/// Warn that the file could run code, and ask whether to open it.
+async fn confirm_open(filename: &str, parent: &impl IsA<gtk::Widget>) -> bool {
+    let dialog = adw::AlertDialog::builder()
+        .default_response("cancel")
+        .heading(gettext("Open This File?"))
+        .body(gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name.
+            "“{filename}” may be a program or contain code that can harm your computer. Only open it if you trust the sender.",
+            &[("filename", filename)],
+        ))
+        .build();
+    dialog.add_responses(&[
+        ("cancel", &gettext("Cancel")),
+        ("open", &gettext("Open Anyway")),
+    ]);
+    dialog.set_response_appearance("open", adw::ResponseAppearance::Destructive);
+
+    dialog.choose_future(Some(parent)).await == "open"
+}
+
+/// Hand the file to the default app through the `OpenURI` portal, read-only.
+async fn open_with_default_app(path: PathBuf) -> Result<(), ashpd::Error> {
+    spawn_tokio!(async move {
+        let file = std::fs::File::open(path)?;
+        ashpd::desktop::open_uri::OpenFileRequest::default()
+            .send_file(&file)
+            .await?
+            .response()
+    })
+    .await
+    .expect("task was not aborted")
 }
 
 impl From<AudioMessageEventContent> for MediaMessage {
