@@ -80,7 +80,8 @@ mod tests {
         suite_common::gtk_test::run(|| {
             let app = adw::Application::builder().flags(gio::ApplicationFlags::NON_UNIQUE).build();
             app.register(gio::Cancellable::NONE).expect("register");
-            register(&app, &adw::ApplicationWindow::new(&app), &adw::HeaderBar::new());
+            let window = suite_common::SuiteWindow::new(&app, "Decks", Vec::new(), Vec::new()).window;
+            register(&app, &window, &adw::HeaderBar::new());
             assert_eq!(
                 suite_common::actions::label_for("app.present-in-call").as_deref(),
                 Some("Present in Call…")
