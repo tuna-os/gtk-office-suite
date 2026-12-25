@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -6,12 +6,17 @@ use gtk::{gio, glib, glib::clone};
 use matrix_sdk::attachment::BaseAudioInfo;
 use tracing::warn;
 
+mod mpris;
 mod waveform;
 mod waveform_paintable;
 
-use self::waveform::Waveform;
+use self::{
+    mpris::{MprisPlayer, Publication},
+    waveform::Waveform,
+};
 use crate::{
     MEDIA_FILE_NOTIFIER,
+    config::APP_ID,
     session::Session,
     spawn,
     utils::{
@@ -72,6 +77,8 @@ mod imp {
         duration: Cell<Duration>,
         /// The notifier for the media file, if any.
         media_notifier: RefCell<Option<OneshotNotifier>>,
+        /// The MPRIS entry of the media file, until its playback ends.
+        mpris: RefCell<Option<Publication>>,
     }
 
     #[glib::object_subclass]
@@ -228,6 +235,7 @@ mod imp {
         /// Convenience method to set the state to `Error` with the given error
         /// message.
         fn set_error(&self, error: &str) {
+            self.mpris.take();
             self.set_state(LoadingState::Error);
             self.error_img.set_tooltip_text(Some(error));
         }
@@ -241,6 +249,64 @@ mod imp {
             self.duration.set(duration);
             self.update_duration_labels_width();
             self.update_position_labels();
+            self.update_mpris();
+        }
+
+        /// Keep the MPRIS entry in step with the playback of the media file.
+        fn connect_mpris(&self, media_file: &gtk::MediaFile) {
+            media_file.connect_playing_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.update_mpris();
+                }
+            ));
+            media_file.connect_ended_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |media_file| {
+                    if media_file.is_ended() {
+                        imp.mpris.take();
+                    }
+                }
+            ));
+        }
+
+        /// Publish the media file over MPRIS once it plays, and keep that entry
+        /// up to date.
+        fn update_mpris(&self) {
+            let Some(media_file) = self.media_file.borrow().clone() else {
+                return;
+            };
+
+            if let Some(publication) = &*self.mpris.borrow()
+                && publication.is_active()
+            {
+                publication.update();
+                return;
+            }
+
+            if !media_file.is_playing() {
+                return;
+            }
+            let Some(app) = gio::Application::default() else {
+                return;
+            };
+            let Some(connection) = app.dbus_connection() else {
+                return;
+            };
+
+            let title = self.source_name();
+            let player = Rc::new(PublishedMedia {
+                media_file: media_file.downgrade(),
+                title,
+            });
+            match mpris::publish(&connection, APP_ID, player) {
+                Ok(publication) => {
+                    self.mpris.replace(Some(publication));
+                }
+                Err(error) => warn!("Could not publish audio over MPRIS: {error}"),
+            }
         }
 
         /// Update the width of labels presenting a duration.
@@ -268,14 +334,16 @@ mod imp {
 
         /// Update the name of the source.
         fn update_source_name(&self) {
-            let name = self
-                .source
+            self.name_label.set_label(&self.source_name());
+        }
+
+        /// The name of the current source, if any.
+        fn source_name(&self) -> String {
+            self.source
                 .borrow()
                 .as_ref()
                 .map(AudioPlayerSource::name)
-                .unwrap_or_default();
-
-            self.name_label.set_label(&name);
+                .unwrap_or_default()
         }
 
         /// Update the labels displaying the position in the audio stream.
@@ -389,6 +457,8 @@ mod imp {
                 }
             ));
 
+            self.connect_mpris(&media_file);
+
             let gfile = file.as_gfile();
             media_file.set_file(Some(&gfile));
             self.media_file.replace(Some(media_file));
@@ -435,6 +505,7 @@ mod imp {
         /// Clear the media file, if any.
         fn clear(&self) {
             self.set_state(LoadingState::Initial);
+            self.mpris.take();
 
             if let Some(media_file) = self.media_file.take() {
                 if media_file.is_playing() {
@@ -488,6 +559,10 @@ mod imp {
                 if !duration.is_zero() {
                     let timestamp = duration.as_micros() as f64 * f64::from(new_position);
                     media_file.seek(timestamp as i64);
+
+                    if let Some(publication) = &*self.mpris.borrow() {
+                        publication.seeked(timestamp as i64);
+                    }
                 }
             } else {
                 self.waveform.set_position(new_position);
@@ -518,6 +593,64 @@ impl AudioPlayer {
 impl Default for AudioPlayer {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The media file of an audio player, as MPRIS sees it.
+struct PublishedMedia {
+    media_file: glib::WeakRef<gtk::MediaFile>,
+    title: String,
+}
+
+impl MprisPlayer for PublishedMedia {
+    fn title(&self) -> String {
+        self.title.clone()
+    }
+
+    fn is_playing(&self) -> bool {
+        self.media_file.upgrade().is_some_and(|m| m.is_playing())
+    }
+
+    fn position(&self) -> i64 {
+        self.media_file.upgrade().map_or(0, |m| m.timestamp())
+    }
+
+    fn duration(&self) -> i64 {
+        self.media_file.upgrade().map_or(0, |m| m.duration())
+    }
+
+    fn volume(&self) -> f64 {
+        self.media_file.upgrade().map_or(1.0, |m| m.volume())
+    }
+
+    fn set_volume(&self, volume: f64) {
+        if let Some(media_file) = self.media_file.upgrade() {
+            media_file.set_volume(volume);
+        }
+    }
+
+    fn play(&self) {
+        if let Some(media_file) = self.media_file.upgrade() {
+            media_file.set_playing(true);
+        }
+    }
+
+    fn pause(&self) {
+        if let Some(media_file) = self.media_file.upgrade() {
+            media_file.set_playing(false);
+        }
+    }
+
+    fn seek_to(&self, position: i64) {
+        if let Some(media_file) = self.media_file.upgrade() {
+            media_file.seek(position);
+        }
+    }
+
+    fn raise(&self) {
+        if let Some(app) = gio::Application::default() {
+            app.activate();
+        }
     }
 }
 
