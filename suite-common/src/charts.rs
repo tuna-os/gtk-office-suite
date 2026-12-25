@@ -1442,12 +1442,28 @@ mod tests {
     /// where LibreOffice does: (left, right, top, bottom) of the gridlines,
     /// measured on its rendering at 9×6 cm and 14×9 cm (render lab
     /// `tables/chart-line` and `-scatter`).
+    ///
+    /// It was measured in Carlito. Another font, where neither it nor
+    /// Calibri is installed, moves the left and right edges by as much as
+    /// its labels are wider, give or take one more pixel of rounding.
     #[test]
     fn a_line_or_scatter_plot_stands_where_libreoffice_puts_it() {
         let categories: Vec<String> = ["1", "2.5", "4", "6"].iter().map(|s| s.to_string()).collect();
         let values = [3.0, 7.0, 5.0, 9.0];
         let one = [Series { name: Some("Column B"), values: &values }];
         let (r, g, b) = grid_colour();
+        const CARLITO_10: f64 = 13.5;
+        const CARLITO_COLUMN_B: f64 = 52.1;
+        // How much wider than Carlito's this machine's font draws the
+        // widest value label and the legend's name.
+        let (axis_extra, name_extra) = {
+            let surface = ImageSurface::create(Format::ARgb32, 1, 1).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            crate::use_ui_font_rendering(&cr);
+            cr.select_font_face("Calibri", gtk4::cairo::FontSlant::Normal, gtk4::cairo::FontWeight::Normal);
+            cr.set_font_size(CHART_TEXT_PX);
+            (text_w(&cr, "10") - CARLITO_10, text_w(&cr, "Column B") - CARLITO_COLUMN_B)
+        };
         for (w, h, line, scatter) in [(340, 227, (24, 231, 11, 205), (24, 251, 11, 205)), (529, 340, (27, 416, 13, 316), (27, 436, 13, 316))] {
             for (kind, want) in [(ChartKind::Line, line), (ChartKind::Scatter, scatter)] {
                 let mut s = render_chart_series(&categories, &one, kind, w, h);
@@ -1458,9 +1474,12 @@ mod tests {
                 let y = rows.1;
                 let cols: Vec<usize> = (0..w as usize).filter(|x| px[y * stride + x * 4..][..3] == [b, g, r]).collect();
                 let got = (cols[0], *cols.last().unwrap(), rows.0, rows.1);
-                let near = |a: usize, b: usize| a.abs_diff(b) <= 1;
+                let (left, right, top, bottom): (usize, usize, usize, usize) = want;
+                let want = ((left as f64 + axis_extra).round() as usize, (right as f64 - name_extra).round() as usize, top, bottom);
+                let near = |a: usize, b: usize, slack: usize| a.abs_diff(b) <= slack;
+                let across = if name_extra.abs() < 0.5 { 1 } else { 2 };
                 assert!(
-                    near(got.0, want.0) && near(got.1, want.1) && near(got.2, want.2) && near(got.3, want.3),
+                    near(got.0, want.0, across) && near(got.1, want.1, across) && near(got.2, want.2, 1) && near(got.3, want.3, 1),
                     "{kind:?} {w}x{h}: {got:?}, LibreOffice {want:?}"
                 );
             }
