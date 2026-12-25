@@ -142,6 +142,10 @@ impl AttachmentDrawer {
             .accel("space");
             first.insert(0, preview);
         }
+        first.extend(
+            self.item_at(index)
+                .and_then(|a| crate::desktop::chat_share::menu_entry(a, self.window())),
+        );
         // The drawer gathers the whole conversation's files; this finds the
         // message a file came with (#213).
         let s = sender.clone();
