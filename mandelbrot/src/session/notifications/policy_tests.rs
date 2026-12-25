@@ -73,6 +73,8 @@ pub(super) enum Sending {
     Tombstoned,
     /// A bridge that does not support replies, and only short messages.
     Bridged,
+    /// The power levels have not been synced.
+    NoPowerLevels,
 }
 
 /// The messages that a homeserver received, as pairs of the path of the request
@@ -114,9 +116,11 @@ impl TestRoom {
         };
         let mut state = vec![
             state_event("m.room.create", "", json!({ "room_version": "10" })),
-            state_event("m.room.power_levels", "", power_levels),
             state_event("m.room.member", ALICE, json!({ "membership": "join" })),
         ];
+        if !matches!(self.sending, Sending::NoPowerLevels) {
+            state.push(state_event("m.room.power_levels", "", power_levels));
+        }
         if !self.is_direct {
             state.push(state_event(
                 "m.room.member",
@@ -132,7 +136,7 @@ impl TestRoom {
             ));
         }
         match self.sending {
-            Sending::Free | Sending::ReadOnly => {}
+            Sending::Free | Sending::ReadOnly | Sending::NoPowerLevels => {}
             Sending::Tombstoned => state.push(state_event(
                 "m.room.tombstone",
                 "",
@@ -782,4 +786,53 @@ async fn policy_change_during_icon_load_applies() {
             );
         }
     }
+}
+
+/// What is logged on this thread.
+#[derive(Clone, Default)]
+struct Logs(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logs {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Just after login, a room can be known before its power levels are stored.
+#[gtk::test]
+async fn power_levels_that_are_not_synced_yet_are_not_an_error() {
+    let _session = session(TestRoom {
+        sending: Sending::NoPowerLevels,
+        ..GROUP
+    })
+    .await;
+
+    // The room loads its permissions when the main loop is idle, so this is
+    // set before it does.
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    for _ in 0..1000 {
+        let logged = String::from_utf8_lossy(&logs.0.lock().unwrap()).into_owned();
+        if let Some(line) = logged
+            .lines()
+            .find(|line| line.contains("room::permissions"))
+        {
+            assert!(!line.contains("ERROR"), "{line}");
+            return;
+        }
+        glib::timeout_future(Duration::from_millis(10)).await;
+    }
+    panic!("the room did not try to load its power levels");
 }
