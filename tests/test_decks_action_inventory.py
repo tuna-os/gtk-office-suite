@@ -14,6 +14,9 @@ def registered_actions():
     for path in (ROOT / "decks" / "src").glob("*.rs"):
         text = path.read_text()
         names.update(re.findall(r'SimpleAction::new\(\s*"([a-z0-9-]+)"', text))
+        # suite-common adds this one itself.
+        if "chat_share::install(" in text:
+            names.add("share-to-chat")
         # Registered in a loop over (name, flag) pairs: undo/redo, present/rehearse.
         names.update(re.findall(r'\("([a-z][a-z0-9-]+)",\s*(?:true|false)\)', text))
         # slide_actions.rs: (name, title, accelerator).

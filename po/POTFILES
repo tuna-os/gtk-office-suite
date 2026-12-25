@@ -1,6 +1,7 @@
 # List of source files containing translatable strings (i18n() calls).
 # Regenerate the template: scripts/update-pot.sh
 suite-common/src/lib.rs
+suite-common/src/chat_share.rs
 suite-common/src/new_document.rs
 suite-common/src/print_file.rs
 letters/src/chips_ui.rs
@@ -12,6 +13,7 @@ letters/src/collab_status.rs
 letters/src/dialogs.rs
 letters/src/doc_tab.rs
 letters/src/focus_mode.rs
+letters/src/mail_ui.rs
 letters/src/outline.rs
 letters/src/page_view.rs
 letters/src/printing.rs
@@ -21,8 +23,11 @@ letters/src/window/import_article.rs
 letters/src/window/saving.rs
 decks/src/main.rs
 decks/src/window.rs
+decks/src/call_ui.rs
 tables/src/chart_dialog.rs
 tables/src/main.rs
+tables/src/mail_ui.rs
+tables/src/sheet_actions.rs
 tables/src/persistence.rs
 tables/src/window.rs
 tables/src/window/chrome.rs

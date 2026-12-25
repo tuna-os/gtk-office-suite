@@ -60,8 +60,9 @@ work from `gapplication action org.tunaos.mandelbrot …`:
 - **`share-file`** shows the composer's confirmation for sending a file into
   a room. When no room is named, a **Share to Chat** dialog first asks which
   one: it lists the rooms you can send messages in, the most recent first, and
-  searches them by name or address. Decks' **Share to Chat…**, in its main menu
-  while Mandelbrot is running, uses it with a copy of the open presentation.
+  searches them by name or address. **Share to Chat…**, in the main menu of
+  Letters, Tables and Decks while Mandelbrot is running, uses it with a copy of
+  the open document.
   Choosing a room sends nothing: you still confirm it in the composer.
 - **`start-call`** opens a room's call view. Lifafa's **Join Meeting** uses it
   for calendar events with a Matrix room link. In a room you have not joined

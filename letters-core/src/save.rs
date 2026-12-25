@@ -99,6 +99,17 @@ impl SaveFormat {
     }
 }
 
+/// A tab title without the document extension it carries, so that a copy in
+/// another format is `note.docx`, not `note.md.docx`. Any other dot stays.
+/// A recovered tab's " (Recovered)" goes too.
+pub fn title_stem(title: &str) -> &str {
+    let title = title.trim_end_matches(" (Recovered)");
+    match title.rsplit_once('.') {
+        Some((stem, extension)) if SaveFormat::from_extension(extension).is_some() => stem,
+        _ => title,
+    }
+}
+
 /// Resolve the format from the file name. An unrecognised or missing
 /// extension is an error the caller can show, not a silent fallback: the
 /// old catch-all is what put Markdown inside `.txt` and `.html` files.
@@ -864,6 +875,16 @@ mod tests {
             let path = std::path::PathBuf::from(format!("doc.{}", format.extension()));
             assert_eq!(format_for_path(&path), Ok(format));
         }
+    }
+
+    #[test]
+    fn title_stem_drops_only_a_document_extension() {
+        assert_eq!(title_stem("Quarterly note.md"), "Quarterly note");
+        assert_eq!(title_stem("Report.v2.DOCX"), "Report.v2");
+        assert_eq!(title_stem("Why Rust 2.0"), "Why Rust 2.0");
+        assert_eq!(title_stem("Untitled Document"), "Untitled Document");
+        assert_eq!(title_stem("note.md (Recovered)"), "note");
+        assert_eq!(title_stem("Untitled Document (Recovered)"), "Untitled Document");
     }
 
     #[test]
