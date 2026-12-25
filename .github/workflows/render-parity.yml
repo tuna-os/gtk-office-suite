@@ -6,7 +6,7 @@ name: Render parity
 #   Tier A  in-app render dump through GTK's own GSK pipeline (every run)
 #   Tier B  the app under GTK Broadway, screenshotted by headless Chromium
 #           (every run)
-#   Tier C  the shipped Flatpak in a GNOME Wayland VM (nightly + manual)
+#   Tier C  the shipped Flatpak in a GNOME Wayland VM (nightly, or by request on main)
 #
 # Everything an agent or reviewer needs comes out of this workflow, with
 # no human looking at screenshots:
@@ -24,25 +24,24 @@ on:
   # (the scope steps below), so marking it ready has to start the run that
   # renders it. Not `labeled`: bots label pull requests all day, and each
   # label would cancel a running render. A `render-ci` label takes effect on
-  # the next push, or dispatch the workflow on the branch.
+  # the next push.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   schedule:
     - cron: '30 3 * * *'
-  workflow_dispatch:
-    inputs:
-      vm:
-        description: Also run Tier C (Flatpak in a GNOME VM)
-        type: boolean
-        default: false
+  # By hand, always main's copy (#1690):
+  #   gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=render-parity
+  # and add -F "client_payload[vm]=true" to run Tier C too.
+  repository_dispatch:
+    types: [render-parity]
 
 # A newer push to main supersedes a render of an older main commit: the newer
 # run renders every app and syncs the issues itself. Week to 2026-12-09: 22
 # of 37 completed main push runs were still running when the next push
 # landed (~1,400 runner-minutes). The group carries the event, so a push never
-# cancels the nightly or a dispatch.
+# cancels the nightly or a requested run.
 concurrency:
   group: render-parity-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
@@ -57,7 +56,7 @@ jobs:
   # (tools/render-lab/real_scope.py, the scope render-real.yml uses). Only
   # those apps get lab jobs; a docs-only change starts none, and a
   # Decks-only change does not render Letters and Tables, which would render
-  # as on main. Push to main, the schedule and a dispatch render every app.
+  # as on main. Push to main, the schedule and a requested run render every app.
   scope:
     name: Render scope
     runs-on: ubuntu-24.04
@@ -736,7 +735,7 @@ jobs:
 
   flatpak:
     name: Flatpak bundle (${{ matrix.app }})
-    if: github.event_name == 'schedule' || inputs.vm
+    if: github.event_name == 'schedule' || github.event.client_payload.vm
     runs-on: ubuntu-24.04
     timeout-minutes: 40  # ~2x the slowest recent success (nightly: 4-19 min per app)
     container:
@@ -779,7 +778,7 @@ jobs:
   # here; the cache is keyed on the tag, so a release is built once.
   flatpak-prior:
     name: Prior-release bundle (${{ matrix.app }})
-    if: github.event_name == 'schedule' || inputs.vm
+    if: github.event_name == 'schedule' || github.event.client_payload.vm
     runs-on: ubuntu-24.04
     timeout-minutes: 40  # ~2x the slowest recent success (nightly: 4-19 min per app)
     container:

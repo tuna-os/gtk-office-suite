@@ -202,17 +202,9 @@ class FeatureVerificationCredentials(unittest.TestCase):
             self.assertIs((step.get("with") or {}).get("persist-credentials"), False)
 
 
-# Every job below predates the gate: it holds a write scope in a workflow a
-# user with write access can start on a branch or tag of their choosing, by
-# hand or by pushing a tag (#1690). The set may only shrink. A new workflow,
-# or a new job, that grants write there fails the test; so does an entry whose job
-# no longer needs it, so a fix has to delete its line here.
-DISPATCH_WRITE_KNOWN = {
-    ("feature-verification.yml", "publish"),
-    ("render-parity.yml", "report-post"),
-    ("render-parity.yml", "export-report-post"),
-    ("render-real.yml", "publish"),
-}
+# Write jobs in workflows a user with write access can start on a branch or
+# tag of their choosing (#1690). There are none left, and none may be added.
+DISPATCH_WRITE_KNOWN = set()
 ISSUES_WRITE = WRITE_SCOPES | {"issues"}
 
 
@@ -336,6 +328,8 @@ MAIN_ONLY = {
     "autorelease.yml": "cut-release",
     "gui-container.yml": "build-gui-test-image",
     "lifafa-upstream-sync.yml": "sync-lifafa-upstream",
+    "render-parity.yml": "render-parity",
+    "render-real.yml": "render-real",
 }
 # The API's commit for a tag, annotated or not. `commits/tags/$TAG` answered 422
 # for the annotated v2.1.65, which would stop every release at its guard.
@@ -376,6 +370,15 @@ class DefaultBranchPublishers(unittest.TestCase):
             self.workflows["gui-container.yml"]["jobs"]["publish"]["if"],
             "github.event_name != 'pull_request'",
         )
+
+    def test_a_render_parity_request_can_ask_for_the_vm_tier(self):
+        jobs = self.workflows["render-parity.yml"]["jobs"]
+        for name in ("flatpak", "flatpak-prior"):
+            with self.subTest(job=name):
+                self.assertEqual(
+                    jobs[name]["if"],
+                    "github.event_name == 'schedule' || github.event.client_payload.vm",
+                )
 
     def test_only_main_s_copy_ever_runs(self):
         for name in [*REQUESTED, "lifafa-release.yml"]:
