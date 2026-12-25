@@ -40,6 +40,7 @@ use ruma::{
     serde::Raw,
 };
 use serde::Deserialize;
+use tokio::task::AbortHandle;
 use tokio_stream::wrappers::BroadcastStream;
 use tracing::{debug, error, warn};
 
@@ -48,6 +49,7 @@ mod bridge;
 mod category;
 mod highlight_flags;
 mod join_rule;
+mod latest_activity;
 mod member;
 mod member_list;
 mod moderation;
@@ -227,6 +229,8 @@ mod imp {
         /// If it is not known, it will return `0`.
         #[property(get)]
         latest_activity: Cell<u64>,
+        /// The task following the SDK's latest event of this room.
+        latest_event_handle: OnceCell<AbortHandle>,
         /// Whether this room is marked as unread.
         #[property(get)]
         is_marked_unread: Cell<bool>,
@@ -374,6 +378,10 @@ mod imp {
         }
 
         fn dispose(&self) {
+            if let Some(handle) = self.latest_event_handle.get() {
+                handle.abort();
+            }
+
             if let Some(member) = self.direct_member.borrow().as_ref()
                 && let Some(handler) = self.direct_member_bridge_bot_handler.take()
             {
@@ -413,6 +421,7 @@ mod imp {
             self.watch_send_queue();
             self.watch_bridge_state();
             self.watch_network_mute();
+            self.watch_latest_event();
 
             spawn!(
                 glib::Priority::DEFAULT_IDLE,
@@ -470,6 +479,53 @@ mod imp {
 
                 self.update_highlight();
             }
+        }
+
+        /// Follow the SDK's latest event of this room to keep the latest
+        /// activity up to date.
+        fn watch_latest_event(&self) {
+            let matrix_room = self.matrix_room().clone();
+            let room_weak = glib::SendWeakRef::from(self.obj().downgrade());
+            let handle = spawn_tokio!(async move {
+                let client = matrix_room.client();
+                let Some(latest_events) = client.latest_events().await else {
+                    return;
+                };
+                let mut subscriber = match latest_events
+                    .listen_and_subscribe_to_room(matrix_room.room_id())
+                    .await
+                {
+                    Ok(Some(subscriber)) => subscriber,
+                    Ok(None) => return,
+                    Err(error) => {
+                        warn!("Could not listen to the latest event of a room: {error}");
+                        return;
+                    }
+                };
+
+                let mut latest_event = subscriber.next_now().await;
+                loop {
+                    let activity =
+                        latest_activity::latest_activity(&matrix_room, Some(&latest_event)).await;
+                    if let Some(activity) = activity {
+                        let room_weak = room_weak.clone();
+                        glib::MainContext::default().spawn(async move {
+                            if let Some(room) = room_weak.upgrade() {
+                                room.imp().raise_latest_activity(activity);
+                            }
+                        });
+                    }
+
+                    let Some(next) = subscriber.next().await else {
+                        break;
+                    };
+                    latest_event = next;
+                }
+            })
+            .abort_handle();
+            self.latest_event_handle
+                .set(handle)
+                .expect("latest event is watched once");
         }
 
         /// The room API of the SDK.
@@ -1438,6 +1494,12 @@ mod imp {
             self.live_timeline
                 .get()
                 .expect("live timeline is initialized")
+        }
+
+        /// Move the latest activity of the room forward to the given
+        /// timestamp, if it is newer.
+        pub(super) fn raise_latest_activity(&self, activity: u64) {
+            self.set_latest_activity(self.latest_activity.get().max(activity));
         }
 
         /// Set the timestamp of the room's latest possibly unread event.
@@ -2481,21 +2543,16 @@ impl Room {
         self.imp().handle_ambiguity_changes(changes);
     }
 
-    /// Update the latest activity of the room with the given events.
-    ///
-    /// The events must be in reverse chronological order.
-    fn update_latest_activity<'a>(&self, events: impl Iterator<Item = &'a Event>) {
-        let own_user_id = self.imp().own_member().user_id();
-        let mut latest_activity = self.latest_activity();
+    /// Update the latest activity of the room from the events in the event
+    /// cache.
+    pub(crate) async fn update_latest_activity(&self) {
+        let matrix_room = self.matrix_room().clone();
+        let handle =
+            spawn_tokio!(async move { latest_activity::latest_activity(&matrix_room, None).await });
 
-        for event in events {
-            if event.counts_as_activity(own_user_id) {
-                latest_activity = latest_activity.max(event.origin_server_ts().get().into());
-                break;
-            }
+        if let Some(activity) = handle.await.expect("task was not aborted") {
+            self.imp().raise_latest_activity(activity);
         }
-
-        self.imp().set_latest_activity(latest_activity);
     }
 
     /// Set the latest activity of the room, for tests that sort rooms.

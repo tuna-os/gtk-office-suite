@@ -12,12 +12,13 @@ use gtk::{
     subclass::prelude::*,
 };
 use indexmap::IndexMap;
-use matrix_sdk::{RoomState, sync::RoomUpdates};
+use matrix_sdk::{RoomState, event_cache::EventCache, sync::RoomUpdates};
 use matrix_sdk_ui::eyeball_im::VectorDiff;
 use ruma::{
     OwnedRoomAliasId, OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName, RoomAliasId, RoomId,
     RoomOrAliasId, UserId,
 };
+use tokio::sync::broadcast::error::RecvError;
 use tracing::{error, warn};
 
 mod metainfo;
@@ -29,7 +30,7 @@ use crate::{
     gettext_f,
     prelude::*,
     session::{Room, Session},
-    spawn_tokio,
+    spawn, spawn_tokio,
 };
 
 mod imp {
@@ -213,8 +214,48 @@ mod imp {
             }
         }
 
+        /// Update the latest activity of a room when its events change in the
+        /// event cache.
+        ///
+        /// This covers what the SDK's latest event of the room does not
+        /// signal, such as older messages loaded behind a notice.
+        fn watch_event_cache(&self) {
+            let Some(session) = self.session.upgrade() else {
+                return;
+            };
+            let Some(mut receiver) = session
+                .client()
+                .event_cache()
+                .map(EventCache::subscribe_to_room_generic_updates)
+            else {
+                return;
+            };
+
+            let obj_weak = self.obj().downgrade();
+            spawn!(async move {
+                loop {
+                    let update = receiver.recv().await;
+                    let Some(obj) = obj_weak.upgrade() else {
+                        break;
+                    };
+                    let rooms = match update {
+                        Ok(update) => obj.get(&update.room_id).into_iter().collect(),
+                        // We missed some updates, check all the rooms.
+                        Err(RecvError::Lagged(_)) => obj.snapshot(),
+                        Err(RecvError::Closed) => break,
+                    };
+
+                    for room in rooms {
+                        room.update_latest_activity().await;
+                    }
+                }
+            });
+        }
+
         /// Load the list of rooms from the `Store`.
         pub(super) async fn load(&self) {
+            self.watch_event_cache();
+
             let rooms = self.metainfo.load_rooms().await;
             let added = rooms.len();
             self.list.borrow_mut().extend(rooms);
