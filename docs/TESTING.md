@@ -157,7 +157,10 @@ from `tools/render-lab/real_scope.py` — the app's crate and every workspace
 crate it links, read from the Cargo manifests, plus `Cargo.lock`,
 `Cargo.toml`, `tools/render-lab/` and the workflow itself. The real-document
 job asks it per app and passes in seconds when the app is out of reach, so all
-three checks report on every PR and can be required. `render-parity.yml`
+three checks report on every PR and can be required. Each app's documents
+render in two parallel `Real documents shard` jobs;
+`Real documents (<app>)` checks with `check_shards.py` that they covered the
+corpus, joins their results and fails if any shard failed. `render-parity.yml`
 asks once (`Render scope`) and starts lab jobs only for the apps reached; its
 two report jobs run on every PR and fail when the scope or a lab in scope did
 not succeed, so they are its verdict. A docs-only PR starts no lab; push to
