@@ -13,6 +13,8 @@ use der::asn1::{AnyRef, ObjectIdentifier};
 use der::{Decode, Encode, Reader, SliceReader, Tag};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
+use crate::i18n::{i18n, i18n_f};
+
 use super::super::smime::{output_fed, sign_detached_naming, Gpgsm, SignError};
 
 const INTEGER: u8 = 0x02;
@@ -78,11 +80,11 @@ pub(super) fn sign(gpgsm: &Gpgsm, data: &[u8], signer: &str) -> Result<Vec<u8>, 
         .lines()
         .find(|l| l.starts_with("grp:"))
         .and_then(|l| l.split(':').nth(9).map(str::to_string))
-        .ok_or_else(|| failed("gpgsm listed no keygrip for the certificate"))?;
-    let (issuer, serial, key) =
-        read_certificate(&certificate).ok_or_else(|| failed("the certificate cannot be read"))?;
-    let mut certificates =
-        certificates_in(&picked).ok_or_else(|| failed("gpgsm's signature cannot be read"))?;
+        .ok_or_else(|| failed(&i18n("gpgsm listed no keygrip for the certificate")))?;
+    let (issuer, serial, key) = read_certificate(&certificate)
+        .ok_or_else(|| failed(&i18n("the certificate cannot be read")))?;
+    let mut certificates = certificates_in(&picked)
+        .ok_or_else(|| failed(&i18n("gpgsm's signature cannot be read")))?;
     certificates.push(&certificate);
     certificates.sort_unstable();
     certificates.dedup();
@@ -119,15 +121,13 @@ pub(super) fn sign(gpgsm: &Gpgsm, data: &[u8], signer: &str) -> Result<Vec<u8>, 
     let digest = (hash.digest)(&tlv(SET, &[&attributes]));
     let scratch = Scratch::new().map_err(|e| failed(&e.to_string()))?;
     let reply = agent_sign(gpgsm, &scratch.0, &keygrip, hash.gcrypt, &digest)?;
-    let unexpected = || failed("gpg-agent's signature cannot be read");
+    let unexpected = || failed(&i18n("gpg-agent's signature cannot be read"));
     let (algorithm, signature) = match key {
         Key::Rsa { len } => {
             let s = atom_after(&reply, b"s").ok_or_else(unexpected)?;
-            // As long as the modulus, as PKCS #1 has it.
-            let mut padded = vec![0; len.saturating_sub(s.len())];
-            padded.extend_from_slice(s);
+            let s = rsa_value(s, len).ok_or_else(unexpected)?;
             let null = tlv(NULL, &[]);
-            (tlv(SEQUENCE, &[&der(&RSA), &null]), padded)
+            (tlv(SEQUENCE, &[&der(&RSA), &null]), s)
         }
         Key::Ecdsa { .. } => {
             let r = atom_after(&reply, b"r").ok_or_else(unexpected)?;
@@ -184,6 +184,17 @@ fn tlv(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
 
 fn der(value: &impl Encode) -> Vec<u8> {
     value.to_der().expect("a short value")
+}
+
+/// The RSA signature `s` as long as the modulus, `len` bytes, as PKCS #1
+/// has it: GnuPG 2.2's gpg-agent puts a zero ahead of a smartcard's when its
+/// top bit is set. `None` if its value does not fit.
+fn rsa_value(s: &[u8], len: usize) -> Option<Vec<u8>> {
+    let zeros = s.iter().take_while(|b| **b == 0).count();
+    let digits = &s[zeros..];
+    let mut padded = vec![0; len.checked_sub(digits.len())?];
+    padded.extend_from_slice(digits);
+    Some(padded)
 }
 
 /// The INTEGER with the unsigned big-endian value `magnitude`.
@@ -269,7 +280,7 @@ fn stdout_of(gpgsm: &Gpgsm, args: &[&str]) -> Result<Vec<u8>, SignError> {
         .output()
         .map_err(|e| failed(&format!("gpgsm: {e}")))?;
     if !out.status.success() || out.stdout.is_empty() {
-        return Err(failed("gpgsm could not read the certificate"));
+        return Err(failed(&i18n("gpgsm could not read the certificate")));
     }
     Ok(out.stdout)
 }
@@ -298,11 +309,14 @@ fn agent_sign(
         .map_err(|e| failed(&format!("gpg-connect-agent: {e}")))?;
     let said = String::from_utf8_lossy(&out.stdout);
     if let Some(error) = said.lines().find_map(|l| l.strip_prefix("ERR ")) {
-        return Err(failed(&format!("gpg-agent did not sign: {error}")));
+        return Err(failed(&i18n_f(
+            "gpg-agent did not sign: {error}",
+            &[("error", error)],
+        )));
     }
     match std::fs::read(&reply) {
         Ok(signature) if !signature.is_empty() => Ok(signature),
-        _ => Err(failed("gpg-agent did not sign")),
+        _ => Err(failed(&i18n("gpg-agent did not sign"))),
     }
 }
 
@@ -358,9 +372,9 @@ fn check(
     if says("GOODSIG ") && says("VALIDSIG ") {
         Ok(())
     } else {
-        Err(failed(
+        Err(failed(&i18n(
             "gpgsm does not accept the signature made for the PDF",
-        ))
+        )))
     }
 }
 
@@ -376,5 +390,20 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rsa_value;
+
+    // Strict verifiers refuse a value longer or shorter than the modulus.
+    #[test]
+    fn rsa_signature_is_as_long_as_the_modulus() {
+        assert_eq!(rsa_value(&[0, 0x80, 2, 3], 3), Some(vec![0x80, 2, 3]));
+        assert_eq!(rsa_value(&[0, 0, 2, 3], 3), Some(vec![0, 2, 3]));
+        assert_eq!(rsa_value(&[0x80, 2, 3], 3), Some(vec![0x80, 2, 3]));
+        assert_eq!(rsa_value(&[2], 3), Some(vec![0, 0, 2]));
+        assert_eq!(rsa_value(&[1, 2, 3, 4], 3), None);
     }
 }
