@@ -222,16 +222,21 @@ tried against a real distributor.
 
 * A settings UI to pick the distributor and enter the gateway URL, off by
   default.
+
 * Persisting the token (and endpoint) per session, loading them before the
   connector is exported, and registering again with the same token at every
   start.
+
 * `client.pusher().set` and delete, including removal on logout and when push is
   turned off. A `pushkey` can be at most 512 bytes, but an endpoint can be
   1000: a longer one must be refused.
+
 * The `--talk-name` for distributors in the Flatpak manifest, explained in the
   pull request. Check also that the Flatpak exports the D-Bus service file, so
   that a distributor can start the app.
+
 * Trying it against a real distributor, and deciding whether to add version 2.
+
 * The `PRIVACY.md` section, added with the feature, saying:
 
   > Push notifications are off by default. There is no default gateway. The
