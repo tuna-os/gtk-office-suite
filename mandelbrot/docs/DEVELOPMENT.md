@@ -55,7 +55,8 @@ Everything `meson.build` checks for, with the minimum versions it requires:
 * development files for `glib-2.0` / `gio-2.0` ≥ 2.82, `gtk4` ≥ 4.20.2, `libadwaita-1` ≥ 1.8.0,
   `gstreamer-1.0`, `gstreamer-app-1.0`, `gstreamer-base-1.0`, `gstreamer-pbutils-1.0`,
   `gstreamer-play-1.0` and `gstreamer-video-1.0` ≥ 1.20, `gtksourceview-5`, `glycin-2` and
-  `glycin-gtk4-2` ≥ 2.0.0, `libwebp`, `shumate-1.0` ≥ 1.1.0, `sqlite3` ≥ 3.24.0
+  `glycin-gtk4-2` ≥ 2.0.0, `libsoup-3.0` ≥ 3.0, `libwebp`, `shumate-1.0` ≥ 1.1.0, `sqlite3` ≥ 3.24.0,
+  `webkitgtk-6.0` ≥ 2.42
 * optionally `desktop-file-validate` and `appstreamcli`, which enable the `meson test`
   validations, and `cargo-nextest` for the `cargo-test` target
 
