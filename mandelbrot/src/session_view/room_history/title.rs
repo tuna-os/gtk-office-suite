@@ -1,10 +1,23 @@
-use adw::{prelude::*, subclass::prelude::*};
-use gtk::{glib, glib::clone};
+use std::time::Duration;
 
-use crate::{prelude::*, session::Room, utils::BoundObjectWeakRef};
+use adw::{prelude::*, subclass::prelude::*};
+use gettextrs::gettext;
+use gtk::{glib, glib::clone};
+use ruma::api::client::presence::get_presence;
+
+use crate::{
+    i18n::{gettext_f, ngettext_f},
+    prelude::*,
+    session::{LastActive, Presence, Room},
+    spawn, spawn_tokio,
+    utils::BoundObjectWeakRef,
+};
+
+/// How often the presence of the other member of a direct chat is asked for.
+const PRESENCE_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
 mod imp {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use glib::subclass::InitializingObject;
 
@@ -27,6 +40,10 @@ mod imp {
         // The subtitle of the room that can be presented on a single line.
         #[property(get)]
         subtitle: RefCell<Option<String>>,
+        /// The presence of the other member, in a direct chat.
+        presence: Cell<Option<Presence>>,
+        /// The task keeping `presence` up to date.
+        presence_task: RefCell<Option<glib::JoinHandle<()>>>,
     }
 
     #[glib::object_subclass]
@@ -47,7 +64,11 @@ mod imp {
     }
 
     #[glib::derived_properties]
-    impl ObjectImpl for RoomHistoryTitle {}
+    impl ObjectImpl for RoomHistoryTitle {
+        fn dispose(&self) {
+            self.stop_presence_task();
+        }
+    }
 
     impl WidgetImpl for RoomHistoryTitle {
         fn grab_focus(&self) -> bool {
@@ -82,13 +103,76 @@ mod imp {
                     }
                 ));
 
-                self.room
-                    .set(&room, vec![display_name_handler, topic_handler]);
+                let direct_member_handler = room.connect_direct_member_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_| {
+                        imp.watch_presence();
+                    }
+                ));
+
+                self.room.set(
+                    &room,
+                    vec![display_name_handler, topic_handler, direct_member_handler],
+                );
             }
 
             self.obj().notify_room();
             self.update_title();
+            self.watch_presence();
+        }
+
+        /// Stop asking for the presence of the other member.
+        fn stop_presence_task(&self) {
+            if let Some(task) = self.presence_task.take() {
+                task.abort();
+            }
+        }
+
+        /// Keep the presence of the other member up to date, if the room is a
+        /// direct chat.
+        fn watch_presence(&self) {
+            self.stop_presence_task();
+            self.presence.set(None);
             self.update_subtitle();
+
+            let Some(room) = self.room.obj() else {
+                return;
+            };
+            let Some(user_id) = room.direct_member().map(|member| member.user_id().clone()) else {
+                return;
+            };
+            let Some(session) = room.session() else {
+                return;
+            };
+            let client = session.client();
+
+            let task =
+                spawn!(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    async move {
+                        loop {
+                            let client = client.clone();
+                            let request = get_presence::v3::Request::new(user_id.clone());
+                            let handle = spawn_tokio!(async move { client.send(request).await });
+
+                            // An error means that the server does not tell, so
+                            // nothing is shown.
+                            let presence =
+                                handle.await.expect("task was not aborted").ok().and_then(
+                                    |response| {
+                                        Presence::new(&response.presence, response.last_active_ago)
+                                    },
+                                );
+                            imp.presence.set(presence);
+                            imp.update_subtitle();
+
+                            glib::timeout_future(PRESENCE_REFRESH_INTERVAL).await;
+                        }
+                    }
+                ));
+            self.presence_task.replace(Some(task));
         }
 
         /// Update the title of the room.
@@ -116,13 +200,18 @@ mod imp {
                 return;
             };
 
-            let subtitle = room
+            let topic = room
                 .topic()
                 .map(|s| {
                     // Remove newlines and empty lines and trailing whitespaces.
                     s.collapse_whitespaces(false, true)
                 })
                 .filter(|s| !s.is_empty());
+
+            let subtitle = match (self.presence.get().map(presence_label), topic) {
+                (Some(presence), Some(topic)) => Some(format!("{presence} · {topic}")),
+                (presence, topic) => presence.or(topic),
+            };
 
             if *self.subtitle.borrow() == subtitle {
                 return;
@@ -147,6 +236,44 @@ mod imp {
             self.subtitle_label.set_visible(has_subtitle);
         }
     }
+}
+
+/// The text to show for the given presence.
+fn presence_label(presence: Presence) -> String {
+    match presence {
+        Presence::Online => gettext("Online"),
+        Presence::Away(None) => gettext("Away"),
+        Presence::Away(Some(last_active)) => gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name. {time} is a phrase like "5 minutes ago".
+            "Away · active {time}",
+            &[("time", &last_active_label(last_active))],
+        ),
+        Presence::Offline(last_active) => gettext_f(
+            // Translators: Do NOT translate the content between '{' and '}',
+            // this is a variable name. {time} is a phrase like "5 minutes ago".
+            "Offline · active {time}",
+            &[("time", &last_active_label(last_active))],
+        ),
+    }
+}
+
+/// The text to show for the time since a user was last active.
+fn last_active_label(last_active: LastActive) -> String {
+    let (n, singular, plural) = match last_active {
+        LastActive::JustNow => return gettext("just now"),
+        // Translators: Do NOT translate the content between '{' and '}', this
+        // is a variable name.
+        LastActive::Minutes(n) => (n, "{n} minute ago", "{n} minutes ago"),
+        // Translators: Do NOT translate the content between '{' and '}', this
+        // is a variable name.
+        LastActive::Hours(n) => (n, "{n} hour ago", "{n} hours ago"),
+        // Translators: Do NOT translate the content between '{' and '}', this
+        // is a variable name.
+        LastActive::Days(n) => (n, "{n} day ago", "{n} days ago"),
+    };
+
+    ngettext_f(singular, plural, n, &[("n", &n.to_string())])
 }
 
 glib::wrapper! {

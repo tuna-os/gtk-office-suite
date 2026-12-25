@@ -21,6 +21,7 @@ mod global_account_data;
 mod ignored_users;
 mod lifecycle;
 mod notifications;
+mod presence;
 mod profile;
 mod recovery_screen;
 mod remote;
@@ -45,6 +46,7 @@ pub(crate) use self::{
     global_account_data::*,
     ignored_users::*,
     notifications::*,
+    presence::{LastActive, Presence},
     recovery_screen::*,
     remote::*,
     room::*,
