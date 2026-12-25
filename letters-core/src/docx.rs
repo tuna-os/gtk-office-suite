@@ -1641,6 +1641,8 @@ fn read_sections(
             geometry,
             header,
             footer,
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
         });
         start = end;
     }

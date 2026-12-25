@@ -2517,8 +2517,8 @@ fn multi_section_geometry_survives_writer_both_ways() {
     let mut d = Document::from_plain_text("Portrait part.\nLandscape part, first column.\nMore landscape text.");
     d.header = Some("Report".into());
     d.sections = vec![
-        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None },
-        DocSection { id: 1, range: ParagraphRange::new(1, 3), geometry: landscape, header: Some("Appendix".into()), footer: None },
+        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
+        DocSection { id: 1, range: ParagraphRange::new(1, 3), geometry: landscape, header: Some("Appendix".into()), footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
     ];
     d.page = Some(portrait);
     d.next_section_id = 2;
@@ -3082,4 +3082,73 @@ fn a_text_box_survives_writer_both_ways() {
         assert_eq!((a.h_from, a.h_align, a.v_from), (AnchorFrame::Margin, Some(AnchorAlign::End), AnchorFrame::Text), "{how}: {a:?}");
         assert!(near(a.y_emu.unsigned_abs(), 91_440), "{how}: {a:?}");
     }
+}
+
+/// A later section's own header and footer, a floating centred label in
+/// each, after Writer rewrites the .odt and after it converts it to .docx
+/// (#3363).
+#[test]
+fn a_sections_own_floating_labels_survive_writer() {
+    use letters_core::model::{DocSection, PageGeometry, ParagraphRange};
+    use letters_core::{HfFloat, HfLine, RunStyle};
+    let Some(bin) = require_or_skip() else { return };
+    let mut d = Document::from_plain_text("one\ntwo");
+    d.header = Some("Report".into());
+    d.footer = Some("Main".into());
+    let label = |float| HfLine { alignment: Alignment::Center, look: RunStyle { font_size_hp: Some(56), ..Default::default() }, float: Some(float), ..Default::default() };
+    let section = |id, start, header: Option<&str>, footer: Option<&str>, header_lines, footer_lines| DocSection {
+        id,
+        range: ParagraphRange::new(start, start + 1),
+        geometry: PageGeometry::default(),
+        header: header.map(str::to_string),
+        footer: footer.map(str::to_string),
+        header_lines,
+        footer_lines,
+    };
+    d.sections = vec![
+        section(0, 0, None, None, vec![], vec![]),
+        section(1, 1, Some("SECRET\n"), Some("OFFICIAL\n"), vec![label(HfFloat::Top(15.0)), HfLine::default()], vec![label(HfFloat::Bottom(15.0)), HfLine::default()]),
+    ];
+    d.page = Some(PageGeometry::default());
+    d.next_section_id = 2;
+
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("in");
+    std::fs::create_dir(&src).unwrap();
+    let path = src.join("labels.odt");
+    letters_core::odt::write(&d, path.to_str().unwrap()).expect("write odt");
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let status = Command::new(bin)
+        .arg("--headless")
+        .arg(format!("-env:UserInstallation=file://{}", dir.path().join("profile").display()))
+        .args(["--convert-to", "odt", "--outdir"])
+        .arg(&out)
+        .arg(&path)
+        .output()
+        .expect("soffice");
+    assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
+    let got = letters_core::odt::read(out.join("labels.odt").to_str().unwrap()).expect("read Writer's odt");
+    assert_eq!(got.sections.len(), 2, "{:?}", got.sections);
+    let second = &got.sections[1];
+    for (name, text, lines, want, float) in [
+        ("header", &second.header, &second.header_lines, "SECRET", HfFloat::Top(15.0)),
+        ("footer", &second.footer, &second.footer_lines, "OFFICIAL", HfFloat::Bottom(15.0)),
+    ] {
+        assert_eq!(text.as_deref().map(str::trim), Some(want), "{name}");
+        let line = lines.first().unwrap_or_else(|| panic!("{name}: no lines"));
+        assert_eq!((line.alignment, line.look.font_size_hp), (Alignment::Center, Some(56)), "{name}: {line:?}");
+        match (line.float, float) {
+            (Some(HfFloat::Top(a)), HfFloat::Top(b)) | (Some(HfFloat::Bottom(a)), HfFloat::Bottom(b)) => assert!((a - b).abs() < 0.5, "{name}: inset {a}"),
+            other => panic!("{name}: the label floats {other:?}"),
+        }
+    }
+
+    let Some(rt) = through_lo_to_docx(&d, "labels") else { return };
+    let text = |header| {
+        let story = if header { letters_core::sections::header(&rt, 1) } else { letters_core::sections::footer(&rt, 1) };
+        story.0.unwrap_or_default().to_string()
+    };
+    assert!(text(true).contains("SECRET"), "{:?}", rt.sections);
+    assert!(text(false).contains("OFFICIAL"), "{:?}", rt.sections);
 }

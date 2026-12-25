@@ -316,7 +316,7 @@
       "automerge": false
     },
     {
-      "description": "publish-mandelbrot.yml only runs on mandelbrot-v* tags and by hand, so no pull-request check exercises a bump there.",
+      "description": "publish-mandelbrot.yml only runs to publish a mandelbrot-v* tag, so no pull-request check exercises a bump there.",
       "matchManagers": [
         "github-actions"
       ],

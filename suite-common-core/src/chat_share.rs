@@ -20,8 +20,8 @@ pub struct ShareRequest {
 }
 
 impl ShareRequest {
-    /// Offer the file at `path` to `room`, a room ID or alias, or to the room
-    /// that is open in Mandelbrot when `room` is `None`.
+    /// Offer the file at `path` to `room`, a room ID or alias, or to the one
+    /// the person chooses in Mandelbrot when `room` is `None`.
     pub fn new(path: &Path, room: Option<&str>) -> Result<Self, String> {
         let text = path.to_str().ok_or("the file's path is not text")?;
         if !path.is_absolute() {
@@ -67,7 +67,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_request_without_a_room_means_the_open_room() {
+    fn a_request_without_a_room_leaves_the_choice_to_mandelbrot() {
         let request = ShareRequest::new(Path::new("/run/user/1000/doc/ab12/Q3 plan.pptx"), None).unwrap();
         assert_eq!(request.parameter(), ("/run/user/1000/doc/ab12/Q3 plan.pptx", ""));
     }

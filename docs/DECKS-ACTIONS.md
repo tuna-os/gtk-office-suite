@@ -48,7 +48,7 @@ calls them with more than one; they keep their unit tests
 | `app.preview-transition` | none: plays the slide's transition | `DecksMagicMovePreviewSmoke` |
 | `app.present` | none: runs a show | `DecksPresenterDisplaySmoke` |
 | `app.present-in-call` | none: runs a show, then asks Mandelbrot to open its Share Screen picker (ADR 0016); enabled only while Mandelbrot is on the bus | `the_item_hides_while_mandelbrot_is_not_running` |
-| `app.share-to-chat` | none: writes a copy of the deck and asks Mandelbrot to offer it to its open room (#3279); enabled only while Mandelbrot is on the bus | `the_export_section_offers_pdf_handouts_png_email_and_chat`, `DecksShareToChatSmoke` |
+| `app.share-to-chat` | none: writes a copy of the deck and asks Mandelbrot to offer it to a room, which the person chooses there (#3279); enabled only while Mandelbrot is on the bus | `the_export_section_offers_pdf_handouts_png_email_and_chat`, `DecksShareToChatSmoke` |
 | `app.rehearse` | none: runs a show on the presenter display | `DecksPresenterDisplaySmoke` |
 | `app.export-pdf` | none: writes a PDF of the deck | `DecksExportSmoke` |
 | `app.print` | none: prints the deck's PDF export through the print dialog | `DecksPrintSmoke` |

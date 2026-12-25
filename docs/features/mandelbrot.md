@@ -56,9 +56,11 @@ work from `gapplication action org.tunaos.mandelbrot …`:
 - **`open-room`** shows a room, user or event from an ID, an alias, a
   `matrix:` URI or a matrix.to link.
 - **`share-file`** shows the composer's confirmation for sending a file into
-  a room. Decks' **Share to Chat…**, in its main menu while Mandelbrot is
-  running, uses it with a copy of the open presentation, for the room that is
-  open in Mandelbrot. Nothing is sent before you confirm it there.
+  a room. When no room is named, a **Share to Chat** dialog first asks which
+  one: it lists the rooms you can send messages in, the most recent first, and
+  searches them by name or address. Decks' **Share to Chat…**, in its main menu
+  while Mandelbrot is running, uses it with a copy of the open presentation.
+  Choosing a room sends nothing: you still confirm it in the composer.
 - **`start-call`** opens a room's call view. Lifafa's **Join Meeting** uses it
   for calendar events with a Matrix room link. In a room you have not joined
   there is no call to show: it opens the invitation, the room you left, or a

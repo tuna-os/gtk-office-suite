@@ -148,8 +148,9 @@ Releases are tagged `lifafa-v<upstream-version>-tuna<N>`, for example
 `lifafa-v1.48.0-tuna1`, since the suite's plain `v*` tags release Letters,
 Tables and Decks. Tags from before the move, in tuna-os/lifafa, were
 `v<upstream-version>-tuna<N>`. A tag runs `.github/workflows/lifafa-flatpak.yml`,
-which builds Lifafa for x86_64 and aarch64 in Flathub's GNOME builder image and
-publishes it three ways:
+which builds Lifafa for x86_64 and aarch64 in Flathub's GNOME builder image.
+`.github/workflows/lifafa-release.yml` then publishes that build, if the tag's
+commit is on `main`. It reaches users three ways:
 
 - as OCI images on `ghcr.io/tuna-os/lifafa`. They are not indexed in any
   remote: the TunaOS remote (`oci+https://tunaos.org/flatpak`) is retired;
@@ -160,10 +161,10 @@ publishes it three ways:
   tag. The bundles are made from the signed commits and name the Pages
   repository, so they update from it.
 
-A manual run builds both architectures and keeps the bundles and the Pages
-repository as workflow artifacts, signed with a key made for that run and not
-with the release key; it publishes the OCI images only when run on a
-`lifafa-v*` tag with `publish` ticked, and never pushes the Pages site. The workflow also runs every
+A manual run builds both architectures and keeps the bundles, the OCI images and
+the `/app` tarballs as workflow artifacts. The workflow itself publishes nothing:
+`.github/workflows/lifafa-release.yml` publishes a run on a `lifafa-v*` tag whose
+commit is on `main`. The workflow also runs every
 week, so that a change elsewhere in the suite (to `suite-common`, say) that
 breaks Lifafa's Flatpak build is found before a release needs it.
 

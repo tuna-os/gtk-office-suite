@@ -351,7 +351,13 @@ KNOWN="Could not load room power levels: Local cache doesn't contain all necessa
 if [ "$(count_log "$APP_LOG" "$KNOWN")" -gt 0 ]; then
     result INFO power-levels-error "ignored in app-log-clean: $KNOWN"
 fi
-FATAL=$(fatal_log_lines "$APP_LOG" | grep -vF "$KNOWN")
+# Case d causes this one: the proxy cuts its upload. No other send error is
+# expected. The colour codes of the log end before the message.
+CUT="Could not send message: error sending request for url (http://$PROXY_ADDRESS/_matrix/media/v3/upload)"
+if grep -qF "$CUT" "$APP_LOG"; then
+    result INFO cut-upload-error "ignored in app-log-clean: $CUT"
+fi
+FATAL=$(fatal_log_lines "$APP_LOG" | grep -vF -e "$KNOWN" -e "$CUT")
 if [ -z "$FATAL" ]; then
     result PASS app-log-clean "no panic, CRITICAL or app ERROR in the app log"
 else

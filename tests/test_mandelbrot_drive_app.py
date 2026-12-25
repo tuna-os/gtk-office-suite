@@ -22,6 +22,7 @@ from unittest import mock
 TESTS = pathlib.Path(__file__).resolve().parents[1] / "mandelbrot" / "tests"
 DRIVER = TESTS / "gui" / "drive_app.py"
 HARNESS_LIB = TESTS / "e2e" / "harness-lib.sh"
+HEADLESS_SESSION = TESTS / "gui" / "headless-session.sh"
 LAUNCHER_E2E = TESTS / "e2e" / "run-gui-launcher-entry.sh"
 SHOWING = ("showing", "visible")
 
@@ -315,6 +316,49 @@ class LauncherEntryRequests(unittest.TestCase):
             eval "$(grep '^ *UPLOAD_ROOM=' "$1")"; printf '%s' "$UPLOAD_ROOM"'''
         run, _ = self.bash(script)
         self.assertEqual(json.loads(run.stdout), {"name": "uploads", "room_version": "11"}, run.stderr)
+
+
+class LauncherEntryAppLog(unittest.TestCase):
+    """Which errors in the app log fail the dock icon e2e."""
+
+    INDUCED = "http://127.0.0.1:8018/_matrix/media/v3/upload"
+
+    def app_log_clean(self, *lines):
+        with tempfile.TemporaryDirectory() as directory:
+            log = pathlib.Path(directory, "app.log")
+            log.write_text("".join(f"{line}\n" for line in lines))
+            script = r'''. "$1"; . "$2"; APP_LOG=$3 PROXY_ADDRESS=127.0.0.1:8018
+                eval "$(sed -n '/^KNOWN=/,/^summary$/{/^summary$/!p}' "$4")"
+                printf '%s\n' "${RESULTS[@]}"'''
+            return subprocess.run(
+                ["bash", "-uc", script, "test", HARNESS_LIB, HEADLESS_SESSION, log, LAUNCHER_E2E],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+
+    def send_error(self, url):
+        # The level and the target are coloured in the app log.
+        return (
+            "\x1b[31mERROR\x1b[0m \x1b[2mfractal::session::room::timeline::event::imp\x1b[0m: "
+            f"Could not send message: error sending request for url ({url})"
+        )
+
+    def test_the_upload_that_case_d_cuts_is_ignored(self):
+        output = self.app_log_clean(self.send_error(self.INDUCED))
+        self.assertIn("PASS app-log-clean", output)
+        self.assertIn("INFO cut-upload-error", output)
+
+    def test_any_other_error_still_fails(self):
+        for line in (
+            self.send_error("http://127.0.0.1:8018/_matrix/client/v3/rooms/r/send/t/1"),
+            self.send_error(self.INDUCED + "/other"),
+            "ERROR fractal::session: Could not send message: M_FORBIDDEN",
+            "thread 'main' panicked at src/main.rs",
+        ):
+            with self.subTest(line=line):
+                output = self.app_log_clean(self.send_error(self.INDUCED), line)
+                self.assertIn("FAIL app-log-clean", output)
 
 
 if __name__ == "__main__":

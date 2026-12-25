@@ -15,6 +15,8 @@ Steps:
   join-call   press "Join Call" in the room header, then in the prescreen
   wait-name   wait until an accessible with the given name is showing
   send-attachment  press "Send" in the dialog that previews a file
+  press       press the button with the given name
+  choose-room  search a room in the Share to Chat dialog and choose it
   close-window  press the window's own Close button (a dialog's is skipped)
 """
 
@@ -407,6 +409,18 @@ def step_send_attachment(driver, args):
     log("the attachment dialog is closed")
 
 
+def step_press(driver, args):
+    button = driver.wait_for(args.name, named(args.name, roles=BUTTON), args.timeout)
+    driver.press(button, args.name)
+
+
+def step_choose_room(driver, args):
+    """Choose a room in the Share to Chat dialog, as Enter in its search does."""
+    entry = wait_editable(driver, ("Search rooms",), args.timeout)
+    driver.fill(entry, args.name, "room search")
+    driver.press(entry, "room search")
+
+
 def step_close_window(driver, args):
     """Close the main window; with run-in-background on it only hides.
 
@@ -473,6 +487,10 @@ def main():
     wait_name = sub.add_parser("wait-name")
     wait_name.add_argument("name")
     sub.add_parser("send-attachment")
+    press = sub.add_parser("press")
+    press.add_argument("name")
+    choose_room = sub.add_parser("choose-room")
+    choose_room.add_argument("name")
     sub.add_parser("close-window")
     sub.add_parser("dump")
     args = parser.parse_args()
@@ -490,6 +508,10 @@ def main():
         step_wait_name(driver, args)
     elif args.step == "send-attachment":
         step_send_attachment(driver, args)
+    elif args.step == "press":
+        step_press(driver, args)
+    elif args.step == "choose-room":
+        step_choose_room(driver, args)
     elif args.step == "close-window":
         step_close_window(driver, args)
     elif args.step == "dump":

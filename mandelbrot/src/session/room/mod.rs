@@ -2498,6 +2498,12 @@ impl Room {
         self.imp().set_latest_activity(latest_activity);
     }
 
+    /// Set the latest activity of the room, for tests that sort rooms.
+    #[cfg(test)]
+    pub(crate) fn set_latest_activity_for_tests(&self, latest_activity: u64) {
+        self.imp().set_latest_activity(latest_activity);
+    }
+
     /// Change the disappearing-message timer (`None` turns it off).
     pub(crate) async fn set_disappearing_timer_setting(
         &self,

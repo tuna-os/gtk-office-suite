@@ -137,7 +137,37 @@ Decks' own images were not measured).
 
 ## Next step
 
-Find where 24.2 gets the 1.2 and what the cut-off is. The cheapest test is
-a render-lab fixture: one table repeated at growing row counts from 340 to
-420 pt, on a 540 pt and on a taller slide. It shows whether the cut-off is
-real, and whether it follows the slide.
+Measure three render-lab fixtures (`tools/render-lab/fixtures_decks.py`) in
+the LibreOffice reference images of the run that draws them; the job log
+says which LibreOffice that was. Each is one slide of one-column tables of
+Arial 14 pt text, whose stated rows are too short for their text and whose
+frame is the table's height at 1.2 × size (C). A table that fills its frame
+follows C; one that stops short follows A.
+
+| Fixture | Slide height | Rows per table | Lines a row | Heights at C | What it separates |
+|---|---|---|---|---|---|
+| `table-height-sweep` | 540 pt | 13 to 18 | 1 | 312 to 432 pt | Whether the cut-off is real, and between which heights |
+| `table-height-sweep-tall-slide` | 720 pt | 15, 16, 18, 20, 22, 24 | 1 | 360 to 576 pt | An absolute height from a share of the slide |
+| `table-height-sweep-two-line` | 540 pt | 7 to 11 | 2 | 285.6 to 448.8 pt | A cut-off in height from one in row count |
+
+How to read the result. A sweep only places a cut-off between two
+neighbouring heights: its tallest table that fills and its shortest that
+stops short. The rows of the two one-line sweeps are equally tall, and they
+share 15, 16 and 18 rows. The two-line sweep has fewer rows than any one-line
+table, so it cannot repeat a one-line row count. It tests whether height
+alone stops a table that has few rows.
+
+- An absolute height: both one-line sweeps stop filling between the same
+  heights, and the two-line tables above that height stop short too.
+- A share of the slide height: the tall slide's cut-off is higher than the
+  540 pt slide's, by about 720/540, and the two-line sweep agrees with the
+  540 pt one.
+- A row count: both one-line sweeps stop filling after the same number of
+  rows, but every two-line table fills, including 10 and 11 rows (408.0 and
+  448.8 pt).
+- No cut-off: if every table fills, or every one stops short, the split comes
+  from something else in the real decks.
+
+Any other pattern supports none of these causes on its own.
+
+There are no results yet. Where the 1.2 comes from is also still unknown.

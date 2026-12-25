@@ -2248,6 +2248,8 @@ fn sectioned(doc: &mut Document, starts: &[usize], pages: &[PageGeometry]) {
             geometry: pages[k],
             header: None,
             footer: None,
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
         })
         .collect();
     doc.page = Some(pages[0]);
@@ -2255,6 +2257,39 @@ fn sectioned(doc: &mut Document, starts: &[usize], pages: &[PageGeometry]) {
 
 fn landscape_two_columns() -> PageGeometry {
     PageGeometry { width_pt: 841.9, height_pt: 595.3, margin_left_pt: 36.0, margin_right_pt: 36.0, columns: 2, column_gap_pt: 24.0, ..PageGeometry::default() }
+}
+
+/// A later section's own footer is drawn by its own lines (#3363): a
+/// floating, centred label stays against the page's foot, in its box and
+/// look, not set as plain text at the margin.
+#[test]
+fn a_sections_own_footer_floats_and_centres_its_label() {
+    use crate::model::{HfFloat, HfLine, RunStyle};
+    let mut d = doc_of(2, "x");
+    sectioned(&mut d, &[0, 1], &[PageGeometry::default(), PageGeometry::default()]);
+    d.footer = Some("Main".into());
+    d.footer_lines = vec![HfLine::default()];
+    let look = RunStyle { font_size_hp: Some(56), ..Default::default() };
+    d.sections[1].footer = Some("OFFICIAL\n".into());
+    d.sections[1].footer_lines = vec![
+        HfLine { alignment: Alignment::Center, look: look.clone(), float: Some(HfFloat::Bottom(15.0)), float_width_pt: Some(200.0), float_text_alignment: Alignment::Center, ..Default::default() },
+        HfLine::default(),
+    ];
+    let t = lay(&d);
+    let page = &t.pages[1];
+    let (x, top, line) = page
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Line { source: Source::Footer, text, x_pt, top_pt, story_line, .. } if text.trim() == "OFFICIAL" => Some((*x_pt, *top_pt, story_line.clone())),
+            _ => None,
+        })
+        .expect("the label");
+    assert_eq!(line.expect("its line").look, look);
+    assert!(x > (page.width_pt - 200.0) / 2.0, "centred in its box, across the page: {x}");
+    assert!(top > page.height_pt - 15.0 - 40.0, "against the foot: {top}");
+    // The first section keeps the document's footer.
+    assert!(t.pages[0].items.iter().any(|i| matches!(i, Item::Line { source: Source::Footer, text, .. } if text.trim() == "Main")));
 }
 
 /// Each section starts a page of its own size, lays its text out in its
