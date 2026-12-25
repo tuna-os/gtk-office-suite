@@ -614,7 +614,7 @@ fn headers_and_footers_are_refused_with_an_error() {
 #[test]
 fn sections_comments_and_unmarked_formatting_are_refused_with_an_error() {
     let mut d = Document::from_plain_text("a");
-    d.sections = vec![DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: page(), header: None, footer: None }];
+    d.sections = vec![DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: page(), header: None, footer: None, header_lines: Vec::new(), footer_lines: Vec::new() }];
     assert_refused(Replica::new(1, &d), Unsupported::Sections);
     let d = Document::from_plain_text("a");
     let mut r = Replica::new(1, &d).unwrap();

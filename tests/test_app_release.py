@@ -223,10 +223,10 @@ class MandelbrotReleaseNotes(unittest.TestCase):
         self.assertIn("`ghcr.io/tuna-os/mandelbrot@sha256:0`", notes)
 
     def test_name_the_bundle_the_publish_workflow_attaches(self):
-        # The reusable workflow names each bundle <app-id>-<arch>.flatpak.
-        inputs = workflow("publish-mandelbrot.yml")["jobs"]["publish"]["with"]
-        self.assertIs(inputs["attach-bundles"], True)
-        self.assertIn(f"./{inputs['app-id']}-$(uname -m).flatpak", self.notes())
+        build = workflow("publish-mandelbrot.yml")["jobs"]["build"]
+        bundle = next(s["with"]["bundle"] for s in build["steps"] if "bundle" in s.get("with", {}))
+        self.assertEqual(bundle, "org.tunaos.mandelbrot-${{ matrix.arch }}.flatpak")
+        self.assertIn("./org.tunaos.mandelbrot-$(uname -m).flatpak", self.notes())
 
     def test_say_how_to_leave_the_retired_remote(self):
         self.assertIn("flatpak uninstall org.tunaos.mandelbrot", self.notes())
@@ -234,12 +234,20 @@ class MandelbrotReleaseNotes(unittest.TestCase):
 
 class MandelbrotPublishWorkflow(unittest.TestCase):
     def test_ships_downloads_without_the_registry_push(self):
-        job = workflow("publish-mandelbrot.yml")["jobs"]["publish"]
-        self.assertIs(job["with"]["publish"], False)
-        self.assertIs(job["with"]["attach-bundles"], True)
-        # The called workflow's skipped publish job still declares it, and
-        # GitHub refuses to start a run whose caller grants less.
-        self.assertEqual(job["permissions"]["packages"], "write")
+        flow = workflow("publish-mandelbrot.yml")
+        for name, job in flow["jobs"].items():
+            with self.subTest(job=name):
+                permissions = job.get("permissions", flow["permissions"])
+                self.assertNotEqual(permissions.get("packages"), "write")
+                self.assertNotIn("uses", job)
+                self.assertNotIn("skopeo", yaml.safe_dump(job))
+
+    def test_the_downloads_are_checked_before_the_release_leaves_draft(self):
+        steps = workflow("publish-mandelbrot.yml")["jobs"]["github-release"]["steps"]
+        script = "\n".join(s.get("run", "") for s in steps)
+        check = script.index("--json assets")
+        self.assertLess(script.index("gh release upload"), check)
+        self.assertLess(check, script.index("--draft=false"))
 
     def release_assets_check(self, assets):
         """Run the release job's asset check against a fake `gh`."""
@@ -321,37 +329,25 @@ class Workflow(unittest.TestCase):
             specs = [p[:-2] if p.endswith("/**") else p for p in paths]
             self.assertEqual(sorted(specs), sorted(app["ci_paths"]), name)
 
-    def test_publish_workflows_start_on_the_tags_it_pushes(self):
-        include = {e["app"]: e["publish"] for e in self.job["strategy"]["matrix"]["include"]}
-        self.assertEqual(set(include), set(app_release.APPS))
-        for name, publish in include.items():
-            self.assertEqual(publish, app_release.APPS[name]["publish"])
-            triggers = workflow(publish)["triggers"]
-            self.assertEqual(triggers["push"]["tags"], [app_release.APPS[name]["prefix"] + "*"])
+    def test_it_releases_every_app(self):
+        self.assertEqual(set(self.job["strategy"]["matrix"]["app"]), set(app_release.APPS))
 
-    def test_publish_workflows_take_the_dispatch_it_sends(self):
+    def test_it_starts_each_app_s_publish(self):
         # A tag pushed with GITHUB_TOKEN starts no workflow, so without this
-        # trigger the tag is created and nothing is published (#1690).
-        step = next(s for s in self.job["steps"] if "gh workflow run" in s.get("run", ""))
-        self.assertIn('gh workflow run "$PUBLISH" --ref "$TAG" -f publish=true', step["run"])
-        for name, app in app_release.APPS.items():
-            with self.subTest(app=name):
-                flow = workflow(app["publish"])
-                self.assertIn("workflow_dispatch", flow["triggers"])
-                choice = flow["triggers"]["workflow_dispatch"]["inputs"]["publish"]
-                self.assertEqual(choice["type"], "boolean")
-                self.assertIs(choice["default"], False)
-                self.assertIn(app["prefix"] + "* tag", choice["description"])
-                # `publish` decides every job that can write: a dispatch
-                # without it changes neither the images nor the release.
-                writers = [
-                    job for job in flow["jobs"].values()
-                    if "write" in (job.get("permissions") or {}).values()
-                ]
-                self.assertTrue(writers)
-                for job in writers:
-                    self.assertIn("inputs.publish", job["if"])
-                    self.assertIn(f"startsWith(github.ref, 'refs/tags/{app['prefix']}')", job["if"])
+        # the tag is created and nothing is published (#1690).
+        script = next(s["run"] for s in self.job["steps"] if "git/refs" in s.get("run", ""))
+        # Lifafa's build runs on the tag, and holds no writes.
+        self.assertIn('gh workflow run lifafa-flatpak.yml --ref "$TAG"', script)
+        self.assertNotIn("publish=true", script)
+        lifafa = workflow("lifafa-flatpak.yml")["triggers"]
+        self.assertIn("workflow_dispatch", lifafa)
+        self.assertEqual(lifafa["push"]["tags"], ["lifafa-v*"])
+        # Mandelbrot's publish runs main's copy, with the tag as data.
+        types = workflow("publish-mandelbrot.yml")["triggers"]["repository_dispatch"]["types"]
+        self.assertEqual(len(types), 1)
+        self.assertIn(
+            f'-f event_type={types[0]} -f "client_payload[tag]=$TAG" '
+            '-f "client_payload[sha]=$COMMIT"', script)
 
     def test_scheduled_only(self):
         # A dispatch could run this job's tag push from any branch.

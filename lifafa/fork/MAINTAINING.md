@@ -212,12 +212,13 @@ diff since then to `lifafa/`.
   (`tools/release/app_release.py`). A change only in the shared crates, or only
   to Markdown, does not start one. To release sooner, push the tag by hand.
 - **Building:** the suite's `.github/workflows/lifafa-flatpak.yml` builds the
-  rebranded Flatpak (both helpers included) for x86_64 and aarch64. A tag
-  publishes it as OCI images on `ghcr.io/tuna-os/lifafa`, and then
-  `.github/workflows/lifafa-release.yml` attaches bundles of the same build
-  and the FlatPark tarballs to the tag's GitHub release, with no approval
-  step. Before tagging, a manual run on the branch builds everything without
-  publishing it.
+  rebranded Flatpak (both helpers included) for x86_64 and aarch64. It
+  publishes nothing itself. After a run on a tag,
+  `.github/workflows/lifafa-release.yml` pushes that build's OCI images to
+  `ghcr.io/tuna-os/lifafa` and attaches its bundles and the FlatPark tarballs
+  to the tag's GitHub release, with no approval step. It refuses a tag whose
+  commit is not on `main` (#1690). Before tagging, a manual run on the branch
+  builds everything without publishing it.
 - **No Pages repository:** since 2026-12-17 nothing signs or publishes the
   Pages Flatpak repository at tuna-os.github.io/lifafa, so no signing key is
   needed. Installs from there stay on the last release published there and
