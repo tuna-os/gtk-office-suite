@@ -39,12 +39,16 @@ Your homeserver (and, for federated rooms, the other homeservers in the room) ca
 * which rooms you are in, who else is in them, and when you send events;
 * your IP address and the list of your sessions (devices);
 * the type and size of encrypted events and uploads, though not their content;
-* read receipts and typing notifications, if you send them.
+* read receipts and typing notifications, if you send them;
+* that you are online, if you share your online status.
 
-**Account Settings → Safety → Privacy** has three switches:
+**Account Settings → Safety → Privacy** has four switches:
 
 * **Send Read Receipts** — when off, other members cannot track which messages you have seen.
 * **Send Typing Notifications** — when off, other members do not see when you are typing.
+* **Share Online Status** — off by default. When on, Mandelbrot tells your homeserver that you are
+  online, so that others can see it. When off, Mandelbrot reports you as offline, but another
+  signed-in client can still show you as online, and your activity might still be inferred.
 * **Show Link Previews** — when off, Mandelbrot never asks for [link previews](#link-previews).
 
 The same page has **Media Previews** (whether media is previewed in all rooms, only private rooms,

@@ -32,7 +32,7 @@ mod imp {
         #[template_child]
         typing_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
-        share_presence_row: TemplateChild<adw::SwitchRow>,
+        pub(super) share_presence_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
         url_previews_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
@@ -355,5 +355,42 @@ glib::wrapper! {
 impl SafetyPage {
     pub fn new(session: &Session) -> Self {
         glib::Object::builder().property("session", session).build()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gtk::gio;
+
+    use super::*;
+    use crate::{
+        config::tests::BUILD_DIR,
+        session::{Session, recorded_client_for_tests},
+    };
+
+    /// The switch shows the setting of the session, which is off by default.
+    #[gtk::test]
+    async fn share_presence_switch_follows_the_setting() {
+        adw::init().expect("libadwaita should initialize");
+        for file in [
+            "data/resources/resources.gresource",
+            "src/ui-resources.gresource",
+        ] {
+            let resource = gio::Resource::load(format!("{BUILD_DIR}/{file}"))
+                .expect("gresource file should load");
+            gio::resources_register(&resource);
+        }
+
+        let (client, _requests) = recorded_client_for_tests().await;
+        let session = Session::with_client_for_tests(client);
+        let settings = session.settings();
+        let page: SafetyPage = glib::Object::builder()
+            .property("session", &session)
+            .build();
+        let row = &page.imp().share_presence_row;
+        assert!(!row.is_active());
+
+        settings.set_share_presence_enabled_for_tests(true);
+        assert!(row.is_active());
     }
 }

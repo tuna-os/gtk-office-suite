@@ -322,6 +322,17 @@ impl SessionSettings {
         self.notify_url_previews_enabled();
     }
 
+    /// Set whether the user's online status is shared, without saving it: the
+    /// tests have no application.
+    #[cfg(test)]
+    pub(crate) fn set_share_presence_enabled_for_tests(&self, enabled: bool) {
+        self.imp()
+            .stored_settings
+            .borrow_mut()
+            .share_presence_enabled = enabled;
+        self.notify_share_presence_enabled();
+    }
+
     /// The stored settings.
     pub(crate) fn stored_settings(&self) -> StoredSessionSettings {
         self.imp().stored_settings.borrow().clone()
@@ -503,5 +514,18 @@ mod tests {
             serde_json::from_str(r#"{"version":1}"#).expect("settings are valid");
         assert!(!settings.share_presence_enabled);
         assert!(!StoredSessionSettings::default().share_presence_enabled);
+    }
+
+    /// The choice to share one's presence survives a restart.
+    #[test]
+    fn sharing_presence_is_stored() {
+        let settings = StoredSessionSettings {
+            share_presence_enabled: true,
+            ..Default::default()
+        };
+        let stored = serde_json::to_string(&settings).expect("settings are serializable");
+        let restored: StoredSessionSettings =
+            serde_json::from_str(&stored).expect("settings are valid");
+        assert!(restored.share_presence_enabled);
     }
 }
