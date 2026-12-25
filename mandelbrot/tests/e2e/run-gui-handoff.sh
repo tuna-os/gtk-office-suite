@@ -18,7 +18,12 @@
 # Host:  as for run-gui-call.sh (minus pulseaudio and the join_call binary).
 
 set -uo pipefail
-cd "$(dirname "$0")" || exit 2
+# Resolved before the cd: these paths may be relative to the caller's directory.
+SELF=$(realpath -e "$0") || exit 2
+if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
+    BUNDLE=$(realpath -e "${1:?usage: $0 bundle.flatpak}") || exit 2
+fi
+cd "$(dirname "$SELF")" || exit 2
 
 HARNESS_NAME=gui-handoff
 # shellcheck source=harness-lib.sh
@@ -29,7 +34,6 @@ DRIVE=$PWD/../gui/drive_app.py
 ROOM_NAME="hand-off room"
 
 if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
-    BUNDLE=$(realpath "${1:?usage: $0 bundle.flatpak}")
     LOG_DIR=$PWD/logs/gui-handoff-$(date +%Y%m%d-%H%M%S)
     mkdir -p "$LOG_DIR"
 
@@ -58,7 +62,7 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     export LOG_DIR GUI_USER ROOM SHARE_FILE PICKER_FILE COMPOSE
     trap - EXIT
 fi
-in_dbus_session "$0" "$@"
+in_dbus_session "$SELF" "$@"
 
 # --- inside the private D-Bus session --------------------------------------
 cleanup() {

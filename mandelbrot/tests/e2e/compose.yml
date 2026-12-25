@@ -15,13 +15,17 @@
 #                   the SFU URL, i.e. test clients must run on this host.
 #
 # Works with podman-compose (rootless) and docker compose.
+#
+# CI runs these images, so each names a version and its digest; Renovate
+# proposes the updates. compose-federated.yml repeats the pins, and
+# bridges/stack.sh reads the synapse one from here.
 
 networks:
   mrtc:
 
 services:
   synapse:
-    image: ghcr.io/element-hq/synapse:latest
+    image: ghcr.io/element-hq/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550
     hostname: homeserver
     environment:
       - SYNAPSE_CONFIG_PATH=/data/cfg/homeserver.yaml
@@ -36,7 +40,7 @@ services:
       - mrtc
 
   nginx:
-    image: docker.io/library/nginx:latest
+    image: docker.io/library/nginx:1.31.11@sha256:b7045cf4e8f06ed868be035be6769cf74868104a44c0f137edb65385c9ebbae1
     security_opt:
       # The image symlinks /var/log/nginx/error.log to /dev/stderr. With
       # SELinux enforcing (Fedora/Bluefin) and podman's journald log driver,
@@ -71,14 +75,14 @@ services:
           - matrix-rtc.m.localhost
 
   livekit:
-    image: docker.io/livekit/livekit-server:v1.10.1
+    image: docker.io/livekit/livekit-server:v1.10.1@sha256:698a13999b4b2285866a32903724884b1e10c03259526391d9b3a72d9b73bbb4
     network_mode: host
     command: --dev --config /etc/livekit.yaml
     volumes:
       - ./livekit/livekit.yaml:/etc/livekit.yaml:Z
 
   auth-service:
-    image: ghcr.io/element-hq/lk-jwt-service:0.4.4
+    image: ghcr.io/element-hq/lk-jwt-service:0.4.4@sha256:9c715697c6f7c1f538f2ee41b7b59b04a8d06bf790a7cc8c8517ccac8d28813d
     # Host networking: LIVEKIT_URL is both returned to clients AND used by
     # the service itself to create rooms on the SFU, so it must be valid
     # from inside the service and from the test clients on the host —
