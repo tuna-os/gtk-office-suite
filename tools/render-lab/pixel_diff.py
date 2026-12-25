@@ -58,6 +58,8 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from scoreboard import scoreboard  # noqa: E402
+
 INK = 200  # grey at or below this is ink, above it paper
 APP_TIERS = ("A", "B", "C")  # captures of our app; --tier also takes a reference's pages
 
@@ -255,39 +257,6 @@ def measure(out, app, tier, tol, overlay, ref="lo"):
             "pages": pages,
         }
     return report
-
-
-def scoreboard(report, title, previous=None, limit=None):
-    """The report as a Markdown table, worst document first: the work queue.
-    `previous` ({fixture: score}) adds each score's change since."""
-    rows = sorted(report.items(), key=lambda kv: (-kv[1]["score"], kv[0]))
-    n = len(rows)
-    identical = sum(1 for _, r in rows if r["score"] < 0.005)
-    mean = float(np.mean([r["score"] for _, r in rows])) if rows else 0.0
-    out = [
-        f"### {title}",
-        "",
-        f"{n} documents; mean pixel miss **{mean:.3f}**; {identical} match LibreOffice to the pixel (< 0.005). "
-        "Worst first: fix from the top.",
-        "",
-        "Pixel miss: ink in one render with no ink within 1 px in the other, over all ink, per page, "
-        "averaged over the pages (a missing or extra page counts 1.0). Within lines: the same with each "
-        "line band free to slide 40 px, so it shows what differs inside lines, however far an earlier "
-        "miss pushed them; the gap between the two is vertical drift.",
-        "",
-        "| # | Document | Pixel miss |" + (" Change |" if previous is not None else "") + " Within lines | Page 1 | Pages (ours/LO) |",
-        "|---:|---|---:|" + ("---:|" if previous is not None else "") + "---:|---:|---|",
-    ]
-    for i, (name, r) in enumerate(rows[:limit] if limit else rows, 1):
-        change = ""
-        if previous is not None:
-            was = previous.get(name)
-            change = " new |" if was is None else f" {r['score'] - was:+.3f} |" if abs(r["score"] - was) >= 0.005 else " = |"
-        pages = f"{r['pages_ours']}/{r['pages_lo']}" + ("" if r["pages_ours"] == r["pages_lo"] else " ⚠")
-        out.append(f"| {i} | `{name}` | {r['score']:.3f} |{change} {r['band']:.3f} | {r['first_page']:.3f} | {pages} |")
-    if limit and n > limit:
-        out.append(f"| | … {n - limit} more, all below {rows[limit - 1][1]['score']:.3f} | | | | |")
-    return "\n".join(out) + "\n"
 
 
 def main(argv=None):

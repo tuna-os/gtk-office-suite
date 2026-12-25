@@ -18,6 +18,10 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from timing import timed  # noqa: E402
+
 DPI = 96
 
 
@@ -213,8 +217,9 @@ def main():
                 continue
             dest = os.path.join(args.out, fx["app"], fx["feature"])
             try:
-                pdf = to_pdf(os.path.join(args.fixtures, fx["file"]), tmp, profile, fx["app"], unscale=not args.keep_print_scale)
-                n = rasterize(pdf, dest)
+                with timed(args.out, f"{fx['app']}/{fx['feature']}", "reference"):
+                    pdf = to_pdf(os.path.join(args.fixtures, fx["file"]), tmp, profile, fx["app"], unscale=not args.keep_print_scale)
+                    n = rasterize(pdf, dest)
                 print(f"lo  {fx['app']}/{fx['feature']}: {n} page(s)")
             except Exception as e:  # keep going; the report shows the gap
                 failures += 1

@@ -6,6 +6,9 @@ name: Render parity (real documents)
 # tools/render-lab/real_corpus/manifest.json. The fixtures find bugs; this
 # shows whether users would notice them.
 #
+# Each app renders in two parallel `shard` jobs, and `lab` checks that they
+# covered the corpus and joins their results (#3121).
+#
 # Nightly, on demand on main, and on every pull request. Each app's job first asks
 # tools/render-lab/real_scope.py whether the change reaches that app's
 # rendering — its crate and every workspace crate it links (derived from
@@ -48,8 +51,10 @@ permissions:
   contents: read
 
 jobs:
-  lab:
-    name: Real documents (${{ matrix.app }})
+  # Each app's documents in two halves (fetch_real_corpus.py --shard),
+  # side by side (#3121). `lab` below is the verdict.
+  shard:
+    name: Real documents shard (${{ matrix.app }} ${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     # Read-only: on a pull request this runs the pull request's own code,
@@ -61,6 +66,7 @@ jobs:
       fail-fast: false
       matrix:
         app: [letters, tables, decks]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -159,6 +165,7 @@ jobs:
         env:
           CONTAINER_ENGINE: docker
           RENDER_LAB_CORPUS: real
+          RENDER_LAB_SHARD: ${{ matrix.shard }}/2
         run: tools/render-lab/run.sh --app ${{ matrix.app }}
 
       - name: Save the real documents
@@ -168,13 +175,7 @@ jobs:
           path: .cache/render-lab-corpus
           key: ${{ steps.corpus-cache.outputs.cache-primary-key }}
 
-      - name: Job summary
-        if: always() && steps.scope.outputs.run == 'true'
-        run: |
-          cat render-lab-out/summary.md >> "$GITHUB_STEP_SUMMARY" || true
-          { echo; cat render-lab-out/pixel-scoreboard.md; } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-
-      # Tells `publish` the ratchet passed, so it may sync issues.
+      # Tells `lab`, and so `publish`, that this shard's ratchet passed.
       - name: Mark a passing run
         if: steps.scope.outputs.run == 'true' && steps.run.outcome == 'success'
         run: touch render-lab-out/run-ok 2>/dev/null || sudo touch render-lab-out/run-ok
@@ -183,7 +184,7 @@ jobs:
         if: always() && steps.scope.outputs.run == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: render-real-${{ matrix.app }}
+          name: render-real-shard-${{ matrix.app }}-${{ matrix.shard }}
           path: |
             render-lab-out/report.html
             render-lab-out/summary.json
@@ -192,10 +193,129 @@ jobs:
             render-lab-out/pixel-scoreboard.md
             render-lab-out/pixel-*.json
             render-lab-out/fixtures/manifest.json
+            render-lab-out/fixtures/skipped.json
+            render-lab-out/seconds.json
             render-lab-out/run-ok
             render-lab-out/${{ matrix.app }}/*/*.png
             render-lab-out/${{ matrix.app }}/*/*.log
           retention-days: 14
+
+  # The required check: the shards' coverage and results, joined into the
+  # artifact `publish` reads. No job-level `if:` that could skip it.
+  lab:
+    name: Real documents (${{ matrix.app }})
+    needs: shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [letters, tables, decks]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          # On a pull request this is its merge commit; the scope step
+          # diffs it against its first parent, the base branch it merges
+          # into, which is all the history it needs.
+          fetch-depth: 2
+
+      # Decided per step, not with a job-level `if:`: a skipped matrix job
+      # reports under its unexpanded name, so the required
+      # "Real documents (<app>)" check would never arrive. An app the
+      # change does not reach passes here, in seconds. Not a pull request
+      # (schedule, requested run): every app runs.
+      # A draft without the `render-ci` label passes here too (#2903), as
+      # render-parity.yml's scope does.
+      - name: Does the change reach ${{ matrix.app }}'s rendering?
+        id: scope
+        env:
+          APP: ${{ matrix.app }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          RENDER_CI: ${{ contains(github.event.pull_request.labels.*.name, 'render-ci') }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$DRAFT" = true ] && [ "$RENDER_CI" != true ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "A draft pull request renders nothing; mark it ready for review, or add the \`render-ci\` label and push, to render $APP's real documents (#2903)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git rev-parse --verify -q HEAD^2 >/dev/null || {
+            echo "::error::expected the pull request's merge commit at HEAD; cannot tell what it changes"
+            exit 1
+          }
+          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          run=$(python3 tools/render-lab/real_scope.py --workflow .github/workflows/render-real.yml \
+                  --app "$APP" --changed "$RUNNER_TEMP/changed.txt")
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ "$run" = false ]; then
+            echo "Nothing this pull request changes reaches $APP's rendering (tools/render-lab/real_scope.py), so its real documents were not rendered: they would render as on main." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Download shard 1
+        if: steps.scope.outputs.run == 'true'
+        continue-on-error: true  # check_shards.py names a missing shard
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: render-real-shard-${{ matrix.app }}-1
+          path: render-shards/1
+
+      - name: Download shard 2
+        if: steps.scope.outputs.run == 'true'
+        continue-on-error: true  # check_shards.py names a missing shard
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: render-real-shard-${{ matrix.app }}-2
+          path: render-shards/2
+
+      - name: Check the shards' coverage and merge them
+        if: steps.scope.outputs.run == 'true'
+        env:
+          APP: ${{ matrix.app }}
+        run: python3 tools/render-lab/check_shards.py --app "$APP" --shards 2 render-shards render-lab-out
+
+      - name: Job summary
+        if: always() && steps.scope.outputs.run == 'true'
+        run: |
+          cat render-lab-out/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          { echo; cat render-lab-out/pixel-scoreboard.md; } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      - name: Upload report
+        if: always() && steps.scope.outputs.run == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: render-real-${{ matrix.app }}
+          path: |
+            render-lab-out/report*.html
+            render-lab-out/summary.json
+            render-lab-out/summary.md
+            render-lab-out/scorecard.json
+            render-lab-out/pixel-scoreboard.md
+            render-lab-out/pixel-*.json
+            render-lab-out/fixtures/manifest.json
+            render-lab-out/fixtures/skipped.json
+            render-lab-out/seconds.json
+            render-lab-out/run-ok
+            render-lab-out/${{ matrix.app }}/*/*.png
+            render-lab-out/${{ matrix.app }}/*/*.log
+          retention-days: 14
+
+      # Every shard of every app: a matrix job's result is not per cell.
+      - name: The shards passed
+        if: always()
+        env:
+          SHARDS: ${{ needs.shard.result }}
+        run: |
+          if [ "$SHARDS" != success ]; then
+            echo "::error::a real-document shard did not succeed ($SHARDS); see the Real documents shard jobs"
+            exit 1
+          fi
 
   # The scoreboards and the issue sync, with the write token `lab` does not
   # get (#1678). Only from main (schedule, or a requested run), never on

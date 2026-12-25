@@ -24,6 +24,10 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from timing import timed  # noqa: E402
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 BIN = os.environ.get("RENDER_LAB_BIN", os.path.join(REPO, "target", "debug"))
 APP_IDS = {"letters": "org.tunaos.letters", "tables": "org.tunaos.tables", "decks": "org.tunaos.decks"}
@@ -537,10 +541,11 @@ def main():
         res = []
         key = fx["app"] + "/" + fx["feature"]
         paged = key in PAGED_DUMP
-        if "A" in tiers:
-            res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
-        if "B" in tiers:
-            res.append(f"B={retry_gtk_icon_race(lambda: tier_b(fx['app'], doc, dest, env, browser), os.path.join(dest, 'B.log'))}")
+        with timed(args.out, key, "capture"):
+            if "A" in tiers:
+                res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
+            if "B" in tiers:
+                res.append(f"B={retry_gtk_icon_race(lambda: tier_b(fx['app'], doc, dest, env, browser), os.path.join(dest, 'B.log'))}")
         print(f"cap {fx['app']}/{fx['feature']}: {' '.join(res)} page(s)", flush=True)
 
     retried, lost = EMPTY_CAPTURES
