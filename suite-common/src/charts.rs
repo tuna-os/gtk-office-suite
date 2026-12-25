@@ -541,9 +541,42 @@ impl ValueAxis {
     }
 }
 
-/// Horizontal gridlines and the value labels at their left, for a value
-/// axis drawn from `bottom` (0) up to `top_y` (`axis.top`).
-fn draw_value_axis(cr: &Context, axis: &ValueAxis, left: f64, right: f64, top_y: f64, bottom: f64) {
+/// Where a plot and its axis labels stand.
+struct Plot {
+    left: f64,
+    right: f64,
+    top: f64,
+    bottom: f64,
+    /// Between the value labels and the plot.
+    label_gap: f64,
+    /// From the bottom of the plot to the baseline of the labels under it.
+    baseline: f64,
+}
+
+impl Plot {
+    /// A line or scatter plot beside a legend `legend_w` wide at its right,
+    /// under no title, in the default text size: as LibreOffice lays it
+    /// out, a margin of 2% of the chart plus room for the labels (measured
+    /// on charts from 6×4 to 14×12 cm).
+    fn beside_legend(w: f64, h: f64, axis_w: f64, legend_w: f64) -> Self {
+        Plot {
+            left: 0.02 * w + axis_w + 3.0,
+            right: w - 0.02 * w - 3.0 - legend_w,
+            top: 0.02 * h + 6.5,
+            bottom: 0.98 * h - 17.3,
+            label_gap: 3.0,
+            baseline: 14.0,
+        }
+    }
+}
+
+/// The gap and baseline of a plot not laid out by [`Plot::beside_legend`].
+const LABEL_GAP: f64 = 6.0;
+const LABEL_BASELINE: f64 = 4.0 + CHART_TEXT_PX;
+
+/// Horizontal gridlines and the value labels `gap` left of them, for a
+/// value axis drawn from `bottom` (0) up to `top_y` (`axis.top`).
+fn draw_value_axis(cr: &Context, axis: &ValueAxis, left: f64, right: f64, top_y: f64, bottom: f64, gap: f64) {
     cr.set_line_width(1.0);
     for i in 0..=axis.ticks() {
         let y = (bottom - i as f64 / axis.ticks() as f64 * (bottom - top_y)).round() + 0.5;
@@ -552,7 +585,7 @@ fn draw_value_axis(cr: &Context, axis: &ValueAxis, left: f64, right: f64, top_y:
         cr.line_to(right, y);
         cr.stroke().unwrap();
         let t = axis.label(i);
-        show(cr, left - 6.0 - text_w(cr, &t), y + CHART_TEXT_PX * 0.35, &t);
+        show(cr, left - gap - text_w(cr, &t), y + CHART_TEXT_PX * 0.35, &t);
     }
 }
 
@@ -625,7 +658,7 @@ fn draw_bars(cr: &Context, categories: &[String], series: &[Series], w: f64, h: 
     }
     let y_of = |v: f64| bottom - (v / axis.top) * (bottom - top_y);
     if !opts.hide_value_axis {
-        draw_value_axis(cr, &axis, left, right, top_y, bottom);
+        draw_value_axis(cr, &axis, left, right, top_y, bottom, LABEL_GAP);
     }
 
     // Each category's slot holds the cluster and a gap of 150% of one bar,
@@ -811,7 +844,14 @@ fn draw_category(cr: &Context, categories: &[String], series: &[Series], w: f64,
     let legend = if opts.no_legend { Vec::new() } else { legend_in(series, opts) };
     let legend_w = legend_width(cr, &legend, key);
     let axis_w = if opts.hide_value_axis { 0.0 } else { axis.widest(cr) + 4.0 };
-    let (left, right, top_y, bottom) = (axis_w + 10.0, w - 10.0 - legend_w, 12.0, h - CHART_TEXT_PX - 14.0);
+    // LibreOffice's layout, where it was measured: a line chart with both
+    // axes and a legend, in the default text size.
+    let measured = style == Style::Line && !legend.is_empty() && !opts.hide_value_axis && !opts.hide_category_axis && opts.text_px.is_none();
+    let Plot { left, right, top: top_y, bottom, label_gap, baseline } = if measured {
+        Plot::beside_legend(w, h, axis.widest(cr), legend_w)
+    } else {
+        Plot { left: axis_w + 10.0, right: w - 10.0 - legend_w, top: 12.0, bottom: h - CHART_TEXT_PX - 14.0, label_gap: LABEL_GAP, baseline: LABEL_BASELINE }
+    };
     if right <= left || bottom <= top_y || categories.is_empty() {
         return;
     }
@@ -826,7 +866,7 @@ fn draw_category(cr: &Context, categories: &[String], series: &[Series], w: f64,
         }
     };
     if !opts.hide_value_axis {
-        draw_value_axis(cr, &axis, left, right, top_y, bottom);
+        draw_value_axis(cr, &axis, left, right, top_y, bottom, label_gap);
     }
 
     for (k, s) in series.iter().enumerate() {
@@ -863,7 +903,7 @@ fn draw_category(cr: &Context, categories: &[String], series: &[Series], w: f64,
     }
     for (i, cat) in categories.iter().enumerate() {
         if !opts.hide_category_axis {
-            show(cr, x_of(i) - text_w(cr, cat) / 2.0, bottom + 4.0 + CHART_TEXT_PX, cat);
+            show(cr, x_of(i) - text_w(cr, cat) / 2.0, bottom + baseline, cat);
         }
     }
     draw_legend(cr, right + 12.0, h / 2.0 + 3.0, &legend, key);
@@ -986,11 +1026,15 @@ fn draw_scatter(cr: &Context, categories: &[String], series: &[Series], w: f64, 
     let x_axis = ValueAxis::new(points.iter().flatten().map(|p| p.0).fold(0.0, f64::max));
     let legend = legend_entries(series);
     let legend_w = legend_width(cr, &legend, Key::Marker);
-    let (left, right, top_y, bottom) = (y_axis.widest(cr) + 14.0, w - 10.0 - legend_w, 12.0, h - CHART_TEXT_PX - 14.0);
+    let Plot { left, right, top: top_y, bottom, label_gap, baseline } = if legend.is_empty() {
+        Plot { left: y_axis.widest(cr) + 14.0, right: w - 10.0, top: 12.0, bottom: h - CHART_TEXT_PX - 14.0, label_gap: LABEL_GAP, baseline: LABEL_BASELINE }
+    } else {
+        Plot::beside_legend(w, h, y_axis.widest(cr), legend_w)
+    };
     if right <= left || bottom <= top_y {
         return;
     }
-    draw_value_axis(cr, &y_axis, left, right, top_y, bottom);
+    draw_value_axis(cr, &y_axis, left, right, top_y, bottom, label_gap);
     let x_of = |v: f64| left + (v / x_axis.top) * (right - left);
     let y_of = |v: f64| bottom - (v / y_axis.top) * (bottom - top_y);
     cr.set_line_width(1.0);
@@ -1001,7 +1045,7 @@ fn draw_scatter(cr: &Context, categories: &[String], series: &[Series], w: f64, 
         cr.line_to(x, bottom);
         cr.stroke().unwrap();
         let t = x_axis.label(i);
-        show(cr, x - text_w(cr, &t) / 2.0, bottom + 4.0 + CHART_TEXT_PX, &t);
+        show(cr, x - text_w(cr, &t) / 2.0, bottom + baseline, &t);
     }
     for (k, pts) in points.iter().enumerate() {
         for (x, y) in pts {
@@ -1392,6 +1436,35 @@ mod tests {
         assert!(t_first >= first + 25 && t_last == last, "title: {first}..{last} -> {t_first}..{t_last}");
         let (x_first, x_last) = grid_rows(&mut decorated(&series, ChartKind::Bar, &Decor { x_title: Some("Quarter"), ..Decor::default() }));
         assert!(x_first == first && x_last + 15 <= last, "x title: {first}..{last} -> {x_first}..{x_last}");
+    }
+
+    /// A line or scatter chart with its legend at the right puts its plot
+    /// where LibreOffice does: (left, right, top, bottom) of the gridlines,
+    /// measured on its rendering at 9×6 cm and 14×9 cm (render lab
+    /// `tables/chart-line` and `-scatter`).
+    #[test]
+    fn a_line_or_scatter_plot_stands_where_libreoffice_puts_it() {
+        let categories: Vec<String> = ["1", "2.5", "4", "6"].iter().map(|s| s.to_string()).collect();
+        let values = [3.0, 7.0, 5.0, 9.0];
+        let one = [Series { name: Some("Column B"), values: &values }];
+        let (r, g, b) = grid_colour();
+        for (w, h, line, scatter) in [(340, 227, (24, 231, 11, 205), (24, 251, 11, 205)), (529, 340, (27, 416, 13, 316), (27, 436, 13, 316))] {
+            for (kind, want) in [(ChartKind::Line, line), (ChartKind::Scatter, scatter)] {
+                let mut s = render_chart_series(&categories, &one, kind, w, h);
+                let rows = grid_rows(&mut s);
+                let stride = s.stride() as usize;
+                let px = s.data().unwrap();
+                // Along the bottom gridline: where it starts and ends.
+                let y = rows.1;
+                let cols: Vec<usize> = (0..w as usize).filter(|x| px[y * stride + x * 4..][..3] == [b, g, r]).collect();
+                let got = (cols[0], *cols.last().unwrap(), rows.0, rows.1);
+                let near = |a: usize, b: usize| a.abs_diff(b) <= 1;
+                assert!(
+                    near(got.0, want.0) && near(got.1, want.1) && near(got.2, want.2) && near(got.3, want.3),
+                    "{kind:?} {w}x{h}: {got:?}, LibreOffice {want:?}"
+                );
+            }
+        }
     }
 
     /// The legend's keys are where the position says. The second series is
