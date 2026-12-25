@@ -566,6 +566,15 @@ impl Window {
             .filter(|session| session.state() == SessionState::Ready)
     }
 
+    /// Whether the window shows a page that only the person can leave: the
+    /// login or an error page.
+    pub(crate) fn waits_for_person(&self) -> bool {
+        matches!(
+            self.imp().visible_page(),
+            WindowPage::Login | WindowPage::Error
+        )
+    }
+
     /// Open the error page and display the given secret error message.
     pub(crate) fn show_secret_error(&self, message: &str) {
         self.imp().show_secret_error(message);

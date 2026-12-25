@@ -731,7 +731,8 @@ mod imp {
         }
 
         /// Ask which room to share the files in, once a session is shown: the
-        /// files might be what started the application.
+        /// files might be what started the application. When no session can be
+        /// shown, say so at once.
         fn share_files(&self, window: Window, paths: Vec<PathBuf>) {
             if paths.is_empty() || !paths.iter().all(|path| path.is_file()) {
                 warn!("Cannot share {paths:?}: not all of them are files");
@@ -744,7 +745,14 @@ mod imp {
                 self,
                 async move {
                     let start = Instant::now();
-                    while window.shown_session().is_none() && start.elapsed() < SESSION_TIMEOUT {
+                    while window.shown_session().is_none()
+                        && crate::hand_off::may_show_a_session(
+                            imp.session_list.state(),
+                            imp.session_list.n_items(),
+                            window.waits_for_person(),
+                        )
+                        && start.elapsed() < SESSION_TIMEOUT
+                    {
                         glib::timeout_future(Duration::from_millis(250)).await;
                     }
 

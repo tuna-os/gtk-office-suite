@@ -27,7 +27,7 @@ use std::{
 use matrix_sdk::RoomState;
 use secular::normalized_lower_lay_string;
 
-use crate::session::RoomCategory;
+use crate::{session::RoomCategory, utils::LoadingState};
 
 /// Why a `target` could not be understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +156,24 @@ pub(crate) fn left_out(pending: &[PathBuf], new: &[PathBuf]) -> Vec<PathBuf> {
         .filter(|path| !new.contains(path))
         .cloned()
         .collect()
+}
+
+/// Whether the window can still come to show a session on its own, so that it
+/// is worth waiting for one.
+///
+/// `waits_for_person` is whether the window shows a page that only the person
+/// can leave, like the login or an error page.
+pub(crate) fn may_show_a_session(
+    list_state: LoadingState,
+    sessions: u32,
+    waits_for_person: bool,
+) -> bool {
+    !waits_for_person
+        && match list_state {
+            LoadingState::Initial | LoadingState::Loading => true,
+            LoadingState::Ready => sessions > 0,
+            LoadingState::Error => false,
+        }
 }
 
 /// Why a `share-file` request was refused before anything was sent.
@@ -436,6 +454,31 @@ mod tests {
         let new = ["/b", "/c"].map(PathBuf::from);
         assert_eq!(left_out(&pending, &new), [PathBuf::from("/a")]);
         assert_eq!(left_out(&pending, &pending), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_session_is_waited_for_while_it_can_still_be_shown() {
+        use LoadingState::{Initial, Loading, Ready};
+
+        for (state, sessions) in [(Initial, 0), (Loading, 0), (Ready, 1), (Ready, 2)] {
+            assert!(
+                may_show_a_session(state, sessions, false),
+                "{state:?} {sessions}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_session_is_not_waited_for_when_none_can_be_shown() {
+        use LoadingState::{Error, Loading, Ready};
+
+        // Signed out.
+        assert!(!may_show_a_session(Ready, 0, false));
+        // The list of sessions could not be restored.
+        assert!(!may_show_a_session(Error, 0, false));
+        // The window shows the login or error page.
+        assert!(!may_show_a_session(Ready, 1, true));
+        assert!(!may_show_a_session(Loading, 0, true));
     }
 
     #[test]
