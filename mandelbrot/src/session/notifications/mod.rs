@@ -48,6 +48,7 @@ use super::{IdentityVerification, Room, Session, VerificationKey};
 use crate::{
     Application, Window, gettext_f,
     intent::{ReplyTarget, SessionIntent},
+    launcher_entry::event_ring_time_left,
     prelude::*,
     spawn, spawn_tokio,
     utils::{
@@ -258,6 +259,22 @@ impl Notifications {
         })
     }
 
+    /// For how long the dock icon must ask for attention for the given event,
+    /// if it is a ringing call that we didn't answer.
+    fn ring_time_left(
+        session: &Session,
+        room_id: &RoomId,
+        event: &AnySyncOrStrippedTimelineEvent,
+    ) -> Option<Duration> {
+        if event.sender() == session.user_id()
+            || session.call_manager().call_state(room_id).is_some()
+        {
+            return None;
+        }
+
+        event_ring_time_left(event)
+    }
+
     /// Whether the suite's notification policy lets the given push notification
     /// through.
     ///
@@ -327,7 +344,17 @@ impl Notifications {
         session_id: &str,
         resolved: ResolvedPushNotification,
         icon: Option<&gdk::Texture>,
+        ring_time_left: Option<Duration>,
     ) {
+        if let Some(time_left) = ring_time_left {
+            Application::default().launcher_entry().start_ringing(
+                &resolved.id,
+                session_id,
+                &resolved.room_id,
+                time_left,
+            );
+        }
+
         self.imp()
             .push
             .borrow_mut()
@@ -461,7 +488,8 @@ impl Notifications {
             return;
         }
 
-        self.present_resolved_notification(session_id, resolved, icon.as_ref());
+        let ring_time_left = Self::ring_time_left(&session, &resolved.room_id, &event);
+        self.present_resolved_notification(session_id, resolved, icon.as_ref(), ring_time_left);
     }
 
     /// Resolve and show a notification for an incoming push `(room_id,
@@ -582,7 +610,8 @@ impl Notifications {
             return;
         }
 
-        self.present_resolved_notification(session_id, resolved, icon.as_ref());
+        let ring_time_left = Self::ring_time_left(&session, &resolved.room_id, &event);
+        self.present_resolved_notification(session_id, resolved, icon.as_ref(), ring_time_left);
     }
 
     /// Show a notification for the given in-room identity verification.
@@ -705,6 +734,12 @@ impl Notifications {
     /// Only the notifications that were shown since the application's startup
     /// are known, older ones might still be present.
     pub(crate) fn withdraw_all_for_room(&self, room_id: &RoomId) {
+        if let Some(session) = self.session() {
+            Application::default()
+                .launcher_entry()
+                .stop_ringing_in_room(session.session_id(), room_id);
+        }
+
         if let Some(notifications) = self.imp().push.borrow_mut().remove(room_id) {
             for id in notifications {
                 self.withdraw_push(&id);
@@ -727,6 +762,11 @@ impl Notifications {
     /// are known, older ones might still be present.
     pub(crate) fn clear(&self) {
         let app = Application::default();
+
+        if let Some(session) = self.session() {
+            app.launcher_entry()
+                .stop_ringing_in_session(session.session_id());
+        }
 
         for id in self.imp().push.take().values().flatten() {
             self.withdraw_push(id);

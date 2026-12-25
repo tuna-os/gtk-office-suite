@@ -210,6 +210,12 @@ mod imp {
 
             let matrix_room = room.matrix_room();
 
+            // We will probably not be able to load the power levels if we were never in the
+            // room, so skip this. We should get the power levels when we join the room.
+            if !matches!(matrix_room.state(), RoomState::Invited | RoomState::Knocked) {
+                self.update_power_levels().await;
+            }
+
             let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
             let handle = matrix_room.add_event_handler(
                 move |_event: SyncStateEvent<RoomPowerLevelsEventContent>| {
@@ -231,14 +237,6 @@ mod imp {
             self.power_levels_drop_guard
                 .set(drop_guard)
                 .expect("power levels drop guard is uninitialized");
-
-            // Load after watching, to not miss power levels that are stored meanwhile.
-            //
-            // We will probably not be able to load the power levels if we were never in the
-            // room, so skip this. We should get the power levels when we join the room.
-            if !matches!(matrix_room.state(), RoomState::Invited | RoomState::Knocked) {
-                self.update_power_levels().await;
-            }
         }
 
         /// Update whether our own member is joined
@@ -268,11 +266,6 @@ mod imp {
 
             let power_levels = match handle.await.expect("task was not aborted") {
                 Ok(power_levels) => power_levels,
-                // They are not synced yet, we will be told when they are.
-                Err(matrix_sdk_base::Error::InsufficientData) => {
-                    debug!("Room power levels are not known yet");
-                    return;
-                }
                 Err(error) => {
                     log_power_levels_error(&error);
                     return;

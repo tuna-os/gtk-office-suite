@@ -9,6 +9,7 @@ use tracing::{debug, error, info, warn};
 use crate::{
     GETTEXT_PACKAGE, Window, config,
     intent::SessionIntent,
+    launcher_entry::LauncherEntry,
     prelude::*,
     session::{InlineReply, Session, SessionState},
     session_list::{FailedSession, SessionInfo, SessionList},
@@ -46,6 +47,8 @@ mod imp {
         pub(super) system_settings: SystemSettings,
         /// The list of logged-in sessions.
         pub(super) session_list: SessionList,
+        /// What the dock icon of the application shows.
+        pub(super) launcher_entry: LauncherEntry,
         intent_handler: BoundObjectWeakRef<glib::Object>,
         last_network_state: Cell<NetworkState>,
         /// Keeps the application alive with no window open when background
@@ -66,6 +69,7 @@ mod imp {
                 settings: gio::Settings::new(config::APP_ID),
                 system_settings: Default::default(),
                 session_list: Default::default(),
+                launcher_entry: Default::default(),
                 intent_handler: Default::default(),
                 last_network_state: Default::default(),
                 background_hold: Default::default(),
@@ -310,6 +314,7 @@ mod imp {
                     .activate(|obj: &super::Application, _, variant| {
                         if let Some(id) = variant.and_then(glib::Variant::str) {
                             obj.withdraw_notification(id);
+                            obj.launcher_entry().stop_ringing(id);
                         }
                     })
                     .build(),
@@ -1154,6 +1159,11 @@ impl Application {
     /// The list of logged-in sessions.
     pub(crate) fn session_list(&self) -> &SessionList {
         &self.imp().session_list
+    }
+
+    /// What the dock icon of the application shows.
+    pub(crate) fn launcher_entry(&self) -> &LauncherEntry {
+        &self.imp().launcher_entry
     }
 
     /// Whether Mandelbrot keeps running in the background when its window is
