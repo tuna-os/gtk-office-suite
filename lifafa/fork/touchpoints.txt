@@ -350,6 +350,10 @@ docs/BUILDING.md
 resources/hylki.gresource.xml
 src/ui/print_preview/attachment.rs
 
+# PDF signatures (ADR 0019): its S/MIME mail test shares the rule that a
+# gpgsm test may not skip in CI.
+src/worker/compose/smime_mime.rs
+
 # Signing an attached PDF (#2537): the user guide's Signing a PDF section and
 # the Import Certificate… button, and the feature list's line on it.
 docs/DOCUMENTATION.md

@@ -1,4 +1,4 @@
-//! PDF signing (#2537): an approval signature (`/adbe.pkcs7.detached`)
+//! PDF signing (#2537): an approval signature (`/ETSI.CAdES.detached`)
 //! appended to a PDF as an incremental update. The original bytes are never
 //! rewritten, so earlier signatures stay valid.
 //!
@@ -7,8 +7,9 @@
 //! right corner of the last page or at the [`StampPlace`] it names.
 //!
 //! The module makes no signature itself. [`sign_pdf`] hands the bytes a
-//! signature covers to a callback; [`sign_pdf_with_gpgsm`] makes that the
-//! S/MIME path (`smime::sign_detached`), so the key stays in gpg-agent.
+//! signature covers to a callback; [`sign_pdf_with_gpgsm`] has `cms` build the
+//! signature ADR 0019 describes, with the S/MIME certificate gpgsm picks, so
+//! the key stays in gpg-agent.
 //!
 //! A PDF with a cross-reference stream gets its update as a new (unfiltered)
 //! cross-reference stream. A catalog or page kept inside an object stream is
@@ -26,7 +27,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::smime::{sign_detached, Gpgsm, SignError};
+use super::smime::{Gpgsm, SignError};
+
+mod cms;
 
 /// Bytes reserved for the DER signature; the hex placeholder is twice this.
 const SIG_BYTES: usize = 16384;
@@ -119,7 +122,7 @@ pub(crate) fn sign_pdf_with_gpgsm(
     stamp: Option<&VisibleStamp>,
 ) -> Result<Vec<u8>, PdfSignError<SignError>> {
     sign_pdf_named(pdf, Some(signer), stamp, |data| {
-        sign_detached(gpgsm, data, signer).map(|(der, _micalg)| der)
+        cms::sign(gpgsm, data, signer)
     })
 }
 
@@ -453,7 +456,7 @@ pub(crate) fn sign_pdf_named<E>(
     out.extend_from_slice(
         format!(
             "{sig_num} 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite \
-             /SubFilter /adbe.pkcs7.detached /M ({}) {}\
+             /SubFilter /ETSI.CAdES.detached /M ({}) {}\
              /ByteRange [0 0000000000 0000000000 0000000000] /Contents <",
             chrono::Utc::now().format("D:%Y%m%d%H%M%SZ"),
             name.map(|n| format!("/Name {} ", pdf_literal(n)))
@@ -1352,8 +1355,12 @@ fn name_at(d: &[u8], p: usize) -> Option<&[u8]> {
 }
 
 #[cfg(test)]
+mod cert_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mail::smime::test_tools;
     use std::convert::Infallible;
 
     const FAKE_SIG: [u8; 5] = [0x30, 0x03, 0x01, 0x02, 0x03];
@@ -2315,10 +2322,6 @@ mod tests {
         }
     }
 
-    fn installed(tool: &str) -> bool {
-        Command::new(tool).arg("--version").output().is_ok()
-    }
-
     /// A keybox with a self-signed certificate for `sender@hylki.invalid`.
     fn keybox(home: &std::path::Path) -> Gpgsm {
         let gpgsm = Gpgsm::at(home.to_path_buf());
@@ -2375,54 +2378,89 @@ mod tests {
 
     #[test]
     fn gpgsm_signature_verifies() {
-        if !installed("gpgsm") || !installed("openssl") {
-            eprintln!("skipped: gpgsm or openssl is not installed");
+        if !test_tools(&["gpgsm", "openssl"]) {
             return;
         }
         let home = std::env::temp_dir().join(format!("hylki-pdfsign-{}", std::process::id()));
         let _guard = DropKeybox(home.clone());
         let gpgsm = keybox(&home);
+        // Self-signed, so it is its own root.
+        let root = home.join("cert.pem");
 
         let signer = "sender@hylki.invalid";
         let out = sign_pdf_with_gpgsm(&gpgsm, &fixture("", "", ""), signer, None)
             .expect("signed through gpgsm");
-        verify(&home, &out);
+        verify(&home, &root, &out);
         let out = sign_pdf_with_gpgsm(&gpgsm, &fixture("", "", ""), signer, Some(&stamp(signer)))
             .expect("signed through gpgsm with a stamp");
-        verify(&home, &out);
+        verify(&home, &root, &out);
     }
 
-    /// Checks the signature in `out` with openssl, and with pdfsig if there.
-    fn verify(home: &std::path::Path, out: &[u8]) {
-        let [_, b, c, _] = byte_range(out);
+    /// Runs ADR 0019's B-B checks on `out`, with `root` as the trusted
+    /// certificate, and returns the signer's certificate as openssl names it.
+    pub(super) fn verify(
+        home: &std::path::Path,
+        root: &std::path::Path,
+        out: &[u8],
+    ) -> std::path::PathBuf {
+        let [a, b, c, d] = byte_range(out);
+        assert_eq!((a, c + d), (0, out.len()), "all of the file is covered");
+        assert_eq!((out[b], out[c - 1]), (b'<', b'>'), "but /Contents");
+        assert!(find(&out[..b], b"/SubFilter /ETSI.CAdES.detached").is_some());
+        assert!(find(&out[..b], b"/M (D:").is_some());
         let hex = std::str::from_utf8(&out[b + 1..c - 1]).unwrap();
         let der: Vec<u8> = (0..hex.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect();
+        // The zeros after the signature are not part of it.
+        let len = match der[1] {
+            0x82 => 4 + usize::from(u16::from_be_bytes([der[2], der[3]])),
+            other => panic!("unexpected length byte {other:#x}"),
+        };
         let mut data = out[..b].to_vec();
         data.extend_from_slice(&out[c..]);
 
         let dir = home.join("verify");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("sig.der"), &der).unwrap();
+        std::fs::write(dir.join("sig.der"), &der[..len]).unwrap();
         std::fs::write(dir.join("data.bin"), &data).unwrap();
         let v = Command::new("openssl")
-            .args(["cms", "-verify", "-binary", "-inform", "DER", "-noverify"])
-            // gpgsm leaves a self-signed certificate out of the signature.
-            .arg("-certfile")
-            .arg(home.join("cert.pem"))
+            .args(["cms", "-verify", "-cades", "-binary", "-inform", "DER"])
+            .arg("-CAfile")
+            .arg(root)
             .arg("-in")
             .arg(dir.join("sig.der"))
             .arg("-content")
             .arg(dir.join("data.bin"))
+            .arg("-signer")
+            .arg(dir.join("signer.pem"))
             .arg("-out")
             .arg(dir.join("out.bin"))
             .output()
             .unwrap();
         assert!(v.status.success(), "{}", String::from_utf8_lossy(&v.stderr));
 
-        if installed("pdfsig") {
+        let p = Command::new("openssl")
+            .args([
+                "cms", "-cmsout", "-print", "-noout", "-inform", "DER", "-in",
+            ])
+            .arg(dir.join("sig.der"))
+            .output()
+            .unwrap();
+        let printed = String::from_utf8_lossy(&p.stdout);
+        for attribute in [
+            "contentType",
+            "messageDigest",
+            "id-smime-aa-signingCertificateV2",
+        ] {
+            assert!(printed.contains(attribute), "{attribute}: {printed}");
+        }
+        for attribute in ["signingTime", "id-smime-aa-timeStampToken"] {
+            assert!(!printed.contains(attribute), "{attribute}: {printed}");
+        }
+
+        if Command::new("pdfsig").arg("-v").output().is_ok() {
             let f = dir.join("signed.pdf");
             std::fs::write(&f, out).unwrap();
             let r = Command::new("pdfsig").arg(&f).output().unwrap();
@@ -2430,5 +2468,6 @@ mod tests {
         } else {
             eprintln!("pdfsig is not installed; checked with openssl only");
         }
+        dir.join("signer.pem")
     }
 }

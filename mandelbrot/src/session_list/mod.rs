@@ -82,7 +82,7 @@ mod imp {
         }
 
         /// Set the loading state of this list.
-        fn set_state(&self, state: LoadingState) {
+        pub(super) fn set_state(&self, state: LoadingState) {
             if self.state.get() == state {
                 return;
             }
@@ -351,6 +351,13 @@ impl SessionList {
     /// Returns the index of the session.
     pub(crate) fn insert(&self, session: impl IsA<SessionInfo>) -> usize {
         self.imp().insert(session)
+    }
+
+    /// Mark this list as ready, for tests that cannot restore the logged-in
+    /// sessions.
+    #[cfg(test)]
+    pub(crate) fn set_ready_for_tests(&self) {
+        self.imp().set_state(LoadingState::Ready);
     }
 
     /// Restore the logged-in sessions.

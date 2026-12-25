@@ -19,7 +19,7 @@ use tracing::{error, warn};
 use super::ComposerParser;
 use crate::{
     components::{AvatarImageSafetySetting, Pill, PillSource},
-    session::{Event, Member, Room, Timeline},
+    session::{Event, Member, Notifications, Room, Timeline, UnsentReply},
     spawn, spawn_tokio,
     utils::matrix::{AT_ROOM, find_at_room, find_html_mentions},
 };
@@ -32,7 +32,11 @@ pub(super) const MENTION_START_TAG: &str = "<org.gnome.fractal.mention>";
 pub(super) const MENTION_END_TAG: &str = "</org.gnome.fractal.mention>";
 
 mod imp {
-    use std::{cell::RefCell, marker::PhantomData, sync::LazyLock};
+    use std::{
+        cell::{Cell, RefCell},
+        marker::PhantomData,
+        sync::LazyLock,
+    };
 
     use futures_util::lock::Mutex;
     use glib::subclass::Signal;
@@ -69,6 +73,16 @@ mod imp {
         /// The lock to prevent multiple draft saving operations at the same
         /// time.
         draft_lock: Mutex<()>,
+        /// The number of operations that will replace the text, so unsent
+        /// replies cannot be added meanwhile.
+        pub(super) unsent_replies_holds: Cell<u32>,
+        /// The lock to add unsent replies only once.
+        unsent_replies_lock: Mutex<()>,
+        /// The unsent replies that were added to the text.
+        added_unsent_replies: RefCell<Vec<UnsentReply>>,
+        /// The event to reply to with the text of an unsent reply, until it is
+        /// loaded as the relation.
+        unsent_reply_to: RefCell<Option<OwnedEventId>>,
     }
 
     #[glib::object_subclass]
@@ -130,17 +144,16 @@ mod imp {
         pub(super) fn set_related_to(&self, related_to: Option<RelationInfo>) {
             let had_relation = self.has_relation();
 
-            if self
-                .related_to
-                .borrow()
-                .as_ref()
-                .is_some_and(|r| matches!(r, RelationInfo::Edit(_)))
-            {
+            if self.is_editing() {
                 // The user aborted the edit or the edit is done, clean up the entry.
                 self.buffer.set_text("");
+            } else if matches!(related_to, Some(RelationInfo::Edit(_))) {
+                // The text of the edit is going to replace the current text.
+                self.put_back_unsent_replies();
             }
 
             self.related_to.replace(related_to);
+            self.unsent_reply_to.take();
 
             let obj = self.obj();
             if self.has_relation() != had_relation {
@@ -149,6 +162,13 @@ mod imp {
 
             obj.emit_by_name::<()>("related-to-changed", &[]);
             self.trigger_draft_saving();
+            // They wait for the end of an edit.
+            self.trigger_unsent_replies();
+        }
+
+        /// Whether a message is being edited.
+        fn is_editing(&self) -> bool {
+            matches!(*self.related_to.borrow(), Some(RelationInfo::Edit(_)))
         }
 
         /// Whether this state has a relation.
@@ -167,7 +187,15 @@ mod imp {
         ///
         /// Returns `None` if the draft would be empty.
         fn draft(&self) -> Option<ComposerDraft> {
-            ComposerParser::new(&self.obj(), None).into_composer_draft()
+            let mut draft = ComposerParser::new(&self.obj(), None).into_composer_draft()?;
+
+            if draft.draft_type == ComposerDraftType::NewMessage
+                && let Some(event_id) = self.unsent_reply_to.borrow().clone()
+            {
+                draft.draft_type = ComposerDraftType::Reply { event_id };
+            }
+
+            Some(draft)
         }
 
         /// Trigger the timeout for saving the current draft.
@@ -201,19 +229,27 @@ mod imp {
 
         /// Save the current draft.
         async fn save_draft(&self) {
-            let Some(room) = self.room.upgrade() else {
-                return;
-            };
             let Some(_lock) = self.draft_lock.try_lock() else {
                 // The previous saving operation is still ongoing, try saving again later.
                 self.trigger_draft_saving();
                 return;
             };
 
+            self.save_draft_inner().await;
+        }
+
+        /// Save the current draft, with the lock already taken.
+        ///
+        /// Returns whether the current draft is saved.
+        async fn save_draft_inner(&self) -> bool {
+            let Some(room) = self.room.upgrade() else {
+                return false;
+            };
+
             let draft = self.draft();
             if *self.saved_draft.borrow() == draft {
                 // Nothing to do.
-                return;
+                return true;
             }
 
             let matrix_room = room.matrix_room().clone();
@@ -234,9 +270,11 @@ mod imp {
             match handle.await.unwrap() {
                 Ok(()) => {
                     self.saved_draft.replace(draft);
+                    true
                 }
                 Err(error) => {
                     error!("Could not save composer draft: {error}");
+                    false
                 }
             }
         }
@@ -271,7 +309,151 @@ mod imp {
                 .map(|(w, _)| w.clone())
         }
 
-        /// Restore the state from the persisted draft.
+        /// Whether unsent replies can be added to the text.
+        ///
+        /// The text of an edit is for another message, and it is dropped if the
+        /// edit is cancelled.
+        fn can_add_unsent_replies(&self) -> bool {
+            self.unsent_replies_holds.get() == 0 && !self.is_editing()
+        }
+
+        /// Add the unsent replies of this conversation to the text, if there
+        /// are any and it is possible now.
+        pub(super) fn trigger_unsent_replies(&self) {
+            if !self.can_add_unsent_replies() {
+                return;
+            }
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    imp.add_unsent_replies().await;
+                }
+            ));
+        }
+
+        /// Add the unsent replies of this conversation after the text that is
+        /// already here.
+        async fn add_unsent_replies(&self) {
+            let Some(room) = self.room.upgrade() else {
+                return;
+            };
+            let Some(notifications) = room.session().map(|session| session.notifications()) else {
+                return;
+            };
+            let thread_root_id = self.thread_root_id.borrow().clone();
+
+            let lock = self.unsent_replies_lock.lock().await;
+            let replies = notifications
+                .unsent_replies(room.room_id(), thread_root_id.as_deref())
+                .await;
+            // This might have changed in the meantime.
+            if replies.is_empty() || !self.can_add_unsent_replies() {
+                return;
+            }
+
+            for reply in &replies {
+                self.add_unsent_reply(reply);
+            }
+
+            // They must always be in one of the stores.
+            let is_saved = {
+                let _lock = self.draft_lock.lock().await;
+                self.save_draft_inner().await
+            };
+            if is_saved {
+                let ids = replies.into_iter().map(|reply| reply.id).collect();
+                notifications.remove_unsent_replies(ids).await;
+            }
+            drop(lock);
+
+            self.load_unsent_reply_to(&room).await;
+        }
+
+        /// Add the text of the given unsent reply after the text that is
+        /// already here.
+        fn add_unsent_reply(&self, reply: &UnsentReply) {
+            if self
+                .added_unsent_replies
+                .borrow()
+                .iter()
+                .any(|added| added.id == reply.id)
+            {
+                return;
+            }
+            self.added_unsent_replies.borrow_mut().push(reply.clone());
+
+            let mut end = self.buffer.end_iter();
+            if end.offset() > 0 {
+                // Do not change what the text that is already here is for.
+                self.buffer.insert(&mut end, &format!("\n{}", reply.text));
+                return;
+            }
+
+            if !self.has_relation() {
+                self.unsent_reply_to
+                    .replace(Some(reply.target.event_id.clone()));
+            }
+            self.buffer.insert(&mut end, &reply.text);
+        }
+
+        /// Set the relation for the text of an unsent reply.
+        async fn load_unsent_reply_to(&self, room: &Room) {
+            let Some(event_id) = self.unsent_reply_to.borrow().clone() else {
+                return;
+            };
+
+            let relation = RelationInfo::from_draft(
+                room,
+                ComposerDraftType::Reply {
+                    event_id: event_id.clone(),
+                },
+            )
+            .await;
+
+            // Unless the user chose another relation or sent the text.
+            if self
+                .unsent_reply_to
+                .borrow_mut()
+                .take_if(|current| *current == event_id)
+                .is_some()
+            {
+                if relation.is_some() {
+                    self.set_related_to(relation);
+                } else {
+                    self.trigger_draft_saving();
+                }
+            }
+        }
+
+        /// Put the unsent replies that are in the text back in the store,
+        /// before an edit replaces the text.
+        fn put_back_unsent_replies(&self) {
+            let (start, end) = self.buffer.bounds();
+            let text = self.buffer.text(&start, &end, false);
+            let replies = self
+                .added_unsent_replies
+                .take()
+                .into_iter()
+                // The others were changed or removed by the user.
+                .filter(|reply| text.contains(&reply.text))
+                // The one with the old ID might still have to be removed.
+                .map(|reply| UnsentReply::new(reply.target, reply.text))
+                .collect::<Vec<_>>();
+            if replies.is_empty() {
+                return;
+            }
+
+            let Some(session) = self.room.upgrade().and_then(|room| room.session()) else {
+                return;
+            };
+            spawn!(async move {
+                session.notifications().keep_unsent_replies(replies).await;
+            });
+        }
+
+        /// Load the persisted draft and restore the state from it.
         pub(super) async fn restore_draft(&self, timeline: &Timeline) {
             let matrix_room = timeline.room().matrix_room().clone();
             let thread_root_id = self.thread_root_id.borrow().clone();
@@ -448,6 +630,7 @@ mod imp {
 
             self.buffer.set_text("");
             self.widgets.borrow_mut().clear();
+            self.added_unsent_replies.take();
         }
     }
 }
@@ -473,11 +656,27 @@ impl ComposerState {
 
         if let Some(timeline) = timeline {
             let imp = obj.imp();
+
+            if let Some(session) = timeline.room().session() {
+                session.notifications().connect_closure(
+                    "unsent-replies-changed",
+                    false,
+                    closure_local!(
+                        #[watch]
+                        obj,
+                        move |_: Notifications| obj.imp().trigger_unsent_replies()
+                    ),
+                );
+            }
+
+            // Already now, the task only starts later.
+            let hold = obj.hold_unsent_replies();
             spawn!(clone!(
                 #[weak]
                 imp,
                 async move {
                     imp.restore_draft(&timeline).await;
+                    drop(hold);
                 }
             ));
         }
@@ -510,6 +709,15 @@ impl ComposerState {
         self.imp().set_edit_source(event_id, message);
     }
 
+    /// Do not add unsent replies to the text until the returned guard is
+    /// dropped, because the text is going to be replaced.
+    pub(crate) fn hold_unsent_replies(&self) -> UnsentRepliesHold {
+        let holds = &self.imp().unsent_replies_holds;
+        holds.set(holds.get() + 1);
+
+        UnsentRepliesHold(self.downgrade())
+    }
+
     /// Add the given widget at the position of the given iter to this state.
     pub(crate) fn add_widget(&self, widget: impl IsA<gtk::Widget>, iter: &mut gtk::TextIter) {
         self.imp().add_widget(widget.upcast(), iter);
@@ -532,6 +740,21 @@ impl ComposerState {
                 f(&obj);
             }),
         )
+    }
+}
+
+/// Keeps unsent replies out of a [`ComposerState`] until it is dropped.
+#[must_use]
+pub(crate) struct UnsentRepliesHold(glib::WeakRef<ComposerState>);
+
+impl Drop for UnsentRepliesHold {
+    fn drop(&mut self) {
+        if let Some(composer_state) = self.0.upgrade() {
+            let imp = composer_state.imp();
+            imp.unsent_replies_holds
+                .set(imp.unsent_replies_holds.get() - 1);
+            imp.trigger_unsent_replies();
+        }
     }
 }
 

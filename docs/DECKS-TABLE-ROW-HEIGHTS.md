@@ -8,7 +8,9 @@ rules were tried, and why the layout in Decks was left unchanged.
 their frame are not scaled to it: their rows are as tall as their text at
 1.2 × the type size (C below). The tables that stop short have rows as tall
 as their text at the font's own pitch (A). What makes Impress use one or
-the other is not known.
+the other is not known. In a sweep of 17 synthetic one-column tables, all
+stop short, so neither the table's height nor its row count explains the
+split (see The sweep's results).
 
 ## Method
 
@@ -73,7 +75,7 @@ What the numbers show:
 - In both groups the lines of 14 pt text are drawn 21 px (15.75 pt) apart.
   Only the height of the row differs, not the pitch of the text in it.
 
-## A lead: the height of the table
+## A lead that the sweep does not support: the height of the table
 
 Every filled table measured has a frame of at most 372.0 pt, and every one
 that stops short has a frame of at least 379.2 pt. Tables that played no part
@@ -91,13 +93,12 @@ in finding this split agree with it:
 | HRC 10 | 449.6 | 444.0 |
 | HRC 11 | 453.7 | 451.6 |
 
-"C up to a cut-off near 375 pt, else A" would therefore match everything
-measured to about 1 pt a row. It is **not** implemented. The cut-off is a
-number fitted to these images, not something the file states, and nothing
-found explains it. All these slides are 540 pt tall, so they cannot say
-whether it is an absolute height or a share of the slide. Tables that
-outgrow their frame, and those whose edges could not be read reliably, are
-left out of this list.
+"C up to a cut-off near 375 pt, else A" would match the real tables above
+to about 1 pt a row. It is **not** implemented, and the sweep below speaks
+against it: synthetic tables with frames from 285.6 pt, under the supposed
+cut-off, stop short. The pattern in the real decks remains, but height alone
+does not cause it. Tables that outgrow their frame, and those whose edges
+could not be read reliably, are left out of this list.
 
 ## What the LibreOffice source says
 
@@ -135,11 +136,10 @@ That is within 1 pt on the Vanguard tables. By the numbers above it should
 make HRC 4, 6 and 13 and Monthly 12 too tall (an inference from the rule;
 Decks' own images were not measured).
 
-## Next step
+## The sweep
 
-Measure three render-lab fixtures (`tools/render-lab/fixtures_decks.py`) in
-the LibreOffice reference images of the run that draws them; the job log
-says which LibreOffice that was. Each is one slide of one-column tables of
+Three render-lab fixtures (`tools/render-lab/fixtures_decks.py`)
+separate the possible causes. Each is one slide of one-column tables of
 Arial 14 pt text, whose stated rows are too short for their text and whose
 frame is the table's height at 1.2 × size (C). A table that fills its frame
 follows C; one that stops short follows A.
@@ -170,4 +170,53 @@ alone stops a table that has few rows.
 
 Any other pattern supports none of these causes on its own.
 
-There are no results yet. Where the 1.2 comes from is also still unknown.
+Where the 1.2 comes from is also still unknown.
+
+## The sweep's results
+
+Measured in the `lo-1.png` of each fixture, from the `render-lab-decks`
+artifact of CI run 51682297520. No file in the artifact names the
+LibreOffice version; it is printed in that run's job log, which was not read
+here. The images are 1281 × 720 px for the 960 × 540 pt slides and
+1281 × 960 px for the 960 × 720 pt one, so both are 0.75 pt a pixel. Each
+boundary is the darkness-weighted centre of a rule. The frame's height is
+C's sum.
+
+| Slide height | Rows | Lines a row | A sum | C sum | Drawn sum | Frame |
+|---|---|---|---|---|---|---|
+| 540 pt | 13 | 1 | 296.9 | 312.0 | 298.5 | stops short |
+| 540 pt | 14 | 1 | 319.8 | 336.0 | 321.4 | stops short |
+| 540 pt | 15 | 1 | 342.6 | 360.0 | 344.6 | stops short |
+| 540 pt | 16 | 1 | 365.4 | 384.0 | 367.1 | stops short |
+| 540 pt | 17 | 1 | 388.3 | 408.0 | 390.4 | stops short |
+| 540 pt | 18 | 1 | 411.1 | 432.0 | 413.3 | stops short |
+| 720 pt | 15 | 1 | 342.6 | 360.0 | 344.6 | stops short |
+| 720 pt | 16 | 1 | 365.4 | 384.0 | 367.1 | stops short |
+| 720 pt | 18 | 1 | 411.1 | 432.0 | 413.3 | stops short |
+| 720 pt | 20 | 1 | 456.8 | 480.0 | 459.4 | stops short |
+| 720 pt | 22 | 1 | 502.5 | 528.0 | 505.1 | stops short |
+| 720 pt | 24 | 1 | 548.2 | 576.0 | 550.9 | stops short |
+| 540 pt | 7 | 2 | 269.4 | 285.6 | 271.1 | stops short |
+| 540 pt | 8 | 2 | 307.8 | 326.4 | 309.4 | stops short |
+| 540 pt | 9 | 2 | 346.3 | 367.2 | 348.4 | stops short |
+| 540 pt | 10 | 2 | 384.8 | 408.0 | 386.6 | stops short |
+| 540 pt | 11 | 2 | 423.3 | 448.8 | 425.6 | stops short |
+
+All 17 tables stop short, by 13.5 to 25.1 pt. None fills its frame. The drawn
+sums are 1.5 to 2.7 pt over A, about 0.1 pt a row, within the method's error.
+
+By the rules above this is **no cut-off**: in these synthetic one-column
+tables, from 285.6 to 576 pt at C, on both slide heights, with 7 to 24 rows
+of one or two lines, nothing fills. So what makes the real tables fill is
+something else in those decks. The sweep does not say what. It also cannot
+rule out that the real decks were drawn by a different LibreOffice from this
+run, since neither artifact names a version.
+
+## Next step
+
+Add a fixture that copies one real table that **fills** its frame, Monthly
+slide 16 (it also tells B from C), with its table and slide XML kept. Then
+make variants that each remove one difference from the sweep's tables, such
+as the columns, the table style and cell properties, or the other shapes on
+the slide. The variant that stops filling names the cause. If the exact copy
+does not fill either, compare the LibreOffice versions of the two runs first.

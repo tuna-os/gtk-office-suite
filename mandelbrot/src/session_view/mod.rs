@@ -22,6 +22,8 @@ mod share_room_dialog;
 mod sidebar;
 mod space_overview;
 
+#[cfg(test)]
+pub(crate) use self::room_history::{ComposerState, RelationInfo};
 use self::{
     content::Content, create_room_dialog::CreateRoomDialog, explore::Explore, invite::Invite,
     invite_request::InviteRequest, media_viewer::MediaViewer, room_details::RoomDetails,
@@ -661,6 +663,14 @@ mod imp {
                 }
                 SessionIntent::ShowRoomCall(room_uri) => {
                     self.show_room_call(&room_uri);
+                }
+                SessionIntent::ReplyToMessage(target) => {
+                    if self.select_room_if_exists((*target.room_id).into()) {
+                        self.content
+                            .focus_composer(target.thread_root_id.as_deref());
+                    } else {
+                        warn!("Could not find room {} to reply in", target.room_id);
+                    }
                 }
                 SessionIntent::CreateRoom => {
                     self.create_room();
