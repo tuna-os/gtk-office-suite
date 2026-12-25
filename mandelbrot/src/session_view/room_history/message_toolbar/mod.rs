@@ -28,6 +28,7 @@ mod create_poll_dialog;
 mod outgoing_content;
 #[cfg(test)]
 mod send_target_tests;
+mod spell_underline;
 
 pub(crate) use self::composer_state::{ComposerState, MessageEventSource, RelationInfo};
 use self::{
@@ -158,6 +159,9 @@ mod imp {
         /// Whether outgoing messages should be interpreted as markdown.
         #[property(get, set)]
         markdown_enabled: Cell<bool>,
+        /// Whether misspelled words are underlined.
+        #[property(get, set)]
+        spell_checking_enabled: Cell<bool>,
         completion: CompletionPopover,
         /// The current composer state.
         #[property(get = Self::current_composer_state)]
@@ -213,6 +217,10 @@ mod imp {
             );
 
             klass.install_property_action("message-toolbar.markdown", "markdown-enabled");
+            klass.install_property_action(
+                "message-toolbar.spell-checking",
+                "spell-checking-enabled",
+            );
         }
 
         fn instance_init(obj: &InitializingObject<Self>) {
@@ -245,6 +253,20 @@ mod imp {
                     .settings()
                     .bind("markdown-enabled", &*obj, "markdown-enabled")
                     .build();
+                application
+                    .settings()
+                    .bind("spell-checking-enabled", &*obj, "spell-checking-enabled")
+                    .build();
+
+                obj.connect_spell_checking_enabled_notify(|obj| obj.imp().check_spelling());
+                spawn!(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    async move {
+                        spell_underline::load_dictionary().await;
+                        imp.check_spelling();
+                    }
+                ));
             }
 
             // Tab auto-completion.
@@ -672,10 +694,13 @@ mod imp {
                 move |_| {
                     let is_empty = imp.update_send_state();
                     imp.send_typing_notification(!is_empty);
+                    imp.check_spelling();
                 }
             ));
 
             self.update_send_state();
+            // The setting may have changed since this buffer was last shown.
+            self.check_spelling();
 
             // Markdown highlighting.
             let markdown_binding = obj
@@ -699,6 +724,14 @@ mod imp {
             self.update_related_event();
 
             obj.notify_current_composer_state();
+        }
+
+        /// Underline the misspelled words of the message entry.
+        fn check_spelling(&self) {
+            spell_underline::update(
+                &self.message_entry.buffer(),
+                self.spell_checking_enabled.get(),
+            );
         }
 
         /// Update the displayed related event for the current state.
