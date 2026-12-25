@@ -49,9 +49,16 @@ lower the claim's status or relax the rule.
 
 `.github/workflows/autorelease.yml` cuts a release every day at 07:41 UTC
 when `main` has changed since the last tag (a patch bump, and a minor bump on
-Wednesdays), and on demand
-(`workflow_dispatch`: `bump` = minor, patch or major; `force` to release
-an unchanged `main`):
+Wednesdays), and on demand,
+with a request that always runs `main`'s copy (`bump` = minor, the default,
+patch or major):
+
+```bash
+gh api repos/tuna-os/gtk-office-suite/dispatches \
+  -f event_type=cut-release -f "client_payload[bump]=minor"
+```
+
+Add `-F "client_payload[force]=true"` to release an unchanged `main`. A run:
 
 1. it runs the scheduled lanes, `nightly.yml`'s oracle and
    `collab-letters-gui.yml`'s journeys, at `main`'s head X;

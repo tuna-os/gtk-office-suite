@@ -26,7 +26,9 @@ name: Autorelease
 # releases (v2.1.95 to v2.1.107 in four days) queued several soaks at once,
 # and on 2026-11-24 the soak used 72% of this repository's runner minutes
 # (3,213 of 4,438). The Wednesday run bumps the minor version, the other days
-# the patch version. Dispatch this workflow for a release between runs.
+# the patch version. For a release between runs:
+#   gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=cut-release \
+#     -f "client_payload[bump]=minor"
 #
 # A tag pushed with GITHUB_TOKEN starts no workflow, which is why this run
 # starts publish-flatpak.yml and release-gate.yml itself.
@@ -34,17 +36,8 @@ name: Autorelease
 on:
   schedule:
     - cron: '41 7 * * *'   # daily 07:41 UTC, after nightly.yml's 05:00 run
-  workflow_dispatch:
-    inputs:
-      bump:
-        description: Which part of the version to raise
-        type: choice
-        options: [minor, patch, major]
-        default: minor
-      force:
-        description: Release even when nothing changed since the last tag
-        type: boolean
-        default: false
+  repository_dispatch:   # by hand; always runs main's copy (#1690)
+    types: [cut-release]
 
 permissions:
   contents: read
@@ -72,8 +65,8 @@ jobs:
       - name: Decide whether there is anything to release
         id: plan
         env:
-          BUMP: ${{ inputs.bump || (github.event_name == 'schedule' && github.event.schedule == '41 7 * * 3' && 'minor') || 'patch' }}
-          FORCE: ${{ inputs.force || false }}
+          BUMP: ${{ github.event.client_payload.bump || (github.event_name == 'repository_dispatch' && 'minor') || (github.event_name == 'schedule' && github.event.schedule == '41 7 * * 3' && 'minor') || 'patch' }}
+          FORCE: ${{ github.event.client_payload.force || false }}
         run: |
           set -euo pipefail
           last="$(git tag --list 'v*' --sort=-v:refname | head -n1)"

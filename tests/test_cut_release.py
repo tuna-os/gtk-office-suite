@@ -91,7 +91,9 @@ class Autorelease(unittest.TestCase):
 
     def test_it_runs_on_a_schedule(self):
         self.assertIn("schedule", self.flow["triggers"])
-        self.assertIn("workflow_dispatch", self.flow["triggers"])
+        self.assertEqual(
+            self.flow["triggers"]["repository_dispatch"], {"types": ["cut-release"]}
+        )
 
     def test_nothing_is_tagged_before_the_scheduled_lanes_pass(self):
         """The tag must follow the lanes the evidence gate asks about, run at

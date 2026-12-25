@@ -76,7 +76,8 @@ upstream commit last applied, and `fork/sync-upstream.sh` applies upstream's
 diff since then to `lifafa/`.
 
 - **Automatic:** the suite's `.github/workflows/lifafa-upstream-sync.yml` runs
-  every Monday, and on demand. It:
+  every Monday, and on demand
+  (`gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=sync-lifafa-upstream`). It:
   1. runs `fork/sync-upstream.sh` against hyprlab/hylki `main`, a three-way
      apply that records the new base;
   2. opens a pull request with the result, conflicts included;
