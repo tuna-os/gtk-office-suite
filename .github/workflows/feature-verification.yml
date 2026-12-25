@@ -16,16 +16,6 @@ name: Feature verification video
 on:
   pull_request:
     types: [opened, labeled, synchronize, reopened]
-  workflow_dispatch:
-    inputs:
-      journey:
-        description: 'pytest selection, e.g. "test_smoke.py -k Letters"'
-        required: false
-        default: 'test_smoke.py'
-      pr:
-        description: 'Pull request number to write the evidence into (optional)'
-        required: false
-        default: ''
 
 # `labeled` fires for every label, and the hive adds and removes stage labels
 # all day. Only `verify-video` starts a recording; any other label skips every
@@ -46,10 +36,9 @@ jobs:
   # silently posts nothing is not honest.
   image:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-       contains(github.event.pull_request.labels.*.name, 'verify-video') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'verify-video'))
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'verify-video') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'verify-video')
     runs-on: ubuntu-24.04
     # no completed run in 30 days: provisional; a cache miss rebuilds the image (#3199).
     timeout-minutes: 60
@@ -106,7 +95,7 @@ jobs:
       - name: Run recorded journeys
         id: journeys
         env:
-          JOURNEY: ${{ github.event.inputs.journey || 'test_smoke.py' }}
+          JOURNEY: test_smoke.py
           GUI_TEST_VIDEO: all
           GUI_TEST_VIDEO_DIR: ${{ github.workspace }}/tests/gui/videos
         # $JOURNEY is deliberately unquoted: it is a pytest argument list.
@@ -119,7 +108,7 @@ jobs:
       - name: Collect evidence
         if: always()
         env:
-          JOURNEY: ${{ github.event.inputs.journey || 'test_smoke.py' }}
+          JOURNEY: test_smoke.py
         run: |
           # The final JUnit result is authoritative: a clip whose sidecar
           # disagrees with it, or has none, is never reported as a pass. A
@@ -196,17 +185,14 @@ jobs:
         id: media
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           if [ ! -d downloaded/evidence ] || [ -z "$(ls -A downloaded/evidence 2>/dev/null)" ]; then
             echo "No evidence to publish."
             exit 0
           fi
-          case "$PR" in
-            ''|*[!0-9]*) slot="pr-manual" ;;   # a typed input is not a path
-            *) slot="pr-$PR" ;;
-          esac
+          slot="pr-$PR"
           work="$(mktemp -d)"
           git clone --depth 1 --branch ci-evidence \
             "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
@@ -239,7 +225,7 @@ jobs:
 
       - name: Build comment body
         env:
-          JOURNEY: ${{ github.event.inputs.journey || 'test_smoke.py' }}
+          JOURNEY: test_smoke.py
           MEDIA_BASE: ${{ steps.media.outputs.base }}
           RECORD_RESULT: ${{ needs.record.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -267,10 +253,10 @@ jobs:
       # (tests/test_gui_evidence.py). The API calls stay in
       # github-script, which is all they are good for.
       - name: Read the current pull-request body
-        if: github.event.pull_request.number || github.event.inputs.pr
+        if: github.event.pull_request.number
         uses: actions/github-script@v9.0.0
         env:
-          PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          PR: ${{ github.event.pull_request.number }}
         with:
           script: |
             const fs = require('fs');
@@ -282,16 +268,16 @@ jobs:
       # `comment.md` is written above in both cases — with evidence, or
       # with the "no evidence produced" note — so this needs no branch.
       - name: Splice the evidence into it
-        if: github.event.pull_request.number || github.event.inputs.pr
+        if: github.event.pull_request.number
         run: |
           python3 tests/gui/pr_comment.py --block comment.md \
             --splice-into current_body.md --out new_body.md
 
       - name: Write it back
-        if: github.event.pull_request.number || github.event.inputs.pr
+        if: github.event.pull_request.number
         uses: actions/github-script@v9.0.0
         env:
-          PR: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+          PR: ${{ github.event.pull_request.number }}
         with:
           script: |
             const fs = require('fs');

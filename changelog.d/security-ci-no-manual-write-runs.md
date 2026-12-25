@@ -1,0 +1,1 @@
+- CI: no workflow that holds write access can be started by hand on a branch or tag. Render labs are requested on `main` (`render-real`, `render-parity`), and feature videos come only from the `verify-video` label (#1690).

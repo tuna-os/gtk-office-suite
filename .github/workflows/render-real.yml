@@ -6,14 +6,14 @@ name: Render parity (real documents)
 # tools/render-lab/real_corpus/manifest.json. The fixtures find bugs; this
 # shows whether users would notice them.
 #
-# Nightly, on demand, and on every pull request. Each app's job first asks
+# Nightly, on demand on main, and on every pull request. Each app's job first asks
 # tools/render-lab/real_scope.py whether the change reaches that app's
 # rendering — its crate and every workspace crate it links (derived from
 # the Cargo manifests), the lockfile, the workspace manifest, the lab and
 # this workflow — and passes in seconds when it does not. It used to be
 # path-filtered to the corpus and the lab, so engine changes skipped it:
 # DCK-006 (#1574) touched only decks-core and turned a real deck from amber
-# to red, caught by a later manual dispatch instead of on the PR. Running
+# to red, caught by a later manual run instead of on the PR. Running
 # the workflow on every PR and deciding per step, never with a job-level
 # `if:` or a `paths:` filter, is what keeps all three checks reporting, so
 # they can be required (conformance/required-checks.json).
@@ -28,12 +28,15 @@ name: Render parity (real documents)
 on:
   schedule:
     - cron: '50 3 * * *'
-  workflow_dispatch:
+  # By hand, always main's copy (#1690):
+  #   gh api repos/tuna-os/gtk-office-suite/dispatches -f event_type=render-real
+  repository_dispatch:
+    types: [render-real]
   # ready_for_review on top of the default types: a draft renders nothing
   # (the scope steps below), so marking it ready has to start the run that
   # renders it. Not `labeled`: bots label pull requests all day, and each
   # label would cancel a running render. A `render-ci` label takes effect on
-  # the next push, or dispatch the workflow on the branch.
+  # the next push.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
@@ -71,7 +74,7 @@ jobs:
       # reports under its unexpanded name, so the required
       # "Real documents (<app>)" check would never arrive. An app the
       # change does not reach passes here, in seconds. Not a pull request
-      # (schedule, dispatch): every app runs.
+      # (schedule, requested run): every app runs.
       # A draft without the `render-ci` label passes here too (#2903), as
       # render-parity.yml's scope does.
       - name: Does the change reach ${{ matrix.app }}'s rendering?
@@ -195,7 +198,7 @@ jobs:
           retention-days: 14
 
   # The scoreboards and the issue sync, with the write token `lab` does not
-  # get (#1678). Only from main (schedule, or a dispatch on main), never on
+  # get (#1678). Only from main (schedule, or a requested run), never on
   # a pull request, so the code it checks out is main's.
   publish:
     name: Publish real-document results (${{ matrix.app }})
