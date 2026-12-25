@@ -804,14 +804,15 @@ class MandelbrotGuiScriptPaths(MandelbrotGuiScripts):
         self._assert_enters_the_session(script, commands[0])
 
     def test_every_gui_e2e_script_takes_paths_relative_to_the_caller(self):
-        for script in ("run-gui-background-notification.sh", "run-gui-call.sh", "run-gui-handoff.sh"):
+        for script in ("run-gui-background-notification.sh", "run-gui-call.sh", "run-gui-handoff.sh",
+                       "run-gui-url-preview.sh"):
             with self.subTest(script=script):
                 self._assert_enters_the_session(
                     script, f"mandelbrot/tests/e2e/{script} Mandelbrot-CI.flatpak", JOIN_CALL_BIN="./join_call")
 
     def test_a_missing_bundle_stops_the_script_before_anything_starts(self):
         for script in ("e2e/run-gui-background-notification.sh", "e2e/run-gui-call.sh", "e2e/run-gui-handoff.sh",
-                       "gui/run-flatpak-smoke.sh"):
+                       "e2e/run-gui-url-preview.sh", "gui/run-flatpak-smoke.sh"):
             for argument in ("", "no-such.flatpak"):
                 with self.subTest(script=script, argument=argument):
                     run, _workspace, calls = self._run(
