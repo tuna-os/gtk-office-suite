@@ -213,6 +213,44 @@ fn reply_target_has_the_thread() {
     );
 }
 
+/// An edit of the message with the given ID, that mentions our own user.
+fn edit_of(event_id: &str) -> ResolvedPushNotification {
+    resolved_event(json!({
+        "event_id": "$edit",
+        "origin_server_ts": 2000,
+        "sender": ALICE,
+        "type": "m.room.message",
+        "content": {
+            "msgtype": "m.text",
+            "body": "* Hello you",
+            "m.mentions": { "user_ids": ["@user:matrix.example"] },
+            "m.new_content": { "msgtype": "m.text", "body": "Hello you" },
+            "m.relates_to": { "rel_type": "m.replace", "event_id": event_id },
+        },
+    }))
+}
+
+/// An edit does not say which thread it is in, the message that it edits does.
+#[gtk::test]
+async fn reply_to_an_edit_is_for_the_edited_message() {
+    let session = sending_session(GROUP, None).await;
+    let room = session.client().get_room(test_room_id()).unwrap();
+
+    for (event_id, thread_root_id) in [("$threaded", Some(event_id!("$root"))), ("$plain", None)] {
+        let mut resolved = edit_of(event_id);
+        resolved.check_can_reply(Some(&room)).await;
+
+        let target = resolved.reply_target.unwrap();
+        assert_eq!(target.event_id, event_id);
+        assert_eq!(target.thread_root_id.as_deref(), thread_root_id);
+    }
+
+    // It might be in a thread, so it is not offered to reply.
+    let mut resolved = edit_of("$missing");
+    resolved.check_can_reply(Some(&room)).await;
+    assert_eq!(resolved.reply_target, None);
+}
+
 /// The target survives the trip through D-Bus, for the reply field and for the
 /// button of the fallback.
 #[test]

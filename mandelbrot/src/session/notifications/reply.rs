@@ -53,14 +53,21 @@ const INLINE_REPLY_ACTION: &str = "inline-reply";
 /// The time to wait for the message to reply to, if it has to be fetched.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The time to wait for an edited message, which holds back the notification.
+const EDITED_EVENT_TIMEOUT: Duration = Duration::from_secs(10);
+
 impl ReplyTarget {
     /// What a reply to the given message in the given room is for.
     ///
     /// Returns `None` if the event is not a message.
+    ///
+    /// The reply to an edit is for the edited message. The boolean is `true` in
+    /// that case: the edit does not say which thread the message is in, so the
+    /// thread root still has to be read.
     pub(super) fn for_event(
         event: &AnySyncOrStrippedTimelineEvent,
         room_id: OwnedRoomId,
-    ) -> Option<Self> {
+    ) -> Option<(Self, bool)> {
         let AnySyncOrStrippedTimelineEvent::Sync(event) = event else {
             return None;
         };
@@ -69,21 +76,32 @@ impl ReplyTarget {
         };
 
         // The relation of an encrypted event is not encrypted.
-        let thread_root_id = match message_event.original_content()?.relation() {
-            Some(Relation::Thread(thread)) => Some(thread.event_id),
-            _ => None,
-        };
+        let mut event_id = message_event.event_id().to_owned();
+        let mut thread_root_id = None;
+        let mut is_edit = false;
+        match message_event.original_content()?.relation() {
+            Some(Relation::Thread(thread)) => thread_root_id = Some(thread.event_id),
+            Some(Relation::Replacement(replacement)) => {
+                event_id = replacement.event_id;
+                is_edit = true;
+            }
+            _ => {}
+        }
 
-        Some(Self {
+        let target = Self {
             room_id,
-            event_id: message_event.event_id().to_owned(),
+            event_id,
             thread_root_id,
-        })
+        };
+        Some((target, is_edit))
     }
 }
 
 impl ResolvedPushNotification {
     /// Do not offer to reply if our own user cannot send messages in the room.
+    ///
+    /// For an edit, this also reads the thread of the edited message, and does
+    /// not offer to reply if that fails.
     pub(super) async fn check_can_reply(&mut self, matrix_room: Option<&MatrixRoom>) {
         if self.reply_target.is_none() {
             return;
@@ -93,20 +111,61 @@ impl ResolvedPushNotification {
             return;
         };
 
+        let room = matrix_room.clone();
         let handle = spawn_tokio!(async move {
-            !matrix_room.is_tombstoned()
-                && matrix_room
+            !room.is_tombstoned()
+                && room
                     .power_levels_or_default()
                     .await
-                    .user_can_send_message(
-                        matrix_room.own_user_id(),
-                        MessageLikeEventType::RoomMessage,
-                    )
+                    .user_can_send_message(room.own_user_id(), MessageLikeEventType::RoomMessage)
         });
 
         if !handle.await.expect("task was not aborted") {
             self.reply_target = None;
+            return;
         }
+
+        if !self.reply_target_is_edit {
+            return;
+        }
+        let Some(mut target) = self.reply_target.take() else {
+            return;
+        };
+
+        let event_id = target.event_id.clone();
+        let handle = spawn_tokio!(async move {
+            matrix_room
+                .load_or_fetch_event(&event_id, Some(RequestConfig::short_retry()))
+                .await
+        });
+
+        let Ok(result) = glib::future_with_timeout(EDITED_EVENT_TIMEOUT, handle).await else {
+            warn!("Could not load edited event for notification: timeout");
+            return;
+        };
+        let event = match result.expect("task was not aborted") {
+            Ok(event) => event,
+            Err(error) => {
+                warn!("Could not load edited event for notification: {error}");
+                return;
+            }
+        };
+        let event = match event.raw().deserialize() {
+            Ok(event) => event,
+            Err(error) => {
+                warn!("Could not deserialize edited event for notification: {error}");
+                return;
+            }
+        };
+
+        if let AnySyncTimelineEvent::MessageLike(message_event) = event
+            && let Some(Relation::Thread(thread)) = message_event
+                .original_content()
+                .and_then(|content| content.relation())
+        {
+            target.thread_root_id = Some(thread.event_id);
+        }
+        self.reply_target = Some(target);
     }
 }
 

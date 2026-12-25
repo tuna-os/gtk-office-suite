@@ -771,6 +771,9 @@ pub(crate) struct ResolvedPushNotification {
     pub(crate) accept_call_intent: Option<SessionIntent>,
     /// What a reply from the notification is for, if it is about a message.
     pub(crate) reply_target: Option<ReplyTarget>,
+    /// Whether the reply target comes from an edit, so its thread root still
+    /// has to be read.
+    reply_target_is_edit: bool,
 }
 
 impl ResolvedPushNotification {
@@ -887,9 +890,10 @@ pub(crate) fn resolve_push_notification(
         }))
     });
 
-    let reply_target = (!is_invite && !is_call)
+    let (reply_target, reply_target_is_edit) = (!is_invite && !is_call)
         .then(|| ReplyTarget::for_event(input.event, room_id.clone()))
-        .flatten();
+        .flatten()
+        .unzip();
 
     Some(ResolvedPushNotification {
         id,
@@ -900,6 +904,7 @@ pub(crate) fn resolve_push_notification(
         intent: SessionIntent::ShowMatrixId(matrix_uri),
         accept_call_intent,
         reply_target,
+        reply_target_is_edit: reply_target_is_edit.unwrap_or_default(),
     })
 }
 

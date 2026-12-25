@@ -56,7 +56,8 @@ step. The body builders are already GTK-free and have tests.
 ## Reply from a notification
 
 A notification about a message has a **Reply** button, unless our own user cannot send messages in
-the room (`src/session/notifications/reply.rs`, #3264).
+the room (`src/session/notifications/reply.rs`, #3264). A reply to an edit goes to the edited
+message, and there is no Reply button if that message cannot be loaded.
 
 * **With a reply field.** When background running is on (`run-in-background`) and the shell lists
   the button purpose `im.reply-with-text` in the `SupportedOptions` of the notification portal
