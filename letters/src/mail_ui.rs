@@ -66,7 +66,8 @@ fn register_share_to_chat(app: &adw::Application, window: &adw::ApplicationWindo
     act.connect_activate(move |_, _| {
         let Some(page) = tab_view.selected_page() else { return };
         let Some(buf) = crate::dialogs::active_buffer(&tab_view) else { return };
-        let name = suite_common::mail::attachment_name(page.title().as_str(), "docx");
+        let title = page.title();
+        let name = suite_common::mail::attachment_name(letters_core::save::title_stem(&title), "docx");
         suite_common::chat_share::share_document(&window, &name, |target| write_docx(&buf, target));
     });
     suite_common::chat_share::enable_while_running(&act);
