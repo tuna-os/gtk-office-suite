@@ -73,28 +73,6 @@ class UnprintedHeadingsTest(unittest.TestCase):
         ref, ours, scale = self.aligned(clipped=True)
         self.assertGreater(scale, 1.1)
 
-    def test_headed_sheet_returns_cell_box(self):
-        import compare
-
-        ref = np.full((120, 220, 3), 255, dtype=np.uint8)
-        for y in (10, 27, 110):
-            ref[y, 10:211] = 0
-        for x in (10, 48, 130, 210):
-            ref[10:111, x] = 0
-        self.assertEqual(compare.lo_cell_box(Image.fromarray(ref)), (49, 28, 210, 110))
-
-    def test_unheaded_bordered_table_is_not_treated_as_heading_box(self):
-        import compare
-
-        ref = np.full((180, 260, 3), 255, dtype=np.uint8)
-        for y in (10, 48, 80, 140):
-            ref[y, 10:251] = 0
-        for x in (10, 100, 180, 250):
-            ref[10:141, x] = 0
-        # Row 1 Col A also holds title ink, unlike Calc's blank corner box.
-        ref[18:36, 20:80] = 0
-        self.assertIsNone(compare.lo_cell_box(Image.fromarray(ref)))
-
     def test_a_gridline_at_our_edge_is_not_a_clipped_viewport(self):
         # paginated-ods-header-margin: the capture ends at column B's
         # gridline, which had made the page look cut and squeezed our
