@@ -32,6 +32,8 @@ mod reply_tests;
 mod unsent_replies;
 
 #[cfg(test)]
+pub(crate) use self::fake_desktop::SessionBus;
+#[cfg(test)]
 pub(crate) use self::notification_policy::memory_settings;
 use self::notification_policy::{NotificationKind, NotificationPolicySetting, replied_to_event_id};
 pub(crate) use self::{
