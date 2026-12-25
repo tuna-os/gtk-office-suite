@@ -33,7 +33,7 @@ use tracing::{debug, error, info, warn};
 
 use super::{
     MISSED_SYNC_DELAYS, MISSED_SYNC_OFFLINE_COUNT, SessionState, SyncMode, SyncServiceWrapper,
-    WIDGET_EVENT_TYPE, imp::Session, is_sliding_sync_unsupported_error,
+    WIDGET_EVENT_TYPE, imp::Session, is_sliding_sync_unsupported_error, presence::shared_state,
 };
 use crate::{session_list::SessionInfoExt, spawn, spawn_tokio, utils::TokioDrop};
 
@@ -49,11 +49,51 @@ impl Session {
             return;
         }
 
+        // The presence sent with sync requests might be ignored, in particular
+        // with sliding sync, so also tell the homeserver directly.
+        if self.sync_mode.get() != SyncMode::Unknown {
+            self.apply_presence_sharing();
+        }
+
         match self.sync_mode.get() {
             SyncMode::Unknown => self.detect_sync_mode(),
             SyncMode::SlidingSync => self.sliding_sync(),
             SyncMode::Classic => self.classic_sync(),
         }
+    }
+
+    /// Tell the homeserver whether the user is online, as the settings say,
+    /// and use the same presence for the following sync requests.
+    pub(super) fn apply_presence_sharing(&self) {
+        spawn!(clone!(
+            #[weak(rename_to = imp)]
+            self,
+            async move {
+                let settings = imp.obj().settings();
+                let client = imp.client().clone();
+
+                // Change what sync sends right away, without waiting for an
+                // earlier request. This does not send anything itself.
+                let state = shared_state(settings.share_presence_enabled());
+                if let Err(error) = client.set_presence(state, None, false).await {
+                    debug!("Could not set the presence for sync: {error}");
+                }
+
+                let _guard = imp.presence_lock.lock().await;
+                // Read the setting again, it might have changed in the meantime.
+                let state = shared_state(settings.share_presence_enabled());
+                let handle =
+                    spawn_tokio!(async move { client.set_presence(state, None, true).await });
+
+                if let Err(error) = handle.await.expect("task was not aborted") {
+                    // Homeservers with presence turned off may reject this.
+                    debug!(
+                        session = imp.obj().session_id(),
+                        "Could not set the presence: {error}"
+                    );
+                }
+            }
+        ));
     }
 
     /// Detect whether the homeserver supports simplified sliding sync and

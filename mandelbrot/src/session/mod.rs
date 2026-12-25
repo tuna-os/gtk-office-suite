@@ -217,6 +217,8 @@ mod imp {
         ///
         /// Capped at `MISSED_SYNC_DELAYS.len() - 1`.
         pub(super) missed_sync_count: Cell<usize>,
+        /// Keeps the requests that set the user's presence in order.
+        pub(super) presence_lock: Mutex<()>,
     }
 
     #[glib::object_subclass]
@@ -269,6 +271,14 @@ mod imp {
             self.notifications.set_session(Some(obj.clone()));
             self.call_manager.set_session(Some(obj.clone()));
             self.user_sessions.init(&obj, obj.user_id().clone());
+
+            obj.settings().connect_share_presence_enabled_notify(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.apply_presence_sharing();
+                }
+            ));
 
             let monitor = gio::NetworkMonitor::default();
             let handler_id = monitor.connect_network_changed(clone!(
@@ -391,8 +401,12 @@ impl Session {
 
         let stored_session_clone = stored_session.clone();
         let media_cache_limit_mib = settings.media_cache_limit_mib();
+        let own_presence = presence::shared_state(settings.share_presence_enabled());
         let client = spawn_tokio!(async move {
             let client = matrix::client_with_stored_session(stored_session_clone, tokens).await?;
+
+            // The SDK defaults to online: set this before anything syncs.
+            client.set_presence(own_presence, None, false).await?;
 
             // Make sure that we use the proper retention policy.
             let media = client.media();

@@ -32,6 +32,14 @@ template $SafetyPage: Adw.PreferencesPage {
       subtitle: _("Allow other members of the rooms you participate in to see when you are typing a message");
     }
 
+    Adw.SwitchRow share_presence_row {
+      selectable: false;
+      title: _("Share Online Status");
+      subtitle: _(
+        "Tell your homeserver that you are online, so that others can see it. When off, this app reports you as offline, but your activity might still be inferred."
+      );
+    }
+
     Adw.SwitchRow url_previews_row {
       selectable: false;
       title: _("Show Link Previews");

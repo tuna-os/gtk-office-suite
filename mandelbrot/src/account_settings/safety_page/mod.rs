@@ -32,6 +32,8 @@ mod imp {
         #[template_child]
         typing_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
+        share_presence_row: TemplateChild<adw::SwitchRow>,
+        #[template_child]
         url_previews_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
         ignored_users_row: TemplateChild<ButtonCountRow>,
@@ -156,6 +158,15 @@ mod imp {
                     .bidirectional()
                     .sync_create()
                     .build();
+                let share_presence_binding = session_settings
+                    .bind_property(
+                        "share-presence-enabled",
+                        &*self.share_presence_row,
+                        "active",
+                    )
+                    .bidirectional()
+                    .sync_create()
+                    .build();
                 let url_previews_binding = session_settings
                     .bind_property("url-previews-enabled", &*self.url_previews_row, "active")
                     .bidirectional()
@@ -165,6 +176,7 @@ mod imp {
                 self.bindings.replace(vec![
                     public_read_receipts_binding,
                     typing_binding,
+                    share_presence_binding,
                     url_previews_binding,
                 ]);
             }
