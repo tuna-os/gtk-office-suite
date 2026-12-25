@@ -2,6 +2,7 @@
 //! attached to a new message in the desktop's mail client (Lifafa on a suite
 //! install). The same file Save As would write, in a temporary directory.
 //! "Send as PDF by Email" does the same with the PDF export (INTEGRATION-PLAN A1).
+//! "Share to Chat" offers that `.docx` to a room in Mandelbrot (A3, #3279).
 //! SPDX-License-Identifier: GPL-3.0-or-later
 
 use adw::prelude::*;
@@ -11,14 +12,12 @@ use libadwaita as adw;
 pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, tab_view: &adw::TabView, header: &adw::HeaderBar) {
     if let Some(menu) = suite_common::menus::primary_menu(header.upcast_ref()) {
         // After Save and Print, before Preferences: unlabelled, like the others.
-        menu.insert_section(
-            1,
-            None,
-            &suite_common::menus::section(&[
-                (&suite_common::i18n("Send by _Email…"), "app.send-by-email"),
-                (&suite_common::i18n("Send as _PDF by Email…"), "app.send-as-pdf-by-email"),
-            ]),
-        );
+        let section = suite_common::menus::section(&[
+            (&suite_common::i18n("Send by _Email…"), "app.send-by-email"),
+            (&suite_common::i18n("Send as _PDF by Email…"), "app.send-as-pdf-by-email"),
+        ]);
+        section.append_item(&suite_common::chat_share::menu_item());
+        menu.insert_section(1, None, &section);
     }
     // One action per format: the document as the app saves it, and as a PDF.
     for (action, extension, write) in [
@@ -51,10 +50,27 @@ pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, 
         });
         app.add_action(&act);
     }
+    register_share_to_chat(app, window, tab_view);
     suite_common::actions::register_labels(&[
         ("app.send-by-email", &suite_common::i18n("Send by Email…")),
         ("app.send-as-pdf-by-email", &suite_common::i18n("Send as PDF by Email…")),
+        ("app.share-to-chat", &suite_common::i18n("Share to Chat…")),
     ]);
+}
+
+/// Share to Chat: the selected tab as Send by Email writes it, unsaved edits
+/// included. Offered only while Mandelbrot is running.
+fn register_share_to_chat(app: &adw::Application, window: &adw::ApplicationWindow, tab_view: &adw::TabView) {
+    let (tab_view, window) = (tab_view.clone(), window.clone());
+    let act = gio::SimpleAction::new("share-to-chat", None);
+    act.connect_activate(move |_, _| {
+        let Some(page) = tab_view.selected_page() else { return };
+        let Some(buf) = crate::dialogs::active_buffer(&tab_view) else { return };
+        let name = suite_common::mail::attachment_name(page.title().as_str(), "docx");
+        suite_common::chat_share::share_document(&window, &name, |target| write_docx(&buf, target));
+    });
+    suite_common::chat_share::enable_while_running(&act);
+    app.add_action(&act);
 }
 
 type WriteFn = fn(&gtk4::TextBuffer, &std::path::Path) -> Result<(), String>;

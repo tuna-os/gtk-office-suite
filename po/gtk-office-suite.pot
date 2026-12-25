@@ -120,3 +120,15 @@ msgstr ""
 #: tables/src/window.rs:1426
 msgid "Apply to Selection"
 msgstr ""
+
+#: suite-common/src/chat_share.rs:65
+msgid "Share to _Chat…"
+msgstr ""
+
+#: suite-common/src/chat_share.rs:75
+msgid "Could Not Share to Chat"
+msgstr ""
+
+#: letters/src/mail_ui.rs:57 tables/src/mail_ui.rs:46
+msgid "Share to Chat…"
+msgstr ""

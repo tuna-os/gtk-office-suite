@@ -59,6 +59,34 @@ pub fn enable_while_running(action: &gio::SimpleAction) {
     });
 }
 
+/// The main menu's "Share to Chat…", for `app.share-to-chat`: not shown while
+/// the action is disabled.
+pub fn menu_item() -> gio::MenuItem {
+    let item = gio::MenuItem::new(Some(&crate::i18n("Share to _Chat…")), Some("app.share-to-chat"));
+    item.set_attribute_value("hidden-when", Some(&"action-disabled".to_variant()));
+    item
+}
+
+/// Share to Chat for an open document: `write` it as `name` into a private
+/// directory and offer that copy to the room the person chooses in
+/// Mandelbrot. A failure is shown over `window`.
+pub fn share_document(window: &libadwaita::ApplicationWindow, name: &str, write: impl FnOnce(&Path) -> Result<(), String>) {
+    let parent = window.clone();
+    let failed = move |e: String| crate::show_error_dialog(Some(&parent), &crate::i18n("Could Not Share to Chat"), &e);
+    let written = staging_dir().map_err(|e| e.to_string()).and_then(|dir| {
+        let path = dir.join(name);
+        write(&path).map(|()| path)
+    });
+    match written {
+        Ok(path) => share_file(path, None, move |result| {
+            if let Err(e) = result {
+                failed(e);
+            }
+        }),
+        Err(e) => failed(e),
+    }
+}
+
 /// The ActivateAction call's arguments: the action, its parameter if it has
 /// one, no platform data (`(sava{sv})`).
 fn activate_args(action: &str, parameter: Option<glib::Variant>) -> glib::Variant {
@@ -158,6 +186,17 @@ fn granted_path(reply: &glib::Variant, name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_item_is_hidden_while_the_action_is_disabled() {
+        let menu = gio::Menu::new();
+        menu.append_item(&menu_item());
+        let text = |name: &str| {
+            menu.item_attribute_value(0, name, Some(glib::VariantTy::STRING)).and_then(|v| v.get::<String>())
+        };
+        assert_eq!(text("action").as_deref(), Some("app.share-to-chat"));
+        assert_eq!(text("hidden-when").as_deref(), Some("action-disabled"));
+    }
 
     #[test]
     fn a_call_without_a_parameter_has_none_and_no_platform_data() {

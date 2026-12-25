@@ -1,0 +1,1 @@
+- Letters and Tables: **Share to Chat…** in the main menu, shown while Mandelbrot is running, offers a copy of the open document or workbook to a room you choose in Mandelbrot, which asks before it sends (#3279).
