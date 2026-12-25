@@ -65,14 +65,14 @@ impl Presence {
 mod tests {
     use super::*;
 
-    fn ago(secs: u64) -> Option<Duration> {
-        Some(Duration::from_secs(secs))
+    fn ago(secs: u64) -> Duration {
+        Duration::from_secs(secs)
     }
 
     #[test]
     fn online() {
         assert_eq!(
-            Presence::new(&PresenceState::Online, ago(3600)),
+            Presence::new(&PresenceState::Online, Some(ago(3600))),
             Some(Presence::Online)
         );
     }
@@ -82,11 +82,11 @@ mod tests {
         let state = PresenceState::Unavailable;
         assert_eq!(Presence::new(&state, None), Some(Presence::Away(None)));
         assert_eq!(
-            Presence::new(&state, ago(59)),
+            Presence::new(&state, Some(ago(59))),
             Some(Presence::Away(Some(LastActive::JustNow)))
         );
         assert_eq!(
-            Presence::new(&state, ago(60)),
+            Presence::new(&state, Some(ago(60))),
             Some(Presence::Away(Some(LastActive::Minutes(1))))
         );
     }
@@ -95,15 +95,15 @@ mod tests {
     fn offline_with_last_active_time() {
         let state = PresenceState::Offline;
         assert_eq!(
-            Presence::new(&state, ago(3599)),
+            Presence::new(&state, Some(ago(3599))),
             Some(Presence::Offline(LastActive::Minutes(59)))
         );
         assert_eq!(
-            Presence::new(&state, ago(3600)),
+            Presence::new(&state, Some(ago(3600))),
             Some(Presence::Offline(LastActive::Hours(1)))
         );
         assert_eq!(
-            Presence::new(&state, ago(3 * 86_400)),
+            Presence::new(&state, Some(ago(3 * 86_400))),
             Some(Presence::Offline(LastActive::Days(3)))
         );
     }
@@ -117,6 +117,6 @@ mod tests {
     #[test]
     fn unknown_state_shows_nothing() {
         let state = PresenceState::from("org.example.busy");
-        assert_eq!(Presence::new(&state, ago(1)), None);
+        assert_eq!(Presence::new(&state, Some(ago(1))), None);
     }
 }
