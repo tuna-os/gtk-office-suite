@@ -212,6 +212,23 @@ spec:
                 }
                 echo "==> disk I/O at start: $(io_bytes)"
 
+                # MB written since the previous call, to show which phase of a
+                # run does the writing (#3295). The mark is a file so that the
+                # subshells below share it. It never fails the step.
+                io_mark=$(mktemp)
+                written() {
+                  awk '{for (i = 2; i <= NF; i++) {split($i, kv, "="); if (kv[1] == "wbytes") t += kv[2]}}
+                       END {printf "%d", t / 1048576}' /sys/fs/cgroup/io.stat 2>/dev/null || echo 0
+                }
+                phase() {
+                  local now last
+                  now=$(written) || now=0
+                  last=$(cat "$io_mark") || last=0
+                  echo "==> written by $1: $((now - ${last:-0})) MB" || true
+                  echo "$now" > "$io_mark" || true
+                }
+                written > "$io_mark" || true
+
                 echo "==> GTK4 + libadwaita dev libraries and Xvfb"
                 # The container is thrown away: no flush to disk per unpacked file.
                 echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/ci-unsafe-io
@@ -223,6 +240,7 @@ spec:
                     libgtk-4-dev libadwaita-1-dev xvfb xauth poppler-utils python3 \
                     fonts-dejavu-core fonts-liberation2 >/dev/null
                 ) 9>"$CACHE/apt.lock"
+                phase apt
 
                 echo "==> Rust stable and cargo-nextest"
                 (
@@ -247,6 +265,7 @@ spec:
                   fi
                 ) 9>"$CACHE/rustup.lock"
                 rustc --version; cargo nextest --version | head -1
+                phase toolchain
 
                 # A target directory of our own for the whole run: a warm
                 # slot on the PVC if one is free, else a private one in the
@@ -298,19 +317,26 @@ spec:
 
                 # `set -e` does not apply inside a subshell whose status is
                 # tested (`( ... ) || rc=$?`), so take the status afterwards.
+                phase "target setup"
                 set +e
                 failed_step=$(mktemp)
                 (
                   set -euxo pipefail
                   trap 'echo "$BASH_COMMAND" > "$failed_step"' ERR
                   cargo clippy --workspace --all-targets -- -D warnings
+                  phase "clippy (workspace)"
                   scripts/with-display.sh cargo nextest run --workspace --profile ci
+                  phase "nextest (workspace)"
                   scripts/with-display.sh cargo test --doc --workspace
+                  phase "doctests"
                   cargo clippy -p tables-core --features collab --all-targets -- -D warnings
+                  phase "clippy (tables-core collab)"
                   cargo clippy -p decks-core --features collab --all-targets -- -D warnings
+                  phase "clippy (decks-core collab)"
                   cargo nextest run -p tables-core -p decks-core \
                     --features tables-core/collab,decks-core/collab \
                     --profile collab -E 'test(collab)' --success-output final
+                  phase "nextest (collab)"
                   python3 conformance/collect_test_inventory.py \
                     --junit "=target/nextest/ci/junit.xml" --junit "=target/nextest/collab/junit.xml" \
                     --revision "$GITHUB_SHA" \
@@ -321,6 +347,9 @@ spec:
                     --candidate "$GITHUB_SHA" --release-critical
                 )
                 rc=$?
+                # Whatever ran since the last line above: the capability ledger,
+                # or the command that failed.
+                phase "the rest of the checks"
 
                 # Collect skip reasons: runs whether or not the above passed.
                 (
@@ -341,11 +370,16 @@ spec:
                   python3 conformance/collect_skip_reasons.py "${args[@]}"
                 )
                 skip_rc=$?
+                phase "skip report"
 
                 "$RUSTC_WRAPPER" --show-stats || true
 
                 # What the run wrote and where it lives (#3295).
                 echo "==> disk I/O at end: $(io_bytes)"
+                # Per device (major:minor): the cache may be on another disk than
+                # the pod's own filesystem.
+                awk '{for (i = 2; i <= NF; i++) {split($i, kv, "="); if (kv[1] == "wbytes") printf "==> written to device %s: %d MB\n", $1, kv[2] / 1048576}}' \
+                  /sys/fs/cgroup/io.stat 2>/dev/null || true
                 du -sm --exclude=target . target/ target/debug/deps target/nextest 2>/dev/null || true
 
                 # Last, because the check on the pull request shows only the

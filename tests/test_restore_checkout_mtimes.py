@@ -8,6 +8,7 @@ cases here are mostly about the times it must not keep.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -158,6 +159,25 @@ class PipelineUse(unittest.TestCase):
         at = [script.find(line) for line in order]
         self.assertNotIn(-1, at)
         self.assertEqual(at, sorted(at))
+
+
+class DecksTestTargets(unittest.TestCase):
+    """Each file in `decks-core/tests/` is a binary of its own, relinked by
+    every change to the crate, so ordinary tests are modules of one (#3295)."""
+
+    TESTS = REPO_ROOT / "decks-core" / "tests"
+    # Selected by name elsewhere, or needing their own process.
+    OWN_BINARY = {"lo_parity", "malformed_inputs", "peak_memory",
+                  "performance_budgets", "soffice_oracle", "stateful"}
+
+    def test_only_the_named_tests_have_a_binary_of_their_own(self):
+        self.assertEqual({p.stem for p in self.TESTS.glob("*.rs")}, self.OWN_BINARY)
+
+    def test_every_file_of_the_merged_binary_is_compiled_into_it(self):
+        main = (self.TESTS / "it" / "main.rs").read_text()
+        declared = set(re.findall(r"^mod (\w+);", main, re.M))
+        files = {p.stem for p in (self.TESTS / "it").glob("*.rs")} - {"main"}
+        self.assertEqual(declared, files)
 
 
 if __name__ == "__main__":
