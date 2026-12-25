@@ -79,6 +79,7 @@ login/mod.blp
 login/qr_code_page.blp
 login/session_setup_view.blp
 session_view/call/call_bar.blp
+session_view/call/compact_window.blp
 session_view/call/mod.blp
 session_view/call/participant_tile.blp
 session_view/call/prescreen.blp

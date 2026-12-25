@@ -28,6 +28,15 @@ pub enum CallConnectionState {
     Failed,
 }
 
+impl CallConnectionState {
+    /// Whether the call bar above the room history shows a call in this state.
+    ///
+    /// In the other states, only the call view offers a way back to the call.
+    pub(crate) fn has_call_bar(self) -> bool {
+        matches!(self, Self::Connected | Self::Reconnecting)
+    }
+}
+
 mod imp_participant {
     use std::cell::{Cell, RefCell};
 
@@ -147,6 +156,16 @@ mod imp_state {
         /// The list of remote participants of the call.
         #[property(get)]
         participants: gio::ListStore,
+        /// The remote participant to show when there is only room for one.
+        ///
+        /// It is the loudest one who speaks. While nobody speaks, it stays the
+        /// last one who spoke.
+        #[property(get, nullable)]
+        active_speaker: RefCell<Option<CallParticipant>>,
+        /// The identities of those who speak, loudest first.
+        ///
+        /// Kept because someone can be heard before they are listed.
+        pub(super) speakers: RefCell<Vec<String>>,
         /// The name of the room this call takes place in.
         #[property(get, set = Self::set_room_name, explicit_notify)]
         room_name: RefCell<String>,
@@ -173,6 +192,8 @@ mod imp_state {
                 screen_shared: Cell::default(),
                 duration: Cell::default(),
                 participants: gio::ListStore::new::<CallParticipant>(),
+                active_speaker: RefCell::default(),
+                speakers: RefCell::default(),
                 room_name: RefCell::default(),
                 encrypted: Cell::default(),
                 self_paintable: RefCell::default(),
@@ -193,6 +214,27 @@ mod imp_state {
             static SIGNALS: LazyLock<Vec<Signal>> =
                 LazyLock::new(|| vec![Signal::builder("ended").build()]);
             &SIGNALS
+        }
+
+        fn constructed(&self) {
+            self.parent_constructed();
+
+            self.participants.connect_items_changed(glib::clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |participants, position, _, added| {
+                    // Not the others: theirs is already set.
+                    for i in position..position + added {
+                        if let Some(participant) =
+                            participants.item(i).and_downcast::<CallParticipant>()
+                            && imp.speakers.borrow().contains(&participant.identity())
+                        {
+                            participant.set_speaking(true);
+                        }
+                    }
+                    imp.update_active_speaker();
+                }
+            ));
         }
 
         fn dispose(&self) {
@@ -249,6 +291,40 @@ mod imp_state {
             self.obj().notify_screen_shared();
         }
 
+        /// Update the active speaker.
+        pub(super) fn update_active_speaker(&self) {
+            let participants = self
+                .participants
+                .iter::<CallParticipant>()
+                .flatten()
+                .collect::<Vec<_>>();
+            let previous = self.active_speaker.borrow().clone();
+
+            let active_speaker = self
+                .speakers
+                .borrow()
+                .iter()
+                .find_map(|identity| {
+                    participants
+                        .iter()
+                        .find(|participant| participant.identity() == *identity)
+                })
+                .or_else(|| {
+                    participants
+                        .iter()
+                        .find(|participant| Some(*participant) == previous.as_ref())
+                })
+                .or_else(|| participants.first())
+                .cloned();
+
+            if active_speaker == previous {
+                return;
+            }
+
+            self.active_speaker.replace(active_speaker);
+            self.obj().notify_active_speaker();
+        }
+
         /// Set the duration of the call, in seconds.
         fn set_duration(&self, duration: u64) {
             if self.duration.get() == duration {
@@ -285,6 +361,20 @@ impl CallState {
     /// The number of participants in the call.
     pub fn participant_count(&self) -> u32 {
         self.participants().n_items()
+    }
+
+    /// Set which participants speak, given their identities on the RTC
+    /// backend, loudest first.
+    ///
+    /// Identities that are not in the list of participants, like the one of
+    /// the local user, are ignored.
+    pub(crate) fn set_speakers(&self, identities: &[String]) {
+        for participant in self.participants().iter::<CallParticipant>().flatten() {
+            participant.set_speaking(identities.contains(&participant.identity()));
+        }
+
+        self.imp().speakers.replace(identities.to_vec());
+        self.imp().update_active_speaker();
     }
 
     /// Populate this state with demo data and start a duration timer.
@@ -345,6 +435,8 @@ impl CallState {
         }
 
         self.set_connection_state(CallConnectionState::Disconnected);
+        // This state is used again for the next call in the room.
+        imp.speakers.borrow_mut().clear();
         self.participants().remove_all();
         self.set_duration(0);
         self.emit_by_name::<()>("ended", &[]);
@@ -378,5 +470,97 @@ impl CallState {
 impl Default for CallState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_speaker_follows_the_loudest_participant() {
+        let state = CallState::new();
+        let active = || {
+            state
+                .active_speaker()
+                .map(|participant| participant.identity())
+        };
+        let set_speakers = |identities: &[&str]| {
+            let identities = identities
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            state.set_speakers(&identities);
+        };
+        assert_eq!(active(), None);
+
+        // Somebody is shown before anybody speaks.
+        for identity in ["alice", "bob", "carol"] {
+            state
+                .participants()
+                .append(&CallParticipant::with_identity(identity, identity, false));
+        }
+        assert_eq!(active().as_deref(), Some("alice"));
+
+        // The local user is not a participant, and is never shown.
+        set_speakers(&["me", "carol", "bob"]);
+        assert_eq!(active().as_deref(), Some("carol"));
+        let speaking = state
+            .participants()
+            .iter::<CallParticipant>()
+            .flatten()
+            .map(|participant| participant.speaking())
+            .collect::<Vec<_>>();
+        assert_eq!(speaking, [false, true, true]);
+
+        // The last speaker stays while nobody speaks, or somebody joins.
+        set_speakers(&[]);
+        assert_eq!(active().as_deref(), Some("carol"));
+        state
+            .participants()
+            .append(&CallParticipant::with_identity("dave", "dave", false));
+        assert_eq!(active().as_deref(), Some("carol"));
+
+        // Until they leave.
+        state.participants().remove(2);
+        assert_eq!(active().as_deref(), Some("alice"));
+        state.participants().remove_all();
+        assert_eq!(active(), None);
+    }
+
+    #[test]
+    fn a_participant_listed_after_they_spoke_is_highlighted() {
+        let state = CallState::new();
+        state
+            .participants()
+            .append(&CallParticipant::with_identity("alice", "Alice", false));
+
+        // Bob is heard before their membership arrives.
+        state.set_speakers(&["bob".to_owned()]);
+        let bob = CallParticipant::with_identity("bob", "Bob", false);
+        state.participants().append(&bob);
+
+        assert!(bob.speaking());
+        assert_eq!(state.active_speaker(), Some(bob));
+    }
+
+    #[test]
+    fn speakers_are_forgotten_when_leaving_the_call() {
+        // The state of a room is used again for the next call there.
+        let state = CallState::new();
+        state
+            .participants()
+            .append(&CallParticipant::with_identity("bob", "Bob", false));
+        state.set_speakers(&["bob".to_owned()]);
+        state.hang_up();
+
+        // Bob is still in the call when we rejoin, but silent.
+        let alice = CallParticipant::with_identity("alice", "Alice", false);
+        let bob = CallParticipant::with_identity("bob", "Bob", false);
+        state.participants().append(&alice);
+        state.participants().append(&bob);
+
+        assert!(!bob.speaking());
+        assert_eq!(state.active_speaker(), Some(alice));
     }
 }
