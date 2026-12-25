@@ -189,8 +189,8 @@ fn place_fitted(
         Some(_) => {
             // Columns fill to the file's height, so the fit is to that too.
             let room = column_height(body, content_box(body, (rect.2, rect.3), scale).1);
-            // The box's type in the file's own points: Impress shrinks it in
-            // whole points of those, not of the model's scaled sizes.
+            // The box's type in the file's own points, not the model's
+            // scaled sizes.
             let base_pt = runs
                 .iter()
                 .find(|r| !r.text.trim().is_empty())
@@ -201,7 +201,7 @@ fn place_fitted(
                     // fit's whole points are its own.
                     (pt / k * 100.0).round() / 100.0
                 });
-            Some(fit_like_impress(room, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, base_pt, body.autofit, &mut |trial| {
+            Some(fit_like_impress(room, 0.5 / 25.4 * decks_core::engine::MODEL_UNITS_PER_INCH * scale, body.fit_base_pt(base_pt), body.autofit, &mut |trial| {
                 place_inner(cr, text, runs, body, rect, scale, desc, Some(trial), pitch).1
             }))
         }
@@ -522,17 +522,17 @@ fn justified_seams(layout: &pango::Layout, lines: &[(u32, u32, f64, f64)]) -> Ve
 
 /// `runs` sized so that a shrunk box's `font_k` draws each at the whole
 /// point of its file's type (`k` model points to the file's point) nearest
-/// its scaled size, as Impress rounds every run's size and not only the
-/// first: editeng's `roundToNearestPt(roundToNearestPt(H) * scale)`, with
-/// `basegfx::fround`, so 28 pt at 80.4% draws at 23, not 22 (#3010).
+/// its scaled size (`TextBody::shrunk_pt`), as Impress rounds every run's size and
+/// not only the first: 28 pt at 80.4% draws at 23, not 22 (#3010).
 /// Measured with the unrounded 22.75 a title shrank a point further than
 /// Impress's (#1408).
-fn round_run_sizes(runs: &[Run], font_k: f64, k: f64) -> Vec<Run> {
+fn round_run_sizes(runs: &[Run], font_k: f64, body: &TextBody) -> Vec<Run> {
+    let k = body.text_factor.get();
     runs.iter()
         .map(|r| {
             let mut r = r.clone();
             if let Some(pt) = r.style.size_pt() {
-                let drawn = ((pt / k * font_k).round().max(1.0)) * k;
+                let drawn = body.shrunk_pt(pt / k, font_k) * k;
                 let cpt = (drawn / font_k * 100.0).round().max(1.0);
                 r.style.font_size_cpt = Some(cpt as u32);
                 r.style.font_size_hp = Some((cpt / 50.0).round().min(f64::from(u16::MAX)) as u16);
@@ -650,10 +650,10 @@ fn measure_ratio(para: &[Run], font_k: f64, k: f64) -> f64 {
 /// `st` with its end mark sized as a shrunk box draws it: an empty
 /// paragraph's line takes the box's font scale as its runs do, rounded to
 /// the nearest point (editeng's `SeekCursor` for the empty line).
-fn round_end_mark(mut st: decks_core::engine::ParaStyle, fit: Option<Autofit>, k: f64) -> decks_core::engine::ParaStyle {
+fn round_end_mark(mut st: decks_core::engine::ParaStyle, fit: Option<Autofit>, body: &TextBody) -> decks_core::engine::ParaStyle {
     if let (Some(a), Some(end)) = (fit.filter(|a| a.font_scale < 1.0), st.end_run.as_mut()) {
         let mark = [Run { text: String::new(), style: end.clone() }];
-        *end = round_run_sizes(&mark, a.font_scale, k)[0].style.clone();
+        *end = round_run_sizes(&mark, a.font_scale, body)[0].style.clone();
     }
     st
 }
@@ -701,7 +701,7 @@ fn place_inner(
     pitch: Pitch,
 ) -> (Vec<Placed>, f64) {
     let (bx, by, bw, bh) = rect;
-    let floored = fit.filter(|a| a.font_scale < 1.0).map(|a| round_run_sizes(runs, a.font_scale, body.text_factor.get()));
+    let floored = fit.filter(|a| a.font_scale < 1.0).map(|a| round_run_sizes(runs, a.font_scale, body));
     let runs = floored.as_deref().unwrap_or(runs);
     let (l, t, r, b) = insets(body, (bw, bh), scale);
     let box_w = (bw - l - r).max(8.0);
@@ -719,7 +719,7 @@ fn place_inner(
         paragraphs(runs)
     };
     let lead = paragraph_lead_styles(runs);
-    let styles: Vec<_> = (0..paras.len()).map(|i| round_end_mark(body.para(i), fit, body.text_factor.get())).collect();
+    let styles: Vec<_> = (0..paras.len()).map(|i| round_end_mark(body.para(i), fit, body)).collect();
     let empty: Vec<bool> = paras.iter().map(|p| p.iter().all(|r| r.text.trim().is_empty())).collect();
     let marks = markers(&styles, &empty);
 
@@ -2044,9 +2044,14 @@ mod tests {
     #[test]
     fn a_shrunk_box_rounds_each_runs_size_to_the_nearest_point() {
         let run = |cpt: u32| Run { text: "x".into(), style: RunStyle { font_size_hp: Some((cpt / 50) as u16), font_size_cpt: Some(cpt), ..Default::default() } };
+        let title = TextBody {
+            placeholder: Some(decks_core::layouts::Placeholder::Title),
+            text_factor: decks_core::engine::text_body::FileTextFactor { type_size: Some(750), stretch: None },
+            ..Default::default()
+        };
         let k = 0.75;
         for (scale, want) in [(38.5 / 48.0, [39.0, 22.0, 11.0]), (0.8125, [39.0, 23.0, 11.0])] {
-            let rounded = round_run_sizes(&[run(3600), run(2100), run(1050)], scale, k);
+            let rounded = round_run_sizes(&[run(3600), run(2100), run(1050)], scale, &title);
             let drawn: Vec<f64> = rounded.iter().map(|r| r.style.size_pt().unwrap() * scale / k).collect();
             for (got, want) in drawn.iter().zip(want) {
                 assert!((got - want).abs() < 0.01, "{drawn:?}");

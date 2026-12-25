@@ -1005,9 +1005,9 @@ def decks(img):
 
     # Slide 5 of the real deck in #1406: a 26 pt bold lead and 22 pt bold
     # sub-heads over 22 pt paragraphs, 6 pt before and after each, shrunk by
-    # a stored 92.5% with lines 20% closer. Impress settles on 22/19 pt at
-    # 90% line spacing; the fit's other candidate, 83.87% at full spacing,
-    # must measure as overflowing for it to pick that.
+    # a stored 92.5% with lines 20% closer. Impress 24.2 settles on 19/16 pt
+    # at full line spacing: its search tries 75%, 20/16 pt, which overflows,
+    # and so nothing larger, though 21/18 pt at 90% spacing would fit (#3343).
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     tf = s.shapes.add_textbox(Pt(66), Pt(148), Pt(850), Pt(373)).text_frame
@@ -1041,7 +1041,7 @@ def decks(img):
         r = para.add_run()
         r.text = text
         r.font.size, r.font.bold, r.font.name = Pt(size), bold, "Arial"
-    save(p, "autofit-stakeholders", "A body of 26 and 22 pt paragraphs with 6 pt spacing, stored at 92.5% with lines 20% closer, is drawn at 22/19 pt with lines 10% closer, as LibreOffice draws it; every line is readable")
+    save(p, "autofit-stakeholders", "A body of 26 and 22 pt paragraphs with 6 pt spacing, stored at 92.5% with lines 20% closer, is drawn at 19/16 pt with full line spacing, as LibreOffice draws it; every line is readable")
 
     # Reduced from slide 6 of the real deck in #1406: the title "Virtual
     # Assistant \u2013 Data sources and governance". It is a type=title
