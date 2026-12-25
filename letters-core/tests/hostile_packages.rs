@@ -2,7 +2,7 @@
 // hurt it.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Companion to `decks-core/tests/hostile_packages.rs`. The bound lives in
+// Companion to `decks-core/tests/it/hostile_packages.rs`. The bound lives in
 // `suite_common_core::zip_guard`; these prove this crate's reader is
 // actually behind it (#442).
 

@@ -77,7 +77,7 @@ Architecture: readers return complete semantic document state plus source-packag
       40-kilobyte file could ask a reader for gigabytes. The bound comes from `Read::take` rather than the archive's
       declared size, because a bomb simply lies about that, and the buffer is grown incrementally rather than
       preallocated — preallocating from a declared size *is* the allocation the bomb is asking for.
-      `{letters,decks}-core/tests/hostile_packages.rs` build hostile archives in memory and assert the production
+      `letters-core/tests/hostile_packages.rs` and `decks-core/tests/it/hostile_packages.rs` build hostile archives in memory and assert the production
       readers refuse them, that an oversized *optional* part is skipped rather than fatal, and that ordinary documents
       still open.
       **Malformed/truncated corpus cases and retained minimized fuzz failures are done.**
