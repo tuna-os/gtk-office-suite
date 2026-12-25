@@ -237,7 +237,8 @@ impl MediaMessage {
             }
         };
 
-        if received_file::needs_warning(&filename, &data) && !confirm_open(&filename, parent).await
+        if received_file::needs_warning(&filename, &data)
+            && !confirm_open(&received_file::file_name(&filename), parent).await
         {
             return;
         }

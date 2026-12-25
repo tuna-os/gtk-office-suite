@@ -15,40 +15,59 @@ const SAFE_EXTENSIONS: &[&str] = &[
     "opus", "flac", "wav", "m4a", "mp4", "m4v", "webm", "mkv", "mov", "zip",
 ];
 
-/// How a program starts: a script, an ELF binary, a Windows executable.
-const PROGRAM_MAGIC: &[&[u8]] = &[b"#!", b"\x7fELF", b"MZ"];
+/// Office formats that are ZIP archives. Other content under these names could
+/// be a flat XML document, whose macros are not looked for.
+const ARCHIVE_EXTENSIONS: &[&str] = &["docx", "xlsx", "pptx", "odt", "ods", "odp"];
 
-/// Names of the archive members that hold macros, in OOXML and OpenDocument.
-const MACRO_MEMBERS: &[&[u8]] = &[b"vbaProject.bin", b"Basic/script-lc.xml"];
+/// How a file that can run code starts: a script, an ELF binary, a Windows
+/// executable, a legacy office document.
+const CODE_MAGIC: &[&[u8]] = &[
+    b"#!",
+    b"\x7fELF",
+    b"MZ",
+    b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+];
+
+/// Names of the archive members that hold macros or scripts: OOXML macros,
+/// `OpenDocument` Basic macros, and `OpenDocument` scripts in other languages.
+const MACRO_MEMBERS: &[&[u8]] = &[b"vbaProject.bin", b"Basic/script-lc.xml", b"Scripts/"];
 
 /// Whether to warn before opening the file called `name` with content `data`.
 pub(crate) fn needs_warning(name: &str, data: &[u8]) -> bool {
-    let safe_name = Path::new(&file_name(name))
+    let extension = Path::new(&file_name(name))
         .extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| SAFE_EXTENSIONS.contains(&extension.to_lowercase().as_str()));
+        .unwrap_or_default()
+        .to_lowercase();
+    let is_archive = data.starts_with(b"PK");
 
-    !safe_name
-        || PROGRAM_MAGIC.iter().any(|magic| data.starts_with(magic))
+    !SAFE_EXTENSIONS.contains(&extension.as_str())
+        || (!is_archive && ARCHIVE_EXTENSIONS.contains(&extension.as_str()))
+        || CODE_MAGIC.iter().any(|magic| data.starts_with(magic))
         // Member names are stored as they are in a ZIP archive.
-        || (data.starts_with(b"PK")
+        || (is_archive
             && MACRO_MEMBERS
                 .iter()
                 .any(|member| data.windows(member.len()).any(|window| window == *member)))
 }
 
-/// `name` as a plain file name: no directories, hidden files, control or
-/// text direction characters, and short enough for the filesystem.
-fn file_name(name: &str) -> String {
+/// `name` as a plain file name: no directories, hidden files, control, line
+/// break or text direction characters, and short enough for the filesystem.
+///
+/// The sender chooses the name, so show it to the user only in this form.
+pub(crate) fn file_name(name: &str) -> String {
     /// The longest name in bytes that common filesystems take.
     const MAX_LEN: usize = 255;
 
     let name: String = name
         .chars()
         .map(|c| match c {
-            '/' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
-                '_'
-            }
+            '/'
+            | '\u{61c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' => '_',
             c if c.is_control() => '_',
             c => c,
         })
@@ -171,8 +190,34 @@ mod tests {
             b"MZ\x90\x00",
             b"PK\x03\x04..word/vbaProject.bin..",
             b"PK\x03\x04..Basic/script-lc.xml..",
+            b"PK\x03\x04..Scripts/python/x.py..",
+            b"PK\x03\x04..Scripts/beanshell/x.bsh..",
+            b"PK\x03\x04..Scripts/javascript/x.js..",
+            // A legacy office file, which can carry macros.
+            b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
         ] {
-            assert!(needs_warning("a.docx", data), "{data:?}");
+            for name in ["a.docx", "a.odt", "a.rtf"] {
+                assert!(needs_warning(name, data), "{name} {data:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_office_file_that_is_not_an_archive_needs_a_warning() {
+        // A flat XML document can hold macros under an office file name.
+        for name in ["a.docx", "a.xlsx", "a.pptx", "a.odt", "a.ods", "a.odp"] {
+            assert!(needs_warning(name, b"<?xml version=\"1.0\"?>"), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_name_shown_to_the_user_cannot_disguise_itself() {
+        assert_eq!(file_name("invoice\u{202e}xcod.exe"), "invoice_xcod.exe");
+        for c in [
+            '\n', '\r', '\u{85}', '\u{61c}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}',
+            '\u{202a}', '\u{202e}', '\u{2066}', '\u{2069}',
+        ] {
+            assert_eq!(file_name(&format!("a{c}b.exe")), "a_b.exe", "{c:?}");
         }
     }
 
