@@ -59,7 +59,7 @@ pub fn attach(
             let used = {
                 let state = state.borrow();
                 let sheet = state.sheet();
-                sheet.used_extent().map(|(r, c)| {
+                crate::grid_render::printed_extent(&sheet).map(|(r, c)| {
                     (
                         tables_core::sheet::col_x(c, h.value(), &sheet) + sheet.col_width(c),
                         tables_core::sheet::row_y(r, v.value(), &sheet) + sheet.row_height(r),

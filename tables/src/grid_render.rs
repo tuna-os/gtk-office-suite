@@ -1221,6 +1221,23 @@ pub fn draw_grid(
     cr.restore().unwrap();
 }
 
+/// The last row and column a print or the render-dump takes in: the used
+/// range, and the empty columns its text overflows into, measured in the
+/// font the cell is drawn in (`tables/hyperlink-overflow-unheaded`, #1620).
+pub fn printed_extent(sheet: &SheetModel) -> Option<(usize, usize)> {
+    let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
+    let cr = Context::new(&surface).ok()?;
+    suite_common::use_ui_font_rendering(&cr);
+    sheet.extent_with_overflow(|r, c| {
+        let formatted = sheet.formats[r][c].format(sheet.cell(r, c));
+        let layout = cell_layout(&cr, sheet, r, c, &formatted, sheet.col_width(c), None);
+        layout.set_ellipsize(EllipsizeMode::None);
+        layout.set_width(-1);
+        let text_w = layout.size().0 as f64 / pango::SCALE as f64;
+        CELL_PAD_LEFT + sheet.styles[r][c].indent as f64 * INDENT_PX + text_w
+    })
+}
+
 /// Render the used range to a PDF at `path`: one page sized to the export
 /// rect in points at the sheet's print scale — the headless `--export-pdf` hook
 /// (docs/TABLES-EXPORT-PARITY.md). The rect is the render-dump one (the used
@@ -1238,7 +1255,7 @@ pub fn render_sheet_pdf(
     let (w, h, scale) = {
         let st = state.borrow();
         let sheet = st.sheet();
-        let Some((r, c)) = sheet.used_extent() else {
+        let Some((r, c)) = printed_extent(&sheet) else {
             return Err("no cells to export".to_string());
         };
         let far_w = tables_core::sheet::col_x(c, scroll_x, &sheet) + sheet.col_width(c);
@@ -2005,6 +2022,27 @@ mod tests {
             .filter_map(|s| s.parse().ok())
             .collect();
         (nums[nums.len() - 2], nums[nums.len() - 1])
+    }
+
+    /// Calc prints the columns a cell's text runs on over, so the export
+    /// is as wide as that text, not cut at the last column holding a value
+    /// (`tables/hyperlink-overflow-unheaded`, #1620).
+    #[test]
+    fn the_pdf_export_takes_in_text_that_overflows_the_used_range() {
+        suite_common::gtk_test::run(|| {
+            let state = export_state();
+            *state.borrow().sheet_mut().cell_mut(0, 0) = "overflowing text ".repeat(20);
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("out.pdf");
+            render_sheet_pdf(&state, 0.0, 0.0, 5000.0, 5000.0, (0.2, 0.4, 0.8), &path).expect("export");
+            let (page_w, _) = media_box(&std::fs::read(&path).unwrap());
+            let st = state.borrow();
+            let sheet = st.sheet();
+            let one_column = tables_core::sheet::col_x(0, 0.0, &sheet) + sheet.col_width(0);
+            // 340 characters are far wider than five default columns in any face.
+            let five = one_column + 4.0 * sheet.col_width(0);
+            assert!(page_w > five * 72.0 / 96.0, "page width {page_w} stops short of the text");
+        });
     }
 
     /// A sheet set to print at 46% (`tables/print-scale`, #1336) exports at

@@ -1,0 +1,1 @@
+- Tables: exporting a sheet to PDF includes the empty columns that a cell's text overflows into, as Calc prints them. A long link in the last used column was cut at that column's edge (#1620).
