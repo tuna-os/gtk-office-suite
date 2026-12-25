@@ -228,6 +228,10 @@ impl Session {
     /// This should only be called if the session has been logged out
     /// without calling `Session::log_out`.
     pub(super) async fn clean_up(&self) {
+        // Logging out closes the small window of a call, which may be the last
+        // one: do not quit before the data of the session is deleted.
+        let _hold = gio::Application::default().map(|app| app.hold());
+
         let obj = self.obj();
         self.set_state(SessionState::LoggedOut);
 
