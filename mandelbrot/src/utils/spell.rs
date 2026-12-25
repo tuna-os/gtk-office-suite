@@ -25,23 +25,31 @@ pub(crate) struct ZspellChecker {
 
 impl ZspellChecker {
     /// The dictionary for the first of `locales` (most preferred first) that
-    /// has one in `dirs`, or `None` if none of them does.
+    /// has one in `dirs`, among those of the same language as the first.
     ///
-    /// There is no fallback to another language: text checked against the
-    /// wrong dictionary is underlined from end to end.
+    /// There is no fallback to another language, even one that `locales`
+    /// lists: text checked against the wrong dictionary is underlined from end
+    /// to end.
     pub(crate) fn load(dirs: &[&str], locales: &[&str]) -> Option<Self> {
-        locales.iter().find_map(|locale| {
-            // Also refuses `C`, and anything that could leave the folders.
-            LanguageTag::parse(locale)?;
-            let name = locale.split(['.', '@']).next()?;
+        // Parsing also refuses `C`, and anything that could leave the folders.
+        let mut locales = locales
+            .iter()
+            .filter_map(|locale| Some((*locale, LanguageTag::parse(locale)?)))
+            .peekable();
+        let language = locales.peek()?.1.primary().to_owned();
 
-            dirs.iter()
-                .find_map(|dir| Self::read(&Path::new(dir).join(name)))
-                .or_else(|| {
-                    dirs.iter()
-                        .find_map(|dir| Self::read_regional(Path::new(dir), name))
-                })
-        })
+        locales
+            .filter(|(_, tag)| tag.primary() == language)
+            .find_map(|(locale, _)| {
+                let name = locale.split(['.', '@']).next()?;
+
+                dirs.iter()
+                    .find_map(|dir| Self::read(&Path::new(dir).join(name)))
+                    .or_else(|| {
+                        dirs.iter()
+                            .find_map(|dir| Self::read_regional(Path::new(dir), name))
+                    })
+            })
     }
 
     /// The dictionary made of `<prefix>.aff` and `<prefix>.dic`.
@@ -216,17 +224,61 @@ fn unchecked_ranges(text: &str) -> Vec<Range<usize>> {
             .map(|link| link.start()..link.end()),
     );
 
-    // Matrix identifiers typed by hand, such as `@user:server`.
-    ranges.extend(
-        text.split(char::is_whitespace)
-            .filter(|token| token.starts_with(['@', '#', '!']) && token.contains(':'))
-            .map(|token| {
-                let start = token.as_ptr() as usize - text.as_ptr() as usize;
-                start..start + token.len()
-            }),
-    );
+    // Matrix identifiers typed by hand, and links that `linkify` does not
+    // know, such as `matrix:` ones. Each is skipped to the next space.
+    ranges.extend(text.split(char::is_whitespace).filter_map(|token| {
+        let start = token.as_ptr() as usize - text.as_ptr() as usize;
+        Some(start + address_start(token)?..start + token.len())
+    }));
 
     ranges
+}
+
+/// Where a Matrix identifier or a link without `//` starts in `token`, which
+/// may have punctuation or Markdown before it.
+fn address_start(token: &str) -> Option<usize> {
+    let mut after_word = false;
+
+    token.char_indices().find_map(|(start, c)| {
+        let rest = &token[start..];
+        let found = !after_word && (is_matrix_id(rest) || is_link(rest));
+        after_word = c.is_alphanumeric();
+        found.then_some(start)
+    })
+}
+
+/// Whether `text` starts with a Matrix identifier, such as `@user:server`.
+fn is_matrix_id(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix(['@', '#', '!', '$']) else {
+        return false;
+    };
+    let has_server = rest.split_once(':').is_some_and(|(local, server)| {
+        !local.is_empty() && server.starts_with(|c: char| c.is_alphanumeric() || c == '[')
+    });
+    // Since room version 12, a room ID is a hash without a server name, as
+    // event IDs have been since version 4.
+    let is_hash = text.starts_with(['!', '$'])
+        && rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .count()
+            == 43;
+
+    has_server || is_hash
+}
+
+/// Whether `text` starts with a link whose scheme has no `//`.
+fn is_link(text: &str) -> bool {
+    const SCHEMES: &[&str] = &[
+        "geo:", "magnet:", "mailto:", "matrix:", "sip:", "sips:", "tel:", "xmpp:",
+    ];
+
+    SCHEMES.iter().any(|scheme| {
+        text.len() > scheme.len()
+            && text
+                .get(..scheme.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    })
 }
 
 /// A byte range in `text` as a range of characters, which is what a text
@@ -292,6 +344,24 @@ mod tests {
             misspelled("see @alcie:exmaple.org #rooom:exmaple.org"),
             Vec::<&str>::new()
         );
+        // Punctuation and Markdown around an identifier.
+        for text in [
+            "see (@alcie:exmaple.org)",
+            "\"@alcie:exmaple.org\"",
+            "**@alcie:exmaple.org**",
+            "_@alcie:exmaple.org_",
+            "<@alcie:exmaple.org>",
+            "see (#rooom:exmaple.org), hello",
+            "hello,!rooom:exmaple.org",
+            "“$evnt:exmaple.org”",
+            // Room and event IDs without a server name.
+            "(!wrold_wrold-wrold_wrold-wrold_wrold-wrold_w)",
+            "$wrold_wrold-wrold_wrold-wrold_wrold-wrold_w.",
+        ] {
+            assert_eq!(misspelled(text), Vec::<&str>::new(), "{text}");
+        }
+        // Without a server name it is prose.
+        assert_eq!(misspelled("#wrold @helo: see!"), ["wrold", "helo"]);
     }
 
     #[test]
@@ -303,6 +373,20 @@ mod tests {
         assert_eq!(misspelled("[wrold](/pgae \"titel\") hello"), ["wrold"]);
         assert_eq!(misspelled("![see **the**](pgae.pgn)"), Vec::<&str>::new());
         assert_eq!(misspelled("[see][ref]\n\n[ref]: /pgae"), Vec::<&str>::new());
+        // Links without `//`.
+        for text in [
+            "matrix:u/alcie:exmaple.org",
+            "see matrix:r/rooom:exmaple.org?action=join",
+            "(mailto:foo@exmaple.org)",
+            "\"MAILTO:foo@exmaple.org\"",
+            "<matrix:u/alcie:exmaple.org>",
+            "**xmpp:alcie@exmaple.org**",
+            "magnet:?dn=wrold",
+            "tel:wrold sip:alcie@exmaple geo:wrold",
+        ] {
+            assert_eq!(misspelled(text), Vec::<&str>::new(), "{text}");
+        }
+        assert_eq!(misspelled("matrix: wrold"), ["matrix", "wrold"]);
     }
 
     #[test]
@@ -323,7 +407,25 @@ mod tests {
 
         assert_eq!(language(&["pt_BR.UTF-8", "en_US"]).unwrap(), "pt-BR");
         assert_eq!(language(&["pt", "C"]).unwrap(), "pt-BR");
-        assert_eq!(language(&["de_DE", "en_US"]).unwrap(), "en-US");
+        // Another language of the list is not used instead.
+        assert_eq!(language(&["de_DE", "en_US"]), None);
+        assert_eq!(language(&["de_DE", "de", "en", "C"]), None);
+        assert_eq!(
+            language(&["en_GB.UTF-8", "en_GB", "en.UTF-8", "en", "C"]).unwrap(),
+            "en-US"
+        );
+        assert_eq!(language(&["C", "en_US"]).unwrap(), "en-US");
+    }
+
+    #[test]
+    fn both_flatpaks_bring_the_dictionary() {
+        for manifest in [
+            include_str!("../../org.tunaos.mandelbrot.json"),
+            include_str!("../../build-aux/org.tunaos.mandelbrot.Devel.json"),
+        ] {
+            assert!(manifest.contains("/app/share/hunspell/en_US.dic"));
+            assert!(manifest.contains("/app/share/hunspell/en_US.aff"));
+        }
     }
 
     #[test]
