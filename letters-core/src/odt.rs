@@ -1263,11 +1263,12 @@ fn styles_xml(doc: &Document) -> String {
     // Each line of the document's own header and footer with a look of
     // its own names a style of its own: its alignment, tab stops and the
     // look of its text.
-    // A floating line is a frame: a text box the page's width, set against
-    // its top or bottom by a graphic style of its own, its text inset by
-    // the style's padding. The frame's opening markup goes with the line.
+    // A floating line is a frame: a text box the page's width (`page_w`),
+    // set against its top or bottom by a graphic style of its own, its
+    // text inset by the style's padding. The frame's opening markup goes
+    // with the line.
     let page_w = doc.page.unwrap_or_default().width_pt;
-    let line_styles = |prefix: &str, lines: &[crate::model::HfLine], shown: bool, styles: &mut String| -> Vec<HfLineMarkup> {
+    let line_styles = |prefix: &str, lines: &[crate::model::HfLine], page_w: f64, shown: bool, styles: &mut String| -> Vec<HfLineMarkup> {
         if !shown {
             return Vec::new();
         }
@@ -1351,8 +1352,8 @@ fn styles_xml(doc: &Document) -> String {
             })
             .collect()
     };
-    let header_lines = line_styles("LettersHeaderLine", &doc.header_lines, own_shown, &mut para_styles);
-    let footer_lines = line_styles("LettersFooterLine", &doc.footer_lines, own_shown, &mut para_styles);
+    let header_lines = line_styles("LettersHeaderLine", &doc.header_lines, page_w, own_shown, &mut para_styles);
+    let footer_lines = line_styles("LettersFooterLine", &doc.footer_lines, page_w, own_shown, &mut para_styles);
     // The first page's own header and footer, on the first master: their
     // alignment, lines and pictures named apart from the others'.
     let mut first_page = [String::new(), String::new()];
@@ -1364,7 +1365,7 @@ fn styles_xml(doc: &Document) -> String {
             continue;
         }
         let style = aligned(prefix, story.alignment, &mut para_styles);
-        let lines = line_styles(&format!("{prefix}Line"), &story.lines, true, &mut para_styles);
+        let lines = line_styles(&format!("{prefix}Line"), &story.lines, page_w, true, &mut para_styles);
         let pics = frames(&story.pictures, &format!("{prefix}Fr"));
         *out = format!("<{element}>{}</{element}>", hf_paragraphs(&story.text, &style, &lines, &pics));
     }
@@ -1382,13 +1383,18 @@ fn styles_xml(doc: &Document) -> String {
         // footer's; a later master repeating them names its frames' styles
         // apart from the first's.
         let suffix = if k == 0 { String::new() } else { format!("{k}_") };
+        // A section's own header and footer name their lines' styles
+        // apart, as wide as its page.
+        let section_w = m.page.unwrap_or_default().width_pt;
         if header {
-            let (pics, style, lines) = if m.header.1 { (frames(&doc.header_pictures, &format!("hfr{suffix}")), header_style.as_str(), header_lines.as_slice()) } else { (String::new(), "", &[][..]) };
+            let own = if m.header.1 { Vec::new() } else { line_styles(&format!("LettersSection{k}HeaderLine"), crate::sections::lines(doc, k, true), section_w, true, &mut para_styles) };
+            let (pics, style, lines) = if m.header.1 { (frames(&doc.header_pictures, &format!("hfr{suffix}")), header_style.as_str(), header_lines.as_slice()) } else { (String::new(), "", own.as_slice()) };
             hf.push_str(&format!("<style:header>{}</style:header>", hf_paragraphs(m.header.0.unwrap_or(""), style, lines, &pics)));
         }
         hf.push_str(&first_header);
         if footer {
-            let (pics, style, lines) = if m.footer.1 { (frames(&doc.footer_pictures, &format!("ffr{suffix}")), footer_style.as_str(), footer_lines.as_slice()) } else { (String::new(), "", &[][..]) };
+            let own = if m.footer.1 { Vec::new() } else { line_styles(&format!("LettersSection{k}FooterLine"), crate::sections::lines(doc, k, false), section_w, true, &mut para_styles) };
+            let (pics, style, lines) = if m.footer.1 { (frames(&doc.footer_pictures, &format!("ffr{suffix}")), footer_style.as_str(), footer_lines.as_slice()) } else { (String::new(), "", own.as_slice()) };
             hf.push_str(&format!("<style:footer>{}</style:footer>", hf_paragraphs(m.footer.0.unwrap_or(""), style, lines, &pics)));
         }
         hf.push_str(&first_footer);
@@ -2370,22 +2376,12 @@ fn hf_span_look(look: &mut RunStyle, name: &str, named: &AutoStyles) {
     }
 }
 
-/// A paragraph of a header or footer starts a line of its text: of the
-/// master page being read, and of the document's own when it is the
-/// first page's (`header` or `footer`). Its first paragraph starts it.
-fn start_hf_line(master: Option<&mut MasterReading>, doc: &mut Document, any_header: bool, header: bool, footer: bool) {
-    let line = |t: &mut Option<String>| match t {
+/// A paragraph of a header (`header`) or footer starts a line of its
+/// text. Its first paragraph starts it.
+fn start_hf_line(doc: &mut Document, header: bool) {
+    match if header { &mut doc.header } else { &mut doc.footer } {
         Some(s) => s.push('\n'),
-        None => *t = Some(String::new()),
-    };
-    if let Some(m) = master {
-        line(if any_header { &mut m.header } else { &mut m.footer });
-    }
-    if header {
-        line(&mut doc.header);
-    }
-    if footer {
-        line(&mut doc.footer);
+        t => *t = Some(String::new()),
     }
 }
 
@@ -2578,7 +2574,7 @@ fn put_hf(doc: &mut Document, header: bool, (text, pictures, alignment, lines): 
 
 /// A master page of styles.xml as sections need it: its page layout's
 /// name, its header's and footer's text (`{page}`/`{total}` for the
-/// fields) and whether each holds a picture.
+/// fields) and lines, and whether each holds a picture.
 #[derive(Default)]
 struct MasterReading {
     layout: Option<String>,
@@ -2588,6 +2584,8 @@ struct MasterReading {
     has_footer: bool,
     header: Option<String>,
     footer: Option<String>,
+    header_lines: Vec<HfLine>,
+    footer_lines: Vec<HfLine>,
     header_pictures: bool,
     footer_pictures: bool,
 }
@@ -2599,8 +2597,10 @@ struct MasterReading {
 /// are the document's; each switch to another declared master starts a
 /// section on that master's page layout. A switch to the master already
 /// in use is a page break (`page_break_before`), not a section. A
-/// section's header or footer is its master's text ("" for none) where it
-/// differs from the section before's, else None (continued). Empty when
+/// section's header or footer is its master's text ("" for none) and
+/// lines where they differ from the section before's, else None
+/// (continued). Lines alone don't differ where both have pictures: only
+/// a continued part keeps the document's. Empty when
 /// the body never changes master.
 fn master_sections(
     doc: &mut Document,
@@ -2626,23 +2626,32 @@ fn master_sections(
     if starts.len() < 2 {
         return Vec::new();
     }
-    // What a master's pages show in its header (or footer): its text, and
-    // whether it has pictures (which only the first page's master's keep).
-    let story_of = |name: &str, header: bool| -> (String, bool) {
-        let m = masters.get(name);
-        let text = m.and_then(|m| if header { m.header.clone() } else { m.footer.clone() }).unwrap_or_default();
-        (text, m.is_some_and(|m| if header { m.header_pictures } else { m.footer_pictures }))
+    // What a master's pages show in its header (or footer): its text and
+    // lines, and whether it has pictures (which only the first page's
+    // master's keep).
+    let story_of = |name: &str, header: bool| -> (String, Vec<HfLine>, bool) {
+        let Some(m) = masters.get(name) else { return Default::default() };
+        let (text, lines, pictures) = if header { (&m.header, &m.header_lines, m.header_pictures) } else { (&m.footer, &m.footer_lines, m.footer_pictures) };
+        (text.clone().unwrap_or_default(), lines.clone(), pictures)
     };
-    let story = |k: usize, header: bool| -> Option<String> {
-        let own = story_of(starts[k].1, header);
-        (k > 0 && own != story_of(starts[k - 1].1, header)).then_some(own.0)
+    let story = |k: usize, header: bool| -> (Option<String>, Vec<HfLine>) {
+        if k == 0 {
+            return Default::default();
+        }
+        let (text, lines, pictures) = story_of(starts[k].1, header);
+        let before = story_of(starts[k - 1].1, header);
+        let own = (&text, pictures) != (&before.0, before.2) || (!pictures && lines != before.1);
+        if own { (Some(text), lines) } else { Default::default() }
     };
     let first_page = doc.page.unwrap_or_default();
     let total = doc.paragraphs.len();
     starts
         .iter()
         .enumerate()
-        .map(|(k, &(start, name))| DocSection {
+        .map(|(k, &(start, name))| {
+            let (header, header_lines) = story(k, true);
+            let (footer, footer_lines) = story(k, false);
+            DocSection {
             id: k as u32,
             range: ParagraphRange::new(start, starts.get(k + 1).map_or(total, |s| s.0)),
             geometry: if k == 0 {
@@ -2650,8 +2659,11 @@ fn master_sections(
             } else {
                 pages.get(name).copied().unwrap_or_default()
             },
-            header: story(k, true),
-            footer: story(k, false),
+            header,
+            footer,
+            header_lines,
+            footer_lines,
+            }
         })
         .collect()
 }
@@ -4154,10 +4166,9 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         let mut in_master = false;
         let mut cur_master: Option<String> = None;
         let mut master_pages: std::collections::HashMap<String, MasterReading> = Default::default();
-        // In a header or footer of any master page (`in_header` and
-        // `in_footer` are the first page's master's only).
-        let mut in_any_header = false;
-        let mut in_any_footer = false;
+        // The first page's master's header or footer, set aside while
+        // another master's is read in its place, by the same rules.
+        let mut hf_aside: Option<HfParts> = None;
         // Inside the first page's master's `style:header-first` (true) or
         // `style:footer-first` (false): the running part read so far, set
         // aside while the first page's own is read in its place, and the
@@ -4188,10 +4199,6 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         // Inside a text box of the header or footer: its own paragraphs'
         // styles are not the part's.
         let mut hf_box_depth = 0usize;
-        // The same depth in any master page's header or footer, the ones
-        // not shown on the first page included: a box's paragraphs are not
-        // lines of the part's own, so every master's text reads alike.
-        let mut hf_any_box_depth = 0usize;
         // In a table row of a header or footer: whether a paragraph of the
         // row has started its line yet. A row's cells read as one line, as
         // they sit side by side; a later cell's text follows a space.
@@ -4270,11 +4277,6 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
         };
         loop {
             let event = reader.read_event();
-            match &event {
-                Ok(Event::Start(e)) if (in_any_header || in_any_footer) && matches!(e.name().as_ref(), "draw:text-box" | "draw:custom-shape") => hf_any_box_depth += 1,
-                Ok(Event::End(e)) if hf_any_box_depth > 0 && matches!(e.name().as_ref(), "draw:text-box" | "draw:custom-shape") => hf_any_box_depth -= 1,
-                _ => {}
-            }
             match event {
                 Ok(Event::Empty(e)) if e.name().as_ref() == "style:page-layout-properties" => {
                     if let Some(page) = read_page_layout(&e) {
@@ -4321,33 +4323,28 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                 }
                 // A blank paragraph of a header or footer is a line of its
                 // own, as Writer gives it one.
-                Ok(Event::Empty(e)) if (in_any_header || in_any_footer) && hf_any_box_depth == 0 && matches!(e.name().as_ref(), "text:p" | "text:h") => {
+                Ok(Event::Empty(e)) if (in_header || in_footer) && hf_box_depth == 0 && matches!(e.name().as_ref(), "text:p" | "text:h") => {
                     if hf_row.is_none_or(|started| !started) {
                         hf_row = hf_row.map(|_| true);
-                        let master = cur_master.as_ref().and_then(|n| master_pages.get_mut(n));
-                        start_hf_line(master, &mut doc, in_any_header, in_header, in_footer);
+                        start_hf_line(&mut doc, in_header);
                         let line = hf_line(attr_val(&e, "text:style-name").as_deref(), &named);
                         if in_header {
                             doc.header_lines.push(line);
-                        } else if in_footer {
+                        } else {
                             doc.footer_lines.push(line);
                         }
                     }
                 }
                 // Spaces and tabs are elements, not text.
-                Ok(Event::Empty(e)) if (in_any_header || in_any_footer) && !in_field && matches!(e.name().as_ref(), "text:s" | "text:tab") => {
+                Ok(Event::Empty(e)) if (in_header || in_footer) && !in_field && matches!(e.name().as_ref(), "text:s" | "text:tab") => {
                     let gap = if e.name().as_ref() == "text:tab" {
                         "\t".to_string()
                     } else {
                         " ".repeat(attr_val(&e, "text:c").and_then(|v| v.parse::<usize>().ok()).unwrap_or(1))
                     };
-                    if let Some(m) = cur_master.as_ref().and_then(|n| master_pages.get_mut(n)) {
-                        let target = if in_any_header { &mut m.header } else { &mut m.footer };
-                        target.get_or_insert_with(String::new).push_str(&gap);
-                    }
-                    if let Some(b) = hf_box.as_mut().filter(|_| (in_header || in_footer) && hf_box_depth > 0) {
+                    if let Some(b) = hf_box.as_mut().filter(|_| hf_box_depth > 0) {
                         hf_box_text(b, &gap, &hf_spans, &named);
-                    } else if in_header || in_footer {
+                    } else {
                         let target = if in_header { &mut doc.header } else { &mut doc.footer };
                         target.get_or_insert_with(String::new).push_str(&gap);
                     }
@@ -4427,14 +4424,14 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         f.href = attr_val(&e, "xlink:href");
                     }
                     if let Some(m) = cur_master.as_ref().and_then(|n| master_pages.get_mut(n)) {
-                        m.header_pictures |= in_any_header;
-                        m.footer_pictures |= in_any_footer;
+                        m.header_pictures |= in_header;
+                        m.footer_pictures |= in_footer;
                     }
                 }
                 Ok(Event::End(e)) if e.name().as_ref() == "draw:frame" => {
                     // A picture whose bytes are in the package, kept in the
                     // media cache like a body picture's.
-                    if let Some((header, f)) = hf_frame.take() {
+                    if let Some((header, f)) = hf_frame.take().filter(|_| hf_aside.is_none()) {
                         let href = f.href.filter(|h| !h.contains("://"));
                         let path = href.as_deref().and_then(|h| {
                             let bytes = zip.part_to_bytes(h.trim_start_matches("./"), &mut budget).ok()?;
@@ -4459,7 +4456,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                     if attr_val(&e, "style:display").as_deref() == Some("false") {
                         hf_first_skip = true;
                     }
-                    (in_header, in_any_header, in_footer, in_any_footer) = (header, header, !header, !header);
+                    (in_header, in_footer) = (header, !header);
                 }
                 Ok(Event::End(e)) if matches!(e.name().as_ref(), "style:header-first" | "style:footer-first") => {
                     if let Some((header, running, master)) = hf_first.take() {
@@ -4469,7 +4466,7 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         *if header { &mut doc.first_header } else { &mut doc.first_footer } = Some(story);
                         put_hf(&mut doc, header, running);
                         cur_master = master;
-                        (in_header, in_any_header, in_footer, in_any_footer) = (false, false, false, false);
+                        (in_header, in_footer) = (false, false);
                     }
                 }
                 Ok(Event::Empty(e)) if in_master && matches!(e.name().as_ref(), "style:header-first" | "style:footer-first") => {
@@ -4478,33 +4475,36 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                 Ok(Event::Start(e)) => match e.name().as_ref() {
                     "style:page-layout" => layout_name = attr_val(&e, "style:name").unwrap_or_default(),
                     "style:header" => {
-                        in_header = in_master;
-                        in_any_header = true;
+                        in_header = cur_master.is_some();
+                        if in_header && !in_master {
+                            hf_aside = Some(take_hf(&mut doc, true));
+                        }
                         if let Some(m) = cur_master.as_ref().and_then(|n| master_pages.get_mut(n)).filter(|_| attr_val(&e, "style:display").as_deref() != Some("false")) {
                             m.has_header = true;
                         }
                     }
                     "style:footer" => {
-                        in_footer = in_master;
-                        in_any_footer = true;
+                        in_footer = cur_master.is_some();
+                        if in_footer && !in_master {
+                            hf_aside = Some(take_hf(&mut doc, false));
+                        }
                         if let Some(m) = cur_master.as_ref().and_then(|n| master_pages.get_mut(n)).filter(|_| attr_val(&e, "style:display").as_deref() != Some("false")) {
                             m.has_footer = true;
                         }
                     }
-                    "text:p" | "text:h" if in_any_header || in_any_footer => {
-                        if (in_header || in_footer) && hf_box_depth == 0 {
+                    "text:p" | "text:h" if in_header || in_footer => {
+                        if hf_box_depth == 0 {
                             hf_para_style = attr_val(&e, "text:style-name");
                         }
-                        if let Some(b) = hf_box.as_mut().filter(|_| (in_header || in_footer) && hf_box_depth > 0) {
+                        if let Some(b) = hf_box.as_mut().filter(|_| hf_box_depth > 0) {
                             b.lines.push((String::new(), hf_line(attr_val(&e, "text:style-name").as_deref(), &named), false));
                         }
-                        if hf_any_box_depth == 0 {
+                        if hf_box_depth == 0 {
                             let new_line = hf_row.is_none_or(|started| !started);
                             hf_row = hf_row.map(|_| true);
                             hf_cell_gap = !new_line;
                             if new_line {
-                                let master = cur_master.as_ref().and_then(|n| master_pages.get_mut(n));
-                                start_hf_line(master, &mut doc, in_any_header, in_header, in_footer);
+                                start_hf_line(&mut doc, in_header);
                                 hf_styled = false;
                             }
                             // A line is its first text's paragraph's: a
@@ -4515,19 +4515,17 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                                 if hf_row.is_some() && !hf_row_joined {
                                     line.cell = hf_cell;
                                 }
-                                let lines = if in_header { Some(&mut doc.header_lines) } else if in_footer { Some(&mut doc.footer_lines) } else { None };
-                                if let Some(lines) = lines {
-                                    if new_line {
-                                        lines.push(line);
-                                    } else if let Some(last) = lines.last_mut() {
-                                        *last = line;
-                                    }
+                                let lines = if in_header { &mut doc.header_lines } else { &mut doc.footer_lines };
+                                if new_line {
+                                    lines.push(line);
+                                } else if let Some(last) = lines.last_mut() {
+                                    *last = line;
                                 }
                             }
                         }
                     }
                     "text:span" if in_header || in_footer => hf_spans.push(attr_val(&e, "text:style-name")),
-                    "table:table-row" if in_any_header || in_any_footer => {
+                    "table:table-row" if in_header || in_footer => {
                         hf_row = Some(false);
                         hf_col = 0;
                         hf_row_joined = false;
@@ -4549,20 +4547,16 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         }
                     }
                     "svg:title" | "svg:desc" => in_alt = true,
-                    "text:page-number" | "text:page-count" if in_any_header || in_any_footer => {
+                    "text:page-number" | "text:page-count" if in_header || in_footer => {
                         let placeholder = if e.name().as_ref() == "text:page-number" { "{page}" } else { "{total}" };
-                        if let Some(m) = cur_master.as_ref().and_then(|n| master_pages.get_mut(n)) {
-                            let target = if in_any_header { &mut m.header } else { &mut m.footer };
-                            target.get_or_insert_with(String::new).push_str(placeholder);
-                        }
-                        if (in_header || in_footer) && hf_box_depth == 0 && !hf_styled {
+                        if hf_box_depth == 0 && !hf_styled {
                             hf_styled = true;
                             let lines = if in_header { &mut doc.header_lines } else { &mut doc.footer_lines };
                             if let (Some(line), Some(span)) = (lines.last_mut(), hf_spans.iter().rev().flatten().next()) {
                                 hf_span_look(&mut line.look, span, &named);
                             }
                         }
-                        if in_header || in_footer {
+                        {
                             let align = hf_para_style.as_deref().map_or(Alignment::Left, para_alignment);
                             let (target, alignment) = if in_header { (&mut doc.header, &mut doc.header_alignment) } else { (&mut doc.footer, &mut doc.footer_alignment) };
                             if blank(target) {
@@ -4591,13 +4585,27 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                         }
                     }
                     "table:table-row" => hf_row = None,
-                    "style:header" => {
-                        in_header = false;
-                        in_any_header = false;
-                    }
-                    "style:footer" => {
-                        in_footer = false;
-                        in_any_footer = false;
+                    "style:header" | "style:footer" if in_header || in_footer => {
+                        let header = in_header;
+                        // The master's own part: the one just read, the
+                        // first page's master's staying the document's.
+                        let (text, lines) = match hf_aside.take() {
+                            Some(first) => {
+                                let (text, _, _, lines) = take_hf(&mut doc, header);
+                                put_hf(&mut doc, header, first);
+                                (text, lines)
+                            }
+                            None if header => (doc.header.clone(), doc.header_lines.clone()),
+                            None => (doc.footer.clone(), doc.footer_lines.clone()),
+                        };
+                        if let Some(m) = cur_master.as_ref().and_then(|n| master_pages.get_mut(n)) {
+                            if header {
+                                (m.header, m.header_lines) = (text, lines);
+                            } else {
+                                (m.footer, m.footer_lines) = (text, lines);
+                            }
+                        }
+                        (in_header, in_footer) = (false, false);
                     }
                     "svg:title" | "svg:desc" => in_alt = false,
                     "text:page-number" | "text:page-count" => in_field = false,
@@ -4629,14 +4637,6 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                             }
                         }
                     }
-                    if let Some(m) = cur_master.as_ref().and_then(|n| master_pages.get_mut(n)).filter(|_| !txt.trim().is_empty()) {
-                        if in_any_header {
-                            append_hf(&mut m.header, &txt, gap);
-                        }
-                        if in_any_footer {
-                            append_hf(&mut m.footer, &txt, gap);
-                        }
-                    }
                     if let Some(b) = hf_box.as_mut().filter(|_| (in_header || in_footer) && hf_box_depth > 0) {
                         hf_box_text(b, &txt, &hf_spans, &named);
                         continue;
@@ -4665,14 +4665,6 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                 Ok(Event::GeneralRef(_)) if in_field || in_alt => {}
                 Ok(Event::GeneralRef(r)) => {
                     let txt = resolve_general_ref(&r);
-                    if let Some(m) = cur_master.as_ref().and_then(|n| master_pages.get_mut(n)) {
-                        if in_any_header {
-                            m.header.get_or_insert_with(String::new).push_str(&txt);
-                        }
-                        if in_any_footer {
-                            m.footer.get_or_insert_with(String::new).push_str(&txt);
-                        }
-                    }
                     if let Some(b) = hf_box.as_mut().filter(|_| (in_header || in_footer) && hf_box_depth > 0) {
                         hf_box_text(b, &txt, &hf_spans, &named);
                     } else if in_header {
@@ -4709,9 +4701,12 @@ fn read_parts(path: &str) -> Result<(Document, Vec<String>), String> {
                 }
             }
         }
-        for t in master_pages.values_mut().flat_map(|m| [&mut m.header, &mut m.footer]) {
-            if blank(t) {
-                *t = None;
+        for m in master_pages.values_mut() {
+            for (t, lines) in [(&mut m.header, &mut m.header_lines), (&mut m.footer, &mut m.footer_lines)] {
+                if blank(t) {
+                    *t = None;
+                    lines.clear();
+                }
             }
         }
         // A master page's header and footer areas sit between its page
@@ -7130,6 +7125,8 @@ mod tests {
             geometry,
             header: header.map(str::to_string),
             footer: footer.map(str::to_string),
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
         };
         d.sections = vec![
             section(0, 0, 2, portrait, None, None),
@@ -7158,6 +7155,90 @@ mod tests {
         assert!(rt.page.expect("the first section's page").approx_eq(&portrait));
         assert_eq!(rt.paragraphs[4].style.table_cell.map(|c| c.col), Some(0));
         assert_eq!(rt.paragraphs.iter().map(|p| p.text()).collect::<Vec<_>>(), d.paragraphs.iter().map(|p| p.text()).collect::<Vec<_>>());
+    }
+
+    /// A later section's own header and footer keep their lines through a
+    /// save (#3363): the float, box, alignment and look of a centred
+    /// label, and they are not the document's.
+    #[test]
+    fn a_sections_own_floating_label_round_trips() {
+        use crate::model::{HfBoxHeight, HfFloat, HfLine};
+        let mut d = Document::from_plain_text("one\ntwo\nthree");
+        d.footer = Some("Main".into());
+        let label = |float, height| HfLine {
+            alignment: Alignment::Center,
+            look: RunStyle { font_size_hp: Some(56), bold: true, ..Default::default() },
+            float: Some(float),
+            float_width_pt: Some(200.0),
+            float_text_alignment: Alignment::Center,
+            float_height: height,
+            ..Default::default()
+        };
+        let section = |id, start, end, header: Option<&str>, footer: Option<&str>, header_lines, footer_lines| DocSection {
+            id,
+            range: ParagraphRange::new(start, end),
+            geometry: PageGeometry::default(),
+            header: header.map(str::to_string),
+            footer: footer.map(str::to_string),
+            header_lines,
+            footer_lines,
+        };
+        let kept = Some(HfBoxHeight { height_pt: 90.0, pad_top_pt: 0.0 });
+        d.sections = vec![
+            section(0, 0, 1, None, None, vec![], vec![]),
+            section(1, 1, 2, Some("SECRET\n"), Some("OFFICIAL\n"), vec![label(HfFloat::Top(15.0), None), HfLine::default()], vec![label(HfFloat::Bottom(24.0), kept), HfLine::default()]),
+            section(2, 2, 3, None, None, vec![], vec![]),
+        ];
+        d.next_section_id = 3;
+        d.page = Some(PageGeometry::default());
+        let rt = round_trip(&d);
+        assert_eq!(rt.sections.len(), 3, "{:?}", rt.sections);
+        let got = &rt.sections[1];
+        assert_eq!((got.header.as_deref(), got.footer.as_deref()), (Some("SECRET\n"), Some("OFFICIAL\n")));
+        for (got, want) in [(&got.header_lines, &d.sections[1].header_lines), (&got.footer_lines, &d.sections[1].footer_lines)] {
+            assert_eq!(got.len(), 2, "{got:?}");
+            let (g, w) = (&got[0], &want[0]);
+            assert_eq!((g.alignment, g.float, g.float_width_pt, g.float_text_alignment, g.float_height), (w.alignment, w.float, w.float_width_pt, w.float_text_alignment, w.float_height));
+            assert_eq!((g.look.font_size_hp, g.look.bold), (Some(56), true));
+        }
+        assert_eq!((rt.sections[2].footer.as_deref(), rt.sections[2].footer_lines.len()), (None, 0), "continued");
+        assert!(rt.footer_lines.iter().all(|l| l.float.is_none()), "{:?}", rt.footer_lines);
+    }
+
+    /// Two master pages whose footers hold a differently aligned label in
+    /// a text frame (#3363): the second section's keeps its own place.
+    #[test]
+    fn a_later_masters_text_box_footer_keeps_its_alignment() {
+        let style = |name: &str, across: &str| {
+            format!("<style:style style:family=\"graphic\" style:name=\"{name}\"><style:graphic-properties style:horizontal-rel=\"page\" style:vertical-rel=\"page\" style:horizontal-pos=\"{across}\" style:vertical-pos=\"bottom\"/></style:style>")
+        };
+        let master = |name: &str, graphic: &str| {
+            format!(
+                "<style:master-page style:name=\"{name}\" style:page-layout-name=\"PL0\"><style:footer><text:p><draw:frame draw:style-name=\"{graphic}\" text:anchor-type=\"paragraph\" svg:width=\"2in\" svg:height=\"0.5in\">\
+                 <draw:text-box><text:p>OFFICIAL</text:p></draw:text-box></draw:frame></text:p></style:footer></style:master-page>"
+            )
+        };
+        let styles = format!(
+            "<office:document-styles><office:automatic-styles>{}{}\
+             <style:page-layout style:name=\"PL0\"><style:page-layout-properties fo:page-width=\"8.27in\" fo:page-height=\"11.69in\"/></style:page-layout>\
+             </office:automatic-styles><office:master-styles>{}{}</office:master-styles></office:document-styles>",
+            style("L", "left"),
+            style("C", "center"),
+            master("MP0", "L"),
+            master("MP1", "C")
+        );
+        let content = "<office:document-content><office:automatic-styles>\
+             <style:style style:name=\"P1\" style:family=\"paragraph\" style:master-page-name=\"MP0\"/>\
+             <style:style style:name=\"P2\" style:family=\"paragraph\" style:master-page-name=\"MP1\"/>\
+             </office:automatic-styles><office:body><office:text>\
+             <text:p text:style-name=\"P1\">one</text:p><text:p text:style-name=\"P2\">two</text:p>\
+             </office:text></office:body></office:document-content>";
+        let d = read_package(content, &styles);
+        assert_eq!(d.sections.len(), 2, "{:?}", d.sections);
+        let across = |lines: &[crate::model::HfLine]| lines.iter().find(|l| l.float.is_some()).map(|l| l.alignment);
+        assert_eq!(across(&d.footer_lines), Some(Alignment::Left));
+        assert_eq!(across(&d.sections[1].footer_lines), Some(Alignment::Center), "{:?}", d.sections[1]);
+        assert_eq!(d.sections[1].footer.as_deref(), Some("OFFICIAL\n"));
     }
 
     /// A body paragraph whose style names another master page starts a
