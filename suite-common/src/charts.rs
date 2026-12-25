@@ -141,6 +141,10 @@ pub struct Options<'a> {
     /// A pie's legend sits below it, its entries in rows, and the pie
     /// takes the full width.
     pub legend_below: bool,
+    /// The room a pie with nothing beside it (no legend, title or labels)
+    /// leaves on each side of its frame's shorter side, in the drawing's
+    /// units, as LibreOffice places one; `None` keeps the usual margin.
+    pub pie_inset: Option<f64>,
     /// The plot's rectangle as fractions of the chart, x, y, width and
     /// height, where the file places it by hand: a pie fills the square
     /// centred in it.
@@ -905,7 +909,10 @@ fn draw_pie(cr: &Context, categories: &[String], series: &Series, w: f64, h: f64
         // The square centred in the plot's own rectangle, as Calc and
         // PowerPoint fit a pie in one placed by hand.
         Some((x, y, pw, ph)) => ((pw.min(ph) / 2.0).max(1.0), x + pw / 2.0, y + ph / 2.0),
-        None => (((plot_w.min(h) - 27.0) / 2.0).max(1.0), plot_w / 2.0 + 5.0, h / 2.0),
+        None => match opts.pie_inset.filter(|_| opts.no_legend && !labelled(opts, 0) && opts.title.is_none_or(|t| t.trim().is_empty())) {
+            Some(inset) => ((w.min(h) / 2.0 - inset).max(1.0), w / 2.0, h / 2.0),
+            None => (((plot_w.min(h) - 27.0) / 2.0).max(1.0), plot_w / 2.0 + 5.0, h / 2.0),
+        },
     };
     let inner = r * opts.hole.clamp(0.0, 0.9);
     let mut angle = -std::f64::consts::FRAC_PI_2;
