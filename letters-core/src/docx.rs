@@ -4217,7 +4217,6 @@ fn read_heading_styles(doc: &rdocx::Document) -> Vec<RunStyle> {
         .collect()
 }
 
-/// The look of the document's footnote style, if it defines one with a size.
 /// `footnotes.xml` with each note's paragraph naming `FootnoteText`; the
 /// separators, which have no reference mark, stay as rdocx wrote them.
 fn name_note_style(xml: &str) -> String {
@@ -4226,6 +4225,7 @@ fn name_note_style(xml: &str) -> String {
     xml.replace(note, &styled)
 }
 
+/// The look of the document's footnote style, if it defines one with a size.
 fn read_note_style(doc: &rdocx::Document) -> Option<NoteStyle> {
     doc.style("FootnoteText")?;
     let size = doc.resolve_run_properties(Some("FootnoteText"), None).sz?.0;
