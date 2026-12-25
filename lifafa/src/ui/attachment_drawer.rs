@@ -499,6 +499,7 @@ impl SimpleComponent for AttachmentDrawer {
         let scroller = gtk::ScrolledWindow::default();
 
         activate_on_keys(&flow, &sender);
+        crate::desktop::chat_share::watch();
 
         let pill = grab_pill(&root, &sender);
 

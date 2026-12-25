@@ -6,6 +6,7 @@
 pub(crate) mod app_icon;
 pub(crate) mod background;
 pub(crate) mod brand;
+pub(crate) mod chat_share;
 pub(crate) mod console_log;
 pub(crate) mod crash_log;
 pub(crate) mod fractional_edges;

@@ -3391,6 +3391,12 @@ msgstr ""
 msgid "Save All Attachments"
 msgstr ""
 
+msgid "Share to Chat…"
+msgstr ""
+
+msgid "Could Not Share to Chat"
+msgstr ""
+
 msgid "Open"
 msgstr ""
 
