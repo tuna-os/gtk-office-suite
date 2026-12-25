@@ -68,8 +68,7 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     RING_ROOM=$(create_room "$GUI_TOKEN" "{\"name\":\"$RING_ROOM_NAME\"}")
     [ -n "$RING_ROOM" ] && [ "$RING_ROOM" != null ] || die "creating the ringing room"
     join_room "$BOT_TOKEN" "$RING_ROOM" || die "the bot joining the ringing room"
-    # Version 11: `share-file` wants a room ID that names a server, and those
-    # of version 12, the default of Synapse, don't.
+    # Version 11, pinned so the room does not depend on the homeserver's default.
     UPLOAD_ROOM=$(create_room "$GUI_TOKEN" "{\"name\":\"$UPLOAD_ROOM_NAME\",\"room_version\":\"11\"}")
     [ -n "$UPLOAD_ROOM" ] && [ "$UPLOAD_ROOM" != null ] || die "creating the upload room"
 

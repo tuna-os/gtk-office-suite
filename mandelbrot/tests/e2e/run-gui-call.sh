@@ -11,6 +11,8 @@
 #   - the app's device appears in the bot's membership list and in room
 #     state as a well-formed m.call.member event,
 #   - the bot subscribes to a media track published by the app's device,
+#   - moving the call to its small window and back, and closing that window,
+#     neither rejoins the call nor republishes its media,
 #   - pressing "Leave Call" removes the membership again,
 # plus: the app's log has no panic, CRITICAL or app-logged ERROR.
 #
@@ -29,7 +31,13 @@
 #        xdg-desktop-portal(-gtk), jq, curl.
 
 set -uo pipefail
-cd "$(dirname "$0")" || exit 2
+# Resolved before the cd: these paths may be relative to the caller's directory.
+SELF=$(realpath -e "$0") || exit 2
+if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
+    JOIN_CALL_BIN=$(realpath -e "${JOIN_CALL_BIN:?set JOIN_CALL_BIN to the prebuilt join_call example}") || exit 2
+    BUNDLE=$(realpath -e "${1:?usage: $0 bundle.flatpak}") || exit 2
+fi
+cd "$(dirname "$SELF")" || exit 2
 
 HARNESS_NAME=gui-call
 # shellcheck source=harness-lib.sh
@@ -40,9 +48,7 @@ DRIVE=$PWD/../gui/drive_app.py
 
 if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     # --- outside the private session: stack, users, room, install ----------
-    JOIN_CALL_BIN=$(realpath "${JOIN_CALL_BIN:?set JOIN_CALL_BIN to the prebuilt join_call example}")
     [ -x "$JOIN_CALL_BIN" ] || die "join_call binary not found at $JOIN_CALL_BIN"
-    BUNDLE=$(realpath "${1:?usage: $0 bundle.flatpak}")
     LOG_DIR=$PWD/logs/gui-call-$(date +%Y%m%d-%H%M%S)
     mkdir -p "$LOG_DIR"
 
@@ -76,7 +82,7 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     # The private session's script takes over the teardown.
     trap - EXIT
 fi
-in_dbus_session "$0" "$@"
+in_dbus_session "$SELF" "$@"
 
 # --- inside the private D-Bus session --------------------------------------
 BOT_PID=""
@@ -169,6 +175,29 @@ E2EE=$(grep "e2ee state of $GUI_MEMBER:" "$BOT_LOG" | tail -1 | sed 's/.*: //')
 result INFO bot-e2ee-state-of-app "${E2EE:-none} (the bot cannot receive Olm-encrypted keys; see the header)"
 MIC=$(grep -m1 "Failed to publish the microphone" "$APP_LOG" || true)
 [ -n "$MIC" ] && result INFO app-microphone "$MIC"
+
+# --- the call moves to its small window and back ----------------------------
+# A rejoin would send a new membership event; a new media connection would
+# publish the app's tracks again.
+call_identity() {
+    member_events "$BOT_TOKEN" "$ROOM" |
+        jq -r --arg dev "$GUI_DEV" '.[] | select(.content.device_id == $dev) | .event_id'
+    grep -c "subscribed to track .* of $GUI_MEMBER\$" "$BOT_LOG"
+}
+BEFORE=$(call_identity)
+if python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 small-window \
+    >"$LOG_DIR/drive-small-window.log" 2>&1; then
+    result PASS gui-small-window "moved to the small window and back; closing it kept the call"
+else
+    cat "$LOG_DIR/drive-small-window.log"
+    result FAIL gui-small-window "see drive-small-window.log and the a11y/ tree dumps"
+fi
+AFTER=$(call_identity)
+if [ "$BEFORE" = "$AFTER" ]; then
+    result PASS small-window-uninterrupted "same membership event, no track published again"
+else
+    result FAIL small-window-uninterrupted "before: ${BEFORE//$'\n'/ }; after: ${AFTER//$'\n'/ }"
+fi
 
 # --- the app leaves through the UI ------------------------------------------
 if python3 "$DRIVE" --dump-dir "$LOG_DIR/a11y" --timeout 30 leave-call \

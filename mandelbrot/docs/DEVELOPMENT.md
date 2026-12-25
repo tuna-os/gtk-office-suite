@@ -200,10 +200,10 @@ A dependency or runtime update (a Renovate PR or a manual bump) has to get past 
 Renovate (the repository root's `renovate.json`, rules scoped to `mandelbrot/**`) groups crates that
 must move together (matrix-sdk + ruma, gtk-rs and the GNOME bindings, the LiveKit crates) and waits
 3 days after a crate release. Because the e2e workflow is path-filtered it cannot be a required
-check, so updates it covers (`matrixrtc/**`, `tests/e2e/**`) are merged by Renovate itself only
-after every check, the e2e harness included, is green. The app's own matrix-sdk/ruma/LiveKit bumps
-and action bumps in `publish-flatpak.yml` never automerge: no check runs a call inside the app, and
-nothing on a PR runs the publish workflow.
+check, so updates it covers (`matrixrtc/**`, `tests/e2e/**`) never automerge: a person merges them
+once every check, the e2e harness included, is green. The app's own matrix-sdk/ruma/LiveKit bumps
+and action bumps in `publish-mandelbrot.yml` never automerge either: no check runs a call inside the
+app, and nothing on a PR runs the publish workflow.
 
 Locally:
 

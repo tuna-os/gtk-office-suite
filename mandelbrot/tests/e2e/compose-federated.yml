@@ -30,7 +30,7 @@ services:
       - ./synapse/homeserver-federated.yaml:/data/cfg/homeserver.yaml:Z
 
   synapse-1:
-    image: ghcr.io/element-hq/synapse:latest
+    image: ghcr.io/element-hq/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550
     hostname: homeserver-1
     environment:
       - SYNAPSE_CONFIG_PATH=/data/cfg/homeserver.yaml
@@ -68,14 +68,14 @@ services:
       - "synapse.othersite.m.localhost:127.0.0.1"
 
   livekit-1:
-    image: docker.io/livekit/livekit-server:v1.10.1
+    image: docker.io/livekit/livekit-server:v1.10.1@sha256:698a13999b4b2285866a32903724884b1e10c03259526391d9b3a72d9b73bbb4
     network_mode: host
     command: --dev --config /etc/livekit.yaml
     volumes:
       - ./livekit/livekit-othersite.yaml:/etc/livekit.yaml:Z
 
   auth-service-1:
-    image: ghcr.io/element-hq/lk-jwt-service:0.4.4
+    image: ghcr.io/element-hq/lk-jwt-service:0.4.4@sha256:9c715697c6f7c1f538f2ee41b7b59b04a8d06bf790a7cc8c8517ccac8d28813d
     network_mode: host
     extra_hosts:
       - "synapse.m.localhost:127.0.0.1"

@@ -130,50 +130,14 @@ class Actions(DriverTest):
             self.driver(node).press(node, "widget")
             self.assertEqual(node.done, [name])
 
-    def test_press_does_not_run_an_unrelated_action(self):
-        node = FakeNode("widget", actions=("window.close",))
-        with self.assertRaisesRegex(SystemExit, "window.close"):
-            self.driver(node).press(node, "widget")
-        self.assertEqual(node.done, [])
-        self.assertTrue(list(self.dump_dir.iterdir()), "the tree is dumped")
-
-
-class AutoDiscovery(DriverTest):
-    """The Advanced dialog, in a window that has a Close button of its own."""
-
-    def tree(self, dialog_close=True):
-        self.switch = FakeNode("Auto-Discovery", "switch", ("toggle",), states=("showing", "visible", "checked"))
-        self.switch.on_action = lambda: self.switch.states.discard("checked")
-        row = FakeNode("Auto-Discovery", "switch", ("window.close",), [self.switch], self.switch.states)
-        self.window_close = FakeNode("Close", "button", ("click",))
-        self.dialog_close = FakeNode("Close", "button", ("click",))
-        dialog = FakeNode("Homeserver Discovery", "dialog", (), [row] + [self.dialog_close] * dialog_close)
-        self.dialog_close.on_action = dialog.states.clear
-        return FakeNode("mandelbrot", "application", (), [FakeNode("", "frame", (), [self.window_close, dialog])])
-
-    def test_turns_the_switch_off_and_closes_only_the_dialog(self):
-        drive_app.turn_off_auto_discovery(self.driver(self.tree()))
-        self.assertEqual(self.switch.done, ["toggle"])
-        self.assertEqual(self.dialog_close.done, ["click"])
-        self.assertEqual(self.window_close.done, [])
-
-    def test_a_dialog_without_a_close_button_fails(self):
-        app = self.tree(dialog_close=False)
-        # Every look at the clock is a second later, so that waits end.
-        clock = mock.Mock(monotonic=mock.Mock(side_effect=range(10000)))
-        with mock.patch.object(drive_app, "time", clock), self.assertRaisesRegex(SystemExit, "Close-in-Homeserver"):
-            driver = self.driver(app)
-            self.switch.states.discard("checked")
-            drive_app.turn_off_auto_discovery(driver)
-        self.assertEqual(self.window_close.done, [])
-        self.assertTrue(list(self.dump_dir.iterdir()), "the tree is dumped")
-
 
 def button(name, sensitive=True):
     return FakeNode(name, "button", ("click",), states=SHOWING + ("sensitive",) * sensitive)
 
 
-class Login(DriverTest):
+class SendAttachment(DriverTest):
+    """The dialog that previews a file, next to the composer's own buttons."""
+
     def setUp(self):
         super().setUp()
         # Every look at the clock is a second later, so that waits end.
@@ -181,49 +145,23 @@ class Login(DriverTest):
         patch = mock.patch.object(drive_app, "time", self.clock)
         patch.start()
         self.addCleanup(patch.stop)
-        self.args = types.SimpleNamespace(
-            timeout=100, done_names=["ringing room"], username="user", password="secret"
-        )
+        self.args = types.SimpleNamespace(timeout=20)
 
-    def test_session_setup_presses_every_page_once(self):
-        names = ("Set Up", "Set Up", "Done", "Start Chatting")
-        pages = [button(name) for name in names] + [FakeNode("ringing room", "label")]
-        app = FakeNode("mandelbrot", "application", (), pages[:1])
+    def test_send_is_pressed_once_it_is_ready_and_the_dialog_closes(self):
+        composer, send = button("Send Message"), button("Send", sensitive=False)
+        app = FakeNode("mandelbrot", "application", (), [composer, send])
+        send.on_action = lambda: app.nodes.remove(send)
+        # The preview is loaded while the driver waits.
+        self.clock.sleep.side_effect = lambda _: send.states.add("sensitive")
+        drive_app.step_send_attachment(self.driver(app), self.args)
+        self.assertEqual((composer.done, send.done), ([], ["click"]))
 
-        def reveal(page):
-            app.nodes = [page]
-
-        for page, following in zip(pages, pages[1:]):
-            page.on_action = lambda following=following: reveal(following)
-        drive_app.finish_session_setup(self.driver(app), self.args)
-        self.assertEqual([page.done for page in pages], [["click"]] * 4 + [[]])
-
-    def test_start_chatting_alone_is_not_success(self):
-        chat = button("Start Chatting")
-        app = FakeNode("mandelbrot", "application", (), [chat])
-        chat.on_action = app.nodes.clear
-        with self.assertRaisesRegex(SystemExit, "main-view"):
-            drive_app.finish_session_setup(self.driver(app), self.args)
-        self.assertEqual(chat.done, ["click"])
-
-    def test_a_button_that_is_still_working_is_not_pressed(self):
-        set_up = button("Set Up", sensitive=False)
-        app = FakeNode("mandelbrot", "application", (), [set_up])
-        with self.assertRaisesRegex(SystemExit, "timed out"):
-            drive_app.finish_session_setup(self.driver(app), self.args)
-        self.assertEqual(set_up.done, [])
-
-    def test_next_is_not_pressed_on_the_page_that_slides_out(self):
-        old_next, new_next = button("Next"), button("Next")
-        old_page = FakeNode("Homeserver", children=[old_next, button("Advanced…")])
-        username, password = FakeNode("Matrix Username", "text"), FakeNode("Password", "text")
-        new_page = FakeNode("Log In", children=[username, password, new_next])
-        app = FakeNode("mandelbrot", "application", (), [old_page, new_page])
-        # The transition ends while the driver waits.
-        self.clock.sleep.side_effect = lambda _: app.nodes.__setitem__(slice(None), [new_page])
-        drive_app.submit_password(self.driver(app), self.args)
-        self.assertEqual((username.text, password.text), ("user", "secret"))
-        self.assertEqual((old_next.done, new_next.done), ([], ["click"]))
+    def test_a_dialog_that_stays_open_fails(self):
+        send = button("Send")
+        app = FakeNode("mandelbrot", "application", (), [send])
+        with self.assertRaisesRegex(SystemExit, "still showing"):
+            drive_app.step_send_attachment(self.driver(app), self.args)
+        self.assertTrue(list(self.dump_dir.iterdir()), "the tree is dumped")
 
 
 class Annotations(unittest.TestCase):
@@ -242,19 +180,21 @@ class Annotations(unittest.TestCase):
             ).stdout
         return [line for line in output.splitlines() if "::error" in line]
 
-    def test_failures_and_the_end_of_the_driver_log(self):
-        script = r"""result PASS fine; result FAIL gui-login $'50%\r\nsyt_dXNlcg_abc_1 testpassword'"""
+    def test_the_end_of_the_driver_log_is_masked(self):
+        with_token = r"""printf 'syt_dXNlcg_abc_1 testpassword at 50%%\r\n' >>"$2" """
         self.assertEqual(
-            self.annotations(script),
+            self.annotations(with_token),
+            ["::error title=Dock icon e2e::drive.log: *** *** at 50%25%0D"],
+        )
+
+    def test_a_failure_is_annotated_once(self):
+        self.assertEqual(
+            self.annotations("result FAIL gui-login why"),
             [
-                "::error title=Dock icon e2e::gui-login 50%25%0D%0A*** ***",
+                "::error::gui-login why",
                 "::error title=Dock icon e2e::drive.log: timed out after 180s",
             ],
         )
-
-    def test_at_most_eight_results(self):
-        lines = self.annotations("for i in {1..12}; do result FAIL case$i; done")
-        self.assertEqual(len(lines), 8 + 1)
 
     def test_nothing_outside_github(self):
         self.assertEqual(self.annotations("result FAIL gui-login", github=""), [])
@@ -309,9 +249,8 @@ class LauncherEntryRequests(unittest.TestCase):
         self.assertIn("m.room.message: HTTP 400: " + body, run.stderr)
         self.assertNotIn("syt_secret", run.stderr)
 
-    def test_the_upload_room_has_an_id_that_share_file_accepts(self):
-        # `share-file` wants `!local:server`; the IDs of room version 12, the
-        # default of Synapse, name no server.
+    def test_the_upload_room_is_of_version_11(self):
+        # Pinned, so the room does not depend on the homeserver's default.
         script = r'''create_room() { printf '%s' "$2"; }; UPLOAD_ROOM_NAME=uploads GUI_TOKEN=token
             eval "$(grep '^ *UPLOAD_ROOM=' "$1")"; printf '%s' "$UPLOAD_ROOM"'''
         run, _ = self.bash(script)

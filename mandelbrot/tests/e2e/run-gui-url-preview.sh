@@ -14,7 +14,12 @@
 # Host:  as for run-gui-handoff.sh.
 
 set -uo pipefail
-cd "$(dirname "$0")" || exit 2
+# Resolved before the cd: these paths may be relative to the caller's directory.
+SELF=$(realpath -e "$0") || exit 2
+if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
+    BUNDLE=$(realpath -e "${1:?usage: $0 bundle.flatpak}") || exit 2
+fi
+cd "$(dirname "$SELF")" || exit 2
 
 HARNESS_NAME=gui-url-preview
 # shellcheck source=harness-lib.sh
@@ -27,7 +32,6 @@ ROOM_NAME="link preview room"
 PAGE_URL=http://nginx/url-preview-page
 
 if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
-    BUNDLE=$(realpath "${1:?usage: $0 bundle.flatpak}")
     LOG_DIR=$PWD/logs/gui-url-preview-$(date +%Y%m%d-%H%M%S)
     mkdir -p "$LOG_DIR"
 
@@ -52,7 +56,7 @@ if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
     export LOG_DIR GUI_USER ROOM COMPOSE
     trap - EXIT
 fi
-in_dbus_session "$0" "$@"
+in_dbus_session "$SELF" "$@"
 
 # --- inside the private D-Bus session --------------------------------------
 cleanup() {

@@ -7,6 +7,8 @@ import glob
 import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -167,3 +169,33 @@ def test_submission_reads_the_tag_lock_instead_of_the_checkout(tmp_path, monkeyp
     assert (out / "letters-Cargo.lock").read_bytes() == lock
     provenance = json.loads((out / "letters-source.json").read_text())
     assert provenance["generator-sha256"] == hashlib.sha256(generator.read_bytes()).hexdigest()
+
+
+def _run_harness(cwd, stubs, *command):
+    # dbus-run-session is replaced by a stub that runs its command, so this
+    # needs no D-Bus. It says that it started, to tell a refusal from a failure.
+    stubs.mkdir(exist_ok=True)
+    stub = stubs / "dbus-run-session"
+    stub.write_text('#!/bin/sh\necho session started\nshift\nexec "$@"\n')
+    stub.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k != "MANDELBROT_TEST_IN_DBUS"}
+    return subprocess.run(command, cwd=cwd, env=env | {"PATH": f"{stubs}:{env['PATH']}"},
+                          capture_output=True, text=True)
+
+
+def test_mandelbrots_gui_harness_refuses_a_script_it_cannot_find(tmp_path):
+    harness = os.path.join(REPO, "mandelbrot", "tests", "gui", "headless-session.sh")
+    for missing in ("no-such-dir/script.sh", "no-such-script.sh", "."):
+        run = _run_harness(tmp_path, tmp_path / "stubs", "bash", "-c",
+                           '. "$1"; in_dbus_session "$2"', "bash", harness, missing)
+        assert run.returncode == 2, (missing, run)
+        assert "FATAL" in run.stdout and "session started" not in run.stdout
+
+
+def test_mandelbrots_call_prescreen_can_be_found_by_its_name():
+    """GTK gives no name to a generic widget, which a Gtk.Box is by default."""
+    blueprint = (Path(REPO) / "mandelbrot/src/session_view/call/prescreen.blp").read_text()
+    # The box holding the prescreen's widgets: from its opening to its first child.
+    box = re.search(r"child: Gtk\.Box \{(.*?)Adw\.Bin camera_preview", blueprint, re.S).group(1)
+    assert 'label: _("Join Call")' in box
+    assert "accessible-role: group;" in box

@@ -1,0 +1,1 @@
+- Mandelbrot: a screen reader now reads the name of the "Join Call" area that opens before you join a call.

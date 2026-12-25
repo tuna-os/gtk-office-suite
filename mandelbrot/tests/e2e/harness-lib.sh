@@ -25,6 +25,10 @@ log() { printf '[%s] %s\n' "$HARNESS_NAME" "$*"; }
 result() { # PASS|FAIL|INFO <name> [details]
     RESULTS+=("$1 $2 ${3:-}")
     log "RESULT $1 $2 ${3:-}"
+    # An annotation, so a red CI run names its failure without the log.
+    if [ "$1" = FAIL ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+        printf '::error::%s %s\n' "$2" "${3:-}"
+    fi
 }
 die() {
     log "FATAL: $*"
@@ -52,18 +56,12 @@ annotate_error() { # title message
     printf '::error title=%s::%s\n' "$1" "$message"
 }
 
-# On GitHub, annotate the run with its first 8 FAIL results and with the last
-# line of each given log: annotations are shown whole where a log is cut.
+# On GitHub, annotate the run with the last line of each given log: annotations
+# are shown whole where a log is cut. result() has annotated the FAILs.
 annotate_failures() { # title [log_file…]
     [ "${GITHUB_ACTIONS:-}" = true ] || return 0
-    local title=$1 count=0 r file
+    local title=$1 file
     shift
-    for r in "${RESULTS[@]}"; do
-        [[ $r == FAIL* ]] || continue
-        [ "$count" -lt 8 ] || break
-        count=$((count + 1))
-        annotate_error "$title" "${r#FAIL }"
-    done
     for file in "$@"; do
         annotate_error "$title" "$(basename "$file"): $(grep '[^[:space:]]' "$file" | tail -n 1)"
     done

@@ -59,6 +59,12 @@ pub(super) enum MediaEvent {
         /// The `LiveKit` identity of the participant.
         identity: String,
     },
+    /// The participants who speak changed.
+    SpeakersChanged {
+        /// The `LiveKit` identities of the participants who speak, loudest
+        /// first.
+        identities: Vec<String>,
+    },
     /// The media connection failed or ended.
     Ended {
         /// A human-readable reason, if the connection failed.
@@ -527,11 +533,24 @@ async fn handle_room_event(
                 })
                 .await;
         }
+        // The event only lists the speakers that changed, so read who speaks
+        // from the room. Someone who leaves is not always reported as stopped.
+        livekit::RoomEvent::ActiveSpeakersChanged { .. }
+        | livekit::RoomEvent::ParticipantDisconnected(_) => {
+            let identities = connection.speakers();
+            let _ = tx.send(MediaEvent::SpeakersChanged { identities }).await;
+        }
         // LiveKit also publishes our tracks again by itself, after it restarted
         // its connection, with frame cryptors at key index 0.
         livekit::RoomEvent::LocalTrackPublished { .. } => connection.apply_sender_key_index(),
         livekit::RoomEvent::Disconnected { reason } => {
             debug!("Disconnected from LiveKit: {reason:?}");
+            // Nobody is heard until the connection is back.
+            let _ = tx
+                .send(MediaEvent::SpeakersChanged {
+                    identities: Vec::new(),
+                })
+                .await;
             return ControlFlow::Break(());
         }
         _ => {}

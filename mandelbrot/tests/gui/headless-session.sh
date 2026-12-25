@@ -19,7 +19,8 @@
 APP_ID=${APP_ID:-org.tunaos.mandelbrot}
 # The runtime the bundle needs. Read from the manifest the bundle was built
 # from, so a runtime bump in the manifest is picked up without editing this.
-MANIFEST=${MANIFEST:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)/org.tunaos.mandelbrot.json}
+# Mandelbrot's own directory, not the repository's top level: this is a monorepo.
+MANIFEST=${MANIFEST:-$(realpath "$(dirname "${BASH_SOURCE[0]}")/../..")/org.tunaos.mandelbrot.json}
 FLATHUB_REPO=${FLATHUB_REPO:-https://dl.flathub.org/repo/flathub.flatpakrepo}
 
 gui_log() { printf '[%s] %s\n' "${HARNESS_NAME:-gui}" "$*"; }
@@ -79,12 +80,14 @@ stop_compositor() {
 }
 
 # Re-execute the calling script inside a private D-Bus session bus, once.
-# The path is made absolute because the scripts cd before calling this.
-in_dbus_session() { # "$0" "$@"
+# A script that has changed directory since it started must pass the path it
+# resolved before that: a relative $0 no longer names it.
+in_dbus_session() { # script_path "$@"
     if [ -z "${MANDELBROT_TEST_IN_DBUS:-}" ]; then
         export MANDELBROT_TEST_IN_DBUS=1
         local script
-        script=$(realpath "$1")
+        script=$(realpath -e "$1") && [ -f "$script" ] ||
+            gui_die "in_dbus_session: no script at '$1' (from $PWD)"
         shift
         exec dbus-run-session -- bash "$script" "$@"
     fi
