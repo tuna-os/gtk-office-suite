@@ -17,7 +17,7 @@
 // TBL-001 inventory. Each row names its disposition in the shared
 // vocabulary, what proves it, and where the detector below looks. Plain
 // words map as: kept means the reader and writer round-trip it (no
-// warning, asserted per field by `tests/xlsx_loss_budget.rs`); WarnOnLoss
+// warning, asserted per field by `tests/it/xlsx_loss_budget.rs`); WarnOnLoss
 // names the affected sheet or package part before a destructive save;
 // HardError blocks the save, and confirming cannot override it.
 //

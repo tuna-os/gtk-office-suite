@@ -211,7 +211,7 @@ classified here: `upright` is Tier 1 (the italic counterpart of `regular`),
 - Every shared type reads with `#[serde(default)]`, and Letters' styles now
   do too, so each side reads the other's JSON: Letters' extra fields are
   ignored by the shared types, and a shared payload reads in Letters with
-  the Tier 2 fields at their defaults (`letters-core/tests/neutral_document.rs`).
+  the Tier 2 fields at their defaults (`letters-core/tests/it/neutral_document.rs`).
 
 **Slice 3 (#1661), done.** The clipboard fragment and its DTOs live in
 `suite_common_core::document`: `MIME`, `GridCell`, the `ToNeutral` trait and

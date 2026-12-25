@@ -161,23 +161,35 @@ class PipelineUse(unittest.TestCase):
         self.assertEqual(at, sorted(at))
 
 
-class DecksTestTargets(unittest.TestCase):
-    """Each file in `decks-core/tests/` is a binary of its own, relinked by
+class CoreTestTargets(unittest.TestCase):
+    """Each file in a crate's `tests/` is a binary of its own, relinked by
     every change to the crate, so ordinary tests are modules of one (#3295)."""
 
-    TESTS = REPO_ROOT / "decks-core" / "tests"
     # Selected by name elsewhere, or needing their own process.
-    OWN_BINARY = {"lo_parity", "malformed_inputs", "peak_memory",
-                  "performance_budgets", "soffice_oracle", "stateful"}
+    BUDGETS_AND_CAMPAIGNS = {"malformed_inputs", "peak_memory", "performance_budgets",
+                             "soffice_oracle", "stateful"}
+    OWN_BINARY = {
+        "decks-core": BUDGETS_AND_CAMPAIGNS | {"lo_parity"},
+        # `openformula` and `markdown_corpus`: conformance/scorecard.py runs them.
+        "tables-core": BUDGETS_AND_CAMPAIGNS | {"openformula"},
+        # `two_instances`: collab-apps.yml. `corpus_debug`: run by hand by name.
+        "letters-core": BUDGETS_AND_CAMPAIGNS
+        | {"lo_parity", "markdown_corpus", "two_instances", "corpus_debug"},
+    }
 
     def test_only_the_named_tests_have_a_binary_of_their_own(self):
-        self.assertEqual({p.stem for p in self.TESTS.glob("*.rs")}, self.OWN_BINARY)
+        for crate, own in self.OWN_BINARY.items():
+            with self.subTest(crate):
+                self.assertEqual({p.stem for p in (REPO_ROOT / crate / "tests").glob("*.rs")}, own)
 
     def test_every_file_of_the_merged_binary_is_compiled_into_it(self):
-        main = (self.TESTS / "it" / "main.rs").read_text()
-        declared = set(re.findall(r"^mod (\w+);", main, re.M))
-        files = {p.stem for p in (self.TESTS / "it").glob("*.rs")} - {"main"}
-        self.assertEqual(declared, files)
+        for crate in self.OWN_BINARY:
+            with self.subTest(crate):
+                it = REPO_ROOT / crate / "tests" / "it"
+                # A `#[path]` module is a file from outside `it/`.
+                main = re.sub(r"^#\[path = .*\nmod \w+;", "", (it / "main.rs").read_text(), flags=re.M)
+                declared = set(re.findall(r"^mod (\w+);", main, re.M))
+                self.assertEqual(declared, {p.stem for p in it.glob("*.rs")} - {"main"})
 
 
 if __name__ == "__main__":

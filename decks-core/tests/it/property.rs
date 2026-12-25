@@ -1,5 +1,5 @@
 // property.rs — generative round-trip testing (#106), mirrors
-// tables-core/tests/property.rs and letters-core/tests/property.rs.
+// tables-core/tests/it/property.rs and letters-core/tests/it/property.rs.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // proptest generates decks with a few slides, each holding a few plain
