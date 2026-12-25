@@ -12,7 +12,9 @@ the other is not known. In a sweep of 17 synthetic one-column tables, all
 stop short, so neither the table's height nor its row count explains the
 split (see The sweep's results). A copy of one filled table fills with its
 slide's title and two text boxes, and stops short without them (see The real
-copy's results).
+copy's results). Both findings hold for CI's images only: a local
+LibreOffice 26.2.7.3 fills all 17 sweep tables, and the copy without its other
+shapes (see A second LibreOffice).
 
 ## Method
 
@@ -24,7 +26,7 @@ copy's results).
   from `tools/render-lab/real_corpus/manifest.json`.
 - Row boundaries: the centre of each rule, or of the gap between two fills.
   Expect about 0.5 pt of error on a row.
-- No local LibreOffice was used for any number here.
+- Every number is from CI's images, except under A second LibreOffice.
 
 The candidates, for a row whose tallest cell has `lines` lines:
 
@@ -204,8 +206,9 @@ C's sum.
 | 540 pt | 10 | 2 | 384.8 | 408.0 | 386.6 | stops short |
 | 540 pt | 11 | 2 | 423.3 | 448.8 | 425.6 | stops short |
 
-All 17 tables stop short, by 13.5 to 25.1 pt. None fills its frame. The drawn
-sums are 1.5 to 2.7 pt over A, about 0.1 pt a row, within the method's error.
+In this run all 17 tables stop short, by 13.5 to 25.1 pt. None fills its frame.
+The drawn sums are 1.5 to 2.7 pt over A, about 0.1 pt a row, within the
+method's error.
 
 By the rules above this is **no cut-off**: in these synthetic one-column
 tables, from 285.6 to 576 pt at C, on both slide heights, with 7 to 24 rows
@@ -214,9 +217,9 @@ something else in those decks. The sweep does not say what. It also cannot
 rule out that the real decks were drawn by a different LibreOffice from this
 run, since neither artifact names a version.
 
-## Next step
+## The real copy
 
-Read the `table-height-real-copy` fixture, a deck that copies Monthly slide 16,
+The `table-height-real-copy` fixture is a deck that copies Monthly slide 16,
 which **fills** its frame and also tells B from C. Slide 1 is the copy; each
 later slide changes one thing from slide 1:
 
@@ -247,26 +250,27 @@ does not show, since its fills are gone.
 
 Measured in `lo-1.png` to `lo-5.png` of the fixture, from the
 `render-lab-decks` artifact of CI run 51793412417. The images are 1281 × 720 px
-for 960 × 540 pt slides, so 0.749 pt a pixel. Each boundary is the centre of a
-rule. On slide 3 the bottom rule is white on white, so it was taken as the
-pixel below the last fill, where slide 1 has it. Slide 4 does draw rules: black
-between rows and light grey at the top and bottom. All edges could be read.
+for 960 × 540 pt slides, so 0.75 pt a pixel (1281 px is the PDF page's 960.009
+pt, rounded up). Each boundary is the centre of a rule. On slide 3 the bottom
+rule is white on white, so it was taken as the pixel below the last fill, where
+slide 1 has it. Slide 4 does draw rules: black between rows and light grey at
+the top and bottom. All edges could be read.
 
 | Slide | Change | Boundaries (px from the top) | Header | Drawn sum | A sum | Frame (C) | Frame |
 |---|---|---|---|---|---|---|---|
-| 1 | None | 144, 230, 275, 320, 364, 409, 454 | 64.4 | 232.3 | 228.1 | 232.4 | fills |
-| 2 | Table alone | 144, 225, 269, 314, 359, 403, 448 | 60.7 | 227.8 | 228.1 | 232.4 | stops short |
-| 3 | One column | 144, 230, 275, 320, 364, 409, 454 | 64.4 | 232.3 | 228.1 | 232.4 | fills |
-| 4 | Plain style | 144, 230, 275, 320, 364, 409, 454 | 64.4 | 232.3 | 228.1 | 232.4 | fills |
-| 5 | Rows grow | 144, 230, 269, 307, 346, 384, 422.5 | 64.4 | 208.7 | 197.1 | 208.8 | fills |
+| 1 | None | 144, 230, 275, 320, 364, 409, 454 | 64.5 | 232.5 | 228.1 | 232.4 | fills |
+| 2 | Table alone | 144, 225, 269, 314, 359, 403, 448 | 60.75 | 228.0 | 228.1 | 232.4 | stops short |
+| 3 | One column | 144, 230, 275, 320, 364, 409, 454 | 64.5 | 232.5 | 228.1 | 232.4 | fills |
+| 4 | Plain style | 144, 230, 275, 320, 364, 409, 454 | 64.5 | 232.5 | 228.1 | 232.4 | fills |
+| 5 | Rows grow | 144, 230, 269, 307, 346, 384, 422.5 | 64.5 | 208.9 | 197.1 | 208.8 | fills |
 
 What follows:
 
 - The copy reproduces the source table: its header and drawn sum are within
   0.3 pt of Monthly 16 above.
-- **Removing the other shapes is the one change that stops the fill.** The
-  lead is the title and the two text boxes. The run does not say which of the
-  three matters, or why.
+- **In this run, removing the other shapes is the one change that stops the
+  fill.** The lead is the title and the two text boxes. The run does not say
+  which of the three matters, or why.
 - The column count, the table style with its cell borders and fills, and
   whether every row has to grow do not stop the fill here.
 - The sweep's slides hold tables and no other shapes, as slide 2 holds no
@@ -276,10 +280,27 @@ What follows:
 
 No file in the artifact was found to name the LibreOffice version.
 
+## A second LibreOffice
+
+The sweep's three fixtures and the real copy were also rendered with a local
+LibreOffice 26.2.7.3, at 96 DPI:
+
+| Fixture | CI's images | 26.2.7.3 |
+|---|---|---|
+| The three sweeps, 17 tables | all stop short | all fill, within 1.5 pt of C |
+| Real copy, slides 1, 3, 4 and 5 | fill | fill |
+| Real copy, slide 2 (table alone) | stops short, bottom edge at 448 px | fills, bottom edge at 454 px |
+
+So the two set-ups lay these tables out differently, and on 26.2.7.3 the other
+shapes are not needed for a fill. A difference in version is the likely cause,
+but that is not confirmed: the CI runs' version has not been read. Each run's
+job log names it (`lo_render.py` prints it).
+
 ## Next step
 
 Add a fixture that keeps the table of slide 1 and one other shape a slide: the
 title alone, the "Risk Severity Matrix" text box alone, and the footer text box
-alone. A slide that fills names a shape that is enough by itself. The title is
-a text box that also claims to be the title placeholder, so if only it fills,
+alone. Render it in CI and record the LibreOffice version from the job log. A
+slide that fills there names a shape that is enough by itself. The title is a
+text box that also claims to be the title placeholder, so if only it fills,
 placeholder handling on import is the place to look next.
