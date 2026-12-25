@@ -18,7 +18,7 @@
     "This ledger starts with the capabilities whose evidence was produced at",
     "the current revision. It is deliberately not backfilled from PARITY.md:",
     "an entry here asserts that someone watched these tests pass on a named",
-    "Test ids are the ones the tooling prints: nextest's binary id plus the test path (letters-core::structured::tests::x for a crate's lib tests, letters-core::docx::x for its tests/docx.rs target, letters::bin/letters::bridge::tests::x for a binary's), and the repo-relative pytest node id for a journey.",
+    "Test ids are the ones the tooling prints: nextest's binary id plus the test path (letters-core::structured::tests::x for a crate's lib tests, letters-core::lo_parity::x for its tests/lo_parity.rs target, letters-core::it::docx::x for a module of its tests/it/ target, letters::bin/letters::bridge::tests::x for a binary's), and the repo-relative pytest node id for a journey.",
     "revision, which is exactly the claim the old checkboxes could not make."
   ],
   "features": [
@@ -133,7 +133,7 @@
           "tests/gui/test_smoke.py::LettersStructuredEditingSmoke::test_insert_table_and_structured_actions"
         ],
         "format": [
-          "letters-core::docx::a_table_inserted_in_the_editor_survives_docx"
+          "letters-core::it::docx::a_table_inserted_in_the_editor_survives_docx"
         ]
       }
     },
@@ -265,7 +265,7 @@
           "tests/gui/test_smoke.py::LettersSectionSetupSmoke::test_page_setup_sets_the_carets_section_and_undo_takes_it_back"
         ],
         "format": [
-          "letters-core::docx::multi_section_docx_round_trips_geometry_and_headers",
+          "letters-core::it::docx::multi_section_docx_round_trips_geometry_and_headers",
           "letters-core::odt::tests::multi_section_odt_round_trips_geometry_and_headers"
         ]
       }
@@ -579,16 +579,16 @@
           "tests/gui/test_smoke.py::TablesDynamicArraySmoke::test_an_empty_result_shows_calc_and_spills_when_its_source_matches"
         ],
         "model": [
-          "tables-core::dynamic_arrays::each_admitted_function_spills_the_shape_and_values_its_row_says",
-          "tables-core::dynamic_arrays::a_blocked_spill_shows_spill_in_every_direction_and_clears_with_the_blocker",
-          "tables-core::dynamic_arrays::an_empty_result_is_a_calc_error_not_an_empty_spill",
-          "tables-core::dynamic_arrays::a_spill_recalculates_with_source_edits_and_resizes",
-          "tables-core::dynamic_arrays::references_into_a_spill_and_a_spill_from_another_sheet_work",
-          "tables-core::dynamic_arrays::undo_and_redo_take_a_spill_out_and_back",
+          "tables-core::it::dynamic_arrays::each_admitted_function_spills_the_shape_and_values_its_row_says",
+          "tables-core::it::dynamic_arrays::a_blocked_spill_shows_spill_in_every_direction_and_clears_with_the_blocker",
+          "tables-core::it::dynamic_arrays::an_empty_result_is_a_calc_error_not_an_empty_spill",
+          "tables-core::it::dynamic_arrays::a_spill_recalculates_with_source_edits_and_resizes",
+          "tables-core::it::dynamic_arrays::references_into_a_spill_and_a_spill_from_another_sheet_work",
+          "tables-core::it::dynamic_arrays::undo_and_redo_take_a_spill_out_and_back",
           "tables-core::engine::tests::a_formula_is_a_spill_anchor_only_when_it_derives_cells"
         ],
         "format": [
-          "tables-core::dynamic_arrays::xlsx_keeps_each_formula_and_recomputes_each_spill_on_reopen"
+          "tables-core::it::dynamic_arrays::xlsx_keeps_each_formula_and_recomputes_each_spill_on_reopen"
         ]
       }
     },
@@ -617,7 +617,7 @@
           "tests/gui/test_smoke.py::LettersCommentsSmoke::test_a_comment_stays_on_its_word_across_unicode_typed_before_it_and_undo"
         ],
         "format": [
-          "letters-core::docx::comments_survive",
+          "letters-core::it::docx::comments_survive",
           "letters-core::odt::tests::comments_survive",
           "letters-core::soffice_oracle::comments_survive_lo_passes"
         ]
@@ -647,7 +647,7 @@
           "tests/gui/test_smoke.py::LettersTrackChangesSmoke::test_tracked_edits_are_reviewed"
         ],
         "format": [
-          "letters-core::docx::tracked_changes_survive",
+          "letters-core::it::docx::tracked_changes_survive",
           "letters-core::odt::tests::tracked_changes_survive",
           "letters-core::soffice_oracle::tracked_changes_survive_lo_passes"
         ]
@@ -677,7 +677,7 @@
           "tests/gui/test_smoke.py::LettersTableOfContentsSmoke::test_insert_and_update_a_table_of_contents"
         ],
         "format": [
-          "letters-core::docx::a_table_of_contents_survives",
+          "letters-core::it::docx::a_table_of_contents_survives",
           "letters-core::odt::tests::a_table_of_contents_and_tabs_survive",
           "letters-core::soffice_oracle::a_table_of_contents_survives_lo_passes"
         ]
@@ -707,7 +707,7 @@
           "tests/gui/test_smoke.py::LettersSmartChipsSmoke::test_at_inserts_a_date_chip"
         ],
         "format": [
-          "letters-core::docx::smart_chips_survive",
+          "letters-core::it::docx::smart_chips_survive",
           "letters-core::odt::tests::smart_chips_survive",
           "letters-core::soffice_oracle::smart_chips_survive_lo_passes"
         ]
@@ -736,7 +736,7 @@
           "tests/gui/test_smoke.py::LettersFootnoteUndoSmoke::test_one_undo_takes_out_the_note_and_its_mark"
         ],
         "format": [
-          "letters-core::docx::footnote_round_trips_through_docx",
+          "letters-core::it::docx::footnote_round_trips_through_docx",
           "letters-core::odt::tests::footnotes_survive",
           "letters-core::odt::tests::two_footnotes_keep_their_indexes",
           "letters-core::soffice_oracle::footnote_survives_writer_rewrite",
@@ -761,8 +761,8 @@
           "tests/gui/test_smoke.py::LettersStylesAndOutlineSmoke::test_pick_a_heading_and_find_it_in_the_outline"
         ],
         "format": [
-          "letters-core::docx::heading_levels_survive",
-          "letters-core::docx::a_files_own_title_and_subtitle_styles_are_its_look",
+          "letters-core::it::docx::heading_levels_survive",
+          "letters-core::it::docx::a_files_own_title_and_subtitle_styles_are_its_look",
           "letters-core::odt::tests::a_named_paragraph_style_styles_its_text",
           "letters-core::soffice_oracle::heading_styles_and_picture_size_survive_writer_rewriting_a_docx",
           "letters-core::soffice_oracle::heading_looks_survive_writer_in_odt"
@@ -805,8 +805,8 @@
           "tests/gui/test_smoke.py::LettersStyledOdtSaveAsSmoke::test_open_edit_undo_redo_save_as_restart_reopen"
         ],
         "format": [
-          "letters-core::docx::docx_page_geometry_keeps_every_twip_through_repeated_saves",
-          "letters-core::docx::an_inline_image_between_text_stays_in_its_paragraph_through_every_save",
+          "letters-core::it::docx::docx_page_geometry_keeps_every_twip_through_repeated_saves",
+          "letters-core::it::docx::an_inline_image_between_text_stays_in_its_paragraph_through_every_save",
           "letters-core::odt::tests::the_body_font_and_size_survive_a_save"
         ]
       }
@@ -822,14 +822,14 @@
       "requires": ["model", "format", "gui"],
       "evidence": {
         "model": [
-          "tables-core::pivot_and_protection_tests::test_pivot_table_evaluation_and_placement",
-          "tables-core::pivot_and_protection_tests::a_pivot_built_from_dialog_choices_inserts_and_undoes_as_one_step",
-          "tables-core::pivot_and_protection_tests::a_pivot_needs_a_data_row_and_fields_inside_the_selection",
-          "tables-core::pivot_and_protection_tests::refreshing_a_pivot_follows_source_edits_and_undoes_as_one_step",
-          "tables-core::pivot_and_protection_tests::a_pivot_cannot_be_placed_inside_its_source_and_refresh_needs_one"
+          "tables-core::it::pivot_and_protection_tests::test_pivot_table_evaluation_and_placement",
+          "tables-core::it::pivot_and_protection_tests::a_pivot_built_from_dialog_choices_inserts_and_undoes_as_one_step",
+          "tables-core::it::pivot_and_protection_tests::a_pivot_needs_a_data_row_and_fields_inside_the_selection",
+          "tables-core::it::pivot_and_protection_tests::refreshing_a_pivot_follows_source_edits_and_undoes_as_one_step",
+          "tables-core::it::pivot_and_protection_tests::a_pivot_cannot_be_placed_inside_its_source_and_refresh_needs_one"
         ],
         "format": [
-          "tables-core::pivot_and_protection_tests::test_pivot_column_fields_create_cross_tab_intersections"
+          "tables-core::it::pivot_and_protection_tests::test_pivot_column_fields_create_cross_tab_intersections"
         ],
         "gui": [
           "tests/gui/test_smoke.py::TablesPivotSmoke::test_a_pivot_from_the_dialog_follows_a_refresh_and_undo"
@@ -847,14 +847,14 @@
       "requires": ["model", "format", "gui"],
       "evidence": {
         "model": [
-          "tables-core::chart_plot::every_series_is_plotted_under_its_name_over_the_first_series_categories",
-          "tables-core::chart_plot::a_selected_table_is_one_series_per_value_column_named_by_its_header",
-          "tables-core::chart_plot::without_a_header_row_every_row_is_data_and_the_series_are_unnamed",
-          "tables-core::chart_plot::a_column_with_no_number_is_not_a_series",
-          "tables-core::chart_plot::one_selected_column_plots_over_the_first_columns_labels_as_before",
-          "tables-core::chart_plot::a_selection_with_nothing_to_plot_makes_no_chart",
-          "tables-core::chart_plot::a_chart_covers_the_cells_under_it_and_only_those",
-          "tables-core::chart_plot::when_two_charts_overlap_the_one_drawn_last_wins",
+          "tables-core::it::chart_plot::every_series_is_plotted_under_its_name_over_the_first_series_categories",
+          "tables-core::it::chart_plot::a_selected_table_is_one_series_per_value_column_named_by_its_header",
+          "tables-core::it::chart_plot::without_a_header_row_every_row_is_data_and_the_series_are_unnamed",
+          "tables-core::it::chart_plot::a_column_with_no_number_is_not_a_series",
+          "tables-core::it::chart_plot::one_selected_column_plots_over_the_first_columns_labels_as_before",
+          "tables-core::it::chart_plot::a_selection_with_nothing_to_plot_makes_no_chart",
+          "tables-core::it::chart_plot::a_chart_covers_the_cells_under_it_and_only_those",
+          "tables-core::it::chart_plot::when_two_charts_overlap_the_one_drawn_last_wins",
           "tables-core::sheet::selection_tests::a_charts_series_are_edited_by_name_and_range",
           "tables-core::sheet::selection_tests::a_legacy_charts_one_series_is_edited_in_place"
         ],
@@ -863,8 +863,8 @@
           "tables-core::io::charts::chart_tests::every_kind_round_trips_with_its_ranges",
           "tables-core::io::charts::chart_tests::tbl002_all_chart_fields_later_sheet",
           "tables-core::io::charts::chart_tests::tbl002_chart_unsupported_report",
-          "tables-core::chart_loss_fixture::the_bar_chart_is_read_and_the_stock_chart_is_reported",
-          "tables-core::chart_loss_fixture::saving_it_asks_first_and_cancel_authorizes_nothing"
+          "tables-core::it::chart_loss_fixture::the_bar_chart_is_read_and_the_stock_chart_is_reported",
+          "tables-core::it::chart_loss_fixture::saving_it_asks_first_and_cancel_authorizes_nothing"
         ],
         "gui": [
           "tests/gui/test_smoke.py::TablesChartEditorSmoke::test_a_selected_table_is_charted_with_its_series_titles_and_legend",

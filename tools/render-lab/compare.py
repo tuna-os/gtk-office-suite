@@ -93,6 +93,7 @@ from compare_pixels import (  # noqa: F401
     ssim,
 )
 from compare_report import TIER_AGREE, TIERS, VERDICT_RANK, fmt, ratchet, write_report  # noqa: F401
+from timing import timed
 
 # Budgets. Deliberately explicit: moving one is a reviewed change.
 RED_INK = 0.10  # we drew <10% of LibreOffice's ink: "not rendered"
@@ -1010,9 +1011,10 @@ def main():
     for fx in manifest:
         key = f"{fx['app']}/{fx['feature']}"
         d = os.path.join(args.out, fx["app"], fx["feature"])
-        results[key] = {t: score_fixture(fx["app"], d, t, cache, fx["feature"]) for t in TIERS}
-        agreement[key] = tier_agreement(d)
-        printed[key] = print_agreement(d)
+        with timed(args.out, key, "compare"):
+            results[key] = {t: score_fixture(fx["app"], d, t, cache, fx["feature"]) for t in TIERS}
+            agreement[key] = tier_agreement(d)
+            printed[key] = print_agreement(d)
         line = "  ".join(f"{t}:{(results[key][t] or {'verdict': '-'})['verdict']}" for t in TIERS)
         if agreement[key] is not None:
             line += f"  A~B:{agreement[key]:.2f}"

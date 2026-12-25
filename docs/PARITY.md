@@ -65,7 +65,7 @@ are not all green, and any fixture name the baseline does not have.
 | Font size / color per run | ✅ | I1 + I3 scenarios | 🟠 letters/font-sizes (accepted metric artifact), letters/text-color |
 | Superscript / subscript | ✅ | I1 + I3 (incl. LO w:position encoding) | ✅ letters/super-subscript |
 | Headers & footers with fields ({page}) | ✅ | I2 round-trip (Document.header/footer) | ✅ letters/header-footer, letters/page-numbers |
-| Page setup | ✅ | breaks I2 round-trip; size/margins I2 docx_page_geometry_round_trips (letters-core/tests/docx.rs) and odt page_geometry_survives (PageGeometry in docx sectPr + odt page-layout) + I4 page_geometry_survives_lo_conversion (letters-core/tests/soffice_oracle.rs) | ✅ letters/page-break, letters/page-margins, letters/landscape |
+| Page setup | ✅ | breaks I2 round-trip; size/margins I2 docx_page_geometry_round_trips (letters-core/tests/it/docx.rs) and odt page_geometry_survives (PageGeometry in docx sectPr + odt page-layout) + I4 page_geometry_survives_lo_conversion (letters-core/tests/soffice_oracle.rs) | ✅ letters/page-break, letters/page-margins, letters/landscape |
 | Font family round-trip | ✅ | I2 (RunStyle.font_family; docx rFonts + odt fo:font-family) | ✅ letters/font-families |
 | Block quotes | ✅ | I1 + I3 (BlockQuotation style) + markdown quote round-trip | ✅ letters/block-quote |
 | Line spacing round-trip | ✅ | I2 both formats (odt fo:line-height %, docx w:spacing auto rule via rdocx line_spacing_multiple) + I3 oracle through LO in both | ✅ letters/line-spacing |
@@ -104,7 +104,7 @@ B; the real Planning Inspectorate workbook stays amber.
 The same workbook's clipped hyperlink is reduced to
 `tables/hyperlink-overflow-unheaded` (a long underlined link in B11 with empty
 cells to its right). The reader and `Sheet::overflow_span` spilling it over
-those cells are pinned by `tables-core/tests/hyperlink_overflow.rs`. The
+those cells are pinned by `tables-core/tests/it/hyperlink_overflow.rs`. The
 fixture's remaining amber is measured by its own render-parity issue.
 
 ### Tier 1 — Core

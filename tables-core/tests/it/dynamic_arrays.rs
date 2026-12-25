@@ -8,9 +8,8 @@
 // docs/TABLES-DYNAMIC-ARRAYS.md has to be updated with it. What a Calc
 // rewrite does to the same workbook is pinned in soffice_oracle.rs.
 
-mod support;
 
-use support::*;
+use crate::support::*;
 use tables_core::controller::WorkbookController;
 use tables_core::engine::TablesEngine;
 

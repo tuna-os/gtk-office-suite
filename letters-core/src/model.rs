@@ -1,7 +1,7 @@
 // model.rs — the document model: paragraphs of styled runs.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Invariants (enforced by normalize(), asserted by tests/model.rs):
+// Invariants (enforced by normalize(), asserted by tests/it/model.rs):
 //   1. Run.text is never empty.
 //   2. Adjacent runs with identical style are merged.
 //   3. A document always has at least one paragraph.

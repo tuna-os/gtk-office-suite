@@ -1,0 +1,1 @@
+- Mandelbrot: the message composer underlines misspelled words, in the language of your locale, except in mentions, links and code. "Check Spelling" in the composer’s menu turns it off. The Flatpak brings the English (US) dictionary (#3268).

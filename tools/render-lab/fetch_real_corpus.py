@@ -15,7 +15,11 @@ as `missing`, so link rot shows instead of quietly shrinking the corpus.
 CI caches the fetched files keyed on the corpus manifest, so a source that
 disappears after the first fetch does not take the nightly down with it.
 
-Usage: fetch_real_corpus.py <fixtures-dir> [--app APP] [--cache DIR]
+--shard I/N lists only shard I of N in the fixtures manifest (render-real.yml
+runs an app's documents in parallel jobs, #3121). Every document is still
+fetched, so the cache any one shard saves holds the whole corpus.
+
+Usage: fetch_real_corpus.py <fixtures-dir> [--app APP] [--shard I/N] [--cache DIR]
 """
 
 import argparse
@@ -65,18 +69,48 @@ def fetch(entry, dest, cache):
     return True
 
 
+def parse_shard(text):
+    """"I/N" as (I, N), with 1 <= I <= N."""
+    index, _, count = text.partition("/")
+    index, count = int(index), int(count)
+    if not 1 <= index <= count:
+        raise ValueError(f"shard {text!r}: expected I/N with 1 <= I <= N")
+    return index, count
+
+
+def shard_of(entries, index, count):
+    """Shard `index` (from 1) of `count`, in corpus order. Longest document
+    first into the lightest shard, weighted by the pages LibreOffice prints
+    (`lo_pages`): a proxy for render time until measured seconds
+    (seconds.json in the run's artifact) replace it."""
+    weight = [0] * count
+    mine = set()
+    for i in sorted(range(len(entries)), key=lambda i: (-entries[i]["lo_pages"], i)):
+        lightest = weight.index(min(weight))
+        weight[lightest] += entries[i]["lo_pages"]
+        if lightest == index - 1:
+            mine.add(i)
+    return [e for i, e in enumerate(entries) if i in mine]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("fixtures")
     ap.add_argument("--app")
+    ap.add_argument("--shard", type=parse_shard, help="I/N: list only this shard of the documents")
     ap.add_argument("--cache", help="directory of fetched documents, named by sha256")
     args = ap.parse_args()
 
     corpus = json.load(open(CORPUS))
     manifest, skipped = [], []
-    for entry in corpus:
-        if args.app and entry["app"] != args.app:
-            continue
+    entries = [e for e in corpus if not args.app or e["app"] == args.app]
+    # Split each app on its own, so --app does not change a shard's contents.
+    mine = entries
+    if args.shard:
+        mine = [e for app in dict.fromkeys(e["app"] for e in entries)
+                for e in shard_of([x for x in entries if x["app"] == app], *args.shard)]
+    listed = {(e["app"], e["feature"]) for e in mine}
+    for entry in entries:
         dest = os.path.join(args.fixtures, entry["file"])
         try:
             ok = fetch(entry, dest, args.cache)
@@ -84,7 +118,8 @@ def main():
             ok = False
             print(f"real {entry['app']}/{entry['feature']}: {e}", file=sys.stderr)
         fixture = {k: entry[k] for k in ("app", "feature", "file", "expect", "needs")}
-        (manifest if ok else skipped).append(fixture)
+        if (entry["app"], entry["feature"]) in listed:
+            (manifest if ok else skipped).append(fixture)
     os.makedirs(args.fixtures, exist_ok=True)
     with open(os.path.join(args.fixtures, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=2)

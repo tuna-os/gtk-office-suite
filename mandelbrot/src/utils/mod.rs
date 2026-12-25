@@ -35,6 +35,7 @@ pub(crate) mod poll;
 pub(crate) mod received_file;
 mod single_item_list_model;
 pub(crate) mod sourceview;
+pub(crate) mod spell;
 pub(crate) mod string;
 mod template_callbacks;
 pub(crate) mod toast;
