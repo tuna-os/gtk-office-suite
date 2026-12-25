@@ -1,4 +1,7 @@
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use adw::{prelude::*, subclass::prelude::*};
 use futures_util::{StreamExt, future, lock::Mutex, pin_mut};
@@ -56,6 +59,10 @@ use crate::{
 /// The timeline key is built from the room ID and the optional thread root
 /// event ID.
 type ComposerStatesMap = HashMap<Option<String>, HashMap<Option<String>, ComposerState>>;
+
+/// How long the composer can take the focus after it was asked to, so that it
+/// does not take it by surprise.
+const FOCUS_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The available stack pages of the [`MessageToolbar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +168,9 @@ mod imp {
         ///
         /// The fallback composer state has the `None` key.
         composer_states: RefCell<ComposerStatesMap>,
+        /// When the composer was asked to take the focus, if it could not be
+        /// shown yet.
+        focus_requested: Cell<Option<Instant>>,
         /// A guard to avoid sending several messages at once.
         send_guard: Mutex<()>,
         /// The recorder of the ongoing voice message recording, if any.
@@ -311,6 +321,7 @@ mod imp {
             let obj = self.obj();
 
             self.disconnect_signals();
+            self.focus_requested.take();
 
             // Discard any ongoing voice message recording, it belongs to the
             // previous timeline.
@@ -437,6 +448,25 @@ mod imp {
             }
 
             self.main_stack.set_visible_child_name(page.name());
+
+            if page == MessageToolbarPage::Composer
+                && self
+                    .focus_requested
+                    .take()
+                    .is_some_and(|requested| requested.elapsed() < FOCUS_REQUEST_TIMEOUT)
+            {
+                self.message_entry.grab_focus();
+            }
+        }
+
+        /// Focus the composer, now or when the permission to send messages is
+        /// loaded.
+        pub(super) fn focus_composer(&self) {
+            if self.can_compose_message() {
+                self.message_entry.grab_focus();
+            } else {
+                self.focus_requested.set(Some(Instant::now()));
+            }
         }
 
         /// Update the identifier to watch for the successor of the current
@@ -1053,6 +1083,8 @@ mod imp {
             };
 
             let composer_state = self.current_composer_state();
+            // The state is cleared after the message is sent.
+            let _hold = composer_state.hold_unsent_replies();
             let markdown_enabled = self.markdown_enabled.get();
 
             let Some(content) = ComposerParser::new(&composer_state, None)
@@ -1914,6 +1946,12 @@ impl MessageToolbar {
     /// Set the event to edit.
     pub(crate) fn set_edit(&self, event: &Event) {
         self.imp().set_edit(event);
+    }
+
+    /// Focus the composer, now or when the permission to send messages is
+    /// loaded.
+    pub(crate) fn focus_composer(&self) {
+        self.imp().focus_composer();
     }
 
     /// Send the given file.

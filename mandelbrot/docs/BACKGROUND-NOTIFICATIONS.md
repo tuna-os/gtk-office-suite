@@ -53,6 +53,52 @@ and a draw step that takes plain data (title, body, room uri, event id,
 is_call). Both the sync handler and the `NotificationClient` path call the draw
 step. The body builders are already GTK-free and have tests.
 
+## Reply from a notification
+
+A notification about a message has a **Reply** button, unless our own user cannot send messages in
+the room (`src/session/notifications/reply.rs`, #3264). A reply to an edit goes to the edited
+message, and there is no Reply button if that message cannot be loaded.
+
+* **With a reply field.** When background running is on (`run-in-background`) and the shell lists
+  the button purpose `im.reply-with-text` in the `SupportedOptions` of the notification portal
+  (version 2), the notification goes through the portal directly, because `GNotification` cannot set
+  a purpose. `suite_common::notification_portal` asks the shell once at startup, for Lifafa too. The
+  typed text comes back with `ActionInvoked` and is sent without opening a window, as a reply to the
+  message, in its thread if it has one.
+* **Without it**, also when background running is off, which is the default. The button activates
+  `app.reply-to-message`, which shows the room, or the thread, with the composer focused.
+* **When it cannot be sent**, the text goes to the composer of that conversation, after any draft
+  that is already there, and a notification with the whole text says so.
+
+The text is never only in memory while the reply is being sent. It is first written to the store of
+the session (`src/session/notifications/unsent_replies.rs`), and it is removed from there when the
+reply was sent, or when the draft of the composer that has it was saved. A composer takes the unsent
+replies of its conversation when it is opened and when a new one fails, but not while its text is
+about to be replaced: it waits until its draft is restored, its message is sent, and the edit in
+progress is done or cancelled.
+
+Closing the last window does not end Mandelbrot while a reply is being sent. Quitting does; then the
+"Could not send reply" notification is shown for the replies that were on their way. If the server
+got such a reply after all, sending the text in the composer would duplicate it.
+
+The portal emits `ActionInvoked` to every application, so a reply only counts when the notification
+has an ID that starts with the ID of one of our sessions.
+
+A reply typed after Mandelbrot has quit would be lost. The portal also does not say which
+notifications the user dismissed, and posting a dismissed one again shows it again. So there is only
+a reply field while background running is on, and closing the window does not end Mandelbrot. Without
+it, quitting posts nothing.
+
+With background running on, an explicit Quit, or turning it off and then closing the window, can
+still leave reply fields behind. Quitting then replaces each of them with a notification with the
+same ID and a plain Reply button, which opens Mandelbrot at the conversation. Known limit: this also
+shows again the ones that were dismissed.
+
+`fallback_focuses_the_composer` tests the fallback in the real widgets, and
+`application_waits_for_the_reply` the end of the application. Each runs itself again in a process of
+its own, with our GSettings schemas, which it compiles, and without the session bus. Like other
+widget tests, they need the resources that Meson builds.
+
 ## Shared notification policy
 
 `notification-policy` in the suite's shared GSettings schema, `org.tunaos.suite`, is one choice for

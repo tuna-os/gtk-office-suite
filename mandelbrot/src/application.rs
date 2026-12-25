@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cell::RefCell, fmt, path::Path, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, fmt, path::Path, rc::Rc, time::Duration};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
@@ -11,7 +11,7 @@ use crate::{
     intent::SessionIntent,
     launcher_entry::LauncherEntry,
     prelude::*,
-    session::{Session, SessionState},
+    session::{InlineReply, Session, SessionState},
     session_list::{FailedSession, SessionInfo, SessionList},
     session_view::ShareRoomDialog,
     spawn,
@@ -24,6 +24,8 @@ use crate::{
 pub(crate) const SETTINGS_KEY_CURRENT_SESSION: &str = "current-session";
 /// The key for running in the background when the window is closed.
 pub(crate) const SETTINGS_KEY_RUN_IN_BACKGROUND: &str = "run-in-background";
+/// The time to wait for the session of a reply typed in a notification.
+const INLINE_REPLY_SESSION_TIMEOUT: Duration = Duration::from_secs(60);
 /// The name of the application.
 pub(crate) const APP_NAME: &str = "Mandelbrot";
 /// The URL of the homepage of the application.
@@ -52,6 +54,10 @@ mod imp {
         /// Keeps the application alive with no window open when background
         /// running is enabled (INTEGRATION-PLAN B5).
         pub(super) background_hold: RefCell<Option<gio::ApplicationHoldGuard>>,
+        /// The subscription to the replies typed in notifications.
+        inline_replies: RefCell<Option<gio::SignalSubscription>>,
+        /// The replies typed in notifications that were not sent yet.
+        pub(super) pending_inline_replies: RefCell<Vec<InlineReply>>,
         /// The dialog that asks which room to share a file in, while it is
         /// open.
         share_room_dialog: glib::WeakRef<ShareRoomDialog>,
@@ -67,6 +73,8 @@ mod imp {
                 intent_handler: Default::default(),
                 last_network_state: Default::default(),
                 background_hold: Default::default(),
+                inline_replies: Default::default(),
+                pending_inline_replies: Default::default(),
                 share_room_dialog: Default::default(),
             }
         }
@@ -163,9 +171,23 @@ mod imp {
 
             // Rooms in GNOME Shell's overview search (INTEGRATION-PLAN B1).
             crate::search_provider::export(&self.obj(), crate::APP_ID);
+
+            self.listen_for_inline_replies();
         }
 
         fn shutdown(&self) {
+            // Nothing would receive a reply typed after this.
+            for info in self.session_list.iter::<SessionInfo>().flatten() {
+                if let Some(session) = info.downcast_ref::<Session>() {
+                    session.notifications().remove_reply_fields();
+                }
+            }
+
+            // The user would not know that these were not sent.
+            for reply in self.pending_inline_replies.take() {
+                reply.notify_unsent();
+            }
+
             // This must be final: pending events, like video frames, are still
             // dispatched after the shutdown, when GTK can no longer inhibit.
             for call_manager in self.session_list.call_managers() {
@@ -323,6 +345,112 @@ mod imp {
 
             self.set_up_matrix_account_action();
             self.set_up_push_notification_action();
+            self.set_up_reply_action();
+        }
+
+        /// Register `app.reply-to-message`, the action of the reply button of
+        /// a message notification where the shell has no reply field: it shows
+        /// the conversation with the composer focused.
+        fn set_up_reply_action(&self) {
+            self.obj().add_action_entries([gio::ActionEntry::builder(
+                SessionIntent::REPLY_TO_MESSAGE_ACTION_NAME,
+            )
+            .parameter_type(Some(&SessionIntent::static_variant_type()))
+            .activate(|obj: &super::Application, _, variant| {
+                let Some((session_id, target)) =
+                    variant.and_then(SessionIntent::reply_target_from_variant)
+                else {
+                    error!(
+                        "Activated `{}` action without the proper payload",
+                        SessionIntent::REPLY_TO_MESSAGE_APP_ACTION_NAME
+                    );
+                    return;
+                };
+
+                obj.imp()
+                    .process_session_intent(session_id, SessionIntent::ReplyToMessage(target));
+            })
+            .build()]);
+        }
+
+        /// Listen for the replies typed in the shell's notifications.
+        fn listen_for_inline_replies(&self) {
+            // Ask the shell now, so that the first notification already knows.
+            suite_common::notification_portal::shell_offers_inline_reply();
+
+            let Some(connection) = self.obj().dbus_connection() else {
+                return;
+            };
+            let subscription = connection.subscribe_to_signal(
+                Some(suite_common::notification_portal::BUS_NAME),
+                Some(suite_common::notification_portal::INTERFACE),
+                Some("ActionInvoked"),
+                Some(suite_common::notification_portal::OBJECT_PATH),
+                None,
+                gio::DBusSignalFlags::NONE,
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |signal| {
+                        if let Some(reply) = InlineReply::from_signal(signal.parameters) {
+                            spawn!(async move {
+                                imp.handle_inline_reply(reply).await;
+                            });
+                        }
+                    }
+                ),
+            );
+            self.inline_replies.replace(Some(subscription));
+        }
+
+        /// Send a reply that was typed in a notification.
+        pub(crate) async fn handle_inline_reply(&self, reply: InlineReply) {
+            // Closing the last window must not end the application meanwhile.
+            let _hold = self.obj().hold();
+            self.pending_inline_replies.borrow_mut().push(reply.clone());
+
+            self.send_inline_reply(&reply).await;
+
+            let mut pending = self.pending_inline_replies.borrow_mut();
+            if let Some(index) = pending.iter().position(|pending| *pending == reply) {
+                pending.remove(index);
+            }
+        }
+
+        /// Send a reply that was typed in a notification, when its session is
+        /// ready.
+        async fn send_inline_reply(&self, reply: &InlineReply) {
+            let session = glib::future_with_timeout(
+                INLINE_REPLY_SESSION_TIMEOUT,
+                self.resolve_ready_session(&reply.session_id),
+            )
+            .await;
+
+            if let Ok(Some(session)) = session {
+                session
+                    .notifications()
+                    .send_inline_reply(reply, self.settings.boolean("markdown-enabled"))
+                    .await;
+                return;
+            }
+
+            warn!(
+                session = reply.session_id,
+                "Could not find ready session for inline reply"
+            );
+            if let Some(session) = self
+                .session_list
+                .get(&reply.session_id)
+                .and_downcast::<Session>()
+                .filter(|session| session.state() != SessionState::LoggedOut)
+            {
+                // It might be ready later.
+                session
+                    .notifications()
+                    .keep_unsent_replies(vec![reply.to_unsent()])
+                    .await;
+            }
+            reply.notify_unsent();
         }
 
         /// Set up the actions that the other suite apps and the desktop file
@@ -776,6 +904,37 @@ mod imp {
         /// Process the given intent for the given session, as soon as the
         /// session is ready.
         fn process_session_intent(&self, session_id: String, intent: SessionIntent) {
+            // A notification might have started the application, which would end
+            // without a window while the intent waits.
+            self.present_main_window();
+
+            if self.session_list.state() < LoadingState::Ready {
+                debug!(
+                    session = session_id,
+                    ?intent,
+                    "Session list is not ready, queuing intent…"
+                );
+                let cell = Rc::new(RefCell::new(Some((session_id, intent))));
+                let handler = self.session_list.connect_state_notify(clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    #[strong]
+                    cell,
+                    move |session_list| {
+                        if session_list.state() >= LoadingState::Ready {
+                            imp.intent_handler.disconnect_signals();
+
+                            if let Some((session_id, intent)) = cell.take() {
+                                imp.process_session_intent(session_id, intent);
+                            }
+                        }
+                    }
+                ));
+                self.intent_handler
+                    .set(self.session_list.upcast_ref(), vec![handler]);
+                return;
+            }
+
             let Some(session_info) = self.session_list.get(&session_id) else {
                 warn!(
                     session = session_id,

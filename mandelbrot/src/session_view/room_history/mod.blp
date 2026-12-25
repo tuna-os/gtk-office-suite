@@ -98,6 +98,8 @@ template $ContentRoomHistory: Adw.Bin {
       child: Adw.OverlaySplitView thread_split_view {
         sidebar-position: end;
         show-sidebar: false;
+        // Collapsing must not hide a thread that is open and take its focus.
+        pin-sidebar: true;
         min-sidebar-width: 300;
         max-sidebar-width: 440;
         sidebar-width-fraction: 0.35;

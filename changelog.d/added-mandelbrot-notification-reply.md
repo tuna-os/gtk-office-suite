@@ -1,0 +1,1 @@
+- Mandelbrot: message notifications have a Reply button. With background running on, where the shell offers a reply field, the text is sent without opening a window; elsewhere the conversation opens with the composer focused. A reply that cannot be sent is kept in the composer of its conversation (#3264).

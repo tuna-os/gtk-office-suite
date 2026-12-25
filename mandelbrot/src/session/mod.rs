@@ -551,6 +551,11 @@ impl Session {
         obj
     }
 
+    /// Change the state of this session as the first sync does.
+    pub(crate) fn set_ready_for_tests(&self) {
+        self.imp().set_state(SessionState::Ready);
+    }
+
     /// Change the state of this session as a logout does, without the cleanup
     /// of its data.
     pub(crate) fn set_logged_out_for_tests(&self) {

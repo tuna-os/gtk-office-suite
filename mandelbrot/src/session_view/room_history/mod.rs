@@ -28,6 +28,8 @@ mod title;
 mod typing_row;
 mod verification_info_bar;
 
+#[cfg(test)]
+pub(crate) use self::message_toolbar::{ComposerState, RelationInfo};
 use self::{
     call_row::CallRow,
     divider_row::DividerRow,
@@ -1594,7 +1596,7 @@ mod imp {
         ///
         /// If `focus_composer` is `true`, the composer of the thread panel
         /// grabs the focus.
-        fn show_thread(&self, root_event_id: &EventId, focus_composer: bool) {
+        pub(super) fn show_thread(&self, root_event_id: &EventId, focus_composer: bool) {
             let Some(room) = self.room() else {
                 return;
             };
@@ -1614,7 +1616,7 @@ mod imp {
             self.thread_split_view.set_show_sidebar(true);
 
             if focus_composer {
-                self.thread_panel.grab_focus();
+                self.thread_panel.focus_composer();
             }
         }
 
@@ -1645,7 +1647,7 @@ mod imp {
         }
 
         /// Close the thread panel.
-        fn close_thread(&self) {
+        pub(super) fn close_thread(&self) {
             if self.thread_panel.timeline().is_none() {
                 return;
             }
@@ -1674,7 +1676,7 @@ mod imp {
         }
 
         /// Close the panel with the pinned messages.
-        fn close_pinned(&self) {
+        pub(super) fn close_pinned(&self) {
             if self.pinned_panel.timeline().is_none() {
                 return;
             }
@@ -1747,6 +1749,20 @@ impl RoomHistory {
     /// composer's preview.
     pub(crate) async fn send_file(&self, file: gio::File) {
         self.imp().message_toolbar.send_file(file).await;
+    }
+
+    /// Focus the composer of the room, or of the thread with the given root.
+    pub(crate) fn focus_composer(&self, thread_root_id: Option<&EventId>) {
+        let imp = self.imp();
+
+        if let Some(thread_root_id) = thread_root_id {
+            imp.show_thread(thread_root_id, true);
+        } else {
+            // On a narrow window, the side panel would cover the composer.
+            imp.close_thread();
+            imp.close_pinned();
+            imp.message_toolbar.focus_composer();
+        }
     }
 
     /// The context menu for rows presenting an [`Event`].
