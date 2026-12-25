@@ -973,6 +973,36 @@ class MandelbrotStackImages(MandelbrotGuiScripts):
             with self.subTest(ignored=path):
                 self.assertTrue(is_ignored(path))
 
+    def test_pending_stack_image_updates_hold_back_no_other_update(self):
+        # The org's throttle preset groups every non-major update, and Renovate
+        # automerges a group only if each update in it allows that. These do
+        # not, so they need a group to themselves.
+        with open(os.path.join(ROOT, "renovate.json"), encoding="utf-8") as handle:
+            rules = json.load(handle)["packageRules"]
+
+        def settings(manager, path, update):
+            result = {"groupName": "all non-major dependencies" if update != "major" else None}
+            for rule in rules:
+                files = rule.get("matchFileNames")
+                if (manager in rule.get("matchManagers", [manager])
+                        and update in rule.get("matchUpdateTypes", [update])
+                        and (files is None or any(
+                            path.startswith(f[:-2]) if f.endswith("/**") else path == f for f in files))):
+                    result.update({key: rule[key] for key in ("groupName", "automerge") if key in rule})
+            return result
+
+        for name, _ in self._compose_images():
+            for update in ("minor", "patch", "pin", "pinDigest", "digest", "major"):
+                with self.subTest(file=name, update=update):
+                    got = settings("docker-compose", f"mandelbrot/tests/e2e/{name}", update)
+                    self.assertIs(got["automerge"], False)
+                    # A major update keeps a pull request of its own.
+                    self.assertEqual(got["groupName"], None if update == "major" else "mandelbrot e2e images")
+        # Updates elsewhere stay where they were.
+        for manager, path in (("docker-compose", "compose.yml"), ("github-actions", ".github/workflows/mandelbrot.yml")):
+            with self.subTest(unmoved=path):
+                self.assertEqual(settings(manager, path, "digest")["groupName"], "all non-major dependencies")
+
     def test_both_sites_of_the_federated_stack_run_the_same_images(self):
         versions = {}
         for _, image in self._compose_images():

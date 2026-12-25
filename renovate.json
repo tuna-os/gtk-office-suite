@@ -328,6 +328,24 @@
       "automerge": false
     },
     {
+      "description": "Mandelbrot's e2e stack images (the compose files under mandelbrot/tests/e2e) get a group of their own. The rule above holds them for a person, and Renovate automerges a group only if every update in it allows that, so in the org preset's 'all non-major dependencies' group a pending image bump would hold back every other routine update.",
+      "matchManagers": [
+        "docker-compose"
+      ],
+      "matchFileNames": [
+        "mandelbrot/tests/e2e/**"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "groupName": "mandelbrot e2e images",
+      "groupSlug": "mandelbrot-e2e-images"
+    },
+    {
       "description": "publish-mandelbrot.yml only runs to publish a mandelbrot-v* tag, so no pull-request check exercises a bump there.",
       "matchManagers": [
         "github-actions"

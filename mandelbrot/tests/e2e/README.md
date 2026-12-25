@@ -53,7 +53,9 @@ The configs are adapted from element-call's `docker-compose-dev.yml` +
 * Rootless podman works; no ports below 1024 are published.
 
 * **Images are pinned by digest** in the two compose files, because CI runs
-  them; Renovate proposes the updates, and a person merges them. For that,
+  them; Renovate proposes the updates, and a person merges them. Minor, patch
+  and digest updates of these images have a group of their own, so that waiting
+  for a person holds back no other update. For Renovate to read them,
   `ignorePaths` in the root `renovate.json` replaces the preset's
   `**/tests/**` with `tests/**`. `bridges/stack.sh` uses the synapse pin from
   `compose.yml` (set `SYNAPSE_IMAGE` to try another).
@@ -121,8 +123,9 @@ evidence bundle before tearing the stack down.
 * it pulls ~1.5 GB of container images and builds libwebrtc (~10 min cold),
 * it needs UDP 50100-50200 (and 50300-50400 for the federated stack) plus
   host networking for LiveKit,
-* being path-filtered, it cannot be a required check; Renovate merges the
-  updates it covers only once it is green (see the repository root's `renovate.json`).
+* being path-filtered, it cannot be a required check, so the updates it covers
+  never automerge: a person merges them once it is green (see the repository
+  root's `renovate.json`).
 
 A GitHub-hosted `ubuntu-latest` runner is sufficient: the job owns the VM's
 network namespace, so host networking and arbitrary UDP ranges work, and
