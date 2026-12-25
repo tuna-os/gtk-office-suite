@@ -7,6 +7,7 @@
 #   tools/render-lab/run.sh --app decks --tier A # narrower
 #   RENDER_LAB_OUT=/tmp/x tools/render-lab/run.sh
 #   RENDER_LAB_CORPUS=real tools/render-lab/run.sh --app letters
+#   RENDER_LAB_CORPUS=real RENDER_LAB_SHARD=1/2 tools/render-lab/run.sh --app letters
 #
 # RENDER_LAB_CORPUS=real runs the published real documents of
 # tools/render-lab/real_corpus (#1200) instead of the single-feature
@@ -39,6 +40,7 @@ if [ -z "${RENDER_LAB:-}" ]; then
         -e RENDER_LAB_OUT="/workspace/$(realpath --relative-to="$REPO" "$OUT")" \
         -e RENDER_LAB_SKIP_BUILD="${RENDER_LAB_SKIP_BUILD:-}" \
         -e RENDER_LAB_CORPUS="${RENDER_LAB_CORPUS:-}" \
+        -e RENDER_LAB_SHARD="${RENDER_LAB_SHARD:-}" \
         -e RENDER_LAB_OFFICE_REFS="${RENDER_LAB_OFFICE_REFS:+/workspace/$(realpath --relative-to="$REPO" "${RENDER_LAB_OFFICE_REFS}")}" \
         -e RENDER_LAB_CORPUS_CACHE="${RENDER_LAB_CORPUS_CACHE:+/workspace/$(realpath --relative-to="$REPO" "${RENDER_LAB_CORPUS_CACHE}")}" \
         -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
@@ -68,6 +70,7 @@ mkdir -p "$OUT"
 echo "== fixtures"
 if [ -n "$REAL" ]; then
     python3 "$LAB/fetch_real_corpus.py" "$OUT/fixtures" "${APP_ARGS[@]}" \
+        ${RENDER_LAB_SHARD:+--shard "$RENDER_LAB_SHARD"} \
         --cache "${RENDER_LAB_CORPUS_CACHE:-$REPO/.cache/render-lab-corpus}"
 else
     python3 "$LAB/fixtures.py" "$OUT/fixtures"
