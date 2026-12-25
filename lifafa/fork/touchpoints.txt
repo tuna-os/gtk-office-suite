@@ -375,6 +375,10 @@ src/app/receipts_returned.rs
 # Mandelbrot (#3283); the hand-over itself is src/desktop/mandelbrot.rs.
 src/ui/calendar_page/inspect.rs
 
+# Share to Chat for a received attachment (#3279): the drawer's menu entry.
+# The rest is in src/desktop/chat_share.rs.
+src/ui/attachment_drawer/actions.rs
+
 # OpenPGP v6 (#759), fixed here. keys.rs and v6/store.rs: the store builds
 # KeyInfo itself, so upstream's nine-argument constructor and its #[allow],
 # which Ratchet counts, are gone. v6/verify.rs and v6/tests.rs: clear-signed

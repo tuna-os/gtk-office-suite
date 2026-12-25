@@ -1,0 +1,1 @@
+- Lifafa: right-click a file in the attachment drawer and choose “Share to Chat…”, shown while Mandelbrot is running, to offer a copy of it to a room you choose in Mandelbrot, which asks before it sends (#3279).
