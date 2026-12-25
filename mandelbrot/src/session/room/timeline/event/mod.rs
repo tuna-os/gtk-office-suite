@@ -15,7 +15,7 @@ use matrix_sdk_ui::timeline::{
     TimelineEventItemId, TimelineItemContent,
 };
 use ruma::{
-    MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId, UserId,
+    MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId,
     events::{AnySyncTimelineEvent, TimelineEventType, receipt::Receipt, relation::RelationType},
     serde::Raw,
 };
@@ -1253,16 +1253,6 @@ impl Event {
     pub(crate) fn counts_as_unread(&self) -> bool {
         let item = self.item();
         item.is_remote_event() && item.content().counts_as_unread()
-    }
-
-    /// Whether this `Event` can count as activity in a room.
-    ///
-    /// This includes content that counts as unread, plus membership changes for
-    /// our own user towards joining a room, so that freshly joined rooms are at
-    /// the top of the list.
-    pub(crate) fn counts_as_activity(&self, own_user_id: &UserId) -> bool {
-        let item = self.item();
-        item.is_remote_event() && item.content().counts_as_activity(own_user_id)
     }
 
     /// The `matrix.to` URI representation for this event.

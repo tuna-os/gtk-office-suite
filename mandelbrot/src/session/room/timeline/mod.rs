@@ -69,7 +69,6 @@ const FOCUSED_CONTEXT_EVENTS: u16 = 20;
 mod imp {
     use std::{
         cell::{Cell, OnceCell, RefCell},
-        iter,
         marker::PhantomData,
         sync::LazyLock,
     };
@@ -691,13 +690,6 @@ mod imp {
             // Update the header visibility of all the new additions, and the first item
             // after this batch.
             self.update_items_headers(pos, additions.len() as u32);
-
-            // Try to update the latest unread message.
-            if !additions.is_empty() {
-                self.room().update_latest_activity(
-                    additions.iter().filter_map(|i| i.downcast_ref::<Event>()),
-                );
-            }
         }
 
         /// Update the headers of the item at the given position and the given
@@ -964,9 +956,6 @@ mod imp {
                 self.event_map
                     .borrow_mut()
                     .insert(event.identifier(), event.clone());
-
-                // Try to update the latest unread message.
-                self.room().update_latest_activity(iter::once(event));
             }
         }
 
