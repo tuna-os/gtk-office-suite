@@ -2029,3 +2029,112 @@ fn live_tuta_account() {
     assert!(steps.iter().all(|(_, o)| o.is_ok()), "a live step failed");
     assert!(left.is_empty(), "the cleanup left something behind");
 }
+
+/// Ends the session [`live_tuta_totp_sign_in`] opened, also when it panics.
+struct SignedIn(HelperClient);
+
+impl Drop for SignedIn {
+    fn drop(&mut self) {
+        match self.0.request("revoke", Object::new()) {
+            Ok(_) => eprintln!("the live session was ended"),
+            Err(e) => eprintln!("could not end the live session: {}", e.code),
+        }
+    }
+}
+
+/// Stop at the first `rate_limited`, with no retry, once the message the
+/// user would see is checked. It fails the run: not every step was made.
+fn stop_if_throttled(error: &HelperError) {
+    if error.code != "rate_limited" {
+        return;
+    }
+    let shown = error.message();
+    assert_eq!(
+        shown,
+        crate::i18n::i18n(
+            "Tuta is limiting sign-ins for this account. Wait a few minutes, then try again."
+        )
+    );
+    assert_ne!(shown, HelperError::new("transport_failed").message());
+    eprintln!("throttling was observed and correctly named");
+    panic!("rate limited: the other steps were NOT completed; run this again later");
+}
+
+/// The password, then the code, against a real Tuta account with an
+/// authenticator app, holding the pending sign-in as the account form does:
+/// `TUTA_LIVE=<address>` with `TUTA_LIVE_PASSWORD`. The right code is asked
+/// for on stderr when it is needed, so run with `--nocapture`. It opens one
+/// session, ends it, and touches no mail (fork/MAINTAINING.md).
+#[test]
+#[ignore = "needs TUTA_LIVE (a live account with an authenticator app); run by hand"]
+fn live_tuta_totp_sign_in() {
+    use crate::worker::helper::{login, process_transport, HelperLogin};
+    use crate::worker::SecondFactorHold;
+    let Ok(email) = std::env::var("TUTA_LIVE") else {
+        eprintln!("TUTA_LIVE not set");
+        return;
+    };
+    let password = std::env::var("TUTA_LIVE_PASSWORD").expect("TUTA_LIVE_PASSWORD");
+    let inner = process_transport(super::SPEC);
+    // Only whether each sign-in carried a pending session, never its value.
+    let carried: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let (log, helper) = (carried.clone(), inner.clone());
+    let transport: Transport = Arc::new(move |request: &Value| {
+        if request["op"] == "login" {
+            let pending = request.get("pending_session").is_some();
+            log.lock().unwrap().push(pending);
+        }
+        helper(request)
+    });
+    let mut form = HelperLogin {
+        email: email.clone(),
+        password,
+        ..HelperLogin::default()
+    };
+    let mut hold = SecondFactorHold::default();
+    let mut sign_in = |totp: Option<String>| {
+        form.totp = totp;
+        form.pending = hold.begin(&form);
+        let reply = login(&transport, super::SPEC, &form);
+        hold.settle(reply.as_ref().err());
+        // Whether the next try would go to a pending sign-in.
+        let held = hold.begin(&form).is_some();
+        let outcome = reply.map(|session| {
+            SignedIn(HelperClient::new(super::SPEC, inner.clone(), &email, &session).unwrap())
+        });
+        if let Err(e) = &outcome {
+            stop_if_throttled(e);
+        }
+        (outcome, held)
+    };
+
+    let (outcome, held) = sign_in(None);
+    match outcome {
+        Ok(_session) => panic!("no code was asked for: the account has no authenticator app"),
+        Err(e) => assert_eq!(e.code, "second_factor_required", "password only"),
+    }
+    assert!(held, "no pending sign-in was handed back");
+    eprintln!("password: a code was asked for");
+
+    let (outcome, held) = sign_in(Some("000000".into()));
+    match outcome {
+        Ok(_session) => panic!("the wrong code 000000 signed in"),
+        Err(e) => assert_eq!(e.code, "second_factor_failed", "wrong code"),
+    }
+    assert!(held, "the wrong code lost the pending sign-in");
+    eprintln!("wrong code: refused, the sign-in is still pending");
+
+    eprintln!("enter the current code from the authenticator app, then Enter:");
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .expect("read the code");
+    let code: String = line.split_whitespace().collect();
+    assert!(!code.is_empty(), "no code was entered");
+    let (outcome, _) = sign_in(Some(code));
+    let _session = outcome.unwrap_or_else(|e| panic!("right code: {}", e.code));
+    eprintln!("right code: signed in");
+
+    let carried = carried.lock().unwrap();
+    assert_eq!(*carried, [false, true, true], "which tries were pending");
+}
