@@ -164,7 +164,7 @@ impl<E: Fn(WorkerEvent)> ProtonWorker<E> {
         uids: Vec<u32>,
         dest: String,
         failure: impl Fn(&str) -> String,
-    ) {
+    ) -> bool {
         let account_id = self.account_id;
         let emit = &self.emit;
         if let Err(e) = proton_move_uids(
@@ -180,7 +180,9 @@ impl<E: Fn(WorkerEvent)> ProtonWorker<E> {
         .await
         {
             emit(WorkerEvent::error(failure(&e.message())));
+            return false;
         }
+        true
     }
 
     /// Spam and Not Spam are moves: Proton learns from where mail is filed,
@@ -198,20 +200,21 @@ impl<E: Fn(WorkerEvent)> ProtonWorker<E> {
     /// the Trash they are moved there, the nearest it can do; in the Trash
     /// itself that leaves nothing to do but say so.
     pub(super) async fn on_purge_messages(&mut self, path: String, uids: Vec<u32>) {
-        match self.state.path_of(FolderKind::Trash) {
+        let ok = match self.state.path_of(FolderKind::Trash) {
             Some(trash) if trash != path => {
-                self.move_to(path, uids, trash, |e| {
+                self.move_to(path.clone(), uids.clone(), trash, |e| {
                     i18n_f("Could not move messages: {e}", &[("e", e)])
                 })
-                .await;
+                .await
             }
             _ => {
                 (self.emit)(WorkerEvent::error(permanent_delete_text()));
                 // The list took the rows out when it asked.
                 self.reload(&path).await;
+                false
             }
-        }
-        (self.emit)(WorkerEvent::BulkComplete);
+        };
+        (self.emit)(WorkerEvent::BulkSettled { path, uids, ok });
     }
 
     /// Show a folder as the server has it, after a change that did not go.
