@@ -26,6 +26,7 @@ decks/src/window.rs
 tables/src/chart_dialog.rs
 tables/src/main.rs
 tables/src/mail_ui.rs
+tables/src/sheet_actions.rs
 tables/src/persistence.rs
 tables/src/window.rs
 tables/src/window/chrome.rs

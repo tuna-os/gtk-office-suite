@@ -316,6 +316,15 @@ fn register_accels_and_labels(app: &adw::Application) {
         ("app.toggle-dark-mode", "Toggle Dark Mode"),
         ("app.quit", "Quit"),
     ]);
+    // Actions that more than one app adds itself.
+    actions::register_labels(&[
+        ("app.autosave-now", &i18n("Save Crash-Recovery Snapshot Now")),
+        ("app.new-window", &i18n("New Window")),
+        ("app.print", &i18n("Print…")),
+        ("app.export-pdf", &i18n("Export as PDF…")),
+        ("app.send-by-email", &i18n("Send by Email…")),
+        ("app.send-as-pdf-by-email", &i18n("Send as PDF by Email…")),
+    ]);
 }
 
 /// The app's settings, if its schema (with a `style` key) is installed; a
@@ -1168,6 +1177,20 @@ mod tests {
             assert!(!names().contains(&"app.share-to-chat".to_string()));
             action.set_enabled(true);
             assert!(names().contains(&"app.share-to-chat".to_string()));
+        });
+    }
+
+    /// The palette names Share to Chat in every app that installs it.
+    #[test]
+    fn share_to_chat_is_named_in_the_palette() {
+        crate::gtk_test::run(|| {
+            let app = adw::Application::builder().flags(gio::ApplicationFlags::NON_UNIQUE).build();
+            app.register(gio::Cancellable::NONE).expect("register");
+            chat_share::install(&app, || {});
+            let action = app.lookup_action("share-to-chat").and_downcast::<gio::SimpleAction>().expect("installed");
+            action.set_enabled(true);
+            let labels: Vec<String> = collect_palette_entries(&app).into_iter().map(|e| e.label).collect();
+            assert_eq!(labels, ["Share to Chat…"]);
         });
     }
 

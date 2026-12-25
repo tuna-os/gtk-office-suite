@@ -12072,6 +12072,22 @@ class ShareToChatMixin:
         self.assertEqual(reply.returncode, 0, reply.stderr)
         return reply.stdout.startswith("((true")
 
+    def _assert_palette_names_share_to_chat(self):
+        from dogtail import rawinput
+
+        rawinput.keyCombo("<Control>k")
+
+        def listed():
+            labels = {c.name for c in self.app.findChildren(lambda c: c.roleName == "label")}
+            self.assertIn("Share to Chat…", labels, "palette is missing Share to Chat")
+            # test-* actions exist only under GTK_OFFICE_TEST_MODE.
+            unlabeled = sorted(l for l in labels
+                               if l.startswith("unlabeled:") and not l.startswith("unlabeled: app.test-"))
+            self.assertEqual(unlabeled, [], "actions without registry labels: %s" % unlabeled)
+
+        self.eventually(listed)
+        rawinput.keyCombo("Escape")
+
     def test_share_to_chat_hands_the_document_to_a_running_mandelbrot(self):
         import subprocess
         import sys
@@ -12081,6 +12097,7 @@ class ShareToChatMixin:
         self.addCleanup(fake.wait)
         self.addCleanup(fake.kill)
         self.wait_until(self._enabled, bool, description="Share to Chat to be offered")
+        self._assert_palette_names_share_to_chat()
         self.gapplication_action(self.aid, "share-to-chat")
         request = os.path.join(self._out, "request")
         self.wait_until(lambda: os.path.exists(request), bool, description="Mandelbrot to be asked to share")
@@ -12116,8 +12133,21 @@ class LettersShareToChatSmoke(ShareToChatMixin, BaseGUITestCase):
         super().setUp()
 
     def test_share_to_chat_hands_the_document_to_a_running_mandelbrot(self):
-        self.wait_until(lambda: self.trigger_snapshot(self.aid)["paragraphs"], bool, description="the note to open")
+        import zipfile
+        from dogtail import rawinput
+
+        def text():
+            paragraphs = self.trigger_snapshot(self.aid)["paragraphs"]
+            return "".join(run["text"] for para in paragraphs for run in para["runs"])
+
+        self.wait_until(text, lambda t: "Quarterly numbers" in t, description="the note to open")
+        self.wait_for_node(roleName="text")
+        rawinput.keyCombo("<Control>End")
+        rawinput.typeText(" unsaved edit")
+        self.wait_until(text, lambda t: "unsaved edit" in t, description="the edit")
         super().test_share_to_chat_hands_the_document_to_a_running_mandelbrot()
+        with zipfile.ZipFile(os.path.join(self._out, "shared")) as docx:
+            self.assertIn("unsaved edit", docx.read("word/document.xml").decode())
 
 
 class TablesShareToChatSmoke(ShareToChatMixin, BaseGUITestCase):

@@ -101,7 +101,9 @@ impl SaveFormat {
 
 /// A tab title without the document extension it carries, so that a copy in
 /// another format is `note.docx`, not `note.md.docx`. Any other dot stays.
+/// A recovered tab's " (Recovered)" goes too.
 pub fn title_stem(title: &str) -> &str {
+    let title = title.trim_end_matches(" (Recovered)");
     match title.rsplit_once('.') {
         Some((stem, extension)) if SaveFormat::from_extension(extension).is_some() => stem,
         _ => title,
@@ -881,6 +883,8 @@ mod tests {
         assert_eq!(title_stem("Report.v2.DOCX"), "Report.v2");
         assert_eq!(title_stem("Why Rust 2.0"), "Why Rust 2.0");
         assert_eq!(title_stem("Untitled Document"), "Untitled Document");
+        assert_eq!(title_stem("note.md (Recovered)"), "note");
+        assert_eq!(title_stem("Untitled Document (Recovered)"), "Untitled Document");
     }
 
     #[test]

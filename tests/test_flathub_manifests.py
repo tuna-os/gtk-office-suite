@@ -199,3 +199,11 @@ def test_mandelbrots_call_prescreen_can_be_found_by_its_name():
     box = re.search(r"child: Gtk\.Box \{(.*?)Adw\.Bin camera_preview", blueprint, re.S).group(1)
     assert 'label: _("Join Call")' in box
     assert "accessible-role: group;" in box
+
+
+def test_apps_with_share_to_chat_may_see_mandelbrot():
+    # Without the talk-name the bus name is never seen and the action stays off.
+    for path in DEV:
+        for manifest in (path, path.replace(os.sep + "flatpak" + os.sep, os.sep + "flathub" + os.sep)):
+            with open(manifest) as f:
+                assert "--talk-name=org.tunaos.mandelbrot" in json.load(f)["finish-args"], manifest

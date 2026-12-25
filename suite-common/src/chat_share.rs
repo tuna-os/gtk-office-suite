@@ -59,6 +59,16 @@ pub fn enable_while_running(action: &gio::SimpleAction) {
     });
 }
 
+/// Add `app.share-to-chat`, which calls `share` and is offered only while
+/// Mandelbrot is running.
+pub fn install(app: &impl IsA<gio::ActionMap>, share: impl Fn() + 'static) {
+    let action = gio::SimpleAction::new("share-to-chat", None);
+    action.connect_activate(move |_, _| share());
+    enable_while_running(&action);
+    app.add_action(&action);
+    crate::actions::register_labels(&[("app.share-to-chat", &crate::i18n("Share to Chat…"))]);
+}
+
 /// The main menu's "Share to Chat…", for `app.share-to-chat`: not shown while
 /// the action is disabled.
 pub fn menu_item() -> gio::MenuItem {

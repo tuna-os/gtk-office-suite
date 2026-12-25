@@ -137,6 +137,13 @@ pub(crate) fn install(app: &impl IsA<gio::ActionMap>, ctl: &Ctl, grid: &gtk::Dra
         app.add_action(&act);
         suite_common::actions::register_labels(&[(&format!("app.{name}"), &suite_common::i18n(description))]);
     }
+    suite_common::actions::register_labels(&[
+        ("app.insert-rows", &suite_common::i18n("Insert Rows")),
+        ("app.insert-cols", &suite_common::i18n("Insert Columns")),
+        ("app.delete-rows", &suite_common::i18n("Delete Rows")),
+        ("app.delete-cols", &suite_common::i18n("Delete Columns")),
+        ("app.toggle-freeze-rows", &suite_common::i18n("Freeze Rows")),
+    ]);
     // (name, axis, insert?) — inserts go before the selection's first line,
     // as many lines as the selection spans; deletes remove the spanned lines.
     for (name, axis, insert) in [
@@ -192,4 +199,20 @@ pub(crate) fn install(app: &impl IsA<gio::ActionMap>, ctl: &Ctl, grid: &gtk::Dra
     }
 
     crate::protection_ui::install(app, ctl, grid, &refresh);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn share_to_chat_follows_send_by_email_in_the_menu() {
+        let menu = main_menu_section();
+        let text = |i: i32, name: &str| {
+            menu.item_attribute_value(i, name, Some(gtk4::glib::VariantTy::STRING)).and_then(|v| v.get::<String>())
+        };
+        assert_eq!(text(1, "action").as_deref(), Some("app.send-by-email"));
+        assert_eq!(text(2, "action").as_deref(), Some("app.share-to-chat"));
+        assert_eq!(text(2, "hidden-when").as_deref(), Some("action-disabled"));
+    }
 }

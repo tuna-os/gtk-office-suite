@@ -37,13 +37,9 @@ fn write_xlsx(ctl: &Ctl, target: &std::path::Path) -> Result<(), String> {
 /// `app.share-to-chat`, offered only while Mandelbrot is running.
 fn install_share_to_chat(app: &impl IsA<gio::ActionMap>, ctl: &Ctl, window: &adw::ApplicationWindow) {
     let (ctl, window) = (ctl.clone(), window.clone());
-    let act = gio::SimpleAction::new("share-to-chat", None);
-    act.connect_activate(move |_, _| {
+    suite_common::chat_share::install(app, move || {
         suite_common::chat_share::share_document(&window, &file_name(&ctl), |target| write_xlsx(&ctl, target));
     });
-    suite_common::chat_share::enable_while_running(&act);
-    app.add_action(&act);
-    suite_common::actions::register_labels(&[("app.share-to-chat", &suite_common::i18n("Share to Chat…"))]);
 }
 
 pub(crate) fn install(app: &impl IsA<gio::ActionMap>, ctl: &Ctl, window: &adw::ApplicationWindow) {
