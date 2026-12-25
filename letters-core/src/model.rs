@@ -713,6 +713,22 @@ impl Default for ParaStyle {
     }
 }
 
+impl ParaStyle {
+    /// The longest spacing or indent the Draft editor draws, in points: 512
+    /// inches, where the layout's default tab grid ends too, and past any
+    /// page.
+    pub const DRAFT_MAX_PT: f64 = 36_864.0;
+
+    /// A paragraph length in the Draft editor's pixels (GTK's 96 dpi), no
+    /// further from zero than [`Self::DRAFT_MAX_PT`]. A file may state a
+    /// length of any size, and the editor hands GTK 32-bit pixel counts
+    /// that it refuses out of range. Only what is drawn is bounded: the
+    /// style keeps the length it was given, so a save writes it back.
+    pub fn draft_px(pt: f64) -> i32 {
+        (pt.clamp(-Self::DRAFT_MAX_PT, Self::DRAFT_MAX_PT) * 96.0 / 72.0).round() as i32
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     pub text: String,
@@ -1882,6 +1898,29 @@ pub fn style_readout(tag_names: &[&str]) -> String {
         "Normal".to_string()
     } else {
         parts.join(" · ")
+    }
+}
+
+#[cfg(test)]
+mod draft_px_tests {
+    use super::ParaStyle;
+
+    /// The Draft editor draws an ordinary length at 96 dpi, as before, and
+    /// a length no page has at its bound, whatever the file states: the
+    /// editor adds its own margin to the result and GTK takes the sum.
+    #[test]
+    fn a_draft_length_is_bounded_whatever_the_file_states() {
+        assert_eq!(ParaStyle::draft_px(72.0), 96);
+        assert_eq!(ParaStyle::draft_px(10.0), 13);
+        assert_eq!(ParaStyle::draft_px(-18.0), -24);
+        assert_eq!(ParaStyle::draft_px(0.0), 0);
+        let max = ParaStyle::draft_px(ParaStyle::DRAFT_MAX_PT);
+        assert_eq!(max, 49_152);
+        for far in [36_865.0, 1_700_000_000.0, 6e17, f64::MAX, f64::INFINITY] {
+            assert_eq!(ParaStyle::draft_px(far), max, "{far}");
+            assert_eq!(ParaStyle::draft_px(-far), -max, "-{far}");
+        }
+        assert_eq!(ParaStyle::draft_px(f64::NAN), 0);
     }
 }
 

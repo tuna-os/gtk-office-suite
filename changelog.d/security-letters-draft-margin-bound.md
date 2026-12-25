@@ -1,0 +1,1 @@
+- Letters: a document that states a paragraph's right indent too large to be real no longer ends the app as it opens. The Draft editor draws a paragraph's spacing and indents at 512 inches at most; a 2.4 KB `.odt` with a right indent of 1,700,000,000 pt used to hand GTK a margin outside its range. The document keeps the lengths it states. (#2999)
