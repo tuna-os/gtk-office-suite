@@ -18,12 +18,16 @@
 //! room alias (`#room:example.org`), a user ID (`@alice:example.org`), a
 //! `matrix:` URI or a `https://matrix.to/#/…` link.
 
-use std::{cmp::Ordering, fmt};
+use std::{
+    cmp::Ordering,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use matrix_sdk::RoomState;
 use secular::normalized_lower_lay_string;
 
-use crate::session::RoomCategory;
+use crate::{session::RoomCategory, utils::LoadingState};
 
 /// Why a `target` could not be understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +111,71 @@ impl StartCallView {
     }
 }
 
+/// Whether a URI that the application was asked to open is a link to show,
+/// rather than a file to share.
+///
+/// Files are not all `file:` URIs: `GVfs` names those on network shares or
+/// phones by their own scheme, like `sftp:` or `smb:`.
+pub(crate) fn is_link_uri(uri: &str) -> bool {
+    uri.split_once(':').is_some_and(|(scheme, _)| {
+        ["matrix", "https", "http"]
+            .iter()
+            .any(|link| scheme.eq_ignore_ascii_case(link))
+    })
+}
+
+/// The local paths of the files to share, or `None` if there is no file or one
+/// of them has no local path: a part of a selection is never shared silently.
+pub(crate) fn shared_paths(
+    paths: impl IntoIterator<Item = Option<PathBuf>>,
+) -> Option<Vec<PathBuf>> {
+    paths
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .filter(|paths| !paths.is_empty())
+}
+
+/// The names of the files, to show to the person.
+pub(crate) fn file_names(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|path| {
+            path.file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The files of a `pending` share that a `new` one, which replaces it, does not
+/// have.
+pub(crate) fn left_out(pending: &[PathBuf], new: &[PathBuf]) -> Vec<PathBuf> {
+    pending
+        .iter()
+        .filter(|path| !new.contains(path))
+        .cloned()
+        .collect()
+}
+
+/// Whether the window can still come to show a session on its own, so that it
+/// is worth waiting for one.
+///
+/// `waits_for_person` is whether the window shows a page that only the person
+/// can leave, like the login or an error page.
+pub(crate) fn may_show_a_session(
+    list_state: LoadingState,
+    sessions: u32,
+    waits_for_person: bool,
+) -> bool {
+    !waits_for_person
+        && match list_state {
+            LoadingState::Initial | LoadingState::Loading => true,
+            LoadingState::Ready => sessions > 0,
+            LoadingState::Error => false,
+        }
+}
+
 /// Why a `share-file` request was refused before anything was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ShareError {
@@ -133,7 +202,7 @@ impl fmt::Display for ShareError {
 /// (`#alias:server`), or `None` to ask the person which room.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShareRequest {
-    pub(crate) path: std::path::PathBuf,
+    pub(crate) path: PathBuf,
     pub(crate) room: Option<String>,
 }
 
@@ -146,7 +215,7 @@ impl ShareRequest {
         if path.is_empty() {
             return Err(ShareError::NoFile);
         }
-        if !std::path::Path::new(path).is_absolute() {
+        if !Path::new(path).is_absolute() {
             return Err(ShareError::RelativePath(path.to_owned()));
         }
 
@@ -337,6 +406,79 @@ mod tests {
             StartCallView::new(Some((RoomState::Joined, true))),
             StartCallView::Room
         );
+    }
+
+    #[test]
+    fn opened_files_are_told_apart_from_matrix_links() {
+        for link in [
+            "matrix:r/suite:example.org",
+            "MATRIX:u/alice:example.org",
+            "https://matrix.to/#/#suite:example.org",
+            "http://matrix.to/#/#suite:example.org",
+        ] {
+            assert!(is_link_uri(link), "{link}");
+        }
+        // GVfs gives a file on a network share or a phone its own scheme.
+        for file in [
+            "file:///home/a/report.pdf",
+            "FILE:///run/user/1000/doc/1f/a%20b.png",
+            "sftp://host/home/a/report.pdf",
+            "smb://server/share/a.pdf",
+            "mtp://phone/DCIM/a.jpg",
+            "google-drive://a@example.org/id",
+        ] {
+            assert!(!is_link_uri(file), "{file}");
+        }
+    }
+
+    #[test]
+    fn a_share_is_refused_unless_every_file_has_a_path() {
+        let a = Some(PathBuf::from("/a.pdf"));
+        assert_eq!(
+            shared_paths([a.clone()]),
+            Some(vec![PathBuf::from("/a.pdf")])
+        );
+        assert_eq!(shared_paths([a, None]), None);
+        assert_eq!(shared_paths([]), None);
+    }
+
+    #[test]
+    fn files_are_named_without_their_folders() {
+        let paths = ["/x/a.pdf", "/y/b c.png"].map(PathBuf::from);
+        assert_eq!(file_names(&paths), "a.pdf, b c.png");
+    }
+
+    #[test]
+    fn a_new_share_leaves_out_the_files_it_does_not_repeat() {
+        let pending = ["/a", "/b"].map(PathBuf::from);
+        let new = ["/b", "/c"].map(PathBuf::from);
+        assert_eq!(left_out(&pending, &new), [PathBuf::from("/a")]);
+        assert_eq!(left_out(&pending, &pending), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_session_is_waited_for_while_it_can_still_be_shown() {
+        use LoadingState::{Initial, Loading, Ready};
+
+        for (state, sessions) in [(Initial, 0), (Loading, 0), (Ready, 1), (Ready, 2)] {
+            assert!(
+                may_show_a_session(state, sessions, false),
+                "{state:?} {sessions}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_session_is_not_waited_for_when_none_can_be_shown() {
+        use LoadingState::{Error, Loading, Ready};
+
+        // Signed out.
+        assert!(!may_show_a_session(Ready, 0, false));
+        // The list of sessions could not be restored.
+        assert!(!may_show_a_session(Error, 0, false));
+        // The window shows the login or error page.
+        assert!(!may_show_a_session(Ready, 1, true));
+        assert!(!may_show_a_session(Loading, 0, true));
     }
 
     #[test]

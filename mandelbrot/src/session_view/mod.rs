@@ -625,6 +625,8 @@ mod imp {
         }
 
         /// Send the given file in the room being shown, if a room is.
+        ///
+        /// Returns `false` if it could not be.
         pub(super) async fn send_file(&self, file: gio::File) -> bool {
             self.content.send_file(file).await
         }
@@ -769,7 +771,8 @@ impl SessionView {
 
     /// Send the given file in the room being shown, if a room is.
     ///
-    /// Returns `false` if no room is shown.
+    /// Returns `false` if no room is shown, or if its composer cannot take the
+    /// file.
     pub(crate) async fn send_file(&self, file: gio::File) -> bool {
         self.imp().send_file(file).await
     }

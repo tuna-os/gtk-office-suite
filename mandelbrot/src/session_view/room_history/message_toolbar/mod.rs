@@ -1618,27 +1618,33 @@ mod imp {
         ///
         /// Shows a preview of the file first, if possible, and asks the user to
         /// confirm the action.
-        pub(super) async fn send_file(&self, file: gio::File) {
+        ///
+        /// Returns `false` if the composer cannot take the file, because no
+        /// message can be written or another one is being sent.
+        pub(super) async fn send_file(&self, file: gio::File) -> bool {
             if !self.can_compose_message() {
-                return;
+                return false;
             }
             let Some(timeline) = self.timeline.upgrade() else {
-                return;
+                return false;
             };
 
-            self.send_file_to(&timeline, file).await;
+            self.send_file_to(&timeline, file).await
         }
 
         /// Like [`Self::send_file()`], for the given timeline.
         ///
         /// The caller checks that we can send a message there, before anything
         /// is awaited.
-        async fn send_file_to(&self, timeline: &Timeline, file: gio::File) {
+        ///
+        /// Returns `false` if another message is being sent.
+        async fn send_file_to(&self, timeline: &Timeline, file: gio::File) -> bool {
             let Some(_send_guard) = self.send_guard.try_lock() else {
-                return;
+                return false;
             };
 
             self.send_file_inner(timeline, file).await;
+            true
         }
 
         /// Preview the given file and send it to the given timeline.
@@ -1958,8 +1964,10 @@ impl MessageToolbar {
     ///
     /// Shows a preview of the file first, if possible, and asks the user to
     /// confirm the action.
-    pub(crate) async fn send_file(&self, file: gio::File) {
-        self.imp().send_file(file).await;
+    ///
+    /// Returns `false` if the composer cannot take the file.
+    pub(crate) async fn send_file(&self, file: gio::File) -> bool {
+        self.imp().send_file(file).await
     }
 
     /// Handle a paste action.
