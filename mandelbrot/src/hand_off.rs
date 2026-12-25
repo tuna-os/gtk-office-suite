@@ -114,8 +114,8 @@ impl StartCallView {
 /// Whether a URI that the application was asked to open is a link to show,
 /// rather than a file to share.
 ///
-/// Files are not all `file:` URIs: `GVfs` names those on network shares or phones
-/// by their own scheme, like `sftp:` or `smb:`.
+/// Files are not all `file:` URIs: `GVfs` names those on network shares or
+/// phones by their own scheme, like `sftp:` or `smb:`.
 pub(crate) fn is_link_uri(uri: &str) -> bool {
     uri.split_once(':').is_some_and(|(scheme, _)| {
         ["matrix", "https", "http"]
