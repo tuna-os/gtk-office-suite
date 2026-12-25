@@ -2374,7 +2374,9 @@ Hylki can put a digital signature on a PDF you send, with a visible stamp that
 names the signer and the date. It uses the certificate
 gpgsm holds for your address, the same one as for S/MIME: see step 1 of
 [S/MIME](#smime-signed-mail) to import one. gpg-agent keeps the key and asks
-for its passphrase.
+for its passphrase. Each PDF is signed twice, first by gpgsm to choose and
+check the certificate, so a smartcard that asks for its PIN every time asks
+twice.
 
 - **In a message you are writing:** right-click the attached PDF, choose
   *Sign PDF…*, then the address to sign as. The PDF opens on its last page

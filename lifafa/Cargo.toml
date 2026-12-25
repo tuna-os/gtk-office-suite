@@ -124,6 +124,8 @@ dirs = "7"
 # CSP nonce comes from the OS CSPRNG. All three are already in the dependency
 # graph (keyring, the mail stack, ring), so naming them here adds no new downloads.
 sha2 = "0.11"
+# DER for the CMS of a PDF signature (ADR 0019).
+der = { version = "0.8", features = ["alloc", "oid"] }
 base64 = "0.23"
 getrandom = "0.4"
 

@@ -7,6 +7,12 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Changed: how a PDF signature is made** (#3397). A signed PDF now has an
+  `ETSI.CAdES.detached` signature that names its certificate in a signed
+  attribute. gpgsm still picks and checks the certificate, and gpg-agent
+  still holds the key. Each PDF is signed twice, so a smartcard that asks
+  for its PIN every time asks twice.
+
 - **Added: join a Matrix call from the calendar** (#3283). An event with a
   link to a Matrix room (`matrix:` or matrix.to) has **Join Meeting**. It
   opens the room's call screen in Mandelbrot, where you choose the camera

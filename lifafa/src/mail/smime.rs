@@ -6,7 +6,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use crate::i18n::i18n;
 
@@ -31,8 +31,14 @@ impl Gpgsm {
     }
 
     pub(crate) fn command(&self) -> Command {
-        let mut c = Command::new("gpgsm");
+        let mut c = self.tool("gpgsm");
         c.args(["--batch", "--no-tty", "--status-fd", "2"]);
+        c
+    }
+
+    /// Another GnuPG program, on the same home and so the same gpg-agent.
+    pub(crate) fn tool(&self, program: &str) -> Command {
+        let mut c = Command::new(program);
         if let Some(h) = &self.home {
             c.env("GNUPGHOME", h);
         }
@@ -223,6 +229,19 @@ pub(crate) fn sign_detached(
     data: &[u8],
     signer: &str,
 ) -> Result<(Vec<u8>, &'static str), SignError> {
+    sign_detached_naming(gpgsm, data, signer).map(|(der, micalg, _)| (der, micalg))
+}
+
+/// A signature, its `micalg` and the fingerprint of the certificate that made
+/// it.
+type Signed = (Vec<u8>, &'static str, String);
+
+/// [`sign_detached`] that also says which certificate gpgsm used.
+pub(crate) fn sign_detached_naming(
+    gpgsm: &Gpgsm,
+    data: &[u8],
+    signer: &str,
+) -> Result<Signed, SignError> {
     match run_sign(gpgsm, data, signer, false) {
         Err(Refused {
             crl_failed: true, ..
@@ -240,27 +259,37 @@ struct Refused {
     crl_failed: bool,
 }
 
-fn run_sign(
-    gpgsm: &Gpgsm,
-    data: &[u8],
-    signer: &str,
-    skip_crl: bool,
-) -> Result<(Vec<u8>, &'static str), Refused> {
+fn run_sign(gpgsm: &Gpgsm, data: &[u8], signer: &str, skip_crl: bool) -> Result<Signed, Refused> {
     let mut command = gpgsm.command();
     if skip_crl {
         command.arg("--disable-crl-checks");
     }
-    let spawned = command
-        .args(["--detach-sign", "--local-user", signer])
+    command.args(["--detach-sign", "--local-user", signer]);
+    let out = output_fed(command, data).map_err(|e| Refused {
+        error: SignError::Other(format!("gpgsm: {e}")),
+        crl_failed: false,
+    })?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let created = stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("[GNUPG:] SIG_CREATED "));
+    match created {
+        Some(rest) if out.status.success() && !out.stdout.is_empty() => {
+            // The fingerprint is SIG_CREATED's last field.
+            let fingerprint = rest.split_whitespace().last().unwrap_or_default();
+            Ok((out.stdout, micalg(rest), fingerprint.to_string()))
+        }
+        _ => Err(refusal(&stderr)),
+    }
+}
+
+/// What `command` says when `data` is its standard input.
+pub(crate) fn output_fed(mut command: Command, data: &[u8]) -> std::io::Result<Output> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn();
-    let other = |e: std::io::Error| Refused {
-        error: SignError::Other(format!("gpgsm: {e}")),
-        crl_failed: false,
-    };
-    let mut child = spawned.map_err(other)?;
+        .spawn()?;
     // Fed from a thread: gpgsm may write before it has read everything, and
     // a pipe full both ways is a deadlock.
     let stdin = child.stdin.take();
@@ -270,18 +299,9 @@ fn run_sign(
             let _ = s.write_all(&input);
         }
     });
-    let out = child.wait_with_output().map_err(other)?;
+    let out = child.wait_with_output()?;
     let _ = feeder.join();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let created = stderr
-        .lines()
-        .find_map(|l| l.strip_prefix("[GNUPG:] SIG_CREATED "));
-    match created {
-        Some(rest) if out.status.success() && !out.stdout.is_empty() => {
-            Ok((out.stdout, micalg(rest)))
-        }
-        _ => Err(refusal(&stderr)),
-    }
+    Ok(out)
 }
 
 /// What gpgsm's status and log lines say went wrong. The `INV_SGNR`
@@ -328,6 +348,41 @@ fn micalg(sig_created: &str) -> &'static str {
         Some("11") => "sha-224",
         _ => "sha-256",
     }
+}
+
+/// Whether a test that needs `tools` can run. A missing one skips the test on
+/// a developer's machine and fails it in CI (ADR 0019).
+#[cfg(test)]
+pub(crate) fn test_tools(tools: &[&str]) -> bool {
+    tools.iter().all(|tool| {
+        let there = Command::new(tool).arg("--version").output().is_ok();
+        assert!(
+            there || std::env::var_os("CI").is_none(),
+            "{tool} is not installed, and CI may not skip this test"
+        );
+        if !there {
+            eprintln!("skipped: {tool} is not installed");
+        }
+        there
+    })
+}
+
+/// Has `home`'s agent answer every prompt with an empty passphrase: importing
+/// a PKCS#12 file asks for one, and a test has nobody to type it.
+#[cfg(test)]
+pub(crate) fn silent_pinentry(home: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let program = home.join("pinentry");
+    let script = "#!/bin/sh\necho OK\nwhile read -r line; do echo OK; \
+                  [ \"$line\" = BYE ] && exit; done\n";
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // No prompt to trust a root either.
+    let conf = format!(
+        "pinentry-program {}\nno-allow-mark-trusted\n",
+        program.display()
+    );
+    std::fs::write(home.join("gpg-agent.conf"), conf).unwrap();
 }
 
 #[cfg(test)]
@@ -398,11 +453,8 @@ mod tests {
 
     #[test]
     fn imports_pkcs12_and_signs_pdf_through_gpgsm() {
-        for program in ["openssl", "gpgsm"] {
-            if Command::new(program).arg("--version").output().is_err() {
-                eprintln!("{program} not installed; skipping S/MIME import integration test");
-                return;
-            }
+        if !test_tools(&["openssl", "gpgsm"]) {
+            return;
         }
 
         let temp = TestDir::new();
@@ -453,6 +505,7 @@ mod tests {
             String::from_utf8_lossy(&bundled.stderr)
         );
 
+        silent_pinentry(&home);
         let gpgsm = Gpgsm::at(home.clone());
         let summary = import_certificate(&gpgsm, &bundle).unwrap();
         assert!(summary.imported + summary.unchanged > 0);
@@ -480,6 +533,9 @@ mod tests {
 
     #[test]
     fn an_empty_keybox_has_no_signing_certificate() {
+        if !test_tools(&["gpgsm"]) {
+            return;
+        }
         let home = std::env::temp_dir().join(format!("hylki-empty-gpgsm-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let gpgsm = Gpgsm::at(home.clone());

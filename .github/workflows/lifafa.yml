@@ -77,7 +77,8 @@ jobs:
             gstreamer1-devel gstreamer1-plugins-base-devel \
             cairo-devel pango-devel openssl-devel clang-devel dbus-devel gettext \
             xorg-x11-server-Xvfb mesa-dri-drivers \
-            dbus-daemon gnome-keyring libsecret util-linux-core
+            dbus-daemon gnome-keyring libsecret util-linux-core \
+            gnupg2 gnupg2-smime gnupg2-dirmngr openssl
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -101,6 +102,8 @@ jobs:
         run: cargo check --all-targets --locked
       # GSK_RENDERER=cairo: Xvfb has no GPU, and the widget tests only need
       # GTK and libadwaita to initialise.
+      # The gpgsm tests (ADR 0019) fail rather than skip when CI is set,
+      # as Actions sets it, and a tool is missing.
       - name: cargo test --locked
         working-directory: lifafa
         env:
