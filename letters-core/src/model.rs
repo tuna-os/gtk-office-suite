@@ -800,6 +800,15 @@ impl Paragraph {
     }
 }
 
+/// The text of footnotes, as a document's footnote style sets it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NoteStyle {
+    pub size_hp: u16,
+    /// A multiple of single line spacing.
+    pub line_spacing: f32,
+    pub space_after_pt: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub paragraphs: Vec<Paragraph>,
@@ -879,6 +888,10 @@ pub struct Document {
     /// application's own heading look (`layout::heading_scale`, bold).
     #[serde(default)]
     pub heading_styles: Vec<RunStyle>,
+    /// How the document's footnote style sets its notes' text; None means
+    /// the application's own look (`layout::NOTE_SCALE`).
+    #[serde(default)]
+    pub note_style: Option<NoteStyle>,
     /// The comments, by ascending id (`crate::comments`).
     #[serde(default)]
     pub comments: Vec<Comment>,
@@ -1198,6 +1211,7 @@ impl Document {
             page: None,
             base_font: BaseFont::default(),
             heading_styles: Vec::new(),
+            note_style: None,
             comments: Vec::new(),
             table_columns: Default::default(),
             table_rows: Default::default(),
