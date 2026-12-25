@@ -55,6 +55,7 @@ pub(crate) fn register(app: &adw::Application, window: &adw::ApplicationWindow, 
     });
     suite_common::chat_share::enable_while_running(&act);
     app.add_action(&act);
+    suite_common::actions::register_labels(&[("app.present-in-call", &suite_common::i18n("Present in Call…"))]);
 }
 
 #[cfg(test)]
@@ -72,5 +73,18 @@ mod tests {
             m.item_attribute_value(0, "hidden-when", None).and_then(|v| v.str().map(str::to_owned)).as_deref(),
             Some("action-disabled")
         );
+    }
+
+    #[test]
+    fn the_palette_has_a_name_for_present_in_call() {
+        suite_common::gtk_test::run(|| {
+            let app = adw::Application::builder().flags(gio::ApplicationFlags::NON_UNIQUE).build();
+            app.register(gio::Cancellable::NONE).expect("register");
+            register(&app, &adw::ApplicationWindow::new(&app), &adw::HeaderBar::new());
+            assert_eq!(
+                suite_common::actions::label_for("app.present-in-call").as_deref(),
+                Some("Present in Call…")
+            );
+        });
     }
 }

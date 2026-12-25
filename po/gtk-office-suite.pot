@@ -133,6 +133,10 @@ msgstr ""
 msgid "Share to Chat…"
 msgstr ""
 
+#: decks/src/call_ui.rs:58
+msgid "Present in Call…"
+msgstr ""
+
 #: suite-common/src/lib.rs:321
 msgid "Save Crash-Recovery Snapshot Now"
 msgstr ""

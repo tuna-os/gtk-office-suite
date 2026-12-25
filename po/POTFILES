@@ -23,6 +23,7 @@ letters/src/window/import_article.rs
 letters/src/window/saving.rs
 decks/src/main.rs
 decks/src/window.rs
+decks/src/call_ui.rs
 tables/src/chart_dialog.rs
 tables/src/main.rs
 tables/src/mail_ui.rs

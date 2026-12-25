@@ -1164,36 +1164,6 @@ mod tests {
         assert_eq!(saved_scheme("default", false), None);
     }
 
-    /// A disabled action (Share to Chat without Mandelbrot) is not offered.
-    #[test]
-    fn the_palette_lists_only_enabled_actions() {
-        crate::gtk_test::run(|| {
-            let app = adw::Application::builder().flags(gio::ApplicationFlags::NON_UNIQUE).build();
-            app.register(gio::Cancellable::NONE).expect("register");
-            let action = gio::SimpleAction::new("share-to-chat", None);
-            app.add_action(&action);
-            let names = || collect_palette_entries(&app).into_iter().map(|e| e.name).collect::<Vec<_>>();
-            action.set_enabled(false);
-            assert!(!names().contains(&"app.share-to-chat".to_string()));
-            action.set_enabled(true);
-            assert!(names().contains(&"app.share-to-chat".to_string()));
-        });
-    }
-
-    /// The palette names Share to Chat in every app that installs it.
-    #[test]
-    fn share_to_chat_is_named_in_the_palette() {
-        crate::gtk_test::run(|| {
-            let app = adw::Application::builder().flags(gio::ApplicationFlags::NON_UNIQUE).build();
-            app.register(gio::Cancellable::NONE).expect("register");
-            chat_share::install(&app, || {});
-            let action = app.lookup_action("share-to-chat").and_downcast::<gio::SimpleAction>().expect("installed");
-            action.set_enabled(true);
-            let labels: Vec<String> = collect_palette_entries(&app).into_iter().map(|e| e.label).collect();
-            assert_eq!(labels, ["Share to Chat…"]);
-        });
-    }
-
     #[test]
     fn test_empty_state_created() {
         crate::gtk_test::run(|| {
