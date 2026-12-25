@@ -1062,6 +1062,9 @@ pub fn read_pptx(path: &str) -> Result<Deck, String> {
                                     let k = scale.text_factor();
                                     let onto = |v: u32| ((v as f64) * k).round().max(1.0) as u32;
                                     chart.text_size = chart.text_size.map(onto);
+                                    // A bare pie's inset is a fixed length
+                                    // on the page, so it scales like text.
+                                    chart.pie_inset = ((k - 1.0).abs() > 1e-6).then_some(super::chart::ChartData::PIE_INSET * k);
                                     if let Some(t) = chart.title.as_mut() {
                                         t.size = t.size.map(onto);
                                     }
