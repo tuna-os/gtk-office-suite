@@ -12,7 +12,7 @@
         "the link text spills over the empty cells after it instead of clipping (#1328)"
       ],
       "permitted_losses": [],
-      "used_by": ["tables-core/tests/hyperlink_overflow.rs"]
+      "used_by": ["tables-core/tests/it/hyperlink_overflow.rs"]
     },
     "two_sheets.ods": {
       "author": {"app": "odfpy (scripts/gen_test_fixtures.py)", "version": "1.4.1"},
@@ -25,7 +25,7 @@
         "the first sheet is active after load"
       ],
       "permitted_losses": [],
-      "used_by": ["tables-core/src/io/load.rs", "tables-core/tests/save_capability.rs"]
+      "used_by": ["tables-core/src/io/load.rs", "tables-core/tests/it/save_capability.rs"]
     },
     "offset_start.ods": {
       "author": {"app": "odfpy (scripts/gen_test_fixtures.py)", "version": "1.4.1"},
@@ -48,7 +48,7 @@
         "a stock (open-high-low-close) chart anchored at G20, which Tables cannot hold, so a save must ask first (#1658)"
       ],
       "permitted_losses": [{"what": "the stock chart, which a save drops after asking (unsupported-charts)", "issue": 1658}],
-      "used_by": ["tables-core/tests/chart_loss_fixture.rs", "tests/gui/test_smoke.py"]
+      "used_by": ["tables-core/tests/it/chart_loss_fixture.rs", "tests/gui/test_smoke.py"]
     }
   }
 }

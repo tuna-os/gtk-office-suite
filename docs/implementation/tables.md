@@ -138,7 +138,7 @@ its dependent acceptance. No dates or effort estimates are assigned.
 
 ## TBL-001 — Complete the XLSX loss ledger and save consent
 
-**Goal/problem and evidence.** `tables-core/tests/xlsx_loss_budget.rs::BUDGET`
+**Goal/problem and evidence.** `tables-core/tests/it/xlsx_loss_budget.rs::BUDGET`
 currently asserts broad chart existence rather than individual fields and
 explicitly loses later-sheet charts/rules and filter-vs-manual-hide identity.
 `io/loss.rs::content_a_save_drops` combines model and original-package scanning.

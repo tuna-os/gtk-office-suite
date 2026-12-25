@@ -149,7 +149,7 @@ that claims the profile MUST test both.
 2. **The values computed from equal documents are equal.** Only *inputs* are replicated, never
    computed values (section 8), so every program computes the values itself, and the same inputs
    MUST give the same bits, text and errors on every peer. The test is
-   `tables-core/tests/determinism.rs`. Functions whose result differs between two evaluations
+   `tables-core/tests/it/determinism.rs`. Functions whose result differs between two evaluations
    (`RAND`, `NOW`, `TODAY`) are outside the guarantee until a program pins them.
 
 Two edits to **one cell** at once are two writes of one register, and Loro picks one by its own
@@ -320,7 +320,7 @@ one program are that program's; the rest are the profile's):
 |---|---|
 | The base-version rule: a head that moved does not drop a valid update; an update on another base is skipped and counts toward `seq`; only a covering version restarts a session | `collab/dcp-core` `updates::tests` |
 | Convergence and replay equality; deltas equal a replay; a joiner from a snapshot equals a fork | `tables-core` `collab_tests` |
-| Determinism of the computed values | `tables-core/tests/determinism.rs` |
+| Determinism of the computed values | `tables-core/tests/it/determinism.rs` |
 | Two processes and two replicas converge through a real Durable Streams server: concurrent edits to different cells and to one cell, a one-cell delta is small, an offline gap catches up, a tampered record is dropped and reported, a viewer cannot publish | `collab/headless` `two_instances` |
 | `covers` (section 8.3): a version names the end of the applied prefix, not an update the shell has not applied; a rejected or dropped update does not stall the prefix; two live editors that save after exchanging updates are not in conflict, a writer with no session next to a covered head is; an ordinary save is a child of the version it started from and of every covered head | `collab/collabd` `tests/daemon.rs`; `collab/dcp-core` `graph::tests` and `publish::tests`; `collab/dcp-streams` `a_version_through_a_prefix_claims_the_prefix_and_writes_no_resume_hint` |
 

@@ -31,7 +31,7 @@ Everything below was read on `origin/main` at `287657b8`.
 
 | Piece | Where | State |
 |---|---|---|
-| **Tables: the workbook as a Loro document** | `tables-core/src/controller/collab.rs` (737 lines), `collab_tests.rs` (120), `tests/determinism.rs` (136); feature `collab = ["dep:loro", "dep:serde", "dep:serde_json"]` in `tables-core/Cargo.toml:31`, `loro = "1.16"` optional | `Replica` with `new(peer, &state)`, `fork`, `from_updates`, `export_all`, `merge_from`, `record(&state, &ops)`, `rebuild() -> WorkbookState`. Cells are registers keyed `<row id>\|<col id>\|<field>`, rows and columns are stable-id lists, sheets a movable list with delete-wins tombstones. **No transport, no delta export, no remote import other than `merge_from(&Replica)`.** The module's own "known limits": a remote change rebuilds the workbook, so the local undo no longer applies. |
+| **Tables: the workbook as a Loro document** | `tables-core/src/controller/collab.rs` (737 lines), `collab_tests.rs` (120), `tests/it/determinism.rs` (136); feature `collab = ["dep:loro", "dep:serde", "dep:serde_json"]` in `tables-core/Cargo.toml:31`, `loro = "1.16"` optional | `Replica` with `new(peer, &state)`, `fork`, `from_updates`, `export_all`, `merge_from`, `record(&state, &ops)`, `rebuild() -> WorkbookState`. Cells are registers keyed `<row id>\|<col id>\|<field>`, rows and columns are stable-id lists, sheets a movable list with delete-wins tombstones. **No transport, no delta export, no remote import other than `merge_from(&Replica)`.** The module's own "known limits": a remote change rebuilds the workbook, so the local undo no longer applies. |
 | **Decks: the deck as a Loro movable tree** | `decks-core/src/collab.rs` (463), `collab_tests.rs` (318); feature `collab = ["dep:loro"]` | Same shape and same limits; `ops.rs` addresses by stable ids, so a local op maps onto the tree one to one. |
 | **Letters** | nothing on `main` | `letters-core` has the live model (ADR 0010 stage 3c, `letters/src/live.rs`) but no `collab` feature. |
 | **Undo** | `suite-common-core/src/ops.rs` (`Op`, `History`, ADR 0011) | Tables is on it; `History::step` clears the **whole** history when one stored step no longer applies (`ops.rs`, the `Err(_) => self.clear()` arm). ADR 0011 says a step that does not fit is dropped, singular; the code drops all of them. |
@@ -184,7 +184,7 @@ option B (the file is the record, the CRDT is session-scoped) expressed in DCP t
    just before it saw a newer version; the profile has to say that for Loro the session
    base is version zero for the life of the session, or the receiver has to take a
    profile hook for it. The determinism rule (spec 7 rule 6) is already tested in
-   `tables-core/tests/determinism.rs`.
+   `tables-core/tests/it/determinism.rs`.
 7. **Compaction is out of scope.** Updates are retained; `covers` is written on versions
    but no reader discards anything. The Matrix room and the Streams log grow without bound
    in the meantime (a stated limit, not a fix).
@@ -699,7 +699,7 @@ journey has passed at a recorded revision (spec 12 says the same):
 
 | Entry id | requires | Evidence it would cite |
 |---|---|---|
-| `tables.collab.replica-converges` | `model` | `tables-core::controller::collab_tests::two_peers_editing_at_once_converge_and_equal_a_replay` (exists), `…::delta_updates_equal_a_replay` (PR 1), `tables-core::determinism::…` |
+| `tables.collab.replica-converges` | `model` | `tables-core::controller::collab_tests::two_peers_editing_at_once_converge_and_equal_a_replay` (exists), `…::delta_updates_equal_a_replay` (PR 1), `tables-core::it::determinism::…` |
 | `tables.collab.undo-is-mine` | `model`, `gui` | `suite-common-core::ops::tests::remote_ops_drop_only_the_steps_they_break` (PR 1), `tests/gui/test_collab.py::TablesCollabStreams::test_undo_is_mine` |
 | `tables.collab.streams-two-instances` | `bridge`, `gui` | `tables::bin/tables::collab_session::tests::…`, `tests/gui/test_collab.py::TablesCollabStreams::test_two_instances_converge` |
 | `tables.collab.two-heads` | `gui` | `…::test_second_head_is_shown_and_resolved` |

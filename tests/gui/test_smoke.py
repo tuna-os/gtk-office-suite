@@ -3898,7 +3898,7 @@ class TablesChartLossSmoke(TablesCellEntryMixin, BaseGUITestCase):
     tables-core/tests/fixtures/stock-chart.xlsx has a bar chart Tables keeps
     and a stock chart it cannot. An edit then Ctrl+S asks first, naming the
     charts it would drop, and Cancel leaves the file as it was, byte for
-    byte. The reader's side is tables-core/tests/chart_loss_fixture.rs."""
+    byte. The reader's side is tables-core/tests/it/chart_loss_fixture.rs."""
 
     app_name = "tables"
     FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
@@ -10842,7 +10842,7 @@ class TablesPivotSmoke(TablesCellEntryMixin, BaseGUITestCase):
     column, the last summed) and where it goes typed into Place At; a
     source edit shows only after Refresh Pivot Tables, and one undo takes
     the refresh back. The grouping, the column field and the sums are
-    tables_core's (tables-core/tests/pivot_and_protection_tests.rs pins
+    tables_core's (tables-core/tests/it/pivot_and_protection_tests.rs pins
     them); this proves the dialog's placement and the refresh reach them.
     GTK 4 implements no AT-SPI grab_focus, so the combo rows are left at
     their defaults and Place At is set through the editable-text
@@ -10927,7 +10927,7 @@ class TablesDynamicArraySmoke(TablesCellEntryMixin, BaseGUITestCase):
     #SPILL! in its anchor, and the grid recovers when the blocker goes and
     follows undo and redo; an empty result shows #CALC! until its source
     matches (#1659). The spill, its blocking, its clearing and the errors
-    are the engine's (tables-core/tests/dynamic_arrays.rs pins them); this
+    are the engine's (tables-core/tests/it/dynamic_arrays.rs pins them); this
     proves they reach the visible grid, with no spill logic in the widget
     code."""
 
