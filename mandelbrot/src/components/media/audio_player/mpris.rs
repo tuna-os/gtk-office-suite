@@ -77,11 +77,16 @@ pub(crate) trait MprisPlayer: 'static {
     fn title(&self) -> String;
     fn is_playing(&self) -> bool;
     fn position(&self) -> i64;
+    /// The duration, or 0 if it is unknown.
     fn duration(&self) -> i64;
+    /// Whether [`MprisPlayer::seek_to`] does anything.
+    fn is_seekable(&self) -> bool;
     fn volume(&self) -> f64;
     fn set_volume(&self, volume: f64);
     fn play(&self);
     fn pause(&self);
+    /// Seek to `position`. Whoever publishes the player reports where it lands
+    /// with [`Publication::seeked`].
     fn seek_to(&self, position: i64);
     /// Present the application.
     fn raise(&self);
@@ -93,6 +98,7 @@ struct State {
     status: &'static str,
     title: String,
     duration: i64,
+    seekable: bool,
     volume: f64,
 }
 
@@ -126,17 +132,21 @@ impl Shared {
             status,
             title: self.player.title(),
             duration: self.player.duration(),
+            seekable: self.player.is_seekable(),
             volume: self.player.volume(),
         }
     }
 
     fn metadata(&self, state: &State) -> glib::Variant {
-        HashMap::from([
+        let mut metadata = HashMap::from([
             ("mpris:trackid", self.track_id.to_variant()),
-            ("mpris:length", state.duration.to_variant()),
             ("xesam:title", state.title.to_variant()),
-        ])
-        .to_variant()
+        ]);
+        // 0 means that the duration is unknown.
+        if state.duration > 0 {
+            metadata.insert("mpris:length", state.duration.to_variant());
+        }
+        metadata.to_variant()
     }
 
     fn property(&self, interface: &str, name: &str) -> glib::Variant {
@@ -151,9 +161,8 @@ impl Shared {
             (_, "Position") => self.player.position().to_variant(),
             (_, "Volume") => self.player.volume().to_variant(),
             (_, "Rate" | "MinimumRate" | "MaximumRate") => 1.0_f64.to_variant(),
-            (_, "CanRaise" | "CanPlay" | "CanPause" | "CanSeek" | "CanControl") => {
-                true.to_variant()
-            }
+            (_, "CanSeek") => self.player.is_seekable().to_variant(),
+            (_, "CanRaise" | "CanPlay" | "CanPause" | "CanControl") => true.to_variant(),
             // CanQuit, HasTrackList, CanGoNext and CanGoPrevious.
             _ => false.to_variant(),
         }
@@ -168,33 +177,35 @@ impl Shared {
             "Play" | "PlayPause" => player.play(),
             "Stop" => {
                 player.pause();
-                self.seek(0);
-                self.stopped.set(true);
+                // A player that cannot go back to the start is only paused.
+                if player.is_seekable() {
+                    player.seek_to(0);
+                    self.stopped.set(true);
+                }
             }
             "Seek" => {
                 if let Some((offset,)) = parameters.get::<(i64,)>() {
-                    let target = player.position().saturating_add(offset);
-                    self.seek(target.clamp(0, player.duration().max(0)));
+                    let mut target = player.position().saturating_add(offset).max(0);
+                    if player.duration() > 0 {
+                        target = target.min(player.duration());
+                    }
+                    player.seek_to(target);
                 }
             }
             "SetPosition" => {
                 if parameters.n_children() == 2
                     && parameters.child_value(0) == self.track_id.to_variant()
                     && let Some(position) = parameters.child_value(1).get::<i64>()
-                    && (0..=player.duration()).contains(&position)
+                    && position >= 0
+                    && (player.duration() <= 0 || position <= player.duration())
                 {
-                    self.seek(position);
+                    player.seek_to(position);
                 }
             }
             // There is no next or previous track, and nothing else to open.
             _ => {}
         }
         self.update();
-    }
-
-    fn seek(&self, position: i64) {
-        self.player.seek_to(position);
-        self.seeked(position);
     }
 
     fn seeked(&self, position: i64) {
@@ -214,6 +225,9 @@ impl Shared {
         }
         if state.title != last.title || state.duration != last.duration {
             changed.insert("Metadata", self.metadata(&state));
+        }
+        if state.seekable != last.seekable {
+            changed.insert("CanSeek", state.seekable.to_variant());
         }
         if state.volume.to_bits() != last.volume.to_bits() {
             changed.insert("Volume", state.volume.to_variant());
@@ -378,7 +392,7 @@ pub(crate) fn publish(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::{
         cell::Cell,
         io::{BufRead, BufReader, Write},
@@ -401,10 +415,10 @@ mod tests {
 </busconfig>"#;
 
     /// A private bus, so that the test never touches the session's.
-    struct Bus(Child, String);
+    pub(in super::super) struct Bus(Child, String);
 
     impl Bus {
-        fn start() -> Self {
+        pub(in super::super) fn start() -> Self {
             let mut config = tempfile::NamedTempFile::new().expect("bus configuration");
             config
                 .write_all(BUS_CONFIG.as_bytes())
@@ -422,7 +436,7 @@ mod tests {
             Self(child, address.trim().to_owned())
         }
 
-        fn connect(&self) -> gio::DBusConnection {
+        pub(in super::super) fn connect(&self) -> gio::DBusConnection {
             gio::DBusConnection::for_address_sync(
                 &self.1,
                 gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
@@ -460,6 +474,9 @@ mod tests {
         fn duration(&self) -> i64 {
             LENGTH
         }
+        fn is_seekable(&self) -> bool {
+            true
+        }
         fn volume(&self) -> f64 {
             1.0
         }
@@ -476,7 +493,10 @@ mod tests {
         fn raise(&self) {}
     }
 
-    struct Client(gio::DBusConnection, glib::MainContext);
+    pub(in super::super) struct Client(
+        pub(in super::super) gio::DBusConnection,
+        pub(in super::super) glib::MainContext,
+    );
 
     impl Client {
         fn call(
@@ -501,11 +521,11 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{method}: {error}"))
         }
 
-        fn player(&self, method: &str, args: Option<&glib::Variant>) {
+        pub(in super::super) fn player(&self, method: &str, args: Option<&glib::Variant>) {
             self.call(NAME, OBJECT_PATH, PLAYER_INTERFACE, method, args);
         }
 
-        fn get(&self, property: &str) -> glib::Variant {
+        pub(in super::super) fn get(&self, property: &str) -> glib::Variant {
             let reply = self.call(
                 NAME,
                 OBJECT_PATH,
@@ -516,21 +536,29 @@ mod tests {
             reply.child_value(0).as_variant().expect("a variant")
         }
 
-        fn status(&self) -> String {
+        pub(in super::super) fn status(&self) -> String {
             self.get("PlaybackStatus").get().expect("a string")
         }
 
+        pub(in super::super) fn metadata(&self) -> HashMap<String, glib::Variant> {
+            self.get("Metadata").get().expect("metadata")
+        }
+
+        pub(in super::super) fn has_owner(&self) -> bool {
+            let reply = self.call(
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "NameHasOwner",
+                Some(&(NAME,).to_variant()),
+            );
+            reply.get::<(bool,)>() == Some((true,))
+        }
+
         /// Wait for the bus to say that the name has, or lacks, an owner.
-        fn wait_for_name(&self, owned: bool) {
+        pub(in super::super) fn wait_for_name(&self, owned: bool) {
             for _ in 0..200 {
-                let reply = self.call(
-                    "org.freedesktop.DBus",
-                    "/org/freedesktop/DBus",
-                    "org.freedesktop.DBus",
-                    "NameHasOwner",
-                    Some(&(NAME,).to_variant()),
-                );
-                if reply.get::<(bool,)>() == Some((owned,)) {
+                if self.has_owner() == owned {
                     return;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -554,8 +582,7 @@ mod tests {
                 client.wait_for_name(true);
                 assert_eq!(client.status(), "Paused");
 
-                let metadata: HashMap<String, glib::Variant> =
-                    client.get("Metadata").get().expect("metadata");
+                let metadata = client.metadata();
                 assert_eq!(metadata["xesam:title"].str(), Some("voice.ogg"));
                 assert_eq!(metadata["mpris:length"].get::<i64>(), Some(LENGTH));
                 let track = metadata["mpris:trackid"].clone();
