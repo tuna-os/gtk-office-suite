@@ -33,6 +33,7 @@ pub(crate) use self::{
 };
 use crate::{
     Application, Window,
+    application::main_window,
     intent::SessionIntent,
     prelude::*,
     session::{Room, Session},
@@ -118,12 +119,8 @@ fn present_compact_window(state: &CallState, session: &Session, room: &Room) {
             SessionIntent::SHOW_MATRIX_ID_ACTION_NAME,
             Some(&room_intent),
         );
-        if let Some(main_window) = app
-            .windows()
-            .into_iter()
-            .find_map(|window| window.downcast::<Window>().ok())
-        {
-            toast!(main_window, gettext("You are still in the call"));
+        if let Some(window) = main_window::<Window>(&app) {
+            toast!(window, gettext("You are still in the call"));
         }
     });
 

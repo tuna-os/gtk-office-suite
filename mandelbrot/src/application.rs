@@ -208,17 +208,7 @@ mod imp {
         ///
         /// Returns the main window.
         fn present_main_window(&self) -> Window {
-            let window = self
-                .obj()
-                .active_window()
-                .and_downcast()
-                .or_else(|| {
-                    self.obj()
-                        .windows()
-                        .into_iter()
-                        .find_map(|w| w.downcast::<Window>().ok())
-                })
-                .unwrap_or_else(|| Window::new(&self.obj()));
+            let window = main_window(&*self.obj()).unwrap_or_else(|| Window::new(&self.obj()));
 
             window.present();
             window
@@ -1064,15 +1054,19 @@ impl Default for Application {
     }
 }
 
-/// Close the main window, of type `W`, whichever window is active.
+/// The main window, of type `W`, whichever window is active.
 ///
-/// The active window may be the small window of a call.
-fn close_main_window<W: IsA<gtk::Window>>(app: &impl IsA<gtk::Application>) {
-    if let Some(window) = app
-        .windows()
+/// The active window may be the small window of a call, so it must not be
+/// taken for the main window.
+pub(crate) fn main_window<W: IsA<gtk::Window>>(app: &impl IsA<gtk::Application>) -> Option<W> {
+    app.windows()
         .into_iter()
         .find_map(|window| window.downcast::<W>().ok())
-    {
+}
+
+/// Close the main window, of type `W`, whichever window is active.
+fn close_main_window<W: IsA<gtk::Window>>(app: &impl IsA<gtk::Application>) {
+    if let Some(window) = main_window::<W>(app) {
         window.close();
     }
 }
