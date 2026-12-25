@@ -7,6 +7,10 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Fix: a message clicked while many are being tagged** opens ahead of the
+  queued chunks, and a Tuta account takes each chunk's labels in batches of
+  50, with one notice if the helper refuses.
+
 - **Changed: how a PDF signature is made** (#3397). A signed PDF now has an
   `ETSI.CAdES.detached` signature that names its certificate in a signed
   attribute. gpgsm still picks and checks the certificate, and gpg-agent
