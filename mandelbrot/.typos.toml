@@ -9,6 +9,9 @@ extend-ignore-re = [
 [default.extend-identifiers]
 ae7ede32 = "ae7ede32" # an Element Call git revision quoted in CONFORMANCE.md
 e210ba3b = "e210ba3b" # an upstream Fractal commit quoted in docs/UPSTREAM.md
+# The MPRIS signal is spelled this way in the specification.
+Seeked = "Seeked"
+seeked = "seeked"
 
 [default.extend-words]
 gir = "gir"
