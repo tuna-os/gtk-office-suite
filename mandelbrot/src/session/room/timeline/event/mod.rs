@@ -15,7 +15,7 @@ use matrix_sdk_ui::timeline::{
     TimelineEventItemId, TimelineItemContent,
 };
 use ruma::{
-    MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId, UserId,
+    MatrixToUri, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId,
     events::{AnySyncTimelineEvent, TimelineEventType, receipt::Receipt, relation::RelationType},
     serde::Raw,
 };
