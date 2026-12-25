@@ -296,14 +296,14 @@ mod imp {
 
         /// Send the given file in the room being shown, if a room is.
         ///
-        /// Returns `false` if the content is not a room history.
+        /// Returns `false` if the content is not a room history, or if its
+        /// composer cannot take the file.
         pub(super) async fn send_file(&self, file: gio::File) -> bool {
             if self.visible_page() != ContentPage::RoomHistory {
                 return false;
             }
 
-            self.room_history.send_file(file).await;
-            true
+            self.room_history.send_file(file).await
         }
 
         /// All the header bars of the children of the content.
@@ -340,7 +340,8 @@ impl Content {
 
     /// Send the given file in the room being shown, if a room is.
     ///
-    /// Returns `false` if the content is not a room history.
+    /// Returns `false` if the content is not a room history, or if its
+    /// composer cannot take the file.
     pub(crate) async fn send_file(&self, file: gio::File) -> bool {
         self.imp().send_file(file).await
     }

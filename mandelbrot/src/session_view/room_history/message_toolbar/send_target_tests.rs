@@ -347,7 +347,9 @@ async fn a_shared_file_goes_to_the_room_of_its_preview() {
     let (file, _stream) = text_file();
 
     let toolbar = fixture.toolbar.clone();
-    spawn!(async move { toolbar.send_file(file).await });
+    spawn!(async move {
+        toolbar.send_file(file).await;
+    });
     wait_until("the preview is open", || {
         fixture.preview_send_button().is_some()
     })
@@ -356,6 +358,38 @@ async fn a_shared_file_goes_to_the_room_of_its_preview() {
     fixture.confirm_preview().await;
 
     fixture.assert_sent_to_the_first_room().await;
+}
+
+#[gtk::test]
+async fn a_shared_file_is_refused_while_another_one_is_being_sent() {
+    let fixture = Fixture::new().await;
+    let (first, _first_stream) = text_file();
+    let (second, _second_stream) = text_file();
+
+    let toolbar = fixture.toolbar.clone();
+    spawn!(async move {
+        toolbar.send_file(first).await;
+    });
+    wait_until("the preview is open", || {
+        fixture.preview_send_button().is_some()
+    })
+    .await;
+    assert!(!fixture.toolbar.send_file(second).await);
+
+    fixture.confirm_preview().await;
+    fixture.assert_sent_to_the_first_room().await;
+}
+
+#[gtk::test]
+async fn a_shared_file_is_refused_where_we_may_not_send_messages() {
+    let fixture = Fixture::new().await;
+    let (file, _stream) = text_file();
+    fixture.show_read_only_room();
+
+    assert!(!fixture.toolbar.send_file(file).await);
+
+    assert!(fixture.preview_send_button().is_none());
+    fixture.window.close();
 }
 
 #[gtk::test]
