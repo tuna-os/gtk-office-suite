@@ -793,6 +793,40 @@ def decks(img):
             run.font.color.rgb = RGBColor(0, 0, 0)
     save(p, "table-numeric-cells", "A 5-row table: a label column and five number columns in black regular 18pt, every number visible in its cell")
 
+    # Table height sweeps (#3085, docs/DECKS-TABLE-ROW-HEIGHTS.md): one-column
+    # tables side by side whose rows must all grow, each frame stating the
+    # table's height at 1.2 x size, as PowerPoint stores a grown table. Where
+    # Impress stops filling the frame shows what the cut-off follows. The
+    # "No Style, Table Grid" style rules every row edge so it can be measured.
+    def height_sweep(name, slide_height, row_counts, lines, stated, expect):
+        p = deck()
+        p.slide_width, p.slide_height = Pt(960), Pt(slide_height)
+        s = p.slides.add_slide(p.slide_layouts[6])
+        for i, rows in enumerate(row_counts):
+            gf = s.shapes.add_table(rows, 1, Pt(35 + 150 * i), Pt(36), Pt(140), Pt(stated * rows))
+            grid = gf.table
+            grid._tbl.tblPr.find(qn("a:tableStyleId")).text = "{5940675A-B579-460E-94D1-54222C63F5DA}"
+            grid.first_row = grid.horz_banding = False
+            for r, row in enumerate(grid.rows):
+                row.height = Pt(stated)
+                tf = row.cells[0].text_frame
+                for line in range(lines):
+                    para = tf.paragraphs[0] if line == 0 else tf.add_paragraph()
+                    run = para.add_run()
+                    run.text = f"T{rows} r{r + 1}" if line == 0 else "line 2"
+                    run.font.size, run.font.name = Pt(14), "Arial"
+            # Last: setting a row's height resets the frame's to the rows' sum.
+            # A row is its lines at 1.2 x 14pt plus 3.6pt margins above and below.
+            gf.height = Emu(round(rows * (lines * 16.8 + 7.2) * Pt(1)))
+        save(p, name, expect)
+
+    height_sweep("table-height-sweep", 540, (13, 14, 15, 16, 17, 18), 1, 20,
+                 "Six one-column tables of 13 to 18 one-line rows on a 540pt slide: each table's row heights as LibreOffice draws them")
+    height_sweep("table-height-sweep-tall-slide", 720, (15, 16, 18, 20, 22, 24), 1, 20,
+                 "Six one-column tables of 15 to 24 one-line rows on a 720pt slide: each table's row heights as LibreOffice draws them")
+    height_sweep("table-height-sweep-two-line", 540, (7, 8, 9, 10, 11), 2, 30,
+                 "Five one-column tables of 7 to 11 two-line rows on a 540pt slide: each table's row heights as LibreOffice draws them")
+
     # The HR-to-Pay deck's annex tables (#1398): Arial 14pt cells that wrap
     # to two or more lines, with no a:lnSpc of their own. LibreOffice 26.2
     # draws their lines 16.81pt apart, 1.2 sizes, as it does for Carlito.

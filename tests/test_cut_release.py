@@ -110,15 +110,19 @@ class Autorelease(unittest.TestCase):
 
     def test_the_tag_is_published_through_the_gated_workflow(self):
         steps = "\n".join(step.get("run", "") for step in self.jobs["release"]["steps"])
-        self.assertIn("gh workflow run publish-flatpak.yml", steps)
-        self.assertIn("-f publish=true", steps)
+        # repository_dispatch, which runs main's copy of the workflow (#1690).
+        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/dispatches"', steps)
+        self.assertIn('-f "client_payload[tag]=v$VERSION"', steps)
+        self.assertNotIn("gh workflow run publish-flatpak.yml", steps)
         self.assertIn("--release-revision", steps)
         self.assertNotIn("git push origin main", steps)
-        publish = workflow("publish-flatpak.yml")["jobs"]
+        publish = workflow("publish-flatpak.yml")
+        types = publish["triggers"]["repository_dispatch"]["types"]
+        self.assertEqual(len(types), 1)
+        self.assertIn(f"-f event_type={types[0]} ", steps)
         for gate in ("evidence", "soak"):
-            self.assertIn("inputs.publish", publish[gate]["if"], gate)
-        self.assertIn("needs.evidence.result == 'success'", publish["publish"]["if"])
-        self.assertIn("needs.soak.result == 'success'", publish["publish"]["if"])
+            self.assertNotIn("if", publish["jobs"][gate], gate)
+            self.assertIn(gate, publish["jobs"]["publish"]["needs"])
 
     def test_its_concurrency_group_is_not_one_a_called_workflow_computes(self):
         group = str(self.flow["concurrency"]["group"])
