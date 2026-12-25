@@ -1,8 +1,9 @@
-use std::{borrow::Cow, cell::RefCell, fmt, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, fmt, path::Path, rc::Rc};
 
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gio, glib, glib::clone};
+use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
 use tracing::{debug, error, info, warn};
 
 use crate::{
@@ -11,14 +12,17 @@ use crate::{
     prelude::*,
     session::{Session, SessionState},
     session_list::{FailedSession, SessionInfo, SessionList},
+    session_view::ShareRoomDialog,
     spawn,
     system_settings::SystemSettings,
     toast,
-    utils::{BoundObjectWeakRef, LoadingState, matrix::MatrixIdUri},
+    utils::{BoundObjectWeakRef, LoadingState, OneshotNotifier, matrix::MatrixIdUri},
 };
 
 /// The key for the current session setting.
 pub(crate) const SETTINGS_KEY_CURRENT_SESSION: &str = "current-session";
+/// The key for running in the background when the window is closed.
+pub(crate) const SETTINGS_KEY_RUN_IN_BACKGROUND: &str = "run-in-background";
 /// The name of the application.
 pub(crate) const APP_NAME: &str = "Mandelbrot";
 /// The URL of the homepage of the application.
@@ -26,9 +30,6 @@ pub(crate) const APP_NAME: &str = "Mandelbrot";
 /// homeservers show, and Fractal's tracker is not where Mandelbrot's bugs go.
 pub(crate) const APP_HOMEPAGE_URL: &str =
     "https://github.com/tuna-os/gtk-office-suite/tree/main/mandelbrot";
-/// Where Mandelbrot's bugs are reported: the suite's tracker.
-pub(crate) const APP_ISSUE_URL: &str =
-    "https://github.com/tuna-os/gtk-office-suite/issues/new?template=bug_report.yml";
 
 mod imp {
     use std::cell::Cell;
@@ -45,6 +46,12 @@ mod imp {
         pub(super) session_list: SessionList,
         intent_handler: BoundObjectWeakRef<glib::Object>,
         last_network_state: Cell<NetworkState>,
+        /// Keeps the application alive with no window open when background
+        /// running is enabled (INTEGRATION-PLAN B5).
+        pub(super) background_hold: RefCell<Option<gio::ApplicationHoldGuard>>,
+        /// The dialog that asks which room to share a file in, while it is
+        /// open.
+        share_room_dialog: glib::WeakRef<ShareRoomDialog>,
     }
 
     impl Default for Application {
@@ -55,6 +62,8 @@ mod imp {
                 session_list: Default::default(),
                 intent_handler: Default::default(),
                 last_network_state: Default::default(),
+                background_hold: Default::default(),
+                share_room_dialog: Default::default(),
             }
         }
     }
@@ -73,6 +82,11 @@ mod imp {
             // Initialize actions and accelerators.
             self.set_up_gactions();
             self.set_up_accels();
+
+            // The suite's Toggle Dark Mode and the style it chose, saved in
+            // our `style` setting and restored at startup (suite-common,
+            // #2848). It hooks `startup`, so it is installed before it.
+            suite_common::install_style_action(self.obj().upcast_ref(), config::APP_ID);
 
             // Listen to errors in the session list.
             self.session_list.connect_error_notify(clone!(
@@ -126,11 +140,35 @@ mod imp {
         fn startup(&self) {
             self.parent_startup();
 
+            // Hold the application in the background only after registration so
+            // `g_application_hold()` does not fire before `is_registered`.
+            self.sync_background_hold();
+            self.settings.connect_changed(
+                Some(SETTINGS_KEY_RUN_IN_BACKGROUND),
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, _| {
+                        imp.sync_background_hold();
+                    }
+                ),
+            );
+
             // Set icons for shell
             gtk::Window::set_default_icon_name(crate::APP_ID);
 
             // Rooms in GNOME Shell's overview search (INTEGRATION-PLAN B1).
             crate::search_provider::export(&self.obj(), crate::APP_ID);
+        }
+
+        fn shutdown(&self) {
+            // This must be final: pending events, like video frames, are still
+            // dispatched after the shutdown, when GTK can no longer inhibit.
+            for call_manager in self.session_list.call_managers() {
+                call_manager.close_inhibitor();
+            }
+
+            self.parent_shutdown();
         }
 
         fn open(&self, files: &[gio::File], _hint: &str) {
@@ -154,15 +192,33 @@ mod imp {
     impl AdwApplicationImpl for Application {}
 
     impl Application {
+        /// Hold or release the application according to `run-in-background`.
+        fn sync_background_hold(&self) {
+            if self.settings.boolean(SETTINGS_KEY_RUN_IN_BACKGROUND) {
+                let mut hold = self.background_hold.borrow_mut();
+                if hold.is_none() {
+                    *hold = Some(self.obj().hold());
+                }
+            } else {
+                self.background_hold.take();
+            }
+        }
+
         /// Get or create the main window and make sure it is visible.
         ///
         /// Returns the main window.
         fn present_main_window(&self) -> Window {
-            let window = if let Some(window) = self.obj().active_window().and_downcast() {
-                window
-            } else {
-                Window::new(&self.obj())
-            };
+            let window = self
+                .obj()
+                .active_window()
+                .and_downcast()
+                .or_else(|| {
+                    self.obj()
+                        .windows()
+                        .into_iter()
+                        .find_map(|w| w.downcast::<Window>().ok())
+                })
+                .unwrap_or_else(|| Window::new(&self.obj()));
 
             window.present();
             window
@@ -175,12 +231,16 @@ mod imp {
                 // Quit
                 gio::ActionEntry::builder("quit")
                     .activate(|obj: &super::Application, _, _| {
-                        if let Some(window) = obj.active_window() {
+                        if let Some(window) = obj
+                            .active_window()
+                            .or_else(|| obj.windows().into_iter().next())
+                        {
                             // This is needed to trigger the close request and save the window
                             // state.
                             window.close();
                         }
 
+                        obj.imp().background_hold.take();
                         obj.quit();
                     })
                     .build(),
@@ -272,6 +332,7 @@ mod imp {
             ]);
 
             self.set_up_matrix_account_action();
+            self.set_up_push_notification_action();
         }
 
         /// Set up the actions that the other suite apps and the desktop file
@@ -305,7 +366,7 @@ mod imp {
                     .build(),
                 // `share-file(path, room)`: show the composer's confirmation for
                 // sending a file in a room, for "Share to Room…" in the other suite
-                // apps. An empty `room` means the room that is open.
+                // apps. An empty `room` means to ask which room first.
                 gio::ActionEntry::builder("share-file")
                     .parameter_type(Some(&<(String, String)>::static_variant_type()))
                     .activate(|obj: &super::Application, _, variant| {
@@ -368,6 +429,46 @@ mod imp {
             ]);
         }
 
+        /// Register `app.push-notification`, which resolves `(session_id,
+        /// room_id, event_id)` through the SDK's `NotificationClient` without
+        /// presenting a window.
+        fn set_up_push_notification_action(&self) {
+            self.obj().add_action_entries([
+                gio::ActionEntry::builder("push-notification")
+                    .parameter_type(Some(&<(String, String, String)>::static_variant_type()))
+                    .activate(|obj: &super::Application, _, variant| {
+                        let Some((session_id, room_id, event_id)) =
+                            variant.and_then(glib::Variant::get::<(String, String, String)>)
+                        else {
+                            error!(
+                                "Activated `app.push-notification` without a (session_id, room_id, event_id) payload"
+                            );
+                            return;
+                        };
+
+                        let Ok(room_id) = RoomId::parse(&room_id) else {
+                            warn!("Ignored `app.push-notification` with invalid room ID `{room_id}`");
+                            return;
+                        };
+                        let Ok(event_id) = EventId::parse(&event_id) else {
+                            warn!("Ignored `app.push-notification` with invalid event ID `{event_id}`");
+                            return;
+                        };
+
+                        spawn!(clone!(
+                            #[weak]
+                            obj,
+                            async move {
+                                obj.imp()
+                                    .handle_push_notification(session_id, room_id, event_id)
+                                    .await;
+                            }
+                        ));
+                    })
+                    .build(),
+            ]);
+        }
+
         /// `matrix-account`: the signed-in Matrix user ID as the state of an
         /// action, empty when there is none. The other suite apps read it with
         /// `org.gtk.Actions.Describe` to know there is a Matrix account to chat
@@ -423,32 +524,30 @@ mod imp {
         }
 
         /// Show the dialog with information about the application.
+        ///
+        /// The suite's About (suite-common, #2848): name, summary, developer
+        /// and version from our metainfo, and a problem report filled in with
+        /// the app and system, as in Letters, Tables and Decks. Mandelbrot
+        /// adds its own homepage and Fractal's credits.
         fn show_about_dialog(&self) {
-            let dialog = adw::AboutDialog::builder()
-                .application_name(APP_NAME)
-                .application_icon(config::APP_ID)
-                .developer_name(gettext("TunaOS"))
-                .license_type(gtk::License::Gpl30)
-                .website(APP_HOMEPAGE_URL)
-                .issue_url(APP_ISSUE_URL)
-                .support_url("https://matrix.to/#/#fractal:gnome.org")
-                .version(config::VERSION)
-                .copyright(gettext("© The Fractal Team and Mandelbrot contributors"))
-                .developers([
-                    "Alejandro Domínguez",
-                    "Alexandre Franke",
-                    "Bilal Elmoussaoui",
-                    "Christopher Davis",
-                    "Daniel García Moreno",
-                    "Eisha Chen-yen-su",
-                    "Jordan Petridis",
-                    "Julian Sparber",
-                    "Kévin Commaille",
-                    "Saurav Sachidanand",
-                ])
-                .designers(["Tobias Bernard"])
-                .translator_credits(gettext("translator-credits"))
-                .build();
+            let dialog = suite_common::about::dialog(config::APP_ID);
+            dialog.set_website(APP_HOMEPAGE_URL);
+            dialog.set_support_url("https://matrix.to/#/#fractal:gnome.org");
+            dialog.set_copyright(&gettext("© The Fractal Team and Mandelbrot contributors"));
+            dialog.set_developers(&[
+                "Alejandro Domínguez",
+                "Alexandre Franke",
+                "Bilal Elmoussaoui",
+                "Christopher Davis",
+                "Daniel García Moreno",
+                "Eisha Chen-yen-su",
+                "Jordan Petridis",
+                "Julian Sparber",
+                "Kévin Commaille",
+                "Saurav Sachidanand",
+            ]);
+            dialog.set_designers(&["Tobias Bernard"]);
+            dialog.set_translator_credits(&gettext("translator-credits"));
 
             // This can't be added via the builder
             dialog.add_credit_section(Some(&gettext("Name by")), &["Regina Bíró"]);
@@ -490,9 +589,9 @@ mod imp {
             dialog.present(Some(&self.present_main_window()));
         }
 
-        /// Share the file at `path` in `room` (the open room when empty): the
-        /// room is shown and the composer asks the person to confirm sending
-        /// it.
+        /// Share the file at `path` in `room`, after asking which room when it
+        /// is empty: the room is shown and the composer asks the person to
+        /// confirm sending it.
         fn share_file(&self, path: &str, room: &str) {
             let window = self.present_main_window();
 
@@ -511,20 +610,23 @@ mod imp {
                 return;
             }
 
+            let Some(room) = &request.room else {
+                self.ask_room_to_share(&window, &request.path);
+                return;
+            };
+
             let session_view = window.session_view().clone();
 
-            if let Some(room) = &request.room {
-                let Ok(identifier) = ruma::RoomOrAliasId::parse(room.as_str()) else {
-                    warn!("Cannot share in `{room}`: not a room ID or alias");
-                    toast!(window, gettext("Not a Matrix room"));
-                    return;
-                };
+            let Ok(identifier) = ruma::RoomOrAliasId::parse(room.as_str()) else {
+                warn!("Cannot share in `{room}`: not a room ID or alias");
+                toast!(window, gettext("Not a Matrix room"));
+                return;
+            };
 
-                if !session_view.select_room_if_exists(&identifier) {
-                    warn!("Cannot share in `{room}`: the room is not in this account");
-                    toast!(window, gettext("Room not found"));
-                    return;
-                }
+            if !session_view.select_room_if_exists(&identifier) {
+                warn!("Cannot share in `{room}`: the room is not in this account");
+                toast!(window, gettext("Room not found"));
+                return;
             }
 
             let file = gio::File::for_path(&request.path);
@@ -533,6 +635,73 @@ mod imp {
                     toast!(window, gettext("Open a room to share the file in"));
                 }
             });
+        }
+
+        /// Ask which room of the session that the window shows the file at
+        /// `path` should be shared in, then let the composer of that room ask
+        /// to confirm sending it.
+        ///
+        /// This replaces the dialog of a previous request, if it is still open.
+        fn ask_room_to_share(&self, window: &Window, path: &Path) {
+            if let Some(dialog) = self.share_room_dialog.upgrade() {
+                dialog.force_close();
+            }
+
+            let Some(session) = window.shown_session() else {
+                warn!("Cannot share a file: no session is ready");
+                toast!(window, gettext("Sign in to share this file"));
+                return;
+            };
+
+            let file_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy())
+                .unwrap_or_default();
+            let dialog = ShareRoomDialog::new(&session, &file_name);
+            self.share_room_dialog.set(Some(&dialog));
+
+            dialog.connect_closed(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                move |_| {
+                    imp.share_room_dialog.set(None);
+                }
+            ));
+
+            let file = gio::File::for_path(path);
+            dialog.connect_room_chosen(clone!(
+                #[weak]
+                window,
+                move |_, room| {
+                    // Selecting a room of another session would show it in this one.
+                    if !crate::hand_off::is_of_shown_session(
+                        room.session().as_ref(),
+                        window.shown_session().as_ref(),
+                    ) {
+                        warn!("Cannot share a file: the chosen room's session is not shown");
+                        toast!(window, gettext("Could not share this file"));
+                        return;
+                    }
+
+                    let session_view = window.session_view().clone();
+                    session_view.select_room(room.clone());
+
+                    let room = room.clone();
+                    let file = file.clone();
+                    spawn!(async move {
+                        // Checked here, right before the composer takes the room, so that
+                        // nothing can show another one in between.
+                        let is_shown = session_view.selected_room() == Some(room);
+
+                        if !is_shown || !session_view.send_file(file).await {
+                            warn!("Cannot share a file: the chosen room is not shown");
+                            toast!(window, gettext("Could not share this file"));
+                        }
+                    });
+                }
+            ));
+
+            dialog.present(Some(window));
         }
 
         /// Process the given URI.
@@ -711,6 +880,104 @@ mod imp {
                     .set(self.session_list.upcast_ref(), vec![handler]);
             }
         }
+
+        /// Handle an incoming push notification `(session_id, room_id,
+        /// event_id)` without opening a window.
+        async fn handle_push_notification(
+            &self,
+            session_id: String,
+            room_id: OwnedRoomId,
+            event_id: OwnedEventId,
+        ) {
+            let Some(session) = self.resolve_ready_session(&session_id).await else {
+                warn!(
+                    session = session_id,
+                    %room_id,
+                    %event_id,
+                    "Could not find ready session for push notification"
+                );
+                return;
+            };
+
+            session
+                .notifications()
+                .show_push_for_event(&room_id, &event_id)
+                .await;
+        }
+
+        /// Wait for and return the ready [`Session`] matching `session_id` (or
+        /// the single restored session when `session_id` is empty).
+        async fn resolve_ready_session(&self, session_id: &str) -> Option<Session> {
+            if self.session_list.state() < LoadingState::Ready {
+                let notifier =
+                    OneshotNotifier::<()>::new("Application::resolve_ready_session_list");
+                let receiver = notifier.listen();
+                let handler = self.session_list.connect_state_notify(move |list| {
+                    if list.state() >= LoadingState::Ready {
+                        notifier.notify();
+                    }
+                });
+                receiver.await;
+                self.session_list.disconnect(handler);
+            }
+
+            if self.session_list.state() != LoadingState::Ready {
+                return None;
+            }
+
+            let mut session_info = if session_id.is_empty() {
+                (self.session_list.n_items() == 1)
+                    .then(|| self.session_list.first())
+                    .flatten()?
+            } else {
+                self.session_list.get(session_id)?
+            };
+            let target_session_id = session_info.session_id();
+
+            if !session_info.is::<Session>() && !session_info.is::<FailedSession>() {
+                let notifier =
+                    OneshotNotifier::<()>::new("Application::resolve_ready_session_item");
+                let receiver = notifier.listen();
+                let target_id = target_session_id.clone();
+                let handler = self
+                    .session_list
+                    .connect_items_changed(move |list, _, _, _| {
+                        let done = list
+                            .get(&target_id)
+                            .is_none_or(|info| info.is::<Session>() || info.is::<FailedSession>());
+                        if done {
+                            notifier.notify();
+                        }
+                    });
+                receiver.await;
+                self.session_list.disconnect(handler);
+
+                session_info = self.session_list.get(&target_session_id)?;
+            }
+
+            let session = session_info.downcast::<Session>().ok()?;
+            if session.state() == SessionState::LoggedOut {
+                return None;
+            }
+
+            if session.state() < SessionState::Ready {
+                let notifier =
+                    OneshotNotifier::<()>::new("Application::resolve_ready_session_state");
+                let receiver = notifier.listen();
+                let handler = session.connect_state_notify(move |session| {
+                    if matches!(
+                        session.state(),
+                        SessionState::Ready | SessionState::LoggedOut
+                    ) {
+                        notifier.notify();
+                    }
+                });
+                receiver.await;
+                session.disconnect(handler);
+            }
+
+            (session.state() == SessionState::Ready).then_some(session)
+        }
     }
 }
 
@@ -743,6 +1010,45 @@ impl Application {
     /// The list of logged-in sessions.
     pub(crate) fn session_list(&self) -> &SessionList {
         &self.imp().session_list
+    }
+
+    /// Whether Mandelbrot keeps running in the background when its window is
+    /// closed.
+    pub(crate) fn run_in_background(&self) -> bool {
+        self.imp().settings.boolean(SETTINGS_KEY_RUN_IN_BACKGROUND)
+    }
+
+    /// Ask the Background portal for permission to run in the background (and
+    /// autostart with `--gapplication-service` when `autostart` is set).
+    ///
+    /// Returns `Ok(true)` if permission was granted, `Ok(false)` if denied.
+    pub(crate) async fn request_background(autostart: bool) -> Result<bool, String> {
+        #[cfg(target_os = "linux")]
+        {
+            let reason = gettext(
+                "Mandelbrot keeps running to check for new messages and show notifications.",
+            );
+            let handle = crate::spawn_tokio!(async move {
+                let response = ashpd::desktop::background::Background::request()
+                    .reason(reason.as_str())
+                    .auto_start(autostart)
+                    .command(["fractal", "--gapplication-service"])
+                    .send()
+                    .await?
+                    .response()?;
+                Ok::<_, ashpd::Error>(response.run_in_background())
+            });
+
+            handle
+                .await
+                .expect("task was not aborted")
+                .map_err(|error| error.to_string())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = autostart;
+            Ok(true)
+        }
     }
 
     /// Run Fractal.

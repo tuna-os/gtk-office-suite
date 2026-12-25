@@ -23,6 +23,8 @@ mod composer_parser;
 mod composer_state;
 mod create_poll_dialog;
 mod outgoing_content;
+#[cfg(test)]
+mod send_target_tests;
 
 pub(crate) use self::composer_state::{ComposerState, MessageEventSource, RelationInfo};
 use self::{
@@ -172,7 +174,12 @@ mod imp {
         type ParentType = adw::Bin;
 
         fn class_init(klass: &mut Self::Class) {
+            // The template uses these, and `TemplateChild` doesn't register
+            // them.
             CustomEntry::ensure_type();
+            LabelWithWidgets::ensure_type();
+            LoadingButton::ensure_type();
+            MessageContent::ensure_type();
 
             Self::bind_template(klass);
             Self::bind_template_callbacks(klass);
@@ -206,8 +213,15 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for MessageToolbar {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("message-sent").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    // The timeline where it was sent, and whether there is a
+                    // new message in it.
+                    Signal::builder("message-sent")
+                        .param_types([Timeline::static_type(), bool::static_type()])
+                        .build(),
+                ]
+            });
             SIGNALS.as_ref()
         }
 
@@ -215,11 +229,13 @@ mod imp {
             self.parent_constructed();
             let obj = self.obj();
 
-            // Markdown highlighting.
-            let settings = Application::default().settings();
-            settings
-                .bind("markdown-enabled", &*obj, "markdown-enabled")
-                .build();
+            // Markdown highlighting. Only widget tests have no application.
+            if let Some(application) = gio::Application::default().and_downcast::<Application>() {
+                application
+                    .settings()
+                    .bind("markdown-enabled", &*obj, "markdown-enabled")
+                    .build();
+            }
 
             // Tab auto-completion.
             self.completion.set_parent(&*self.message_entry);
@@ -1088,9 +1104,10 @@ mod imp {
                     .is_empty()
             });
 
-            let result =
-                outgoing_content::send_message(&timeline, content, composer_state.related_to())
-                    .await;
+            let related_to = composer_state.related_to();
+            let is_edit = matches!(related_to, Some(RelationInfo::Edit(_)));
+            let result = outgoing_content::send_message(&timeline, content, related_to).await;
+            let has_new_message = result.is_ok() && !is_edit;
             if result.is_ok() && drops_formatting {
                 let network = room
                     .bridge()
@@ -1118,7 +1135,7 @@ mod imp {
             // Clear the composer state.
             composer_state.clear();
 
-            self.obj().emit_by_name::<()>("message-sent", &[]);
+            self.emit_message_sent(&timeline, has_new_message);
         }
 
         /// Open the emoji chooser in the message entry.
@@ -1238,12 +1255,13 @@ mod imp {
             let matrix_timeline = timeline.matrix_timeline();
             let handle = spawn_tokio!(async move { matrix_timeline.send(content.into()).await });
 
-            if let Err(error) = handle.await.unwrap() {
+            let result = handle.await.unwrap();
+            if let Err(error) = &result {
                 error!("Could not send location: {error}");
                 toast!(self.obj(), gettext("Could not send location"));
             }
 
-            self.obj().emit_by_name::<()>("message-sent", &[]);
+            self.emit_message_sent(&timeline, result.is_ok());
         }
 
         /// Create a poll and send it.
@@ -1283,12 +1301,21 @@ mod imp {
                     .await
             });
 
-            if let Err(error) = handle.await.expect("task was not aborted") {
+            let result = handle.await.expect("task was not aborted");
+            if let Err(error) = &result {
                 error!("Could not send poll: {error}");
                 toast!(self.obj(), gettext("Could not send poll"));
             }
 
-            self.obj().emit_by_name::<()>("message-sent", &[]);
+            self.emit_message_sent(&timeline, result.is_ok());
+        }
+
+        /// Tell that something was sent to the given timeline.
+        ///
+        /// `has_new_message` is `false` for an edit, or if sending failed.
+        fn emit_message_sent(&self, timeline: &Timeline, has_new_message: bool) {
+            self.obj()
+                .emit_by_name::<()>("message-sent", &[timeline, &has_new_message]);
         }
 
         /// Show a toast for the given location error;
@@ -1300,22 +1327,6 @@ mod imp {
             };
 
             toast!(self.obj(), msg);
-        }
-
-        /// Send the attachment with the given data to the current timeline.
-        async fn send_attachment(
-            &self,
-            source: AttachmentSource,
-            mime: mime::Mime,
-            info: AttachmentInfo,
-            thumbnail: Option<Thumbnail>,
-        ) {
-            let Some(timeline) = self.timeline.upgrade() else {
-                return;
-            };
-
-            self.send_attachment_to(&timeline, source, mime, info, thumbnail)
-                .await;
         }
 
         /// Send the attachment with the given data to the given timeline.
@@ -1337,14 +1348,13 @@ mod imp {
                 return;
             }
 
-            if outgoing_content::send_attachment(timeline, source, mime, info, thumbnail)
-                .await
-                .is_err()
-            {
+            let result =
+                outgoing_content::send_attachment(timeline, source, mime, info, thumbnail).await;
+            if result.is_err() {
                 toast!(self.obj(), gettext("Could not send file"));
             }
 
-            self.obj().emit_by_name::<()>("message-sent", &[]);
+            self.emit_message_sent(timeline, result.is_ok());
         }
 
         /// Start recording a voice message.
@@ -1490,17 +1500,14 @@ mod imp {
                 .await;
         }
 
-        /// Send the given texture as an image.
+        /// Send the given texture as an image to the given timeline.
         ///
         /// Shows a preview of the image first and asks the user to confirm the
         /// action.
-        async fn send_image(&self, image: gdk::Texture) {
+        async fn send_image(&self, timeline: &Timeline, image: gdk::Texture) {
             let Some(_send_guard) = self.send_guard.try_lock() else {
                 return;
             };
-            if !self.can_compose_message() {
-                return;
-            }
 
             let obj = self.obj();
             let filename = filename_for_mime(Some(mime::IMAGE_PNG.as_ref()), None);
@@ -1524,20 +1531,13 @@ mod imp {
                 bytes: bytes.to_vec(),
                 filename,
             };
-            self.send_attachment(source, mime::IMAGE_PNG, info, thumbnail)
+            self.send_attachment_to(timeline, source, mime::IMAGE_PNG, info, thumbnail)
                 .await;
         }
 
         /// Select a file to send.
         #[template_callback]
         async fn select_file(&self) {
-            let Some(_send_guard) = self.send_guard.try_lock() else {
-                return;
-            };
-            if !self.can_compose_message() {
-                return;
-            }
-
             let obj = self.obj();
             let dialog = gtk::FileDialog::builder()
                 .title(gettext("Select File"))
@@ -1545,19 +1545,38 @@ mod imp {
                 .accept_label(gettext("Select"))
                 .build();
 
-            match dialog
-                .open_future(obj.root().and_downcast_ref::<gtk::Window>())
-                .await
-            {
+            let window = obj.root().and_downcast::<gtk::Window>();
+            self.send_chosen_file(dialog.open_future(window.as_ref()))
+                .await;
+        }
+
+        /// Send the file that the user picks with the given file chooser.
+        ///
+        /// It goes to the timeline that is current when this is called.
+        pub(super) async fn send_chosen_file(
+            &self,
+            chooser: impl Future<Output = Result<gio::File, glib::Error>>,
+        ) {
+            let Some(_send_guard) = self.send_guard.try_lock() else {
+                return;
+            };
+            if !self.can_compose_message() {
+                return;
+            }
+            let Some(timeline) = self.timeline.upgrade() else {
+                return;
+            };
+
+            match chooser.await {
                 Ok(file) => {
-                    self.send_file_inner(file).await;
+                    self.send_file_inner(&timeline, file).await;
                 }
                 Err(error) => {
                     if error.matches(gtk::DialogError::Dismissed) {
                         debug!("File dialog dismissed by user");
                     } else {
                         error!("Could not open file: {error:?}");
-                        toast!(obj, gettext("Could not open file"));
+                        toast!(self.obj(), gettext("Could not open file"));
                     }
                 }
             }
@@ -1568,17 +1587,34 @@ mod imp {
         /// Shows a preview of the file first, if possible, and asks the user to
         /// confirm the action.
         pub(super) async fn send_file(&self, file: gio::File) {
-            let Some(_send_guard) = self.send_guard.try_lock() else {
-                return;
-            };
             if !self.can_compose_message() {
                 return;
             }
+            let Some(timeline) = self.timeline.upgrade() else {
+                return;
+            };
 
-            self.send_file_inner(file).await;
+            self.send_file_to(&timeline, file).await;
         }
 
-        async fn send_file_inner(&self, file: gio::File) {
+        /// Like [`Self::send_file()`], for the given timeline.
+        ///
+        /// The caller checks that we can send a message there, before anything
+        /// is awaited.
+        async fn send_file_to(&self, timeline: &Timeline, file: gio::File) {
+            let Some(_send_guard) = self.send_guard.try_lock() else {
+                return;
+            };
+
+            self.send_file_inner(timeline, file).await;
+        }
+
+        /// Preview the given file and send it to the given timeline.
+        ///
+        /// The caller chooses the timeline before anything is awaited: another
+        /// app can make us show another room in the meantime, and the file is
+        /// still for the room where the user started to send it.
+        async fn send_file_inner(&self, timeline: &Timeline, file: gio::File) {
             let obj = self.obj();
 
             let Some(path) = file.path() else {
@@ -1596,22 +1632,59 @@ mod imp {
                 }
             };
 
+            // Show the dialog as loading.
             let dialog = AttachmentDialog::new(&file_info.filename);
-            dialog.set_file(file.clone());
+            let response_fut = dialog.response_future(&*obj);
+            pin_mut!(response_fut);
 
-            if dialog.response_future(&*obj).await != gtk::ResponseType::Ok {
+            // Listen whether the user cancels before the document preview is ready.
+            let (document_preview, response_fut) = {
+                let document_preview_fut =
+                    attachment_info::load_document_preview(&file, &file_info, &*obj);
+                pin_mut!(document_preview_fut);
+
+                match future::select(document_preview_fut, response_fut).await {
+                    future::Either::Left(result) => result,
+                    future::Either::Right(_) => {
+                        // The only possible response at this stage should be cancel.
+                        return;
+                    }
+                }
+            };
+
+            if let Some((preview, source)) = &document_preview {
+                dialog.set_document_preview(&preview.texture, *source);
+            } else {
+                dialog.set_file(file.clone());
+            }
+
+            if response_fut.await != gtk::ResponseType::Ok {
                 return;
             }
 
             let (info, thumbnail) =
                 attachment_info::load_attachment_info(&file, &file_info, &*obj).await;
+            // Send the thumbnail that was shown to the user, unless they turned it off.
+            let thumbnail = thumbnail.or_else(|| {
+                document_preview
+                    .filter(|_| dialog.includes_document_preview())
+                    .map(|(preview, _)| preview.thumbnail)
+            });
 
-            self.send_attachment(path.into(), file_info.mime, info, thumbnail)
+            self.send_attachment_to(timeline, path.into(), file_info.mime, info, thumbnail)
                 .await;
         }
 
         /// Read the file data from the clipboard and send it.
         pub(super) async fn read_clipboard_file(&self) {
+            // What is pasted is for this room, even if reading it takes a while,
+            // so check now that we can send it there.
+            if !self.can_compose_message() {
+                return;
+            }
+            let Some(timeline) = self.timeline.upgrade() else {
+                return;
+            };
             let obj = self.obj();
             let clipboard = obj.clipboard();
             let formats = clipboard.formats();
@@ -1624,7 +1697,7 @@ mod imp {
                 {
                     Ok(value) => match value.get::<gdk::Texture>() {
                         Ok(texture) => {
-                            self.send_image(texture).await;
+                            self.send_image(&timeline, texture).await;
                             return;
                         }
                         Err(error) => warn!("Could not get GdkTexture from value: {error}"),
@@ -1641,7 +1714,7 @@ mod imp {
                 {
                     Ok(value) => match value.get::<gio::File>() {
                         Ok(file) => {
-                            self.send_file(file).await;
+                            self.send_file_to(&timeline, file).await;
                             return;
                         }
                         Err(error) => warn!("Could not get file from value: {error}"),
@@ -1869,16 +1942,21 @@ impl MessageToolbar {
     }
 
     /// Connect to the signal emitted when a message was sent.
-    pub(crate) fn connect_message_sent<F: Fn(&Self) + 'static>(
+    ///
+    /// The arguments are the timeline where it was sent, and whether there is a
+    /// new message in it, i.e. it is not an edit and sending didn't fail.
+    pub(crate) fn connect_message_sent<F: Fn(&Self, &Timeline, bool) + 'static>(
         &self,
         f: F,
     ) -> glib::SignalHandlerId {
         self.connect_closure(
             "message-sent",
             false,
-            glib::closure_local!(move |obj: Self| {
-                f(&obj);
-            }),
+            glib::closure_local!(
+                move |obj: Self, timeline: Timeline, has_new_message: bool| {
+                    f(&obj, &timeline, has_new_message);
+                }
+            ),
         )
     }
 }

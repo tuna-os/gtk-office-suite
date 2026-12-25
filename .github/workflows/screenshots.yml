@@ -5,7 +5,7 @@ name: Screenshots
 # visibly change.
 #
 # On every push to main that can change what the apps look like, plus
-# weekly (font and runtime updates) and on demand. Rendering noise is not
+# weekly (font and runtime updates). Rendering noise is not
 # a change: keep_changed_screenshots.py puts back every image whose
 # differences are anti-aliasing or a clock, so a refresh is only proposed
 # when the UI moved.
@@ -31,7 +31,6 @@ on:
       - '.github/workflows/screenshots.yml'
   schedule:
     - cron: '0 7 * * 1'   # Mondays 7am UTC
-  workflow_dispatch:
 
 concurrency:
   group: screenshots
@@ -49,6 +48,7 @@ permissions:
 jobs:
   capture:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1  # zizmor: ignore[artipacked] capture job commits and pushes the refresh branch with the checkout credentials
 

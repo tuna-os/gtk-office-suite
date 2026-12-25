@@ -14,6 +14,10 @@
 # (default .cache/render-lab-corpus), no edit journeys, and ratcheted
 # against tools/render-lab/baseline-real.json.
 #
+# RENDER_LAB_OFFICE_REFS=<refs.json> (from `publisher_pdfs.py --refs-out`)
+# also renders those publisher Office PDFs as office-<n>.png and writes
+# render-lab-out/office-vs-lo.json, where Office and LibreOffice disagree.
+#
 # Output: render-lab-out/report.html and render-lab-out/scorecard.json.
 # The committed baseline (tools/render-lab/baseline.json, verdicts only) is
 # the ratchet; --update-baseline rewrites it after an improvement.
@@ -35,6 +39,7 @@ if [ -z "${RENDER_LAB:-}" ]; then
         -e RENDER_LAB_OUT="/workspace/$(realpath --relative-to="$REPO" "$OUT")" \
         -e RENDER_LAB_SKIP_BUILD="${RENDER_LAB_SKIP_BUILD:-}" \
         -e RENDER_LAB_CORPUS="${RENDER_LAB_CORPUS:-}" \
+        -e RENDER_LAB_OFFICE_REFS="${RENDER_LAB_OFFICE_REFS:+/workspace/$(realpath --relative-to="$REPO" "${RENDER_LAB_OFFICE_REFS}")}" \
         -e RENDER_LAB_CORPUS_CACHE="${RENDER_LAB_CORPUS_CACHE:+/workspace/$(realpath --relative-to="$REPO" "${RENDER_LAB_CORPUS_CACHE}")}" \
         -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
         -w /workspace "$IMAGE" tools/render-lab/run.sh "$@"
@@ -86,8 +91,16 @@ if [ -z "$REAL" ]; then
 fi
 echo "== LibreOffice reference"
 python3 "$LAB/lo_render.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" || echo "(some references failed; see above)"
+if [ -n "${RENDER_LAB_OFFICE_REFS:-}" ]; then
+    # Publisher PDFs made by Microsoft Office (publisher_pdfs.py --refs-out,
+    # #1534): rendered beside LibreOffice's pages, and a report of where the
+    # two disagree. Informational: it never changes a verdict.
+    echo "== Office reference (publisher PDFs)"
+    python3 "$LAB/office_render.py" "$RENDER_LAB_OFFICE_REFS" "$OUT" || echo "(office reference failed; see above)"
+fi
 echo "== capture"
 python3 "$LAB/capture.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" "${TIER_ARGS[@]}"
+rm -f "$OUT/ratchet.txt" "$OUT/lost-lines.txt"
 echo "== compare"
 status=0
 python3 "$LAB/compare.py" "$OUT/fixtures" "$OUT" "${APP_ARGS[@]}" --baseline "$BASELINE" "${UPDATE_ARGS[@]}" || status=$?
@@ -102,5 +115,26 @@ python3 "$LAB/pixel_diff.py" "$OUT" "${APP_ARGS[@]}" --overlay "${PREVIOUS[@]}" 
     --scoreboard "$OUT/pixel-scoreboard.md" \
     --title "Pixel scoreboard: ${APP_ARGS[1]:-all apps}${REAL:+ real documents}" >/dev/null \
     || echo "(pixel scoring failed; see above)"
+# The same scoring against Microsoft Office's own pages (office_render.py),
+# for the documents that have a publisher PDF.
+if ls "$OUT"/*/*/office-1.png >/dev/null 2>&1; then
+    echo "== pixels vs Office"
+    python3 "$LAB/pixel_diff.py" "$OUT" "${APP_ARGS[@]}" --ref office \
+        --scoreboard "$OUT/pixel-scoreboard-office.md" \
+        --title "Pixel scoreboard vs Microsoft Office (publisher PDFs)" >/dev/null \
+        || echo "(office pixel scoring failed; see above)"
+fi
 echo "report: $OUT/report.html"
+# Last on purpose: a truncated CI log keeps the end of the step.
+echo "== verdict"
+if [ -n "$REAL" ] && [ -s "$OUT/lost-lines.txt" ]; then
+    cat "$OUT/lost-lines.txt"
+fi
+if [ -f "$OUT/ratchet.txt" ]; then
+    cat "$OUT/ratchet.txt"
+elif [ "$status" -ne 0 ]; then
+    echo "compare failed with exit status $status before the ratchet; see == compare above"
+else
+    echo "baseline updated, so there is nothing to ratchet against it"
+fi
 exit "$status"

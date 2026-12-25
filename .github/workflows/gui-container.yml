@@ -32,6 +32,8 @@ jobs:
   # a package-write token; publishing is the separate `publish` job below.
   build:
     runs-on: ubuntu-24.04
+    # only 8 runs in 30 days (p95 37.2 min): provisional; a cache miss rebuilds the image (#3199).
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -49,7 +51,8 @@ jobs:
           load: true
           tags: gui-test:candidate
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # The GHA cache can hit its budget and become read-only; a failed cache export must not fail the build.
+          cache-to: type=gha,mode=max,ignore-error=true
 
       # The image is only useful if the tools the journeys call are all
       # present and runnable. Checking that here means a broken image
@@ -88,6 +91,8 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-24.04
+    # only 5 runs in 30 days (p95 33.5 min): provisional; a cache miss rebuilds the image (#3199).
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -115,4 +120,4 @@ jobs:
             ghcr.io/${{ github.repository }}/gui-test:main
             ghcr.io/${{ github.repository }}/gui-test:${{ github.sha }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=max,ignore-error=true

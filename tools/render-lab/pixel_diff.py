@@ -24,11 +24,23 @@ the two greys are more than --tol levels apart. Two numbers per page:
                  and sub-pixel glyph placement forgiven. Strict ink_mismatch
                  sits near 0.2 on visually identical text; this one near 0.
 
-No OCR, no alignment search, no per-metric budgets: the number says how
-much of what either renderer drew the other did not draw in the same
-place. With --overlay each page gets pixel-N.png beside it: black where
-either has ink, red where only LibreOffice has ink within 1 px, blue where
-only we do.
+Letters and Decks share a page box with LibreOffice's, so their pages are
+compared whole, with no OCR and no alignment. A Tables capture is not a
+page but the grid on screen, so against LibreOffice it is compared on
+aligned cells, as the tier verdicts do it (compare.align): both sides are
+cut to their cells, headings left out, and ours is resampled onto
+LibreOffice's. An overall difference in size is therefore not in this
+number; the tier verdict's `scale` metric holds it. Where LibreOffice
+printed several pages and we captured one image, the page that shows our
+sheet is scored (compare.sheet_reference, placed by OCR) and the rest are
+not missing, except for the fixtures Tables writes page by page
+(capture.PAGED_DUMP). A sheet that cannot be aligned is named on stderr and
+scores 1.0.
+
+No per-metric budgets: the number says how much of what either renderer
+drew the other did not draw in the same place. With --overlay each page
+gets pixel-N.png beside it: black where either has ink, red where only
+LibreOffice has ink within 1 px, blue where only we do.
 
 Prints one line per fixture (its worst page by ink_miss_1px) sorted worst first, and
 writes OUT_DIR/pixel-<app>-<tier>.json.
@@ -44,7 +56,10 @@ import sys
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
 INK = 200  # grey at or below this is ink, above it paper
+APP_TIERS = ("A", "B", "C")  # captures of our app; --tier also takes a reference's pages
 
 
 def page_no(path):
@@ -107,7 +122,11 @@ def band_miss(lo_ink, our_ink):
 
 def compare(lo_path, ours_path, tol, overlay_path=None):
     lo = grey(lo_path)
-    ours = grey(ours_path, (lo.shape[1], lo.shape[0]))
+    return compare_grey(lo, grey(ours_path, (lo.shape[1], lo.shape[0])), tol, overlay_path)
+
+
+def compare_grey(lo, ours, tol, overlay_path=None):
+    """The metrics of two grey arrays of one size."""
     differs = np.abs(lo - ours) > tol
     inked = (lo <= INK) | (ours <= INK)
     n_ink = int(inked.sum())
@@ -141,24 +160,89 @@ def score(pages, pages_ours):
     return (total + extra) / n if n else 1.0
 
 
-def measure(out, app, tier, tol, overlay):
+def _pick_sheet_page(candidates, ours_path):
+    # compare.py reads pages with OCR; load it only when a sheet needs it.
+    import compare
+
+    return compare.pick_sheet_page(candidates, ours_path)
+
+
+def sheet_reference(pages, ours_path):
+    """{1: path}: the printed page, among the first SHEET_CANDIDATES of
+    `pages` ({n: path}), that starts our opening sheet. Excel's PDF follows
+    each sheet's print area and prints every sheet, while Tables captures
+    one sheet's grid, so scoring it against page 1 scored a workbook that
+    opens on its third sheet against its cover (#1512 does this for
+    LibreOffice, #1534 for Office)."""
+    import compare
+
+    first = [pages[n] for n in sorted(pages)[: compare.SHEET_CANDIDATES]]
+    return {1: _pick_sheet_page(first, ours_path)}
+
+
+def missed_page():
+    return {"ink_mismatch": 1.0, "ink_miss_1px": 1.0, "band_miss": 1.0, "page_mismatch": None, "missing": True}
+
+
+def aligned_sheet(d, name, tier, lo_pages, ours, tol, overlay):
+    """(pages, reference pages) for one Tables capture against LibreOffice's
+    print, compared on aligned cells. Reference pages we do not capture by
+    design are left out of both; a PAGED_DUMP fixture's Tier A dump is one
+    image per printed page, so there they are misses."""
+    import compare as lab  # `compare` is this module's page comparison
+
+    paged = tier == "A" and name in lab.PAGED_DUMP
+    page_window = len(ours) == 1 and len(lo_pages) > 1
+    expected = lo_pages if paged or not page_window else {1: lo_pages[min(lo_pages)]}
+    try:
+        if page_window:
+            best, n = lab.sheet_reference(d, [lo_pages[n] for n in sorted(lo_pages)], ours[min(ours)])
+            n = (n or 1) if paged else 1
+            pairs = {n: (best, ours[min(ours)])}
+            if not paged:
+                expected = {n: best}
+        else:
+            pairs = {n: (lo_pages[n], ours[n]) for n in sorted(lo_pages) if n in ours}
+            if pairs and not paged:
+                expected = {n: lo_pages[n] for n in pairs}
+        pages = {n: missed_page() for n in sorted(expected)}
+        for n, (lo_path, ours_path) in pairs.items():
+            ref, our, _scale = lab.align("tables", lo_path, ours_path, page_window)
+            lo_grey, our_grey = (np.asarray(im.convert("L"), dtype=np.int16) for im in (ref, our))
+            path = os.path.join(d, f"pixel-{n}.png") if overlay else None
+            pages[n] = dict(compare_grey(lo_grey, our_grey, tol, path), reference=os.path.basename(lo_path))
+    except Exception as e:  # one bad capture must not lose the board, nor pass
+        print(f"pixel_diff: {name}: cannot align, scored 1.0: {type(e).__name__}: {e}", file=sys.stderr)
+        pages = {n: missed_page() for n in sorted(expected)}
+    return pages, expected
+
+
+def measure(out, app, tier, tol, overlay, ref="lo"):
     """{"<app>/<fixture>": entry} for every fixture of `app` LibreOffice
-    rendered. A fixture we failed to capture scores 1.0."""
+    rendered (or, with ref="office", of every one with a publisher Office
+    PDF's pages, office-N.png: the Office reference tier, #1534). A fixture
+    we failed to capture scores 1.0."""
+    on_cells = app == "tables" and ref == "lo" and tier in APP_TIERS
     report = {}
     for d in sorted(glob.glob(os.path.join(out, app, "*"))):
-        lo_pages = {page_no(p): p for p in glob.glob(os.path.join(d, "lo-[0-9]*.png"))}
+        lo_pages = {page_no(p): p for p in glob.glob(os.path.join(d, f"{ref}-[0-9]*.png"))}
         ours = {page_no(p): p for p in glob.glob(os.path.join(d, f"{tier}-[0-9]*.png"))}
         if not lo_pages:
             continue
+        if ref == "office" and app == "tables" and 1 in ours and len(lo_pages) > 1:
+            lo_pages = sheet_reference(lo_pages, ours[1])
+        name = f"{app}/{os.path.basename(d)}"
         pages = {}
-        for n in sorted(lo_pages):
+        if on_cells and ours:
+            pages, lo_pages = aligned_sheet(d, name, tier, lo_pages, ours, tol, overlay)
+        for n in sorted(set(lo_pages) - set(pages)):
             if n not in ours:
-                pages[n] = {"ink_mismatch": 1.0, "ink_miss_1px": 1.0, "band_miss": 1.0,
-                            "page_mismatch": None, "missing": True}
+                pages[n] = missed_page()
                 continue
-            path = os.path.join(d, f"pixel-{n}.png") if overlay else None
+            stem = "pixel" if ref == "lo" else f"pixel-{ref}"
+            path = os.path.join(d, f"{stem}-{n}.png") if overlay else None
             pages[n] = compare(lo_pages[n], ours[n], tol, path)
-        report[f"{app}/{os.path.basename(d)}"] = {
+        report[name] = {
             "score": score(pages, len(ours)),
             "band": float(np.mean([p["band_miss"] for p in pages.values()])),
             "worst": max(p["ink_miss_1px"] for p in pages.values()),
@@ -212,6 +296,10 @@ def main(argv=None):
     ap.add_argument("--app", action="append", help="app to measure (repeatable); default: every app in OUT")
     ap.add_argument("--tier", default="A")
     ap.add_argument("--tol", type=int, default=64)
+    ap.add_argument("--ref", default="lo", choices=("lo", "office", "craft"),
+                    help="reference pages to score against: LibreOffice's (lo-N.png), a publisher "
+                         "Office PDF's (office-N.png, from office_render.py) or the Craft engines' "
+                         "(craft-N.png, from craft_render.py)")
     ap.add_argument("--overlay", action="store_true")
     ap.add_argument("--scoreboard", metavar="FILE", help="write the ranked Markdown scoreboard here")
     ap.add_argument("--title", default="Pixel scoreboard")
@@ -221,13 +309,14 @@ def main(argv=None):
 
     apps = a.app or sorted(d for d in os.listdir(a.out) if os.path.isdir(os.path.join(a.out, d)) and d in ("letters", "tables", "decks"))
     report = {}
+    suffix = "" if a.ref == "lo" else f"-{a.ref}"
     for app in apps:
-        part = measure(a.out, app, a.tier, a.tol, a.overlay)
+        part = measure(a.out, app, a.tier, a.tol, a.overlay, a.ref)
         report.update(part)
-        with open(os.path.join(a.out, f"pixel-{app}-{a.tier}.json"), "w") as f:
+        with open(os.path.join(a.out, f"pixel-{app}-{a.tier}{suffix}.json"), "w") as f:
             json.dump(part, f, indent=1, sort_keys=True)
     # The scores alone, the shape --previous reads back.
-    with open(os.path.join(a.out, "pixel-scores.json"), "w") as f:
+    with open(os.path.join(a.out, f"pixel-scores{suffix}.json"), "w") as f:
         json.dump({k: round(v["score"], 4) for k, v in report.items()}, f, indent=1, sort_keys=True)
     if a.scoreboard:
         previous = None

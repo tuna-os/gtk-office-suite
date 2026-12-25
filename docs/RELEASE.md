@@ -61,9 +61,9 @@ an unchanged `main`):
    metainfo;
 3. it commits that on top of X, checks it with `--release-revision`, tags
    the commit `vN` and pushes only the tag. `main` is not pushed to;
-4. it creates the tag's GitHub release as a draft and dispatches
-   `publish-flatpak.yml` with `publish` on the tag, which runs the evidence
-   and soak gates before publishing anything, and `release-gate.yml`. The
+4. it creates the tag's GitHub release as a draft, asks `publish-flatpak.yml`
+   to publish the tag, which runs the evidence and soak gates before
+   publishing anything, and dispatches `release-gate.yml`. The
    soak is 20 consecutive runs of every journey, which takes about eight
    hours, and a hosted job is cut off at six, so `release-soak.yml` shards
    them (two attempts a job, in parallel) and runs the display matrix as a
@@ -73,7 +73,14 @@ an unchanged `main`):
    release as `<app>-<arch>.tar.gz` (with a `.sha256`), and publishes the
    draft. FlatPark repackages these tarballs (extra-data) and its update
    resolvers read them from `releases/latest`, which is why the release
-   stays a draft until they are attached.
+   stays a draft until they are attached. For the same reason Lifafa's and
+   Mandelbrot's releases (`lifafa-v*`, `mandelbrot-v*`, from this repository
+   too) never stay `latest`: their workflows run
+   `tools/release/keep_suite_latest.sh`, which moves it back to the newest
+   `v*` release. `.github/workflows/app-autorelease.yml` tags those two
+   every day at 09:17 UTC: Lifafa when `lifafa/` changed since its last tag,
+   Mandelbrot when its version was raised, each after its own CI passed
+   (`tools/release/app_release.py`).
 
 Merges arrive faster than a release takes (the lanes run for a while), so the
 workflow's concurrency group keeps one run going and one waiting: a burst of
@@ -82,9 +89,25 @@ starts. The evidence and soak gates still decide whether a tag publishes.
 
 A manual release follows the same steps: run the lanes at the commit, run
 `cut_release.py --version <v> --revision <sha>`, commit, tag and push the
-tag. A tag pushed with `GITHUB_TOKEN` starts no workflow, so the automatic
-run dispatches the publish itself, and a manual `publish` dispatch runs
-both gates and needs them to pass. A lane the rule watches that no
+tag. Pushing the tag publishes nothing, and `publish-flatpak.yml` cannot be
+run from a branch or a tag: either would run that commit's copy of the
+workflow with write credentials (#1690). Create the draft release and send
+the request the automatic run sends, which runs `main`'s copy:
+
+```bash
+gh release create v<version> --draft --verify-tag --generate-notes --title v<version>
+gh api repos/tuna-os/gtk-office-suite/dispatches \
+  -f event_type=publish-flatpaks -f 'client_payload[tag]=v<version>'
+```
+
+The release's evidence bundle (`release-evidence.yml`) and overview videos
+are asked for the same way once it is published. To gather a release's
+evidence again, send `event_type=release-evidence` with the tag.
+
+A request is refused unless the tag's commit is on `main`, or is one commit on top
+of `main` that changes only release metadata
+(`tools/release/release_ref.py`). For a build that publishes nothing, run
+`release-gate.yml`. A lane the rule watches that no
 claim cites is also refused, so the check cannot pass by having nothing to
 check.
 

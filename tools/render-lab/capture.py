@@ -35,7 +35,11 @@ WINDOW = (1100, 1700)
 # ~6 px tall and OCR could not read it (decks/table B words 0.33-0.67 on
 # text drawn correctly). A landscape window shows the slide at about the
 # size Tier A renders it.
-WINDOWS = {"decks": (1760, 1100)}
+# Tables is taller: Tier A dumps the used range only as far as the window
+# shows it, and a sheet of 87 rows (bics-sectoral-consumption-estimates,
+# #2724: 1621 px of grid against ~1520 in the 1700 px window) lost its last
+# rows and their words, where Calc prints them all.
+WINDOWS = {"decks": (1760, 1100), "tables": (1100, 2000)}
 
 
 # The least space the page view leaves beside a page, each side, in Letters.
@@ -339,14 +343,21 @@ def app_argv(app, doc):
 
 
 # Fixtures whose Tier A dump is split into one image per printed page
-# (GTK_OFFICE_RENDER_PAGES). The Tables page model does not yet match
-# LibreOffice's row heights and column splits on real documents, so a
-# page-for-page comparison there scored 10 real documents worse (#1619);
-# they keep the single used-range image until the model catches up.
-# tables/paginated-columns prints its three wide columns down then across
-# (#2829): scored as one continuous grid against Calc's first page it can
-# only be red, so it is compared page for page, which is what it tests.
-PAGED_DUMP = {"tables/paginated", "tables/paginated-columns"}
+# (GTK_OFFICE_RENDER_PAGES). Multi-sheet and scaled workbooks still keep the
+# single-image dump while Tables dumps only the first printed sheet.
+# Real documents join only once a render-real run shows the paged score is no
+# worse than the single image (#2765); hampshire, hmt, insolvency and norfolk
+# are not yet proven and stay on the single image.
+PAGED_DUMP = {
+    "tables/paginated",
+    "tables/paginated-columns",
+    "tables/paginated-margins",
+    "tables/paginated-letter",
+    "tables/paginated-default-col-width",
+    "tables/paginated-manual-breaks",
+    "tables/paginated-ods-header-margin",
+    "tables/real-ukhsa-government-procurement-card-gpc-transactio",
+}
 
 
 def tier_a(app, doc, dest, env, paged=False):
@@ -524,7 +535,8 @@ def main():
         dest = os.path.abspath(os.path.join(args.out, fx["app"], fx["feature"]))
         os.makedirs(dest, exist_ok=True)
         res = []
-        paged = fx["app"] + "/" + fx["feature"] in PAGED_DUMP
+        key = fx["app"] + "/" + fx["feature"]
+        paged = key in PAGED_DUMP
         if "A" in tiers:
             res.append(f"A={retry_gtk_icon_race(lambda: tier_a(fx['app'], doc, dest, env, paged), os.path.join(dest, 'A.log'))}")
         if "B" in tiers:

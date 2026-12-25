@@ -1,0 +1,1 @@
+- A Tables fixture the render lab captures page by page now scores amber when it has a different number of pages than LibreOffice prints, so a lost page break cannot pass as a cut screen capture.

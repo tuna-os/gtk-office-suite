@@ -1,0 +1,173 @@
+# Decks: what sets an imported table's row heights in Impress (#3085)
+
+Some imported tables fill their `graphicFrame` in Impress and others stop
+short of it. This records what the render lab's reference images show, which
+rules were tried, and why the layout in Decks was left unchanged.
+
+**Result.** No single rule tried fits every table. The tables that fill
+their frame are not scaled to it: their rows are as tall as their text at
+1.2 × the type size (C below). The tables that stop short have rows as tall
+as their text at the font's own pitch (A). What makes Impress use one or
+the other is not known.
+
+## Method
+
+- Reference: the `lo-<page>.png` images (96 DPI, so 0.75 pt a pixel) in the
+  `render-real-decks` artifact of CI run 51511871601. The artifact does not
+  say which LibreOffice drew them. The issue says 24.2; that is unconfirmed
+  here. It holds no `lo-<page>.txt`, so line counts were read off the images.
+- Stated rows, frames, type sizes, margins and spacing: the source files,
+  from `tools/render-lab/real_corpus/manifest.json`.
+- Row boundaries: the centre of each rule, or of the gap between two fills.
+  Expect about 0.5 pt of error on a row.
+- No local LibreOffice was used for any number here.
+
+The candidates, for a row whose tallest cell has `lines` lines:
+
+- **A**: max(stated, lines × the font's own pitch + spacing + margins). The
+  pitch for Liberation Sans is 11.17, 12.29, 13.40, 15.64, 17.79 and 20.1 pt
+  at 10, 11, 12, 14, 16 and 18 pt. The 16 pt figure is from the images.
+- **B**: A, with every row scaled by one factor so the sum is the frame.
+- **C**: max(stated, lines × 1.2 × size + spacing + margins).
+
+## Measured
+
+All in points. The error is the candidate minus the measurement, for the row
+where it is worst.
+
+| Table | Frame | Drawn rows | Drawn sum | A sum | C sum | A error | B error | C error |
+|---|---|---|---|---|---|---|---|---|
+| Vanguard 4 | 331.2 | 41.2 / 90.8 / 108.4 / 91.1 | 331.5 | 310.3 | 331.2 | -7.3 | -0.5 | +0.5 |
+| Vanguard 5 | 372.0 | 40.9 / 74.2 / 74.6 / 74.6 / 108.0 | 372.4 | 348.8 | 372.0 | -7.0 | -0.2 | -0.2 |
+| Vanguard 7 | 240.0 | 57.8 / 108.0 / 74.2 | 240.0 | 224.9 | 240.0 | -7.0 | +0.2 | -0.2 |
+| Vanguard 8, upper | 153.6 | 57.8 / 24.0 × 4 | 153.8 | 145.5 | 153.6 | -3.6 | -0.6 | -0.2 |
+| Vanguard 8, lower | 144.0 | 24.0 × 6 (mean) | 143.9 | 137.0 | 144.0 | -1.5 | -0.4 | -0.4 |
+| Reporting 9 | 322.8 | 33.8 / 43.5 / 21.4 / 20.4 × 11 (mean) | 323.2 | 316.8 | 322.8 | -1.1 | -0.3 | -0.3 |
+| Monthly 15, left | 177.6 | 46.0 / 26.3 × 5 (mean) | 177.6 | 171.4 | 177.6 | -3.2 | -1.6 | -0.4 |
+| Monthly 16 | 232.3 | 64.6 / 33.5 × 5 (mean) | 232.2 | 228.1 | 232.3 | -4.0 | -2.9 | +0.5 |
+| HRC 4 | 416.0 | 148.7 / 258.8 | 407.5 | 406.1 | 432.8 | -0.8 | +5.7 | +15.7 |
+| HRC 6 | 440.0 | 167.2 / 243.4 | 410.6 | 411.1 | 440.0 | +0.4 | +17.6 | +16.6 |
+| HRC 13 | 456.0 | 38.2 / 102.0 / 101.2 / 117.8 / 69.8 | 429.0 | 427.0 | 456.0 | -1.1 | +6.9 | +7.1 |
+| Monthly 11 | 438.5 | 105.1 / 312.8 | 417.9 | 418.1 | 438.5 | +0.5 | +15.8 | +20.8 |
+| Monthly 12 | 476.9 | 105.0 / 345.0 | 450.0 | 450.1 | 476.9 | +0.2 | +20.8 | +27.0 |
+| Reporting 2 | 447.6 | 48.2 / 97.1 / 97.1 / 100.5 / 100.5 | 443.5 | 443.6 | 447.6 | +0.3 | +1.2 | +3.9 |
+
+The first eight tables fill their frame and the last six do not. Vanguard is
+the 2026-01-15 PMC deck, HRC the 2025-11-13 Dayforce deck, Monthly the
+2025-07-02 status report and Reporting the 2024-06-12 deck; the number is the
+slide. Monthly 15 and 16 are not in the issue. They were added because they
+can tell B from C.
+
+What the numbers show:
+
+- **A** fits the six tables that stop short to about 1 pt a row, and fails
+  all eight that fill.
+- **B and C** both fit the six filled tables the issue and its ruling name,
+  which cannot tell them apart.
+- **C beats B** on Monthly 15 and 16. On slide 16 a three-line header grew
+  and the other rows did not. Scaling would draw 61.7 pt and 34.1 pt; C gives
+  64.8 pt and the stated 33.5 pt; the image has 64.6 pt and 33.5 pt.
+- **C** fails all six tables that stop short.
+- C's sum equals the frame's height in 13 of the 14 tables (not HRC 4). So
+  the frame is where a table laid out at 1.2 × size ends.
+- In both groups the lines of 14 pt text are drawn 21 px (15.75 pt) apart.
+  Only the height of the row differs, not the pitch of the text in it.
+
+## A lead: the height of the table
+
+Every filled table measured has a frame of at most 372.0 pt, and every one
+that stops short has a frame of at least 379.2 pt. Tables that played no part
+in finding this split agree with it:
+
+| Table | Frame | Drawn sum |
+|---|---|---|
+| Backlog 2024-09-05, slide 5 | 191.6 | 191.4 |
+| Reporting 5 | 350.4 | 350.4 |
+| Backlog 2024-09-05, slide 3 | 379.2 | 356.9 |
+| HRC 16 | 420.2 | 414.8 |
+| HRC 17 | 422.4 | 413.8 |
+| HRC 14 | 439.3 | 435.6 |
+| HRC 15 | 446.5 | 438.9 |
+| HRC 10 | 449.6 | 444.0 |
+| HRC 11 | 453.7 | 451.6 |
+
+"C up to a cut-off near 375 pt, else A" would therefore match everything
+measured to about 1 pt a row. It is **not** implemented. The cut-off is a
+number fitted to these images, not something the file states, and nothing
+found explains it. All these slides are 540 pt tall, so they cannot say
+whether it is an absolute height or a share of the slide. Tables that
+outgrow their frame, and those whose edges could not be read reliably, are
+left out of this list.
+
+## What the LibreOffice source says
+
+Read from the `libreoffice-24-2` branch; which path runs is an inference:
+
+- `oox/source/drawingml/shape.cxx` replaces the frame's size with the sums of
+  the stated columns and rows (tdf#90403), so the frame's height is not read.
+- It then calls `LayoutTableHeight`, with `bFit` false, and if the result is
+  taller than the shape passes it to `setSize`.
+- It then ends `SetSkipChangeLayout`. From there `SdrTableObj::NbcSetLogicRect`
+  with a changed height lays the table out with `bFit` true, which scales the
+  rows to the shape.
+
+None of this contains 1.2 or a cut-off.
+
+## Rejected: scale when a text shape follows the table
+
+This scored +72 positions over #3084 but is wrong on HRC 4, HRC 6 and
+Reporting 2. In each a slide-number shape follows the table, and the table
+is not filled.
+
+## What Decks does
+
+Decks does not always leave the rest of the frame empty, as the issue says.
+`TableData::laid_out_rows` (`decks-core/src/engine/table.rs`) starts from A
+and then:
+
+- if a row grew for its text and the frame is up to 1.2 times
+  (`FRAME_OVERSHOOT`) the rows' sum, it scales the rows to the frame, as B;
+- if rows overshoot a frame taller than the stated rows by up to the same
+  factor, it scales them down to it;
+- otherwise it leaves the rows alone.
+
+That is within 1 pt on the Vanguard tables. By the numbers above it should
+make HRC 4, 6 and 13 and Monthly 12 too tall (an inference from the rule;
+Decks' own images were not measured).
+
+## Next step
+
+Measure three render-lab fixtures (`tools/render-lab/fixtures_decks.py`) in
+the LibreOffice reference images of the run that draws them; the job log
+says which LibreOffice that was. Each is one slide of one-column tables of
+Arial 14 pt text, whose stated rows are too short for their text and whose
+frame is the table's height at 1.2 × size (C). A table that fills its frame
+follows C; one that stops short follows A.
+
+| Fixture | Slide height | Rows per table | Lines a row | Heights at C | What it separates |
+|---|---|---|---|---|---|
+| `table-height-sweep` | 540 pt | 13 to 18 | 1 | 312 to 432 pt | Whether the cut-off is real, and between which heights |
+| `table-height-sweep-tall-slide` | 720 pt | 15, 16, 18, 20, 22, 24 | 1 | 360 to 576 pt | An absolute height from a share of the slide |
+| `table-height-sweep-two-line` | 540 pt | 7 to 11 | 2 | 285.6 to 448.8 pt | A cut-off in height from one in row count |
+
+How to read the result. A sweep only places a cut-off between two
+neighbouring heights: its tallest table that fills and its shortest that
+stops short. The rows of the two one-line sweeps are equally tall, and they
+share 15, 16 and 18 rows. The two-line sweep has fewer rows than any one-line
+table, so it cannot repeat a one-line row count. It tests whether height
+alone stops a table that has few rows.
+
+- An absolute height: both one-line sweeps stop filling between the same
+  heights, and the two-line tables above that height stop short too.
+- A share of the slide height: the tall slide's cut-off is higher than the
+  540 pt slide's, by about 720/540, and the two-line sweep agrees with the
+  540 pt one.
+- A row count: both one-line sweeps stop filling after the same number of
+  rows, but every two-line table fills, including 10 and 11 rows (408.0 and
+  448.8 pt).
+- No cut-off: if every table fills, or every one stops short, the split comes
+  from something else in the real decks.
+
+Any other pattern supports none of these causes on its own.
+
+There are no results yet. Where the 1.2 comes from is also still unknown.

@@ -7,6 +7,30 @@ since the last tag ([MAINTAINING.md](MAINTAINING.md#releases)).
 
 ## Unreleased
 
+- **Added: join a Matrix call from the calendar** (#3283). An event with a
+  link to a Matrix room (`matrix:` or matrix.to) has **Join Meeting**. It
+  opens the room's call screen in Mandelbrot, where you choose the camera
+  and microphone before joining. If you are only invited to the room, it
+  opens the invitation instead. Without Mandelbrot the link opens as any
+  other. An event that also links to Zoom, Meet or a similar service still
+  joins there.
+
+- **Added: dictate a quick reply** (#3040). With **Dictate quick replies**
+  on in Settings → Privacy (it is off by default), the Quick Reply window
+  has a microphone button. The recording goes to an OpenAI-compatible
+  transcription server, on this computer unless you allow a remote one,
+  and the text lands in the reply for you to edit. It is never sent for
+  you. On Tuna, with the Dictation input source enabled, the button is not
+  shown, because the text field already takes dictation. Building Lifafa now
+  needs the GStreamer headers
+  ([BUILDING.md](../docs/BUILDING.md)).
+
+- **Fixed: a Tuta or Proton account could look added when it was not.**
+  Sign In only checks the password and opens a session; Save is what adds
+  the account. After a sign-in the editor said "signed in" and nothing
+  more, so closing it lost the account and its session. It now says to
+  press Save.
+
 - **Fixed: a message could leave a Tuta or Proton account without the
   signature or encryption you asked for.** OpenPGP signing and encryption
   and S/MIME signing do not work on these accounts, because the provider

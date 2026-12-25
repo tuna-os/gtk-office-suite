@@ -3,7 +3,8 @@
 Design note for #1966 (part of #1962; feeds B4/B5 in
 `docs/INTEGRATION-PLAN.md`). It records the "check first" comparison, what
 `NotificationClient` gives us, the E2EE limits, and what a UnifiedPush wake-up
-path needs. Nothing here is built yet.
+path needs. Steps 1–3 below are implemented; UnifiedPush registration (step 4)
+remains behind its own issue.
 
 ## Today
 
@@ -51,6 +52,46 @@ Implementation plan: split `show_push` into a resolve step (room, sender, icon)
 and a draw step that takes plain data (title, body, room uri, event id,
 is_call). Both the sync handler and the `NotificationClient` path call the draw
 step. The body builders are already GTK-free and have tests.
+
+## Shared notification policy
+
+`notification-policy` in the suite's shared GSettings schema, `org.tunaos.suite`, is one choice for
+every app of the suite. Mandelbrot reads it in `src/session/notifications/notification_policy.rs`,
+for both paths above. The "Notify About" row of the Notifications page in the account settings sets
+it, for the whole app rather than for one account, and it can also be set from a terminal:
+
+```sh
+gsettings set org.tunaos.suite notification-policy mentions
+```
+
+The choice is shared with the other apps of the suite only where the settings are in dconf. The
+Flatpak has no dconf access, so GLib keeps the value in a keyfile private to Mandelbrot: the choice
+applies to Mandelbrot only, and the other apps keep their own. The row's subtitle says which of the
+two applies. The row is insensitive while the key is not writable, and hidden when the schema is not
+installed.
+
+It can only silence. It is asked after the push rules and the account and session switches said yes,
+so it never adds a notification.
+
+| Notification | `all` (default) | `mentions` | `none` |
+|---|---|---|---|
+| Message in a direct chat | shown | shown | silenced |
+| Message that mentions you, or matches a keyword | shown | shown | silenced |
+| Reply to one of your messages | shown | shown | silenced |
+| Any other message | shown | silenced | silenced |
+| Invite for you | shown | shown | silenced |
+| Incoming call | shown | shown | shown |
+
+* **Calls ring under every policy.** A message can be read later; a call that does not ring is
+  missed. To silence calls too, turn notifications off for the account or the session, or use the
+  desktop's Do Not Disturb.
+* Identity verification requests do not ask the policy either: they are part of account security.
+* A mention is what the push rules highlight, so keywords count. A message that could not be
+  decrypted cannot be recognised as a mention, nor can one whose push actions the SDK could not
+  determine: outside direct chats, `mentions` silences them, unless they reply to you.
+* A change applies without a restart, to every notification that is not on screen yet: the policy is
+  asked last, right before a notification is shown. Notifications already on screen stay.
+* Unread and highlight counts come from the SDK and do not depend on the policy.
 
 ## Keeping keys current
 
@@ -123,14 +164,35 @@ decisions below are made.
    gateway (it learns that a push happened and when, not content), and
    whether the app ships a default or asks. This changes `PRIVACY.md`.
 
-## Done-when for the build, in order
+## Status and manual verification
 
-1. Refactor `show_push` into resolve + draw (unit-test the draw input).
-2. Add the Background portal switch (B5).
-3. Resolve through `NotificationClient` for an event id handed in by the
-   push path, with the dedup rule above.
-4. UnifiedPush registration, behind its own issue.
+1. Done: `show_push` is split into `resolve_push_notification` (unit-tested) and
+   `present_resolved_notification`.
+2. Done: **Account Settings → Notifications → Run in Background** calls the
+   Background portal (`ashpd::desktop::background::Background::request()` with
+   `--gapplication-service`), stores the result in `run-in-background`, hides
+   on window close, and holds the `Application`.
+3. Done: `Notifications::show_push_for_event` (wired via `app.push-notification`)
+   resolves `(room_id, event_id)` through `NotificationClient` with
+   `NotificationProcessSetup::SingleProcess { sync_service }` and the
+   event-ID deduplication rule above. E2EE limits are documented in `PRIVACY.md`.
+4. Future issue: UnifiedPush registration and gateway privacy defaults.
 
-Steps 2 to 4 need a live homeserver and desktop session to verify; "a message
-sent to a closed Mandelbrot raises one notification and opens the right room"
-is a manual check until a harness exists.
+Step 2 and the sync-driven notification path (which shares the
+resolve/dedup rule with step 3, but does not call `app.push-notification`) are checked end to end by
+`tests/e2e/run-gui-background-notification.sh`. It runs the Flatpak bundle
+headlessly against the local synapse stack, sets `run-in-background` directly
+(there is no portal UI to answer), closes the window, then has a bot send a DM
+message and a group @mention. It asserts that each raises exactly one
+notification containing the text (watched with `dbus-monitor` on the portal's
+`AddNotification` and `org.freedesktop.Notifications.Notify`), and that opening
+the room shows it:
+
+```sh
+cd tests/e2e
+./run-gui-background-notification.sh path/to/Mandelbrot.flatpak
+```
+
+It needs the host packages listed in `tests/gui/headless-session.sh` and is not
+a required CI job. An encrypted room is not covered (the bot has no crypto
+stack); see the E2EE limits in `PRIVACY.md`.

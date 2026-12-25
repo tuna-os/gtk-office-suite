@@ -1937,7 +1937,7 @@ fn shape_kind_fill_outline_and_rotation_survive_impress_in_both_formats() {
         w: 160.0,
         h: 100.0,
         rotation,
-        style: ShapeStyle { glow: None, shadow: None, fill_alpha: None, fill: Some(fill), gradient: None, stroke: Some(Stroke { color: line, width: 3.0 }), fill_src: None, stroke_src: None },
+        style: ShapeStyle { glow: None, shadow: None, fill_alpha: None, fill: Some(fill), gradient: None, stroke: Some(Stroke { color: line, width: 3.0, dash: Default::default() }), fill_src: None, stroke_src: None },
     };
     let mut deck = Deck::new();
     deck.slides[0].objects = vec![
@@ -1976,7 +1976,7 @@ fn shape_kind_fill_outline_and_rotation_survive_impress_in_both_formats() {
             assert_eq!(gl.color, wl.color, "{what}: the outline colour");
             assert!((gl.width - wl.width).abs() < 0.1, "{what}: the outline width {}", gl.width);
             let turn = (gr - wr).rem_euclid(360.0);
-            assert!(turn < 0.1 || turn > 359.9, "{what}: rotation {gr}, wrote {wr}");
+            assert!(!(0.1..=359.9).contains(&turn), "{what}: rotation {gr}, wrote {wr}");
             for (a, b, n) in [(gx, wx, "x"), (gy, wy, "y"), (gw, ww, "w"), (gh, wh, "h")] {
                 assert!((a - b).abs() < 0.5, "{what}: {n} {a}, wrote {b}");
             }

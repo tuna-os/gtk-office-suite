@@ -125,6 +125,7 @@ impl PrivacyPage {
         });
         stored_mail_group.add(&encrypt_row);
         page.add(&stored_mail_group);
+        page.add(&voice_group());
         Self {
             page,
             auto_remote_content_row,
@@ -137,6 +138,49 @@ impl PrivacyPage {
             receipts_row,
         }
     }
+}
+
+/// Settings → Privacy → Voice Reply (#3040): off until asked for. Saved
+/// straight to the privacy file; the app keeps these three from disk.
+fn voice_group() -> adw::PreferencesGroup {
+    let saved = crate::config::load_privacy();
+    let group = adw::PreferencesGroup::default();
+    group.set_title(&i18n("Voice Reply"));
+    group.set_description(Some(
+        i18n("Dictate a quick reply. The recording is sent to a transcription server, and the text is shown for editing before anything is sent.").as_str(),
+    ));
+    let on_row = adw::SwitchRow::default();
+    on_row.set_title(&i18n("Dictate quick replies"));
+    on_row.set_subtitle(&i18n("The microphone button is not shown when the Dictation (Tuna) input source is enabled, because the text field already takes dictation."));
+    on_row.set_active(saved.voice_reply);
+    let endpoint_row = adw::EntryRow::default();
+    endpoint_row.set_title(&i18n("Transcription API base URL"));
+    endpoint_row.set_text(&saved.voice_endpoint);
+    let remote_row = adw::SwitchRow::default();
+    remote_row.set_title(&i18n("Allow a remote server"));
+    remote_row.set_subtitle(&i18n("Off keeps the endpoint on this computer."));
+    remote_row.set_active(saved.voice_allow_remote);
+    let save = {
+        let (on_row, endpoint_row, remote_row) =
+            (on_row.clone(), endpoint_row.clone(), remote_row.clone());
+        move || {
+            crate::config::save_privacy(crate::app::quick_reply::with_voice_settings(
+                crate::config::load_privacy(),
+                on_row.is_active(),
+                &endpoint_row.text(),
+                remote_row.is_active(),
+            ));
+        }
+    };
+    let s = save.clone();
+    on_row.connect_active_notify(move |_| s());
+    let s = save.clone();
+    endpoint_row.connect_changed(move |_| s());
+    remote_row.connect_active_notify(move |_| save());
+    group.add(&on_row);
+    group.add(&endpoint_row);
+    group.add(&remote_row);
+    group
 }
 
 /// Settings → Privacy → Encrypt stored mail, switched on. Asked about

@@ -44,6 +44,14 @@ pub(crate) struct StoredSessionSettings {
     )]
     typing_enabled: bool,
 
+    /// Whether to ask the homeserver for previews of the links in unencrypted
+    /// rooms.
+    #[serde(
+        default = "ruma::serde::default_true",
+        skip_serializing_if = "ruma::serde::is_true"
+    )]
+    url_previews_enabled: bool,
+
     /// The limit of the media cache, in MiB.
     #[serde(
         default = "default_media_cache_limit_mib",
@@ -58,9 +66,13 @@ pub(crate) struct StoredSessionSettings {
     /// The navigation path of the space selected in the sidebar, from a
     /// top-level space to the selected (sub)space.
     ///
-    /// Empty when "Home" is selected.
+    /// Empty when "Home" or a network filter is selected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     space_path: Vec<OwnedRoomId>,
+
+    /// The bridged network filter selected in the sidebar, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    network_filter: Option<String>,
 
     /// Which rooms display media previews for this session.
     ///
@@ -93,9 +105,11 @@ impl Default for StoredSessionSettings {
             notifications_enabled: true,
             public_read_receipts_enabled: true,
             typing_enabled: true,
+            url_previews_enabled: true,
             media_cache_limit_mib: DEFAULT_MEDIA_CACHE_LIMIT_MIB,
             sections_expanded: Default::default(),
             space_path: Default::default(),
+            network_filter: Default::default(),
             media_previews_enabled: Default::default(),
             invite_avatars_enabled: Default::default(),
         }
@@ -127,6 +141,10 @@ mod imp {
         /// Whether typing notifications are enabled for this session.
         #[property(get = Self::typing_enabled, set = Self::set_typing_enabled, explicit_notify, default = true)]
         typing_enabled: PhantomData<bool>,
+        /// Whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        #[property(get = Self::url_previews_enabled, set = Self::set_url_previews_enabled, explicit_notify, default = true)]
+        url_previews_enabled: PhantomData<bool>,
         /// The limit of the media cache, in MiB.
         #[property(get = Self::media_cache_limit_mib, set = Self::set_media_cache_limit_mib, explicit_notify, default = DEFAULT_MEDIA_CACHE_LIMIT_MIB)]
         media_cache_limit_mib: PhantomData<u32>,
@@ -192,6 +210,24 @@ mod imp {
             self.obj().notify_typing_enabled();
         }
 
+        /// Whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        fn url_previews_enabled(&self) -> bool {
+            self.stored_settings.borrow().url_previews_enabled
+        }
+
+        /// Set whether to ask the homeserver for previews of the links in
+        /// unencrypted rooms.
+        fn set_url_previews_enabled(&self, enabled: bool) {
+            if self.url_previews_enabled() == enabled {
+                return;
+            }
+
+            self.stored_settings.borrow_mut().url_previews_enabled = enabled;
+            session_list_settings().save();
+            self.obj().notify_url_previews_enabled();
+        }
+
         /// The limit of the media cache, in MiB.
         fn media_cache_limit_mib(&self) -> u32 {
             self.stored_settings.borrow().media_cache_limit_mib
@@ -254,6 +290,14 @@ impl SessionSettings {
         obj
     }
 
+    /// Set whether to ask the homeserver for previews of links, without
+    /// saving it: the tests have no application.
+    #[cfg(test)]
+    pub(crate) fn set_url_previews_enabled_for_tests(&self, enabled: bool) {
+        self.imp().stored_settings.borrow_mut().url_previews_enabled = enabled;
+        self.notify_url_previews_enabled();
+    }
+
     /// The stored settings.
     pub(crate) fn stored_settings(&self) -> StoredSessionSettings {
         self.imp().stored_settings.borrow().clone()
@@ -302,6 +346,10 @@ impl SessionSettings {
 
     /// Set whether the section with the given name is expanded.
     pub(crate) fn set_section_expanded(&self, section_name: SidebarSectionName, expanded: bool) {
+        if self.is_section_expanded(section_name) == expanded {
+            return;
+        }
+
         self.imp()
             .stored_settings
             .borrow_mut()
@@ -322,6 +370,21 @@ impl SessionSettings {
         }
 
         self.imp().stored_settings.borrow_mut().space_path = path;
+        session_list_settings().save();
+    }
+
+    /// The bridged network filter selected in the sidebar, if any.
+    pub(crate) fn network_filter(&self) -> Option<String> {
+        self.imp().stored_settings.borrow().network_filter.clone()
+    }
+
+    /// Set the bridged network filter selected in the sidebar.
+    pub(crate) fn set_network_filter(&self, network: Option<String>) {
+        if self.imp().stored_settings.borrow().network_filter == network {
+            return;
+        }
+
+        self.imp().stored_settings.borrow_mut().network_filter = network;
         session_list_settings().save();
     }
 }

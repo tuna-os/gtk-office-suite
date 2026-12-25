@@ -9,6 +9,7 @@ gated per step, none by a job-level `if:` or a `paths:` filter, so the
 required checks keep reporting (conformance/required_checks.py).
 """
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -104,6 +105,52 @@ class WhatIsInert(unittest.TestCase):
         })
         self.assertFalse(ci_scope.is_inert("docs/examples/one.json", root))
 
+    def test_a_mention_in_a_comment_does_not_count(self):
+        root = repo_with({
+            "decks-core/src/shape.rs": "// The Phase 1 model (docs/ROADMAP-X.md).\n/// see NOTES.md\n",
+            "scripts/x.py": "# reads nothing from docs/ROADMAP-X.md\n",
+            "docs/ROADMAP-X.md": "x", "NOTES.md": "x",
+        })
+        self.assertTrue(ci_scope.is_inert("docs/ROADMAP-X.md", root))
+        self.assertTrue(ci_scope.is_inert("NOTES.md", root))
+        (root / "scripts/x.py").write_text("open('docs/ROADMAP-X.md')  # read it\n")
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        self.assertFalse(ci_scope.is_inert("docs/ROADMAP-X.md", root), "code after a comment marker counts")
+
+    def test_a_bare_name_meaning_the_file_beside_it_does_not_count(self):
+        root = repo_with({
+            "third_party/dep/Cargo.toml": 'readme = "README.md"\n',
+            "third_party/dep/README.md": "x",
+            "scripts/run.sh": "cat README.md\n",
+            "README.md": "x",
+        })
+        self.assertFalse(ci_scope.is_inert("README.md", root), "scripts/ has no README.md of its own")
+        (root / "scripts/run.sh").write_text("echo hi\n")
+        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        self.assertTrue(ci_scope.is_inert("README.md", root))
+        self.assertFalse(ci_scope.is_inert("third_party/dep/README.md", root), "not prose: vendored code")
+
+    def test_a_top_level_python_test_is_inert_unless_a_heavy_lane_imports_it(self):
+        root = repo_with({
+            "tests/test_scope.py": "x", "tests/test_shared.py": "x",
+            "tests/gui/test_smoke.py": "from test_shared import helper\n",
+        })
+        self.assertTrue(ci_scope.is_inert("tests/test_scope.py", root))
+        self.assertFalse(ci_scope.is_inert("tests/test_shared.py", root), "imported by its module name")
+        for path in ("tests/gui/test_smoke.py", "tests/fixtures/example_letter.md",
+                     "tests/adaptive_editor_contract.py", "tests/conftest.py"):
+            self.assertFalse(ci_scope.is_inert(path, root), path)
+
+    def test_the_release_scripts_are_inert(self):
+        # Run by the release workflows; no heavy lane runs or reads them.
+        self.assertTrue(ci_scope.is_inert("tools/release/cut_release.py"))
+
+    def test_the_real_repository_readme_and_roadmap_are_inert(self):
+        # Named only in comments and in vendored crates' own manifests; each
+        # edit used to build clippy, nextest, three Flatpaks and the journeys.
+        self.assertTrue(ci_scope.is_inert("README.md"))
+        self.assertTrue(ci_scope.is_inert("docs/RENDER-PARITY-ROADMAP.md"))
+
     def test_the_real_repository_keeps_what_rust_includes(self):
         # include_str!("../../docs/FORMATS.md") is in the workspace today.
         self.assertFalse(ci_scope.is_inert("docs/FORMATS.md"))
@@ -121,6 +168,14 @@ class WhichFlatpaksCanChange(unittest.TestCase):
         for path in ("Cargo.lock", "flatpak/org.tunaos.letters.json", "third_party/README.md",
                      "tools/flatpak-smoke/letters_page_ink.py", "no-such-dir/file"):
             self.assertEqual(ci_scope.apps_reached([path]), ALL, path)
+
+    def test_a_crates_tests_benches_and_examples_reach_no_flatpak(self):
+        # Not linked into an app; nextest still runs them (heavy stays true).
+        for path in ("decks-core/tests/soffice_oracle.rs", "tables-core/examples/dump.rs",
+                     "letters-core/tests/corpus/README.md"):
+            self.assertEqual(ci_scope.apps_reached([path]), [], path)
+            self.assertFalse(ci_scope.is_inert(path), path)
+        self.assertEqual(ci_scope.apps_reached(["decks-core/tests/a.rs", "tables/src/b.rs"]), ["tables"])
 
     def test_inert_paths_add_nothing(self):
         self.assertEqual(ci_scope.apps_reached(["lifafa/src/x.rs", "decks/src/a.rs"]), ["decks"])
@@ -156,10 +211,75 @@ class TheHeavyStepsAreGated(unittest.TestCase):
         for step in body:
             self.assertIn("needs.test.outputs.flatpak", str(step.get("if", "")), step.get("name", step))
 
+    def test_a_draft_runs_no_heavy_lane_unless_labelled(self):
+        # As the render labs skip drafts without `render-ci` (#2903).
+        for workflow, job in (("ci.yml", "test"), ("gui-tests.yml", "smoke")):
+            scope = next(step for step in steps(workflow, job) if step.get("id") == "scope")
+            self.assertEqual(scope["env"]["DRAFT"], "${{ github.event.pull_request.draft }}", workflow)
+            self.assertIn("'full-ci'", scope["env"]["FULL_CI"], workflow)
+            self.assertIn("ci_scope.py --draft", scope["run"], workflow)
+
+    def test_marking_a_draft_ready_starts_the_run(self):
+        for workflow in ("ci.yml", "gui-tests.yml"):
+            with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
+                on = yaml.safe_load(handle)[True]  # PyYAML reads `on:` as True
+            self.assertIn("ready_for_review", on["pull_request"]["types"], workflow)
+            self.assertIn("synchronize", on["pull_request"]["types"], workflow)
+
+    def test_the_draft_scope_runs_nothing(self):
+        out = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "ci_scope.py"), "--draft"],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.split(), ["heavy=false", "flatpak=[]"])
+
     def test_no_heavy_job_is_skipped_as_a_whole(self):
         for workflow, job in (("ci.yml", "test"), ("ci.yml", "flatpak"), ("gui-tests.yml", "smoke")):
             with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
                 self.assertNotIn("if", yaml.safe_load(handle)["jobs"][job], f"{workflow} {job}")
+
+
+class ANewerPushToMainSupersedesTheOlderOne(unittest.TestCase):
+    """A superseded main push is cancelled (#3135). That loses no coverage
+    only while the newer push runs everything the cancelled one would have,
+    and while a push can cancel neither the nightly nor a dispatch."""
+
+    def test_only_a_pull_request_or_a_push_is_cancelled_by_its_own_kind(self):
+        for workflow in ("gui-tests.yml", "appearance.yml"):
+            with open(REPO_ROOT / ".github" / "workflows" / workflow, encoding="utf-8") as handle:
+                concurrency = yaml.safe_load(handle)["concurrency"]
+            self.assertTrue(concurrency["group"].endswith("-${{ github.event_name }}"), workflow)
+            self.assertEqual(
+                concurrency["cancel-in-progress"],
+                "${{ github.event_name == 'pull_request' || github.event_name == 'push' }}", workflow)
+
+    def selected(self, event):
+        """The journey filter the real step writes for `event`, for a change
+        to Letters alone."""
+        step = next(step for step in steps("gui-tests.yml", "smoke") if step.get("id") == "affected")
+        root = repo_with({"letters/a.rs": "1\n", "tests/gui/select_journeys.sh":
+                          (REPO_ROOT / "tests/gui/select_journeys.sh").read_text()})
+        (root / "tests/gui/select_journeys.sh").chmod(0o755)
+
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                                  cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        (root / "letters/a.rs").write_text("2\n")
+        git("commit", "-qm", "change", "letters/a.rs")
+        values = {"github.event_name": event, "github.sha": git("rev-parse", "HEAD"),
+                  "github.event.pull_request.base.sha": base if event == "pull_request" else "",
+                  "github.event.before": base if event == "push" else ""}
+        env = {name: values[value.strip("${} ")] for name, value in step["env"].items()}
+        output = root / "output"
+        subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root, check=True, capture_output=True,
+                       env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(output), **env})
+        return output.read_text().strip()
+
+    def test_only_a_pull_request_filters_the_journeys(self):
+        self.assertEqual(self.selected("pull_request"), "filter=Letters")
+        for event in ("push", "schedule", "workflow_dispatch"):
+            self.assertEqual(self.selected(event), "filter=", event)
 
 
 if __name__ == "__main__":

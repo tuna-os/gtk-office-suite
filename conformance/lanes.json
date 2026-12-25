@@ -114,7 +114,7 @@
       "runs_on_every_revision": true,
       "runs_on_candidate": true,
       "selective": true,
-      "selective_reason": "tests/gui/select_journeys.sh runs only the journeys of the apps a change can affect (#108), falling back to every app when unsure; schedule and dispatch runs take everything. The journeys it leaves out are listed as deselected in the inventory and printed by the validator, never counted as passing."
+      "selective_reason": "tests/gui/select_journeys.sh runs only the journeys of the apps a change can affect (#108), falling back to every app when unsure; push, schedule and dispatch runs take everything. The journeys it leaves out are listed as deselected in the inventory and printed by the validator, never counted as passing."
     },
     {
       "job": "journeys",

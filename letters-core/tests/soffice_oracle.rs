@@ -1771,6 +1771,104 @@ fn table_column_widths_survive_writer_both_ways() {
     close(&rt, "odt → Writer → docx");
 }
 
+/// Our page draws a .docx's columns as wide as Writer makes them on import,
+/// to the twip (#1616): Writer cuts most column edges a twip or so short,
+/// but leaves equal and nearly equal columns as they are.
+#[test]
+fn docx_column_edges_are_writers() {
+    use letters_core::layout::{layout, Item, LayoutOptions, MonoShaper};
+    let Some(bin) = require_or_skip() else { return };
+    let mut grids: Vec<Vec<u32>> = [
+        &[4220, 4816][..],
+        &[3009, 3009, 3009],
+        &[3005, 3005, 3005],
+        &[4508, 4509],
+        &[2254, 2254, 2254, 2255],
+        &[2254, 2254, 2260, 2249],
+        &[2254, 2254, 2255, 2254],
+        &[1803, 1803, 1803, 1803, 1804],
+        &[567, 5000, 1234, 2235],
+        &[1000, 1100, 1200, 1300, 1400, 1500],
+    ]
+    .iter()
+    .map(|g| g.to_vec())
+    .collect();
+    // Writer keeps a table's width in 1/100 mm, which moves some widths by a
+    // twip in a pattern that repeats every 72.
+    grids.extend((0..72).map(|n| vec![2900, 3100 + n, 2700]));
+
+    let mut d = Document::from_plain_text("after the tables");
+    for grid in grids.iter().rev() {
+        let table = d.insert_table_at(0, 1, grid.len() as u32);
+        d.table_columns.insert(table, grid.iter().map(|w| f64::from(*w) / 20.0).collect());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let stated = dir.path().join("stated.docx");
+    docx::write(&d, &stated).expect("write docx");
+    // The same tables with no width of their own, whose sum Writer rounds.
+    let auto = dir.path().join("auto.docx");
+    without_table_widths(&stated, &auto);
+
+    for docx_path in [stated, auto] {
+        let _ = soffice_convert(bin, &docx_path, "odt").ok();
+        let odt_path = docx_path.with_extension("odt");
+        assert!(odt_path.exists(), "soffice did not convert docx to odt");
+        let odt = letters_core::odt::read(odt_path.to_str().unwrap()).expect("read converted odt");
+        assert!(!odt.table_edges_rounded, "Writer's widths need no more cutting");
+        let twips = |pt: f64| (pt * 20.0).round() as u32;
+        let writer: Vec<Vec<u32>> = odt.table_columns.values().map(|w| w.iter().map(|w| twips(*w)).collect()).collect();
+
+        // One row per table, so a cell in column 0 starts the next table.
+        let doc = docx::read(docx_path.to_str().unwrap()).expect("read docx");
+        let mut ours: Vec<Vec<u32>> = Vec::new();
+        for item in layout(&doc, &LayoutOptions::default(), &mut MonoShaper).pages.iter().flat_map(|p| &p.items) {
+            if let Item::Cell { col, width_pt, .. } = item {
+                if *col == 0 {
+                    ours.push(Vec::new());
+                }
+                ours.last_mut().expect("a first column").push(twips(*width_pt));
+            }
+        }
+        let name = docx_path.file_name().unwrap();
+        assert_eq!((ours.len(), writer.len()), (grids.len(), grids.len()), "{name:?}");
+        for ((grid, ours), writer) in grids.iter().zip(&ours).zip(&writer) {
+            // The last column is what the others leave: Writer 24.2 draws it
+            // so but can write it out a twip short.
+            let last = grid.len() - 1;
+            assert_eq!(ours[..last], writer[..last], "{name:?} {grid:?}: ours {ours:?}, Writer's {writer:?}");
+            assert!(ours[last].abs_diff(writer[last]) <= 1, "{name:?} {grid:?}: ours {ours:?}, Writer's {writer:?}");
+        }
+    }
+}
+
+/// Copy the .docx at `from` to `to` without its tables' `w:tblW`.
+fn without_table_widths(from: &std::path::Path, to: &std::path::Path) {
+    use std::io::{Read, Write};
+    let mut zin = zip::ZipArchive::new(std::fs::File::open(from).unwrap()).unwrap();
+    let mut zout = zip::ZipWriter::new(std::fs::File::create(to).unwrap());
+    for i in 0..zin.len() {
+        let mut part = zin.by_index(i).unwrap();
+        let name = part.name().unwrap().to_string();
+        let mut bytes = Vec::new();
+        part.read_to_end(&mut bytes).unwrap();
+        if name == "word/document.xml" {
+            let xml = String::from_utf8(bytes).unwrap();
+            let mut pieces = xml.split("<w:tblW ");
+            let mut out = pieces.next().unwrap().to_string();
+            let mut cut = 0;
+            for piece in pieces {
+                out.push_str(piece.split_once("/>").expect("an empty element").1);
+                cut += 1;
+            }
+            assert!(cut > 0, "the tables state their widths");
+            bytes = out.into_bytes();
+        }
+        zout.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zout.write_all(&bytes).unwrap();
+    }
+    zout.finish().unwrap();
+}
+
 /// Table row heights through LibreOffice, both ways, as for column
 /// widths: a minimum height stays a minimum and a fixed one stays fixed.
 /// A form's tall answer rows were drawn one line high without them.
@@ -2419,8 +2517,8 @@ fn multi_section_geometry_survives_writer_both_ways() {
     let mut d = Document::from_plain_text("Portrait part.\nLandscape part, first column.\nMore landscape text.");
     d.header = Some("Report".into());
     d.sections = vec![
-        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None },
-        DocSection { id: 1, range: ParagraphRange::new(1, 3), geometry: landscape, header: Some("Appendix".into()), footer: None },
+        DocSection { id: 0, range: ParagraphRange::new(0, 1), geometry: portrait, header: None, footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
+        DocSection { id: 1, range: ParagraphRange::new(1, 3), geometry: landscape, header: Some("Appendix".into()), footer: None, header_lines: Vec::new(), footer_lines: Vec::new() },
     ];
     d.page = Some(portrait);
     d.next_section_id = 2;
@@ -2984,4 +3082,73 @@ fn a_text_box_survives_writer_both_ways() {
         assert_eq!((a.h_from, a.h_align, a.v_from), (AnchorFrame::Margin, Some(AnchorAlign::End), AnchorFrame::Text), "{how}: {a:?}");
         assert!(near(a.y_emu.unsigned_abs(), 91_440), "{how}: {a:?}");
     }
+}
+
+/// A later section's own header and footer, a floating centred label in
+/// each, after Writer rewrites the .odt and after it converts it to .docx
+/// (#3363).
+#[test]
+fn a_sections_own_floating_labels_survive_writer() {
+    use letters_core::model::{DocSection, PageGeometry, ParagraphRange};
+    use letters_core::{HfFloat, HfLine, RunStyle};
+    let Some(bin) = require_or_skip() else { return };
+    let mut d = Document::from_plain_text("one\ntwo");
+    d.header = Some("Report".into());
+    d.footer = Some("Main".into());
+    let label = |float| HfLine { alignment: Alignment::Center, look: RunStyle { font_size_hp: Some(56), ..Default::default() }, float: Some(float), ..Default::default() };
+    let section = |id, start, header: Option<&str>, footer: Option<&str>, header_lines, footer_lines| DocSection {
+        id,
+        range: ParagraphRange::new(start, start + 1),
+        geometry: PageGeometry::default(),
+        header: header.map(str::to_string),
+        footer: footer.map(str::to_string),
+        header_lines,
+        footer_lines,
+    };
+    d.sections = vec![
+        section(0, 0, None, None, vec![], vec![]),
+        section(1, 1, Some("SECRET\n"), Some("OFFICIAL\n"), vec![label(HfFloat::Top(15.0)), HfLine::default()], vec![label(HfFloat::Bottom(15.0)), HfLine::default()]),
+    ];
+    d.page = Some(PageGeometry::default());
+    d.next_section_id = 2;
+
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("in");
+    std::fs::create_dir(&src).unwrap();
+    let path = src.join("labels.odt");
+    letters_core::odt::write(&d, path.to_str().unwrap()).expect("write odt");
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let status = Command::new(bin)
+        .arg("--headless")
+        .arg(format!("-env:UserInstallation=file://{}", dir.path().join("profile").display()))
+        .args(["--convert-to", "odt", "--outdir"])
+        .arg(&out)
+        .arg(&path)
+        .output()
+        .expect("soffice");
+    assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
+    let got = letters_core::odt::read(out.join("labels.odt").to_str().unwrap()).expect("read Writer's odt");
+    assert_eq!(got.sections.len(), 2, "{:?}", got.sections);
+    let second = &got.sections[1];
+    for (name, text, lines, want, float) in [
+        ("header", &second.header, &second.header_lines, "SECRET", HfFloat::Top(15.0)),
+        ("footer", &second.footer, &second.footer_lines, "OFFICIAL", HfFloat::Bottom(15.0)),
+    ] {
+        assert_eq!(text.as_deref().map(str::trim), Some(want), "{name}");
+        let line = lines.first().unwrap_or_else(|| panic!("{name}: no lines"));
+        assert_eq!((line.alignment, line.look.font_size_hp), (Alignment::Center, Some(56)), "{name}: {line:?}");
+        match (line.float, float) {
+            (Some(HfFloat::Top(a)), HfFloat::Top(b)) | (Some(HfFloat::Bottom(a)), HfFloat::Bottom(b)) => assert!((a - b).abs() < 0.5, "{name}: inset {a}"),
+            other => panic!("{name}: the label floats {other:?}"),
+        }
+    }
+
+    let Some(rt) = through_lo_to_docx(&d, "labels") else { return };
+    let text = |header| {
+        let story = if header { letters_core::sections::header(&rt, 1) } else { letters_core::sections::footer(&rt, 1) };
+        story.0.unwrap_or_default().to_string()
+    };
+    assert!(text(true).contains("SECRET"), "{:?}", rt.sections);
+    assert!(text(false).contains("OFFICIAL"), "{:?}", rt.sections);
 }

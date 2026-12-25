@@ -6,34 +6,59 @@ name: Publish Flatpaks
 # in the retired tuna-os Flatpak remote (tunaos.org/flatpak). It used to call
 # tuna-os/.github's reusable publish-flatpak.yml once per app; that workflow
 # is made for one app per run, and three in one run mixed their images up
-# (see the `build` job). Mandelbrot, alone in its run, still uses it
-# (publish-mandelbrot.yml).
+# (see the `build` job).
+
+# Only a `repository_dispatch` with the tag in its payload starts it:
+# autorelease.yml sends one, and docs/RELEASE.md has the command for a tag
+# pushed by hand. That event always runs the default branch's copy of this
+# file. A tag push would run the tagged commit's copy and a
+# `workflow_dispatch` the selected branch's, where any check here could have
+# been edited away, with write credentials (#1690). To build without
+# publishing, run release-gate.yml.
+run-name: Publish Flatpaks ${{ github.event.client_payload.tag }}
 
 on:
-  push:
-    tags: ['v*']
-  workflow_dispatch:
-    inputs:
-      publish:
-        description: Push to GHCR (leave off for a build-only validation run)
-        type: boolean
-        default: false
+  repository_dispatch:
+    types: [publish-flatpaks]
 
-# Read-only by default. Only the `publish` job below gets write scopes; the
-# evidence gate and the build-only dispatch path never needed them (#1007).
+# Read-only by default. Only the `publish` and `release` jobs below get write
+# scopes; the gates and the build never needed them (#1007).
 permissions:
   contents: read
 
-# Publishing runs share one group: a running release always finishes, and a
-# newer release replaces one that is still waiting, so only the newest tag is
-# soaked. Each soak holds 10 runners for about four hours; v2.1.104, .105, .106
-# and .107 were queued together on 2026-11-25. A build-only dispatch keeps its
-# own group.
+# Runs share one group: a running release always finishes, and a newer release
+# replaces one that is still waiting, so only the newest tag is soaked. Each
+# soak holds 10 runners for about four hours; v2.1.104, .105, .106 and .107
+# were queued together on 2026-11-25.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'push' || inputs.publish) && 'release' || github.ref }}
+  group: ${{ github.workflow }}-release
   cancel-in-progress: false
 
 jobs:
+  # Which tag, and which commit. The tag is a name in a payload, so main's
+  # release_ref.py accepts it only when it holds main's code and nothing else
+  # but release metadata. Every later job takes the commit from here:
+  # `github.ref` and `github.sha` are main's.
+  tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # main's history and the tags
+      - name: Resolve the tag to publish
+        id: resolve
+        env:
+          REQUESTED: ${{ github.event.client_payload.tag }}
+          EXPECTED: ${{ github.event.client_payload.sha }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/release_ref.py "$REQUESTED" --main "$GITHUB_SHA" --expect "$EXPECTED" | tee -a "$GITHUB_OUTPUT"
+
   # A tag used to publish Flatpaks regardless of what the evidence workflows
   # said: release-revision.yml and the stress campaign ran *beside* this one,
   # so a release the ledger refused to certify, and a revision nobody had
@@ -41,20 +66,22 @@ jobs:
   # matrix on the release candidate and for a release that lacks one to be
   # refused; a refusal that arrives after publication is neither.
   #
-  # Both gates are skipped on a build-only workflow_dispatch, which publishes
-  # nothing. A dispatch with `publish` runs them like a tag does: that is how
-  # autorelease.yml publishes, since a tag pushed with GITHUB_TOKEN starts no
-  # workflow of its own, and a manual publish must not bypass the gates.
+  # No job here has an `if:`, so each runs only when all it needs succeeded.
   evidence:
-    if: github.event_name == 'push' || inputs.publish
+    needs: tag
     uses: $/.github/workflows/release-revision.yml
+    with:
+      revision: ${{ needs.tag.outputs.sha }}
 
   soak:
-    if: github.event_name == 'push' || inputs.publish
-    uses: $/.github/workflows/release-soak.yml
+    needs: tag
+    # the nested image job pulls the GHCR image read-only
     permissions:
       contents: read
-      packages: write
+      packages: read
+    uses: $/.github/workflows/release-soak.yml
+    with:
+      revision: ${{ needs.tag.outputs.sha }}
 
   # Each app, per architecture, built once from the tag in the GNOME SDK:
   # the OCI image the remote serves, the .flatpak bundle and the /app
@@ -68,26 +95,15 @@ jobs:
   # held Decks for x86_64 in v2.1.62 and v2.1.63, letters held Decks in
   # v2.1.62, and Letters' and Tables' x86_64 bundles were missing from the
   # v2.1.63 release.
-  #
-  # A *skipped* gate must not block the manual build-only path, but a
-  # failed one must block the tag. `needs` alone would skip this job in
-  # both cases, and `always()` would build through a failure — so name the
-  # two results explicitly. A publishing dispatch needs both to have
-  # passed, not merely not failed.
   build:
-    needs: [evidence, soak]
-    if: >-
-      ${{ !cancelled()
-          && needs.evidence.result != 'failure'
-          && needs.soak.result != 'failure'
-          && (github.event_name != 'workflow_dispatch' || !inputs.publish
-              || (needs.evidence.result == 'success' && needs.soak.result == 'success')) }}
+    needs: [tag, evidence, soak]
     strategy:
       fail-fast: false
       matrix:
         app: [letters, tables, decks]
         arch: [x86_64, aarch64]
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50@sha256:1de59efef01a946d9f28f1ec3458bf6f61dcee3507d7fecdd473f8134da4ec77
       options: --privileged
@@ -101,6 +117,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ needs.tag.outputs.sha }}
       # The image ships its SDK in /var/lib/flatpak, in the image's own
       # layers. When Flathub has a newer SDK, flatpak-builder updates it in
       # place, and on some runners' overlayfs that fails with "Invalid
@@ -171,24 +188,18 @@ jobs:
 
   # Push each image to ghcr.io/tuna-os/<app> and update its entry in the
   # central index, as the reusable workflow did: `latest-<arch>`, the tag's
-  # `<tag>-<arch>`, and `latest` following x86_64. Only a tag, or a dispatch
-  # with `publish`, gets here; a build-only dispatch stops at `build`.
+  # `<tag>-<arch>`, and `latest` following x86_64. It takes the build's
+  # artifacts and runs nothing from the release: its checkout is the
+  # workflow's own commit, which is main's (#1690).
   publish:
-    needs: [evidence, soak, build]
-    if: >-
-      ${{ !cancelled()
-          && needs.evidence.result != 'failure'
-          && needs.soak.result != 'failure'
-          && (github.event_name != 'workflow_dispatch' || !inputs.publish
-              || (needs.evidence.result == 'success' && needs.soak.result == 'success'))
-          && needs.build.result == 'success'
-          && (github.event_name == 'push' || inputs.publish) }}
+    needs: [tag, evidence, soak, build]
     strategy:
       fail-fast: false
       matrix:
         app: [letters, tables, decks]
         arch: [x86_64, aarch64]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write  # GHCR push (skopeo login + copy)
@@ -197,7 +208,7 @@ jobs:
       APP: ${{ matrix.app }}
       ARCH: ${{ matrix.arch }}
     steps:
-      # The checker, from this run's revision; nothing from the build is run.
+      # The checker, from the workflow's own commit; nothing from the build is run.
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -219,16 +230,13 @@ jobs:
 
       - name: Push OCI to the registry
         env:
-          REF: ${{ github.ref }}
-          REF_NAME: ${{ github.ref_name }}
+          TAG: ${{ needs.tag.outputs.tag }}
           REGISTRY_AUTH_FILE: ${{ runner.temp }}/auth.json
         run: |
           set -euo pipefail
           dir="oci-$APP-$ARCH"
           skopeo copy "oci:$dir" "docker://$IMAGE:latest-$ARCH"
-          if [[ "$REF" == refs/tags/* ]]; then
-            skopeo copy "oci:$dir" "docker://$IMAGE:$REF_NAME-$ARCH"
-          fi
+          skopeo copy "oci:$dir" "docker://$IMAGE:$TAG-$ARCH"
           if [ "$ARCH" = x86_64 ]; then
             skopeo copy "oci:$dir" "docker://$IMAGE:latest"
           fi
@@ -244,20 +252,25 @@ jobs:
   # Flatpaks were published and every app was built.
   #
   # Publishing it with GITHUB_TOKEN raises no `release: published` event
-  # (GitHub starts no workflow from that token's events), so
-  # release-evidence.yml and overview-videos.yml, which wait for that event,
-  # never ran for a release made this way, and v2.1.62 and v2.1.63 went out
-  # without their evidence (#1209). A workflow_dispatch is the one event the
-  # token may raise, so this dispatches both on the tag.
+  # (GitHub starts no workflow from that token's events), so v2.1.62 and
+  # v2.1.63 went out without their evidence and videos (#1209). The token may
+  # raise a repository_dispatch, so this asks for both that way. It never
+  # starts a workflow *on* the tag: both write to the release, and a tag can
+  # be moved between any check here and GitHub resolving it. The request runs
+  # main's copy, which gets the tag and the checked commit as data and refuses
+  # a tag that names anything else (#1690).
+  #
+  # The gates take hours, and a tag can be moved meanwhile, so the upload first
+  # checks that the tag still names the commit that was checked and built.
   release:
-    needs: [publish, build]
-    if: >-
-      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/')
-          && needs.publish.result == 'success' && needs.build.result == 'success' }}
+    needs: [tag, publish, build]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
-      contents: write
-      actions: write   # dispatch the release's evidence and overview videos
+      contents: write   # the release, and the repository_dispatch requests
+    env:
+      TAG: ${{ needs.tag.outputs.tag }}
+      SHA: ${{ needs.tag.outputs.sha }}
     steps:
       - uses: actions/download-artifact@v8.0.2
         with:
@@ -272,19 +285,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$SHA" ] ||
+            { echo "::error::$TAG moved after it was checked"; exit 1; }
           # Every app and architecture, or none: a release missing one is
           # what the shared artifact names produced (v2.1.63).
           test "$(ls org.tunaos.*-*.flatpak | wc -l)" -eq 6
           test "$(ls ./*.tar.gz | wc -l)" -eq 6
-          gh release upload "$GITHUB_REF_NAME" --clobber -R "$GITHUB_REPOSITORY" -- \
+          gh release upload "$TAG" --clobber -R "$GITHUB_REPOSITORY" -- \
             org.tunaos.*.flatpak *.tar.gz *.tar.gz.sha256
-          gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft=false --latest
-          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' >> "$GITHUB_STEP_SUMMARY"
-      - name: Gather the release's evidence and overview videos
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' >> "$GITHUB_STEP_SUMMARY"
+      - name: Ask for the release's evidence and overview videos
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh workflow run release-evidence.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
-            -f tag="$GITHUB_REF_NAME" -f attach=true
-          gh workflow run overview-videos.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=release-evidence \
+            -f "client_payload[tag]=$TAG" -f "client_payload[sha]=$SHA"
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=overview-videos \
+            -f "client_payload[tag]=$TAG" -f "client_payload[sha]=$SHA"

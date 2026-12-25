@@ -82,6 +82,8 @@ impl TableCell {
 
 /// How far past its frame a table's rows, grown to their text, may reach and
 /// still be held to the frame's height (`TableData::laid_out_rows`).
+/// The same bound holds a frame taller than rows that grew: past it the
+/// frame is out of date and isn't fitted.
 const FRAME_OVERSHOOT: f64 = 1.2;
 
 /// A table's grid and content. Geometry is in model units; column widths
@@ -120,6 +122,11 @@ pub struct TableData {
     /// package doesn't define the style: its built-in look then applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_bold: Option<(bool, bool)>,
+    /// Model units per point of the type in the file the table was read
+    /// from, as a text box records it (`TextBody::text_factor`): its cells
+    /// break lines as Impress measures the file's sizes.
+    #[serde(skip)]
+    pub text_factor: super::text_body::FileTextFactor,
 }
 
 /// The default table style's GUID: "Medium Style 2 - Accent 1".
@@ -186,8 +193,13 @@ pub fn builtin_style(id: &str) -> Option<(StyleFamily, &'static str)> {
     FAMILIES.iter().find_map(|(family, ids)| ids.iter().position(|g| *g == guid).map(|i| (*family, SLOTS[i])))
 }
 
-/// The rules a table style draws: their colour and width (points), and
-/// where. `header` is the width of the rule under a header row, if any.
+/// The widths (points) Impress draws a built-in style's 1 pt and 2 pt
+/// rules at, measured from its PDFs on slides 10, 13.33 and 20 in wide.
+const RULE_PT: f64 = 0.85;
+const HEAVY_RULE_PT: f64 = 1.75;
+
+/// The rules a table style draws: their colour and width (points on the
+/// model's slide), and where. `header` is the width of the rule under a header row, if any.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rules {
     pub color: Color,
@@ -302,20 +314,38 @@ impl TableData {
         CellPaint { fill: if stated_none { None } else { own.or(fill) }, text, bold }
     }
 
-    /// The rules the table's style draws between and around its cells.
+    /// The rules the table's style draws between and around its cells. The
+    /// heavy ones (a header's, "Medium Style 3"'s) are heavy only where the
+    /// package defines the style, as in Impress.
     pub fn rules(&self) -> Option<Rules> {
         let accent = self.accent.unwrap_or(Color(0x44, 0x72, 0xC4));
-        let none = Rules { color: accent, width_pt: 1.0, outer: false, top_bottom: false, inside_h: false, inside_v: false, header: None };
+        let k = self.text_factor.get();
+        let thin = RULE_PT * k;
+        let heavy = if self.file_bold.is_some() { HEAVY_RULE_PT * k } else { thin };
+        let none = Rules { color: accent, width_pt: thin, outer: false, top_bottom: false, inside_h: false, inside_v: false, header: None };
         let header = |w: f64| self.first_row.then_some(w);
         Some(match self.family() {
             StyleFamily::NoStyle => return None,
             StyleFamily::TableGrid => Rules { color: Color(0, 0, 0), outer: true, inside_h: true, inside_v: true, ..none },
             StyleFamily::MediumStyle2 => Rules { color: Color(255, 255, 255), inside_h: true, inside_v: true, ..none },
-            StyleFamily::MediumStyle3 => Rules { color: Color(0, 0, 0), width_pt: 2.0, top_bottom: true, header: header(2.0), ..none },
-            StyleFamily::LightStyle1 => Rules { top_bottom: true, header: header(1.0), ..none },
+            StyleFamily::MediumStyle3 => Rules { color: Color(0, 0, 0), width_pt: heavy, top_bottom: true, header: header(heavy), ..none },
+            StyleFamily::LightStyle1 => Rules { top_bottom: true, header: header(thin), ..none },
             StyleFamily::LightStyle2 => Rules { outer: true, ..none },
-            StyleFamily::LightStyle3 => Rules { outer: true, inside_h: true, inside_v: true, header: header(2.0), ..none },
+            StyleFamily::LightStyle3 => Rules { outer: true, inside_h: true, inside_v: true, header: header(heavy), ..none },
         })
+    }
+
+    /// The rows' stated heights for a grid `w` wide, in the units of its
+    /// columns; with no columns or no heights stated, the frame's `h`
+    /// shared out evenly.
+    pub fn stated_rows(&self, w: f64, h: f64) -> Vec<f64> {
+        let col_sum: f64 = self.col_widths.iter().sum();
+        let row_sum: f64 = self.row_heights.iter().sum();
+        if col_sum > 0.0 && row_sum > 0.0 {
+            self.row_heights.iter().map(|r| r * w / col_sum).collect()
+        } else {
+            self.fitted(w, h).1
+        }
     }
 
     /// Row heights for a grid `w` wide in a frame `h` tall, given what
@@ -327,13 +357,21 @@ impl TableData {
     /// fit what wraps. They are not first stretched to the frame:
     /// PowerPoint stores the frame at the size its rows grew to, so
     /// stretching the stated heights to it and then growing them again
-    /// for their text doubled a header row (#1409). A frame taller than
-    /// the rows need (a table made taller here) shares the rest out by the
-    /// stated heights.
+    /// for their text doubled a header row (#1409). Nor are rows that need
+    /// less than the frame stretched to it when none grew: Impress sizes
+    /// an imported table by its rows and ignores the frame's height
+    /// (LibreOffice's tdf#90403), so the status report's guideline tables,
+    /// whose frames stand 20 pt taller than their rows, keep their stated
+    /// rows. When a row did grow, the rows are scaled alike to the frame. A table
+    /// made taller here has its rows scaled with it (`scale_rows`).
+    ///
+    /// The scaling is an approximation, and makes some tables too tall:
+    /// `docs/DECKS-TABLE-ROW-HEIGHTS.md` has the measured rows and the
+    /// rules that were tried (#3085).
     pub fn laid_out_rows(&self, w: f64, h: f64, mut needed: impl FnMut(usize, usize, f64) -> Option<f64>) -> Vec<f64> {
-        let (cols, fitted) = self.fitted(w, h);
-        let col_sum: f64 = self.col_widths.iter().sum();
-        let mut rows: Vec<f64> = if col_sum > 0.0 { self.row_heights.iter().map(|r| r * w / col_sum).collect() } else { fitted };
+        let (cols, _) = self.fitted(w, h);
+        let stated = self.stated_rows(w, h);
+        let mut rows = stated.clone();
         let owners = self.owners();
         let owner = |r: usize, c: usize| owners.get(r).and_then(|o| o.get(c)).copied().unwrap_or((r, c));
         for (r, row_h) in rows.iter_mut().enumerate() {
@@ -350,12 +388,18 @@ impl TableData {
             }
         }
         let natural: f64 = rows.iter().sum();
-        let stated: f64 = self.row_heights.iter().sum();
-        if natural < h && stated > 0.0 {
-            for (row_h, s) in rows.iter_mut().zip(&self.row_heights) {
-                *row_h += (h - natural) * s / stated;
+        let grew = rows.iter().zip(&stated).any(|(r, s)| *r > s + 1e-6);
+        if grew && natural < h && h <= natural * FRAME_OVERSHOOT {
+            // A row grew for its text: PowerPoint stored the frame at the
+            // height its rows grew to, and Impress fits the grown rows to
+            // it, each scaled alike (the PMC Vanguard deck's annex tables,
+            // every row 1.062 times its laid-out height). A frame far past
+            // the rows is out of date, and the rows keep their heights.
+            let k = h / natural;
+            for row_h in &mut rows {
+                *row_h *= k;
             }
-        } else if natural > h && natural <= h * FRAME_OVERSHOOT {
+        } else if natural > h && natural <= h * FRAME_OVERSHOOT && h > stated.iter().sum::<f64>() * (1.0 + 1e-6) {
             // Rows a little taller than the frame are our text measuring a
             // little taller than PowerPoint's, which stored the frame at the
             // height the rows grew to: they keep their shares and the
@@ -368,6 +412,16 @@ impl TableData {
             }
         }
         rows
+    }
+
+    /// Scale the stated row heights by `k`: a table's frame made `k` times
+    /// as tall, and its rows with it.
+    pub fn scale_rows(&mut self, k: f64) {
+        if k.is_finite() && k > 0.0 {
+            for r in &mut self.row_heights {
+                *r *= k;
+            }
+        }
     }
 
     /// Column widths and row heights scaled so the grid fills a `w`×`h` box.
@@ -400,6 +454,7 @@ mod tests {
             cell_margins: None,
             style_id: None,
             file_bold: None,
+            text_factor: Default::default(),
         }
     }
 
@@ -428,7 +483,26 @@ mod tests {
         assert_eq!(t.cell_paint(1, 0).fill, Some(Color(204, 204, 204)), "the first band");
         assert_eq!(t.cell_paint(2, 0).fill, None);
         let rules = t.rules().unwrap();
-        assert!(rules.outer && rules.inside_h && rules.inside_v && rules.header == Some(2.0));
+        assert!(rules.outer && rules.inside_h && rules.inside_v && rules.header.is_some());
+    }
+
+    /// Impress draws every rule of a built-in style the package doesn't
+    /// define at one width, the header's too, and gives the header's its
+    /// weight where the package does. On a slide wider than the model's
+    /// the rules shrink with it, as the type does (render lab
+    /// `decks/table-numeric-cells`: 1.8 px rules against Impress's 1.1,
+    /// and a 3.6 px one under the header).
+    #[test]
+    fn style_rules_are_as_wide_as_impress_draws_them() {
+        use crate::engine::text_body::FileTextFactor;
+        let mut t = table(true, true);
+        t.style_id = Some("{5DA37D80-6434-44D0-A028-1B22A696006F}".into());
+        let widths = |t: &TableData| t.rules().map(|r| (r.width_pt, r.header)).unwrap();
+        assert_eq!(widths(&t), (0.85, Some(0.85)), "the package doesn't define the style");
+        t.file_bold = Some((true, false));
+        assert_eq!(widths(&t), (0.85, Some(1.75)), "it does");
+        t.text_factor.type_size = Some(FileTextFactor::thousandths(0.75));
+        assert_eq!(widths(&t), (0.85 * 0.75, Some(1.75 * 0.75)), "on a 13.33 in slide");
     }
 
     /// "No Style, No Grid" draws nothing but the text.
@@ -457,9 +531,23 @@ mod tests {
         assert!((rows[0] - 34.0 * 40.0 / 44.0).abs() < 1e-9 && (rows.iter().sum::<f64>() - 40.0).abs() < 1e-9, "{rows:?}");
         let rows = t.laid_out_rows(100.0, 40.0, |r, _, _| (r == 0).then_some(50.0));
         assert_eq!(rows, vec![50.0, 10.0]);
-        // A frame taller than the rows need shares the rest out.
+        // A frame no taller than the stated rows (a generator's, not
+        // PowerPoint's grown one) says nothing of the grown height: the
+        // rows that fit keep their stated heights, never squeezed below
+        // them (#1393's permission tables, whose header wraps).
+        t.row_heights = vec![20.0, 20.0];
+        let rows = t.laid_out_rows(100.0, 40.0, |r, _, _| (r == 0).then_some(26.0));
+        assert_eq!(rows, vec![26.0, 20.0]);
+        t.row_heights = vec![10.0, 10.0];
+        // A frame a little taller than rows that grew (40 in 44) fits
+        // them, each scaled alike; one far taller (40 in 60) is out of
+        // date and leaves the rest empty, as rows that fit as stated do.
+        let rows = t.laid_out_rows(100.0, 44.0, |r, _, _| (r == 0).then_some(30.0));
+        assert!((rows[0] - 33.0).abs() < 1e-9 && (rows[1] - 11.0).abs() < 1e-9, "{rows:?}");
         let rows = t.laid_out_rows(100.0, 60.0, |r, _, _| (r == 0).then_some(30.0));
-        assert_eq!(rows, vec![40.0, 20.0]);
+        assert_eq!(rows, vec![30.0, 10.0]);
+        let rows = t.laid_out_rows(100.0, 60.0, |r, _, _| (r == 0).then_some(8.0));
+        assert_eq!(rows, vec![10.0, 10.0]);
         // The stated heights are in the columns' units.
         let rows = t.laid_out_rows(50.0, 10.0, |_, _, _| None);
         assert_eq!(rows, vec![5.0, 5.0]);

@@ -1,16 +1,20 @@
-use std::{cell::RefCell, collections::HashSet};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 use futures_util::StreamExt;
 use gettextrs::gettext;
 use gtk::{
-    glib,
+    gio, glib,
     glib::{clone, closure_local},
     prelude::*,
     subclass::prelude::*,
 };
 use matrix_sdk::{
-    Result as MatrixResult, RoomDisplayName, RoomMemberships, RoomState,
-    deserialized_responses::{AmbiguityChange, RawSyncOrStrippedState},
+    EncryptionState, Result as MatrixResult, RoomDisplayName, RoomMemberships, RoomState,
+    deserialized_responses::{AmbiguityChange, RawAnySyncOrStrippedState, RawSyncOrStrippedState},
     event_handler::EventHandlerDropGuard,
     room::Room as MatrixRoom,
     send_queue::RoomSendQueueUpdate,
@@ -18,15 +22,22 @@ use matrix_sdk::{
 use ruma::{
     EventId, MatrixToUri, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
     api::{
+        FeatureFlag,
         client::receipt::create_receipt::v3::ReceiptType as ApiReceiptType,
         error::{ErrorKind, LimitExceededErrorData, RetryAfter},
     },
-    events::room::{
-        guest_access::GuestAccess,
-        history_visibility::HistoryVisibility,
-        member::{MembershipState, RoomMemberEventContent, SyncRoomMemberEvent},
+    events::{
+        AnySyncStateEvent, StateEventType,
+        room::{
+            guest_access::GuestAccess,
+            history_visibility::HistoryVisibility,
+            member::{MembershipState, RoomMemberEventContent, SyncRoomMemberEvent},
+            pinned_events::RoomPinnedEventsEventContent,
+            power_levels::PowerLevelAction,
+        },
     },
     room_version_rules::RoomVersionRules,
+    serde::Raw,
 };
 use serde::Deserialize;
 use tokio_stream::wrappers::BroadcastStream;
@@ -41,8 +52,11 @@ mod member;
 mod member_list;
 mod moderation;
 mod permissions;
+#[cfg(test)]
+pub(crate) mod pinned_events_tests;
 mod timeline;
 mod typing_list;
+mod widgets;
 
 pub(crate) use self::{
     aliases::{AddAltAliasError, RegisterLocalAliasError, RoomAliases},
@@ -55,6 +69,7 @@ pub(crate) use self::{
     permissions::*,
     timeline::*,
     typing_list::TypingList,
+    widgets::{OpenedWidget, WIDGET_EVENT_TYPE, Widget, WidgetContext, WidgetWindowAction},
 };
 use super::{
     IdentityVerification, Session, User, notifications::NotificationsRoomSetting,
@@ -158,10 +173,29 @@ mod imp {
         #[property(get)]
         pub(super) members: glib::WeakRef<MemberList>,
         members_drop_guard: OnceCell<EventHandlerDropGuard>,
+        /// The current widgets in this room.
+        #[property(get)]
+        widgets: OnceCell<gio::ListStore>,
+        widget_values: RefCell<BTreeMap<String, widgets::Widget>>,
+        /// The number of widget state events applied, so that a load from the
+        /// store can tell that what it read is outdated.
+        widgets_revision: Cell<u64>,
+        widgets_drop_guard: OnceCell<EventHandlerDropGuard>,
         /// The number of joined members in the room, according to the
         /// homeserver.
         #[property(get)]
         joined_members_count: Cell<u64>,
+        /// The IDs of the pinned events of this room, in the order of the room
+        /// state.
+        pub(super) pinned_event_ids: RefCell<Vec<OwnedEventId>>,
+        /// Whether this room has pinned events.
+        #[property(get = Self::has_pinned_events)]
+        has_pinned_events: PhantomData<bool>,
+        /// Lock for changing the pinned events.
+        ///
+        /// A change replaces the whole list, so two at the same time would lose
+        /// one of them.
+        pub(super) pinned_events_lock: Arc<tokio::sync::Mutex<()>>,
         /// The member corresponding to our own user.
         #[property(get)]
         own_member: OnceCell<Member>,
@@ -178,6 +212,8 @@ mod imp {
         /// there is only one other member.
         #[property(get)]
         direct_member: RefCell<Option<Member>>,
+        /// Signal handler watching `is-bridge-bot` on `direct_member`.
+        direct_member_bridge_bot_handler: RefCell<Option<glib::SignalHandlerId>>,
         /// The live timeline of this room.
         #[property(get)]
         live_timeline: OnceCell<Timeline>,
@@ -207,6 +243,12 @@ mod imp {
         /// Whether this room is encrypted.
         #[property(get)]
         is_encrypted: Cell<bool>,
+        /// Whether this room is known not to be encrypted.
+        ///
+        /// This is not the opposite of `is-encrypted`: both are `false` while
+        /// the encryption state is unknown.
+        #[property(get)]
+        is_unencrypted: Cell<bool>,
         /// The join rule of this room.
         #[property(get)]
         join_rule: JoinRule,
@@ -286,6 +328,9 @@ mod imp {
         /// What the bridged network supports in this room
         /// (`com.beeper.room_features`), if the bridge says.
         bridge_features: RefCell<Option<mandelbrot_bridges::room::RoomFeatures>>,
+        /// Who sent the state event the features were read from, if the event
+        /// says.
+        bridge_features_sender: RefCell<Option<OwnedUserId>>,
         /// The latest bridge delivery status of our events and who sent it,
         /// by event ID.
         bridge_statuses: RefCell<
@@ -317,9 +362,21 @@ mod imp {
     #[glib::derived_properties]
     impl ObjectImpl for Room {
         fn signals() -> &'static [Signal] {
-            static SIGNALS: LazyLock<Vec<Signal>> =
-                LazyLock::new(|| vec![Signal::builder("room-forgotten").build()]);
+            static SIGNALS: LazyLock<Vec<Signal>> = LazyLock::new(|| {
+                vec![
+                    Signal::builder("room-forgotten").build(),
+                    Signal::builder("pinned-events-changed").build(),
+                ]
+            });
             SIGNALS.as_ref()
+        }
+
+        fn dispose(&self) {
+            if let Some(member) = self.direct_member.borrow().as_ref()
+                && let Some(handler) = self.direct_member_bridge_bot_handler.take()
+            {
+                member.upcast_ref::<User>().disconnect(handler);
+            }
         }
     }
 
@@ -340,10 +397,15 @@ mod imp {
                 .set(matrix_room)
                 .expect("matrix room is uninitialized");
 
+            self.widgets
+                .set(gio::ListStore::new::<glib::BoxedAnyObject>())
+                .expect("widgets model is uninitialized");
+
             self.init_live_timeline();
             self.aliases.init(&obj);
             self.load_predecessor();
             self.watch_members();
+            self.watch_widgets_state();
             self.join_rule.init(&obj);
             self.set_up_typing();
             self.watch_send_queue();
@@ -356,11 +418,11 @@ mod imp {
                     #[weak(rename_to = imp)]
                     self,
                     async move {
+                        imp.load_inbox_done().await;
                         imp.update_with_room_info(imp.matrix_room().clone_info())
                             .await;
                         imp.load_bridge_info().await;
                         imp.load_network_mute().await;
-                        imp.load_inbox_done().await;
                         imp.watch_room_info();
 
                         imp.is_room_info_initialized.set(true);
@@ -376,6 +438,7 @@ mod imp {
                             RoomCategory::Favorite
                                 | RoomCategory::Normal
                                 | RoomCategory::LowPriority
+                                | RoomCategory::Bridges
                         );
                         imp.live_timeline().set_preload(preload);
 
@@ -410,6 +473,131 @@ mod imp {
         /// The room API of the SDK.
         pub(super) fn matrix_room(&self) -> &MatrixRoom {
             self.matrix_room.get().expect("matrix room was initialized")
+        }
+
+        /// Keep the widget model in sync with room state.
+        fn watch_widgets_state(&self) {
+            let matrix_room = self.matrix_room();
+            let obj_weak = glib::SendWeakRef::from(self.obj().downgrade());
+            let handle = matrix_room.add_event_handler(move |event: Raw<AnySyncStateEvent>| {
+                let obj_weak = obj_weak.clone();
+                async move {
+                    if event.get_field::<String>("type").ok().flatten().as_deref()
+                        != Some(widgets::WIDGET_EVENT_TYPE)
+                    {
+                        return;
+                    }
+                    let Some(state_key) = event.get_field::<String>("state_key").ok().flatten()
+                    else {
+                        return;
+                    };
+                    let content = event
+                        .get_field::<serde_json::Value>("content")
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+
+                    let ctx = glib::MainContext::default();
+                    ctx.spawn(async move {
+                        spawn!(async move {
+                            if let Some(obj) = obj_weak.upgrade() {
+                                obj.imp().update_widget_state(&state_key, &content);
+                            }
+                        });
+                    });
+                }
+            });
+            let drop_guard = matrix_room.client().event_handler_drop_guard(handle);
+            self.widgets_drop_guard
+                .set(drop_guard)
+                .expect("widget handler is set once");
+
+            spawn!(clone!(
+                #[weak(rename_to = imp)]
+                self,
+                async move {
+                    imp.load_widgets().await;
+                }
+            ));
+        }
+
+        /// Load the current widget state from the store.
+        pub(super) async fn load_widgets(&self) {
+            let events = loop {
+                let revision = self.widgets_revision.get();
+                let matrix_room = self.matrix_room().clone();
+                let handle = spawn_tokio!(async move {
+                    matrix_room
+                        .get_state_events(StateEventType::from(widgets::WIDGET_EVENT_TYPE))
+                        .await
+                });
+                let events = match handle.await.expect("task was not aborted") {
+                    Ok(events) => events,
+                    Err(error) => {
+                        error!(room_id = %self.room_id(), "Could not load room widgets: {error}");
+                        return;
+                    }
+                };
+                // An event that arrived in the meantime may be newer than
+                // what was read, so read again rather than undo it.
+                if self.widgets_revision.get() == revision {
+                    break events;
+                }
+            };
+            let events = events
+                .into_iter()
+                .filter_map(|raw| match raw {
+                    RawAnySyncOrStrippedState::Sync(raw) => Some((
+                        raw.get_field::<String>("state_key").ok().flatten()?,
+                        raw.get_field::<serde_json::Value>("content")
+                            .ok()
+                            .flatten()?,
+                    )),
+                    RawAnySyncOrStrippedState::Stripped(_) => None,
+                })
+                .collect::<Vec<_>>();
+            let widgets = widgets::widgets_from_state(
+                events
+                    .iter()
+                    .map(|(state_key, content)| (state_key.as_str(), content)),
+            );
+            self.set_widgets(widgets);
+        }
+
+        /// Apply a state event to the live widget model.
+        fn update_widget_state(&self, state_key: &str, content: &serde_json::Value) {
+            self.widgets_revision
+                .set(self.widgets_revision.get().wrapping_add(1));
+            let changed = widgets::apply_widget_state_event(
+                &mut self.widget_values.borrow_mut(),
+                state_key,
+                content,
+            );
+            if changed {
+                self.update_widgets_model();
+            }
+        }
+
+        /// Replace the current widgets after loading room state.
+        fn set_widgets(&self, widgets: BTreeMap<String, widgets::Widget>) {
+            if *self.widget_values.borrow() == widgets {
+                return;
+            }
+            self.widget_values.replace(widgets);
+            self.update_widgets_model();
+        }
+
+        /// Publish the current widgets through the room's list model.
+        fn update_widgets_model(&self) {
+            let model = self.widgets.get().expect("widgets model is initialized");
+            let objects = self
+                .widget_values
+                .borrow()
+                .values()
+                .cloned()
+                .map(glib::BoxedAnyObject::new)
+                .collect::<Vec<_>>();
+            model.splice(0, model.n_items(), &objects);
         }
 
         /// Set the current session
@@ -1046,6 +1234,40 @@ mod imp {
                 return;
             }
 
+            {
+                let prev = self.direct_member.borrow();
+                if let Some(prev) = prev.as_ref()
+                    && let Some(handler) = self.direct_member_bridge_bot_handler.take()
+                {
+                    prev.upcast_ref::<User>().disconnect(handler);
+                }
+            }
+
+            if let Some(member) = &member {
+                let handler = member
+                    .upcast_ref::<User>()
+                    .connect_is_bridge_bot_notify(clone!(
+                        #[weak(rename_to = imp)]
+                        self,
+                        move |_| {
+                            spawn!(async move {
+                                imp.update_category().await;
+                            });
+                        }
+                    ));
+                self.direct_member_bridge_bot_handler.replace(Some(handler));
+
+                // Room members never load their profile on their own, so ask
+                // for the bridge bot flag of bridge senders and own-server
+                // members here. Remote profiles are never fetched.
+                if self.is_bridge_sender(member.user_id()) || self.is_own_server(member.user_id()) {
+                    let member = member.clone();
+                    spawn!(async move {
+                        member.load_bridge_bot_flag().await;
+                    });
+                }
+            }
+
             self.direct_member.replace(member);
             self.obj().notify_direct_member();
             self.update_avatar();
@@ -1188,6 +1410,27 @@ mod imp {
             ));
         }
 
+        /// Whether this room has pinned events.
+        fn has_pinned_events(&self) -> bool {
+            !self.pinned_event_ids.borrow().is_empty()
+        }
+
+        /// Set the IDs of the pinned events of this room.
+        fn set_pinned_event_ids(&self, event_ids: Vec<OwnedEventId>) {
+            if *self.pinned_event_ids.borrow() == event_ids {
+                return;
+            }
+
+            let had_pinned_events = self.has_pinned_events();
+            self.pinned_event_ids.replace(event_ids);
+
+            let obj = self.obj();
+            obj.emit_by_name::<()>("pinned-events-changed", &[]);
+            if self.has_pinned_events() != had_pinned_events {
+                obj.notify_has_pinned_events();
+            }
+        }
+
         /// The live timeline of this room.
         fn live_timeline(&self) -> &Timeline {
             self.live_timeline
@@ -1211,26 +1454,40 @@ mod imp {
             }
         }
 
-        /// Whether this is the direct chat with the bot of a bridge the
-        /// session knows (#2580).
+        /// Whether the user is on the session user's own homeserver.
+        fn is_own_server(&self, user_id: &UserId) -> bool {
+            self.session
+                .upgrade()
+                .is_some_and(|session| session.user_id().server_name() == user_id.server_name())
+        }
+
+        /// Whether this is the direct chat with a bridge bot, either from a
+        /// bridge the session knows or from the profile of a user that this
+        /// room's bridge owns (#2580).
         fn is_bridge_bot_chat(&self) -> bool {
             let Some(session) = self.session.upgrade() else {
                 return false;
             };
             let bridges = session.bridges();
-            bridges.is_management_room(self.matrix_room().room_id())
-                || self
-                    .direct_member
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|member| bridges.bridge(member.user_id()).is_some())
+            let is_management_room = bridges.is_management_room(self.matrix_room().room_id());
+            let member = self.direct_member.borrow();
+            let member = member.as_ref().map(|member| DirectMemberBotInfo {
+                is_known_bridge: bridges.bridge(member.user_id()).is_some(),
+                is_profile_trusted: self.is_bridge_sender(member.user_id())
+                    || self.is_own_server(member.user_id()),
+                has_bot_profile_flag: member.upcast_ref::<User>().is_bridge_bot(),
+            });
+            is_bridge_bot_dm(is_management_room, member)
         }
 
         /// Whether Beeper's inbox has this chat as done since its latest
         /// message.
         pub(super) fn is_inbox_done(&self) -> bool {
             let done_at = self.inbox_done_at.get();
-            done_at > 0 && u64::try_from(done_at).is_ok_and(|ts| ts >= self.latest_activity.get())
+            mandelbrot_bridges::beeper::is_inbox_archived(
+                (done_at > 0).then_some(done_at),
+                self.latest_activity.get(),
+            )
         }
 
         /// Set when the chat was marked done in Beeper's inbox.
@@ -1362,6 +1619,12 @@ mod imp {
                         error!("Could not load room encryption state: {error}");
                     }
                 }
+            }
+
+            let is_unencrypted = matrix_room.encryption_state() == EncryptionState::NotEncrypted;
+            if self.is_unencrypted.get() != is_unencrypted {
+                self.is_unencrypted.set(is_unencrypted);
+                self.obj().notify_is_unencrypted();
             }
         }
 
@@ -1613,68 +1876,37 @@ mod imp {
             self.set_category(category.into());
 
             let matrix_room = self.matrix_room().clone();
+            let had_inbox_done = self.inbox_done_at.get() > 0;
+            let unarchive_inbox = previous_category == RoomCategory::LowPriority || had_inbox_done;
+            let was_marked_unread = self.is_marked_unread.get();
+            let now_ms = glib::real_time() / 1000;
             let handle = spawn_tokio!(async move {
-                let room_state = matrix_room.state();
-
-                match category {
-                    TargetRoomCategory::Favorite => {
-                        if previous_category == RoomCategory::LowPriority {
-                            set_beeper_inbox_done(&matrix_room, false).await;
-                        }
-                        if !matrix_room.is_favourite() {
-                            // This method handles removing the low priority tag.
-                            matrix_room.set_is_favourite(true, None).await?;
-                        } else if matrix_room.is_low_priority() {
-                            matrix_room.set_is_low_priority(false, None).await?;
-                        }
-
-                        if matches!(room_state, RoomState::Invited | RoomState::Left) {
-                            matrix_room.join().await?;
-                        }
-                    }
-                    TargetRoomCategory::Normal => {
-                        if previous_category == RoomCategory::LowPriority {
-                            set_beeper_inbox_done(&matrix_room, false).await;
-                        }
-                        if matrix_room.is_favourite() {
-                            matrix_room.set_is_favourite(false, None).await?;
-                        }
-                        if matrix_room.is_low_priority() {
-                            matrix_room.set_is_low_priority(false, None).await?;
-                        }
-
-                        if matches!(room_state, RoomState::Invited | RoomState::Left) {
-                            matrix_room.join().await?;
-                        }
-                    }
-                    TargetRoomCategory::LowPriority => {
-                        set_beeper_inbox_done(&matrix_room, true).await;
-                        if !matrix_room.is_low_priority() {
-                            // This method handles removing the favourite tag.
-                            matrix_room.set_is_low_priority(true, None).await?;
-                        } else if matrix_room.is_favourite() {
-                            matrix_room.set_is_favourite(false, None).await?;
-                        }
-
-                        if matches!(room_state, RoomState::Invited | RoomState::Left) {
-                            matrix_room.join().await?;
-                        }
-                    }
-                    TargetRoomCategory::Left => {
-                        if matches!(
-                            room_state,
-                            RoomState::Knocked | RoomState::Invited | RoomState::Joined
-                        ) {
-                            matrix_room.leave().await?;
-                        }
-                    }
-                }
-
-                Result::<_, matrix_sdk::Error>::Ok(())
+                apply_room_category(
+                    &matrix_room,
+                    category,
+                    unarchive_inbox,
+                    was_marked_unread,
+                    now_ms,
+                )
+                .await
             });
 
             match handle.await.expect("task was not aborted") {
-                Ok(()) => Ok(()),
+                Ok(uses_inbox_state) => {
+                    if uses_inbox_state {
+                        if category == TargetRoomCategory::LowPriority {
+                            let latest =
+                                i64::try_from(self.latest_activity.get()).unwrap_or(i64::MAX);
+                            self.inbox_done_at.set(now_ms.max(latest).max(1));
+                        } else if unarchive_inbox {
+                            self.inbox_done_at.set(0);
+                        }
+                    }
+                    if category == TargetRoomCategory::Normal && self.is_bridge_bot_chat() {
+                        self.set_category(RoomCategory::Bridges);
+                    }
+                    Ok(())
+                }
                 Err(error) => {
                     error!("Could not set the room category: {error}");
 
@@ -1917,6 +2149,72 @@ impl Room {
             .map_err(|error| {
                 error!("Could not change thread subscription: {error}");
             })
+    }
+
+    /// Whether the event with the given ID is pinned in this room.
+    pub(crate) fn is_pinned(&self, event_id: &EventId) -> bool {
+        self.imp()
+            .pinned_event_ids
+            .borrow()
+            .iter()
+            .any(|id| id == event_id)
+    }
+
+    /// Whether our own user is allowed to change the pinned events of this
+    /// room.
+    pub(crate) fn can_pin(&self) -> bool {
+        self.permissions()
+            .is_allowed_to(PowerLevelAction::SendState(
+                StateEventType::RoomPinnedEvents,
+            ))
+    }
+
+    /// Pin or unpin the event with the given ID.
+    pub(crate) async fn set_pinned(&self, event_id: OwnedEventId, pinned: bool) -> Result<(), ()> {
+        let matrix_room = self.matrix_room().clone();
+        let lock = self.imp().pinned_events_lock.clone();
+        let handle = spawn_tokio!(async move {
+            let _guard = lock.lock().await;
+
+            // Change the list that the homeserver has now: the one we got from
+            // sync might miss the latest change, and sending it would undo it.
+            let mut event_ids = matrix_room.load_pinned_events().await?.unwrap_or_default();
+            if event_ids.contains(&event_id) == pinned {
+                return Ok(());
+            }
+
+            if pinned {
+                event_ids.push(event_id);
+            } else {
+                event_ids.retain(|id| *id != event_id);
+            }
+
+            matrix_room
+                .send_state_event(RoomPinnedEventsEventContent::new(event_ids))
+                .await
+                .map(|_| ())
+        });
+
+        handle
+            .await
+            .expect("task was not aborted")
+            .map_err(|error: matrix_sdk::Error| {
+                error!("Could not change pinned events: {error}");
+            })
+    }
+
+    /// Connect to the signal emitted when the pinned events changed.
+    pub(crate) fn connect_pinned_events_changed<F: Fn(&Self) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_closure(
+            "pinned-events-changed",
+            true,
+            closure_local!(move |obj: Self| {
+                f(&obj);
+            }),
+        )
     }
 
     /// Send a threaded read receipt for the given thread timeline.
@@ -2166,6 +2464,12 @@ impl Room {
         self.imp().set_latest_activity(latest_activity);
     }
 
+    /// Set the latest activity of the room, for tests that sort rooms.
+    #[cfg(test)]
+    pub(crate) fn set_latest_activity_for_tests(&self, latest_activity: u64) {
+        self.imp().set_latest_activity(latest_activity);
+    }
+
     /// Change the disappearing-message timer (`None` turns it off).
     pub(crate) async fn set_disappearing_timer_setting(
         &self,
@@ -2215,10 +2519,25 @@ impl Room {
         });
     }
 
+    /// Reload the widgets of this room from the room state.
+    pub(crate) fn reload_widgets(&self) {
+        let obj = self.clone();
+        spawn!(async move {
+            obj.imp().load_widgets().await;
+        });
+    }
+
     /// What the bridged network supports in this room, if this is a bridged
     /// room whose bridge says. `None` means no known limits.
     pub(crate) fn bridge_features(&self) -> Option<mandelbrot_bridges::room::RoomFeatures> {
         self.imp().bridge_features()
+    }
+
+    /// The features of this room's bridge, when they may take away what the
+    /// room's power levels give the user. `None` unless a bridge of the
+    /// account sent them: any room's state can carry features.
+    pub(crate) fn bridge_power_limits(&self) -> Option<mandelbrot_bridges::room::RoomFeatures> {
+        self.imp().bridge_power_limits()
     }
 
     /// The latest bridge delivery status of `event_id`, if any.
@@ -2385,33 +2704,186 @@ struct RoomMemberMembershipContent {
     membership: MembershipState,
 }
 
-/// On Beeper's homeserver, mark the chat done (archived) or not in Beeper's
-/// inbox too, so Beeper's apps agree. Failures only get logged: the room
-/// tag, which bridges also follow, is still set.
-async fn set_beeper_inbox_done(matrix_room: &MatrixRoom, done: bool) {
+/// Propagate a room category change to the homeserver, using Beeper's
+/// `inbox_state` when `/versions` advertises `com.beeper.inbox_state` and
+/// falling back to `m.lowpriority` otherwise. Returns whether `inbox_state`
+/// was used.
+async fn apply_room_category(
+    matrix_room: &MatrixRoom,
+    category: TargetRoomCategory,
+    unarchive_inbox: bool,
+    was_marked_unread: bool,
+    now_ms: i64,
+) -> MatrixResult<bool> {
+    let room_state = matrix_room.state();
     let client = matrix_room.client();
-    let homeserver = client.homeserver();
-    if !homeserver
-        .host_str()
-        .is_some_and(mandelbrot_bridges::beeper::is_beeper_server_host)
+    let uses_inbox_state = matches!(
+        category,
+        TargetRoomCategory::Favorite | TargetRoomCategory::Normal | TargetRoomCategory::LowPriority
+    ) && supports_beeper_inbox_state(&client).await;
+
+    if uses_inbox_state
+        && unarchive_inbox
+        && matches!(
+            category,
+            TargetRoomCategory::Favorite | TargetRoomCategory::Normal
+        )
     {
-        return;
+        set_beeper_inbox_state(
+            matrix_room,
+            mandelbrot_bridges::beeper::InboxStateUpdate {
+                done: Some(false),
+                marked_unread: None,
+                now_ms,
+            },
+        )
+        .await?;
     }
+
+    match category {
+        TargetRoomCategory::Favorite => {
+            if !matrix_room.is_favourite() {
+                // This method handles removing the low priority tag.
+                matrix_room.set_is_favourite(true, None).await?;
+            } else if matrix_room.is_low_priority() {
+                matrix_room.set_is_low_priority(false, None).await?;
+            }
+        }
+        TargetRoomCategory::Normal => {
+            if matrix_room.is_favourite() {
+                matrix_room.set_is_favourite(false, None).await?;
+            }
+            if matrix_room.is_low_priority() {
+                matrix_room.set_is_low_priority(false, None).await?;
+            }
+        }
+        TargetRoomCategory::LowPriority => {
+            if uses_inbox_state {
+                set_beeper_inbox_state(
+                    matrix_room,
+                    mandelbrot_bridges::beeper::InboxStateUpdate {
+                        done: Some(true),
+                        marked_unread: was_marked_unread.then_some(false),
+                        now_ms,
+                    },
+                )
+                .await?;
+                if matrix_room.is_favourite() {
+                    matrix_room.set_is_favourite(false, None).await?;
+                }
+            } else if !matrix_room.is_low_priority() {
+                // This method handles removing the favourite tag.
+                matrix_room.set_is_low_priority(true, None).await?;
+            } else if matrix_room.is_favourite() {
+                matrix_room.set_is_favourite(false, None).await?;
+            }
+        }
+        TargetRoomCategory::Left => {
+            if matches!(
+                room_state,
+                RoomState::Knocked | RoomState::Invited | RoomState::Joined
+            ) {
+                matrix_room.leave().await?;
+            }
+            return Ok(false);
+        }
+    }
+
+    if matches!(room_state, RoomState::Invited | RoomState::Left) {
+        matrix_room.join().await?;
+    }
+
+    Ok(uses_inbox_state)
+}
+
+/// Whether the signed-in homeserver advertises `com.beeper.inbox_state` in
+/// `/versions`.
+async fn supports_beeper_inbox_state(client: &matrix_sdk::Client) -> bool {
+    let feature = FeatureFlag::from(mandelbrot_bridges::beeper::INBOX_STATE_FEATURE);
+    match client.unstable_features().await {
+        Ok(features) => features.contains(&feature),
+        Err(error) => {
+            warn!("Could not check server unstable features for Beeper inbox state: {error}");
+            false
+        }
+    }
+}
+
+/// Update the room's Beeper inbox state (`done` / `marked_unread`).
+async fn set_beeper_inbox_state(
+    matrix_room: &MatrixRoom,
+    update: mandelbrot_bridges::beeper::InboxStateUpdate,
+) -> MatrixResult<()> {
+    let client = matrix_room.client();
     let (Some(access_token), Some(user_id)) = (client.access_token(), client.user_id()) else {
-        return;
+        return Err(matrix_sdk::Error::AuthenticationRequired);
     };
-    let now_ms = glib::real_time() / 1000;
-    if let Err(error) = mandelbrot_bridges::beeper::set_inbox_done(
+    let homeserver = client.homeserver();
+    mandelbrot_bridges::beeper::set_inbox_state(
         &mandelbrot_bridges::provisioning::http_client(),
         &homeserver,
         user_id.as_str(),
         matrix_room.room_id().as_str(),
         &access_token,
-        done,
-        now_ms,
+        update,
     )
     .await
-    {
-        warn!("Could not update the Beeper inbox state: {error}");
+    .map_err(|error| matrix_sdk::Error::UnknownError(Box::new(error)))
+}
+
+/// What is known about the other member of a direct chat, to tell whether
+/// they are a bridge bot.
+#[derive(Debug, Clone, Copy)]
+struct DirectMemberBotInfo {
+    /// The member is a configured bridge's bot.
+    is_known_bridge: bool,
+    /// The member's profile can be believed: they are a user one of the
+    /// account's bridges speaks as, or they are on the session user's own
+    /// homeserver.
+    is_profile_trusted: bool,
+    /// The member's profile has the `com.beeper.bridge.is_bridge_bot` field.
+    has_bot_profile_flag: bool,
+}
+
+/// Whether a chat is a bridge bot management chat.
+fn is_bridge_bot_dm(is_management_room: bool, member: Option<DirectMemberBotInfo>) -> bool {
+    is_management_room
+        || member.is_some_and(|member| {
+            member.is_known_bridge || (member.has_bot_profile_flag && member.is_profile_trusted)
+        })
+}
+
+#[cfg(test)]
+mod bridge_bot_tests {
+    use super::*;
+
+    fn member(known: bool, trusted: bool, flag: bool) -> DirectMemberBotInfo {
+        DirectMemberBotInfo {
+            is_known_bridge: known,
+            is_profile_trusted: trusted,
+            has_bot_profile_flag: flag,
+        }
+    }
+
+    #[test]
+    fn profile_flag_from_trusted_user_is_a_bot_chat() {
+        assert!(is_bridge_bot_dm(false, Some(member(false, true, true))));
+    }
+
+    #[test]
+    fn profile_flag_from_untrusted_user_is_a_person() {
+        assert!(!is_bridge_bot_dm(false, Some(member(false, false, true))));
+    }
+
+    #[test]
+    fn no_flag_is_a_person() {
+        assert!(!is_bridge_bot_dm(false, Some(member(false, true, false))));
+        assert!(!is_bridge_bot_dm(false, None));
+    }
+
+    #[test]
+    fn known_bridge_and_management_room_are_bot_chats() {
+        assert!(is_bridge_bot_dm(false, Some(member(true, false, false))));
+        assert!(is_bridge_bot_dm(true, None));
     }
 }

@@ -18,18 +18,22 @@ mod invite_request;
 mod media_viewer;
 mod room_details;
 mod room_history;
+mod share_room_dialog;
 mod sidebar;
 mod space_overview;
 
-pub(crate) use self::create_direct_chat_dialog::CreateDirectChatDialog;
 use self::{
     content::Content, create_room_dialog::CreateRoomDialog, explore::Explore, invite::Invite,
     invite_request::InviteRequest, media_viewer::MediaViewer, room_details::RoomDetails,
     room_history::RoomHistory, sidebar::Sidebar, space_overview::SpaceOverview,
 };
+pub(crate) use self::{
+    create_direct_chat_dialog::CreateDirectChatDialog, share_room_dialog::ShareRoomDialog,
+};
 use crate::{
     Window,
     components::{RoomPreviewDialog, UserProfileDialog},
+    hand_off::StartCallView,
     intent::SessionIntent,
     prelude::*,
     session::{
@@ -664,7 +668,8 @@ mod imp {
             }
         }
 
-        /// Show the call view of the room with the given URI.
+        /// Show the call view of the room with the given URI, or only the room
+        /// if this account cannot call in it.
         pub(super) fn show_room_call(&self, uri: &MatrixIdUri) {
             let (MatrixIdUri::Room(room_uri)
             | MatrixIdUri::Event(MatrixEventIdUri { room_uri, .. })) = uri
@@ -674,14 +679,27 @@ mod imp {
             let Some(session) = self.session.upgrade() else {
                 return;
             };
-            if !self.select_room_if_exists(&room_uri.id) {
-                return;
-            }
-            let Some(room) = self.selected_room() else {
-                return;
-            };
 
-            present_call_dialog(&*self.obj(), &session, &room);
+            let room = session.room_list().get_by_identifier(&room_uri.id);
+            // Ask the SDK for the state: `Room::is_joined()` is not loaded yet when a link
+            // has just started the application.
+            let view = StartCallView::new(room.as_ref().map(|room| {
+                let matrix_room = room.matrix_room();
+                (matrix_room.state(), matrix_room.is_space())
+            }));
+
+            match (view, room) {
+                // A link can name a room this account is not in: offer the
+                // room, as opening the link does, rather than nothing.
+                (StartCallView::Preview, _) | (_, None) => {
+                    self.preview_room(Some(room_uri.clone()));
+                }
+                (StartCallView::Room, Some(room)) => self.select_room(room),
+                (StartCallView::Call, Some(room)) => {
+                    self.select_room(room.clone());
+                    present_call_dialog(&*self.obj(), &session, &room);
+                }
+            }
         }
 
         /// Show the given `MatrixIdUri`.

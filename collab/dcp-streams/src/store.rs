@@ -402,7 +402,7 @@ impl StreamsStore {
             .await
             .map_err(conv)?;
         // Version rule 2: read back what the server holds and check it.
-        let stored = self.http.read_bytes(&path).await.map_err(conv)?;
+        let stored = self.http.read_bytes(&path, Self::blob_limit(&self.cfg)).await.map_err(conv)?;
         let verdict = Self::open_blob(c, &file_id, &stored)
             .map(|plain| plain == bytes)
             .unwrap_or(false);
@@ -414,6 +414,12 @@ impl StreamsStore {
             ));
         }
         Ok(file_id)
+    }
+
+    /// The most a stored file may be: the plaintext limit plus the blob's header, nonce and tag.
+    fn blob_limit(cfg: &StreamsConfig) -> usize {
+        cfg.max_file_bytes
+            .saturating_add(BLOB_HEADER + crypto::NONCE_LEN + crypto::TAG_LEN)
     }
 
     fn open_blob(c: &DocCache, file_id: &str, blob: &[u8]) -> Result<Vec<u8>> {
@@ -1280,7 +1286,10 @@ impl StreamsStore {
         self.refresh_ctl(c).await?;
         let blob = self
             .http
-            .read_bytes(&format!("dcp/{doc}/f/{file_id}"))
+            .read_bytes(
+                &format!("dcp/{doc}/f/{file_id}"),
+                Self::blob_limit(&self.cfg),
+            )
             .await
             .map_err(|e| match e {
                 HttpError::NotFound => StoreError::NotFound(format!("file {file_id}")),

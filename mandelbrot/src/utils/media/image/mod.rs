@@ -284,6 +284,60 @@ impl From<gdk::Texture> for ImageInfoLoader {
     }
 }
 
+/// A decoded image and the thumbnail that was generated from it.
+#[derive(Debug)]
+pub(crate) struct ImagePreview {
+    /// The decoded image.
+    pub(crate) texture: gdk::Texture,
+    /// The thumbnail to send.
+    pub(crate) thumbnail: Thumbnail,
+}
+
+impl ImagePreview {
+    /// Decode the given encoded image and generate a thumbnail from it.
+    ///
+    /// Contrary to [`ImageInfoLoader::load_info_and_thumbnail()`], this always
+    /// generates a thumbnail, even if the image is small.
+    ///
+    /// Returns `None` if the image could not be decoded or encoded.
+    pub(crate) async fn load(bytes: Vec<u8>, widget: &impl IsA<gtk::Widget>) -> Option<Self> {
+        let source = ImageDecoderSource::with_bytes(bytes)
+            .await
+            .inspect_err(|error| warn!("Could not load image for preview: {error}"))
+            .ok()?;
+        // Errors are logged when they are converted to an `ImageError`.
+        let image = source.decode_image(None).await.ok()?;
+
+        let Some(renderer) = widget
+            .root()
+            .and_downcast::<gtk::Window>()
+            .and_then(|w| w.renderer())
+        else {
+            // We cannot generate a thumbnail.
+            error!("Could not get GdkRenderer");
+            return None;
+        };
+
+        Self::with_texture(
+            image.first_frame.texture(),
+            widget.scale_factor(),
+            &renderer,
+        )
+    }
+
+    /// Generate a thumbnail from the given texture.
+    fn with_texture(
+        texture: gdk::Texture,
+        scale_factor: i32,
+        renderer: &gsk::Renderer,
+    ) -> Option<Self> {
+        let (thumbnail, _) = Frame::Texture(texture.clone())
+            .generate_thumbnail_and_blurhash(scale_factor, renderer)?;
+
+        Some(Self { texture, thumbnail })
+    }
+}
+
 /// A frame of an image.
 #[derive(Debug, Clone)]
 enum Frame {
@@ -991,5 +1045,38 @@ impl GlycinFrameExt for glycin::Frame {
 
     fn texture(&self) -> gdk::Texture {
         glycin_gtk4::frame_get_texture(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gtk::test]
+    fn image_preview_of_small_texture() {
+        // Smaller than the size for which a thumbnail is usually generated.
+        let (width, height) = (181, 256);
+        let texture = gdk::MemoryTexture::new(
+            width,
+            height,
+            gdk::MemoryFormat::R8g8b8,
+            &glib::Bytes::from_owned(vec![200; 181 * 256 * 3]),
+            181 * 3,
+        )
+        .upcast::<gdk::Texture>();
+
+        let preview =
+            ImagePreview::with_texture(texture.clone(), 1, gsk::CairoRenderer::new().upcast_ref())
+                .expect("a thumbnail should be generated for a small image");
+
+        assert_eq!(preview.texture, texture);
+        assert_eq!(preview.thumbnail.content_type, WEBP_CONTENT_TYPE);
+        assert_eq!(preview.thumbnail.width, 181_u32.into());
+        assert_eq!(preview.thumbnail.height, 256_u32.into());
+
+        let decoded = webp::Decoder::new(&preview.thumbnail.data)
+            .decode()
+            .expect("the thumbnail should be a WebP image");
+        assert_eq!((decoded.width(), decoded.height()), (181, 256));
     }
 }

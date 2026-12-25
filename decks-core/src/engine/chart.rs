@@ -106,6 +106,22 @@ pub struct ChartData {
     /// the file places it: a pie is drawn in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plot: Option<[f64; 4]>,
+    /// The hand-placed plot rectangle holds the axes' labels too
+    /// (`c:layoutTarget val="outer"`, the default); else it is the plot's
+    /// inner area, where a column chart's columns stand.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plot_outer: bool,
+    /// By series, the first included, whether the series deletes its own
+    /// labels (`c:ser/c:dLbls/c:delete`) while the chart shows them: a
+    /// stacked chart that labels its first series only. Empty for none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlabelled: Vec<bool>,
+    /// A data label moved by hand, for the first series' points by
+    /// category: x and y offsets from its usual place, as fractions of the
+    /// chart's width and height (`c:dLbl/c:layout/c:manualLayout`). The
+    /// staffing deck lifts its stacked chart's labels over the columns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub label_offsets: Vec<Option<[f64; 2]>>,
 }
 
 /// A chart's title: its text and the look of its first run.
@@ -160,6 +176,9 @@ impl ChartData {
             legend_color: None,
             legend_below: false,
             plot: None,
+            plot_outer: false,
+            unlabelled: Vec::new(),
+            label_offsets: Vec::new(),
         }
     }
 
@@ -219,6 +238,7 @@ impl ChartData {
             || self.hide_category_axis
             || self.title.is_some()
             || self.label_texts.iter().any(Option::is_some)
+            || self.label_offsets.iter().any(Option::is_some)
             || self.legend_color.is_some()
             || self.legend_below
             || self.plot.is_some()
@@ -402,6 +422,8 @@ fn num_ref(f: &str, vals: &[f64]) -> String {
 
 const AX_1: &str = "111111111";
 const AX_2: &str = "222222222";
+/// A series' own labels deleted while the chart shows the others'.
+const DELETED_LABELS: &str = "<c:dLbls><c:delete val=\"1\"/></c:dLbls>";
 
 fn cat_ax() -> String {
     format!(
@@ -455,7 +477,8 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
             let val = format!("<c:val>{}</c:val>", num_ref(&format!("Sheet1!${c}$2:${c}${last}"), values));
             let invert = if chart.kind == ChartKind::Bar { "<c:invertIfNegative val=\"0\"/>" } else { "" };
             let smooth = if chart.kind == ChartKind::Line { "<c:smooth val=\"0\"/>" } else { "" };
-            format!("<c:ser><c:idx val=\"{i}\"/><c:order val=\"{i}\"/><c:tx>{tx}</c:tx>{}{invert}{cat}{val}{smooth}</c:ser>", ser_fill(k + 1), i = k + 1)
+            let off = if chart.labels && chart.unlabelled.get(k + 1).copied().unwrap_or(false) { DELETED_LABELS } else { "" };
+            format!("<c:ser><c:idx val=\"{i}\"/><c:order val=\"{i}\"/><c:tx>{tx}</c:tx>{}{invert}{off}{cat}{val}{smooth}</c:ser>", ser_fill(k + 1), i = k + 1)
         })
         .collect();
     let dlbls = if chart.labels {
@@ -469,19 +492,31 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
     };
     // The first series' own label texts, in its own `c:dLbls`, which comes
     // before its categories in every series the writer writes.
-    let own_dlbls = if chart.labels && chart.label_texts.iter().any(Option::is_some) {
+    let own_dlbls = if chart.labels && (chart.label_texts.iter().any(Option::is_some) || chart.label_offsets.iter().any(Option::is_some)) {
         let shows = "<c:showLegendKey val=\"0\"/><c:showVal val=\"1\"/><c:showCatName val=\"0\"/>\
                      <c:showSerName val=\"0\"/><c:showPercent val=\"0\"/><c:showBubbleSize val=\"0\"/>";
-        let points: String = chart
-            .label_texts
-            .iter()
-            .enumerate()
-            .filter_map(|(i, t)| {
-                let paras: String = t.as_ref()?.split('\n').map(|l| format!("<a:p><a:r><a:t>{}</a:t></a:r></a:p>", esc(l))).collect();
-                Some(format!("<c:dLbl><c:idx val=\"{i}\"/><c:tx><c:rich><a:bodyPr/><a:lstStyle/>{paras}</c:rich></c:tx>{shows}</c:dLbl>"))
+        let points: String = (0..chart.label_texts.len().max(chart.label_offsets.len()))
+            .filter_map(|i| {
+                let text = chart.label_texts.get(i).cloned().flatten();
+                let offset = chart.label_offsets.get(i).copied().flatten();
+                if text.is_none() && offset.is_none() {
+                    return None;
+                }
+                let layout = offset
+                    .map(|[x, y]| format!("<c:layout><c:manualLayout><c:x val=\"{x}\"/><c:y val=\"{y}\"/></c:manualLayout></c:layout>"))
+                    .unwrap_or_default();
+                let tx = text
+                    .map(|t| {
+                        let paras: String = t.split('\n').map(|l| format!("<a:p><a:r><a:t>{}</a:t></a:r></a:p>", esc(l))).collect();
+                        format!("<c:tx><c:rich><a:bodyPr/><a:lstStyle/>{paras}</c:rich></c:tx>")
+                    })
+                    .unwrap_or_default();
+                Some(format!("<c:dLbl><c:idx val=\"{i}\"/>{layout}{tx}{shows}</c:dLbl>"))
             })
             .collect();
         format!("<c:dLbls>{points}{}{shows}</c:dLbls>", if chart.percent { "<c:numFmt formatCode=\"0%\" sourceLinked=\"0\"/>" } else { "" })
+    } else if chart.labels && chart.unlabelled.first().copied().unwrap_or(false) {
+        DELETED_LABELS.to_string()
     } else {
         String::new()
     };
@@ -614,8 +649,9 @@ pub fn chart_space_xml(chart: &ChartData) -> String {
     };
     let layout = match chart.plot {
         Some([x, y, w, h]) => format!(
-            "<c:layout><c:manualLayout><c:layoutTarget val=\"inner\"/><c:xMode val=\"edge\"/><c:yMode val=\"edge\"/>\
-             <c:x val=\"{x}\"/><c:y val=\"{y}\"/><c:w val=\"{w}\"/><c:h val=\"{h}\"/></c:manualLayout></c:layout>"
+            "<c:layout><c:manualLayout><c:layoutTarget val=\"{}\"/><c:xMode val=\"edge\"/><c:yMode val=\"edge\"/>\
+             <c:x val=\"{x}\"/><c:y val=\"{y}\"/><c:w val=\"{w}\"/><c:h val=\"{h}\"/></c:manualLayout></c:layout>",
+            if chart.plot_outer { "outer" } else { "inner" }
         ),
         None => "<c:layout/>".to_owned(),
     };
@@ -991,6 +1027,13 @@ pub fn parse_chart_space(xml: &str) -> Option<ChartData> {
             .and_then(|p| p.attr("val"))
             .is_some_and(|v| v == "b"),
         plot: manual_plot(plot),
+        plot_outer: manual_plot(plot).is_some()
+            && plot.child("layout").and_then(|l| l.child("manualLayout")).and_then(|m| m.child("layoutTarget")).and_then(|t| t.attr("val")) != Some("inner"),
+        unlabelled: {
+            let off: Vec<bool> = sers.iter().take(MAX_SERIES).map(|s| s.child("dLbls").and_then(|d| d.child("delete")).is_some_and(on)).collect();
+            if labels && off.iter().any(|d| *d) { off } else { Vec::new() }
+        },
+        label_offsets: if labels { own_label_offsets(&[group.child("dLbls"), ser.child("dLbls")], n) } else { Vec::new() },
     };
     c.no_legend = !has_legend && c.has_default_legend();
     c.title = chart_el.and_then(chart_title);
@@ -1389,6 +1432,9 @@ pub fn parse_odf_chart(xml: &str) -> Option<ChartData> {
         legend_color: None,
         legend_below: chart.child_q("chart:legend").and_then(|l| l.attr("chart:legend-position")).is_some_and(|p| p == "bottom"),
         plot: None,
+        plot_outer: false,
+        unlabelled: Vec::new(),
+        label_offsets: Vec::new(),
     };
     c.no_legend = !has_legend && c.has_default_legend();
     Some(c)
@@ -1431,6 +1477,36 @@ fn own_label_texts(dlbls: &[Option<&El>], n: usize, range: Option<&El>) -> Vec<O
                 let text = rich.children.iter().filter(|p| p.local == "p").map(para).collect::<Vec<_>>().join("\n");
                 if i < out.len() && !text.trim().is_empty() {
                     out[i] = Some(text);
+                }
+            }
+        }
+    }
+    if out.iter().any(Option::is_some) { out } else { Vec::new() }
+}
+
+/// Each of `n` points' hand-placed label offset (`c:dLbl/c:layout/
+/// c:manualLayout`, x and y as fractions of the chart), by `c:idx`, a
+/// series' own label overriding the chart group's; empty when none is
+/// moved.
+fn own_label_offsets(dlbls: &[Option<&El>], n: usize) -> Vec<Option<[f64; 2]>> {
+    let mut out: Vec<Option<[f64; 2]>> = vec![None; n.min(10_000)];
+    for d in dlbls.iter().flatten() {
+        for l in d.children.iter().filter(|c| c.local == "dLbl") {
+            let idx = l.child("idx").and_then(|i| i.attr("val")).and_then(|v| v.parse::<usize>().ok());
+            let layout = l.child("layout").and_then(|x| x.child("manualLayout"));
+            let num = |name: &str| {
+                layout
+                    .and_then(|m| m.child(name))
+                    .and_then(|e| e.attr("val"))
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .filter(|v| v.is_finite() && v.abs() <= 1.0)
+            };
+            // Only factor mode, the default: an offset from the usual place.
+            let factor = |name: &str| layout.and_then(|m| m.child(name)).and_then(|e| e.attr("val")).is_none_or(|v| v == "factor");
+            if let Some(i) = idx.filter(|i| *i < out.len()) {
+                if layout.is_some() && factor("xMode") && factor("yMode") {
+                    let (x, y) = (num("x").unwrap_or(0.0), num("y").unwrap_or(0.0));
+                    out[i] = (x != 0.0 || y != 0.0).then_some([x, y]);
                 }
             }
         }
@@ -1645,6 +1721,55 @@ mod tests {
         assert_eq!(c.points, vec![("May".to_string(), 1.0), ("June".to_string(), 2.0)]);
         assert_eq!(c.more, vec![("B".to_string(), vec![0.0, 5.0])]);
         assert!(c.stacked && c.labels && c.hide_value_axis);
+    }
+
+    /// The staffing deck's "frequency of contact" chart: the chart shows
+    /// its values, but every series after the first deletes its own
+    /// labels, so only the first series is labelled. A save keeps that.
+    #[test]
+    fn a_series_that_deletes_its_own_labels_stays_unlabelled() {
+        let xml = "<c:chartSpace><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/>\
+            <c:grouping val=\"stacked\"/>\
+            <c:ser><c:idx val=\"0\"/><c:tx><c:v>A</c:v></c:tx>\
+            <c:cat><c:strLit><c:pt idx=\"0\"><c:v>May</c:v></c:pt></c:strLit></c:cat>\
+            <c:val><c:numLit><c:pt idx=\"0\"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>\
+            <c:ser><c:idx val=\"1\"/><c:tx><c:v>B</c:v></c:tx><c:dLbls><c:delete val=\"1\"/></c:dLbls>\
+            <c:val><c:numLit><c:pt idx=\"0\"><c:v>5</c:v></c:pt></c:numLit></c:val></c:ser>\
+            <c:dLbls><c:showVal val=\"1\"/></c:dLbls><c:overlap val=\"100\"/></c:barChart><c:catAx/><c:valAx/>\
+            </c:plotArea></c:chart></c:chartSpace>";
+        let c = parse_chart_space(xml).unwrap();
+        assert!(c.labels);
+        assert_eq!(c.unlabelled, vec![false, true]);
+        let saved = chart_space_xml(&c);
+        assert_eq!(parse_chart_space(&saved), Some(c), "{saved}");
+        // A chart whose series all keep their labels records none.
+        let mut all = stacked_pair();
+        all.unlabelled = Vec::new();
+        assert_eq!(parse_chart_space(&chart_space_xml(&all)).map(|c| c.unlabelled), Some(Vec::new()));
+    }
+
+    /// A label moved by hand keeps its offset, and an inner plot placed by
+    /// hand stays inner, through a save; an outer one stays outer.
+    #[test]
+    fn a_moved_label_and_the_plots_target_read_back() {
+        let xml = "<c:chartSpace><c:chart><c:plotArea><c:layout><c:manualLayout><c:layoutTarget val=\"inner\"/>\
+            <c:xMode val=\"edge\"/><c:yMode val=\"edge\"/><c:x val=\"0.25\"/><c:y val=\"0.5\"/><c:w val=\"0.5\"/><c:h val=\"0.25\"/>\
+            </c:manualLayout></c:layout><c:barChart><c:barDir val=\"col\"/><c:grouping val=\"stacked\"/>\
+            <c:ser><c:idx val=\"0\"/><c:tx><c:v>A</c:v></c:tx><c:dLbls><c:dLbl><c:idx val=\"1\"/><c:layout><c:manualLayout>\
+            <c:x val=\"0\"/><c:y val=\"-0.25\"/></c:manualLayout></c:layout><c:showVal val=\"1\"/></c:dLbl><c:showVal val=\"1\"/></c:dLbls>\
+            <c:cat><c:strLit><c:pt idx=\"0\"><c:v>May</c:v></c:pt><c:pt idx=\"1\"><c:v>June</c:v></c:pt></c:strLit></c:cat>\
+            <c:val><c:numLit><c:pt idx=\"0\"><c:v>1</c:v></c:pt><c:pt idx=\"1\"><c:v>2</c:v></c:pt></c:numLit></c:val></c:ser>\
+            </c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>";
+        let c = parse_chart_space(xml).unwrap();
+        assert_eq!(c.label_offsets, vec![None, Some([0.0, -0.25])]);
+        assert_eq!(c.plot, Some([0.25, 0.5, 0.5, 0.25]));
+        assert!(!c.plot_outer);
+        let saved = chart_space_xml(&c);
+        assert_eq!(parse_chart_space(&saved), Some(c.clone()), "{saved}");
+        let outer = parse_chart_space(&xml.replace("<c:layoutTarget val=\"inner\"/>", "")).unwrap();
+        assert!(outer.plot_outer);
+        let saved = chart_space_xml(&outer);
+        assert_eq!(parse_chart_space(&saved), Some(outer), "{saved}");
     }
 
     /// A doughnut with its slices coloured by the file, labelled, no

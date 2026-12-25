@@ -26,6 +26,9 @@ pub(crate) struct Compose {
     /// so a chip rebuild does not read and decode the file again. `None`
     /// is a file that would not decode.
     pub(super) attach_thumbs: AttachThumbs,
+    /// The attached PDFs being signed, which sending and saving wait for
+    /// (#2537).
+    pub(super) signing: super::signing::Signing,
     /// The surfaces shown while files are dragged over the composer, set up
     /// once the view exists.
     pub(super) drop_zones: Option<std::rc::Rc<DropZones>>,

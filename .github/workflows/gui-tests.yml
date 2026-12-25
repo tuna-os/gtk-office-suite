@@ -6,15 +6,20 @@ on:
     - cron: '0 6 * * 1'   # weekly, Monday 6am UTC (also runs vlm-audit)
   push:
     branches: [main]
+  # ready_for_review on top of the default types: a draft runs no journey
+  # (the scope step below), so marking it ready has to start the run that does.
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
-# Only pull requests cancel a superseded run; main, the schedule and a
-# dispatch always finish.
+# A newer push supersedes the running one, on a pull request and on main
+# (#3135): a push to main runs every app's journeys, so the newest run covers
+# what a cancelled one would have. The group carries the event, so a push
+# never cancels the schedule or a dispatch.
 concurrency:
-  group: gui-tests-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: gui-tests-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 # Least privilege: these jobs only read the repository (#349).
 # Lean dev builds, as in ci.yml: backtraces keep file and line, and the
@@ -66,11 +71,19 @@ jobs:
       # one) passes here in seconds instead of building three apps and
       # installing the GUI stack (scripts/ci_scope.py). Decided per step,
       # never by a job-level `if:`, so `smoke` reports on every pull request.
+      # A draft runs no journey unless it carries the `full-ci` label, as
+      # ci.yml's Flatpak builds and the render labs (#2903) do.
       - name: Does the change reach the apps?
         id: scope
+        env:
+          DRAFT: ${{ github.event.pull_request.draft }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
             python3 scripts/ci_scope.py --all | tee -a "$GITHUB_OUTPUT"
+          elif [ "$DRAFT" = true ] && [ "$FULL_CI" != true ]; then
+            python3 scripts/ci_scope.py --draft | tee -a "$GITHUB_OUTPUT"
+            echo "A draft pull request runs no journey; mark it ready for review, or add the \`full-ci\` label and push, to run them (scripts/ci_scope.py)." >> "$GITHUB_STEP_SUMMARY"
           else
             git rev-parse --verify -q HEAD^2 >/dev/null || {
               echo "::error::expected the pull request's merge commit at HEAD; cannot tell what it changes"
@@ -90,6 +103,11 @@ jobs:
       # fail to classify — fall back to running everything. Silence here
       # would mean silently losing coverage, so "unsure" always means
       # "run it all," never "skip it."
+      #
+      # Only a pull request is filtered. A push to main runs every app,
+      # because a newer push cancels it (concurrency, above): filtered by
+      # its own diff, a Letters push cancelled by a Decks push would leave
+      # the Letters journeys unrun until the nightly (#3135).
       - name: Determine affected apps
         id: affected
         if: steps.scope.outputs.heavy == 'true'
@@ -100,37 +118,28 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
         run: |
-          case "$EVENT_NAME" in
-            schedule|workflow_dispatch)
-              echo "filter=" >> "$GITHUB_OUTPUT"
-              echo "Scheduled/manual run: testing all apps." ;;
-            *)
-              if [ "$EVENT_NAME" = "pull_request" ]; then
-                base="$PR_BASE_SHA"
-              else
-                base="$PUSH_BEFORE"
-              fi
-              if [ -z "$base" ] || ! git cat-file -e "$base" 2>/dev/null; then
-                echo "filter=" >> "$GITHUB_OUTPUT"
-                echo "No usable base commit: testing all apps."
-              else
-                changed=$(git diff --name-only "$base" "$HEAD_SHA")
-                echo "Changed files:"; echo "$changed"
-                # The classification lives in a script rather than inline
-                # here so that its conservative fallbacks can be tested:
-                # picking too few apps produces a green run that never
-                # launched the app the change broke, which no amount of
-                # reading this YAML would catch. See
-                # tests/test_journey_selection.py. It prints the -k
-                # expression on stdout (empty means every app) and the
-                # reason on stderr, so the log still says what it decided.
-                filter=$(printf '%s\n' "$changed" | tests/gui/select_journeys.sh)
-                echo "filter=$filter" >> "$GITHUB_OUTPUT"
-              fi ;;
-          esac
+          if [ "$EVENT_NAME" != pull_request ]; then
+            echo "filter=" >> "$GITHUB_OUTPUT"
+            echo "Not a pull request ($EVENT_NAME): testing all apps."
+          elif [ -z "$PR_BASE_SHA" ] || ! git cat-file -e "$PR_BASE_SHA" 2>/dev/null; then
+            echo "filter=" >> "$GITHUB_OUTPUT"
+            echo "No usable base commit: testing all apps."
+          else
+            changed=$(git diff --name-only "$PR_BASE_SHA" "$HEAD_SHA")
+            echo "Changed files:"; echo "$changed"
+            # The classification lives in a script rather than inline
+            # here so that its conservative fallbacks can be tested:
+            # picking too few apps produces a green run that never
+            # launched the app the change broke, which no amount of
+            # reading this YAML would catch. See
+            # tests/test_journey_selection.py. It prints the -k
+            # expression on stdout (empty means every app) and the
+            # reason on stderr, so the log still says what it decided.
+            filter=$(printf '%s\n' "$changed" | tests/gui/select_journeys.sh)
+            echo "filter=$filter" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: dtolnay/rust-toolchain@master
         if: steps.scope.outputs.heavy == 'true'

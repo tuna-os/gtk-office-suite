@@ -8,6 +8,7 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
+use regex::Regex;
 use reqwest::{Method, RequestBuilder};
 use ruma::{EventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -399,6 +400,31 @@ pub struct Cookie {
     /// Path; `/` when empty.
     #[serde(default)]
     pub path: Option<String>,
+    /// Whether to send it over https only, if the bridge said so; see
+    /// [`Self::is_secure`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secure: Option<bool>,
+    /// Whether to hide it from the page's scripts.
+    #[serde(default)]
+    pub http_only: bool,
+}
+
+impl Cookie {
+    /// Whether to send the cookie over https only: yes, unless the bridge
+    /// says otherwise.
+    pub fn is_secure(&self) -> bool {
+        self.secure.unwrap_or(true)
+    }
+}
+
+open_string_enum! {
+    /// What kind of user agent the sign-in page needs.
+    pub enum UserAgentHint {
+        /// A desktop browser.
+        Desktop => "desktop",
+        /// The web view's own, unchanged user agent.
+        Native => "native",
+    }
 }
 
 /// Parameters of a `cookies` step.
@@ -409,12 +435,19 @@ pub struct Cookies {
     /// User agent the web view should use.
     #[serde(default)]
     pub user_agent: Option<String>,
+    /// What kind of user agent the page needs; see
+    /// [`Self::web_view_user_agent`].
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub user_agent_hints: Vec<UserAgentHint>,
     /// Cookies to set before loading `url`.
     #[serde(default)]
     pub initial_cookies: Vec<Cookie>,
     /// The values to extract.
     #[serde(default)]
     pub fields: Vec<CookieField>,
+    /// JavaScript to run in the main frame at the start of every document.
+    #[serde(default)]
+    pub init_js: Option<String>,
     /// JavaScript evaluating to a promise of `{field id: value}`.
     #[serde(default)]
     pub extract_js: Option<String>,
@@ -454,6 +487,214 @@ impl Cookies {
             ));
         }
         Ok(url)
+    }
+
+    /// The user agent to set on the web view, or `None` to leave its own.
+    pub fn web_view_user_agent(&self) -> Option<&str> {
+        if self.user_agent_hints.contains(&UserAgentHint::Native) {
+            return None;
+        }
+        self.user_agent.as_deref().filter(|ua| !ua.is_empty())
+    }
+
+    /// The `extract_js` script, if there is one.
+    pub fn extract_script(&self) -> Option<&str> {
+        self.extract_js.as_deref().filter(|js| !js.is_empty())
+    }
+
+    /// The regex the page's URL must match for the login to finish. An
+    /// invalid one is an error: the login could never finish at the right
+    /// page.
+    pub fn wait_for_url(&self) -> Result<Option<Regex>, regex::Error> {
+        self.wait_for_url_pattern
+            .as_deref()
+            .map(Regex::new)
+            .transpose()
+    }
+
+    /// The required fields that Mandelbrot has no way to get: none of their
+    /// sources is supported (`request_body` isn't, and `special` needs a
+    /// script), and there is no `extract_js` that could return them.
+    pub fn fields_without_source(&self) -> Vec<&str> {
+        if self.extract_script().is_some() {
+            return Vec::new();
+        }
+        self.fields
+            .iter()
+            .filter(|field| {
+                field.required
+                    && !field
+                        .sources
+                        .iter()
+                        .any(|source| source.kind.is_supported())
+            })
+            .map(|field| field.id.as_str())
+            .collect()
+    }
+}
+
+impl CookieSourceType {
+    /// Whether Mandelbrot can read a value from this kind of source itself.
+    fn is_supported(&self) -> bool {
+        matches!(
+            self,
+            Self::Cookie | Self::LocalStorage | Self::RequestHeader | Self::RedirectUrl
+        )
+    }
+}
+
+/// A regex from the bridge.
+enum Pattern {
+    /// The bridge gave none.
+    Any,
+    /// The bridge's regex.
+    Regex(Regex),
+    /// What the bridge gave is not a regex. It matches nothing: matching
+    /// everything would send the bridge values it did not ask for.
+    Invalid,
+}
+
+impl Pattern {
+    fn new(pattern: Option<&str>) -> Self {
+        match pattern.map(Regex::new) {
+            None => Self::Any,
+            Some(Ok(regex)) => Self::Regex(regex),
+            Some(Err(_)) => Self::Invalid,
+        }
+    }
+
+    fn matches(&self, text: &str) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Regex(regex) => regex.is_match(text),
+            Self::Invalid => false,
+        }
+    }
+}
+
+/// A field of a cookie login, with its regexes compiled.
+struct CollectedField {
+    id: String,
+    required: bool,
+    pattern: Pattern,
+    /// The sources, each with the URLs it applies to.
+    sources: Vec<(CookieSource, Pattern)>,
+}
+
+/// Collects the values of one cookie login, whatever source they come from.
+///
+/// Has no `Debug`, as it holds the user's credentials.
+pub struct CookieCollector {
+    fields: Vec<CollectedField>,
+    found: BTreeMap<String, String>,
+}
+
+impl CookieCollector {
+    /// A collector for the fields of `params`, with nothing found yet.
+    pub fn new(params: &Cookies) -> Self {
+        let fields = params
+            .fields
+            .iter()
+            .map(|field| CollectedField {
+                id: field.id.clone(),
+                required: field.required,
+                pattern: Pattern::new(field.pattern.as_deref()),
+                sources: field
+                    .sources
+                    .iter()
+                    .map(|source| {
+                        let urls = Pattern::new(source.request_url_regex.as_deref());
+                        (source.clone(), urls)
+                    })
+                    .collect(),
+            })
+            .collect();
+        Self {
+            fields,
+            found: BTreeMap::new(),
+        }
+    }
+
+    /// The IDs of the fields with an invalid `pattern` or
+    /// `request_url_regex`, which match nothing.
+    pub fn invalid_patterns(&self) -> Vec<&str> {
+        self.fields
+            .iter()
+            .filter(|field| {
+                std::iter::once(&field.pattern)
+                    .chain(field.sources.iter().map(|(_, urls)| urls))
+                    .any(|pattern| matches!(pattern, Pattern::Invalid))
+            })
+            .map(|field| field.id.as_str())
+            .collect()
+    }
+
+    /// Store `value` for the field `id` if it is acceptable: not empty, and
+    /// matching the field's pattern. Returns whether it was; a rejected value
+    /// changes nothing.
+    ///
+    /// An `id` the bridge did not list has no pattern to match. Only
+    /// `extract_js`, the bridge's own script, returns such values.
+    pub fn accept(&mut self, id: &str, value: &str) -> bool {
+        let accepted = !value.is_empty()
+            && self
+                .fields
+                .iter()
+                .filter(|field| field.id == id)
+                .all(|field| field.pattern.matches(value));
+        if accepted {
+            self.found.insert(id.to_owned(), value.to_owned());
+        }
+        accepted
+    }
+
+    /// Store the acceptable values of what `extract_js` returned, a JSON object
+    /// of `{field id: value}`. Returns `false` if `json` is no such object.
+    pub fn accept_script_result(&mut self, json: &str) -> bool {
+        let Ok(values) = serde_json::from_str::<BTreeMap<String, serde_json::Value>>(json) else {
+            return false;
+        };
+        for (id, value) in values {
+            match value {
+                serde_json::Value::Null => {}
+                serde_json::Value::String(value) => {
+                    self.accept(&id, &value);
+                }
+                other => {
+                    self.accept(&id, &other.to_string());
+                }
+            }
+        }
+        true
+    }
+
+    /// The field ID and source of every `request_header` and `redirect_url`
+    /// source that applies to a request to `url`.
+    pub fn request_sources(&self, url: &str) -> Vec<(String, CookieSource)> {
+        self.fields
+            .iter()
+            .flat_map(|field| field.sources.iter().map(move |source| (field, source)))
+            .filter(|(_, (source, urls))| {
+                matches!(
+                    source.kind,
+                    CookieSourceType::RequestHeader | CookieSourceType::RedirectUrl
+                ) && urls.matches(url)
+            })
+            .map(|(field, (source, _))| (field.id.clone(), source.clone()))
+            .collect()
+    }
+
+    /// Whether every required field was found.
+    pub fn has_required(&self) -> bool {
+        self.fields
+            .iter()
+            .filter(|field| field.required)
+            .all(|field| self.found.contains_key(&field.id))
+    }
+
+    /// The values found so far, by field ID.
+    pub fn found(&self) -> &BTreeMap<String, String> {
+        &self.found
     }
 }
 
@@ -849,43 +1090,50 @@ impl ProvisioningClient {
         })
     }
 
-    /// A client for a bridge served on the same host as the user's
-    /// homeserver (any port), authenticating with the access token. The
-    /// bridge checks it with the homeserver (`provisioning.allow_matrix_auth`).
+    /// A client for a bridge served under the user's homeserver's own
+    /// origin (same scheme, host and port, as behind the homeserver's
+    /// reverse proxy), authenticating with the access token, which that
+    /// origin already receives. The bridge checks it with the homeserver
+    /// (`provisioning.allow_matrix_auth`).
     ///
-    /// Use this when the homeserver isn't reachable over federation from the
-    /// bridge (a LAN-only server), where OpenID tokens can't be verified.
-    /// Fails unless `endpoint`'s host is `homeserver`'s host, so the token
-    /// never leaves the homeserver's machine.
-    pub fn same_host(
+    /// Fails unless `endpoint` has `homeserver`'s exact origin: another
+    /// service on the same host but another port never gets the token.
+    pub fn same_origin(
         http: reqwest::Client,
         endpoint: &str,
         homeserver: &Url,
         user_id: &UserId,
         access_token: impl Into<String>,
     ) -> Result<Self> {
-        let mut client = Self::new(http, endpoint, user_id, "")?;
-        let same = client
-            .base
-            .host_str()
-            .zip(homeserver.host_str())
-            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
-        if !same {
+        if !Self::is_same_origin(endpoint, homeserver) {
             return Err(crate::Error::InvalidEndpoint(
-                "the bridge is not on the homeserver's host".to_owned(),
+                "the bridge is not at the homeserver's address".to_owned(),
             ));
         }
+        Self::with_access_token(http, endpoint, user_id, access_token)
+    }
+
+    /// A client for a bridge the user chose to trust with their access
+    /// token, for when the bridge can't check OpenID tokens (a homeserver
+    /// that isn't reachable over federation, like a LAN-only one).
+    ///
+    /// Only call this after the user agreed for this bridge: the bridge
+    /// receives a token with full access to the account.
+    pub fn with_access_token(
+        http: reqwest::Client,
+        endpoint: &str,
+        user_id: &UserId,
+        access_token: impl Into<String>,
+    ) -> Result<Self> {
+        let mut client = Self::new(http, endpoint, user_id, "")?;
         client.auth = Auth::AccessToken(access_token.into());
         Ok(client)
     }
 
-    /// Whether `endpoint` is on the same host as `homeserver`.
-    pub fn is_same_host(endpoint: &str, homeserver: &Url) -> bool {
-        endpoint::validate(endpoint)
-            .ok()
-            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
-            .zip(homeserver.host_str())
-            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+    /// Whether `endpoint` has `homeserver`'s origin: the same scheme, host
+    /// and port.
+    pub fn is_same_origin(endpoint: &str, homeserver: &Url) -> bool {
+        endpoint::validate(endpoint).is_ok_and(|url| url.origin() == homeserver.origin())
     }
 
     /// The resolved `…/_matrix/provision` base URL.
@@ -1286,6 +1534,238 @@ mod tests {
         );
     }
 
+    /// A collector for this `cookies` step.
+    fn collector(params: serde_json::Value) -> CookieCollector {
+        CookieCollector::new(&serde_json::from_value::<Cookies>(params).unwrap())
+    }
+
+    #[test]
+    fn parses_hidden_cookie_step() {
+        let cookies: Cookies = serde_json::from_value(json!({
+            "url": "https://example.org/start",
+            "user_agent": "Example/1.0",
+            "user_agent_hints": ["desktop", "tablet"],
+            "initial_cookies": [
+                {"name": "a", "value": "1", "domain": "example.org", "secure": false, "http_only": true},
+                {"name": "b", "value": "2", "domain": "example.org", "secure": true},
+                {"name": "c", "value": "3", "domain": "example.org", "path": "/x"}
+            ],
+            "fields": [{"id": "answer", "required": true, "sources": [
+                {"type": "special", "name": "example.answer"}
+            ]}],
+            "extract_js": "Promise.resolve({answer: 'x'})",
+            "hidden": true,
+            "js_required": true
+        }))
+        .unwrap();
+        assert!(cookies.hidden && cookies.js_required);
+        assert_eq!(cookies.fields[0].sources[0].kind, CookieSourceType::Special);
+        assert_eq!(
+            cookies.user_agent_hints,
+            [
+                UserAgentHint::Desktop,
+                UserAgentHint::Other("tablet".to_owned())
+            ]
+        );
+        assert_eq!(cookies.web_view_user_agent(), Some("Example/1.0"));
+
+        let [a, b, c] = cookies.initial_cookies.as_slice() else {
+            panic!("three cookies");
+        };
+        // Absent and false differ: a cookie is secure unless the bridge says no.
+        assert_eq!(
+            (a.secure, a.is_secure(), a.http_only),
+            (Some(false), false, true)
+        );
+        assert_eq!(
+            (b.secure, b.is_secure(), b.http_only),
+            (Some(true), true, false)
+        );
+        assert_eq!((c.secure, c.is_secure(), c.http_only), (None, true, false));
+    }
+
+    #[test]
+    fn parses_cookie_step_with_init_js() {
+        let mut cookies: Cookies = serde_json::from_value(json!({
+            "url": "https://example.org/login",
+            "user_agent": "Example/1.0",
+            "user_agent_hints": ["native"],
+            "init_js": "window.example = 1"
+        }))
+        .unwrap();
+        assert_eq!(cookies.init_js.as_deref(), Some("window.example = 1"));
+        // `native` wins over `user_agent`.
+        assert_eq!(cookies.web_view_user_agent(), None);
+
+        cookies.user_agent_hints.clear();
+        cookies.user_agent = Some(String::new());
+        assert_eq!(cookies.web_view_user_agent(), None);
+    }
+
+    #[test]
+    fn parses_old_cookie_step() {
+        let cookies: Cookies = serde_json::from_value(json!({
+            "url": "https://example.org/login",
+            "user_agent": "Example/1.0",
+            "initial_cookies": [{"name": "a", "value": "1", "domain": "example.org"}],
+            "fields": [{"id": "sid", "required": true, "sources": [{"type": "cookie", "name": "sid"}]}]
+        }))
+        .unwrap();
+        assert_eq!(cookies.init_js, None);
+        assert_eq!(cookies.user_agent_hints, []);
+        assert!(!cookies.hidden && !cookies.js_required);
+        assert_eq!(cookies.web_view_user_agent(), Some("Example/1.0"));
+
+        // Go sends an empty list as `null`.
+        let cookies: Cookies = serde_json::from_value(
+            json!({"url": "https://example.org/", "user_agent_hints": null}),
+        )
+        .unwrap();
+        assert_eq!(cookies.user_agent_hints, []);
+    }
+
+    #[test]
+    fn cookie_values_must_match_their_pattern() {
+        let mut collector = collector(json!({
+            "url": "https://example.org/",
+            "fields": [
+                {"id": "digits", "required": true, "pattern": "^[0-9]+$"},
+                {"id": "any", "required": true},
+                {"id": "broken", "required": false, "pattern": "("}
+            ]
+        }));
+        assert!(!collector.accept("digits", "abc"));
+        assert!(!collector.found().contains_key("digits"));
+        assert!(collector.accept("digits", "123"));
+        // A rejected value doesn't replace an accepted one.
+        assert!(!collector.accept("digits", "abc"));
+        assert_eq!(collector.found()["digits"], "123");
+        assert!(collector.accept("digits", "456"));
+        assert_eq!(collector.found()["digits"], "456");
+
+        assert!(!collector.accept("any", ""));
+        assert!(collector.accept("any", "anything"));
+
+        // An invalid pattern matches nothing, not everything.
+        assert!(!collector.accept("broken", "("));
+        assert!(!collector.found().contains_key("broken"));
+        assert_eq!(collector.invalid_patterns(), ["broken"]);
+
+        // What `extract_js` returns beyond the listed fields has no pattern.
+        assert!(collector.accept("extra", "x"));
+    }
+
+    #[test]
+    fn cookie_script_results_must_match_their_pattern() {
+        let mut collector = collector(json!({
+            "url": "https://example.org/",
+            "fields": [
+                {"id": "digits", "required": true, "pattern": "^[0-9]+$"},
+                {"id": "text", "required": true, "pattern": "^x"}
+            ]
+        }));
+        assert!(collector.accept_script_result(r#"{"digits": 12, "text": "y", "none": null}"#));
+        assert_eq!(collector.found().len(), 1);
+        assert_eq!(collector.found()["digits"], "12");
+        assert!(!collector.has_required());
+
+        assert!(!collector.accept_script_result("null"));
+        assert!(!collector.accept_script_result(r#"["x"]"#));
+        assert!(collector.accept_script_result(r#"{"text": "x"}"#));
+        assert!(collector.has_required());
+    }
+
+    #[test]
+    fn cookie_request_sources_match_their_url() {
+        let ids = |collector: &CookieCollector, url: &str| -> Vec<String> {
+            collector
+                .request_sources(url)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect()
+        };
+        let collector = collector(json!({
+            "url": "https://example.org/",
+            "fields": [
+                {"id": "absent", "sources": [{"type": "request_header", "name": "X-A"}]},
+                {"id": "valid", "sources": [
+                    {"type": "redirect_url", "request_url_regex": "^https://example\\.org/done"}
+                ]},
+                {"id": "invalid", "sources": [
+                    {"type": "request_header", "name": "X-B", "request_url_regex": "["}
+                ]},
+                {"id": "other", "sources": [
+                    {"type": "cookie", "name": "sid"}, {"type": "request_body", "name": "b"}
+                ]}
+            ]
+        }));
+        assert_eq!(
+            ids(&collector, "https://example.org/done?x"),
+            ["absent", "valid"]
+        );
+        assert_eq!(ids(&collector, "https://example.org/other"), ["absent"]);
+        assert_eq!(collector.invalid_patterns(), ["invalid"]);
+    }
+
+    #[test]
+    fn cookie_login_needs_its_required_fields() {
+        let mut fields = collector(json!({
+            "url": "https://example.org/",
+            "fields": [
+                {"id": "a", "required": true, "pattern": "^a"},
+                {"id": "b", "required": true},
+                {"id": "c", "required": false}
+            ]
+        }));
+        assert!(!fields.has_required());
+        fields.accept("b", "1");
+        fields.accept("c", "1");
+        fields.accept("a", "wrong");
+        assert!(!fields.has_required());
+        fields.accept("a", "a1");
+        assert!(fields.has_required());
+
+        assert!(collector(json!({"url": "https://example.org/"})).has_required());
+    }
+
+    #[test]
+    fn finds_cookie_fields_without_a_usable_source() {
+        let mut params = json!({
+            "url": "https://example.org/",
+            "fields": [
+                {"id": "body", "required": true, "sources": [{"type": "request_body", "name": "b"}]},
+                {"id": "special", "required": true, "sources": [{"type": "special", "name": "s"}]},
+                {"id": "optional", "sources": [{"type": "request_body", "name": "b"}]},
+                {"id": "either", "required": true, "sources": [
+                    {"type": "request_body", "name": "b"}, {"type": "local_storage", "name": "l"}
+                ]}
+            ]
+        });
+        let cookies: Cookies = serde_json::from_value(params.clone()).unwrap();
+        assert_eq!(cookies.fields_without_source(), ["body", "special"]);
+
+        // The script may still return them.
+        params["extract_js"] = json!("({})");
+        let cookies: Cookies = serde_json::from_value(params).unwrap();
+        assert_eq!(cookies.fields_without_source(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn cookie_wait_pattern_must_be_valid() {
+        let wait = |pattern: serde_json::Value| {
+            serde_json::from_value::<Cookies>(
+                json!({"url": "https://example.org/", "wait_for_url_pattern": pattern}),
+            )
+            .unwrap()
+            .wait_for_url()
+        };
+        assert!(wait(json!(null)).unwrap().is_none());
+        let regex = wait(json!("/home$")).unwrap().unwrap();
+        assert!(regex.is_match("https://example.org/home"));
+        assert!(!regex.is_match("https://example.org/login"));
+        assert!(wait(json!("(")).is_err());
+    }
+
     #[test]
     fn cookie_sign_in_page_must_be_https() {
         let cookies =
@@ -1399,37 +1879,39 @@ mod tests {
     }
 
     #[test]
-    fn same_host_client_requires_the_homeserver_host() {
+    fn same_origin_client_requires_the_homeserver_origin() {
         crate::init_test_tls();
         let user = ruma::user_id!("@alice:example.org");
         let hs = Url::parse("https://matrix.example.org/").unwrap();
-        assert!(
-            ProvisioningClient::same_host(
-                http_client(),
-                "https://matrix.example.org/whatsapp",
-                &hs,
-                user,
-                "t"
-            )
-            .is_ok()
-        );
-        assert!(
-            ProvisioningClient::same_host(
-                http_client(),
-                "https://bridge.evil.example",
-                &hs,
-                user,
-                "t"
-            )
-            .is_err()
-        );
-        assert!(ProvisioningClient::is_same_host(
-            "https://MATRIX.example.org:29318",
+        let same_origin = |endpoint| {
+            ProvisioningClient::same_origin(http_client(), endpoint, &hs, user, "secret")
+        };
+        assert!(same_origin("https://matrix.example.org/whatsapp").is_ok());
+        assert!(same_origin("https://MATRIX.example.org:443/whatsapp").is_ok());
+        // The same host on another port, or over plain HTTP, is another
+        // service: it never gets the access token.
+        assert!(same_origin("https://matrix.example.org:29318").is_err());
+        assert!(same_origin("http://matrix.example.org").is_err());
+        assert!(same_origin("https://bridge.evil.example").is_err());
+        assert!(same_origin("https://example.org").is_err());
+
+        assert!(ProvisioningClient::is_same_origin(
+            "https://MATRIX.example.org/",
             &hs
         ));
-        assert!(!ProvisioningClient::is_same_host(
-            "https://example.org",
+        assert!(!ProvisioningClient::is_same_origin(
+            "https://matrix.example.org:29318",
             &hs
+        ));
+
+        let lan = Url::parse("http://127.0.0.1:8008/").unwrap();
+        assert!(ProvisioningClient::is_same_origin(
+            "http://127.0.0.1:8008/bridge",
+            &lan
+        ));
+        assert!(!ProvisioningClient::is_same_origin(
+            "http://127.0.0.1:29318",
+            &lan
         ));
     }
 

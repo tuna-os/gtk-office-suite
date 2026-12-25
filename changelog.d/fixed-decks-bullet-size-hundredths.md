@@ -1,0 +1,1 @@
+- Decks: a bullet sized as a percentage or in points keeps its size to the hundredth of a point instead of rounding to the half point, so the small captions' bullets (`decks/small-caption-text`, #1407) take the width they do in Impress.

@@ -1,17 +1,73 @@
 use adw::{prelude::*, subclass::prelude::*};
 use gettextrs::gettext;
 use gtk::{gio, glib, glib::clone};
+use tracing::warn;
 
 use crate::{
+    Application, SETTINGS_KEY_RUN_IN_BACKGROUND,
     components::{CheckLoadingRow, EntryAddRow, RemovableRow, SwitchLoadingRow},
     i18n::gettext_f,
-    session::{NotificationsGlobalSetting, NotificationsSettings},
+    session::{
+        NOTIFICATION_POLICY_KEY, NotificationPolicy, NotificationsGlobalSetting,
+        NotificationsSettings, is_shared, shared_settings,
+    },
     spawn, toast,
     utils::{BoundObjectWeakRef, PlaceholderObject, SingleItemListModel},
 };
 
+/// What the row of the shared policy says about the reach of the choice: it
+/// promises the other apps only where the setting really is `shared` with them.
+fn policy_subtitle(shared: bool) -> String {
+    if shared {
+        gettext("Shared with the other apps of the suite.")
+    } else {
+        gettext("For this app only. The other apps of the suite keep their own choice.")
+    }
+}
+
+/// Set up the row of the suite's shared notification policy, bound both ways to
+/// the policy in `settings`. The binding also makes the row insensitive while
+/// the key is not writable. Without settings (no schema installed), the row and
+/// its group are hidden.
+fn set_up_policy_row(
+    group: &adw::PreferencesGroup,
+    row: &adw::ComboRow,
+    settings: Option<&gio::Settings>,
+) {
+    group.set_visible(settings.is_some());
+    row.set_subtitle(&policy_subtitle(settings.is_some_and(is_shared)));
+
+    let labels = NotificationPolicy::ALL.map(|policy| match policy {
+        NotificationPolicy::All => gettext("All messages"),
+        NotificationPolicy::Mentions => gettext("Only messages addressed to you"),
+        NotificationPolicy::None => gettext("None"),
+    });
+    let labels = labels.each_ref().map(String::as_str);
+    row.set_model(Some(&gtk::StringList::new(&labels)));
+
+    let Some(settings) = settings else {
+        return;
+    };
+    settings
+        .bind(NOTIFICATION_POLICY_KEY, row, "selected")
+        .mapping(|value, _| {
+            let policy = NotificationPolicy::from_setting(value.str()?);
+            let position = NotificationPolicy::ALL.iter().position(|p| *p == policy)?;
+            Some(u32::try_from(position).ok()?.to_value())
+        })
+        .set_mapping(|value, _| {
+            let position = value.get::<u32>().ok()?;
+            let policy = NotificationPolicy::ALL.get(usize::try_from(position).ok()?)?;
+            Some(policy.as_setting().to_variant())
+        })
+        .build();
+}
+
 mod imp {
-    use std::{cell::Cell, marker::PhantomData};
+    use std::{
+        cell::{Cell, RefCell},
+        marker::PhantomData,
+    };
 
     use glib::subclass::InitializingObject;
 
@@ -26,7 +82,13 @@ mod imp {
         #[template_child]
         session_row: TemplateChild<adw::SwitchRow>,
         #[template_child]
+        background_row: TemplateChild<SwitchLoadingRow>,
+        #[template_child]
         global: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        policy_group: TemplateChild<adw::PreferencesGroup>,
+        #[template_child]
+        policy_row: TemplateChild<adw::ComboRow>,
         #[template_child]
         global_all_row: TemplateChild<CheckLoadingRow>,
         #[template_child]
@@ -43,12 +105,16 @@ mod imp {
         /// Whether the account section is busy.
         #[property(get)]
         account_loading: Cell<bool>,
+        /// Whether the background section is busy.
+        #[property(get)]
+        background_loading: Cell<bool>,
         /// Whether the global section is busy.
         #[property(get)]
         global_loading: Cell<bool>,
         /// The global notifications setting, as a string.
         #[property(get = Self::global_setting, set = Self::set_global_setting)]
         global_setting: PhantomData<String>,
+        background_setting_handler: RefCell<Option<glib::SignalHandlerId>>,
     }
 
     #[glib::object_subclass]
@@ -70,7 +136,42 @@ mod imp {
     }
 
     #[glib::derived_properties]
-    impl ObjectImpl for NotificationsPage {}
+    impl ObjectImpl for NotificationsPage {
+        fn constructed(&self) {
+            self.parent_constructed();
+
+            // The shared policy is for the whole app: it does not depend on the
+            // notifications settings of the session.
+            set_up_policy_row(
+                &self.policy_group,
+                &self.policy_row,
+                shared_settings().as_ref(),
+            );
+
+            self.update_background();
+            let handler = Application::default().settings().connect_changed(
+                Some(SETTINGS_KEY_RUN_IN_BACKGROUND),
+                clone!(
+                    #[weak(rename_to = imp)]
+                    self,
+                    move |_, _| {
+                        imp.update_background();
+                    }
+                ),
+            );
+            self.background_setting_handler.replace(Some(handler));
+        }
+
+        fn dispose(&self) {
+            if let Some((handler, app)) = self
+                .background_setting_handler
+                .take()
+                .zip(gio::Application::default().and_downcast::<Application>())
+            {
+                app.settings().disconnect(handler);
+            }
+        }
+    }
 
     impl WidgetImpl for NotificationsPage {}
     impl PreferencesPageImpl for NotificationsPage {}
@@ -225,6 +326,69 @@ mod imp {
             };
 
             settings.set_session_enabled(self.session_row.is_active());
+        }
+
+        /// Update the background running row.
+        fn update_background(&self) {
+            let enabled = Application::default().run_in_background();
+            self.background_row.set_is_active(enabled);
+            self.background_row
+                .set_sensitive(!self.background_loading.get());
+        }
+
+        /// Set the loading state of the background row.
+        fn set_background_loading(&self, loading: bool) {
+            self.background_loading.set(loading);
+            self.obj().notify_background_loading();
+        }
+
+        /// Toggle running in the background through the Background portal.
+        #[template_callback]
+        async fn set_run_in_background(&self) {
+            let app = Application::default();
+            let enabled = self.background_row.is_active();
+            if enabled == app.run_in_background() {
+                return;
+            }
+
+            if !enabled {
+                if let Err(error) = app
+                    .settings()
+                    .set_boolean(SETTINGS_KEY_RUN_IN_BACKGROUND, false)
+                {
+                    warn!("Could not save background running setting: {error}");
+                }
+                self.update_background();
+                return;
+            }
+
+            self.background_row.set_sensitive(false);
+            self.set_background_loading(true);
+
+            match Application::request_background(true).await {
+                Ok(true) => {
+                    if let Err(error) = app
+                        .settings()
+                        .set_boolean(SETTINGS_KEY_RUN_IN_BACKGROUND, true)
+                    {
+                        warn!("Could not save background running setting: {error}");
+                        toast!(self.obj(), gettext("Could not save background setting"));
+                    }
+                }
+                Ok(false) => {
+                    toast!(
+                        self.obj(),
+                        gettext("Background running permission was denied")
+                    );
+                }
+                Err(error) => {
+                    warn!("Could not request background running permission: {error}");
+                    toast!(self.obj(), gettext("Could not enable background running"));
+                }
+            }
+
+            self.set_background_loading(false);
+            self.update_background();
         }
 
         /// The global notifications setting, as a string.
@@ -456,5 +620,63 @@ impl NotificationsPage {
         glib::Object::builder()
             .property("notifications-settings", notifications_settings)
             .build()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::memory_settings;
+
+    /// The group and the row of the shared policy, set up with the given
+    /// settings.
+    fn policy_row(settings: Option<&gio::Settings>) -> (adw::PreferencesGroup, adw::ComboRow) {
+        adw::init().expect("libadwaita should initialize");
+
+        let group = adw::PreferencesGroup::new();
+        let row = adw::ComboRow::new();
+        group.add(&row);
+        set_up_policy_row(&group, &row, settings);
+        (group, row)
+    }
+
+    #[gtk::test]
+    fn policy_row_follows_the_setting_and_writes_it() {
+        let settings = memory_settings();
+        settings
+            .set_string(NOTIFICATION_POLICY_KEY, "mentions")
+            .unwrap();
+        let (group, row) = policy_row(Some(&settings));
+        assert!(group.get_visible() && row.is_sensitive());
+        assert_eq!(row.selected(), 1);
+
+        // Changed elsewhere: the row follows.
+        settings
+            .set_string(NOTIFICATION_POLICY_KEY, "none")
+            .unwrap();
+        while glib::MainContext::default().iteration(false) {}
+        assert_eq!(row.selected(), 2);
+        assert_eq!(settings.string(NOTIFICATION_POLICY_KEY), "none");
+
+        for (position, value) in [(0, "all"), (1, "mentions"), (2, "none")] {
+            row.set_selected(position);
+            assert_eq!(settings.string(NOTIFICATION_POLICY_KEY), value);
+        }
+    }
+
+    #[gtk::test]
+    fn policy_row_does_not_promise_sharing_without_dconf() {
+        // The in-memory backend is private to the process, as the keyfile of the
+        // Flatpak is private to the app.
+        let (_group, row) = policy_row(Some(&memory_settings()));
+        assert_eq!(row.subtitle().unwrap(), policy_subtitle(false));
+        assert!(policy_subtitle(false).starts_with("For this app only."));
+        assert!(policy_subtitle(true).starts_with("Shared with the other apps"));
+    }
+
+    #[gtk::test]
+    fn policy_row_is_hidden_without_the_schema() {
+        let (group, _row) = policy_row(None);
+        assert!(!group.get_visible());
     }
 }

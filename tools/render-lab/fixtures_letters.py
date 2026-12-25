@@ -17,7 +17,7 @@ def letters(img):
     from docx.enum.section import WD_ORIENT
     from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
     from docx.oxml import parse_xml
-    from docx.shared import Inches, Pt, RGBColor
+    from docx.shared import Inches, Pt, RGBColor, Twips
 
     d = os.path.join(core.OUT, "letters")
     os.makedirs(d, exist_ok=True)
@@ -427,48 +427,37 @@ def letters(img):
 
     x = doc()
     x.add_paragraph("Table with cell-level content controls (w:sdt in w:tr):")
-    t = x.add_table(rows=3, cols=1)
-    t.style = "Table Grid"
+    # The real document has a 2-column grid (2990 + 5885 dxa); built with one
+    # gridCol LibreOffice drops the sdt-wrapped cells' text, so write the
+    # table XML directly.
+    def plain_tc(width, text):
+        return (
+            f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>'
+            f'<w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>'
+        )
 
-    # Row 0: Col 0 is standard w:tc, Col 1 is w:sdt wrapping w:tc
-    t.cell(0, 0).paragraphs[0].text = "Date of activity"
-    sdt0 = parse_xml(
-        f'<w:sdt {nsdecls("w")}>'
-        '<w:sdtPr><w:alias w:val="Date of activity"/></w:sdtPr>'
-        '<w:sdtContent>'
-        '<w:tc>'
-        '<w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr>'
-        '<w:p><w:r><w:t>Click or tap to enter a date.</w:t></w:r></w:p>'
-        '</w:tc>'
-        '</w:sdtContent>'
-        '</w:sdt>'
-    )
-    t.rows[0]._tr.append(sdt0)
+    def sdt_tc(alias, text):
+        return (
+            f'<w:sdt><w:sdtPr><w:alias w:val="{alias}"/></w:sdtPr><w:sdtContent>'
+            f'{plain_tc(5885, text)}</w:sdtContent></w:sdt>'
+        )
 
-    # Row 1: Col 0 is standard w:tc, Col 1 is w:sdt wrapping w:tc
-    t.cell(1, 0).paragraphs[0].text = "General Licence"
-    sdt1 = parse_xml(
-        f'<w:sdt {nsdecls("w")}>'
-        '<w:sdtPr><w:alias w:val="General Licence"/></w:sdtPr>'
-        '<w:sdtContent>'
-        '<w:tc>'
-        '<w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr>'
-        '<w:p><w:r><w:t>Choose an item.</w:t></w:r></w:p>'
-        '</w:tc>'
-        '</w:sdtContent>'
-        '</w:sdt>'
+    rows_xml = "".join(
+        f"<w:tr>{plain_tc(2990, left)}{right}</w:tr>"
+        for left, right in [
+            ("Date of activity", sdt_tc("Date of activity", "Click or tap to enter a date.")),
+            ("General Licence", sdt_tc("General Licence", "Choose an item.")),
+            ("Description of activity", plain_tc(5885, "Provision of trade financing and maritime insurance")),
+        ]
     )
-    t.rows[1]._tr.append(sdt1)
-
-    # Row 2: Standard 2-column row to verify following row alignment
-    t.cell(2, 0).paragraphs[0].text = "Description of activity"
-    c2 = parse_xml(
-        f'<w:tc {nsdecls("w")}>'
-        '<w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr>'
-        '<w:p><w:r><w:t>Provision of trade financing and maritime insurance</w:t></w:r></w:p>'
-        '</w:tc>'
+    tbl = parse_xml(
+        f'<w:tbl {nsdecls("w")}>'
+        '<w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="8875" w:type="dxa"/>'
+        '<w:tblLayout w:type="fixed"/></w:tblPr>'
+        '<w:tblGrid><w:gridCol w:w="2990"/><w:gridCol w:w="5885"/></w:tblGrid>'
+        f'{rows_xml}</w:tbl>'
     )
-    t.rows[2]._tr.append(c2)
+    x.element.body.insert(len(x.element.body) - 1, tbl)  # before sectPr
 
     save(
         x,
@@ -501,6 +490,43 @@ def letters(img):
     t.cell(1, 0).text = "Row 2 Col 1"
     t.cell(1, 1).text = "Row 2 Col 2"
     save(x, "table-row-split", "A table row near the bottom of a page moves whole to the next page when its text lines do not fit")
+
+    x = doc()
+    # Reduced from real-dcms-business-appointment-rules-between-october
+    # (#1616): Writer moves the columns of a .docx table by up to a twip or
+    # so on import, and a line that only just fits its cell then breaks at
+    # another word. The first table's second column (4816 twips in the file)
+    # is 4817 there: its lines are 4600 to 4601 twips wide, in 4817 less 216
+    # of cell margins, and stay on one line. The second table's equal columns
+    # stay 3009 each: its lines, 2792 to 2793 twips, need all of that.
+    def edge_table(widths, rows):
+        t = x.add_table(rows=len(rows), cols=len(widths))
+        t.style = "Table Grid"
+        for column, width in zip(t.columns, widths):
+            column.width = Twips(width)
+        for row, texts in zip(t.rows, rows):
+            for cell, width, text in zip(row.cells, widths, texts):
+                cell.width = Twips(width)
+                cell.text = text
+
+    x.add_paragraph("Two columns, 4220 and 4816 twips:")
+    edge_table(
+        [4220, 4816],
+        [
+            ("First", "this must in sum or moss with noon time line us"),
+            ("Second", "this and room soon moss limits months by noon"),
+            ("Third", "months must limits month us this moss old with"),
+        ],
+    )
+    x.add_paragraph("Three equal columns of 3009 twips:")
+    edge_table(
+        [3009, 3009, 3009],
+        [
+            ("any on report done nine been", "First", "Second"),
+            ("us been zone nine post house", "Third", "Fourth"),
+        ],
+    )
+    save(x, "table-column-edges", "Two tables whose tight lines each stay on one line, as Writer's column widths allow")
 
     x = doc()
     x.add_paragraph("Image below:")
@@ -970,3 +996,178 @@ def letters_odt_list_hanging():
         package.writestr("styles.xml", styles)
     core.add("letters", "odt-list-hanging", path,
         "Two numbered items whose numbers sit at the left margin, their text and wrapped lines 0.5in in")
+
+
+def letters_odt_footer_box_height():
+    """One page, three footer labels in text frames that keep their height (#1616).
+
+    Reduced from the explanatory notes' "OFFICIAL" footers. Each frame's
+    style has a parent, so Writer keeps its svg:height: text too tall for it
+    starts at its top, inside the top padding, and text that fits stands on
+    the bottom padding. Writer clips the text at that padding, so the labels
+    are capitals that overflow by less than their descent, and are whole.
+    """
+    from zipfile import ZIP_STORED, ZipFile
+
+    directory = os.path.join(core.OUT, "letters")
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, "odt-footer-box-height.odt")
+    namespaces = (
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+        'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+        'office:version="1.3"'
+    )
+    # All three frames hang from the one footer paragraph: height and top
+    # padding in points, where it goes across the page, and its text.
+    frames = [
+        (83, 0, "left", "OFFICIAL RECORD"),
+        (103, 20, "center", "MINISTRY PAPERS"),
+        (103, 20, "right", "COUNCIL"),
+    ]
+    graphics = "".join(f'''
+    <style:style style:name="Box{n}" style:family="graphic" style:parent-style-name="Graphics">
+      <style:graphic-properties fo:border="none" fo:padding-top="{pad_top}pt" fo:padding-bottom="24pt"
+        fo:padding-left="0pt" fo:padding-right="0pt" draw:textarea-vertical-align="bottom"
+        style:wrap="run-through" style:run-through="foreground"
+        style:horizontal-rel="page" style:horizontal-pos="{across}"
+        style:vertical-rel="page" style:vertical-pos="bottom"/>
+    </style:style>''' for n, (_, pad_top, across, _) in enumerate(frames))
+    labels = "".join(f'''<draw:frame draw:style-name="Box{n}"
+        text:anchor-type="paragraph" svg:width="2.5in" svg:height="{height}pt"><draw:text-box><text:p
+        text:style-name="Label">{label}</text:p></draw:text-box></draw:frame>''' for n, (height, _, _, label) in enumerate(frames))
+    content = f'''<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {namespaces}>
+  <office:body><office:text><text:p text:style-name="Body">Three frames at the foot.</text:p></office:text></office:body>
+</office:document-content>'''
+    styles = f'''<?xml version="1.0" encoding="UTF-8"?>
+<office:document-styles {namespaces}>
+  <office:font-face-decls>
+    <style:font-face style:name="Liberation Serif" svg:font-family="Liberation Serif"/>
+  </office:font-face-decls>
+  <office:styles>
+    <style:style style:name="Body" style:family="paragraph">
+      <style:paragraph-properties fo:margin-top="0pt" fo:margin-bottom="0pt"/>
+      <style:text-properties style:font-name="Liberation Serif" fo:font-size="12pt"/>
+    </style:style>
+    <style:style style:name="Label" style:family="paragraph" style:parent-style-name="Body">
+      <style:text-properties style:font-name="Liberation Serif" fo:font-size="28pt"/>
+    </style:style>
+    <style:style style:name="Graphics" style:family="graphic"/>
+  </office:styles>
+  <office:automatic-styles>
+    <style:page-layout style:name="Page">
+      <style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" fo:margin="1in"/>
+    </style:page-layout>{graphics}
+  </office:automatic-styles>
+  <office:master-styles>
+    <style:master-page style:name="Standard" style:page-layout-name="Page">
+      <style:footer><text:p text:style-name="Body">{labels}</text:p></style:footer>
+    </style:master-page>
+  </office:master-styles>
+</office:document-styles>'''
+    manifest = '''<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+                   manifest:version="1.3">
+  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>
+  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+  <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>'''
+    with ZipFile(path, "w") as package:
+        package.writestr("mimetype", "application/vnd.oasis.opendocument.text", compress_type=ZIP_STORED)
+        package.writestr("META-INF/manifest.xml", manifest)
+        package.writestr("content.xml", content)
+        package.writestr("styles.xml", styles)
+    core.add("letters", "odt-footer-box-height", path,
+        "One page with three labels in capitals near the foot: two lines at the left, two in the middle, one at the right")
+
+
+def letters_odt_footer_master_switch():
+    """Two pages whose master pages each frame their own footer label (#3363).
+
+    The first master's 28pt label is centred at the foot, the second's set
+    right: a later section's footer keeps its own frame, alignment and font.
+    Each frame's style has a parent: without one, Writer draws the box as a
+    drawing shape, filled, its text not in the label's style.
+    """
+    from zipfile import ZIP_STORED, ZipFile
+
+    directory = os.path.join(core.OUT, "letters")
+    os.makedirs(directory, exist_ok=True)
+    path = os.path.join(directory, "odt-footer-master-switch.odt")
+    namespaces = (
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+        'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+        'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+        'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+        'office:version="1.3"'
+    )
+    masters = [("One", "center", "OFFICIAL"), ("Two", "right", "RESTRICTED")]
+    graphics = "".join(f'''
+    <style:style style:name="Box{name}" style:family="graphic" style:parent-style-name="Graphics">
+      <style:graphic-properties fo:border="none" fo:padding="0pt" fo:padding-bottom="24pt"
+        draw:textarea-vertical-align="bottom" style:wrap="run-through" style:run-through="foreground"
+        style:horizontal-rel="page" style:horizontal-pos="{across}"
+        style:vertical-rel="page" style:vertical-pos="bottom"/>
+    </style:style>''' for name, across, _ in masters)
+    pages = "".join(f'''
+    <style:master-page style:name="{name}" style:page-layout-name="Page">
+      <style:footer><text:p text:style-name="Body"><draw:frame draw:style-name="Box{name}"
+        text:anchor-type="paragraph" svg:width="2.5in" svg:height="60pt"><draw:text-box><text:p
+        text:style-name="Label">{label}</text:p></draw:text-box></draw:frame></text:p></style:footer>
+    </style:master-page>''' for name, _, label in masters)
+    content = f'''<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {namespaces}>
+  <office:automatic-styles>
+    <style:style style:name="First" style:family="paragraph" style:parent-style-name="Body"
+                 style:master-page-name="One"/>
+    <style:style style:name="Switch" style:family="paragraph" style:parent-style-name="Body"
+                 style:master-page-name="Two"/>
+  </office:automatic-styles>
+  <office:body><office:text>
+    <text:p text:style-name="First">First page style: its label is centred.</text:p>
+    <text:p text:style-name="Switch">Second page style: its label is at the right.</text:p>
+  </office:text></office:body>
+</office:document-content>'''
+    styles = f'''<?xml version="1.0" encoding="UTF-8"?>
+<office:document-styles {namespaces}>
+  <office:font-face-decls>
+    <style:font-face style:name="Liberation Serif" svg:font-family="Liberation Serif"/>
+  </office:font-face-decls>
+  <office:styles>
+    <style:style style:name="Body" style:family="paragraph">
+      <style:paragraph-properties fo:margin-top="0pt" fo:margin-bottom="0pt"/>
+      <style:text-properties style:font-name="Liberation Serif" fo:font-size="12pt"/>
+    </style:style>
+    <style:style style:name="Label" style:family="paragraph" style:parent-style-name="Body">
+      <style:text-properties style:font-name="Liberation Serif" fo:font-size="28pt"/>
+    </style:style>
+    <style:style style:name="Graphics" style:family="graphic"/>
+  </office:styles>
+  <office:automatic-styles>
+    <style:page-layout style:name="Page">
+      <style:page-layout-properties fo:page-width="8.5in" fo:page-height="11in" fo:margin="1in"/>
+    </style:page-layout>{graphics}
+  </office:automatic-styles>
+  <office:master-styles>{pages}
+  </office:master-styles>
+</office:document-styles>'''
+    manifest = '''<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+                   manifest:version="1.3">
+  <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>
+  <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+  <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
+</manifest:manifest>'''
+    with ZipFile(path, "w") as package:
+        package.writestr("mimetype", "application/vnd.oasis.opendocument.text", compress_type=ZIP_STORED)
+        package.writestr("META-INF/manifest.xml", manifest)
+        package.writestr("content.xml", content)
+        package.writestr("styles.xml", styles)
+    core.add("letters", "odt-footer-master-switch", path,
+        "Two pages, each with a large label near the foot: centred on the first, at the right on the second")

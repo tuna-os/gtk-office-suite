@@ -11,10 +11,16 @@ on:
     paths:
       - 'mandelbrot/**'
       - '.github/workflows/mandelbrot.yml'
-  # No paths filter: `Mandelbrot gate` is a required check, so it has to
-  # report on every pull request. The `changes` job skips the real work when
-  # nothing under mandelbrot/ changed.
+  # Pull requests: the unprivileged jobs (MatrixRTC and bridges clippy and
+  # tests, the code checks, the coverage floor) run on the tuna-os cluster,
+  # .tekton/mandelbrot.yaml, reported on every pull request as the check
+  # "Pipelines as Code CI / gtk-office-suite-mandelbrot". What stays here
+  # needs a privileged container (the Flatpak sandbox), Docker (bridges e2e)
+  # or is advisory, so it runs only on the pull requests it can judge.
   pull_request:
+    paths:
+      - 'mandelbrot/**'
+      - '.github/workflows/mandelbrot.yml'
   # A new advisory against Mandelbrot's lock lands with no change in this
   # repository, so the advisory gate also runs on a schedule. The build jobs
   # do not: nothing they read changes overnight.
@@ -35,6 +41,7 @@ jobs:
   changes:
     name: Mandelbrot changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       mandelbrot: ${{ steps.diff.outputs.mandelbrot }}
     steps:
@@ -60,9 +67,12 @@ jobs:
 
   matrixrtc:
     needs: changes
-    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
+    # On a pull request: .tekton/mandelbrot.yaml.
+    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: Mandelbrot MatrixRTC engine (clippy, tests)
     runs-on: ubuntu-24.04
+    # only 3 runs in 30 days (p95 3.6 min): provisional (#3199).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -83,11 +93,12 @@ jobs:
   # mandelbrot/rustfmt.toml needs, typos, unused and allowed dependencies,
   # POTFILES, blueprints, resources, Cargo.toml order and Markdown.
   # RUSTFMT_TOOLCHAIN pins rustfmt itself; the toolchain installed below only
-  # builds the checks binary. Bump both together (see mandelbrot/AGENTS.md).
-  # Not in the gate's `needs` until it has passed on main.
+  # builds the checks binary. Bump both together (see mandelbrot/AGENTS.md),
+  # here and in .tekton/mandelbrot.yaml, which runs this job on pull requests.
   checks:
     needs: changes
-    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
+    # On a pull request: .tekton/mandelbrot.yaml.
+    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: Mandelbrot code checks (fmt, typos, i18n)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -123,13 +134,13 @@ jobs:
   # The app crate (mandelbrot/src): clippy and its unit tests. It needs the
   # GTK, libadwaita and GStreamer of the GNOME 51 SDK, so both run in the
   # Flatpak build sandbox, with `calls-media` as the shipped Flatpak builds
-  # it. Not in the gate's `needs` until it has passed on main.
+  # it.
   app:
     needs: changes
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
     name: Mandelbrot app (clippy, tests)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 105
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:78d969b18225ae107ca29497bf09c4a3f791e5f1838a9a912a529d0024fb6210
       options: --privileged
@@ -155,9 +166,13 @@ jobs:
         run: |
           flatpak-builder --keep-build-dirs --disable-rofiles-fuse \
             --stop-at=fractal flatpak_app org.tunaos.mandelbrot.json
+      # The module builds the repository from its `mandelbrot` subdirectory
+      # (so `../suite-common` is there, #2848). The build directory is the
+      # module's top, the repository root, so each shell enters
+      # `mandelbrot` from there.
       - name: clippy
         run: |
-          echo "cargo clippy --workspace --all-targets --features calls-media -- -D warnings" |
+          echo 'cd "$FLATPAK_BUILDER_BUILDDIR/mandelbrot" && pwd && cargo clippy --workspace --all-targets --features calls-media -- -D warnings' |
             flatpak-builder --disable-rofiles-fuse --build-shell=fractal \
               flatpak_app org.tunaos.mandelbrot.json
       # login::local_server::tests loads the compiled resource bundles from
@@ -169,7 +184,9 @@ jobs:
           flatpak-builder --disable-rofiles-fuse --build-shell=fractal \
             flatpak_app org.tunaos.mandelbrot.json <<'EOF'
           set -e
-          ninja -C "$FLATPAK_BUILDER_BUILDDIR/_flatpak_build" data/resources/resources.gresource src/ui-resources.gresource
+          cd "$FLATPAK_BUILDER_BUILDDIR/mandelbrot"
+          pwd
+          ninja -C _flatpak_build data/resources/resources.gresource src/ui-resources.gresource
           gtk4-broadwayd :5 >/dev/null 2>&1 &
           export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
           cargo test --workspace --features calls-media
@@ -179,12 +196,14 @@ jobs:
   # tuna-os/mandelbrot kept (89%, measured at 89.90% on rustc 1.100.0; the
   # figure moves with the compiler, so re-measure before raising it). Covers
   # matrixrtc/src only, and not livekit_connection.rs (no `livekit` feature).
-  # Not in the gate's `needs` until it has passed on main.
   matrixrtc-coverage:
     needs: changes
-    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
+    # On a pull request: .tekton/mandelbrot.yaml.
+    if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule' && github.event_name != 'pull_request'
     name: Mandelbrot MatrixRTC coverage floor
     runs-on: ubuntu-24.04
+    # only 3 runs in 30 days (p95 2.2 min): provisional (#3199).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -253,6 +272,7 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true'
     name: Mandelbrot RustSec advisory gate
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -269,6 +289,9 @@ jobs:
     if: needs.changes.outputs.mandelbrot == 'true' && github.event_name != 'schedule'
     name: Mandelbrot Flatpak build
     runs-on: ubuntu-24.04
+    # 1.5x p95 55.6 min over 29 runs (30 days) (#3199), and the
+    # suite-convert module on top (#3288).
+    timeout-minutes: 105
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:78d969b18225ae107ca29497bf09c4a3f791e5f1838a9a912a529d0024fb6210
       options: --privileged
@@ -315,7 +338,6 @@ jobs:
   # compositor (mutter) the image does not ship. ubuntu-26.04 because
   # Ubuntu 24.04's xdg-dbus-proxy 0.1.5 predates pipelined SASL handshakes
   # (0.1.6), so every zbus connection the app opens dies there.
-  # Not in the gate's `needs` until it has passed on main.
   smoke:
     needs: flatpak
     name: Mandelbrot Flatpak launch smoke test
@@ -355,12 +377,13 @@ jobs:
   gate:
     name: Mandelbrot gate
     if: always()
-    needs: [changes, matrixrtc, flatpak]
+    needs: [changes, matrixrtc, checks, app, matrixrtc-coverage, flatpak, smoke]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: All Mandelbrot jobs passed or were skipped
         env:
-          RESULTS: ${{ needs.changes.result }} ${{ needs.matrixrtc.result }} ${{ needs.flatpak.result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.matrixrtc.result }} ${{ needs.checks.result }} ${{ needs.app.result }} ${{ needs.matrixrtc-coverage.result }} ${{ needs.flatpak.result }} ${{ needs.smoke.result }}
         run: |
           set -euo pipefail
           for result in $RESULTS; do

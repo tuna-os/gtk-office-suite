@@ -1,36 +1,30 @@
 name: Lifafa Flatpak
 
 # Lifafa's Flatpak, built from this repository (docs/CUTOVER-LIFAFA-MANDELBROT.md,
-# step 2). The build half of tuna-os/lifafa's fork-release.yml, which this
-# replaces once it also publishes: rebrand Hylki into Lifafa
-# (lifafa/fork/rebrand.sh), vendor the crates, build both architectures with
-# flatpak-builder, check the result, and keep the bundles as artifacts.
+# step 2). The build half of tuna-os/lifafa's fork-release.yml: rebrand Hylki
+# into Lifafa (lifafa/fork/rebrand.sh), vendor the crates, build both
+# architectures with flatpak-builder, check the result, and keep the bundles,
+# the OCI images and the /app tarballs as artifacts.
 #
 # The one step the standalone repository did not need:
 # lifafa/fork/with-suite-common.py, which brings ../suite-common and
 # ../suite-common-core into the tree, because flatpak-builder copies only
 # lifafa/ into the sandbox and Lifafa links the suite's shared crates.
 #
-# A `lifafa-v<version>` tag, or a manual run with `publish` on, also
-# publishes: an OCI image per architecture on ghcr.io/tuna-os/lifafa. It is
-# not indexed in the tuna-os Flatpak remote (tunaos.org/flatpak), which is
-# retired; Lifafa is not on FlatPark yet. It needs no
-# signing key. Pushing to ghcr.io/tuna-os/lifafa from here needs the package
-# to grant this repository write access (the cutover's step 3), as Mandelbrot
-# does. The `pages` job below also publishes the signed Pages OSTree
-# repository that existing installs follow (LIFAFA_GPG_PRIVATE_KEY and
-# LIFAFA_PAGES_DEPLOY_KEY, secrets of the lifafa-release environment); a
-# manual run only assembles it, signed with a key made for that run.
+# It publishes nothing and holds no write scope: a tag push or a manual run
+# uses the selected ref's copy of this file, and either can name any commit.
+# After a run on a `lifafa-v<version>` tag, lifafa-release.yml, a workflow_run
+# publisher that always runs main's copy, pushes that run's images to
+# ghcr.io/tuna-os/lifafa and writes the tag's GitHub Release, once it has
+# checked that the tag's commit is on main (#1690).
+# There is no signed Pages OSTree repository any more (decided 2026-12-17):
+# installs from tuna-os.github.io/lifafa stay on the last release published
+# there.
 
 on:
   push:
     tags: ['lifafa-v*']
   workflow_dispatch:
-    inputs:
-      publish:
-        description: Push to GHCR (leave off for a build-only run)
-        type: boolean
-        default: false
   schedule:
     # Weekly, so a change outside lifafa/ that breaks its Flatpak build (in
     # suite-common, say) is found before a release needs it.
@@ -41,12 +35,16 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # A tag's run publishes: never cut it off half way.
+  # A tag's run is released: never cut it off half way.
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   RUST_EXTENSION: org.freedesktop.Sdk.Extension.rust-stable//25.08
   GO_EXTENSION: org.freedesktop.Sdk.Extension.golang//25.08
+  # libclang, for Sequoia's OpenSSL bindings: upstream Hylki's manifest requires
+  # it after the commit in lifafa/fork/UPSTREAM_BASE (#3062). Installed ahead of
+  # that sync, and unused until then.
+  LLVM_EXTENSION: org.freedesktop.Sdk.Extension.llvm20//25.08
   # flatpak-builder-tools' cargo generator, pinned to a reviewed commit.
   CARGO_GENERATOR: https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/9d86d336a39b9af38b86f114b6ce5820fe260f91/cargo/flatpak-cargo-generator.py
 
@@ -85,11 +83,11 @@ jobs:
           set -euo pipefail
           fork/rebrand.sh --identity | grep -E '^(APP_ID|APP_NAME)=' >> "$GITHUB_ENV"
 
-      - name: Install the Rust and Go SDK extensions
+      - name: Install the Rust, Go and LLVM SDK extensions
         run: |
           set -euo pipefail
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          for ref in "$RUST_EXTENSION" "$GO_EXTENSION"; do
+          for ref in "$RUST_EXTENSION" "$GO_EXTENSION" "$LLVM_EXTENSION"; do
             for attempt in 1 2 3; do
               flatpak install --user -y --noninteractive --no-static-deltas flathub "$ref" && break
               [ "$attempt" = 3 ] && exit 1
@@ -168,8 +166,8 @@ jobs:
           if-no-files-found: error
 
       # The built /app tree, `lifafa-<arch>.tar.gz`, as Mandelbrot's release
-      # carries (publish-mandelbrot.yml, app-tarball): FlatPark packages Lifafa
-      # from it (extra-data). The `pages` job attaches it to a lifafa-v* release.
+      # carries (publish-mandelbrot.yml): FlatPark packages Lifafa
+      # from it (extra-data). lifafa-release.yml attaches it to a lifafa-v* release.
       - name: Archive the /app tree
         env:
           ARCH: ${{ matrix.arch }}
@@ -192,264 +190,3 @@ jobs:
           path: lifafa/oci-${{ matrix.arch }}/
           retention-days: 7
           if-no-files-found: error
-
-  # As publish-flatpak.yml's publish job: each architecture pushes its own
-  # tags and updates its own entry in the central index. `latest` without an
-  # architecture follows x86_64.
-  publish:
-    name: Publish Lifafa (${{ matrix.arch }})
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/lifafa-v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write  # GHCR push (skopeo login + copy)
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [x86_64, aarch64]
-    env:
-      IMAGE: ghcr.io/tuna-os/lifafa
-      ARCH: ${{ matrix.arch }}
-    steps:
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: lifafa-oci-${{ matrix.arch }}
-          path: oci-${{ matrix.arch }}
-
-      - name: Log in to GHCR
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
-          # Some runners' default container auth path is not writable.
-          REGISTRY_AUTH_FILE: ${{ runner.temp }}/auth.json
-        run: echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$ACTOR" --password-stdin
-
-      - name: Push OCI to the registry
-        env:
-          REF: ${{ github.ref }}
-          REF_NAME: ${{ github.ref_name }}
-          REGISTRY_AUTH_FILE: ${{ runner.temp }}/auth.json
-        run: |
-          set -euo pipefail
-          dir="oci-$ARCH"
-          [ -s "$dir/index.json" ] || { echo "::error::missing $dir"; exit 1; }
-          skopeo copy "oci:$dir" "docker://$IMAGE:latest-$ARCH"
-          if [[ "$REF" == refs/tags/* ]]; then
-            skopeo copy "oci:$dir" "docker://$IMAGE:$REF_NAME-$ARCH"
-          fi
-          if [ "$ARCH" = x86_64 ]; then
-            skopeo copy "oci:$dir" "docker://$IMAGE:latest"
-          fi
-
-      # No central-index update: the tuna-os Flatpak remote
-      # (tunaos.org/flatpak) is retired. Existing installs follow the Pages
-      # OSTree repository below.
-
-  # Lifafa's signed OSTree repository on GitHub Pages, the channel every
-  # existing install follows, ported from tuna-os/lifafa's fork-release.yml
-  # (its "Sign into the Flatpak repository", "Publish the Flatpak repository"
-  # and "Attach the bundles" steps). The cutover's step 0 keeps it published
-  # beside the OCI remote until two releases have gone out on both.
-  #
-  # The site stays on tuna-os/lifafa's gh-pages, because installs and the
-  # .flatpakref name https://tuna-os.github.io/lifafa. This job pushes there
-  # with LIFAFA_PAGES_DEPLOY_KEY, a deploy key with write access to
-  # tuna-os/lifafa only, and signs with LIFAFA_GPG_PRIVATE_KEY, the secret
-  # half of lifafa/fork/flatpak-repo.asc (flatpak-repo.sh refuses any other).
-  #
-  # A manual run signs the repository and keeps it as an artifact, pushing
-  # nothing, whatever `publish` says: that is the dry run. Only a lifafa-v*
-  # tag pushes gh-pages and writes the GitHub Release with the signed bundles.
-  #
-  # Only a tag's run sees the two secrets. They are secrets of the
-  # lifafa-release environment, which asks for a maintainer's approval and
-  # accepts main and lifafa-v* tags only; a branch that names that environment
-  # in its own copy of this file is refused by it. A manual run is in
-  # lifafa-dry-run, an environment with no secrets and no rules, and signs
-  # with a key it makes and throws away, so the same steps are exercised
-  # and what it keeps as an artifact is signed by nothing an install trusts.
-  pages:
-    name: Lifafa Pages repository
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/lifafa-v') || github.event_name == 'workflow_dispatch'
-    environment: ${{ startsWith(github.ref, 'refs/tags/lifafa-v') && 'lifafa-release' || 'lifafa-dry-run' }}
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50@sha256:1de59efef01a946d9f28f1ec3458bf6f61dcee3507d7fecdd473f8134da4ec77
-      options: --privileged
-    timeout-minutes: 60
-    permissions:
-      contents: write  # gh release create/upload on a tag
-    defaults:
-      run:
-        shell: bash
-        working-directory: lifafa
-    env:
-      PAGES_REPO: tuna-os/lifafa
-      BASE_URL: https://tuna-os.github.io/lifafa
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Trust the checkout
-        run: git config --global --add safe.directory '*'
-
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          pattern: lifafa-flatpak-*
-          merge-multiple: true
-          path: lifafa/bundles
-
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          pattern: lifafa-app-tarball-*
-          merge-multiple: true
-          path: lifafa/app-tarballs
-
-      - name: Pick the version
-        id: version
-        env:
-          REF: ${{ github.ref }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          fork/rebrand.sh --identity | grep -E '^(APP_ID|APP_NAME)=' >> "$GITHUB_ENV"
-          cargo="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          if [[ "$REF" == refs/tags/lifafa-v* ]]; then
-            tag="$REF_NAME"
-            version="${REF_NAME#lifafa-v}"
-          else
-            tag=""
-            version="$cargo-tuna.g$(git rev-parse --short HEAD)"
-          fi
-          # A tag names the version the build carries, plus the fork's suffix.
-          case "$version" in
-            "$cargo"-tuna*) ;;
-            *) echo "::error::$version is not Lifafa $cargo with a -tuna suffix"; exit 1 ;;
-          esac
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "assembling the Pages repository for $version${tag:+, release $tag}"
-
-      - name: Sign into the Flatpak repository
-        env:
-          GPG_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/lifafa-v') && secrets.LIFAFA_GPG_PRIVATE_KEY || '' }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          export GPG_HOMEDIR="$RUNNER_TEMP/gnupg"
-          install -d -m 700 "$GPG_HOMEDIR"
-          if [ -n "$TAG" ]; then
-            if [ -z "$GPG_PRIVATE_KEY" ]; then
-              echo "::error::LIFAFA_GPG_PRIVATE_KEY is not set in the lifafa-release environment"
-              exit 1
-            fi
-            printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --quiet --homedir "$GPG_HOMEDIR" --import
-          else
-            # The dry run: a key for this run only, which flatpak-repo.sh is
-            # told to sign for in place of fork/flatpak-repo.asc.
-            gpg --batch --quiet --homedir "$GPG_HOMEDIR" --pinentry-mode loopback --passphrase '' \
-              --quick-generate-key "Lifafa dry run $GITHUB_RUN_ID (not a release key)" default default 1d
-            export REPO_KEY_ASC="$RUNNER_TEMP/dry-run.asc"
-            gpg --batch --homedir "$GPG_HOMEDIR" --armor --export > "$REPO_KEY_ASC"
-            test -s "$REPO_KEY_ASC"
-          fi
-          # The published site, or an empty one before the first release, and
-          # the release's bundles, under publish/ in the workspace.
-          publish="$GITHUB_WORKSPACE/publish"
-          site="$publish/site"
-          release="$publish/release"
-          mkdir -p "$publish"
-          url="https://github.com/$PAGES_REPO.git"
-          if git ls-remote --exit-code "$url" refs/heads/gh-pages >/dev/null; then
-            git clone --quiet --depth 1 --branch gh-pages "$url" "$site"
-            git -C "$site" rev-parse HEAD > "$publish/pages-head"
-          else
-            git init --quiet -b gh-pages "$site"
-            : > "$publish/pages-head"
-          fi
-          # Both architectures' builds, unsigned, from the build job's bundles.
-          build_repo="$RUNNER_TEMP/repo"
-          mkdir -p "$build_repo"
-          printf '[core]\nrepo_version=1\nmode=archive-z2\n' > "$build_repo/config"
-          mkdir -p "$build_repo"/{tmp,extensions,state,refs/heads,refs/mirrors,refs/remotes,objects}
-          for arch in x86_64 aarch64; do
-            bundle="bundles/$APP_ID-$arch.flatpak"
-            test -s "$bundle"
-            flatpak build-import-bundle --no-update-summary "$build_repo" "$bundle"
-          done
-          fork/flatpak-repo.sh "$site" "$build_repo" "$VERSION" "$release"
-          (cd "$release" && sha256sum ./*.flatpak | tee SHA256SUMS)
-          test "$(wc -l < "$release/SHA256SUMS")" -eq 2
-          gpgconf --homedir "$GPG_HOMEDIR" --kill gpg-agent || true
-          rm -rf "$GPG_HOMEDIR"
-
-      - name: Keep the unpublished repository
-        # A manual run stops here: the signed repository and bundles are kept
-        # for inspection, and nothing is pushed.
-        if: steps.version.outputs.tag == ''
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: lifafa-pages-repo
-          path: |
-            publish/site
-            publish/release
-            !publish/site/.git
-          include-hidden-files: true
-          retention-days: 7
-          if-no-files-found: error
-
-      - name: Publish the Flatpak repository
-        if: steps.version.outputs.tag != ''
-        working-directory: publish/site
-        env:
-          DEPLOY_KEY: ${{ secrets.LIFAFA_PAGES_DEPLOY_KEY }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          if [ -z "$DEPLOY_KEY" ]; then
-            echo "::error::LIFAFA_PAGES_DEPLOY_KEY is not set in the lifafa-release environment"
-            exit 1
-          fi
-          # What installs are told to trust is the committed key and no other.
-          cmp "$APP_ID.asc" "$GITHUB_WORKSPACE/lifafa/fork/flatpak-repo.asc"
-          command -v ssh >/dev/null || dnf install -y --quiet openssh-clients
-          ssh_dir="$RUNNER_TEMP/ssh"
-          install -d -m 700 "$ssh_dir"
-          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
-          chmod 600 "$ssh_dir/key"
-          # GitHub's published host key, so the push cannot be redirected.
-          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$ssh_dir/known_hosts"
-          export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts -o StrictHostKeyChecking=yes"
-          # One commit with no history: the branch holds the current
-          # repository only, so objects pruned from it leave git as well.
-          # The lease refuses to overwrite a publish that raced this one.
-          git checkout --quiet --orphan published
-          git add -A
-          git -c user.name='github-actions[bot]' \
-            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit --quiet -m "$APP_NAME $VERSION"
-          git push --quiet \
-            --force-with-lease=refs/heads/gh-pages:"$(cat ../pages-head)" \
-            "git@github.com:$PAGES_REPO.git" published:refs/heads/gh-pages
-          rm -rf "$ssh_dir"
-
-      - name: Attach the bundles
-        if: steps.version.outputs.tag != ''
-        working-directory: publish/release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --title "$APP_NAME $VERSION" \
-              --notes "$APP_NAME $VERSION, the TunaOS office suite's email client: Hylki by hyprlab (https://github.com/hyprlab/hylki) with native Tuta and Proton Mail accounts, for x86_64 and aarch64, now built from this repository (lifafa/). Install with \`flatpak install --user $BASE_URL/$APP_ID.flatpakref\` and \`flatpak update\` keeps it current. The bundles below install the same build and update from the signed Pages repository."
-          fi
-          gh release upload "$TAG" ./*.flatpak SHA256SUMS --clobber
-          gh release upload "$TAG" "$GITHUB_WORKSPACE"/lifafa/app-tarballs/lifafa-*.tar.gz --clobber

@@ -26,6 +26,7 @@ pub mod window_actions;
 pub mod icons;
 pub mod about;
 pub mod mail;
+pub mod chat_share;
 pub mod shell_search;
 pub mod welcome;
 pub mod contacts;
@@ -36,7 +37,7 @@ pub mod recent_files;
 pub mod new_document;
 pub mod print_file;
 pub use recent_files::{clear_recent_files, get_recent_files, push_recent_file};
-pub use suite_common_core::{actions, palette, format, undo, events, string_pool, units, props, style, search, print, atomic_save, autosave, interop, carry, recent, templates, session, report};
+pub use suite_common_core::{actions, palette, perf_budget, format, undo, events, string_pool, units, props, style, search, print, atomic_save, autosave, interop, carry, recent, templates, session, report};
 
 pub use file_dialogs::FileDialogHelper;
 pub use toast_manager::ToastManager;
@@ -253,7 +254,11 @@ fn register_app_actions(app: &adw::Application, app_id: &str) {
 /// the old boolean `dark-mode` saved it as "not dark", which at the
 /// next start meant "follow the system", so on a dark system the
 /// window came back dark.
-fn install_style_action(app: &adw::Application, app_id: &str) {
+///
+/// Public so an app that does not build on [`SuiteApp`] (Mandelbrot,
+/// #2848) gets the same action and the same saved style: it needs only a
+/// `style` key in its own schema.
+pub fn install_style_action(app: &adw::Application, app_id: &str) {
     let act_dark = gio::SimpleAction::new("toggle-dark-mode", None);
     let id = app_id.to_string();
     act_dark.connect_activate(move |_, _| {
@@ -262,13 +267,18 @@ fn install_style_action(app: &adw::Application, app_id: &str) {
         sm.set_color_scheme(if dark { adw::ColorScheme::ForceDark } else { adw::ColorScheme::ForceLight });
         if let Some(settings) = app_settings(&id) {
             let _ = settings.set_string("style", if dark { "dark" } else { "light" });
-            let _ = settings.set_boolean("dark-mode", dark);
+            if settings.settings_schema().is_some_and(|schema| schema.has_key("dark-mode")) {
+                let _ = settings.set_boolean("dark-mode", dark);
+            }
         }
     });
     app.add_action(&act_dark);
     let id = app_id.to_string();
     app.connect_startup(move |_| {
-        if let Some(scheme) = app_settings(&id).and_then(|s| saved_scheme(&s.string("style"), s.boolean("dark-mode"))) {
+        if let Some(scheme) = app_settings(&id).and_then(|s| {
+            let dark_mode = s.settings_schema().is_some_and(|schema| schema.has_key("dark-mode")) && s.boolean("dark-mode");
+            saved_scheme(&s.string("style"), dark_mode)
+        }) {
             adw::StyleManager::default().set_color_scheme(scheme);
         }
     });
@@ -307,12 +317,12 @@ fn register_accels_and_labels(app: &adw::Application) {
     ]);
 }
 
-/// The app's settings, if its schema (with `style` and `dark-mode` keys)
-/// is installed; a build run without its schema keeps the default style
-/// rather than aborting.
+/// The app's settings, if its schema (with a `style` key) is installed; a
+/// build run without its schema keeps the default style rather than
+/// aborting. The older `dark-mode` key is read only where the schema has it.
 fn app_settings(app_id: &str) -> Option<gio::Settings> {
     let schema = gio::SettingsSchemaSource::default()?.lookup(app_id, true)?;
-    (schema.has_key("style") && schema.has_key("dark-mode")).then(|| gio::Settings::new(app_id))
+    schema.has_key("style").then(|| gio::Settings::new(app_id))
 }
 
 /// The colour scheme a saved style asks for at startup, or None to follow

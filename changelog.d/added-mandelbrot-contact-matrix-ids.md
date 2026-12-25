@@ -1,0 +1,1 @@
+Mandelbrot: New Direct Chat finds people by name in the desktop's address book when their contact has a Matrix ID. Contacts are matched on this machine and never uploaded. The Flatpak has no access to the address book by default; `flatpak override --user --talk-name='org.gnome.evolution.dataserver.*' org.tunaos.mandelbrot` turns this on (#3286).

@@ -53,7 +53,7 @@ fn a_masters_decorations_keep_their_preset_fill_gradient_and_outline() {
                 angle: 90.0,
             };
             assert_eq!(style.gradient.as_ref(), Some(&want));
-            assert_eq!(style.stroke, Some(Stroke { color: Color(0xB5, 0x5A, 0x3C), width: 2.0 }));
+            assert_eq!(style.stroke, Some(Stroke { color: Color(0xB5, 0x5A, 0x3C), width: 2.0, dash: Default::default() }));
         }
         other => panic!("expected the gradient ellipse, got {other:?}"),
     }
@@ -333,6 +333,28 @@ fn a_masters_text_box_keeps_its_paragraphs_alignment() {
             assert_eq!(text, "PROTECTED B\nsecond");
             let aligns: Vec<ParaAlign> = body.paras.iter().map(|p| p.align).collect();
             assert_eq!(aligns, [ParaAlign::Right, ParaAlign::Center]);
+        }
+        other => panic!("expected the label alone, got {other:?}"),
+    }
+}
+
+/// A master text box's run names its own typeface (`a:latin`): the
+/// classification label of the PSC deck (#1393) is Calibri on a master whose
+/// body font is another, and drawn in the body font it was 18% wider and
+/// wrapped onto two lines where Impress sets one.
+#[test]
+fn a_masters_text_run_keeps_its_own_typeface() {
+    let xml = r##"<p:sldMaster xmlns:p="x" xmlns:a="y"><p:cSld><p:spTree>
+        <p:sp><p:nvSpPr><p:cNvPr id="10" name="TextBox 9"/><p:cNvSpPr txBox="1"/><p:nvPr userDrawn="1"/></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1974850" cy="182880"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr>
+          <p:txBody><a:bodyPr/><a:lstStyle/>
+          <a:p><a:r><a:rPr lang="en-CA" sz="1200"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:latin typeface="Calibri" pitchFamily="34" charset="0"/></a:rPr><a:t>NON CLASSIFIÉ</a:t></a:r></a:p></p:txBody></p:sp>
+        </p:spTree></p:cSld></p:sldMaster>"##;
+    let (_, shapes) = parse_master_shapes(xml);
+    match &shapes[..] {
+        [SlideObject::TextBox { runs, .. }] => {
+            assert_eq!(runs[0].style.font_family.as_deref(), Some("Calibri"));
+            assert_eq!(runs[0].style.color.as_deref(), Some("000000"), "the colour still reads");
         }
         other => panic!("expected the label alone, got {other:?}"),
     }

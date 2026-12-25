@@ -6,6 +6,7 @@
 // flattened (see read()). Fidelity is measured by tests/docx.rs and the
 // LO-authored corpus in tests/lo_parity.rs.
 
+use crate::docx_numbering::LevelTabs;
 use crate::model::{Alignment, BorderStyle, Document, LineHeight, ListKind, ListLabel, NumberFormat, PageBorder, PageGeometry, Paragraph, ParaBorder, ParaBorders, ParaStyle, Run, RunStyle, TabAlign, TabLeader, TabStop};
 use rdocx_oxml::shared::ST_Jc;
 
@@ -1194,6 +1195,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
     // list item (`WordCounter`), for the pass after the tables go in.
     let mut word_numbers: Vec<Option<u32>> = Vec::new();
     let mut counter = WordCounter::default();
+    let level_tabs = LevelTabs::read(path);
     for (i, p) in body.iter().enumerate() {
         kept_before.push(paragraphs.len());
         // The paragraph the writer puts after a table that meets another
@@ -1252,7 +1254,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         let direct_contextual = raw.as_ref().and_then(|s| s.get(i)).is_some_and(|r| r.contextual);
         let is_contextual = direct_contextual || style_id.as_deref().is_some_and(|id| contextual_ids.contains(id));
         contextual.push((style_id, is_contextual));
-        list_indent_from_declared(&doc, p, &mut para.style);
+        list_indent_from_declared(&doc, &level_tabs, p, &mut para.style);
         word_numbers.push(counter.number(&doc, p, &mut para.style));
         paragraphs.push(para);
         carried_break = pending_break;
@@ -1367,7 +1369,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
                             // kept the raw left, and the layout added the
                             // list's indent on top: the outside-appointments
                             // decision's numbers stood 24 px right of Word's.
-                            list_indent_from_declared(&doc, &cp, &mut para.style);
+                            list_indent_from_declared(&doc, &level_tabs, &cp, &mut para.style);
                             drop_cell_page_breaks(&mut para, &cp);
                             let n = counter.number(&doc, &cp, &mut para.style);
                             keep(para, n);
@@ -1481,6 +1483,8 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         .collect();
     // A table sized as a share of the text's width (`w:tblW w:type="pct"`).
     let table_relative = tables.iter().enumerate().filter(|(_, t)| matches!(t.width_mode(), Some(rdocx::TableWidth::Percentage(_)))).map(|(ti, _)| ti as u32).collect();
+    // One with no width of its own (`auto`, or no `w:tblW`).
+    let table_auto_width = tables.iter().enumerate().filter(|(_, t)| matches!(t.width_mode(), None | Some(rdocx::TableWidth::Auto))).map(|(ti, _)| ti as u32).collect();
     let table_open_edges = tables.iter().enumerate().filter(|(ti, _)| !table_unruled.contains(&(*ti as u32))).filter_map(|(ti, t)| Some((ti as u32, cell_open_edges(t)?))).collect();
     // Where a table's text starts: Word 2013's rules (compatibility mode
     // 15) put its edge at `w:tblInd`, its text its left padding further
@@ -1504,7 +1508,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         header_pictures: Vec::new(),
         footer_pictures: Vec::new(),
         header_alignment: Alignment::Left,
-        footer_alignment: Alignment::Left, header_lines: Vec::new(), footer_lines: Vec::new(), first_header: None, first_footer: None, space_adds: false, justify_shrinks: modern,
+        footer_alignment: Alignment::Left, header_lines: Vec::new(), footer_lines: Vec::new(), first_header: None, first_footer: None, space_adds: false, justify_shrinks: modern, table_edges_rounded: true,
         page: read_page_geometry(&doc),
         base_font: read_base_font(&doc),
         heading_styles: read_heading_styles(&doc),
@@ -1522,6 +1526,7 @@ fn read_opened(path: &str, doc: rdocx::Document) -> Result<Document, String> {
         table_whole_rows,
         table_header_rows,
         table_relative,
+        table_auto_width,
         table_open_edges,
         table_valign,
         sections: Vec::new(),
@@ -1636,6 +1641,8 @@ fn read_sections(
             geometry,
             header,
             footer,
+            header_lines: Vec::new(),
+            footer_lines: Vec::new(),
         });
         start = end;
     }
@@ -2198,7 +2205,7 @@ pub fn write(doc: &Document, path: impl AsRef<std::path::Path>) -> Result<(), St
             // columns as it was read with; rdocx's own are equal.
             if let Some(widths) = doc.table_columns.get(&tc0.table).filter(|w| w.len() == cols) {
                 for (c, w) in widths.iter().enumerate() {
-                    tbl.set_column_width(c, rdocx::Length::pt(*w));
+                    tbl.set_column_width(c, twip_length(*w));
                 }
             }
             // A table sized as a share of the text's width is written so:
@@ -3392,7 +3399,7 @@ fn paragraph_numbering(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>) -> Op
 /// Paragraphs numbered through a built-in list style ("List Bullet") are
 /// left alone: those styles' 0.25in levels are what the layout already
 /// draws, and their level is the style's, not the numbering's.
-fn list_indent_from_declared(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>, style: &mut ParaStyle) {
+fn list_indent_from_declared(doc: &rdocx::Document, tabs: &LevelTabs, p: &rdocx::ParagraphRef<'_>, style: &mut ParaStyle) {
     if style.list == ListKind::None {
         return;
     }
@@ -3417,6 +3424,9 @@ fn list_indent_from_declared(doc: &rdocx::Document, p: &rdocx::ParagraphRef<'_>,
     };
     // Left of the list's own indent as far as the margin.
     style.left_indent_pt = (declared - text).max(-text);
+    // The level's own tab stop after the label, where it comes before the
+    // text's indent: an ordinary list's is at the indent and adds nothing.
+    style.list_tab_pt = tabs.stop_pt(num_id, level).filter(|t| t.is_finite() && *t > 0.0 && *t < declared - 0.05);
     // The marker hangs as far as the paragraph says, else its level.
     let hanging = if style.first_line_indent_pt < 0.0 {
         Some(-style.first_line_indent_pt)
@@ -4352,6 +4362,30 @@ mod tests {
         };
         assert_eq!(widths(&[567, 3000, 2500], "grid.docx"), Some(vec![28.35, 150.0, 125.0]));
         assert_eq!(widths(&[6000], "short.docx"), Some(vec![300.0]), "a grid of the wrong count gives way to the first row");
+    }
+
+    /// The reader asks for Writer's cutting of the column edges at layout
+    /// and keeps the file's own widths, and the writer saves them to the
+    /// twip, so saving does not narrow a column a little more each time
+    /// (#1616).
+    #[test]
+    fn a_tables_exact_widths_survive_a_save() {
+        let dir = tempfile::tempdir().unwrap();
+        // 3009 twips is 150.45 pt, which is a hair under in binary.
+        for grid in [&[4220, 4816][..], &[3009, 3009, 3009]] {
+            let cols: String = grid.iter().map(|w| format!("<w:gridCol w:w=\"{w}\"/>")).collect();
+            let cells = format!("<w:tc>{}</w:tc>", para("a")).repeat(grid.len());
+            let body = format!("<w:tbl><w:tblGrid>{cols}</w:tblGrid><w:tr>{cells}</w:tr></w:tbl>{}", para("after"));
+            let first = super::read(docx_with_body(dir.path(), &body, "edges.docx").to_str().unwrap()).unwrap();
+            let saved = dir.path().join("saved.docx");
+            super::write(&first, saved.to_str().unwrap()).unwrap();
+            let second = super::read(saved.to_str().unwrap()).unwrap();
+            for doc in [&first, &second] {
+                assert!(doc.table_edges_rounded);
+                let twips: Vec<f64> = doc.table_columns[&0].iter().map(|w| (w * 20.0 * 1000.0).round() / 1000.0).collect();
+                assert_eq!(twips, grid.iter().map(|w| f64::from(*w)).collect::<Vec<_>>());
+            }
+        }
     }
 
     /// A table nested in a cell keeps its text, in its outer cell, in

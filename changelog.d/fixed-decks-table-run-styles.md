@@ -1,0 +1,1 @@
+- Decks reads a table cell's superscript and subscript, underline, strikethrough, capitals and character spacing from a PowerPoint file, as it already did for text boxes. A raised "+" in a cell was drawn full size on the line.

@@ -41,13 +41,50 @@ Your homeserver (and, for federated rooms, the other homeservers in the room) ca
 * the type and size of encrypted events and uploads, though not their content;
 * read receipts and typing notifications, if you send them.
 
-**Account Settings → Safety → Privacy** has two switches:
+**Account Settings → Safety → Privacy** has three switches:
 
 * **Send Read Receipts** — when off, other members cannot track which messages you have seen.
 * **Send Typing Notifications** — when off, other members do not see when you are typing.
+* **Show Link Previews** — when off, Mandelbrot never asks for [link previews](#link-previews).
 
 The same page has **Media Previews** (whether media is previewed in all rooms, only private rooms,
-or none) and **Show Avatars for Invites**.
+or none) and **Show Avatars for Invites**. Media Previews also covers the preview that a sender can
+attach to a file. Mandelbrot never downloads or renders a file that you received to make a preview.
+
+When you send an office document, Mandelbrot can attach a preview image for the people in the room.
+It uses the image that the document contains. If there is none, Mandelbrot may render the first page
+of the document that you send, on your device, in a sandbox without network access (DOCX, XLSX,
+PPTX, ODT, ODS and ODP). Encrypted documents get no preview, and received documents are never
+rendered.
+
+The dialog shows the image before you send the document, and you can turn off **Include Preview** to
+leave it out. An image from the document can be older than it, and a rendered page can look
+different from it. In an encrypted room the image is encrypted like the document. A preview image
+that the document contains is still part of the file you send, also when the switch is off.
+
+## Link previews
+
+Mandelbrot never opens a link by itself to preview it. A preview comes from one of two places:
+
+* **The sender** (or their bridge) attached it to the message. It is shown in every room and needs
+  no preview request; its image is downloaded from your homeserver.
+* **Your homeserver** makes it, when Mandelbrot asks (`preview_url`). This only happens when a
+  message with an `http` or `https` link is displayed, in a room that is known not to be encrypted.
+
+Asking your homeserver has a cost:
+
+* It learns which link is in the conversation, and when you displayed the message. In an
+  unencrypted room it can already read the link. In an encrypted room it cannot, and asking would
+  leak a part of the message. So Mandelbrot **never** asks in an encrypted room, nor while it does
+  not know yet whether the room is encrypted. No setting changes this.
+* It opens the link, so the website sees a visit from your homeserver. It does not see your IP
+  address.
+
+Mandelbrot asks for at most three links per message, and never for links that contain a user name
+or a password. Previews are kept in memory until you quit. Turn off **Account Settings → Safety →
+Privacy → Show Link Previews** to never ask; previews attached by senders are still shown. The
+setting is on by default, and applies to this account on this device. When **Media Previews** hides
+media in a room, previews from your homeserver have no image.
 
 ## Local storage
 
@@ -86,6 +123,31 @@ session.
 * Your location is only sent when you choose to share it from the composer, and is read through
   the location portal.
 
+## Contacts
+
+**New Direct Chat** can offer the contacts of the desktop's address book that have a Matrix ID. The
+Flatpak has no access to the address book unless you give it:
+
+```sh
+flatpak override --user --talk-name='org.gnome.evolution.dataserver.*' org.tunaos.mandelbrot
+```
+
+Flatpak cannot limit this to reading contacts: it lets Mandelbrot read and change all your address
+books and calendars. To take the access back, run:
+
+```sh
+flatpak override --user --no-talk-name='org.gnome.evolution.dataserver.*' org.tunaos.mandelbrot
+```
+
+Restart Mandelbrot after either command. Outside the Flatpak, no permission is needed.
+
+* Contacts are read the first time you open New Direct Chat, kept in memory until Mandelbrot quits,
+  and matched on your computer. They are never uploaded.
+* Nothing is requested about a contact that is only suggested, so its row has no avatar. When you
+  pick a contact, their Matrix ID is used to start the chat.
+* The text you type in the search field is sent to your homeserver, which searches its user
+  directory. This does not depend on the contacts.
+
 ## Calls
 
 Call media is end-to-end encrypted with per-participant keys, sent as Olm-encrypted to-device
@@ -111,7 +173,8 @@ messages and rotated when someone leaves. Details and limits are in
 | `--socket=pulseaudio` | Playing audio and recording voice messages and call audio. This socket also gives microphone access without a portal prompt. |
 | `--device=dri` | GPU-accelerated rendering. |
 
-It does not get home-directory or device access beyond that. The camera, location, files, secrets,
+It does not get home-directory or device access beyond that, nor access to your
+[contacts](#contacts). The camera, location, files, secrets,
 notifications, and desktop settings go through XDG portals, which ask you or your desktop for
 permission. `flatpak info --show-permissions org.tunaos.mandelbrot` lists the permissions of your
 installed copy, and `flatpak override --user --show org.tunaos.mandelbrot` shows any local
@@ -119,8 +182,10 @@ overrides you added.
 
 ## Security updates
 
-* Fixes ship by publishing a new build to the TunaOS Flatpak remote (see
-  [RELEASING.md](../RELEASING.md)); `flatpak update` picks it up.
+* Fixes ship as a new `mandelbrot-v*`
+  [GitHub Release](https://github.com/tuna-os/gtk-office-suite/releases) (see
+  [RELEASING.md](../RELEASING.md)). `flatpak update` does not deliver it: install the release's
+  `.flatpak` file.
 * Dependency updates come from Renovate pull requests. `cargo-deny` checks every pull request
   against the RustSec advisory database.
 * Upstream Fractal security fixes are merged through the upstream sync process in
@@ -134,6 +199,24 @@ overrides you added.
 * The `join_call` development example in `matrixrtc/examples/` takes an access token on its command
   line ([#168](https://github.com/tuna-os/mandelbrot/issues/168)). It is a test tool, not part of
   the app; do not use it with a real account's token.
+
+## Notifications and background running
+
+**Account Settings → Notifications → Run in Background** (off by default) asks the XDG
+**Background** portal for permission to keep running with the window closed and to autostart with
+`--gapplication-service`, keeping the sync service and notifications active.
+
+End-to-end encryption limits for notifications:
+
+* A notification for an encrypted room is only readable when the room key is already in the local
+  store or arrives within `NotificationClient`'s decryption deadline. Otherwise the SDK reports the
+  event without a decrypted body, and Mandelbrot shows "New message" with the room name rather than
+  guessing content.
+* Room keys are fetched through encryption sync, which requires the device to be online and the
+  session verified or backed up. A session that has lost its keys cannot preview older encrypted
+  messages.
+* Push notification wake-ups (such as a future UnifiedPush gateway) must register with
+  `event_id_only` so any gateway sees only room IDs and event IDs, never message content.
 
 ## For contributors
 

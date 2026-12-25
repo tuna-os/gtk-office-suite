@@ -68,6 +68,8 @@ jobs:
   # oracle into a failure so this check can never silently skip.
   oracle:
     runs-on: ubuntu-24.04
+    # 1.5x p95 41.0 min over 30 runs (30 days) (#3199).
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -144,6 +146,8 @@ jobs:
     # filter above is for.
     if: github.event_name != 'pull_request' && !inputs.oracle-only
     runs-on: ubuntu-24.04
+    # no completed run in 30 days: provisional (#3199).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -227,8 +231,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: nightly
+      # Version pinned under #2297; Renovate or a person bumps it.
       - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz --locked
+        run: cargo install cargo-fuzz --version =0.13.2 --locked
 
       # A document package is a ZIP: a local header, a central directory and
       # a matching CRC have to be right before a reader looks at one byte of

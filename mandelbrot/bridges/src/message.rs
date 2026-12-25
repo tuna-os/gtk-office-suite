@@ -48,6 +48,9 @@ pub struct MessageExtras {
     /// Link previews the bridge bundled (`com.beeper.linkpreviews`, MSC4095).
     /// Only previews with something to show are kept.
     pub link_previews: Vec<LinkPreview>,
+    /// Whether the sender said which link previews the message has, even if
+    /// it is none. A client must not look for others then (MSC4095).
+    pub has_bundled_link_previews: bool,
     /// Media the bridge didn't download (`com.beeper.unresolved_media`).
     pub unresolved_media: Option<UnresolvedMedia>,
     /// The view limit of view-once media (`com.beeper.view_limited`).
@@ -77,6 +80,7 @@ impl MessageExtras {
                         .collect()
                 })
                 .unwrap_or_default(),
+            has_bundled_link_previews: content.get(LINK_PREVIEWS_KEY).is_some_and(Value::is_array),
             unresolved_media: content
                 .get(UNRESOLVED_MEDIA_KEY)
                 .filter(|v| v.is_object())
@@ -103,6 +107,7 @@ impl MessageExtras {
     pub fn kept_from_any_sender(self) -> Self {
         Self {
             link_previews: self.link_previews,
+            has_bundled_link_previews: self.has_bundled_link_previews,
             ..Self::default()
         }
     }
@@ -215,9 +220,22 @@ pub struct PerMessageProfile {
 }
 
 impl PerMessageProfile {
+    /// Read `com.beeper.per_message_profile` from a message `content` object.
+    pub fn from_content(content: &Value) -> Option<Self> {
+        field(content.as_object()?, PER_MESSAGE_PROFILE_KEY)
+    }
+
     /// The avatar, if there is one.
     pub fn avatar(&self) -> Option<BridgedImage> {
         BridgedImage::pick(self.avatar_url.as_ref(), self.avatar_file.as_ref())
+    }
+
+    /// The display name when the bridge also put `"Name: "` in front of the
+    /// text (`has_fallback`).
+    pub fn fallback_name(&self) -> Option<&str> {
+        self.has_fallback
+            .then_some(self.display_name.as_deref())
+            .flatten()
     }
 }
 
@@ -728,6 +746,25 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_list_of_link_previews_is_bundled() {
+        for (content, bundled) in [
+            (json!({ "body": "https://example.org" }), false),
+            (json!({ "com.beeper.linkpreviews": null }), false),
+            (json!({ "com.beeper.linkpreviews": [] }), true),
+            // A preview without content is not shown, but it is still what
+            // the sender chose.
+            (
+                json!({ "com.beeper.linkpreviews": [{ "matched_url": "https://example.org" }] }),
+                true,
+            ),
+        ] {
+            let extras = MessageExtras::from_content(&content).kept_from_any_sender();
+            assert_eq!(extras.has_bundled_link_previews, bundled, "{content}");
+            assert_eq!(extras.link_previews.len(), 0);
+        }
+    }
+
+    #[test]
     fn link_preview_url_must_be_web() {
         let preview: LinkPreview = serde_json::from_value(json!({
             "matched_url": "javascript:alert(1)",
@@ -852,5 +889,70 @@ mod tests {
             displayed_content(&original, Some(&json!({"body": "no new content"}))),
             &original
         );
+    }
+
+    /// The app's quote path: profile -> fallback name -> strip.
+    fn quote(content: &Value) -> (Option<String>, String, Option<String>) {
+        let profile = PerMessageProfile::from_content(content);
+        let body = content["body"].as_str().unwrap();
+        let html = content["formatted_body"].as_str();
+        let (body, html) = match profile.as_ref().and_then(PerMessageProfile::fallback_name) {
+            Some(name) => crate::room::strip_profile_fallback(name, body, html),
+            None => (body.to_owned(), html.map(str::to_owned)),
+        };
+        (profile.and_then(|p| p.display_name), body, html)
+    }
+
+    #[test]
+    fn reply_to_relayed_message_strips_quote_fallback() {
+        let relayed = json!({
+            "msgtype": "m.text",
+            "body": "Ann & Bo: hello there",
+            "format": "org.matrix.custom.html",
+            "formatted_body": "<strong data-mx-profile-fallback>Ann &amp; Bo: </strong>hello <em>there</em>",
+            "com.beeper.per_message_profile": {
+                "id": "ann",
+                "displayname": "Ann & Bo",
+                "has_fallback": true
+            }
+        });
+        let (name, body, html) = quote(&relayed);
+        assert_eq!(name.as_deref(), Some("Ann & Bo"));
+        assert_eq!(body, "hello there");
+        assert_eq!(html.as_deref(), Some("hello <em>there</em>"));
+
+        let plain = json!({"msgtype": "m.text", "body": "hi Ann"});
+        assert_eq!(quote(&plain), (None, "hi Ann".to_owned(), None));
+
+        // Without `has_fallback` the name stays, literal "Ann: " is kept.
+        let no_fallback = json!({
+            "body": "Ann: literal colon",
+            "com.beeper.per_message_profile": {
+                "id": "ann", "displayname": "Ann", "has_fallback": false
+            }
+        });
+        let (name, body, _) = quote(&no_fallback);
+        assert_eq!(name.as_deref(), Some("Ann"));
+        assert_eq!(body, "Ann: literal colon");
+
+        // A non-bridge member cannot forge the profile.
+        let spoofed = MessageExtras::from_content(&relayed).kept_from_any_sender();
+        assert!(spoofed.per_message_profile.is_none());
+    }
+
+    #[test]
+    fn empty_profile_name_is_absent() {
+        for name in ["", "   "] {
+            let content = json!({
+                "body": ": hi",
+                "com.beeper.per_message_profile": {
+                    "id": "x", "displayname": name, "has_fallback": true
+                }
+            });
+            let profile = PerMessageProfile::from_content(&content).unwrap();
+            assert_eq!(profile.display_name, None);
+            assert_eq!(profile.fallback_name(), None);
+            assert_eq!(quote(&content).1, ": hi");
+        }
     }
 }

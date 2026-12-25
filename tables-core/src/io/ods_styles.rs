@@ -94,14 +94,13 @@ fn edge(v: &str) -> (BorderStyle, Option<Rgb>) {
     (style, rgb)
 }
 
-/// Style name → (style, border) for every `table-cell` automatic style.
-/// `font-face-decls` resolves a `style:font-name` to its family.
 /// The document's default cell font, `(family, points)`: the text
 /// properties of styles.xml's `Default` table-cell style, else of the
-/// table-cell default style.
+/// table-cell default style. A file that names only a family or only a size
+/// keeps it and takes the other from Calc's own default (Liberation Sans,
+/// 10 pt); one that names neither has no default of its own: `None`.
 pub fn document_default_font(styles_xml: &str) -> Option<(String, f64)> {
     let faces = font_faces(styles_xml);
-    let text_of = |block: &str| first_tag(block.split("</style:").next().unwrap_or(""), "style:text-properties").map(str::to_string);
     let named = styles_xml.split("<style:style").skip(1).find(|b| {
         let head = format!(" {}", b.split('>').next().unwrap_or(""));
         attr(&head, "style:name") == Some("Default") && attr(&head, "style:family") == Some("table-cell")
@@ -110,12 +109,36 @@ pub fn document_default_font(styles_xml: &str) -> Option<(String, f64)> {
         let head = format!(" {}", b.split('>').next().unwrap_or(""));
         attr(&head, "style:family") == Some("table-cell")
     });
-    let family_of = |t: &str| attr(t, "style:font-name").map(|n| faces.get(n).cloned().unwrap_or_else(|| n.to_string()));
     let size_of = |t: &str| attr(t, "fo:font-size").and_then(points);
-    let texts: Vec<String> = [named, fallback].into_iter().flatten().filter_map(text_of).collect();
-    let family = texts.iter().find_map(|t| family_of(t))?;
-    let size = texts.iter().find_map(|t| size_of(t))?;
-    Some((family, size))
+    let bodies = [named.map(|b| style_body(b, "</style:style>")), fallback.map(|b| style_body(b, "</style:default-style>"))];
+    let texts: Vec<&str> = bodies.into_iter().flatten().filter_map(|b| first_tag(b, "style:text-properties")).collect();
+    let family = texts.iter().find_map(|t| font_family(t, &faces));
+    let size = texts.iter().find_map(|t| size_of(t));
+    if family.is_none() && size.is_none() {
+        return None;
+    }
+    Some((family.unwrap_or_else(|| "Liberation Sans".into()), size.unwrap_or(10.0)))
+}
+
+/// A style's own body, from the text after its tag's name: up to `close`
+/// (a pretty-printed file puts a newline, not a space, before the next
+/// style's attributes). A self-closing style (`<style:style .../>`) has
+/// none: reading on to `close` would take the next style's properties
+/// (bics-sectoral-consumption-estimates' plain ce1 became bold and
+/// right-aligned like the ce2 after it, #2724).
+fn style_body<'a>(block: &'a str, close: &str) -> &'a str {
+    match block.split_once('>') {
+        Some((head, rest)) if !head.trim_end().ends_with('/') => rest.split(close).next().unwrap_or(""),
+        _ => "",
+    }
+}
+
+/// The family a `style:text-properties` tag names: its `style:font-name`,
+/// resolved through `faces`, else its `fo:font-family`.
+fn font_family(text: &str, faces: &HashMap<String, String>) -> Option<String> {
+    attr(text, "style:font-name")
+        .map(|n| faces.get(n).cloned().unwrap_or_else(|| n.to_string()))
+        .or_else(|| attr(text, "fo:font-family").map(|f| f.replace("&apos;", "").replace('\'', "")))
 }
 
 /// Font face name → family, from `office:font-face-decls`.
@@ -145,17 +168,13 @@ pub fn parse_ods_cell_styles(content_xml: &str, data_styles: &HashMap<String, Nu
             continue;
         }
         let Some(name) = attr(&head, "style:name") else { continue };
-        // This style's own body only (a pretty-printed file puts a newline,
-        // not a space, before the next style's attributes).
-        let body = block.split("</style:style>").next().unwrap_or("");
+        let body = style_body(block, "</style:style>");
         let cell = first_tag(body, "style:table-cell-properties").unwrap_or("");
         let para = first_tag(body, "style:paragraph-properties").unwrap_or("");
         let text = first_tag(body, "style:text-properties").unwrap_or("");
 
         let mut style = CellStyle {
-            font_family: attr(text, "style:font-name")
-                .map(|n| faces.get(n).cloned().unwrap_or_else(|| n.to_string()))
-                .or_else(|| attr(text, "fo:font-family").map(|f| f.replace("&apos;", "").replace('\'', ""))),
+            font_family: font_family(text, &faces),
             font_size: attr(text, "fo:font-size").and_then(points),
             bold: matches!(attr(text, "fo:font-weight"), Some("bold" | "600" | "700" | "800" | "900")),
             italic: matches!(attr(text, "fo:font-style"), Some("italic" | "oblique")),
@@ -243,6 +262,18 @@ mod tests {
       </office:automatic-styles>
     </office:document-content>"##;
 
+    /// #2724: a self-closing style has no properties of its own; it must not
+    /// take the next style's (bold, right-aligned).
+    #[test]
+    fn a_self_closing_style_takes_nothing_from_the_next() {
+        let xml = r#"<style:style style:name="ce1" style:family="table-cell" style:parent-style-name="Default"/><style:style style:name="ce2" style:family="table-cell"><style:paragraph-properties fo:text-align="end"/><style:text-properties fo:font-weight="bold"/></style:style>"#;
+        let styles = parse_ods_cell_styles(xml, &HashMap::new());
+        assert!(!styles["ce1"].style.bold);
+        assert_eq!(styles["ce1"].style.h_align, HAlign::General);
+        assert!(styles["ce2"].style.bold);
+        assert_eq!(styles["ce2"].style.h_align, HAlign::Right);
+    }
+
     #[test]
     fn fonts_resolve_through_their_font_face() {
         let styles = parse_ods_cell_styles(CONTENT, &HashMap::new());
@@ -294,6 +325,42 @@ mod tests {
           </office:styles></office:document-styles>"#;
         assert_eq!(document_default_font(styles), Some(("Liberation Sans".into(), 10.0)), "Default's size, the default style's family");
         assert_eq!(document_default_font("<office:document-styles/>"), None);
+
+        let bare = r#"<style:default-style style:family="table-cell"/>"#;
+        let default_style = |body: &str| format!(r#"<style:default-style style:family="table-cell">{body}</style:default-style>"#);
+        let heading = |text: &str| format!(r#"<style:style style:name="Heading" style:family="table-cell"><style:text-properties {text}/></style:style>"#);
+        let font = |family: &str, size| Some((family.to_string(), size));
+        for (case, xml, expected) in [
+            // Each value falls back to Calc's own by itself.
+            ("family only", default_style(r#"<style:text-properties style:font-name="DejaVu Sans"/>"#), font("DejaVu Sans", 10.0)),
+            (
+                "fo:font-family only",
+                default_style(r#"<style:text-properties fo:font-family="&apos;DejaVu Sans&apos;"/>"#),
+                font("DejaVu Sans", 10.0),
+            ),
+            ("size only", default_style(r#"<style:text-properties fo:font-size="12pt"/>"#), font("Liberation Sans", 12.0)),
+            // A self-closing style has no properties; the next style's are not its own.
+            ("self-closing, then a size", format!("{bare}{}", heading(r#"fo:font-size="24pt""#)), None),
+            ("self-closing, then a font", format!("{bare}{}", heading(r#"style:font-name="Impact" fo:font-size="24pt""#)), None),
+            (
+                "self-closing Default",
+                format!(
+                    r#"{}<style:style style:name="Default" style:family="table-cell"/><style:default-style style:family="graphic"><style:text-properties fo:font-size="24pt"/></style:default-style>"#,
+                    default_style(r#"<style:text-properties fo:font-size="12pt"/>"#)
+                ),
+                font("Liberation Sans", 12.0),
+            ),
+            // Another property's closing tag does not end the style.
+            (
+                "text after a paragraph with a body",
+                default_style(
+                    r#"<style:paragraph-properties><style:tab-stops/></style:paragraph-properties><style:text-properties style:font-name="DejaVu Sans" fo:font-size="12pt"/>"#,
+                ),
+                font("DejaVu Sans", 12.0),
+            ),
+        ] {
+            assert_eq!(document_default_font(&xml), expected, "{case}");
+        }
     }
 
     #[test]
@@ -305,5 +372,32 @@ mod tests {
         use suite_common_core::format::NumberFormatKind;
         assert_eq!(styles["ce3"].format.kind, NumberFormatKind::Percent(1));
         assert_eq!(styles["ce1"].format.kind, NumberFormatKind::General);
+    }
+
+    /// #2724, trimmed from bics-sectoral-consumption-estimates: every cell is
+    /// a string ("2.9 - 4.2", "<1"), styled through Default's N0 data style
+    /// (one minimum integer digit, nothing else). The data style must not
+    /// turn into a number format that rewrites text, and the four cell
+    /// styles keep their own alignment and weight.
+    #[test]
+    fn the_bics_sheet_styles_keep_text_cells_as_written() {
+        let data = super::super::ods_numfmt::parse_data_styles(
+            r#"<number:number-style style:name="N0"><number:number number:min-integer-digits="1"/></number:number-style>"#,
+        );
+        let xml = r#"<style:style style:name="ce1" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"/><style:style style:name="ce2" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"><style:table-cell-properties style:vertical-align="automatic" style:repeat-content="false"/><style:paragraph-properties fo:text-align="end" fo:margin-right="0cm"/><style:text-properties fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold"/></style:style><style:style style:name="ce3" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"><style:table-cell-properties style:vertical-align="automatic" style:repeat-content="false"/><style:paragraph-properties fo:text-align="end" fo:margin-right="0cm"/></style:style><style:style style:name="ce4" style:family="table-cell" style:parent-style-name="Default" style:data-style-name="N0"><style:table-cell-properties style:vertical-align="automatic" style:repeat-content="false"/><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-weight="bold"/></style:style>"#;
+        let styles = parse_ods_cell_styles(xml, &data);
+        use suite_common_core::format::NumberFormatKind;
+        for name in ["ce1", "ce2", "ce3", "ce4"] {
+            assert_eq!(styles[name].format.kind, NumberFormatKind::Custom("0".into()), "{name}: N0 reads as the code 0");
+            for text in ["2.9 - 4.2", "<1", "1000 - 4500", "SIC07 4-digit"] {
+                assert_eq!(styles[name].format.format(text), text, "{name}: a text cell shows as written");
+            }
+            assert_eq!(styles[name].style.v_align, VAlign::Bottom, "{name}: automatic vertical alignment sits on the baseline");
+        }
+        let view = |n: &str| (styles[n].style.h_align, styles[n].style.bold);
+        assert_eq!(view("ce1"), (HAlign::General, false));
+        assert_eq!(view("ce2"), (HAlign::Right, true));
+        assert_eq!(view("ce3"), (HAlign::Right, false));
+        assert_eq!(view("ce4"), (HAlign::Center, true));
     }
 }

@@ -116,6 +116,7 @@ src/search_provider.rs
 src/secret/linux.rs
 src/session/bridges/bridge.rs
 src/session/bridges/mod.rs
+src/session/call/inhibit.rs
 src/session/mod.rs
 src/session/notifications/mod.rs
 src/session/room/imp/bridge_content.rs
@@ -187,6 +188,7 @@ src/session_view/room_details/permissions/permissions_subpage.blp
 src/session_view/room_details/permissions/permissions_subpage.rs
 src/session_view/room_details/upgrade_dialog/mod.blp
 src/session_view/room_details/upgrade_dialog/mod.rs
+src/session_view/room_details/widget_window.rs
 src/session_view/room_history/call_row.rs
 src/session_view/room_history/divider_row.rs
 src/session_view/room_history/event_actions/context_menu.blp
@@ -218,6 +220,7 @@ src/session_view/room_history/message_row/text/widgets.rs
 src/session_view/room_history/message_row/visual_media.blp
 src/session_view/room_history/message_row/visual_media.rs
 src/session_view/room_history/message_toolbar/attachment_dialog.blp
+src/session_view/room_history/message_toolbar/attachment_dialog.rs
 src/session_view/room_history/message_toolbar/completion/completion_popover.rs
 src/session_view/room_history/message_toolbar/create_poll_dialog.blp
 src/session_view/room_history/message_toolbar/create_poll_dialog.rs
@@ -225,6 +228,8 @@ src/session_view/room_history/message_toolbar/mod.blp
 src/session_view/room_history/message_toolbar/mod.rs
 src/session_view/room_history/mod.blp
 src/session_view/room_history/mod.rs
+src/session_view/room_history/pinned_panel.blp
+src/session_view/room_history/pinned_panel.rs
 src/session_view/room_history/read_receipts_list/mod.rs
 src/session_view/room_history/state/content.rs
 src/session_view/room_history/state/creation.blp
@@ -235,6 +240,7 @@ src/session_view/room_history/thread_panel.rs
 src/session_view/room_history/title.blp
 src/session_view/room_history/typing_row.rs
 src/session_view/room_history/verification_info_bar.rs
+src/session_view/share_room_dialog.blp
 src/session_view/sidebar/mod.blp
 src/session_view/sidebar/mod.rs
 src/session_view/sidebar/room_row.rs

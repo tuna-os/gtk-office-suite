@@ -136,8 +136,8 @@ required contexts, and why each other job is optional, is in
 | Workflow | Trigger | Fails the run? | Contents |
 |---|---|---|---|
 | `ci.yml` | push, PR | yes | cargo check, clippy, unit tests; coverage on main; Flatpak builds |
-| `gui-tests.yml` → `smoke` | push/PR to main | yes | tier 2 under Xvfb |
-| `gui-tests.yml` → `vlm-audit` | daily 06:00 UTC, manual | no | tier 3 + screenshot artifacts |
+| `gui-tests.yml` → `smoke` | push/PR to main, daily 06:00 UTC, manual | yes | tier 2 under Xvfb: the affected apps on a PR, every app otherwise; a newer push to main cancels an older one |
+| `gui-tests.yml` → `vlm-audit` | Mondays 06:00 UTC, manual | no | tier 3 + screenshot artifacts |
 | `gui-container.yml` | container file changes, weekly, manual | yes (for itself) | builds/verifies/publishes the GUI test image |
 | `feature-verification.yml` | `verify-video` label, manual | yes | records journeys in the container, posts the clips on the PR; without the label no job starts |
 
@@ -161,7 +161,11 @@ three checks report on every PR and can be required. `render-parity.yml`
 asks once (`Render scope`) and starts lab jobs only for the apps reached; its
 two report jobs run on every PR and fail when the scope or a lab in scope did
 not succeed, so they are its verdict. A docs-only PR starts no lab; push to
-`main`, the nightly schedule and a dispatch render every app.
+`main`, the nightly schedule and a dispatch render every app. A draft PR
+renders nothing in either workflow unless it carries the `render-ci` label
+(#2921): the scope comes out empty, as for a docs-only PR, so the checks
+still report. The label takes effect on the next push, and marking the
+draft ready for review starts the full run.
 Path-filtered workflows (`file-corpus.yml`, `gui-container.yml`,
 `release-gate.yml`, `nightly.yml`'s oracle) run only when their inputs
 change. `release-gate.yml` triggers on the module-ceiling files as well, but

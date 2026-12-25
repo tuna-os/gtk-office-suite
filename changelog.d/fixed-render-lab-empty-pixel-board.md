@@ -1,0 +1,1 @@
+- Render lab: an empty measurement no longer overwrites the published pixel scoreboard; the last real board is kept.

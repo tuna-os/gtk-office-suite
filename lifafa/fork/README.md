@@ -93,10 +93,11 @@ nothing else; `lifafa-flatpak.yml` and `import-from-hylki.sh` read them through
 - **Directories** under the XDG config, data, cache and runtime bases are
   `lifafa` instead of `hylki`, so a native build does not share state with
   upstream either. The Files extension gets its own file name.
-- **Metainfo** follows the suite's: its summary, `developer_name`, a first
-  paragraph naming the Hanthor Office Suite and one crediting Hylki, then
-  upstream's description under the app's name. The releases stay as upstream
-  wrote them: they are the history of the code being built, renames included.
+- **Metainfo** follows the suite's: its summary, `<developer id="org.tunaos">`,
+  `<provides>` mediatypes mirrored from the desktop entry, a first paragraph
+  naming the TunaOS office suite and one crediting Hylki, then upstream's
+  description under the app's name. The releases stay as upstream wrote them:
+  they are the history of the code being built, renames included.
 - **Links**: the About window's website and the metainfo homepage point at
   the suite; the About window's and the metainfo's bug tracker and the
   welcome page's link point at this repository's issues; the source link
@@ -147,8 +148,9 @@ Releases are tagged `lifafa-v<upstream-version>-tuna<N>`, for example
 `lifafa-v1.48.0-tuna1`, since the suite's plain `v*` tags release Letters,
 Tables and Decks. Tags from before the move, in tuna-os/lifafa, were
 `v<upstream-version>-tuna<N>`. A tag runs `.github/workflows/lifafa-flatpak.yml`,
-which builds Lifafa for x86_64 and aarch64 in Flathub's GNOME builder image and
-publishes it three ways:
+which builds Lifafa for x86_64 and aarch64 in Flathub's GNOME builder image.
+`.github/workflows/lifafa-release.yml` then publishes that build, if the tag's
+commit is on `main`. It reaches users three ways:
 
 - as OCI images on `ghcr.io/tuna-os/lifafa`. They are not indexed in any
   remote: the TunaOS remote (`oci+https://tunaos.org/flatpak`) is retired;
@@ -159,10 +161,10 @@ publishes it three ways:
   tag. The bundles are made from the signed commits and name the Pages
   repository, so they update from it.
 
-A manual run builds both architectures and keeps the bundles and the Pages
-repository as workflow artifacts, signed with a key made for that run and not
-with the release key; it publishes the OCI images only with
-`publish` ticked, and never pushes the Pages site. The workflow also runs every
+A manual run builds both architectures and keeps the bundles, the OCI images and
+the `/app` tarballs as workflow artifacts. The workflow itself publishes nothing:
+`.github/workflows/lifafa-release.yml` publishes a run on a `lifafa-v*` tag whose
+commit is on `main`. The workflow also runs every
 week, so that a change elsewhere in the suite (to `suite-common`, say) that
 breaks Lifafa's Flatpak build is found before a release needs it.
 

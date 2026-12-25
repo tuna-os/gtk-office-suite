@@ -89,6 +89,26 @@
             ]
         },
         {
+            "name": "suite-convert",
+            "buildsystem": "simple",
+            "build-options": {
+                "env": {
+                    "CARGO_HOME": "/run/build/suite-convert/cargo"
+                }
+            },
+            "build-commands": [
+                "cargo build --locked --release -p suite-convert",
+                "install -D ./target/release/suite-convert /app/bin/suite-convert"
+            ],
+            "sources": [
+                {
+                    "type": "dir",
+                    "path": "..",
+                    "skip": [".git", "target", "mandelbrot/target", "mandelbrot/_build", "lifafa/target"]
+                }
+            ]
+        },
+        {
             "name": "fractal",
             "buildsystem": "meson",
             "run-tests": true,
@@ -101,10 +121,12 @@
                 "-Dprofile=default",
                 "-Dcalls-media=true"
             ],
+            "subdir": "mandelbrot",
             "sources": [
                 {
                     "type": "dir",
-                    "path": "."
+                    "path": "..",
+                    "skip": [".git", "target", "mandelbrot/target", "mandelbrot/_build", "lifafa/target"]
                 }
             ]
         }

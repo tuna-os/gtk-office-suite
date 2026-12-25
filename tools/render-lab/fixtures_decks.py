@@ -16,9 +16,12 @@ core = None  # the fixtures module; bound by fixtures.py at import
 def decks(img):
     from pptx import Presentation
     from pptx.dml.color import RGBColor
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.enum.dml import MSO_THEME_COLOR
     from pptx.enum.shapes import MSO_SHAPE
     from pptx.oxml.ns import qn
-    from pptx.util import Inches, Pt
+    from pptx.util import Emu, Inches, Pt
 
     d = os.path.join(core.OUT, "decks")
     os.makedirs(d, exist_ok=True)
@@ -75,6 +78,76 @@ def decks(img):
     fit.set("lnSpcReduction", "20000")
     save(p, "autofit", "Ten bullets shrunk to fit the body: 62.5% text, lines 20% closer")
 
+    # Reduction of the real annual-report deck's title offset (#1393): the
+    # master centres the title, the layout top-anchors its ctrTitle, and the
+    # slide shrinks the text with normAutofit. The anchor must come from the
+    # layout (nearest ancestor), not the master.
+    p = deck()
+    p.slide_master.placeholders[0].text_frame._bodyPr.set("anchor", "ctr")
+    s = p.slides.add_slide(p.slide_layouts[0])
+    for ph in p.slide_layouts[0].placeholders:
+        if ph.placeholder_format.type is not None and "TITLE" in str(ph.placeholder_format.type):
+            ph.text_frame._bodyPr.set("anchor", "t")
+            break
+    s.shapes.title.text = "Centre title"
+    s.shapes.title.text_frame.paragraphs[0].runs[0].font.size = Pt(48)
+    fit = etree.SubElement(s.shapes.title.text_frame._bodyPr, qn("a:normAutofit"))
+    fit.set("fontScale", "90000")
+    save(
+        p,
+        "ctrtitle-autofit-anchor",
+        "A 48pt centre title shrunk to 90%, top-anchored by its layout over a centred master: the text sits at the top of the box",
+    )
+
+    # Reduction of #1399's title slide: a ctrTitle stored with
+    # normAutofit fontScale 90000 holding two wide all-caps 53pt runs and a
+    # smaller 31pt subtitle run, separated by line breaks. Impress draws the caps title at
+    # full size over three lines; the stored 90% must not narrow it to two.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[0])
+    t = s.shapes.title
+    t.left, t.top, t.width, t.height = Emu(393336), Emu(1477350), Emu(10297766), Emu(2387600)
+    tf = t.text_frame
+    para = tf.paragraphs[0]
+    r = para.add_run()
+    r.text = "Staffing Support Division"
+    para.add_line_break()
+    r2 = para.add_run()
+    r2.text = "annual Questionnaire results"
+    para.add_line_break()
+    r3 = para.add_run()
+    r3.text = "Satisfaction with PSC Staffing Support Services"
+    for run, size in ((r, 53), (r2, 53), (r3, 31)):
+        run.font.size, run.font.bold = Pt(size), True
+        if size == 53:
+            run._r.get_or_add_rPr().set("cap", "all")
+    fit = etree.SubElement(tf._bodyPr, qn("a:normAutofit"))
+    fit.set("fontScale", "90000")
+    save(
+        p,
+        "autofit-caps-title",
+        "A 53pt bold all-caps title with a stored 90% normAutofit is measured against LibreOffice for wrapping and position, including the y of the 31pt subtitle line below it (target: same wrap and y)",
+    )
+
+    # Reduces #1393's hyperlink diff: a run with an external link must be
+    # drawn in the theme hyperlink colour and underlined, not plain black.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tb = s.shapes.add_textbox(Inches(1), Inches(1), Inches(11), Inches(1.5)).text_frame
+    fixed_box(tb)
+    para = tb.paragraphs[0]
+    for text, link in (("Plain text, ", False), ("an external link", True), (", plain text again", False)):
+        r = para.add_run()
+        r.text = text
+        r.font.size = Pt(24)
+        if link:
+            r.hyperlink.address = "https://example.org/"
+    save(
+        p,
+        "hyperlink-theme-colour",
+        "One line of 24pt black text whose middle run is an external link, drawn in the theme hyperlink colour and underlined as LibreOffice does",
+    )
+
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
     tb = s.shapes.add_textbox(Inches(1), Inches(1), Inches(8), Inches(3)).text_frame
@@ -102,6 +175,142 @@ def decks(img):
         r.text = words
         r.font.size = Pt(24)
     save(p, "line-spacing", "Three 24pt paragraphs wrapped over several lines at 90%, 100% and 150% line spacing")
+
+    from pptx.enum.text import PP_ALIGN
+
+    # Exact line spacing (#1407): reduction of the "0%" value-axis label on
+    # slide 1 of the overpayment dashboard, which sits ~3pt off under exact
+    # (a:spcPts) spacing. Right-aligned 12pt labels in narrow boxes with a
+    # right margin (marR), spaced below and above the single line height,
+    # plus a wrapped two-line paragraph to show the gap between lines.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    cases = (("0%", 9), ("25%", 20), ("50%", 9), ("100%", 20))
+    for i, (label, pts) in enumerate(cases):
+        tf = s.shapes.add_textbox(Inches(0.6 + i * 1.6), Inches(1.5), Inches(1.2), Inches(0.8)).text_frame
+        fixed_box(tf)
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.RIGHT
+        para.line_spacing = Pt(pts)
+        para._p.get_or_add_pPr().set("marR", str(int(Inches(0.1))))
+        r = para.add_run()
+        r.text = label
+        r.font.size = Pt(12)
+    for i, pts in enumerate((9, 20)):
+        tf = s.shapes.add_textbox(Inches(0.6 + i * 3.2), Inches(3.5), Inches(1.2), Inches(1.6)).text_frame
+        fixed_box(tf)
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.RIGHT
+        para.line_spacing = Pt(pts)
+        para._p.get_or_add_pPr().set("marR", str(int(Inches(0.1))))
+        r = para.add_run()
+        r.text = "Two wrapped lines"
+        r.font.size = Pt(12)
+    save(p, "exact-line-spacing", "Four right-aligned 12pt labels (0%, 25%, 50%, 100%) at exact 9pt and 20pt line spacing with a 0.1in right margin, then two wrapped two-line paragraphs at exact 9pt and 20pt: first line sits at the exact line height, lines 9pt or 20pt apart")
+
+    # DCK-004, reduced from the HR and pay monthly status report: its
+    # highlights are one text box set in two columns (a:bodyPr numCol="2").
+    # Decks ran the text down one column the box's width and off its foot.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    box = s.shapes.add_textbox(Inches(0.5), Inches(0.6), Inches(9), Inches(2.4))
+    tb = box.text_frame
+    fixed_box(tb)
+    tb.word_wrap = True
+    body_pr = tb._txBody.bodyPr
+    body_pr.set("numCol", "2")
+    body_pr.set("spcCol", "228600")
+    for k in range(8):
+        para = tb.paragraphs[0] if k == 0 else tb.add_paragraph()
+        run = para.add_run()
+        run.text = f"Item {k + 1}: the workstream reported its progress this period."
+        run.font.size = Pt(16)
+    save(p, "text-columns",
+         "Eight 16pt paragraphs in one box set in two columns: items 1 to 4 down the left, 5 to 8 down the right")
+
+    # Reduction of slide 2 of the overpayment dashboard (#1407): the small
+    # 6.5-10pt accessible-text captions that tier A misses words from, at the
+    # original's slide size so the pixel size of the text matches.
+    from pptx.util import Emu
+    from pptx.oxml import parse_xml as _parse
+
+    ns_a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+    p = deck()
+    p.slide_width, p.slide_height = Emu(12801600), Emu(7772400)
+    s = p.slides.add_slide(p.slide_layouts[6])
+
+    def style_run(run, size, font, bold=False):
+        run.font.size = Pt(size)
+        run.font.name = font
+        run.font.bold = bold
+        run.font.color.rgb = RGBColor(0, 0, 0)
+
+    def bullet(para, mar_l, indent, font):
+        pPr = para._p.get_or_add_pPr()
+        pPr.set("marL", str(mar_l))
+        pPr.set("indent", str(indent))
+        pPr.append(_parse(f'<a:buFont {ns_a} typeface="{font}"/>'))
+        pPr.append(_parse(f'<a:buChar {ns_a} char="•"/>'))
+
+    # (1) the title line, a plain text box with no left inset
+    box = s.shapes.add_textbox(Emu(2725503), Emu(142234), Emu(7200000), Emu(216000))
+    tf = box.text_frame
+    fixed_box(tf)
+    tf._txBody.bodyPr.set("lIns", "0")
+    para = tf.paragraphs[0]
+    para._p.get_or_add_pPr().set("algn", "l")
+    for text, bold in (("Slide title", True),
+                       (": 2019 Overpayment Project - Progress Dashboard ;  D", False),
+                       ("ate:", True), (" January 1, 2025", False)):
+        style_run(para.add_run(), 10, "Arial", bold)
+        para.runs[-1].text = text
+
+    def caption_box(x, y, w, h, cols):
+        sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Emu(x), Emu(y), Emu(w), Emu(h))
+        sh.fill.solid()
+        sh.fill.fore_color.rgb = RGBColor(0xDA, 0xE3, 0xF3)
+        sh.line.fill.background()
+        tf = sh.text_frame
+        fixed_box(tf)
+        bp = tf._txBody.bodyPr
+        for k, v in (("lIns", "49932"), ("rIns", "49932"), ("tIns", "24966"),
+                     ("bIns", "24966"), ("numCol", str(cols)), ("anchor", "ctr")):
+            bp.set(k, v)
+        return tf
+
+    # (2) three-column caption: a heading, a sentence and five bullets
+    tf = caption_box(2830490, 375544, 7022542, 353195, 3)
+    items = [("Top right: Title: Progress by Stream", True, False),
+             ("Vertical stacked bar chart for each stream, with each bar showing the following proportions :", False, False)]
+    items += [(t, False, True) for t in (
+        "Completed (dark blue)", "To Validate (light blue)",
+        "Pending Client Response (orange)", "Response Received (yellow)",
+        "Response In Progress (gray)")]
+    for k, (text, bold, bulleted) in enumerate(items):
+        para = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
+        if bulleted:
+            bullet(para, 187244, -187244, "Arial")
+        style_run(para.add_run(), 6.56, "Arial", bold)
+        para.runs[-1].text = text
+
+    # (3) one-column caption at the far right, 60 (0.6pt) space before each paragraph
+    tf = caption_box(9987981, 375838, 926690, 1199067, 1)
+    items = [("Text at top, far right:", True, False),
+             ("PRIs Validated: 4,271, equivalent to  19.4% of initial total", False, True),
+             ("Overpayment Amounts Validated: 31.7 million dollars, equivalent to 48.7% of initial total", False, True)]
+    for k, (text, bold, bulleted) in enumerate(items):
+        para = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
+        pPr = para._p.get_or_add_pPr()
+        if not bulleted:
+            pPr.set("algn", "ctr")
+        pPr.append(_parse(f'<a:spcBef {ns_a}><a:spcPts val="60"/></a:spcBef>'))
+        if bulleted:
+            bullet(para, 100556, -93622, "Calibri")
+            pPr.remove(pPr.find(qn("a:buFont")))
+        style_run(para.add_run(), 6.56, "Calibri", bold)
+        para.runs[-1].text = text
+    save(p, "small-caption-text",
+         "Slide-title line at the top (10pt, bold 'Slide title' and 'ate:'), a light-blue three-column caption below it (heading and sentence in column 1, five bullets after) and a narrow light-blue caption at the far right with a centred bold heading and two bullets: every word legible, none clipped or overlapping, text centred vertically in each box")
 
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])
@@ -556,6 +765,408 @@ def decks(img):
             r.font.bold = highlight
             r.font.color.rgb = RGBColor(0xD5, 0x00, 0x57) if highlight else RGBColor(0, 0, 0)
     save(p, "table-text-panel", "A grey one-cell table: two lines of black regular 28pt text, each with a bold pink phrase, inset 0.7 in")
+
+    # The numeric cells of the delegated-authorities report's permission
+    # tables (#1393): a label column 3.5in wide beside five 1.6in number
+    # columns, every run 18pt regular with its own black fill, under the
+    # {5DA37D80...} style with firstRow and bandRow, rows 0.38in tall.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    data = (("Permission requests", "Carried over", "Received", "No decision", "Carried to 25-26", "Granted"),
+            ("Municipal", "2", "39", "2", "7", "32"),
+            ("Provincial/territorial", "0", "13", "3", "0", "10"),
+            ("Federal", "2", "11", "0", "0", "43"),
+            ("Total permission requests", "4", "104", "16", "7", "85"))
+    gf = s.shapes.add_table(len(data), 6, Emu(770861), Emu(828973), Emu(10975533), Emu(349857 * len(data)))
+    grid = gf.table
+    tbl = grid._tbl
+    tbl.tblPr.find(qn("a:tableStyleId")).text = "{5DA37D80-6434-44D0-A028-1B22A696006F}"
+    for c, w in enumerate((3331718,) + (1528763,) * 5):
+        grid.columns[c].width = Emu(w)
+    for r, row in enumerate(data):
+        grid.rows[r].height = Emu(349857)
+        for c, text in enumerate(row):
+            run = grid.cell(r, c).text_frame.paragraphs[0].add_run()
+            run.text = text
+            run.font.size = Pt(18)
+            run.font.bold = False
+            run.font.color.rgb = RGBColor(0, 0, 0)
+    save(p, "table-numeric-cells", "A 5-row table: a label column and five number columns in black regular 18pt, every number visible in its cell")
+
+    # Table height sweeps (#3085, docs/DECKS-TABLE-ROW-HEIGHTS.md): one-column
+    # tables side by side whose rows must all grow, each frame stating the
+    # table's height at 1.2 x size, as PowerPoint stores a grown table. Where
+    # Impress stops filling the frame shows what the cut-off follows. The
+    # "No Style, Table Grid" style rules every row edge so it can be measured.
+    def height_sweep(name, slide_height, row_counts, lines, stated, expect):
+        p = deck()
+        p.slide_width, p.slide_height = Pt(960), Pt(slide_height)
+        s = p.slides.add_slide(p.slide_layouts[6])
+        for i, rows in enumerate(row_counts):
+            gf = s.shapes.add_table(rows, 1, Pt(35 + 150 * i), Pt(36), Pt(140), Pt(stated * rows))
+            grid = gf.table
+            grid._tbl.tblPr.find(qn("a:tableStyleId")).text = "{5940675A-B579-460E-94D1-54222C63F5DA}"
+            grid.first_row = grid.horz_banding = False
+            for r, row in enumerate(grid.rows):
+                row.height = Pt(stated)
+                tf = row.cells[0].text_frame
+                for line in range(lines):
+                    para = tf.paragraphs[0] if line == 0 else tf.add_paragraph()
+                    run = para.add_run()
+                    run.text = f"T{rows} r{r + 1}" if line == 0 else "line 2"
+                    run.font.size, run.font.name = Pt(14), "Arial"
+            # Last: setting a row's height resets the frame's to the rows' sum.
+            # A row is its lines at 1.2 x 14pt plus 3.6pt margins above and below.
+            gf.height = Emu(round(rows * (lines * 16.8 + 7.2) * Pt(1)))
+        save(p, name, expect)
+
+    height_sweep("table-height-sweep", 540, (13, 14, 15, 16, 17, 18), 1, 20,
+                 "Six one-column tables of 13 to 18 one-line rows on a 540pt slide: each table's row heights as LibreOffice draws them")
+    height_sweep("table-height-sweep-tall-slide", 720, (15, 16, 18, 20, 22, 24), 1, 20,
+                 "Six one-column tables of 15 to 24 one-line rows on a 720pt slide: each table's row heights as LibreOffice draws them")
+    height_sweep("table-height-sweep-two-line", 540, (7, 8, 9, 10, 11), 2, 30,
+                 "Five one-column tables of 7 to 11 two-line rows on a 540pt slide: each table's row heights as LibreOffice draws them")
+
+    # The HR-to-Pay deck's annex tables (#1398): Arial 14pt cells that wrap
+    # to two or more lines, with no a:lnSpc of their own. LibreOffice 26.2
+    # draws their lines 16.81pt apart, 1.2 sizes, as it does for Carlito.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    grid = s.shapes.add_table(2, 2, Inches(1), Inches(1.2), Inches(4), Inches(1)).table
+    for r_ in range(2):
+        for c in range(2):
+            run = grid.cell(r_, c).text_frame.paragraphs[0].add_run()
+            run.text = f"Cell {r_ + 1}.{c + 1} wraps over three lines because its one paragraph is longer than the cell is wide"
+            run.font.size, run.font.name = Pt(14), "Arial"
+    save(p, "table-cell-line-pitch-arial", "A 2x2 table of Arial 14pt cells, one wrapping paragraph of several lines each, with no line spacing set: lines 1.2 sizes apart")
+
+    # A table cell's own line spacing (#3004): one row of three cells,
+    # each four 20pt paragraphs at 100%, 90% and 70%. The row grows to its
+    # text, so each column's lines sit at their own pitch and the row is as
+    # tall as the 100% column, as Impress draws it.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    grid = s.shapes.add_table(1, 3, Inches(1), Inches(1.2), Inches(11), Inches(0.5)).table
+    for c, spacing in enumerate((1.0, 0.9, 0.7)):
+        tf = grid.cell(0, c).text_frame
+        for i in range(4):
+            para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            para.line_spacing = spacing
+            r = para.add_run()
+            r.text = f"{round(spacing * 100)}% line {i + 1}"
+            r.font.size = Pt(20)
+    save(p, "table-line-spacing", "A one-row table of three cells, four 20pt lines each, at 100%, 90% and 70% line spacing")
+
+    # Impress's shrink-to-fit search (#3010, #3011): five 20pt Arial lines
+    # in twelve normAutofit boxes 80 to 135pt tall, no fontScale stored, so
+    # the renderer searches. LibreOffice 24.2 draws them, left to right and
+    # top to bottom, at 15 (80% spacing), 13, 14, 14, 17 (90%), 16, 19
+    # (90%), 18, 19, 19, 20 and 20pt: each size rounded to the nearest
+    # point, and a smaller box not always smaller type.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for i, h in enumerate(range(80, 140, 5)):
+        x, y = 20 + (i % 6) * 155, 40 + (i // 6) * 200
+        tf = s.shapes.add_textbox(Pt(x), Pt(y), Pt(145), Pt(h)).text_frame
+        tf.word_wrap = True
+        body = tf._txBody.bodyPr
+        for child in list(body):
+            body.remove(child)
+        etree.SubElement(body, qn("a:normAutofit"))
+        for n in range(5):
+            para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+            r = para.add_run()
+            r.text = f"Line {n + 1}"
+            r.font.size, r.font.name = Pt(20), "Arial"
+    save(p, "autofit-search", "Twelve boxes 80 to 135pt tall, five 20pt lines each, shrunk to fit: 15, 13, 14, 14, 17, 16 / 19, 18, 19, 19, 20, 20pt")
+
+    # Reduced from the adults' People and Nature Survey infographic
+    # (https://www.gov.uk/government/statistics/the-people-and-nature-survey-for-england-data-tables-and-publications-from-adults-survey-year-3-april-2022-march-2023-official-statistics,
+    # decks/real-infographic-for-the-adults-people-and-nature-sur): 18 of its
+    # charts are thin doughnuts (holeSize 87, no labels or legend) whose
+    # slices take theme colours, one with a lumMod (bg2 at 85%), on no chart
+    # background. A static read of the file found nothing else unsupported,
+    # so this is the feature most likely behind its ink and colour gap.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    data = CategoryChartData()
+    data.categories = ["Yes", "No"]
+    data.add_series("Response", (65, 35))
+    chart = s.shapes.add_chart(XL_CHART_TYPE.DOUGHNUT, Inches(4.2), Inches(1.2), Inches(5), Inches(5), data).chart
+    chart.has_legend = False
+    chart.has_title = False
+    plot = chart.plots[0]
+    plot.has_data_labels = False
+    plot.vary_by_categories = True
+    pts = plot.series[0].points
+    pts[0].format.fill.solid()
+    pts[0].format.fill.fore_color.theme_color = MSO_THEME_COLOR.ACCENT_1
+    pts[1].format.fill.solid()
+    pts[1].format.fill.fore_color.theme_color = MSO_THEME_COLOR.BACKGROUND_2
+    pts[1].format.fill.fore_color.brightness = -0.15
+    hole = chart._chartSpace.xpath(".//c:holeSize")[0]
+    hole.set("val", "87")
+    save(p, "chart-doughnut-thin-theme-colours",
+         "A thin doughnut ring (hole 87%): a 65% accent-colour arc from 12 o'clock clockwise, the other 35% the theme's background-2 colour darkened 15%, no labels or legend")
+
+    # Deep shrink-to-fit (#1401): slide 12 of a real deck has two side by
+    # side normAutofit boxes of long paragraphs stored at fontScale 47.5%,
+    # lines 20% closer. Heading lines are bold; the rest are 18pt prose.
+    sentences = (
+        "A committee works best when its members know what they are asked to decide and how their advice will be used.",
+        "Early in the pilot, the group met every month to review requests, share what it had learned and agree on next steps.",
+        "Members reported that clear notes and a steady schedule made it much easier to follow up on each open question.",
+        "Over six months the team gathered comments from staff, compared them with earlier results and wrote a short summary.",
+        "Most people said the process felt fair, although a few asked for more time to read the material before each meeting.",
+        "Based on this experience the group proposes to keep the same structure and to extend it to more regional offices.",
+    )
+
+    def long_para(k):
+        return " ".join(sentences[(k + j) % len(sentences)] for j in range(4))
+
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for col, x in enumerate((36, 36 + 408 + 36)):
+        tf = s.shapes.add_textbox(Pt(x), Pt(36), Pt(408), Pt(307)).text_frame
+        tf.word_wrap = True
+        body = tf._txBody.bodyPr
+        for child in list(body):
+            body.remove(child)
+        fit = etree.SubElement(body, qn("a:normAutofit"))
+        fit.set("fontScale", "47500")
+        fit.set("lnSpcReduction", "20000")
+        n_paras = 8 if col == 0 else 5
+        for n in range(n_paras):
+            para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+            r = para.add_run()
+            if n % 2 == 0:
+                r.text = f"Heading {col * 4 + n // 2 + 1}"
+                r.font.bold = True
+            else:
+                r.text = long_para(n + col)
+            r.font.size, r.font.name = Pt(18), "Arial"
+    save(p, "autofit-deep", "Two side-by-side boxes of long paragraphs shrunk to fit at about 47.5% with lines 20% closer; every line visible, none cut off at the bottom")
+
+    # Reduced from slide 4 of decks/real-results-of-the-inclusion-and-
+    # integration-committ (#1401): the lost lines are there because the
+    # shrunk body's last paragraph collides with the two-column box below it.
+    def bullet(para):
+        ppr = para._p.get_or_add_pPr()
+        ppr.set("marL", "457200")
+        ppr.set("indent", "-457200")
+        etree.SubElement(ppr, qn("a:buChar")).set("char", "•")
+
+    def add_par(tf, n, text, size, bulleted=False):
+        para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+        if bulleted:
+            bullet(para)
+        if text:
+            r = para.add_run()
+            r.text = text
+            r.font.size, r.font.name = Pt(size), "Arial"
+        else:
+            end = etree.SubElement(para._p, qn("a:endParaRPr"))
+            end.set("sz", str(size * 100))
+        return para
+
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tf = s.shapes.add_textbox(Pt(298), Pt(23), Pt(647), Pt(371)).text_frame
+    tf.word_wrap = True
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    fit = etree.SubElement(body, qn("a:normAutofit"))
+    fit.set("fontScale", "55000")
+    fit.set("lnSpcReduction", "20000")
+    for n, (text, size, bl) in enumerate((
+        ("The pilot project proposal was approved by IIC on July 22, 2021 and officially began September 2021.", 36, False),
+        ("", 36, False),
+        ("The Directive on OpenGov requires:", 36, False),
+        ("Maximizing release of open data and open information", 29, True),
+        ("Ensuring open data and information is released in accessible and reusable formats", 29, True),
+        ("", 36, False),
+        ("What is Publish with a Purpose?", 36, False),
+        ("The goal of publish with a purpose is not to publish all assets, but to identify, develop, and publish assets that are of value and informed by public interest, to the OpenGov Portal.", 29, True),
+        ("", 36, False),
+        ("Available OpenGov tools provided to Presenters for identifying and developing assets for OpenGov:", 36, False),
+    )):
+        add_par(tf, n, text, size, bl)
+    tf = s.shapes.add_textbox(Pt(298), Pt(347), Pt(529), Pt(95)).text_frame
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    body.set("wrap", "square")
+    body.set("numCol", "2")
+    etree.SubElement(body, qn("a:spAutoFit"))
+    for n, text in enumerate(("Meeting with OGS", "Themes/Assessment tool", "Accessibility PowerPoint Guide", "Accessibility toolkit", "IIC pilot flow chart", "User guide")):
+        add_par(tf, n, text, 18, True)
+    save(p, "autofit-over-columns", "A body shrunk to fit at 55% with lines 20% closer ends above a two-column bullet list; the body's last line and the list do not overlap and every line is readable")
+
+    # Slide 5 of the real deck in #1406: a 26 pt bold lead and 22 pt bold
+    # sub-heads over 22 pt paragraphs, 6 pt before and after each, shrunk by
+    # a stored 92.5% with lines 20% closer. Impress settles on 22/19 pt at
+    # 90% line spacing; the fit's other candidate, 83.87% at full spacing,
+    # must measure as overflowing for it to pick that.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    tf = s.shapes.add_textbox(Pt(66), Pt(148), Pt(850), Pt(373)).text_frame
+    tf.word_wrap = True
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    fit = etree.SubElement(body, qn("a:normAutofit"))
+    fit.set("fontScale", "92500")
+    fit.set("lnSpcReduction", "20000")
+    for n, (text, size, bold, indent) in enumerate((
+        ("The stakeholders identified as relevant to the Virtual Assistant prototype phase include:", 26, True, False),
+        ("Compensation Advisors, Pay Experts, and Management Teams", 22, True, True),
+        ("This includes individual compensation advisors, pay center team leads and coaches along with the Pay Administration Branch (Pay Systems Access and Compliance Team, Reporting and Analytics Team, Pay Support and Data Integrity Team).", 22, False, False),
+        ("Clients", 22, True, True),
+        ("This includes individuals whose cases will be impacted by the Virtual Assistant.", 22, False, False),
+        ("Government of Canada Executives at Public Services and Procurement Canada", 22, True, True),
+        ("This includes the executive cadre ultimately responsible for the design and sound management of Pay Operations at PSPC.", 22, False, False),
+        ("Technical and Subject Matter Experts", 22, True, True),
+        ("Includes individuals and teams whether at PSPC or elsewhere, who provide technical and subject matter expertise on pay systems, data and policy.", 22, False, False),
+    )):
+        para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+        ppr = para._p.get_or_add_pPr()
+        if indent or n == 0:
+            ppr.set("marL", "457200" if indent else "0")
+            ppr.set("indent", "0")
+        for tag in ("a:spcBef", "a:spcAft"):
+            etree.SubElement(etree.SubElement(ppr, qn(tag)), qn("a:spcPts")).set("val", "600")
+        if indent or n == 0:
+            etree.SubElement(ppr, qn("a:buNone"))
+        r = para.add_run()
+        r.text = text
+        r.font.size, r.font.bold, r.font.name = Pt(size), bold, "Arial"
+    save(p, "autofit-stakeholders", "A body of 26 and 22 pt paragraphs with 6 pt spacing, stored at 92.5% with lines 20% closer, is drawn at 22/19 pt with lines 10% closer, as LibreOffice draws it; every line is readable")
+
+    # Reduced from slide 6 of the real deck in #1406: the title "Virtual
+    # Assistant \u2013 Data sources and governance". It is a type=title
+    # placeholder with a bare normAutofit, word wrap on, anchor middle,
+    # default insets, 90% line spacing and a 40 pt bold Arial run in 22C2F3,
+    # in a 828 x 61.1 pt box at (66, 73.3) pt. Layout 2 draws a navy banner
+    # (Rectangle 8, 16283E, 960 x 137 pt) behind it; the banner's decorative
+    # picture at the right (Picture 11) is added to the slide behind the
+    # title, as a layout picture relationship is awkward to build here. It is
+    # a dark navy gradient so the light-blue title stays readable over it.
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+    p = deck()
+    layout = p.slide_layouts[5]
+    ns = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+    layout.shapes._spTree.append(etree.fromstring(
+        f"""<p:sp {ns}><p:nvSpPr><p:cNvPr id="92" name="Rectangle 8"/><p:cNvSpPr/><p:nvPr userDrawn="1"/></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="1741179"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+        <a:solidFill><a:srgbClr val="16283E"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"""))
+    grad_path = os.path.join(d, "title-data-sources-banner.png")
+    grad = Image.new("RGB", (300, 137))
+    gd = ImageDraw.Draw(grad)
+    for x in range(300):
+        gd.line([(x, 0), (x, 136)], fill=(22 + x // 12, 40 + x // 10, 62 + x // 6))
+    grad.save(grad_path)
+    s = p.slides.add_slide(layout)
+    pic = s.shapes.add_picture(grad_path, Emu(8356434), Emu(9244), Emu(3824680), Emu(1741179))
+    s.shapes._spTree.remove(pic._element)
+    s.shapes._spTree.insert(2, pic._element)  # behind the title
+    title = s.shapes.title
+    title.left, title.top, title.width, title.height = Emu(838200), Emu(931195), Emu(10515600), Emu(775698)
+    tf = title.text_frame
+    tf.word_wrap = True
+    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+    body = tf._txBody.bodyPr
+    for child in list(body):
+        body.remove(child)
+    etree.SubElement(body, qn("a:normAutofit"))
+    para = tf.paragraphs[0]
+    para.alignment = PP_ALIGN.LEFT
+    etree.SubElement(etree.SubElement(para._p.get_or_add_pPr(), qn("a:lnSpc")), qn("a:spcPct")).set("val", "90000")
+    r = para.add_run()
+    r.text = "Virtual Assistant \u2013 Data sources and governance"
+    r.font.size, r.font.bold, r.font.name = Pt(40), True, "Arial"
+    r.font.color.rgb = RGBColor(0x22, 0xC2, 0xF3)
+    save(p, "title-data-sources", "LibreOffice draws the light-blue title whole and readable over the navy banner, with the picture at the right")
+
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for (x, y), runs in (
+        ((100.3, 149.9), (("The number of presenting teams who participated in the Pilot.", False),)),
+        ((303.4, 141.7), (("The number of presenting teams who decided that their documents were ", False), ("not eligible ", True), ("for OpenGov.", False))),
+        ((503.7, 149.9), (("The number presenting teams who decided that their documents were ", False), ("eligible", True), (" for OpenGov.", False))),
+        ((701.3, 150.9), (("The number of ", False), ("new", True), (" documents in the process of being published on the Portal", False))),
+    ):
+        sh = s.shapes.add_shape(MSO_SHAPE.RECTANGLE, Pt(x), Pt(y), Pt(168.2), Pt(290.5))
+        sh.fill.solid()
+        sh.fill.fore_color.rgb = RGBColor(0xE7, 0xE6, 0xE6)
+        sh.line.fill.background()
+        tf = sh.text_frame
+        tf.word_wrap = True
+        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = Pt(3)
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.CENTER
+        for text, bold in runs:
+            r = para.add_run()
+            r.text = text
+            r.font.size = Pt(16)
+            r.font.bold = bold
+            r.font.color.rgb = RGBColor(0x1A, 0x1A, 0x1A)
+    save(p, "centered-card-text", "Four centred 16pt card texts, one with a bold word mid-sentence, wrap at the same words as LibreOffice and every line is readable")
+
+    # Reduced from slide 3 of the real deck in #1395: two adjacent bold 18pt
+    # titles in a group, wrap="square" + spAutoFit, centred, top-anchored,
+    # default insets. Offsets are the source's slide coordinates (its group
+    # maps child space to slide space by a pure shift, so the group here is
+    # built directly in slide space).
+    from pptx.enum.text import MSO_AUTO_SIZE
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    grp = s.shapes.add_group_shape()
+    for x, y, w, h, paras in (
+        (6686573 + 55336, 4257120 - 74420, 1828572, 646331, (("Areas of Improvements", 18),)),
+        (9325421 + 55336, 4266699 - 74420, 2382055, 784830, (("Topics Employees want to learn about", 18), ("(based on open-text comments)", 9))),
+    ):
+        tf = grp.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(h)).text_frame
+        tf.word_wrap = True
+        tf.auto_size = MSO_AUTO_SIZE.SHAPE_TO_FIT_TEXT
+        tf.vertical_anchor = MSO_ANCHOR.TOP
+        for n, (text, size) in enumerate(paras):
+            para = tf.paragraphs[0] if n == 0 else tf.add_paragraph()
+            para.alignment = PP_ALIGN.CENTER
+            r = para.add_run()
+            r.text = text
+            r.font.size = Pt(size)
+            r.font.bold = True
+            if size == 9:
+                r.font.name = "Arial"
+    save(p, "autofit-wrapped-titles", "Both bold titles wrap at the same words as LibreOffice, the boxes' lines do not collide or merge, and every line is readable")
+
+    # Reduced from slide 3 of the real deck in #1395: three narrow bold 18pt
+    # titles whose longest word ("Strengths", "Improvements") is wider than
+    # the box, so LibreOffice breaks inside the word. Font is set to the
+    # deck's theme font, Aptos, so both renderers use the same fallback.
+    p = deck()
+    s = p.slides.add_slide(p.slide_layouts[6])
+    for x, y, w, text in (
+        (700000, 1000000, 1227537, "Strengths"),
+        (2400000, 1000000, 1828572, "Areas of Improvements"),
+        (4800000, 1000000, 2382055, "Topics Employees want to learn about"),
+    ):
+        tf = s.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(400000)).text_frame
+        tf.word_wrap = True
+        tf.auto_size = MSO_AUTO_SIZE.SHAPE_TO_FIT_TEXT
+        tf.vertical_anchor = MSO_ANCHOR.TOP
+        tf.margin_left = tf.margin_right = Emu(91440)
+        para = tf.paragraphs[0]
+        para.alignment = PP_ALIGN.CENTER
+        r = para.add_run()
+        r.text = text
+        r.font.size = Pt(18)
+        r.font.bold = True
+        r.font.name = "Aptos"
+    save(p, "overlong-word-break", "Each title breaks where LibreOffice breaks it, including inside a word that is wider than its box; no glyph is clipped or lost; every line is readable")
 
     p = deck()
     s = p.slides.add_slide(p.slide_layouts[6])

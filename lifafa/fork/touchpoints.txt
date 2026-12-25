@@ -37,6 +37,11 @@ src/cache/testdata/schema-upgraded.txt
 src/config/accounts.rs
 src/config/filter_tests.rs
 src/config/secrets.rs
+src/config/state.rs
+src/config/testdata/state.toml
+src/config/testdata/state-default.toml
+src/config/testdata/state-empty-file.toml
+src/desktop/background.rs
 src/desktop/brand.rs
 src/desktop/platform.rs
 src/main.rs
@@ -147,6 +152,7 @@ src/contacts/graph_directory.rs
 src/contacts/group_tests.rs
 src/desktop.rs
 src/desktop/nautilus_ext.rs
+src/mail.rs
 src/mail/flowed.rs
 src/mail/markdown/dom.rs
 src/mail/outlook_msg.rs
@@ -302,3 +308,65 @@ src/ui/dialog.rs
 src/ui/message_view/tests/wrapper.rs
 src/ui/sidebar/unified_ring.rs
 src/ui/sidebar/widgets.rs
+
+# New-mail notification invite buttons (#3041). invites.rs: answer_invite
+# becomes pub(super) so the notification's Accept/Tentative/Decline reuse the
+# card's reply path rather than a copy. showcase/messages.rs: the showcase
+# builds a MailNotice literal that needs the new preview, has_attachment and
+# invite fields. One-line changes each; upstream could take both.
+src/app/invites.rs
+src/app/showcase/messages.rs
+src/app/events_bodies.rs
+
+# Upstream files changed by earlier merged PRs (#3148, #3154, #3138) that the
+# list had not caught up with.
+src/ui/compose/signature.rs
+src/worker/graph/index.rs
+src/worker/imap/handle_read.rs
+src/worker/jmap/index.rs
+src/worker/proton/index.rs
+
+# Upstream files changed by merged quick-reply/voice PRs (#3139 and follow-ups):
+# voice settings in the privacy config and store, is_loopback_host made
+# pub(crate) for the endpoint guard, has_signing_certificate, and the memory
+# report's window peak. The config goldens pin the voice fields' safe
+# defaults, so they change with the fields (#3195).
+src/app/settings_store.rs
+src/config/privacy.rs
+src/config/testdata/bundle.toml
+src/config/testdata/privacy-default.toml
+src/config/testdata/privacy-empty-file.toml
+src/desktop/memory_report.rs
+src/mail/smime.rs
+src/worker/tls.rs
+
+# Dictated quick replies (#3040). BUILDING.md: the GStreamer headers the
+# recorder links against. print_preview/attachment.rs: its one GTK test runs
+# on suite-common's shared GTK thread, because GTK initialised on that test's
+# own thread would fail every other widget test in the process.
+# hylki.gresource.xml: the microphone button's icon, as
+# tools/gen-icon-gresource.sh bundles it.
+docs/BUILDING.md
+resources/hylki.gresource.xml
+src/ui/print_preview/attachment.rs
+
+# Signing an attached PDF (#2537): the user guide's Signing a PDF section and
+# the Import Certificate… button, and the feature list's line on it.
+docs/DOCUMENTATION.md
+docs/FEATURES.md
+# pdf_page_texture takes a page number, for the page the stamp is placed on.
+src/ui/thumbnails.rs
+
+# Whether Tuna's dictation input source is enabled, read beside the other
+# desktop settings, so a quick reply shows no second microphone (#3040).
+src/desktop/session.rs
+
+# The suite's shared notification policy (#3290): new mail and read receipts
+# ask it before they notify. The rules are in fork-only modules
+# (src/desktop/notification_policy.rs, src/app/new_mail_policy.rs).
+src/app/events_messages.rs
+src/app/receipts_returned.rs
+
+# Join Meeting on a Matrix room link opens the room's call screen in
+# Mandelbrot (#3283); the hand-over itself is src/desktop/mandelbrot.rs.
+src/ui/calendar_page/inspect.rs

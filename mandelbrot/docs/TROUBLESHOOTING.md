@@ -113,8 +113,9 @@ directory to free space: it holds your sessions and their encryption state, and 
 access to encrypted history unless you have key backup or a recovery key set up (**Account
 Settings → Encryption**).
 
-**Account Settings → Safety → Media Previews** controls whether media previews are shown in all
-rooms, only in private rooms, or in no rooms.
+**Account Settings → Safety → Media Previews** controls whether previews of images, videos and files
+are shown in all rooms, only in private rooms, or in no rooms. Click on a hidden image or video to
+show it. A file whose preview is hidden shows only its name.
 
 ## Desktop integration
 
@@ -124,8 +125,11 @@ rooms, only in private rooms, or in no rooms.
   switched off per account in **Account Settings → Notifications**, and for the whole app in
   GNOME Settings → Notifications. Incoming-call notifications use the `call.incoming` category,
   which some notification servers do not know; those show a normal notification with buttons.
-* **Running in the background**: like Fractal, Mandelbrot does not keep running with the window
-  closed, so it cannot notify you while closed.
+* **Running in the background**: **Account Settings → Notifications → Run in Background** (off by
+  default) asks the Background portal to keep Mandelbrot running with the window closed (and
+  autostart with `--gapplication-service`) so sync and notifications stay active. In encrypted
+  rooms, if a room key is missing when a notification arrives, Mandelbrot shows "New message" with
+  the room name (see [PRIVACY.md](PRIVACY.md#notifications-and-background-running)).
 * **Camera and location** go through XDG portals; access is managed in GNOME Settings → Apps →
   Mandelbrot.
 

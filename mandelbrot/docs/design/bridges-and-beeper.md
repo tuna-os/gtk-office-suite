@@ -36,7 +36,9 @@ here appears.
   driven by talking to its bot. Native UI is an upgrade, never a replacement.
 * **P3. No access-token sprawl.** The bridgev2 provisioning API accepts Matrix
   OpenID tokens (`Authorization: Bearer openid:<token>`, verified by the
-  bridge over federation). Mandelbrot sends those, never the access token.
+  bridge over federation). Mandelbrot sends those. The access token goes only
+  to the homeserver's own origin (same scheme, host and port), or to one bridge
+  the user explicitly marked as trusted in its settings (#2586).
 * **P4. Protocol logic is GTK-free.** Wire types and HTTP clients live in the
   `mandelbrot-bridges` crate (`bridges/`), like `matrixrtc/`: unit-tested on
   the host, no GTK, no matrix-sdk `Client`. The app injects the HTTP client
@@ -179,7 +181,10 @@ IDs are referenced by the epic's child issues.
 * **R9 endpoint config + auth.** Per-bridge provisioning URL in account data
   `org.tunaos.mandelbrot.bridges` (`{bridges: {<bot mxid>: {provisioning_url}}}`),
   validated (https or loopback, no credentials). Requests use a fresh OpenID
-  token (`openid:` scheme), cached until expiry. Never the access token.
+  token (`openid:` scheme), cached until expiry. The access token is sent only
+  when the endpoint has the homeserver's exact origin, or when the user turned
+  on "Send My Account Token" for that bridge (`access_token: true` in its
+  account-data entry; off by default).
   Shared-secret auth is out of scope.
 * **R10 login wizard.** AdwDialog + NavigationView: flow picker → steps.
   `user_input` → entry/password/combo rows with patterns, optional, defaults;
@@ -187,11 +192,27 @@ IDs are referenced by the epic's child issues.
   media path), emoji, code, with spinner, long-poll loop, and cancel;
   errors mapped per §3.2; `complete` → refresh the bridge row.
 * **R11 cookie login.** WebKitGTK 6 sign-in window with an ephemeral
-  `NetworkSession`, `initial_cookies`, custom user agent, extraction from
-  cookies, local storage, `extract_js`, request headers/bodies, redirect URLs;
-  closes on `wait_for_url_pattern` or when all required fields are found.
+  `NetworkSession`, `initial_cookies` (secure unless the bridge sends
+  `secure: false`; `http_only` as given), custom user agent (ignored with the
+  `native` hint), and `init_js` at the start of every main-frame document.
+  Values come from cookies, local storage, `extract_js`, request headers and
+  redirect URLs. A `Cookie` request header is built from the session's own
+  cookies for that URL when the request doesn't show it. `request_body` is
+  not implemented yet: a required field with no other source is logged.
   The session data is destroyed afterwards. Adds `webkit6` to the build and
   manifests (it's in the GNOME runtime).
+  * Every value must match its field's `pattern`, whatever its source. An
+    invalid `pattern` or `request_url_regex` matches nothing; an invalid
+    `wait_for_url_pattern` fails the login.
+  * `extract_js` runs once per main-frame document, after it loaded. Its
+    promise may stay pending: cookies, local storage (looked at every second)
+    and URLs are still checked. With `js_required`, a script that fails ends
+    the login with an error.
+  * The window closes when all required fields are found and the page matches
+    `wait_for_url_pattern`, if there is one. Without required fields, it also
+    waits for `extract_js`.
+  * A `hidden` step shows a spinner in the login dialog instead of the window,
+    and fails after 60 seconds. Closing the dialog cancels it.
 * **R12 start chats through bridges.** New-chat dialog gets a network picker;
   for a bridge it offers contacts, search, and resolve identifier (phone,
   username) → `create_dm`, and "new group" → `create_group`. Opens the
@@ -266,11 +287,34 @@ IDs are referenced by the epic's child issues.
   secret (`login-matrix` with an access token of the account) is sent only
   to a managed bridge of the account, and only such a bridge has the
   _Double Puppeting…_ row (`commands::may_send`, #2864).
+* Room features are room state too, so whoever may send state in a room can
+  write them. What they take away from the room's power levels (changing the
+  name, picture or topic, and inviting, removing or banning a member) counts
+  only when a managed bridge of the account sent the room's bridge info and
+  one of that bridge's users sent the features
+  (`BridgeInfo::limits_room_powers`). Otherwise a moderator could hide Kick
+  and Ban from the room's admins (#2969). The limits on what the user sends
+  are still read from any bridged room's features.
+* A room can carry several features events, and a member with state power
+  can add one. The event of one of the room's bridge's own users wins over
+  anybody else's, whatever its state key (`BridgeInfo::select_features`), so
+  a member cannot replace the features of a bridge that is really there.
+* Every place in the app that reads a room's bridge info or features is
+  listed in `bridges/tests/room_state_trust.ledger`, with what it does with
+  the room's word: it shows it, it limits what the user sends in that room,
+  it takes a member for one of the bridge's accounts, or it applies one of
+  the own-bridge rules above. `bridges/tests/room_state_trust.rs` fails when
+  a place is missing from the ledger, and when a place that has to apply a
+  rule calls none (#2969). What is believed from the room on purpose is
+  written there too: the limits on what the user sends, who counts as a user
+  of the room's bridge, and the bots on the Bridges page.
 
 ## 6. Testing
 
 * Crate: unit tests with fixtures shaped like mautrix-go's JSON, and HTTP
   tests against an in-process mock server.
+* Crate: the ledger of what the app believes from a room's bridge state
+  (section 5), checked against `mandelbrot/src` with the crate's tests.
 * App: room-features gating and MSS mapping as model tests; UI flows
   covered in the existing GUI test approach where possible.
 * Live: the R14 stack in CI; R18 by hand against a Beeper account.

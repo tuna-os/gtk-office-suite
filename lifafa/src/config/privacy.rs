@@ -240,6 +240,18 @@ pub(crate) struct PrivacyFile {
     /// at most three count. Absent = mark_read, archive, delete.
     #[serde(default = "default_notification_buttons")]
     pub(crate) notification_buttons: Vec<String>,
+    /// Voice input in the quick-reply window (#3040). Off until asked for:
+    /// recording is sent to a transcription server.
+    #[serde(default)]
+    pub(crate) voice_reply: bool,
+    /// An OpenAI-compatible API base endpoint, usually ending in `/v1`.
+    /// `/audio/transcriptions` is appended; a non-loopback one is refused
+    /// unless `voice_allow_remote`.
+    #[serde(default)]
+    pub(crate) voice_endpoint: String,
+    /// Allow `voice_endpoint` to be a remote host. Off by default.
+    #[serde(default)]
+    pub(crate) voice_allow_remote: bool,
     /// Verification codes in new mail: offered for copying in the
     /// notification and above the message.
     #[serde(default)]
@@ -865,6 +877,9 @@ impl Default for PrivacyFile {
             notifications: true,
             notification_content: true,
             notification_buttons: default_notification_buttons(),
+            voice_reply: false,
+            voice_endpoint: String::new(),
+            voice_allow_remote: false,
             verification_codes: VerificationCodes::default(),
             show_attachments: true,
             show_calendar: true,
